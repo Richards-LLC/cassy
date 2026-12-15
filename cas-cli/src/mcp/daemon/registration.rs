@@ -176,9 +176,8 @@ pub(crate) fn supervisor_session_ended(
                 .map_err(crate::store::StoreError::Other)?))
 }
 
-pub(crate) fn local_supervisor_scope(machine: Option<&str>, factory: Option<&str>) -> bool {
-    machine.is_none_or(|id| id == Agent::get_or_generate_machine_id())
-        && factory.is_none_or(|id| std::env::var("CAS_FACTORY_SESSION").is_ok_and(|session| session == id))
+pub(crate) fn same_factory_session(factory: Option<&str>) -> bool {
+    factory == std::env::var("CAS_FACTORY_SESSION").ok().as_deref()
 }
 
 /// Inherited factory environment identifies a pane, not a nested harness.
@@ -196,10 +195,9 @@ pub(crate) fn ensure_factory_process_owner(
         Err(crate::store::StoreError::NotFound(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
-    if prior.role == AgentRole::Supervisor
-        && incoming_ppid.is_some()
-        && (!prior.is_alive()
-            || !local_supervisor_scope(prior.machine_id.as_deref(), prior.factory_session.as_deref()))
+    // SessionStart supplies the harness itself and no incoming parent.
+    let reconnect = prior.role == AgentRole::Supervisor && incoming_ppid.is_some();
+    if reconnect && (!prior.is_alive() || !same_factory_session(prior.factory_session.as_deref()))
     {
         return Err(crate::store::StoreError::Other(format!(
             "Factory identity {id} requires a live supervisor in this factory session"
@@ -209,7 +207,8 @@ pub(crate) fn ensure_factory_process_owner(
         return Ok(());
     }
     let liveness = evaluate_liveness(&prior, pid_alive, pid_matches_fingerprint);
-    let process_alive = matches!(&liveness, LivenessOutcome::Alive { .. });
+    let verified = matches!(&liveness, LivenessOutcome::Alive { fingerprint_checked: true, .. });
+    let process_alive = verified || (!reconnect && matches!(&liveness, LivenessOutcome::Alive { .. }));
     let parent = prior.ppid.filter(|&pid| pid > 1).filter(|&pid| {
         prior
             .metadata
@@ -219,17 +218,16 @@ pub(crate) fn ensure_factory_process_owner(
             // Legacy/unknown harness names (including OpenCode) may have no
             // parent stamp. The live fingerprinted MCP child can still prove
             // its exact current parent, without trusting a bare/recycled PPID.
-            || (matches!(&liveness, LivenessOutcome::Alive { fingerprint_checked: true, .. })
+            || (!prior.metadata.contains_key(PPID_STARTTIME_KEY)
+                && verified
                 && prior.pid.and_then(crate::agent_id::get_parent_of_pid) == Some(pid))
     });
     let owner_pid = prior.pid.filter(|_| process_alive);
-    if owner_pid.is_none() && parent.is_none() {
-        return Ok(()); // A dead predecessor can be replaced.
+    if !reconnect && owner_pid.is_none() && parent.is_none() {
+        return Ok(());
     }
-    if [incoming_pid, incoming_ppid]
-        .into_iter()
-        .flatten()
-        .any(|pid| owner_pid == Some(pid) || parent == Some(pid))
+    if owner_pid.is_some_and(|pid| incoming_pid == Some(pid) || incoming_ppid == Some(pid))
+        || parent.is_some_and(|pid| incoming_ppid == Some(pid) || (!reconnect && incoming_pid == Some(pid)))
     {
         return Ok(());
     }
@@ -244,9 +242,13 @@ pub(crate) fn ensure_factory_process_owner(
             "Factory identity {id} belongs to another machine"
         )));
     }
+    // A provisioned row with no process yet can bind its first MCP. Once it
+    // had an owner, losing the backend never establishes a new owner's rights.
+    if reconnect && prior.pid.is_none() && prior.ppid.is_none() && prior.machine_id.is_none() {
+        return Ok(());
+    }
     #[cfg(unix)]
-    if prior.role == AgentRole::Supervisor
-        && prior.is_alive()
+    if reconnect
         && prior.machine_id.is_some()
         && !prior.metadata.contains_key(PPID_STARTTIME_KEY)
         && let LivenessOutcome::Alive {
@@ -255,8 +257,7 @@ pub(crate) fn ensure_factory_process_owner(
         } = liveness
         && incoming_pid == Some(std::process::id())
         && std::env::var("CAS_SESSION_ID").is_ok_and(|session| session == id)
-        && let Some(factory) = prior.factory_session.as_deref().filter(|s| !s.is_empty())
-        && std::env::var("CAS_FACTORY_SESSION").is_ok_and(|session| session == factory)
+        && prior.factory_session.as_deref().is_some_and(|s| !s.is_empty())
         && let Some(harness) = prior.ppid.filter(|&pid| pid > 1)
         && incoming_ppid == Some(harness)
         && crate::agent_id::get_cc_pid_for_mcp() == harness

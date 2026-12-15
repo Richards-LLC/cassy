@@ -377,6 +377,8 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
     #[cfg(unix)]
     {
         crate::store::open_event_store(&fx.cas_root).unwrap();
+        agent.machine_id = Some("previous-hostname".into());
+        store.update(&agent).unwrap();
         crate::mcp::server::release_front_session(&fx.cas_root, me).unwrap();
         assert!(store.get(me).is_err());
         let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
@@ -389,14 +391,36 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
         assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Registered);
 
-        let mut recycled = resumed;
-        recycled.metadata.insert(
-            PPID_STARTTIME_KEY.into(),
-            (read_pid_starttime(our_cc_pid()).unwrap_or(0) + 1).to_string(),
-        );
-        store.update(&recycled).unwrap();
-        crate::mcp::server::release_front_session(&fx.cas_root, me).unwrap();
-        assert!(core.register_agent(me.into(), recycled.name, None).is_err());
+        let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
+        let start = read_pid_starttime(our_cc_pid()).unwrap();
+        for (id, status, stamp) in [
+            ("stale", AgentStatus::Stale, Some(start)),
+            ("unstamped", AgentStatus::Active, None),
+            ("recycled", AgentStatus::Active, Some(start + 1)),
+            ("already-ended", AgentStatus::Active, Some(start)),
+        ] {
+            let mut prior = resumed.clone();
+            prior.id = id.into();
+            prior.name = id.into();
+            prior.cc_session_id = Some(id.into());
+            prior.status = status;
+            prior.metadata.remove(PPID_STARTTIME_KEY);
+            if let Some(stamp) = stamp {
+                prior.metadata.insert(PPID_STARTTIME_KEY.into(), stamp.to_string());
+            }
+            store.register(&prior).unwrap();
+            if id == "already-ended" {
+                registry.record_session_end(id, None).unwrap();
+            }
+            crate::mcp::server::release_front_session(&fx.cas_root, id).unwrap();
+            assert!(store.get(id).is_err());
+            let reconnect = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
+            assert!(reconnect.register_agent(id.into(), prior.name, None).is_err(), "{id}");
+            assert!(store.get(id).is_err());
+            assert!(!fx.cloud.state().agents.contains_key(id));
+        }
+        session_start(&daemon, "stale", "stale").await;
+        assert!(fx.cloud.state().agents.contains_key("stale"));
     }
 }
 
@@ -1333,7 +1357,10 @@ async fn cas_9735_unowned_daemon_adopts_live_pid_registration() {
     recycled.pid_starttime = Some(agent.pid_starttime.unwrap_or(0) + 1);
     let mut foreign = agent.clone();
     foreign.factory_session = Some("other-pane".into());
-    for invalid in [recycled, foreign] {
+    let mut unstamped = agent.clone();
+    unstamped.pid_starttime = None;
+    unstamped.metadata.remove(PID_STARTTIME_KEY);
+    for invalid in [recycled, foreign, unstamped] {
         store.update(&invalid).unwrap();
         heartbeat_tick(&daemon).await;
         assert!(daemon.agent_id.read().await.is_none());
@@ -1452,8 +1479,19 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
 
     let mut exited = prior.clone();
     exited.pid = Some(i32::MAX as u32);
-    store.update(&exited).unwrap();
     let local = CasCore::with_daemon(fx.cas_root.clone(), None, None);
+    let start = read_pid_starttime(harness).unwrap();
+    for (parent, stamp) in [(front, None), (harness, None), (harness, Some(start + 1))] {
+        exited.ppid = Some(parent);
+        if let Some(stamp) = stamp {
+            exited.metadata.insert(PPID_STARTTIME_KEY.into(), stamp.to_string());
+        }
+        store.update(&exited).unwrap();
+        assert!(local.register_agent(id.into(), prior.name.clone(), None).is_err());
+        assert_eq!(store.get(id).unwrap().pid, exited.pid);
+    }
+    exited.metadata.insert(PPID_STARTTIME_KEY.into(), start.to_string());
+    store.update(&exited).unwrap();
     local.register_agent(id.into(), prior.name.clone(), None).unwrap();
     assert_eq!(store.get(id).unwrap().pid, Some(std::process::id()));
 
@@ -1557,6 +1595,7 @@ async fn cas_9735_startup_pid_adoption_replaces_mcp_bootstrap_owner() {
     daemon.await_cloud_presence().await;
     let mut current = Agent::new("current-pid-session".into(), "current-harness".into());
     current.pid = Some(our_cc_pid());
+    stamp_pid_fingerprint(&mut current, our_cc_pid());
     current.role = AgentRole::Supervisor;
     store.register(&current).unwrap();
     let running = tokio::spawn(Arc::clone(&daemon).run());

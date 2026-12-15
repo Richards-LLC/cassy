@@ -348,7 +348,7 @@ impl SqliteAgentStore {
             let conn = self.lock_conn()?;
             let tx = ImmediateTx::new(&conn)?;
 
-            super::continuity::capture(&tx, id, None)?;
+            super::continuity::capture_unregister(&tx, id)?;
             let end_reason = super::continuity::end_reason(&tx, id)?;
 
             // Keep only routing identity in the retirement event: SessionEnd

@@ -26,9 +26,19 @@ pub struct SessionEnd {
     pub pid_starttime: Option<u64>,
     #[serde(default)]
     pub parent_starttime: Option<u64>,
+    #[serde(default)]
+    pub was_live: bool,
+    #[serde(default)]
+    pub direct_unregister: bool,
     pub tasks: Vec<Value>,
     pub workers: Vec<Value>,
     pub pending: Vec<Value>,
+}
+
+impl SessionEnd {
+    pub fn is_transport_reason(reason: &str) -> bool {
+        matches!(reason, "front_transport_closed" | "transport_eof" | "front_eof" | "parent_watchdog")
+    }
 }
 
 fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
@@ -74,6 +84,16 @@ fn rows(
 }
 
 pub(super) fn capture(conn: &Connection, id: &str, reason: Option<&str>) -> Result<()> {
+    capture_end(conn, id, reason, false)
+}
+
+/// A plain unregister after /clear is distinct from deletion following a
+/// reasonless shutdown. Only the first capture can record this distinction.
+pub(super) fn capture_unregister(conn: &Connection, id: &str) -> Result<()> {
+    capture_end(conn, id, None, true)
+}
+
+fn capture_end(conn: &Connection, id: &str, reason: Option<&str>, direct_unregister: bool) -> Result<()> {
     let epoch: Option<String> = conn
         .query_row("SELECT registered_at FROM agents WHERE id=?", [id], |row| row.get(0))
         .optional()?;
@@ -94,14 +114,15 @@ pub(super) fn capture(conn: &Connection, id: &str, reason: Option<&str>) -> Resu
     if existing.is_some() {
         // Cleanup retries cannot replace the original snapshot or erase an
         // observed reason with a later reasonless retirement.
-        if reason != "unknown" {
+        if reason != "unknown" && !SessionEnd::is_transport_reason(reason) {
             conn.execute("UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=? AND reason='unknown'", params![reason, id, epoch])?;
         }
         return Ok(());
     }
-    let Some((handoff, role, machine)) = snapshot(conn, id, reason)? else {
+    let Some((mut handoff, role, machine)) = snapshot(conn, id, reason)? else {
         return Ok(());
     };
+    handoff.direct_unregister = direct_unregister;
     let encoded = serde_json::to_string(&handoff).map_err(|e| StoreError::Other(e.to_string()))?;
     conn.execute("INSERT INTO agent_session_ends (id,agent_id,registered_at,machine_id,role,reason,payload,ended_at) VALUES (?,?,?,?,?,?,?,?)", params![handoff.id,id,epoch,machine,role,reason,encoded,Utc::now().to_rfc3339()])?;
     Ok(())
@@ -132,11 +153,11 @@ fn snapshot(
     let Some((name, role, epoch, machine, session)) = identity else {
         return Ok(None);
     };
-    let (pid, ppid, pid_starttime, metadata): (Option<u32>, Option<u32>, Option<i64>, String) =
+    let (pid, ppid, pid_starttime, metadata, was_live): (Option<u32>, Option<u32>, Option<i64>, String, bool) =
         conn.query_row(
-            "SELECT pid,ppid,pid_starttime,metadata FROM agents WHERE id=?",
+            "SELECT pid,ppid,pid_starttime,metadata,status IN ('active','idle') FROM agents WHERE id=?",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )?;
     let parent_starttime = serde_json::from_str::<Value>(&metadata)
         .ok()
@@ -156,6 +177,8 @@ fn snapshot(
         ppid,
         pid_starttime: pid_starttime.and_then(|value| u64::try_from(value).ok()),
         parent_starttime,
+        was_live,
+        direct_unregister: false,
         tasks: Vec::new(),
         workers: Vec::new(),
         pending: Vec::new(),

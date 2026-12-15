@@ -552,6 +552,11 @@ impl CasCore {
                         agent_id = %agent.id,
                         "Found agent by PPID fallback"
                     );
+                    // A PPID lookup can return a stale or recycled supervisor.
+                    // Authenticate before granting cached-owner repair rights.
+                    if agent.role == crate::types::AgentRole::Supervisor {
+                        return self.register_agent(agent.id, agent.name, None);
+                    }
                     self.bind_agent_identity(
                         agent.id.clone(),
                         AgentIdentitySource::ServerInternal,
@@ -653,34 +658,40 @@ impl CasCore {
             .and_then(|store| store.last_supervisor_end(&agent.id))
             .map_err(Self::registration_error)?;
         let Some((machine, end)) = retired else { return Ok(None) };
-        match end.reason.as_str() {
-            front::TRANSPORT_CLOSED | "transport_eof" | "front_eof" | "parent_watchdog" => {
-                let harness = crate::agent_id::get_cc_pid_for_mcp();
-                let stamp = if end.ppid == Some(harness) {
-                    end.parent_starttime
-                } else if end.pid == Some(harness) {
-                    end.pid_starttime
-                } else {
-                    return Err(Self::ended_supervisor_error());
-                };
-                if harness > 1
-                    && crate::mcp::daemon::local_supervisor_scope(
-                        machine.as_deref(), end.factory_session.as_deref(),
-                    )
-                    && stamp.map_or_else(
-                        || crate::mcp::daemon::pid_alive(harness),
-                        |start| crate::mcp::daemon::pid_matches_fingerprint(harness, start),
-                    )
-                {
-                    Ok(None)
-                } else {
-                    Err(Self::ended_supervisor_error())
-                }
+        let plain = end.direct_unregister && end.reason == "unknown"
+            && !crate::cloud::shutdown::is_ended(&self.cas_root, agent).unwrap_or(true);
+        if !plain && !cas_store::SupervisorLaneSnapshot::is_transport_reason(&end.reason) {
+            return match end.reason.as_str() {
+                "session_end" | "unknown" => end.registered_at.parse().map(Some)
+                    .map_err(|_| Self::ended_supervisor_error()),
+                _ => Err(Self::ended_supervisor_error()),
+            };
+        }
+        if !end.was_live || !crate::mcp::daemon::same_factory_session(end.factory_session.as_deref()) {
+            return Err(Self::ended_supervisor_error());
+        }
+        // Plain unregister also permits the same cached MCP or the first
+        // binding of an unowned /clear row. Transport loss requires the harness.
+        if plain {
+            let unbound = end.pid.is_none() && end.ppid.is_none() && machine.is_none();
+            let pid = std::process::id();
+            let same_backend = end.pid == Some(pid)
+                && end.pid_starttime.is_some_and(|start| crate::mcp::daemon::pid_matches_fingerprint(pid, start));
+            if unbound || same_backend {
+                return Ok(None);
             }
-            "unknown" if !crate::cloud::shutdown::is_ended(&self.cas_root, agent).unwrap_or(true) => Ok(None),
-            "session_end" | "unknown" => end.registered_at.parse().map(Some)
-                .map_err(|_| Self::ended_supervisor_error()),
-            _ => Err(Self::ended_supervisor_error()),
+        }
+        let harness = crate::agent_id::get_cc_pid_for_mcp();
+        let (owner, stamp) = match end.ppid {
+            Some(parent) => (Some(parent), end.parent_starttime),
+            None => (end.pid, end.pid_starttime),
+        };
+        if harness > 1 && owner == Some(harness)
+            && stamp.is_some_and(|start| crate::mcp::daemon::pid_matches_fingerprint(harness, start))
+        {
+            Ok(None)
+        } else {
+            Err(Self::ended_supervisor_error())
         }
     }
 

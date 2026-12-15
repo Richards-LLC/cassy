@@ -154,7 +154,7 @@ fn read_holder(path: &Path) -> Option<LockHolder> {
     let mut text = String::new();
     File::open(path).ok()?.read_to_string(&mut text).ok()?;
     let holder: LockHolder = serde_json::from_str(&text).ok()?;
-    crate::mcp::daemon::pid_alive(holder.pid).then_some(holder)
+    cas_runtime::server_signals::pid_alive(holder.pid).then_some(holder)
 }
 
 /// Compute the opaque lock key for a canonical repo identity + target ref.

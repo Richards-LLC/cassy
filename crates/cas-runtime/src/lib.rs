@@ -7,6 +7,8 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 pub use cas_types as types;
 
 pub mod bounded_process;
@@ -34,3 +36,16 @@ pub mod test_env_guard;
 pub mod test_paths;
 pub mod timings;
 pub mod tracing;
+
+static UNIT_TEST_PROCESS: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process is running Cassy unit tests.
+pub fn in_unit_test_process() -> bool {
+    cfg!(test) || UNIT_TEST_PROCESS.load(Ordering::Relaxed)
+}
+
+/// Called before main by unit-test harnesses that link this crate as a dependency.
+#[doc(hidden)]
+pub fn mark_unit_test_process() {
+    UNIT_TEST_PROCESS.store(true, Ordering::Relaxed);
+}

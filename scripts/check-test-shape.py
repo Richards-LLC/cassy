@@ -8,13 +8,16 @@ crates/*/tests must resolve Cargo binaries at runtime rather than through
 env!("CARGO_BIN_EXE_<name>"); this archive-portability rule cannot be exempted.
 Text-pin checks cover changed test files, so legacy pins do not block unrelated
 work. With --changed-since, only added or modified lines are checked for text
-pins (a moved file is compared with its old path); without it, changed test
-files are scanned in full. --changed-since uses
+pins. Whole-file moves, tests split into child modules and retained test
+functions keep their unchanged text. Without --changed-since, changed test
+files are scanned in full.
+--changed-since uses
 merge-base(ref, HEAD), including working changes, excluding files imported only
 by a released-trunk sync merge or restored exactly to a recorded task target.
 """
 import argparse
 import ast
+from collections import Counter
 from html import escape
 from functools import cache
 import json
@@ -1308,10 +1311,10 @@ def task_changed_paths(base):
             # including its resolutions. An unrecognized merge stays checked.
             continue
         paths.update(subprocess.check_output(
-            ['git', 'diff', '--name-only', '--diff-filter=ACMR', '-z', first, commit], text=True,
+            ['git', 'diff', '--name-only', '--diff-filter=ACDMR', '-z', first, commit], text=True,
         ).split('\0'))
     paths.update(subprocess.check_output(
-        ['git', 'diff', '--name-only', '--diff-filter=ACMR', '-z', 'HEAD'], text=True,
+        ['git', 'diff', '--name-only', '--diff-filter=ACDMR', '-z', 'HEAD'], text=True,
     ).split('\0'))
     return paths
 
@@ -1352,6 +1355,158 @@ def task_target_delta(base, paths):
         return paths
 
 
+def rust_module_functions(source, test_file):
+    """Find module-level tests and test helpers by unambiguous file-wide name."""
+    ts = tokens(source)
+    ps = pairs(ts)
+    functions = {}
+
+    def visit(begin, end, in_tests):
+        i = first = begin
+        while i < end:
+            token = ts[i]
+            if (not token.string and token.value in ('fn', 'mod') and i + 2 < end
+                    and not ts[i + 1].string and re.fullmatch(r'[A-Za-z_]\w*', ts[i + 1].value)
+                    and not ts[i + 2].string):
+                attrs = ''.join(t.value for t in ts[first:i] if not t.string)
+                body = i + 2
+                if token.value == 'mod' and ts[body].value == '{':
+                    visit(body + 1, ps[body], in_tests or '#[cfg(test)]' in attrs)
+                    i = body
+                elif token.value == 'fn' and ts[body].value in ('(', '<'):
+                    while body < end and (ts[body].string or ts[body].value not in ('{', ';')):
+                        body = ps.get(body, body) + 1
+                    if body < end and ts[body].value == '{':
+                        name = ts[i + 1].value
+                        function = None
+                        if name not in functions and (
+                                in_tests or re.search(r'#\[(?:\w+::)*test(?:\([^\]]*\))?\]', attrs)):
+                            last = ps[body]
+                            start, stop = ts[first].start, ts[last].end
+                            first_line = source.count('\n', 0, start) + 1
+                            shared_lines = set()
+                            if first and '\n' not in source[ts[first - 1].end:start]:
+                                shared_lines.add(first_line)
+                            if last + 1 < len(ts) and '\n' not in source[stop:ts[last + 1].start]:
+                                shared_lines.add(first_line + source.count('\n', start, stop))
+                            function = source[start:stop], first_line, shared_lines
+                        functions[name] = function
+                        i = body
+            i = ps.get(i, i) + 1
+            if not ts[i - 1].string and ts[i - 1].value in ('}', ';'):
+                first = i
+
+    visit(0, len(ts), test_file)
+    return functions
+
+
+def rust_function_chunks(source, first_line):
+    """Compare whole assertions, including multiline operands and diagnostics."""
+    ts = tokens(source)
+    ps = pairs(ts)
+    assertions = {}
+    for i, token in enumerate(ts[:-2]):
+        if (token.value in ('assert', 'assert_eq', 'assert_ne',
+                            'debug_assert', 'debug_assert_eq', 'debug_assert_ne')
+                and ts[i + 1].value == '!' and i + 2 in ps):
+            start = i
+            while start and ts[start - 1].value == '::':
+                start -= 1
+                if not start or not re.fullmatch(r'[A-Za-z_]\w*', ts[start - 1].value):
+                    break
+                start -= 1
+            end = ps[i + 2]
+            if end + 1 < len(ts) and ts[end + 1].value == ';':
+                end += 1
+            assertions[start] = end
+
+    start = 0
+    line = first_line
+    while start < len(ts):
+        is_assertion = start in assertions
+        end = assertions.get(start, start)
+        if not is_assertion:
+            while (end + 1 < len(ts) and end + 1 not in assertions
+                   and '\n' not in source[ts[end].start:ts[end + 1].start]):
+                end += 1
+        chunk = tuple(t.value for t in ts[start:end + 1])
+        yield chunk, range(line, line + source.count('\n', ts[start].start, ts[end].end) + 1), is_assertion
+        if end + 1 < len(ts):
+            line += source.count('\n', ts[start].start, ts[end + 1].start)
+        start = end + 1
+
+
+def scope_split_test_lines(base, added, originals, changed_lines):
+    """Spend each original test once, in place or within its Rust module family."""
+    @cache
+    def module_functions(path, ref=None):
+        try:
+            source = (subprocess.check_output(['git', 'show', f'{ref}:{path}'], text=True)
+                      if ref else Path(path).read_text())
+            return rust_module_functions(source, Path(path).name == 'tests.rs' or is_test_file(path))
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            return None
+
+    def credit(path, original, function):
+        changed = changed_lines[path]
+        body, first_line, shared_lines = function
+        if changed.isdisjoint(range(first_line, first_line + body.count('\n') + 1)):
+            return
+        remaining = Counter(chunk for chunk, _, _ in rust_function_chunks(*original[:2]))
+        matched, unmatched = set(), set(shared_lines)
+        changed_assertions = set()
+        # Account for occurrences Git already left out of scope before
+        # crediting added lines. An inserted duplicate cannot borrow theirs.
+        chunks = sorted(rust_function_chunks(body, first_line),
+                        key=lambda chunk: not changed.isdisjoint(chunk[1]))
+        for chunk, lines, is_assertion in chunks:
+            if remaining[chunk]:
+                matched.update(lines)
+                remaining[chunk] -= 1
+            else:
+                unmatched.update(lines)
+                # Prose checks inspect literal lines. A changed receiver on
+                # another line still makes the whole assertion a changed one.
+                if is_assertion and not changed.isdisjoint(lines):
+                    changed_assertions.update(lines)
+        changed.difference_update(matched - unmatched)
+        changed.update(changed_assertions)
+
+    spent = set()
+    for parent, path in originals.items():
+        if parent != path or not parent.endswith('.rs') or not changed_lines[path]:
+            continue
+        previous = module_functions(parent, base) or {}
+        for name, function in (module_functions(path) or {}).items():
+            if function is not None and (original := previous.get(name)) is not None:
+                spent.add((parent, name))
+                credit(path, original, function)
+
+    for path in sorted(added):
+        child = Path(path)
+        if child.suffix != '.rs':
+            continue
+        family = []
+        for directory in child.parents:
+            family.extend((str(directory.parent / (directory.name + '.rs')), str(directory / 'mod.rs')))
+        parents = [parent for parent in family if parent in originals]
+        if not parents:
+            continue
+        for name, function in (module_functions(path) or {}).items():
+            if function is None:
+                continue
+            sources = [(parent, test) for parent in parents
+                       if (test := (module_functions(parent, base) or {}).get(name)) is not None]
+            if len(sources) != 1:
+                continue
+            parent, original = sources[0]
+            current = module_functions(originals[parent]) if originals[parent] else {}
+            if current is None or name in current or (parent, name) in spent:
+                continue
+            spent.add((parent, name))
+            credit(path, original, function)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--changed-since')
@@ -1364,15 +1519,29 @@ def main():
     try:
         if args.changed_since:
             base = subprocess.check_output(['git', 'merge-base', args.changed_since, 'HEAD'], text=True).strip()
-            paths = subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=ACMR', '-z', base], text=True).split('\0')
             owned = task_target_delta(base, task_changed_paths(base))
-            paths = [path for path in paths if path in owned]
-            text_pin_paths = {path for path in paths if path}
-            # A moved file is compared with its old path, so moving legacy
-            # pins is not adding them.
-            status = subprocess.check_output(
-                ['git', 'diff', '--name-status', '-M', '--diff-filter=R', '-z', base], text=True).split('\0')
-            moved_from = {status[i + 2]: status[i + 1] for i in range(0, len(status) - 2, 3)}
+            status = iter(subprocess.check_output(
+                ['git', 'diff', '--name-status', '-M', '--diff-filter=ACDMR', '-z', base], text=True,
+            ).rstrip('\0').split('\0'))
+            text_pin_paths, added = set(), set()
+            moved_from, originals = {}, {}
+            for kind in filter(None, status):
+                old = next(status)
+                path = next(status) if kind[0] in ('R', 'C') else old
+                if path not in owned:
+                    continue
+                if kind == 'D':
+                    originals[old] = None
+                    continue
+                text_pin_paths.add(path)
+                if kind == 'A':
+                    added.add(path)
+                elif kind[0] == 'R':
+                    moved_from[path] = old
+                    originals[old] = path
+                elif kind == 'M':
+                    originals[path] = path
+            paths = text_pin_paths
             changed_text_lines = {}
             for path in text_pin_paths:
                 diff = subprocess.check_output(
@@ -1388,6 +1557,7 @@ def main():
                         count = int(hunk.group(2) or '1')
                         lines.update(range(first, first + count))
                 changed_text_lines[path] = lines
+            scope_split_test_lines(base, added, originals, changed_text_lines)
         else:
             paths = subprocess.check_output(['git', 'ls-files', '-z', '--', '*.rs'], text=True).split('\0')
             parents = subprocess.check_output(['git', 'rev-list', '--parents', '-n', '1', 'HEAD'], text=True).split()

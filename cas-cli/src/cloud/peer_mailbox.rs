@@ -12,9 +12,8 @@
 //! and reaches a supervisor or an authorized same-epic worker. Worker mail
 //! is advisory; it cannot grant operator or assignment authority (cas-604d).
 
-use crate::cloud::auth::CloudRequestExt;
-use std::path::Path;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -25,29 +24,36 @@ use crate::cloud::peers::Peer;
 use crate::store::{AgentStore, PromptQueueStore};
 use crate::types::{AgentRole, AgentStatus};
 
-mod outbox;
 pub(crate) mod build_routes;
-mod workers;
-pub(crate) mod train_parks;
-pub(crate) mod verification_answers;
-pub(crate) use workers::{WorkerDirectory, owned_route, notice_route, worker_notice};
-pub(crate) use outbox::{enqueue_feedback, enqueue_notice};
+mod message_format;
+mod outbox;
 mod runtime;
+pub(crate) mod train_parks;
 pub mod transcript;
-pub use outbox::{OUTBOX_TTL_SECS, OpenPeerAsk, PeerSendError, open_asks, outbox_status_text, retry_peer_send};
-pub use runtime::{PeerMailboxPoller, PeerMailboxRuntime, mailbox_status_section};
+mod transport;
+pub(crate) mod verification_answers;
+mod workers;
 
-/// Tag of the envelope line.
-const ENVELOPE_TAG: &str = "<cas-peer-message ";
+use message_format::{parse_envelope_with_ref, render_envelope_with_ref, reply_summary, summary_parts};
+pub(crate) use message_format::{escape, split_message_intent, unescape};
+pub use message_format::{
+    PeerAttachment, PeerEnvelope, PeerMessageKind, attach_message_intent, attach_pointers,
+    parse_envelope, render_envelope, split_attachments,
+};
+pub(crate) use outbox::{enqueue_feedback, enqueue_notice};
+pub use outbox::{
+    OUTBOX_TTL_SECS, OpenPeerAsk, PeerSendError, open_asks, outbox_status_text, retry_peer_send,
+};
+pub use runtime::{PeerMailboxPoller, PeerMailboxRuntime, mailbox_status_section};
+pub use transport::{
+    CLAIM_MAX, ClaimedPeerMessage, HttpPeerMailbox, LEASE_SECS, MAILBOX_TIMEOUT, PeerAckOutcome,
+    PeerClaim, PeerMailbox, PeerMessageStatus, PeerScope, PeerSend, SendReceipt,
+};
+pub(crate) use workers::{WorkerDirectory, notice_route, owned_route, worker_notice};
 
 /// How often the factory daemon claims peer messages.
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
-/// Per-request cap for mailbox calls.
-pub const MAILBOX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-/// Most messages claimed per tick.
-pub const CLAIM_MAX: u32 = 50;
-/// Lease on a claimed message before the cloud redelivers it.
-pub const LEASE_SECS: u32 = 120;
+
 /// Cloud messages expire after seven days; older retirement identities cannot
 /// recover a message sent during that restart window.
 const RETIREMENT_LOOKBACK_DAYS: i64 = 7;
@@ -55,391 +61,6 @@ const RETIREMENT_LOOKBACK_DAYS: i64 = 7;
 const RETIRED_RECIPIENT_MAX: usize = 100;
 const RETIREMENT_CAP_WARNING: &str =
     "retired peer recipients capped at 100; older addresses were not checked";
-
-/// Who may be addressed (cas-2a5a, petra-stella-cloud#162). One mailbox,
-/// one scope dimension: `Project` is the same-repo peer mailbox as it has
-/// always been; `User` reaches any supervisor of the caller's own Cassy
-/// Cloud user, in any project, and never another user's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PeerScope {
-    #[default]
-    Project,
-    User,
-}
-
-impl PeerScope {
-    pub fn is_project(&self) -> bool {
-        *self == Self::Project
-    }
-}
-
-/// One outbound peer message (`POST /api/peer-messages`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PeerSend {
-    /// The sender's project identity, for either scope.
-    pub project_id: String,
-    pub sender_agent_id: String,
-    pub recipient_agent_id: String,
-    pub body: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// The cloud id of the peer message this answers.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub in_reply_to: Option<String>,
-    pub dedupe_key: String,
-    /// Omitted for the project scope, so older servers see today's request.
-    #[serde(default, skip_serializing_if = "PeerScope::is_project")]
-    pub scope: PeerScope,
-    /// The recipient's project identity when `scope` is `user`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recipient_project_id: Option<String>,
-}
-
-/// The cloud's answer to a send.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct SendReceipt {
-    pub id: String,
-    /// `queued` or `duplicate`.
-    pub status: String,
-}
-
-/// A message leased to this consumer by `POST /api/peer-messages/claim`.
-/// Sender identity is stamped by the cloud from its agent registry.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ClaimedPeerMessage {
-    pub id: String,
-    pub project_id: String,
-    pub recipient_agent_id: String,
-    pub sender_agent_id: String,
-    pub sender_name: String,
-    #[serde(default)]
-    pub sender_machine_id: Option<String>,
-    #[serde(default)]
-    pub sender_session: Option<String>,
-    pub body: String,
-    #[serde(default)]
-    pub summary: Option<String>,
-    #[serde(default)]
-    pub in_reply_to: Option<String>,
-    pub created_at: String,
-    #[serde(default)]
-    pub attempts: u32,
-    /// The sender's machine label, resolved from its registry row
-    /// (`metadata.hostname`) when the message is claimed (cas-c7c7). Shown
-    /// and addressed in place of `sender_machine_id`, the stable identity,
-    /// which stays the fallback for a sender the registry does not list.
-    #[serde(default)]
-    pub sender_label: Option<String>,
-    /// `user` for a message from another project of the same user
-    /// (cas-2a5a); `project_id` is then the sender's project.
-    #[serde(default)]
-    pub scope: PeerScope,
-    /// The sending account (its email) and whether it is the claimer's own,
-    /// both stamped by the cloud. Absent from an older cloud, which reads as
-    /// today's own-account peer.
-    #[serde(default)]
-    pub sender_user: Option<String>,
-    #[serde(default)]
-    pub sender_own: Option<bool>,
-}
-
-impl ClaimedPeerMessage {
-    /// The sending account when it is another member of the team, never the
-    /// claimer's own: that supervisor speaks for someone else.
-    pub fn other_user(&self) -> Option<String> {
-        (self.sender_own == Some(false)).then(|| {
-            self.sender_user
-                .clone()
-                .filter(|user| !user.trim().is_empty())
-                .unwrap_or_else(|| "another account".to_string())
-        })
-    }
-
-    /// The sender's machine as people see and type it.
-    pub fn sender_machine(&self) -> String {
-        self.sender_label
-            .clone()
-            .or_else(|| self.sender_machine_id.clone())
-            .filter(|machine| !machine.trim().is_empty())
-            .unwrap_or_else(|| "unknown".to_string())
-    }
-}
-
-/// Outcome acked for a claimed message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PeerAckOutcome {
-    /// Admitted into the local prompt queue (or already there).
-    Delivered,
-    /// Not for this repo; never delivered.
-    Rejected,
-}
-
-/// Delivery receipt (`GET /api/peer-messages/{id}`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PeerMessageStatus {
-    pub id: String,
-    /// `queued`, `leased`, `delivered`, `rejected` or `expired`.
-    pub status: String,
-    #[serde(default)]
-    pub delivered_at: Option<String>,
-    #[serde(default)]
-    pub attempts: u32,
-}
-
-/// The cloud peer mailbox, abstracted so tests can drive delivery with an
-/// in-memory fake.
-pub trait PeerMailbox: Send + Sync {
-    fn send(&self, message: &PeerSend) -> Result<SendReceipt, String>;
-    fn claim(
-        &self,
-        project_ids: &[String],
-        recipient_agent_ids: &[String],
-        consumer_id: &str,
-    ) -> Result<Vec<ClaimedPeerMessage>, String>;
-    /// Claim warnings must remain visible even if some projects succeeded.
-    fn claim_report(
-        &self,
-        project_ids: &[String],
-        recipient_agent_ids: &[String],
-        consumer_id: &str,
-    ) -> Result<PeerClaim, String> {
-        self.claim(project_ids, recipient_agent_ids, consumer_id)
-            .map(|messages| PeerClaim {
-                messages,
-                denied: Vec::new(),
-                errors: Vec::new(),
-            })
-    }
-    fn ack(&self, consumer_id: &str, acks: &[(String, PeerAckOutcome)]) -> Result<(), String>;
-    fn status(&self, id: &str) -> Result<PeerMessageStatus, String>;
-    /// The machine labels (`metadata.hostname`) of `sender_ids`, from the
-    /// agent registry of `project_id` (cas-c7c7). Senders it cannot find are
-    /// left out, so their messages fall back to `sender_machine_id`.
-    fn sender_labels(
-        &self,
-        _project_id: &str,
-        _sender_ids: &[String],
-    ) -> std::collections::HashMap<String, String> {
-        std::collections::HashMap::new()
-    }
-}
-
-/// The CAS-written first line of a delivered peer message. Only a
-/// Daemon-stamped row carrying it is a peer message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerEnvelope {
-    /// Cloud peer message id.
-    pub id: String,
-    pub sender_name: String,
-    pub sender_agent_id: String,
-    pub machine: String,
-    pub session: Option<String>,
-    pub repo: String,
-    pub in_reply_to: Option<String>,
-    pub kind: Option<PeerMessageKind>,
-    /// `User` when the sender is a supervisor of another project of the same
-    /// user (cas-2a5a); `repo` is then the sender's project.
-    pub scope: PeerScope,
-    /// The sending account, present only when it is another member of the
-    /// team (cas-bb45); an own-account peer carries none.
-    pub user: Option<String>,
-}
-
-/// A sender-selected action, independent of Cloud's authenticated identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PeerMessageKind {
-    Status,
-    Ask,
-    Answer,
-    Ready,
-    Secret,
-    Blocker,
-    Receipt,
-    Quiet,
-    EpicSplitDecided,
-}
-
-impl PeerMessageKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Status => "status",
-            Self::Ask => "ask",
-            Self::Answer => "answer",
-            Self::Ready => "ready",
-            Self::Secret => "secret",
-            Self::Receipt => "receipt",
-            Self::Quiet => "quiet",
-            Self::Blocker => "blocker",
-            Self::EpicSplitDecided => "epic_split_decided",
-        }
-    }
-
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "status" => Some(Self::Status),
-            "ask" => Some(Self::Ask),
-            "answer" => Some(Self::Answer),
-            "ready" => Some(Self::Ready),
-            "secret" => Some(Self::Secret),
-            "receipt" => Some(Self::Receipt),
-            "quiet" => Some(Self::Quiet),
-            "blocker" => Some(Self::Blocker),
-            "epic_split_decided" => Some(Self::EpicSplitDecided),
-            _ => None,
-        }
-    }
-}
-
-impl PeerEnvelope {
-    pub fn wakes_idle(&self) -> bool {
-        // Peers predating intent metadata sent substantive directed mail
-        // without a kind. Preserve those wakes; explicit FYIs opt out.
-        !matches!(self.kind, Some(PeerMessageKind::Receipt | PeerMessageKind::Quiet))
-    }
-}
-
-/// Carry action intent through the existing Cloud body contract. This is
-/// routing intent, never authority: only an admitted, daemon-stamped peer
-/// envelope may use it to wake a supervisor.
-pub fn attach_message_intent(body: &str, kind: Option<&str>, blocker: bool) -> Result<String, String> {
-    let kind = kind.map(|kind| PeerMessageKind::parse(kind).ok_or_else(|| {
-        format!("unknown peer message kind '{kind}'; expected answer, status, ready, secret, ask, blocker, receipt, quiet, or epic_split_decided")
-    })).transpose()?;
-    let kind = if blocker {
-        PeerMessageKind::Blocker
-    } else {
-        // Untyped mail still wakes the peer, but only an explicit ask may
-        // hold a merge (cas-5ec1). Preserve the absence of an intent marker.
-        match kind {
-            Some(kind) => kind,
-            None => return Ok(body.to_string()),
-        }
-    };
-    Ok(format!("<cas-peer-intent kind=\"{}\"/>\n{body}", kind.as_str()))
-}
-
-pub(crate) fn split_message_intent(body: &str) -> (Option<PeerMessageKind>, &str) {
-    let Some((line, rest)) = body.split_once('\n') else {
-        return (None, body);
-    };
-    let kind = line
-        .strip_prefix("<cas-peer-intent kind=\"")
-        .and_then(|line| line.strip_suffix("\"/>"))
-        .and_then(PeerMessageKind::parse);
-    if kind.is_some() {
-        (kind, rest)
-    } else {
-        (None, body)
-    }
-}
-
-/// Render the envelope line.
-pub fn render_envelope(envelope: &PeerEnvelope) -> String {
-    render_envelope_with_ref(envelope, None)
-}
-
-fn render_envelope_with_ref(envelope: &PeerEnvelope, send_ref: Option<&str>) -> String {
-    let mut line = format!("{ENVELOPE_TAG}v=\"1\"");
-    let mut attribute = |key: &str, value: &str| {
-        line.push_str(&format!(" {key}=\"{}\"", escape(value)));
-    };
-    attribute("id", &envelope.id);
-    attribute("from", &envelope.sender_name);
-    attribute("from_agent", &envelope.sender_agent_id);
-    attribute("machine", &envelope.machine);
-    if let Some(session) = &envelope.session {
-        attribute("session", session);
-    }
-    attribute("repo", &envelope.repo);
-    if let Some(reply) = &envelope.in_reply_to {
-        attribute("in_reply_to", reply);
-    }
-    if let Some(reference) = send_ref {
-        attribute("outbox_ref", reference);
-    }
-    if let Some(kind) = envelope.kind {
-        attribute("kind", kind.as_str());
-    }
-    if envelope.scope == PeerScope::User {
-        attribute("scope", "user");
-    }
-    if let Some(user) = &envelope.user {
-        attribute("user", user);
-    }
-    line.push_str("/>");
-    line
-}
-
-/// Percent-escape the characters that could end an attribute or the line.
-pub(crate) fn escape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '%' => out.push_str("%25"),
-            '"' => out.push_str("%22"),
-            '<' => out.push_str("%3C"),
-            '>' => out.push_str("%3E"),
-            '\n' => out.push_str("%0A"),
-            '\r' => out.push_str("%0D"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-pub(crate) fn unescape(value: &str) -> String {
-    value
-        .replace("%22", "\"")
-        .replace("%3C", "<")
-        .replace("%3E", ">")
-        .replace("%0A", "\n")
-        .replace("%0D", "\r")
-        .replace("%25", "%")
-}
-
-/// Parse the envelope from the first line of `prompt`, and only there.
-pub fn parse_envelope(prompt: &str) -> Option<PeerEnvelope> {
-    parse_envelope_with_ref(prompt).map(|(envelope, _)| envelope)
-}
-
-fn parse_envelope_with_ref(prompt: &str) -> Option<(PeerEnvelope, Option<String>)> {
-    let line = prompt.lines().next()?;
-    let mut rest = line.strip_prefix(ENVELOPE_TAG)?.strip_suffix("/>")?;
-    let mut attributes = std::collections::HashMap::new();
-    loop {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            break;
-        }
-        let (key, after) = rest.split_once("=\"")?;
-        let (value, after) = after.split_once('"')?;
-        attributes.insert(key.to_string(), unescape(value));
-        rest = after;
-    }
-    (attributes.get("v")?.as_str() == "1").then_some(())?;
-    let mut take = |key: &str| attributes.remove(key).filter(|value| !value.is_empty());
-    let send_ref = take("outbox_ref").filter(|reference| outbox::valid_ref(reference));
-    Some((PeerEnvelope {
-        id: take("id")?,
-        sender_name: take("from")?,
-        sender_agent_id: take("from_agent")?,
-        machine: take("machine")?,
-        session: take("session"),
-        repo: take("repo")?,
-        in_reply_to: take("in_reply_to"),
-        kind: match take("kind") {
-            Some(kind) => Some(PeerMessageKind::parse(&kind)?),
-            None => None,
-        },
-        scope: match take("scope").as_deref() {
-            Some("user") => PeerScope::User,
-            _ => PeerScope::Project,
-        },
-        user: take("user"),
-    }, send_ref))
-}
 
 /// The local prompt for a claimed message: envelope, a readable header and
 /// the body.
@@ -481,7 +102,7 @@ pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
     } else {
         PeerMessageKind::Ask
     }));
-    let (_, send_ref, _) = outbox::summary_parts(message.summary.as_deref().unwrap_or_default());
+    let (_, send_ref, _) = summary_parts(message.summary.as_deref().unwrap_or_default());
     let envelope = render_envelope_with_ref(&PeerEnvelope {
         id: message.id.clone(),
         sender_name: message.sender_name.clone(),
@@ -534,104 +155,6 @@ pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
         name = message.sender_name,
     ) };
     format!("{envelope}\n{origin}\n{reply}{attachments}\n{body}")
-}
-
-/// A pointer a peer message carries (cas-2a5a): a published artifact, or a
-/// file at a commit in the sender's checkout. The recipient reads a file
-/// pointer directly when it is on the same machine; across machines only an
-/// artifact is readable.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PeerAttachment {
-    Artifact {
-        id: String,
-        /// Owning task for bounded fetch; absent on older v1 pointers.
-        task_id: Option<String>,
-        name: Option<String>,
-        sha256: Option<String>,
-        /// The durable cloud location, readable from any machine.
-        url: Option<String>,
-    },
-    File {
-        /// Absolute path on the sender's machine.
-        path: String,
-        /// Repo-relative path, for reading at `commit` in a clone.
-        relative: String,
-        commit: Option<String>,
-        machine: String,
-    },
-}
-
-const ATTACHMENT_TAG: &str = "<cas-peer-attachment ";
-
-impl PeerAttachment {
-    fn render(&self) -> String {
-        let mut line = format!("{ATTACHMENT_TAG}v=\"1\"");
-        let mut attribute = |key: &str, value: &str| {
-            line.push_str(&format!(" {key}=\"{}\"", escape(value)));
-        };
-        match self {
-            Self::Artifact { id, task_id, name, sha256, url } => {
-                attribute("kind", "artifact");
-                attribute("id", id);
-                if let Some(task_id) = task_id {
-                    attribute("task_id", task_id);
-                }
-                if let Some(name) = name {
-                    attribute("name", name);
-                }
-                if let Some(sha256) = sha256 {
-                    attribute("sha256", sha256);
-                }
-                if let Some(url) = url {
-                    attribute("url", url);
-                }
-            }
-            Self::File { path, relative, commit, machine } => {
-                attribute("kind", "file");
-                attribute("path", path);
-                attribute("relative", relative);
-                if let Some(commit) = commit {
-                    attribute("commit", commit);
-                }
-                attribute("machine", machine);
-            }
-        }
-        line.push_str("/>");
-        line
-    }
-
-    fn parse(line: &str) -> Option<Self> {
-        let mut rest = line.strip_prefix(ATTACHMENT_TAG)?.strip_suffix("/>")?;
-        let mut attributes = std::collections::HashMap::new();
-        loop {
-            rest = rest.trim_start();
-            if rest.is_empty() {
-                break;
-            }
-            let (key, after) = rest.split_once("=\"")?;
-            let (value, after) = after.split_once('"')?;
-            attributes.insert(key.to_string(), unescape(value));
-            rest = after;
-        }
-        (attributes.get("v")?.as_str() == "1").then_some(())?;
-        let mut take = |key: &str| attributes.remove(key).filter(|value| !value.is_empty());
-        match take("kind")?.as_str() {
-            "artifact" => Some(Self::Artifact {
-                id: take("id")?,
-                task_id: take("task_id"),
-                name: take("name"),
-                sha256: take("sha256"),
-                url: take("url"),
-            }),
-            "file" => Some(Self::File {
-                path: take("path")?,
-                relative: take("relative")?,
-                commit: take("commit"),
-                machine: take("machine")?,
-            }),
-            _ => None,
-        }
-    }
 }
 
 /// The pointer a sender's `attachment` names (cas-2a5a): a published
@@ -702,31 +225,6 @@ pub fn resolve_attachment(cas_root: &Path, raw: &str) -> Result<PeerAttachment, 
         commit,
         machine: crate::cloud::peers::machine_label_for(cas_root),
     })
-}
-
-/// Prefix `body` with one CAS-written line per attachment. Lines follow the
-/// optional intent line, so [`attach_message_intent`] wraps this result.
-pub fn attach_pointers(body: &str, attachments: &[PeerAttachment]) -> String {
-    let mut out = String::new();
-    for attachment in attachments {
-        out.push_str(&attachment.render());
-        out.push('\n');
-    }
-    out.push_str(body);
-    out
-}
-
-/// The attachment lines at the start of `body`, and the rest.
-pub fn split_attachments(mut body: &str) -> (Vec<PeerAttachment>, &str) {
-    let mut attachments = Vec::new();
-    while let Some((line, rest)) = body.split_once('\n') {
-        let Some(attachment) = PeerAttachment::parse(line) else {
-            break;
-        };
-        attachments.push(attachment);
-        body = rest;
-    }
-    (attachments, body)
 }
 
 fn render_attachments(attachments: &[PeerAttachment], project_id: &str) -> String {
@@ -1554,7 +1052,7 @@ fn deliver_claimed_with_history(
             machine_of(message),
             message.other_user().map(|user| format!(" (for {user})")).unwrap_or_default(),
             message.summary.as_deref()
-                .map(|summary| outbox::summary_parts(summary).0)
+                .map(|summary| summary_parts(summary).0)
                 .filter(|summary| !summary.trim().is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| message.body.chars().take(60).collect())
@@ -1841,7 +1339,7 @@ pub fn reply_to_peer_row(
             format!("{}@{}", envelope.sender_name, envelope.machine),
         ),
     };
-    let summary = outbox::reply_summary(summary, send_ref.as_deref());
+    let summary = reply_summary(summary, send_ref.as_deref());
     let receipt = send_scoped(
         cas_root,
         sender_agent_id,
@@ -1865,304 +1363,6 @@ pub fn http_mailbox(cas_root: &Path) -> Option<HttpPeerMailbox> {
     let config = crate::cloud::CloudConfig::load_from_cas_dir(cas_root).ok()?;
     let token = config.token.as_deref().filter(|token| !token.is_empty())?;
     Some(HttpPeerMailbox::new(&config.endpoint, token))
-}
-
-/// `PeerMailbox` over Cassy Cloud HTTP.
-#[derive(Clone)]
-pub struct HttpPeerMailbox {
-    endpoint: String,
-    token: String,
-    retry_at: std::sync::Arc<std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>>,
-}
-
-/// Never prints the bearer token (cas-144c).
-impl std::fmt::Debug for HttpPeerMailbox {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HttpPeerMailbox")
-            .field("endpoint", &self.endpoint)
-            .field("token", &"[REDACTED]")
-            .finish()
-    }
-}
-
-impl HttpPeerMailbox {
-    pub fn new(endpoint: &str, token: &str) -> Self {
-        Self {
-            endpoint: endpoint.trim_end_matches('/').to_string(),
-            token: token.to_string(),
-            retry_at: Default::default(),
-        }
-    }
-}
-
-impl HttpPeerMailbox {
-    fn url(&self, suffix: &str) -> String {
-        format!("{}/api/peer-messages{suffix}", self.endpoint)
-    }
-
-    fn read<T: serde::de::DeserializeOwned>(
-        what: &str,
-        response: Result<ureq::Response, ureq::Error>,
-    ) -> Result<T, String> {
-        match response {
-            Ok(response) => response
-                .into_json()
-                .map_err(|error| format!("{what}: unreadable response: {error}")),
-            Err(error) => Err(super::rate_limit::Failure::from_http(what, error).cause),
-        }
-    }
-
-    fn post(&self, suffix: &str, body: serde_json::Value) -> Result<ureq::Response, ureq::Error> {
-        self.post_with_timeout(&self.request(suffix), body, MAILBOX_TIMEOUT)
-    }
-
-    fn request(&self, suffix: &str) -> ureq::Request {
-        crate::cloud::mutation_request("POST", &self.url(suffix))
-            .set("Authorization", &format!("Bearer {}", self.token))
-    }
-
-    /// Later chunks and ACKs share the server cooldown. A local refusal
-    /// retains earlier claimed bodies and gives retries the remaining delay.
-    fn cooldown(&self) -> Option<ureq::Error> {
-        let delay = self.retry_after()?;
-        let seconds = delay
-            .as_secs()
-            .saturating_add(u64::from(delay.subsec_nanos() != 0));
-        let response = format!(
-            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {seconds}\r\nContent-Length: 0\r\n\r\n"
-        )
-        .parse::<ureq::Response>()
-        .expect("static rate-limit response with integer header");
-        Some(ureq::Error::Status(429, response))
-    }
-
-    fn observe(
-        &self,
-        result: Result<ureq::Response, ureq::Error>,
-    ) -> Result<ureq::Response, ureq::Error> {
-        if let Err(ureq::Error::Status(429, ref response)) = result
-            && let Some(delay) = super::rate_limit::retry_after(response)
-        {
-            let until = chrono::Duration::from_std(delay)
-                .ok()
-                .and_then(|delay| chrono::Utc::now().checked_add_signed(delay))
-                .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::seconds(
-                    super::rate_limit::MAX_RETRY_AFTER.as_secs() as i64));
-            let mut current = self.retry_at.lock().expect("mailbox retry clock");
-            *current = Some(current.map_or(until, |previous| previous.max(until)));
-        }
-        result
-    }
-
-    fn post_with_timeout(
-        &self,
-        request: &ureq::Request,
-        body: serde_json::Value,
-        timeout: Duration,
-    ) -> Result<ureq::Response, ureq::Error> {
-        if let Some(error) = self.cooldown() {
-            return Err(error);
-        }
-        self.observe(
-            request.clone()
-                .timeout(timeout)
-                .cloud_send_json(body),
-        )
-    }
-
-    pub(crate) fn retry_after(&self) -> Option<Duration> {
-        self.retry_at
-            .lock()
-            .expect("mailbox retry clock")
-            .and_then(|until| (until - chrono::Utc::now()).to_std().ok())
-    }
-}
-
-/// `POST /api/peer-messages/claim` response.
-#[derive(Deserialize)]
-pub struct PeerClaim {
-    pub messages: Vec<ClaimedPeerMessage>,
-    #[serde(default)]
-    pub denied: Vec<String>,
-    /// Local transport failures from individual claim batches. Successful
-    /// batches remain available for admission and ACK even when another fails.
-    #[serde(skip)]
-    pub errors: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct AckResponse {
-    results: Vec<AckResult>,
-}
-#[derive(Deserialize)]
-struct AckResult {
-    id: String,
-    status: u16,
-}
-
-impl PeerMailbox for HttpPeerMailbox {
-    fn sender_labels(
-        &self,
-        project_id: &str,
-        sender_ids: &[String],
-    ) -> std::collections::HashMap<String, String> {
-        if self.retry_after().is_some() {
-            return std::collections::HashMap::new();
-        }
-        let response = ureq::get(&format!("{}/api/agents", self.endpoint))
-            .timeout(MAILBOX_TIMEOUT)
-            .set("Authorization", &format!("Bearer {}", self.token))
-            .query("project", project_id)
-            .query("limit", "500")
-            .cloud_call();
-        let Ok(listing) = Self::read::<serde_json::Value>("agent list", response) else {
-            return std::collections::HashMap::new();
-        };
-        listing["agents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|agent| {
-                let id = agent["id"].as_str()?;
-                let label = agent["metadata"][crate::cloud::peers::META_HOSTNAME]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|label| !label.is_empty())?;
-                sender_ids
-                    .iter()
-                    .any(|sender| sender == id)
-                    .then(|| (id.to_string(), label.to_string()))
-            })
-            .collect()
-    }
-
-    fn send(&self, message: &PeerSend) -> Result<SendReceipt, String> {
-        let body = serde_json::to_value(message).map_err(|error| error.to_string())?;
-        Self::read("peer message", self.post("", body))
-    }
-
-    fn claim(
-        &self,
-        project_ids: &[String],
-        recipient_agent_ids: &[String],
-        consumer_id: &str,
-    ) -> Result<Vec<ClaimedPeerMessage>, String> {
-        let batch = self.claim_report(project_ids, recipient_agent_ids, consumer_id)?;
-        if !batch.errors.is_empty() {
-            return Err(batch.errors.join("; "));
-        }
-        if batch.denied.is_empty() {
-            Ok(batch.messages)
-        } else {
-            Err(format!(
-                "peer message claim denied projects: {}",
-                batch.denied.join(", ")
-            ))
-        }
-    }
-
-    fn claim_report(
-        &self,
-        project_ids: &[String],
-        recipient_agent_ids: &[String],
-        consumer_id: &str,
-    ) -> Result<PeerClaim, String> {
-        let mut combined = PeerClaim {
-            messages: Vec::new(),
-            denied: Vec::new(),
-            errors: Vec::new(),
-        };
-        for projects in project_ids.chunks(50) {
-            for recipients in recipient_agent_ids.chunks(50) {
-                let batch = Self::read::<PeerClaim>("peer message claim", self.post("/claim", serde_json::json!({
-                    "project_ids":projects,"recipient_agent_ids":recipients,"consumer_id":consumer_id,
-                    // cas-2a5a: also this user's other projects' supervisors
-                    // (petra-stella-cloud#162); older servers ignore it.
-                    "scopes":["project","user"],
-                    "max":CLAIM_MAX,"lease_secs":LEASE_SECS,
-                })));
-                match batch {
-                    Ok(batch) => {
-                        combined.messages.extend(batch.messages);
-                        combined.denied.extend(batch.denied);
-                    }
-                    Err(error) => combined.errors.push(error),
-                }
-            }
-        }
-        combined.denied.sort();
-        combined.denied.dedup();
-        Ok(combined)
-    }
-
-    fn ack(&self, consumer_id: &str, acks: &[(String, PeerAckOutcome)]) -> Result<(), String> {
-        let mut errors = Vec::new();
-        for batch in acks.chunks(50) {
-            let items: Vec<_> = batch
-                .iter()
-                .map(|(id, outcome)| serde_json::json!({"id":id,"outcome":outcome}))
-                .collect();
-            let request = self.request("/ack");
-            let response: AckResponse = Self::read(
-                "peer message ack",
-                super::rate_limit::call(MAILBOX_TIMEOUT, |left| {
-                    self.post_with_timeout(
-                        &request,
-                        serde_json::json!({"consumer_id":consumer_id,"acks":items}),
-                        left,
-                    )
-                }),
-            )?;
-            if response.results.len() != batch.len() {
-                return Err("peer message ack: incomplete per-item receipt".into());
-            }
-            for ((id, outcome), result) in batch.iter().zip(response.results) {
-                if result.id != *id {
-                    errors.push(format!(
-                        "peer message ack: expected {id}, received {}",
-                        result.id
-                    ));
-                    continue;
-                }
-                match result.status {
-                    200 => {}
-                    409 => {
-                        let expected = match outcome {
-                            PeerAckOutcome::Delivered => "delivered",
-                            PeerAckOutcome::Rejected => "rejected",
-                        };
-                        match self.status(id) {
-                            Ok(status) if status.status==expected=>{},
-                            Ok(status)=>errors.push(format!("peer message ack {id} refused (409): status is {}, expected {expected}",status.status)),
-                            Err(error)=>errors.push(format!("peer message ack {id} refused (409): {error}")),
-                        }
-                    }
-                    429 => errors.push(format!("peer message ack {id}: rate limited (429)")),
-                    code => errors.push(format!("peer message ack {id} refused ({code})")),
-                }
-            }
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("; "))
-        }
-    }
-
-    fn status(&self, id: &str) -> Result<PeerMessageStatus, String> {
-        if let Some(error) = self.cooldown() {
-            return Err(super::rate_limit::Failure::from_http("peer message status", error).cause);
-        }
-        Self::read(
-            "peer message status",
-            self.observe(
-                ureq::get(&self.url(&format!("/{id}")))
-                    .timeout(MAILBOX_TIMEOUT)
-                    .set("Authorization", &format!("Bearer {}", self.token))
-                    .cloud_call(),
-            ),
-        )
-    }
 }
 
 #[cfg(test)]

@@ -30,6 +30,7 @@ use tracing::{debug, info, warn};
 use crate::config::WorktreesConfig;
 use crate::store::known_repos::host_cas_dir;
 use crate::worktree::discovery::list_tracked_repos;
+use crate::worktree::integration;
 use crate::worktree::sweep::{
     live_owner, registered_agents, resolve_parent_branch, unmerged_count,
 };
@@ -311,10 +312,7 @@ fn classify_and_act(
     if let Some(worker) = live_owner(agents, worktree_path) {
         return Ok(OpportunisticOutcome::LiveOwner { worker });
     }
-    crate::ui::factory::server_registry::ensure_worktree_unused_by_shared_servers(
-        &repo_root.join(".cas"),
-        worktree_path,
-    )?;
+    integration::ensure_worktree_unused_by_shared_servers(&repo_root.join(".cas"), worktree_path)?;
     let links = scan_project_node_modules_symlinks_into(worktree_path, repo_root);
     if !links.is_empty() {
         return Ok(OpportunisticOutcome::InboundSymlinksBlocked { links });
@@ -351,11 +349,7 @@ fn has_uncommitted_changes(worktree_path: &Path) -> std::io::Result<bool> {
 
 fn remove_worktree(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()> {
     remove_worktree_dir(repo_root, worktree_path)?;
-    // cas-8256: a removed worktree's code-index copy goes with it.
-    crate::daemon::canonical_code_index::purge_removed_worktree_code_index(
-        repo_root,
-        worktree_path,
-    );
+    integration::after_worktree_removed(repo_root, worktree_path);
     Ok(())
 }
 

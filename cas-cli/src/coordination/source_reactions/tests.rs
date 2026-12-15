@@ -159,7 +159,7 @@ fn posted(args: &Value) -> Value {
 
 #[test]
 fn source_reaction_lifecycle_reconciles_source_posts() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let world = World::new();
     let sha = world.delivery();
     let mut observed = vec!["eyes".to_string(), "pick".to_string()];
@@ -318,7 +318,7 @@ fn source_reaction_lifecycle_reconciles_source_posts() {
 
 #[test]
 fn source_reaction_retry_preserves_partial_receipts_and_reloads_state() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let world = World::new();
     world.status(TaskStatus::InProgress);
     let limited = json!({"ok":false,"error":{"code":"rate_limited","retryable":true,"retry_after_seconds":120}});
@@ -474,7 +474,7 @@ fn source_reaction_retry_preserves_partial_receipts_and_reloads_state() {
 
 #[test]
 fn source_reaction_authority_and_identity_fences() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let world = World::new();
     let agents = crate::store::open_agent_store(&world.root).unwrap();
     let mut agent = agents.get("sup").unwrap();
@@ -604,7 +604,7 @@ fn source_reaction_authority_and_identity_fences() {
 
 #[test]
 fn source_reaction_deadline_defers_remaining_calls() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let world = World::new();
     world.status(TaskStatus::InProgress);
     let clock = std::cell::Cell::new(world.now);

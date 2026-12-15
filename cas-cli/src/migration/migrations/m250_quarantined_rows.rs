@@ -6,8 +6,21 @@
 //! was, which is what makes the quarantine reversible and what keeps a re-pull
 //! from resurfacing the row.
 
-use crate::cloud::QUARANTINED_ROW_STATEMENTS;
 use crate::migration::{Migration, Subsystem};
+
+/// DDL for the quarantine ledger. Shared by the queue schema (fresh databases)
+/// and migration 250 (existing ones).
+pub const QUARANTINED_ROW_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS quarantined_rows (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        quarantined_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_quarantined_rows_entity_type
+        ON quarantined_rows(entity_type)",
+];
 
 pub const MIGRATION: Migration = Migration {
     id: 250,

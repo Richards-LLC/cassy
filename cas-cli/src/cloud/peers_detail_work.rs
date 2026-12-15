@@ -3,6 +3,13 @@ use super::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+use snapshot::{MAX_PRS, MAX_SNAPSHOT_BYTES, SplitSnapshot};
+pub(crate) use snapshot::PrSnapshot;
+pub use snapshot::{PeerPr, PeerSplit};
+
+pub(crate) const PR_META: &str = "peer_prs_v1";
+const SPLIT_META: &str = "peer_splits_v1";
+
 /// A section's evidence age is independent of the supervisor's heartbeat.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ObservationStatus {
@@ -31,45 +38,85 @@ impl ObservationStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PeerPr {
-    pub url: Option<String>,
-    pub head_sha: String,
-    pub branch: String,
-    pub number: u64,
-    pub state: String,
-    pub in_merge_queue: bool,
-}
+mod snapshot {
+    //! Bounded peer inventory snapshots stored locally and carried in presence metadata.
 
-/// The existing CI poll supplies these records. The timestamp never advances
-/// merely because presence heartbeats succeeded. No task locks are published.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct PrSnapshot {
-    pub observed_at: DateTime<Utc>,
-    pub truncated: bool,
-    pub prs: Vec<PeerPr>,
-}
+    use chrono::{DateTime, Utc};
+    use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub(crate) const PR_META: &str = "peer_prs_v1";
-const MAX_SNAPSHOT_BYTES: u64 = 32 * 1024;
-const MAX_PRS: usize = 100;
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct PeerPr {
+        pub url: Option<String>,
+        pub head_sha: String,
+        pub branch: String,
+        pub number: u64,
+        pub state: String,
+        pub in_merge_queue: bool,
+    }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PeerSplit {
-    pub id: String,
-    pub epic_id: String,
-    pub peer_agent_id: String,
-    pub state: String,
-    pub mine: Vec<String>,
-    pub theirs: Vec<String>,
-    pub expires_at: DateTime<Utc>,
-    pub target_branch: Option<String>,
-}
+    /// The existing CI poll supplies these records. The timestamp never advances
+    /// merely because presence heartbeats succeeded. No task locks are published.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub(crate) struct PrSnapshot {
+        pub observed_at: DateTime<Utc>,
+        pub truncated: bool,
+        pub prs: Vec<PeerPr>,
+    }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SplitSnapshot {
-    observed_at: DateTime<Utc>,
-    splits: Vec<PeerSplit>,
+    pub(super) const MAX_SNAPSHOT_BYTES: u64 = 32 * 1024;
+    pub(super) const MAX_PRS: usize = 100;
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct PeerSplit {
+        pub id: String,
+        pub epic_id: String,
+        pub peer_agent_id: String,
+        pub state: String,
+        pub mine: Vec<String>,
+        pub theirs: Vec<String>,
+        pub expires_at: DateTime<Utc>,
+        pub target_branch: Option<String>,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub(super) struct SplitSnapshot {
+        pub(super) observed_at: DateTime<Utc>,
+        pub(super) splits: Vec<PeerSplit>,
+    }
+
+    pub(super) fn decode<T: DeserializeOwned>(raw: &str) -> Option<T> {
+        (raw.len() as u64 <= MAX_SNAPSHOT_BYTES)
+            .then(|| serde_json::from_str(raw).ok())
+            .flatten()
+    }
+
+    impl SplitSnapshot {
+        pub(super) fn encode(self) -> Option<String> {
+            serde_json::to_string(&self)
+                .ok()
+                .filter(|raw| raw.len() as u64 <= MAX_SNAPSHOT_BYTES)
+        }
+    }
+
+    pub(super) fn encode_prs(mut prs: Vec<PeerPr>, now: DateTime<Utc>) -> Option<Vec<u8>> {
+        let mut truncated = prs.len() >= MAX_PRS; // existing GitHub query has first:100
+        prs.truncate(MAX_PRS);
+        loop {
+            let snapshot = PrSnapshot {
+                observed_at: now,
+                truncated,
+                prs: prs.clone(),
+            };
+            let bytes = serde_json::to_vec(&snapshot).ok()?;
+            if bytes.len() as u64 <= MAX_SNAPSHOT_BYTES {
+                return Some(bytes);
+            }
+            truncated = true;
+            if prs.pop().is_none() {
+                return None;
+            }
+        }
+    }
 }
 
 fn read_snapshot(root: &Path) -> Option<String> {
@@ -88,32 +135,16 @@ fn read_snapshot(root: &Path) -> Option<String> {
 /// observed recently. Reads the local snapshot only.
 pub(crate) fn local_open_prs(root: &Path) -> Vec<PeerPr> {
     read_snapshot(root)
-        .and_then(|raw| serde_json::from_str::<PrSnapshot>(&raw).ok())
+        .and_then(|raw| snapshot::decode::<PrSnapshot>(&raw))
         .filter(|snapshot| ObservationStatus::observed(snapshot.observed_at, Utc::now()).state == "ready")
         .map_or_else(Vec::new, |snapshot| snapshot.prs)
 }
 
 /// Called only from the CI watcher's existing blocking job. Retain actual PR
 /// URLs/head/queue evidence, without adding any remote request to the poll.
-pub(crate) fn save_pr_snapshot(root: &Path, mut prs: Vec<PeerPr>, now: DateTime<Utc>) {
-    let mut truncated = prs.len() >= MAX_PRS; // existing GitHub query has first:100
-    prs.truncate(MAX_PRS);
-    let bytes = loop {
-        let snapshot = PrSnapshot {
-            observed_at: now,
-            truncated,
-            prs: prs.clone(),
-        };
-        let Ok(bytes) = serde_json::to_vec(&snapshot) else {
-            return;
-        };
-        if bytes.len() as u64 <= MAX_SNAPSHOT_BYTES {
-            break bytes;
-        }
-        truncated = true;
-        if prs.pop().is_none() {
-            return;
-        }
+pub(crate) fn save_pr_snapshot(root: &Path, prs: Vec<PeerPr>, now: DateTime<Utc>) {
+    let Some(bytes) = snapshot::encode_prs(prs, now) else {
+        return;
     };
     let path = root.join("peer-pr-observations.json");
     let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
@@ -166,7 +197,7 @@ pub(crate) fn presence_agent(root: &Path, agent: &crate::types::Agent) -> crate:
         agent.metadata.insert(PR_META.into(), String::new());
         agent
             .metadata
-            .insert("peer_splits_v1".into(), String::new());
+            .insert(SPLIT_META.into(), String::new());
         return agent;
     }
     agent
@@ -217,11 +248,10 @@ pub(crate) fn presence_agent(root: &Path, agent: &crate::types::Agent) -> crate:
                 })
                 .collect(),
         })
-        .and_then(|s| serde_json::to_string(&s).ok())
-        .filter(|s| s.len() as u64 <= MAX_SNAPSHOT_BYTES);
+        .and_then(SplitSnapshot::encode);
     agent
         .metadata
-        .insert("peer_splits_v1".into(), splits.unwrap_or_default());
+        .insert(SPLIT_META.into(), splits.unwrap_or_default());
     agent
 }
 
@@ -342,9 +372,8 @@ pub(super) fn inventory(
         return;
     }
     if let Some(snapshot) = owner
-        .and_then(|a| meta(a, "peer_splits_v1"))
-        .filter(|s| s.len() as u64 <= MAX_SNAPSHOT_BYTES)
-        .and_then(|s| serde_json::from_str::<SplitSnapshot>(s).ok())
+        .and_then(|a| meta(a, SPLIT_META))
+        .and_then(snapshot::decode::<SplitSnapshot>)
     {
         work.splits_status = ObservationStatus::observed(snapshot.observed_at, now);
         work.splits = snapshot.splits;
@@ -412,8 +441,7 @@ pub(super) fn inventory(
     );
     let snapshot = owner
         .and_then(|a| meta(a, PR_META))
-        .filter(|s| s.len() as u64 <= MAX_SNAPSHOT_BYTES)
-        .and_then(|s| serde_json::from_str::<PrSnapshot>(s).ok())
+        .and_then(snapshot::decode::<PrSnapshot>)
         .filter(|s| s.prs.len() <= MAX_PRS);
     if let Some(snapshot) = snapshot {
         work.prs_status = ObservationStatus::observed(snapshot.observed_at, now);

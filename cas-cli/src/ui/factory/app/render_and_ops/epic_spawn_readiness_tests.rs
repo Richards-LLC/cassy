@@ -75,7 +75,7 @@ pub(super) fn with_fixture(check: impl FnOnce(&mut Fixture)) {
 pub(super) fn with_fixture_env(extra_env: &[(&str, &str)], check: impl FnOnce(&mut Fixture)) {
     let temp = tempfile::TempDir::new().unwrap();
     let home = tempfile::TempDir::new().unwrap();
-    let mut _env = crate::test_support::TestEnvGuard::with_vars(&[
+    let mut _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("HOME", home.path().to_str().unwrap()),
         ("XDG_CONFIG_HOME", home.path().join(".config").to_str().unwrap()),
         ("CAS_FACTORY_SESSION", "bfa1-round2"),

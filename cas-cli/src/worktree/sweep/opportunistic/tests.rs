@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::config::WorktreesConfig;
 use crate::store::KnownRepoStore;
 use crate::store::known_repos::{ensure_host_schema, open_host_known_repo_store};
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use crate::worktree::sweep::opportunistic::{
     OpportunisticOutcome, debounce_file, is_due, log_file, run_forced, run_if_due,
 };

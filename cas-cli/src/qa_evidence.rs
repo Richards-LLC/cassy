@@ -2461,4 +2461,5 @@ pub fn run_close_gate_with_write_dir(
 }
 
 #[cfg(test)]
+#[path = "qa_evidence_tests.rs"]
 mod tests;

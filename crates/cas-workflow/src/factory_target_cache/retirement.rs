@@ -288,7 +288,17 @@ pub(super) fn registered_live_owner(cas_root: &Path, worktree: &Path) -> io::Res
     }))
 }
 
-pub fn retire(
+#[cfg(any(test, feature = "test-support"))]
+pub fn retire_idle_worker_for_tests(
+    cas_root: &Path,
+    worktree: &Path,
+    artifacts: &Path,
+    task_id: Option<&str>,
+) -> io::Result<bool> {
+    retire(cas_root, worktree, artifacts, None, task_id, |_, _, _| false, |_, _| Ok(false))
+}
+
+fn retire(
     cas_root: &Path,
     worktree: &Path,
     artifacts: &Path,

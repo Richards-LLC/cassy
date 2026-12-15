@@ -85,7 +85,7 @@ fn release_preview_reuses_parallel_proofs_with_identical_outcomes_cas_b7be() {
             env.set("GIT_TRACE2_EVENT", &trace);
             let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
             assert!(inventory.exceptions.is_empty(), "{:?}", inventory.exceptions);
-            let outcomes = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+            let outcomes = crate::cli::root_workflow_hooks::preview_release(&root, &repo, &inventory).unwrap();
             assert_eq!(outcomes.len(), members);
             assert!(outcomes.values().all(|outcome| matches!(outcome,
                 crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose::Held(code)

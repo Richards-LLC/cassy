@@ -99,7 +99,7 @@ fn release_cas_core(core: &(dyn Any + Send + Sync)) -> &CasCore {
 
 /// `crate::release_reconcile::preview_release` in this application's
 /// merge-close outcome, for callers that read `CassyMergeClose`.
-pub fn preview_release(
+pub(crate) fn preview_release(
     root: &Path,
     repo: &Path,
     inventory: &ReleaseInventory,

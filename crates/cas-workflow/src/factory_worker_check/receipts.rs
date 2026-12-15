@@ -842,9 +842,6 @@ pub(super) fn normalize_repo_path(base: &str, path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Write the receipt a passing targeted run leaves, for tests of the gates
-/// that read it (cas-b38a).
-#[cfg(any(test, feature = "test-support"))]
 /// [`record_passing_test_for_tests`] with the selected-test log a capped
 /// run leaves beside its receipt.
 #[cfg(any(test, feature = "test-support"))]
@@ -870,6 +867,8 @@ pub fn record_passing_test_with_log_for_tests(
     std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
 }
 
+/// Write the receipt a passing targeted run leaves, for tests of the gates
+/// that read it (cas-b38a).
 #[cfg(any(test, feature = "test-support"))]
 pub fn record_passing_test_for_tests(
     cas_root: &Path,

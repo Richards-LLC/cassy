@@ -64,25 +64,36 @@ fn private_home() -> hub_fixture::PrivateHubTempDir {
     hub_fixture::private_hub_tempdir()
 }
 
-/// Reserve an established client's local port, which cannot accept new
-/// connections. A merely bound, non-listening socket times out on macOS;
-/// this connected socket instead rejects unrelated connections on both OSes.
-/// Keeping both ends open excludes the port from automatic ephemeral allocation
-/// without any close/rebind window. This does not exclude an explicit bind with
-/// SO_REUSEADDR, which macOS permits over an established connection.
+/// Bind the client before connecting so Linux cannot reuse its port as a
+/// probe's source port and connect to itself. Keep the established pair open
+/// because a bound-only socket times out on macOS instead of refusing.
+/// macOS can still explicitly rebind the port with SO_REUSEADDR.
 #[cfg(unix)]
 fn reserve_refused_loopback_port() -> (u16, (TcpStream, TcpStream)) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let listener_addr = listener.local_addr().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()
+        .unwrap();
+    let client = runtime.block_on(async {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        socket
+            .connect(listener_addr)
+            .await
+            .unwrap()
+            .into_std()
+            .unwrap()
+    });
     let (peer, _) = listener.accept().unwrap();
-    let port = client.local_addr().unwrap().port();
-    let endpoint = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let endpoint = client.local_addr().unwrap();
+    let probe = TcpStream::connect_timeout(&endpoint, Duration::from_secs(1));
     assert!(
-        TcpStream::connect_timeout(&endpoint, Duration::from_millis(100))
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused),
-        "reserved loopback target must be connection-refused"
+        matches!(&probe, Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused),
+        "expected connection refusal from reserved loopback target {endpoint}, got {probe:?}"
     );
-    (port, (client, peer))
+    (endpoint.port(), (client, peer))
 }
 
 #[cfg(unix)]

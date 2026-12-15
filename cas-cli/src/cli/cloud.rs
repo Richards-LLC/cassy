@@ -67,6 +67,8 @@ pub(crate) use team::{
 #[cfg(test)]
 mod purge_foreign_safety_tests;
 #[cfg(test)]
+mod syncer_integration_tests;
+#[cfg(test)]
 mod team_cmd_tests;
 
 #[derive(Subcommand)]

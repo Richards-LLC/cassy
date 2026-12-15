@@ -257,13 +257,13 @@ mod tests {
     use super::*;
 
     fn fixture() -> (
-        crate::test_support::TestEnvGuard,
+        crate::test_env_guard::TestEnvGuard,
         PathBuf,
         PathBuf,
         cas_types::Task,
         TargetCachePolicy,
     ) {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = env.home().canonicalize().unwrap().join("repo");
         let cas = crate::store::init_cas_dir(&repo).unwrap();
         let scratch = env.home().canonicalize().unwrap().join("scratch");

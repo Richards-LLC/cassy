@@ -11,7 +11,7 @@ pub(super) const INTENTIONAL_PARK: &str = "COALESCE(last_outcome = 'parked' AND 
 
 /// These verdicts can recover only after a fresh scoped inventory and local
 /// ownership check. Unknown/permanent server refusals keep their explicit retry.
-pub(crate) fn dependency_repair_reason(reason: &str) -> bool {
+pub fn dependency_repair_reason(reason: &str) -> bool {
     matches!(reason, "orphan_dependency" | "dependency_endpoint_unavailable"
         | "dependency_endpoint_deleted" | "dependency_endpoint_moved"
         | "dependency_endpoint_foreign")
@@ -30,7 +30,7 @@ pub(super) const EDGE_AWAITS_PENDING_ENDPOINT: &str = "(q.entity_type = 'task_de
               CASE WHEN json_valid(q.payload) THEN json_extract(q.payload, '$.to_id') END)))";
 
 impl SyncQueue {
-    pub(crate) fn park_intentionally(
+    pub fn park_intentionally(
         &self,
         id: i64,
         reason: &str,
@@ -41,7 +41,7 @@ impl SyncQueue {
 
     /// [`Self::park_intentionally`] with a fuller diagnostic than the bare
     /// reason, so reason-scoped retries can also match the cause it names.
-    pub(crate) fn park_intentionally_with_error(
+    pub fn park_intentionally_with_error(
         &self,
         id: i64,
         reason: &str,
@@ -65,7 +65,7 @@ impl SyncQueue {
 
     /// Classify old client diagnostics even when every row is already terminal
     /// and the push has no pending work. Never infer an origin from this root.
-    pub(crate) fn classify_unattributed_origin_parks(
+    pub fn classify_unattributed_origin_parks(
         &self,
         team: &str,
         max_retries: i32,
@@ -111,7 +111,7 @@ impl SyncQueue {
     /// Caller holds the task mutation lock while loading endpoint snapshots.
     /// Existing deletes, moves and newer task outbox writes always win. This
     /// transaction either stages the missing tasks and edge, or parks the edge.
-    pub(crate) fn stage_healed_dependency(
+    pub fn stage_healed_dependency(
         &self,
         id: &str,
         payload: &str,
@@ -204,7 +204,7 @@ impl SyncQueue {
     /// retried, so the edge waits. A terminally parked endpoint will not be
     /// retried until an operator acts, so waiting on it would hold the edge
     /// in the pending queue forever; the caller parks the edge instead.
-    pub(crate) fn dependency_endpoint_state(
+    pub fn dependency_endpoint_state(
         &self,
         from: &str,
         to: &str,
@@ -242,7 +242,7 @@ impl SyncQueue {
 /// Outbox state of a dependency edge's endpoint tasks; see
 /// [`SyncQueue::dependency_endpoint_state`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DependencyEndpointState {
+pub enum DependencyEndpointState {
     /// Neither endpoint has a queued row: the edge may be sent.
     Clear,
     /// An endpoint row is still pending: the edge waits for it.

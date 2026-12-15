@@ -1,9 +1,9 @@
-pub(crate) struct Found {
-    pub(crate) field: &'static str,
-    pub(crate) kind: &'static str,
+pub struct Found {
+    pub field: &'static str,
+    pub kind: &'static str,
 }
 
-pub(crate) fn find(title: Option<&str>, content: Option<&str>) -> Option<Found> {
+pub fn find(title: Option<&str>, content: Option<&str>) -> Option<Found> {
     [("title", title), ("content", content)]
         .into_iter()
         .find_map(|(field, text)| {
@@ -11,7 +11,7 @@ pub(crate) fn find(title: Option<&str>, content: Option<&str>) -> Option<Found> 
         })
 }
 
-pub(crate) fn refusal(found: &Found, outcome: &str) -> String {
+pub fn refusal(found: &Found, outcome: &str) -> String {
     format!(
         "Nothing was {outcome}: the memory's {} holds {}. Memories are searched, synced and \
          shared, so credentials do not belong in them. Keep the value in the secret store: ask \

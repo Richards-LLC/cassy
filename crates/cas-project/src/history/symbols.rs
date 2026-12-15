@@ -422,7 +422,7 @@ pub fn run_symbol_mapping_pass(
     }
 }
 
-pub(crate) fn map_with_store(
+pub fn map_with_store(
     store: &SqliteHistoryStore,
     repo_root: &Path,
     repository: &str,

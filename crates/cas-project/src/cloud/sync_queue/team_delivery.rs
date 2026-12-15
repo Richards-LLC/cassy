@@ -119,7 +119,7 @@ fn remove_with_receipt(conn: &Connection, id: i64) -> Result<(), CasError> {
 }
 
 impl SyncQueue {
-    pub(crate) fn personal_delivery_snapshots(&self) -> Result<Vec<QueuedSync>, CasError> {
+    pub fn personal_delivery_snapshots(&self) -> Result<Vec<QueuedSync>, CasError> {
         personal_rows(&self.conn.lock().unwrap())
     }
 
@@ -127,7 +127,7 @@ impl SyncQueue {
     /// snapshot. Caller must have an itemized inserted/updated response for the
     /// exact transmitted value. LWW and aggregate acknowledgements never call
     /// this method. Any transformation of the queued JSON fails closed.
-    pub(crate) fn acknowledge_team_write(
+    pub fn acknowledge_team_write(
         &self,
         item: &QueuedSync,
         transmitted: &serde_json::Value,

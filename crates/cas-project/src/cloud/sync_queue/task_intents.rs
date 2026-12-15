@@ -106,7 +106,7 @@ fn process_shared_lock(path: PathBuf) -> Arc<ProcessSharedLock> {
     }))
 }
 
-pub(crate) struct SharedTaskSyncLease(Arc<ProcessSharedLock>);
+pub struct SharedTaskSyncLease(Arc<ProcessSharedLock>);
 
 impl SharedTaskSyncLease {
     /// Waits only behind an exclusive holder, a pre-GH #1165 binary; every
@@ -182,7 +182,7 @@ impl Drop for SharedTaskSyncLease {
 /// A live mutation: the process-wide shared lease plus the exclusive stripe
 /// of every entity it mutates. The operating system releases both after a
 /// crash.
-pub(crate) struct TaskSyncMutationGuard {
+pub struct TaskSyncMutationGuard {
     stripes: Vec<File>,
     _shared: SharedTaskSyncLease,
 }
@@ -199,7 +199,7 @@ impl Drop for TaskSyncMutationGuard {
 
 /// A reconcile's claim on one entity, taken non-blocking and only while the
 /// reconcile already owns the SQLite write lock.
-pub(crate) struct TaskSyncReconcileLease {
+pub struct TaskSyncReconcileLease {
     stripe: File,
     global: File,
 }
@@ -215,13 +215,13 @@ impl Drop for TaskSyncReconcileLease {
 /// Whether a fulfillment runs for a mutator that already holds the entity's
 /// mutation lease, or for reconciliation, which must never wait on a lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TaskSyncFulfillMode {
+pub enum TaskSyncFulfillMode {
     Mutation,
     Reconcile,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TaskSyncIntent {
+pub struct TaskSyncIntent {
     pub id: i64,
     pub mutation_id: String,
     pub entity_id: String,
@@ -239,7 +239,7 @@ pub(crate) struct TaskSyncIntent {
 /// Resolution keeps the original intent row and captured revision/receipt
 /// evidence in place; it only removes that row from automatic replay.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct TaskSyncRecoveryRecord {
+pub struct TaskSyncRecoveryRecord {
     pub intent_id: i64,
     pub mutation_id: String,
     pub entity_id: String,
@@ -255,7 +255,7 @@ pub(crate) struct TaskSyncRecoveryRecord {
     pub resolution_evidence: Option<String>,
 }
 
-pub(crate) struct TaskSyncPayload {
+pub struct TaskSyncPayload {
     pub payload: String,
     pub current_project_id: Option<String>,
     pub current_team_id: Option<String>,
@@ -263,7 +263,7 @@ pub(crate) struct TaskSyncPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TaskSyncFulfillResult {
+pub enum TaskSyncFulfillResult {
     Fulfilled,
     ProvenPreCommit,
     Superseded,
@@ -280,12 +280,12 @@ pub(crate) enum TaskSyncFulfillResult {
 
 impl SyncQueue {
     #[cfg(test)]
-    pub(crate) fn after_task_intent_stage_for_test(hook: impl FnOnce() + 'static) {
+    pub fn after_task_intent_stage_for_test(hook: impl FnOnce() + 'static) {
         AFTER_INTENT_STAGE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
     #[cfg(test)]
-    pub(crate) fn after_task_intent_snapshot_for_test(hook: impl FnOnce() + 'static) {
+    pub fn after_task_intent_snapshot_for_test(hook: impl FnOnce() + 'static) {
         AFTER_INTENT_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
@@ -317,7 +317,7 @@ impl SyncQueue {
     /// reconciliation of those entities, across processes. Blocks only behind
     /// another live mutation of the same stripe (or a pre-GH #1165 binary);
     /// mutations of unrelated tasks and every reader proceed.
-    pub(crate) fn lock_task_sync_mutations<S: AsRef<str>>(
+    pub fn lock_task_sync_mutations<S: AsRef<str>>(
         &self,
         entity_ids: &[S],
     ) -> Result<TaskSyncMutationGuard, CasError> {
@@ -333,7 +333,7 @@ impl SyncQueue {
     /// long as it takes; `Some(budget)` fails with an `io::ErrorKind::WouldBlock`
     /// error (as `CasError::Io`) once `budget` has passed without the leases,
     /// so a loop thread can fail fast instead of queueing (GH #1165).
-    pub(crate) fn lock_task_sync_mutations_within<S: AsRef<str>>(
+    pub fn lock_task_sync_mutations_within<S: AsRef<str>>(
         &self,
         entity_ids: &[S],
         budget: Option<Duration>,
@@ -386,7 +386,7 @@ impl SyncQueue {
         Ok(Some(TaskSyncReconcileLease { stripe, global }))
     }
 
-    pub(crate) fn stage_task_sync_intent(
+    pub fn stage_task_sync_intent(
         &self,
         entity_id: &str,
         operation: &str,
@@ -465,7 +465,7 @@ impl SyncQueue {
         Ok(intent)
     }
 
-    pub(crate) fn cancel_task_sync_intent(&self, intent_id: i64) -> Result<(), CasError> {
+    pub fn cancel_task_sync_intent(&self, intent_id: i64) -> Result<(), CasError> {
         let conn = self.lock_queue_conn()?;
         let tx = begin_write(&conn)?;
         tx.execute(
@@ -481,7 +481,7 @@ impl SyncQueue {
         Ok(())
     }
 
-    pub(crate) fn pending_task_sync_intents(&self) -> Result<Vec<TaskSyncIntent>, CasError> {
+    pub fn pending_task_sync_intents(&self) -> Result<Vec<TaskSyncIntent>, CasError> {
         let conn = self.lock_queue_conn()?;
         let mut statement = conn.prepare(
             r#"
@@ -523,7 +523,7 @@ impl SyncQueue {
 
     /// Ambiguous task-sync intents and the evidence captured on first report.
     /// Resolved records remain visible here as an audit history.
-    pub(crate) fn task_sync_recovery_records(
+    pub fn task_sync_recovery_records(
         &self,
     ) -> Result<Vec<TaskSyncRecoveryRecord>, CasError> {
         let conn = self.lock_queue_conn()?;
@@ -561,7 +561,7 @@ impl SyncQueue {
     /// Stop automatic replay of one still-ambiguous intent, preserving both
     /// the original staged row and the observed state in the recovery ledger.
     /// This is deliberately a quarantine action, never a guess at commit state.
-    pub(crate) fn quarantine_task_sync_intent(
+    pub fn quarantine_task_sync_intent(
         &self,
         intent_id: i64,
         actor: &str,
@@ -664,7 +664,7 @@ impl SyncQueue {
     /// [`RECONCILE_BUSY_BOUND`] and only then claims the entity without
     /// waiting, returning [`TaskSyncFulfillResult::Deferred`] when either is
     /// unavailable (GH #1165).
-    pub(crate) fn fulfill_task_sync_intent<F, H>(
+    pub fn fulfill_task_sync_intent<F, H>(
         &self,
         intent: &TaskSyncIntent,
         mode: TaskSyncFulfillMode,

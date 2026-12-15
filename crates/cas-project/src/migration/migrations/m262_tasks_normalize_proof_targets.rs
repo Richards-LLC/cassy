@@ -36,7 +36,7 @@ pub const MIGRATION: Migration = Migration {
     ),
 };
 
-pub(crate) fn normalize_legacy_proof_targets(conn: &Connection) -> Result<()> {
+pub fn normalize_legacy_proof_targets(conn: &Connection) -> Result<()> {
     let rows = {
         let mut stmt =
             conn.prepare("SELECT id, proof_targets FROM tasks WHERE proof_targets IS NOT NULL")?;

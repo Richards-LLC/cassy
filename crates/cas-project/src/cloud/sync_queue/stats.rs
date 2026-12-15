@@ -248,7 +248,7 @@ impl SyncQueue {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub(crate) fn task_lifecycle_conflict(&self, id: i64) -> Result<Option<String>, CasError> {
+    pub fn task_lifecycle_conflict(&self, id: i64) -> Result<Option<String>, CasError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             "SELECT discarded_row_json FROM sync_conflicts AS candidate
@@ -262,7 +262,7 @@ impl SyncQueue {
         ).optional()?)
     }
 
-    pub(crate) fn kept_parked_retarget(&self, id: &str) -> Result<Option<String>, CasError> {
+    pub fn kept_parked_retarget(&self, id: &str) -> Result<Option<String>, CasError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             "SELECT discarded_row_json FROM sync_conflicts WHERE entity_type = 'task'
@@ -275,7 +275,7 @@ impl SyncQueue {
 
     /// Latest lifecycle guard per task, without a recent-history limit that
     /// could hide a still-protected delivery behind unrelated conflicts.
-    pub(crate) fn latest_task_lifecycle_conflicts(&self) -> Result<Vec<(String, String)>, CasError> {
+    pub fn latest_task_lifecycle_conflicts(&self) -> Result<Vec<(String, String)>, CasError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT entity_id, discarded_row_json FROM sync_conflicts
@@ -337,7 +337,7 @@ impl SyncQueue {
     /// `resolved_at` records observation time even for parked pulls. Age only
     /// known settlements and guards superseded by a newer guard. The latest
     /// guard and keep-local decision are inputs to later pulls.
-    pub(crate) fn age_resolved_conflict_bodies(&self, now: DateTime<Utc>) -> Result<usize, CasError> {
+    pub fn age_resolved_conflict_bodies(&self, now: DateTime<Utc>) -> Result<usize, CasError> {
         let conn = self.conn.lock().unwrap();
         let cutoff = (now - chrono::Duration::days(30)).to_rfc3339();
         let tx = cas_store::shared_db::ImmediateTx::new(&conn)?;

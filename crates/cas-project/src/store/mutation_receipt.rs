@@ -5,12 +5,12 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone)]
-pub(crate) struct Commit {
+pub struct Commit {
     pub description: String,
     pub notification_id: Option<i64>,
 }
 
-pub(crate) struct Receipt<T> {
+pub struct Receipt<T> {
     tool: String,
     action: String,
     task_id: Option<String>,
@@ -19,7 +19,7 @@ pub(crate) struct Receipt<T> {
 }
 
 impl<T> Receipt<T> {
-    pub(crate) fn new(tool: &str, action: &str, task_id: Option<&str>) -> Arc<Self>
+    pub fn new(tool: &str, action: &str, task_id: Option<&str>) -> Arc<Self>
     where
         T: Default,
     {
@@ -32,15 +32,15 @@ impl<T> Receipt<T> {
         })
     }
 
-    pub(crate) fn tool(&self) -> &str {
+    pub fn tool(&self) -> &str {
         &self.tool
     }
 
-    pub(crate) fn action(&self) -> &str {
+    pub fn action(&self) -> &str {
         &self.action
     }
 
-    pub(crate) fn task_id(&self) -> Option<&str> {
+    pub fn task_id(&self) -> Option<&str> {
         self.task_id.as_deref()
     }
 }
@@ -64,25 +64,25 @@ impl<T: Send + Sync + 'static> ScopedReceipt for Receipt<T> {
 
 tokio::task_local! { static CURRENT: Arc<dyn ScopedReceipt>; }
 
-pub(crate) fn current<T: Send + Sync + 'static>() -> Option<Arc<Receipt<T>>> {
+pub fn current<T: Send + Sync + 'static>() -> Option<Arc<Receipt<T>>> {
     let receipt: Arc<dyn Any + Send + Sync> = CURRENT.try_with(Arc::clone).ok()?;
     receipt.downcast().ok()
 }
 
-pub(crate) async fn scope<T: Send + Sync + 'static, F: Future>(
+pub async fn scope<T: Send + Sync + 'static, F: Future>(
     receipt: Arc<Receipt<T>>,
     future: F,
 ) -> F::Output {
     CURRENT.scope(receipt, future).await
 }
 
-pub(crate) fn sync_scope<T: Send + Sync + 'static, R>(
+pub fn sync_scope<T: Send + Sync + 'static, R>(
     receipt: Arc<Receipt<T>>,
     work: impl FnOnce() -> R,
 ) -> R {
     CURRENT.sync_scope(receipt, work)
 }
 
-pub(crate) fn task_committed(id: &str) {
+pub fn task_committed(id: &str) {
     let _ = CURRENT.try_with(|receipt| receipt.record_task_commit(id));
 }

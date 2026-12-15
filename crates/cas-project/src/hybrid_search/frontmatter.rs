@@ -31,7 +31,7 @@ pub struct FrontmatterFields {
 
 impl FrontmatterFields {
     /// Match the exact terms indexed for structured memory filters.
-    pub(crate) fn matches_filters(&self, filters: &[(String, String)]) -> bool {
+    pub fn matches_filters(&self, filters: &[(String, String)]) -> bool {
         filters.iter().all(|(field, expected)| {
             let actual = match field.as_str() {
                 "track" => &self.track,

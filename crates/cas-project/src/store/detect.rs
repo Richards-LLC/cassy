@@ -121,7 +121,7 @@ pub fn terminal_width() -> u16 {
 /// both candidates are the same store (compared through `canonicalize` so a
 /// symlinked or `..`-laden spelling of the same directory is not reported as a
 /// conflict).
-pub(crate) fn root_override_notice(env_root: &Path, cwd_root: &Path) -> Option<String> {
+pub fn root_override_notice(env_root: &Path, cwd_root: &Path) -> Option<String> {
     let same = canonical_or_owned(env_root) == canonical_or_owned(cwd_root);
     if same {
         return None;
@@ -245,7 +245,7 @@ static ROOT_NOTICE_ONCE: std::sync::Once = std::sync::Once::new();
 /// cas-008b: an explicit `--store` choice has settled which store the command
 /// acts on, so the "CAS_ROOT supplies the default" notice would contradict it.
 /// Spend the one announcement before anything can make it.
-pub(crate) fn suppress_root_override_notice() {
+pub fn suppress_root_override_notice() {
     ROOT_NOTICE_ONCE.call_once(|| {});
 }
 
@@ -290,7 +290,7 @@ pub fn find_cas_root_from(start: &Path) -> Result<PathBuf> {
 
 /// Authorize migrations and cloud sync on an implicitly inherited worktree store.
 /// Factory panes opt in with CAS_ROOT; candidate subprocesses use an isolated root.
-pub(crate) fn guard_implicit_worktree_write(cas_dir: &Path, operation: &str) -> Result<()> {
+pub fn guard_implicit_worktree_write(cas_dir: &Path, operation: &str) -> Result<()> {
     let target = cas_dir.canonicalize().ok();
     let same_root = |path: &Path| {
         target
@@ -354,7 +354,7 @@ pub fn find_git_toplevel(start: &Path) -> Result<PathBuf> {
 /// this location have resolved to on its own?" and name it when `CAS_ROOT`
 /// overrides it. The resolution order is byte-for-byte the pre-existing one —
 /// only its call site moved.
-pub(crate) fn find_cas_root_ignoring_env(start: &Path) -> Result<PathBuf> {
+pub fn find_cas_root_ignoring_env(start: &Path) -> Result<PathBuf> {
     // Check if we're inside a Cassy worktree (.cas/worktrees/<name>/).
     // This is the most reliable detection for factory workers because it
     // doesn't depend on git state or .git file parsing.
@@ -416,7 +416,7 @@ pub(crate) fn find_cas_root_ignoring_env(start: &Path) -> Result<PathBuf> {
 /// takes a git probe. A store is kept for ten minutes while it still exists.
 /// A directory without one is asked again after a minute, or once it has a
 /// `.cas`.
-pub(crate) fn project_cas_root(project_dir: &Path) -> Option<PathBuf> {
+pub fn project_cas_root(project_dir: &Path) -> Option<PathBuf> {
     use std::collections::HashMap;
     use std::sync::{Mutex, PoisonError};
     use std::time::{Duration, Instant};
@@ -738,7 +738,7 @@ pub fn open_agent_store(cas_dir: &Path) -> Result<Arc<dyn AgentStore>> {
     Ok(Arc::new(open_sqlite_agent_store(cas_dir)?))
 }
 
-pub(crate) fn open_sqlite_agent_store(cas_dir: &Path) -> Result<SqliteAgentStore> {
+pub fn open_sqlite_agent_store(cas_dir: &Path) -> Result<SqliteAgentStore> {
     let store = SqliteAgentStore::open(cas_dir)?;
     store.init()?;
     Ok(store)
@@ -867,7 +867,7 @@ pub fn open_rule_store(cas_dir: &Path) -> Result<Arc<dyn RuleStore>> {
     open_rule_store_with_sync(cas_dir, &config.sync)
 }
 
-pub(crate) fn open_rule_store_with_sync(
+pub fn open_rule_store_with_sync(
     cas_dir: &Path,
     sync: &crate::config::SyncConfig,
 ) -> Result<Arc<dyn RuleStore>> {

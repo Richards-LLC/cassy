@@ -20965,7 +20965,7 @@ effort = "high"
             }
         }
         let daemon = Child(crate::bounded_process::Command::new("sleep").arg("30").spawn().unwrap());
-        let mut epoch = crate::history::epochs::current_daemon_epoch(&chrono::Utc::now().to_rfc3339());
+        let mut epoch = crate::history::epochs::current_daemon_epoch(&chrono::Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
         epoch.pid = Some(daemon.0.id().into());
         epoch.version = Some("9.99.1".into());
         SqliteHistoryStore::open(&root).unwrap().record_epoch(&epoch).unwrap();

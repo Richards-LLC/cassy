@@ -24,6 +24,10 @@ compile_error!(
 );
 
 pub use cas_runtime::in_unit_test_process;
+pub use cas_project::{
+    ai_enrichment, duplicate_check, history, hybrid_search, knowledge, memory_migration,
+    memory_recall, memory_secrets, migration, store, sync, temp_hygiene,
+};
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod unit_test_process {
@@ -57,7 +61,6 @@ pub mod account_selection;
 pub mod accounts;
 pub mod agent_id;
 pub mod agent_model;
-pub(crate) mod ai_enrichment;
 pub mod artifacts;
 pub mod async_runtime;
 use cas_runtime::bounded_process;
@@ -73,7 +76,6 @@ pub mod consolidation;
 pub mod coordination;
 pub mod daemon;
 pub mod delivery_identity;
-pub mod duplicate_check;
 pub(crate) mod rule_refs;
 pub use cas_runtime::error;
 pub(crate) mod epic_design_review;
@@ -140,7 +142,6 @@ pub(crate) use cas_runtime::github_repo;
 pub(crate) use cas_runtime::git_evidence;
 pub use cas_runtime::git_log;
 pub use cas_runtime::harness_policy;
-pub mod history;
 pub mod task_ownership;
 pub mod task_simulators;
 pub mod db_branch;
@@ -149,19 +150,13 @@ pub mod hooks;
 pub(crate) mod issue_intake;
 pub mod issue_reconcile;
 pub mod hub;
-pub mod hybrid_search;
 pub(crate) use cas_runtime::internal_llm;
-pub mod knowledge;
 pub use cas_runtime::logging;
 pub mod maintenance_jobs;
-pub mod memory_migration;
-pub(crate) mod memory_recall;
-pub mod migration;
 pub mod orchestration;
 pub use cas_runtime::otel;
 pub(crate) mod ops;
 pub mod qa_evidence;
-pub(crate) mod memory_secrets;
 pub mod qa_ledger;
 pub(crate) mod qa_walk_progress;
 pub(crate) mod quality_ledger;
@@ -195,10 +190,7 @@ pub mod retrieval_parity;
 pub mod sentry;
 pub(crate) use cas_runtime::server_signals;
 use cas_runtime::skill_validation;
-pub mod store;
-pub mod sync;
 pub use cas_runtime::telemetry;
-pub mod temp_hygiene;
 pub use cas_runtime::test_paths;
 pub mod theme;
 pub use cas_runtime::timings;

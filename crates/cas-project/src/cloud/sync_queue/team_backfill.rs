@@ -207,7 +207,7 @@ impl SyncQueue {
 
     /// Count only personal rows that would produce a new team snapshot.
     /// Uses the same read-only eligibility plan as the explicit migration.
-    pub(crate) fn migratable_personal_row_count(
+    pub fn migratable_personal_row_count(
         &self,
         team: &str,
         project: &str,
@@ -219,7 +219,7 @@ impl SyncQueue {
             .count())
     }
 
-    pub(crate) fn personal_backlog_remedy(team_only: bool) -> &'static str {
+    pub fn personal_backlog_remedy(team_only: bool) -> &'static str {
         if team_only {
             "Review `cas cloud queue migrate-to-team`; apply with `cas cloud queue migrate-to-team --apply`, then run `cas cloud sync`. Rows reported as already on the team are pull echoes: preview `cas cloud queue --purge-pull-echoes --dry-run`."
         } else {

@@ -20,7 +20,7 @@ pub const MIGRATION: Migration = Migration {
     ),
 };
 
-pub(crate) fn purge_queue(conn: &Connection) -> Result<()> {
+pub fn purge_queue(conn: &Connection) -> Result<()> {
     if crate::migration::detector::table_exists(conn, "sync_queue") {
         conn.execute(
             "DELETE FROM sync_queue WHERE entity_type = 'entry' AND (

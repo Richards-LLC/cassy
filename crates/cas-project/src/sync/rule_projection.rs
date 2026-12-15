@@ -6,7 +6,7 @@ use crate::bounded_process::Command;
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct RuleFileDeletion {
+pub struct RuleFileDeletion {
     pub path: PathBuf,
     pub location: &'static str,
     pub revision: Option<String>,
@@ -107,7 +107,7 @@ fn keep_receipt(root: &Path, id: &str) -> PathBuf {
     crate::store::SyncingRuleStore::receipt_path(root, id).with_extension("keep.json")
 }
 
-pub(crate) fn lock_decision(root: &Path, id: &str) -> io::Result<File> {
+pub fn lock_decision(root: &Path, id: &str) -> io::Result<File> {
     let path =
         crate::store::SyncingRuleStore::receipt_path(root, id).with_extension("decision.lock");
     std::fs::create_dir_all(path.parent().expect("decision lock directory"))?;
@@ -120,7 +120,7 @@ pub(crate) fn lock_decision(root: &Path, id: &str) -> io::Result<File> {
     Ok(lock)
 }
 
-pub(crate) fn pending_deletion(
+pub fn pending_deletion(
     root: &Path,
     file: &Path,
     id: &str,
@@ -161,7 +161,7 @@ pub(crate) fn pending_deletion(
     Ok(Some(deletion))
 }
 
-pub(crate) fn record_keep(root: &Path, id: &str, decision: &serde_json::Value) -> io::Result<()> {
+pub fn record_keep(root: &Path, id: &str, decision: &serde_json::Value) -> io::Result<()> {
     use std::io::Write;
     let path = keep_receipt(root, id);
     let directory = path.parent().expect("keep receipt directory");

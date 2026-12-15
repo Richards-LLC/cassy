@@ -155,7 +155,7 @@ impl HistoryStatus {
     ///
     /// A caught-up watermark is exactly zero. Missing, diverged, or malformed
     /// timestamps stay unknown rather than being rendered as fresh.
-    pub(crate) fn lag_age_seconds_at(&self, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
+    pub fn lag_age_seconds_at(&self, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
         match self.lag_commits {
             Some(0) => Some(0),
             Some(lag) if lag > 0 => {

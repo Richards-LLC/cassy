@@ -12,7 +12,7 @@ pub const MIGRATION: Migration = Migration {
     detect: Some(cas_store::PROMPT_QUEUE_HEALTH_SCHEMA_DETECT),
 };
 
-pub(crate) fn repair(conn: &rusqlite::Connection) -> crate::migration::Result<()> {
+pub fn repair(conn: &rusqlite::Connection) -> crate::migration::Result<()> {
     cas_store::repair_legacy_prompt_queue_schema(conn)?;
     Ok(())
 }

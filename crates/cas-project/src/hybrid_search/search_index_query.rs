@@ -335,7 +335,7 @@ impl SearchIndex {
         self.search_unified_with_eligibility(opts, None)
     }
 
-    pub(crate) fn search_unified_with_eligibility(
+    pub fn search_unified_with_eligibility(
         &self,
         opts: &SearchOptions,
         eligible: Option<&(dyn Fn(DocType, &str) -> bool + Sync)>,

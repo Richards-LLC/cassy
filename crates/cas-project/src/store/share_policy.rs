@@ -43,14 +43,14 @@ use crate::cloud::CloudConfig;
 /// Centralised so the caching decision — cache at `with_cloud_config` time
 /// instead of re-reading from `Arc<CloudConfig>` per write — lives in one
 /// findable spot. All four syncing store wrappers go through here.
-pub(crate) fn resolve_team_id(cloud_config: &CloudConfig) -> Option<Arc<str>> {
+pub fn resolve_team_id(cloud_config: &CloudConfig) -> Option<Arc<str>> {
     cloud_config.active_team_id().map(Arc::from)
 }
 
 /// An explicit foreign or migration-unknown origin cannot be published by
 /// this project's syncing wrappers. Older unstamped test fixtures keep their
 /// legacy path; the push guard handles them before any HTTP request.
-pub(crate) fn origin_is_foreign_or_unknown(origin: Option<&str>, local: Option<&str>) -> bool {
+pub fn origin_is_foreign_or_unknown(origin: Option<&str>, local: Option<&str>) -> bool {
     origin.is_some_and(|origin| {
         origin == "unknown"
             || local.is_some_and(|local| !crate::cloud::project_ids_match(origin, local))
@@ -102,7 +102,7 @@ pub fn eligible_for_team_task(task: &Task) -> bool {
 /// Fixture UUID used by every syncing wrapper's dual-enqueue test suite.
 /// Centralised so a typo in one file can't silently diverge from another.
 #[cfg(test)]
-pub(crate) const TEST_TEAM_UUID: &str = "550e8400-e29b-41d4-a716-446655440000";
+pub const TEST_TEAM_UUID: &str = "550e8400-e29b-41d4-a716-446655440000";
 
 #[cfg(test)]
 mod tests {

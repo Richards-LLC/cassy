@@ -167,7 +167,7 @@ pub fn run_distillation_with_timeout(
 /// Run one pass until an absolute deadline and report source transitions to the
 /// caller. The callback is deliberately synchronous: CLI progress must stay in
 /// source order and the pipeline never needs to own a renderer or a terminal.
-pub(crate) fn run_distillation_until_with_progress(
+pub fn run_distillation_until_with_progress(
     store: &dyn KnowledgeStore,
     runner: &dyn LlmRunner,
     sources: &[LoadedSource],

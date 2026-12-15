@@ -38,8 +38,8 @@ pub const MIGRATION: Migration = Migration {
     ),
 };
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
     use super::*;
     use rusqlite::Connection;
 
@@ -65,7 +65,7 @@ pub(crate) mod tests {
         });
     }
 
-    pub(crate) fn assert_journal_migration<J>(open_journal: impl FnOnce(&std::path::Path) -> J) {
+    pub fn assert_journal_migration<J>(open_journal: impl FnOnce(&std::path::Path) -> J) {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("cas.db");
         let conn = Connection::open(&db_path).unwrap();

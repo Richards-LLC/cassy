@@ -172,7 +172,7 @@ pub const DEFAULT_WRITER_MEMORY: usize = 50_000_000;
 /// The field count is part of the on-disk path so an older binary can never
 /// mistake the current index for its own and delete it while rebuilding.
 /// Bump this when adding new fields to trigger a one-time migration.
-pub(crate) const EXPECTED_FIELD_COUNT: usize = 15;
+pub const EXPECTED_FIELD_COUNT: usize = 15;
 
 const TANTIVY_INDEX_PREFIX: &str = "tantivy-v";
 const LEGACY_TANTIVY_INDEX_NAME: &str = "tantivy";
@@ -190,20 +190,20 @@ pub fn tantivy_index_dir(cas_dir: &Path) -> PathBuf {
 }
 
 /// Location used by releases before the versioned resolver was introduced.
-pub(crate) fn legacy_tantivy_index_dir(cas_dir: &Path) -> PathBuf {
+pub fn legacy_tantivy_index_dir(cas_dir: &Path) -> PathBuf {
     cas_dir.join("index").join(LEGACY_TANTIVY_INDEX_NAME)
 }
 
 /// Durable marker set when a legacy index had to be rebuilt rather than moved.
 /// The background indexer consumes it by re-queueing all entry rows once.
-pub(crate) fn tantivy_rebuild_marker(cas_dir: &Path) -> PathBuf {
+pub fn tantivy_rebuild_marker(cas_dir: &Path) -> PathBuf {
     cas_dir
         .join("index")
         .join(format!(".{TANTIVY_INDEX_PREFIX}{EXPECTED_FIELD_COUNT}-rebuild"))
 }
 
 /// Resolve the rebuild marker from an already-resolved canonical index path.
-pub(crate) fn tantivy_rebuild_marker_for_index(index_dir: &Path) -> PathBuf {
+pub fn tantivy_rebuild_marker_for_index(index_dir: &Path) -> PathBuf {
     index_dir
         .parent()
         .map(|index_parent| {

@@ -59,7 +59,7 @@ pub fn scratch_root_base() -> PathBuf {
 /// in one predicate prevents doctor and `known-repos prune-missing` from
 /// disagreeing about what is safe to remove.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KnownRepoState {
+pub enum KnownRepoState {
     /// The registered root is a directory with a Cassy store directory.
     Ready,
     /// The registered root is gone (or is no longer a directory).
@@ -69,7 +69,7 @@ pub(crate) enum KnownRepoState {
 }
 
 /// Classify a registered root for host diagnostics and safe pruning.
-pub(crate) fn classify_known_repo(path: &Path) -> KnownRepoState {
+pub fn classify_known_repo(path: &Path) -> KnownRepoState {
     if !path.is_dir() {
         KnownRepoState::MissingRoot
     } else if !path.join(".cas").is_dir() {
@@ -169,7 +169,7 @@ pub fn open_host_known_repo_store() -> anyhow::Result<SqliteKnownRepoStore> {
 /// Delete one stored spelling without canonicalizing it first. Legacy rows can
 /// contain symlink aliases that `KnownRepoStore::forget` would resolve to the
 /// keeper's path instead of deleting the alias itself.
-pub(crate) fn forget_known_repo_row_exact(path: &Path) -> anyhow::Result<usize> {
+pub fn forget_known_repo_row_exact(path: &Path) -> anyhow::Result<usize> {
     let db_path = host_cas_dir().join("cas.db");
     let conn = cas_store::shared_db::shared_connection(&db_path)?;
     let conn = conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -307,7 +307,7 @@ pub fn is_project_root(dir: &Path) -> bool {
 }
 
 /// Discovery must not leave an unbounded Git child behind a timed-out read.
-pub(crate) fn git_project_root(dir: &Path) -> bool {
+pub fn git_project_root(dir: &Path) -> bool {
     use crate::bounded_process::{Deadline, run_command};
     use std::time::Duration;
     let budget = Duration::from_secs(1);
@@ -360,7 +360,7 @@ pub fn registry_skip_for_known_roots(
 
 /// The same ownership rule, using already-observed path spellings. Host-wide
 /// discovery must not reopen every other known root while inspecting one.
-pub(crate) fn registry_skip_for_observed_roots(
+pub fn registry_skip_for_observed_roots(
     skip: Option<RegistrySkip>,
     candidate: &[PathBuf],
     roots: &[(PathBuf, Vec<PathBuf>)],
@@ -536,7 +536,7 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     Ok(Registration::Registered)
 }
 
-pub(crate) fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
+pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
     let home = dirs::home_dir();
     let mut roots = vec![scratch_root_base()];
     let stores =
@@ -566,7 +566,7 @@ pub(crate) fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<Pat
     roots
 }
 
-pub(crate) fn scratch_root_of(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
+pub fn scratch_root_of(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
     let candidates = path_spellings(path);
     roots
         .iter()
@@ -682,7 +682,7 @@ fn open_holder_pids(_db_path: &Path) -> Vec<u32> {
 
 /// PIDs with the host registry database, WAL, or shared-memory file open.
 /// Used by `gc_report` to surface Cassy children that survived their worker.
-pub(crate) fn host_registry_open_pids() -> Vec<u32> {
+pub fn host_registry_open_pids() -> Vec<u32> {
     open_holder_pids(&host_cas_dir().join("cas.db"))
 }
 

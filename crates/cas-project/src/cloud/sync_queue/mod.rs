@@ -28,16 +28,16 @@ mod team_backfill;
 mod tests;
 mod types;
 mod unauthored;
-pub(super) mod wire;
+pub mod wire;
 
 /// A consumed memory pull preserved in the conflict journal, not a pull error.
-pub(crate) const MEMORY_FOLD_CONFLICT: &str = "fold_conflict";
+pub const MEMORY_FOLD_CONFLICT: &str = "fold_conflict";
 /// Discarded-row copies the conflict journal keeps per entity (cas-3ade). The
 /// newest row of each strategy is kept as well, for latest-state consumers.
 pub const SYNC_CONFLICTS_KEPT_PER_ENTITY: usize = 10;
 
-pub(crate) use dependency_repair::{DependencyEndpointState, dependency_repair_reason};
-pub(crate) use task_intents::{
+pub use dependency_repair::{DependencyEndpointState, dependency_repair_reason};
+pub use task_intents::{
     TaskSyncFulfillMode, TaskSyncFulfillResult, TaskSyncIntent, TaskSyncPayload,
     TaskSyncRecoveryRecord,
 };
@@ -49,7 +49,7 @@ pub use quarantine::{
     PULL_ID_COLLISION, QUARANTINE_TASK, QUARANTINED_ROW_STATEMENTS, QuarantinedRow,
 };
 pub use revisions::{SYNC_REVISION_STATEMENTS, parse_wire_revision, wire_revision};
-pub(crate) use revisions::TaskRows;
+pub use revisions::TaskRows;
 pub use team_delivery::TeamOwnedCleanupRow;
 pub use team_backfill::TeamBackfillRow;
 pub use types::{

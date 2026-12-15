@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 /// error. Pull payloads are raw JSON specifically so one malformed row does
 /// not abort the rest of a sync; without this boundary the resulting warning
 /// was un-actionable because it named neither the row nor its entity type.
-pub(crate) fn deserialize_pulled_entity<T: DeserializeOwned>(
+pub fn deserialize_pulled_entity<T: DeserializeOwned>(
     mut raw: serde_json::Value,
     entity_type: &str,
 ) -> Result<T, String> {
@@ -38,7 +38,7 @@ fn normalize_legacy_task_nulls(raw: &mut serde_json::Value) {
     }
 }
 
-pub(in crate::cloud) fn pull_wire_id(raw: &serde_json::Value) -> &str {
+pub fn pull_wire_id(raw: &serde_json::Value) -> &str {
     raw.get("id")
         .or_else(|| raw.get("entity_id"))
         .or_else(|| raw.get("commit_hash"))

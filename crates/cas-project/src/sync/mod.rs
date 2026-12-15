@@ -35,7 +35,7 @@
 
 // #![allow(dead_code)] // Check unused // API for sync functionality
 
-pub(crate) mod rule_projection;
+pub mod rule_projection;
 pub mod skill_suggest;
 pub mod skills;
 
@@ -82,7 +82,7 @@ pub struct SyncReport {
     pub global_synced: usize,
     /// Number of global stale files removed
     pub global_removed: usize,
-    pub(crate) pending_deletions: Vec<(String, rule_projection::RuleFileDeletion)>,
+    pub pending_deletions: Vec<(String, rule_projection::RuleFileDeletion)>,
 }
 
 impl Syncer {
@@ -121,7 +121,7 @@ impl Syncer {
         }
     }
 
-    pub(crate) fn with_project_root(mut self, root: &Path) -> Self {
+    pub fn with_project_root(mut self, root: &Path) -> Self {
         self.project_root = Some(root.to_path_buf());
         self
     }
@@ -153,7 +153,7 @@ impl Syncer {
         self.sync_rule_file(rule)
     }
 
-    pub(crate) fn pending_deletion(
+    pub fn pending_deletion(
         &self,
         rule: &Rule,
     ) -> Result<Option<rule_projection::RuleFileDeletion>, CasError> {
@@ -175,7 +175,7 @@ impl Syncer {
         self.target_dir.join(format!("{}.md", rule.id))
     }
 
-    pub(crate) fn keep_rule_projection(
+    pub fn keep_rule_projection(
         &self,
         rule: &Rule,
         decision: &serde_json::Value,
@@ -206,7 +206,7 @@ impl Syncer {
     }
 
     /// Canonical project projection, also used to recognize legitimate sync drift.
-    pub(crate) fn render_rule(rule: &Rule) -> String {
+    pub fn render_rule(rule: &Rule) -> String {
         if rule.paths.is_empty() {
             format!("---\nid: {}\n---\n\n{}", rule.id, rule.surfaced_content())
         } else {
@@ -224,7 +224,7 @@ impl Syncer {
         self.sync_all_excluding(rules, &HashSet::new())
     }
 
-    pub(crate) fn sync_all_excluding(&self, rules: &[Rule], excluded: &HashSet<String>) -> Result<SyncReport, CasError> {
+    pub fn sync_all_excluding(&self, rules: &[Rule], excluded: &HashSet<String>) -> Result<SyncReport, CasError> {
         let mut report = SyncReport::default();
 
         // Collect IDs of proven rules

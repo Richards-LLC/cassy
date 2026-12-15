@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use crate::cloud::CloudConfig;
 use crate::error::MemError;
 
-pub(crate) struct MemoryRecall {
+pub struct MemoryRecall {
     cas_root: PathBuf,
     project: OnceLock<String>,
     sqlite: Option<SqliteStore>,
@@ -23,7 +23,7 @@ pub(crate) struct MemoryRecall {
 }
 
 impl MemoryRecall {
-    pub(crate) fn open(cas_root: &Path, as_of: Option<DateTime<Utc>>) -> Result<Self, MemError> {
+    pub fn open(cas_root: &Path, as_of: Option<DateTime<Utc>>) -> Result<Self, MemError> {
         let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root).ok();
         let sqlite = cas_root
             .join("cas.db")
@@ -68,7 +68,7 @@ impl MemoryRecall {
             .get_or_init(|| crate::cloud::resolve_canonical_id(&self.cas_root).unwrap_or_default())
     }
 
-    pub(crate) fn legacy_eligible(&self, entry: &Entry) -> bool {
+    pub fn legacy_eligible(&self, entry: &Entry) -> bool {
         entry.is_recallable_at(self.at, self.historical)
             && self.legacy_visible(entry)
             && entry
@@ -85,7 +85,7 @@ impl MemoryRecall {
         self.protected_domains.iter().any(|protected| protected == team)
     }
 
-    pub(crate) fn legacy_visible(&self, entry: &Entry) -> bool {
+    pub fn legacy_visible(&self, entry: &Entry) -> bool {
         match &entry.team_id {
             Some(team) => !self.protects_domain(team),
             None => {
@@ -96,7 +96,7 @@ impl MemoryRecall {
         }
     }
 
-    pub(crate) fn accepted(
+    pub fn accepted(
         &self,
         query: Option<&str>,
         limit: usize,
@@ -111,7 +111,7 @@ impl MemoryRecall {
         Ok(store.recall_memory_revisions(&self.scope, self.at, query, limit, eligible)?)
     }
 
-    pub(crate) fn current_entries(
+    pub fn current_entries(
         &self,
         store: Option<&dyn Store>,
     ) -> Result<Vec<Entry>, MemError> {
@@ -121,11 +121,11 @@ impl MemoryRecall {
         )
     }
 
-    pub(crate) fn listed_entries(&self, store: &dyn Store) -> Result<Vec<Entry>, MemError> {
+    pub fn listed_entries(&self, store: &dyn Store) -> Result<Vec<Entry>, MemError> {
         self.current_entries_from(|| store.list(), |entry| self.legacy_visible(entry))
     }
 
-    pub(crate) fn current_pins(&self, store: Option<&dyn Store>) -> Result<Vec<Entry>, MemError> {
+    pub fn current_pins(&self, store: Option<&dyn Store>) -> Result<Vec<Entry>, MemError> {
         let mut entries = self.current_entries_from(
             || store.map_or_else(|| Ok(Vec::new()), |store| store.list_pinned()),
             |entry| self.legacy_eligible(entry),
@@ -158,12 +158,12 @@ impl MemoryRecall {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod test_fixtures {
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures {
     use super::*;
     use cas_store::{MemoryPageRecord, MemoryRevision, MemorySyncScope, MemorySyncState};
 
-    pub(crate) fn authorize_team_memory(
+    pub fn authorize_team_memory(
         root: &Path,
         store: &SqliteStore,
         entry: &Entry,

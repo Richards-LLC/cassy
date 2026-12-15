@@ -119,14 +119,14 @@ impl SyncingRuleStore {
 
     // Receipts live outside the generated directory, so clearing it leaves
     // them intact.
-    pub(crate) fn receipt_path(project_root: &Path, id: &str) -> PathBuf {
+    pub fn receipt_path(project_root: &Path, id: &str) -> PathBuf {
         let filename: String = id.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
         project_root.join(".cas/rule-projections").join(filename)
     }
 
     /// Shared by wrapped and raw openers, before a pull can add any rules.
     /// Only active rules at this one-time cut are legacy HOLD candidates.
-    pub(crate) fn start_receipts(cas_dir: &Path, inner: &dyn RuleStore) -> Result<()> {
+    pub fn start_receipts(cas_dir: &Path, inner: &dyn RuleStore) -> Result<()> {
         let directory = cas_dir.join("rule-projections");
         let path = directory.join("started.json");
         match std::fs::metadata(&path) {
@@ -177,7 +177,7 @@ impl SyncingRuleStore {
     }
 
     /// A held source remains visible in rule listing, but is not active policy.
-    pub(crate) fn is_held(project_root: &Path, id: &str) -> bool {
+    pub fn is_held(project_root: &Path, id: &str) -> bool {
         std::fs::read(Self::receipt_path(project_root, id)).ok()
             .and_then(|bytes| serde_json::from_slice::<(String, PathBuf)>(&bytes).ok())
             .is_some_and(|(state, _)| state == "held")

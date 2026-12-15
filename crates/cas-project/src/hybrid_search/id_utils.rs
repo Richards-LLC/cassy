@@ -33,7 +33,7 @@ pub fn extract_id_patterns(query: &str) -> (Vec<String>, String) {
 
 /// Simple glob pattern matching for file paths
 /// Supports * (any chars except /) and ** (any chars including /)
-pub(crate) fn path_matches_pattern(path: &str, pattern: &str) -> bool {
+pub fn path_matches_pattern(path: &str, pattern: &str) -> bool {
     // Convert glob pattern to regex
     let mut regex_pattern = String::from("^");
     let mut chars = pattern.chars().peekable();

@@ -21,7 +21,7 @@ pub use crate::migration::migrations::SYNC_REVISION_STATEMENTS;
 
 /// The task rows a narrow push drains instead of the whole queue.
 #[derive(Clone, Copy)]
-pub(crate) enum TaskRows<'a> {
+pub enum TaskRows<'a> {
     /// Rows rebuilt on a pulled base (`push_reconciled_tasks`).
     Reconciled,
     /// One task's pending upserts (`publish_task`).
@@ -61,7 +61,7 @@ impl SyncQueue {
     /// Rejected task writes in this pull's scope, including exhausted rows.
     /// The bool requests one full inventory for a rejected park or manual retry;
     /// other task writes retain their ordinary incremental-pull contract.
-    pub(crate) fn task_revision_conflicts(
+    pub fn task_revision_conflicts(
         &self,
         team_id: Option<&str>,
         project_id: &str,
@@ -92,7 +92,7 @@ impl SyncQueue {
         Ok(conflicts)
     }
 
-    pub(crate) fn task_has_revision_conflict(&self, id: &str) -> Result<bool, CasError> {
+    pub fn task_has_revision_conflict(&self, id: &str) -> Result<bool, CasError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE entity_type='task'
@@ -103,13 +103,13 @@ impl SyncQueue {
 
     /// Only a rebuilt payload, authorized by a pull, earns the bounded
     /// post-pull drain. Ordinary syncs retain their single push/pull shape.
-    pub(crate) fn reconciled_tasks(&self, team_id: Option<&str>, max_retries: i32) -> Result<Vec<super::QueuedSync>, CasError> {
+    pub fn reconciled_tasks(&self, team_id: Option<&str>, max_retries: i32) -> Result<Vec<super::QueuedSync>, CasError> {
         self.task_rows(TaskRows::Reconciled, team_id, max_retries)
     }
 
     /// Pending task upserts selected by `rows`, in the team's queue when
     /// `team_id` is set, else the personal one.
-    pub(crate) fn task_rows(&self, rows: TaskRows<'_>, team_id: Option<&str>, max_retries: i32) -> Result<Vec<super::QueuedSync>, CasError> {
+    pub fn task_rows(&self, rows: TaskRows<'_>, team_id: Option<&str>, max_retries: i32) -> Result<Vec<super::QueuedSync>, CasError> {
         let pending = match team_id {
             Some(team) => self.pending_for_team(team, usize::MAX, max_retries)?,
             None => self.pending_for_entity_type(Some(EntityType::Task), usize::MAX, max_retries)?,
@@ -125,7 +125,7 @@ impl SyncQueue {
     /// Rebuild pending upserts and advance their base in one write transaction.
     /// The reader must only read the local store: the SQLite write lock keeps
     /// a concurrent mutation from enqueueing between that read and this update.
-    pub(crate) fn reconcile_pulled_revision(
+    pub fn reconcile_pulled_revision(
         &self,
         entity_type: EntityType,
         entity_id: &str,
@@ -178,7 +178,7 @@ impl SyncQueue {
         Ok(())
     }
 
-    pub(crate) fn park_revision_conflicts(
+    pub fn park_revision_conflicts(
         &self,
         entity_type: EntityType,
         entity_id: &str,

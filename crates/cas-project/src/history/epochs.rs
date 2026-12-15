@@ -330,8 +330,9 @@ pub fn assess(
 /// replaced or unlinked under us (`cargo install`, a release drop) the mtime
 /// describes the *new* file. `exe_deleted` therefore invalidates that mtime:
 /// stale processes are recorded with unknown binary identity and can never be
-/// used as fixed-binary proof.
-pub fn current_daemon_epoch(started_at: &str) -> HistoryEpoch {
+/// used as fixed-binary proof. `build` is the caller's compile-time
+/// `CAS_GIT_HASH`, which only the `cas` build script sets.
+pub fn current_daemon_epoch(started_at: &str, build: Option<&str>) -> HistoryEpoch {
     let identity = crate::server_signals::ExeIdentity::current();
     let exe_deleted = identity.as_ref().is_some_and(|i| i.is_stale());
     let binary_path = identity
@@ -353,7 +354,7 @@ pub fn current_daemon_epoch(started_at: &str) -> HistoryEpoch {
         epoch_kind: EPOCH_KIND_DAEMON_START.to_string(),
         binary_path,
         binary_mtime,
-        version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        version: Some(cas_types::CAS_VERSION.to_string()),
         started_at: started_at.to_string(),
         // Seeded to the start instant so a daemon that dies before its first
         // heartbeat still carries an honest "observed alive at" stamp.
@@ -362,7 +363,7 @@ pub fn current_daemon_epoch(started_at: &str) -> HistoryEpoch {
         exe_deleted,
         recorded_at: started_at.to_string(),
         // cas-724e: what `cas --version` prints in parentheses for this build.
-        build: option_env!("CAS_GIT_HASH").map(str::to_owned),
+        build: build.map(str::to_owned),
     }
 }
 

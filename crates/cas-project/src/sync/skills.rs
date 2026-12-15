@@ -49,7 +49,7 @@ impl SkillSyncer {
     }
 
     /// Generate the SKILL.md content for a skill
-    pub(crate) fn generate_skill_md(&self, skill: &Skill) -> String {
+    pub fn generate_skill_md(&self, skill: &Skill) -> String {
         let mut content = String::new();
 
         // YAML frontmatter
@@ -329,7 +329,7 @@ impl SkillSyncer {
         self.sync_all_preserving_excluding(skills, retained, &HashSet::new())
     }
 
-    pub(crate) fn sync_all_preserving_excluding(&self, skills: &[Skill], retained: &HashSet<String>, excluded: &HashSet<String>) -> Result<SkillSyncReport, CasError> {
+    pub fn sync_all_preserving_excluding(&self, skills: &[Skill], retained: &HashSet<String>, excluded: &HashSet<String>) -> Result<SkillSyncReport, CasError> {
         let mut report = SkillSyncReport::default();
 
         // Collect names of enabled skills
@@ -440,7 +440,7 @@ fn sanitize_name(name: &str) -> String {
 }
 
 /// Generate a skill directory name, avoiding double "cas-" prefix
-pub(crate) fn skill_dir_name(name: &str) -> String {
+pub fn skill_dir_name(name: &str) -> String {
     let sanitized = sanitize_name(name);
     if sanitized.starts_with("cas-") {
         sanitized

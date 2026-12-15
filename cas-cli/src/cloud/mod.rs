@@ -19,7 +19,7 @@
 pub(crate) mod auth;
 mod backfill;
 pub mod comments;
-mod config;
+pub use cas_project::cloud::{config, embeddings, sync_queue};
 mod coordinator;
 pub(crate) mod rate_limit;
 pub(crate) mod shutdown;
@@ -31,7 +31,6 @@ pub mod epic_split;
 pub mod device;
 // T5: capability-gated cloud embeddings for distilled knowledge pages.
 pub mod code_embeddings;
-pub mod embeddings;
 // cas-e477: peer supervisor discovery through the cloud agent registry.
 pub mod file_leases;
 pub mod peers;
@@ -51,7 +50,6 @@ pub(crate) mod me;
 /// GH #669: consume the cloud's per-project `aliases` record so alias-scoped
 /// rows are attributed to their canonical project instead of counted foreign.
 pub mod project_aliases;
-mod sync_queue;
 pub mod sync_lease;
 pub(crate) mod syncer;
 pub mod task_proposals;
@@ -111,7 +109,8 @@ pub use project_aliases::{
 pub use coordinator::{
     AgentInfo, CloudCoordinator, HeartbeatError, PROJECT_QUERY_KEY, PROJECT_SCOPE_KEY,
 };
-pub(crate) use coordinator::{ATTEMPT_ID_HEADER, TraceCloudMutation, mutation_request};
+pub(crate) use coordinator::mutation_request;
+pub(crate) use cas_project::cloud::request_trace::{ATTEMPT_ID_HEADER, TraceCloudMutation};
 pub use device::DeviceConfig;
 pub use embed_drain::{
     CodeVectorDrain, DRAIN_BATCH, DrainReport, drain_all_pending, embed_pending_history,

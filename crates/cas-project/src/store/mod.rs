@@ -142,14 +142,14 @@ mod cached_task;
 pub mod detect;
 pub mod foreign_project_guard;
 pub mod known_repos;
-pub(crate) mod mutation_receipt;
-pub(crate) mod supervisor_commands;
+pub mod mutation_receipt;
+pub mod supervisor_commands;
 mod quarantine_task;
 // `cli/memory.rs` (T5 cas-07d7) and the syncing-store wrappers all
-// call the predicate directly — keeping it in one `pub(crate)` module
+// call the predicate directly — keeping it in one `pub` module
 // is how the retroactive backfill CLI and the auto-promote write path
 // stay in lockstep.
-pub(crate) mod share_policy;
+pub mod share_policy;
 mod syncing;
 mod syncing_entry;
 mod syncing_skill;
@@ -167,14 +167,14 @@ open_reminder_store, open_rule_store, open_rule_store_local,
     open_store_local, open_supervisor_queue_store, open_task_store, open_task_store_local,
     open_verification_store, open_worktree_store, publish_direct_task_write,
 };
-pub(crate) use detect::{find_cas_root_ignoring_env, project_cas_root};
+pub use detect::{find_cas_root_ignoring_env, project_cas_root};
 pub use quarantine_task::QuarantineFilteringTaskStore;
 pub use syncing::SyncingRuleStore;
 pub use syncing_entry::SyncingEntryStore;
 pub use syncing_skill::SyncingSkillStore;
 pub use syncing_task::SyncingTaskStore;
-pub(crate) use syncing_task::load_canonical_sync_payload;
+pub use syncing_task::load_canonical_sync_payload;
 
 // Mock stores for testing
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod mock;

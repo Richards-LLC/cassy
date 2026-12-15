@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No-build consistency of the schema migration registry.
 
-Every cas-cli/src/migration/migrations/mNNN_<name>.rs must be declared
+Every crates/cas-project/src/migration/migrations/mNNN_<name>.rs must be declared
 (`mod mNNN_<name>;`) and registered (`mNNN_<name>::MIGRATION,`) exactly once in
 mod.rs, declare `id: NNN`, and the registry must list ids in strictly
 increasing order. A miss otherwise surfaces only when the full suite or a
@@ -18,11 +18,14 @@ from pathlib import Path
 import re
 import sys
 
-DIRECTORY = "cas-cli/src/migration/migrations"
+DIRECTORY = "crates/cas-project/src/migration/migrations"
+# Fixture repositories and checkouts from before the cas-project extraction.
+LEGACY_DIRECTORY = "cas-cli/src/migration/migrations"
 
 
 def check(repo: Path) -> list[str]:
-    root = repo / DIRECTORY
+    directory = DIRECTORY if (repo / DIRECTORY).is_dir() else LEGACY_DIRECTORY
+    root = repo / directory
     registry = (root / "mod.rs").read_text()
     files = sorted(path.stem for path in root.glob("m[0-9]*_*.rs"))
     declared = re.findall(r"^\s*(?:pub\s+)?mod\s+(m[0-9]+_\w+)\s*;", registry, re.M)
@@ -39,7 +42,7 @@ def check(repo: Path) -> list[str]:
             findings.append(f"{name}.rs is not registered as `{name}::MIGRATION` in MIGRATIONS")
     for name in set(declared) | set(listed):
         if name not in files:
-            findings.append(f"mod.rs names {name}, but {DIRECTORY}/{name}.rs does not exist")
+            findings.append(f"mod.rs names {name}, but {directory}/{name}.rs does not exist")
     previous = 0
     for name in listed:
         number = int(re.match(r"m([0-9]+)_", name).group(1))

@@ -15,14 +15,16 @@ use crate::types::{Entry, Rule, Skill, Spec, Task};
 /// fixtures concurrently. Keep the tests that intentionally exercise
 /// short-lived disk writers out of each other's lock lifecycle; nextest
 /// process isolation does not provide this protection for cargo runs.
-#[cfg(test)]
-fn disk_index_test_lock() -> std::sync::MutexGuard<'static, ()> {
+fn disk_index_test_lock() -> Option<std::sync::MutexGuard<'static, ()>> {
     use std::sync::{Mutex, OnceLock};
 
+    if !crate::in_unit_test_process() {
+        return None;
+    }
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+    Some(LOCK.get_or_init(|| Mutex::new(()))
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 /// Add memory frontmatter fields to a Tantivy document. Safe to call for
@@ -177,7 +179,6 @@ impl SearchIndex {
             std::fs::remove_dir_all(index_dir)?;
         }
         let index = Self::open(index_dir)?;
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = index.writer()?;
         writer.delete_all_documents()?;
@@ -273,7 +274,6 @@ impl SearchIndex {
 
     /// Index a single entry
     pub fn index_entry(&self, entry: &Entry) -> Result<(), MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
@@ -336,7 +336,6 @@ impl SearchIndex {
             return Ok(0);
         }
 
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let mut count = 0;
@@ -368,7 +367,6 @@ impl SearchIndex {
 
     /// Index a single task
     pub fn index_task(&self, task: &Task) -> Result<(), MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
@@ -399,7 +397,6 @@ impl SearchIndex {
             return Ok(0);
         }
 
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = match self.writer() {
             Ok(writer) => writer,
@@ -497,7 +494,6 @@ impl SearchIndex {
             return Ok(0);
         }
 
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         for artifact in artifacts {
@@ -535,7 +531,6 @@ impl SearchIndex {
 
     /// Index a single rule
     pub fn index_rule(&self, rule: &Rule) -> Result<(), MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
@@ -588,7 +583,7 @@ impl SearchIndex {
         doc
     }
 
-    pub(crate) fn replace_store_documents(
+    pub fn replace_store_documents(
         &self,
         entries: &dyn Store,
         tasks: &dyn TaskStore,
@@ -597,7 +592,6 @@ impl SearchIndex {
         artifacts_root: &Path,
         begin_publication: impl FnOnce() -> bool,
     ) -> Result<usize, MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let entries = entries.list()?;
@@ -635,7 +629,6 @@ impl SearchIndex {
 
     /// Delete an entry from the index
     pub fn delete(&self, id: &str) -> Result<(), MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let id_term = tantivy::Term::from_field_text(self.id_field, id);
@@ -646,7 +639,6 @@ impl SearchIndex {
 
     /// Reindex all entries (legacy method - use reindex_all for unified search)
     pub fn reindex(&self, entries: &[Entry]) -> Result<(), MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
@@ -696,7 +688,6 @@ impl SearchIndex {
         skills: &[Skill],
         specs: &[Spec],
     ) -> Result<usize, MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let mut count = 0;
@@ -859,7 +850,6 @@ impl SearchIndex {
         skills: &[Skill],
         symbols: &[CodeSymbol],
     ) -> Result<usize, MemError> {
-        #[cfg(test)]
         let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let mut count = 0;

@@ -1,0 +1,57 @@
+[package]
+name = "cas-project"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Project layer for Cassy: stores, migrations, sync, search, history, knowledge and memory"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Test fixtures (store::mock, memory_recall::test_fixtures, the m278 journal
+# assertion) for dependent crates' tests; enabled only through their
+# dev-dependencies, never in a release build.
+test-support = []
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-core = { path = "../cas-core" }
+cas-code = { path = "../cas-code" }
+cas-search = { path = "../cas-search" }
+cas-factory = { path = "../cas-factory" }
+cas-runtime = { path = "../cas-runtime" }
+
+anyhow.workspace = true
+thiserror.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+crossterm = "0.29"
+dirs = "6.0"
+fs2 = "0.4"
+hashlink = "0.10"
+hex = "0.4.3"
+ignore = "0.4"
+libc = "0.2"
+ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
+regex = "1.11"
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+sha2 = "0.10.9"
+tantivy = "0.25"
+tempfile = "3.14"
+tokio = { version = "1", features = ["rt"] }
+toml = "0.9"
+tracing = "0.1.44"
+ureq = { version = "2.12", features = ["json", "tls"] }
+url = "2.5"
+uuid = { version = "1.11", features = ["v4"] }
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+wiremock = "0.6"

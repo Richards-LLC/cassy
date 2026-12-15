@@ -37,7 +37,7 @@ thread_local! {
     static SYNC_PROJECT_ALIASES: std::cell::RefCell<Option<SyncProjectAliases>> = const { std::cell::RefCell::new(None) };
 }
 
-pub(crate) fn with_sync_project_aliases<T>(cas_root: &Path, sync: impl FnOnce() -> T) -> T {
+pub fn with_sync_project_aliases<T>(cas_root: &Path, sync: impl FnOnce() -> T) -> T {
     struct Restore(Option<SyncProjectAliases>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -1024,7 +1024,7 @@ fn is_false(b: &bool) -> bool {
 /// Everything else — `file://`, plain hostnames, arbitrary `http://` — is
 /// rejected to prevent an env-var misconfiguration from silently redirecting
 /// token exchange to an attacker-controlled server.
-pub(crate) fn is_acceptable_endpoint(url: &str) -> bool {
+pub fn is_acceptable_endpoint(url: &str) -> bool {
     if url.starts_with("https://") {
         return true;
     }
@@ -1033,7 +1033,7 @@ pub(crate) fn is_acceptable_endpoint(url: &str) -> bool {
         || url.starts_with("http://0.0.0.0")
 }
 
-pub(crate) fn default_endpoint() -> String {
+pub fn default_endpoint() -> String {
     cas_core::env_overlay::var("CAS_CLOUD_ENDPOINT")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -1060,7 +1060,7 @@ pub(crate) fn default_endpoint() -> String {
 /// `CAS_CLOUD_ENDPOINT` pattern and lets integration tests inject a
 /// controlled user-level config without touching the real `~/.cas/`.
 // gate-audit[override_path]: selector Selects a config-file path for reading; no factory admission changes.
-pub(crate) fn user_level_cloud_json_path() -> Option<std::path::PathBuf> {
+pub fn user_level_cloud_json_path() -> Option<std::path::PathBuf> {
     if let Ok(override_path) = cas_core::env_overlay::var("CAS_USER_CLOUD_JSON") {
         if !override_path.trim().is_empty() {
             return Some(std::path::PathBuf::from(override_path));
@@ -1135,7 +1135,7 @@ const EPHEMERAL_PORT_START: u16 = 32_768;
 /// directories remain valid destinations for integration-test fixtures.
 fn reject_fixture_cloud_write(path: &Path, config: &CloudConfig) -> Result<(), CasError> {
     let is_cloud_json = path.file_name().is_some_and(|name| name == "cloud.json");
-    let is_fixture = cfg!(test)
+    let is_fixture = crate::in_unit_test_process()
         || cas_core::env_overlay::var_os("CAS_USER_CLOUD_JSON").is_some_and(|path| !path.is_empty())
         || config.token.as_deref() == Some(TEST_FIXTURE_TOKEN)
         || is_loopback_ephemeral_endpoint(&config.endpoint);

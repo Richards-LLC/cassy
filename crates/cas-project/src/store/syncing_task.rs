@@ -104,7 +104,7 @@ fn reconcile_schedule() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Recon
 
 /// Outcome of one reconcile pass over the pending task sync intents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TaskSyncReconcileOutcome {
+pub enum TaskSyncReconcileOutcome {
     /// No intent was left for a later pass.
     Clean,
     /// A live mutation owned an entity, or the database stayed write-busy:
@@ -128,7 +128,7 @@ pub struct SyncingTaskStore {
 
 /// Canonical task wire body shared by ordinary mutations and pulled-base recovery.
 /// Pure policy/serialization: callers load the row under their queue transaction.
-pub(crate) fn load_canonical_sync_payload(
+pub fn load_canonical_sync_payload(
     mut task: Task,
     global_scope: bool,
     team_id: Option<&str>,
@@ -251,7 +251,7 @@ impl SyncingTaskStore {
     /// owns. Never waits on a lock and bounds each SQLite write wait
     /// (GH #1165): an owned entity or a write-busy database defers the rest of
     /// the pass, leaving the intents durable.
-    pub(crate) fn reconcile_pending_task_sync(&self) -> Result<TaskSyncReconcileOutcome> {
+    pub fn reconcile_pending_task_sync(&self) -> Result<TaskSyncReconcileOutcome> {
         // Lock-free first read: the common case is nothing to reconcile.
         let intents = self
             .queue
@@ -315,7 +315,7 @@ impl SyncingTaskStore {
     /// ([`RECONCILE_PERIOD`] after a clean or blocked pass, [`RECONCILE_RETRY`]
     /// after a deferred or failed one). Between passes an open does no reconcile
     /// work; it re-reports the last pass's failure, if any (cas-afe1).
-    pub(crate) fn reconcile_if_due(&self) -> Result<()> {
+    pub fn reconcile_if_due(&self) -> Result<()> {
         let cas_dir = self.queue.cas_dir().to_path_buf();
         let now = Instant::now();
         {

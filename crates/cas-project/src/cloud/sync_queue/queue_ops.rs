@@ -281,7 +281,7 @@ impl SyncQueue {
     /// request prevents that stale tombstone from deleting the live cloud row.
     /// The check and queue removal share one SQLite transaction so the exact
     /// queue item is neutralized atomically.
-    pub(crate) fn neutralize_delete_if_local_entity_exists(
+    pub fn neutralize_delete_if_local_entity_exists(
         &self,
         item: &QueuedSync,
     ) -> Result<bool, CasError> {

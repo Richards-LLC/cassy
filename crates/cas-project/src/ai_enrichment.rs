@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 
-pub(crate) struct AiEnrichmentRequest<'a> {
+pub struct AiEnrichmentRequest<'a> {
     pub system_prefix: &'a str,
     pub schema_name: &'a str,
     pub schema: Value,
@@ -21,17 +21,17 @@ pub(crate) struct AiEnrichmentRequest<'a> {
     pub payload: Value,
 }
 
-pub(crate) trait AiEnrichmentProvider: Send + Sync {
+pub trait AiEnrichmentProvider: Send + Sync {
     fn complete_json(&self, request: AiEnrichmentRequest<'_>) -> anyhow::Result<Value>;
 }
 
 #[derive(Clone)]
-pub(crate) struct HttpAiEnrichmentProvider {
+pub struct HttpAiEnrichmentProvider {
     config: AiEnrichmentConfig,
 }
 
 impl HttpAiEnrichmentProvider {
-    pub(crate) fn new(config: AiEnrichmentConfig) -> Self {
+    pub fn new(config: AiEnrichmentConfig) -> Self {
         Self { config }
     }
 }
@@ -111,7 +111,7 @@ fn extract_output_text(value: &Value) -> Option<&str> {
 }
 
 /// Redact secret assignments, bearer credentials, and PEM-style BEGIN blocks.
-pub(crate) fn redact_string(text: &str) -> String {
+pub fn redact_string(text: &str) -> String {
     static ASSIGNMENT: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     static BEARER: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let assignment = ASSIGNMENT.get_or_init(|| {
@@ -149,7 +149,7 @@ pub(crate) fn redact_string(text: &str) -> String {
 
 /// Recursively redact JSON. Secret-named fields are replaced regardless of
 /// their value shape; every other string runs through the shared text pass.
-pub(crate) fn redact_json(value: &Value) -> Value {
+pub fn redact_json(value: &Value) -> Value {
     match value {
         Value::String(text) => Value::String(redact_string(text)),
         Value::Array(items) => Value::Array(items.iter().map(redact_json).collect()),

@@ -6,7 +6,7 @@ use rusqlite::params;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub(crate) enum Write { Reserve, Claim, Update }
+pub enum Write { Reserve, Claim, Update }
 
 /// Longest one receipt write waits for the shared connection or SQLite lock.
 const RECEIPT_STORE_WAIT_BUDGET: std::time::Duration = std::time::Duration::from_millis(500);
@@ -33,7 +33,7 @@ fn transaction<T>(root: &Path, body: impl FnOnce(&rusqlite::Connection) -> cas_s
     })
 }
 
-pub(crate) fn load(root: &Path, session: &str, supervisor: &str) -> cas_store::Result<Vec<Value>> {
+pub fn load(root: &Path, session: &str, supervisor: &str) -> cas_store::Result<Vec<Value>> {
     transaction(root, |conn| {
         let mut query = conn.prepare("SELECT value FROM metadata WHERE key LIKE ?1 ORDER BY key")?;
         let rows = query.query_map([format!("{}%", prefix(session, supervisor))], |row| row.get::<_, String>(0))?;
@@ -47,7 +47,7 @@ fn key(session: &str, supervisor: &str, device_id: &Value, client_ref: &Value) -
 
 /// One caller's receipt, for a reader that must not change the store: no
 /// retention pass, no schema creation, and a short bounded wait.
-pub(crate) fn read(root: &Path, session: &str, supervisor: &str, device_id: &str, client_ref: &str) -> cas_store::Result<Option<Value>> {
+pub fn read(root: &Path, session: &str, supervisor: &str, device_id: &str, client_ref: &str) -> cas_store::Result<Option<Value>> {
     let key = key(session, supervisor, &Value::from(device_id), &Value::from(client_ref))?;
     if !root.join("cas.db").exists() { return Ok(None); }
     let conn = rusqlite::Connection::open_with_flags(root.join("cas.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -62,7 +62,7 @@ pub(crate) fn read(root: &Path, session: &str, supervisor: &str, device_id: &str
     }
 }
 
-pub(crate) fn write(root: &Path, session: &str, supervisor: &str, value: &Value, mode: Write) -> cas_store::Result<bool> {
+pub fn write(root: &Path, session: &str, supervisor: &str, value: &Value, mode: Write) -> cas_store::Result<bool> {
     let receipt = &value["receipt"];
     let key = key(session, supervisor, &receipt["device_id"], &receipt["client_ref"])?;
     let value = serde_json::to_string(value)?;

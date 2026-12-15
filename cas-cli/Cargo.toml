@@ -71,6 +71,9 @@ ghostty_vt = { path = "../crates/ghostty_vt" }
 # Runtime foundation: config, builtins, process, git and telemetry primitives.
 cas-runtime = { path = "../crates/cas-runtime" }
 
+# Project layer: stores, migrations, sync, search, history, knowledge and memory.
+cas-project = { path = "../crates/cas-project" }
+
 # CLI Framework
 clap = { version = "4.5", features = ["derive", "env", "string", "wrap_help"] }
 
@@ -254,6 +257,7 @@ futures = "0.3"
 cas-tui-test = { path = "../crates/cas-tui-test" }
 # Test hooks and hermetic gates inside the runtime crate.
 cas-runtime = { path = "../crates/cas-runtime", features = ["test-support"] }
+cas-project = { path = "../crates/cas-project", features = ["test-support"] }
 
 # Snapshot testing
 insta = { version = "1.42", features = ["yaml", "json", "redactions"] }

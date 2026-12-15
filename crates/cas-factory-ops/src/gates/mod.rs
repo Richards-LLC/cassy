@@ -47,7 +47,7 @@ pub enum ApprovalPolicy {
 /// and carries it unchanged when that approval carries forward.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct RegistryVersion(pub BTreeSet<String>);
+pub struct RegistryVersion(BTreeSet<String>);
 
 /// Capture at approval write time, never at dispatch creation or delivery mint.
 pub fn registry_version_in_force() -> RegistryVersion {

@@ -2092,10 +2092,15 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     // cas-1c89 (#8070): a Codex delivery is reviewed by Claude Opus 5.5 first;
     // once every Claude account is spent it falls back to Codex gpt-6.3-astra.
     let (task, dispatch) = quota_dispatches.last().unwrap();
+    let mut task = task.clone();
+    let mut supervisor = cas_types::Agent::new_with_role("codex-supervisor".into(), "codex-supervisor".into(), cas_types::AgentRole::Supervisor);
+    supervisor.metadata.insert("supervisor_cli".into(), "codex".into());
+    core.open_agent_store().unwrap().register(&supervisor).unwrap();
+    task.assignee = Some(supervisor.name.clone());
+    assert_eq!(verifier_order(delivery_harness(&core, &task)), [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex]);
     let mut worker = cas_types::Agent::new_with_role("codex-delivery".into(), "codex-delivery".into(), cas_types::AgentRole::Worker);
     worker.metadata.insert("worker_cli".into(), "codex".into());
     core.open_agent_store().unwrap().register(&worker).unwrap();
-    let mut task = task.clone();
     task.assignee = Some(worker.name.clone());
     for folder in [".codex", ".codex-review", ".claude-review"] {
         let _ = std::fs::remove_file(env.home().join(folder).join(crate::account_selection::EXHAUSTION_MARKER));

@@ -269,16 +269,19 @@ fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 
     if delivery == Codex { [Claude, Codex] } else { [Codex, Claude] }
 }
 
-/// The harness that wrote the delivery: its assignee's recorded worker CLI,
-/// or Claude (the stock worker harness) when the assignee is unregistered.
+/// The harness that wrote the delivery: a supervisor assignee's registered
+/// supervisor CLI, any other assignee's worker CLI, or Claude (the stock
+/// worker harness) when the assignee is unregistered.
 fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
+    use crate::mcp::tools::service::factory_ops::{supervisor_cli_from_agent, worker_cli_from_agent};
     let agents = core.open_agent_store().ok();
     task.assignee
         .as_deref()
         .zip(agents.as_deref())
         .and_then(|(assignee, agents)| crate::mcp::tools::core::task::resolve_agent_identity(agents, assignee))
-        .map_or(cas_mux::SupervisorCli::Claude, |worker| {
-            crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&worker)
+        .map_or(cas_mux::SupervisorCli::Claude, |agent| match agent.role {
+            cas_types::AgentRole::Supervisor => supervisor_cli_from_agent(&agent),
+            _ => worker_cli_from_agent(&agent),
         })
 }
 

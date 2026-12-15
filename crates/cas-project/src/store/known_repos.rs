@@ -689,7 +689,11 @@ pub fn host_registry_open_pids() -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env_guard::{AmbientEnvRestore, TestEnvGuard};
+    use crate::test_env_guard::{AmbientEnvRestore, TestEnvGuard, test_env_lock};
+
+    // Serialize the two simulated hosts from the first ambient seed through
+    // the last restore. Each seed and the inner guard take test_env_lock separately.
+    static AMBIENT_HOST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn registration_fixture() -> tempfile::TempDir {
         let repo = tempfile::tempdir().unwrap();
@@ -714,6 +718,7 @@ mod tests {
         store.upsert(Path::new("/operator/sentinel")).unwrap();
         let before = store.list().unwrap();
         let repo = registration_fixture();
+        let _host_lock = AMBIENT_HOST.lock().unwrap_or_else(|e| e.into_inner());
         let _ambient_home = AmbientEnvRestore::set("HOME", host.path());
         let _tripwire = AmbientEnvRestore::set(
             cas_store::shared_db::PROTECTED_DBS_ENV,
@@ -752,6 +757,7 @@ mod tests {
         store.upsert(Path::new("/operator/sentinel")).unwrap();
         let before = store.list().unwrap();
         let repo = registration_fixture();
+        let _host_lock = AMBIENT_HOST.lock().unwrap_or_else(|e| e.into_inner());
         let _ambient_home = AmbientEnvRestore::set("HOME", host.path());
         let _protected_home = AmbientEnvRestore::set("CAS_TEST_PROTECTED_HOME", host.path());
         let protected_db = host_cas.join("cas.db");
@@ -780,6 +786,8 @@ mod tests {
                 Some(host.path().as_os_str().to_owned())
             );
         }
+        // Other temp_home tests can run once the inner guard releases its lock.
+        let _observer = test_env_lock();
         assert_eq!(
             std::env::var_os("HOME"),
             Some(host.path().as_os_str().to_owned())

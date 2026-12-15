@@ -100,7 +100,7 @@ pub(crate) use cas_runtime::process_liveness::process_commandline;
 #[cfg(unix)]
 pub(crate) use cas_runtime::process_liveness::process_executable;
 #[cfg(target_os = "macos")]
-use cas_runtime::process_liveness::macos_bsd_info;
+pub(crate) use cas_runtime::process_liveness::macos_bsd_info;
 
 #[cfg(target_os = "macos")]
 pub fn get_parent_of_pid(pid: u32) -> Option<u32> {

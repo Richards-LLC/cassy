@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::Path;
+use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 use crate::agent_id::{macos_bsd_info, process_executable};

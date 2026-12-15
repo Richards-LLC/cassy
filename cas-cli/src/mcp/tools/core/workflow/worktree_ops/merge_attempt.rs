@@ -1,6 +1,7 @@
 //! One admitted `worktree_merge` attempt: gates, merge, publication and cleanup.
 
 use super::*;
+use crate::mcp::host::McpHost;
 
 impl CasCore {
     // gate-audit[force]: bypass G-138 Accepts dirty source handling while preserving shared-target safety.
@@ -1470,7 +1471,7 @@ impl CasCore {
         }
         let focus_note = if push_outcome.is_published() {
             self.get_agent_id().map(|actor|
-                crate::ops::fleet::auto_focus_target(&cas_root, &actor, &worktree.parent_branch)
+                McpHost::auto_focus_target(&cas_root, &actor, &worktree.parent_branch)
             ).unwrap_or_default()
         } else {
             String::new()

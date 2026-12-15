@@ -4,6 +4,7 @@ pub(crate) mod ui_hooks;
 use ui_hooks::{Application, FactoryOpsUiHooks, OrphanReport, SessionMetadata, TrackedProcessGroup};
 use crate::factory_target_cache::missing_gitdir_checkouts;
 use crate::factory_auth_health::{codex_home_path, installed_codex_version, resolve_lane_account_models};
+use crate::mcp::host::FleetContext;
 use crate::mcp::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
 use crate::mcp::tools::service::imports::*;
 use crate::opencode_preflight::{
@@ -219,7 +220,7 @@ impl CasService {
     // gate-audit[force_peer_claim]: bypass G-142 Admits a duplicate spawn despite a current peer claim.
     async fn factory_spawn_workers_in_with_name_source(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         mut req: FactoryRequest,
         provisioner_build: Option<&str>,
         next_name: &mut (dyn FnMut() -> String + Send),
@@ -2022,7 +2023,7 @@ mod tests {
         .expect("valid spawn request");
         let response = service
             .factory_spawn_workers_in_with_provisioner_build(
-                &crate::ops::fleet::FleetContext::operator(session),
+                &FleetContext::operator(session),
                 req,
                 provisioner_build,
             )

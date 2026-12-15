@@ -465,7 +465,7 @@ async fn h5_machine_identity_advertises_transport_and_untrusted_cloud_suggestion
     );
     assert_eq!(body["cloud_devices"][0]["id"], "device-hint");
     // cas-d786: the hub's own version beside the binary installed on its machine.
-    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["version"], cas_types::CAS_VERSION);
     assert_eq!(body["installed_version"], "9.99.2");
     assert!(body["default_supervisor_cli"].as_str().is_some());
     assert!(

@@ -1,9 +1,12 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use anyhow::{Result, bail};
 use cas_factory::DirectorData;
 use cas_store::{EventStore, SqliteEventStore};
-use cas_types::Event;
+use cas_types::{Agent, Event, Task, WorkTarget};
 
-use crate::mcp::tools::core::task::lifecycle::close_ops::RefTips;
+use crate::ops::bridge::build_status_json_within;
 use crate::store::{open_prompt_queue_store, project_cas_root};
 
 use crate::bridge::server::types::{
@@ -137,7 +140,7 @@ pub(crate) fn build_status_json(
 
 /// Wall-clock allowances for the optional delivery read of one status refresh.
 #[derive(Clone, Copy)]
-struct DeliveryBudget {
+pub(crate) struct DeliveryBudget {
     total: std::time::Duration,
     per_epic: std::time::Duration,
 }
@@ -149,11 +152,35 @@ impl DeliveryBudget {
     };
 }
 
-fn build_status_json_within(
+#[derive(Clone)]
+pub(crate) struct RepoContext {
+    pub repo_root: PathBuf,
+    pub target_branch: String,
+}
+
+/// The caller supplies the authoritative worker and delivery readers. Branch
+/// snapshots stay opaque to the bridge and cached across status refreshes.
+pub(crate) struct StatusServices<T> {
+    pub dedupe_agents: fn(Vec<Agent>) -> (Vec<Agent>, usize),
+    pub worker_liveness: fn(&Path, &Agent, chrono::DateTime<chrono::Utc>, i64) -> &'static str,
+    pub resolve_repo: fn(&Path, &WorkTarget) -> Result<RepoContext, String>,
+    pub tip_cache: TimedAnswers<(PathBuf, u64), Option<T>>,
+    pub read_tips: fn(&Path, Duration) -> Option<T>,
+    pub fingerprint: fn(&T) -> u64,
+    pub ancestry_merges:
+        fn(&[Task], &str, &Path, &T, Duration) -> Option<std::collections::HashSet<String>>,
+    pub commit_landed: fn(&Path, &T, &str, &str) -> bool,
+    pub commit_time: fn(&Path, &str) -> Option<i64>,
+    /// None leaves the task pending and retries on the next refresh.
+    pub standalone_verdict: fn(&Task, &RepoContext, Duration) -> Option<(bool, bool)>,
+}
+
+pub(crate) fn read_status<T: Clone>(
     session: &crate::ui::factory::SessionInfo,
     cas_root: &std::path::Path,
     activity_limit: usize,
     budget: DeliveryBudget,
+    services: &StatusServices<T>,
 ) -> Result<StatusJson> {
     let allowed = allowed_agent_names(session);
     let data = DirectorData::load_for_project(
@@ -183,7 +210,7 @@ fn build_status_json_within(
             cas_types::TaskStatus::InProgress | cas_types::TaskStatus::Open
             | cas_types::TaskStatus::Blocked | cas_types::TaskStatus::AwaitingMerge))
         .collect();
-    let agents = session_agents(session, cas_root, task_store.as_ref(), &held)?;
+    let agents = session_agents(session, cas_root, task_store.as_ref(), &held, services)?;
 
     let to_task = |t: cas_factory::TaskSummary| task_summary_json(t, Some(task_store.as_ref()));
 
@@ -215,7 +242,7 @@ fn build_status_json_within(
             .collect(),
         focused_epic: crate::ops::fleet::pinned_epic(&session.name),
     };
-    project_deliveries(&mut status, cas_root, Some(task_store.as_ref()), budget);
+    project_deliveries(&mut status, cas_root, Some(task_store.as_ref()), budget, services);
     Ok(status)
 }
 
@@ -246,15 +273,13 @@ fn epic_counts(
 /// Read the selected session directly, independent of the hub process's own
 /// CAS_FACTORY_SESSION. Reuse worker_status's authoritative registrations,
 /// task-store identity matching, and bounded harness liveness classifier.
-fn session_agents(
+fn session_agents<T>(
     session: &crate::ui::factory::SessionInfo,
     root: &std::path::Path,
     tasks: &dyn cas_store::TaskStore,
     held: &[&cas_factory::TaskSummary],
+    services: &StatusServices<T>,
 ) -> Result<Vec<AgentSummaryJson>> {
-    use crate::mcp::tools::service::factory_ops::{
-        dedupe_authoritative_agents, worker_liveness_for_agent,
-    };
     use cas_types::{AgentRole, TaskStatus};
     let registrations: Vec<_> = crate::store::open_agent_store(root)?
         .list(None)?
@@ -266,7 +291,7 @@ fn session_agents(
             ) && agent.visible_to_factory_session(Some(&session.name))
         })
         .collect();
-    let (agents, _) = dedupe_authoritative_agents(registrations.clone());
+    let (agents, _) = (services.dedupe_agents)(registrations.clone());
     let events = SqliteEventStore::open(root)?;
     let stall_secs = crate::config::Config::load(root)
         .unwrap_or_default()
@@ -336,10 +361,7 @@ fn session_agents(
                     .ok()
                     .flatten(),
                 liveness: (agent.role == AgentRole::Worker).then(|| {
-                    worker_liveness_for_agent(root, &agent, now, stall_secs)
-                        .state
-                        .as_str()
-                        .to_string()
+                    (services.worker_liveness)(root, &agent, now, stall_secs).to_string()
                 }),
                 current_task: task.map(|task| task.id.clone()),
                 latest_activity: latest.map(|event| AgentLatestActivityJson {
@@ -469,20 +491,18 @@ fn within_identity_ttl<V>(age: std::time::Duration, _: &V) -> bool {
     age < STATUS_IDENTITY_TTL
 }
 
-fn status_repo_context(
+fn status_repo_context<T>(
+    services: &StatusServices<T>,
     root: &std::path::Path,
     target: &cas_types::WorkTarget,
-) -> Result<crate::mcp::tools::core::task::repo_context::RepoContext, String> {
-    type Contexts = TimedAnswers<
-        (std::path::PathBuf, String, String),
-        Result<crate::mcp::tools::core::task::repo_context::RepoContext, String>,
-    >;
+) -> Result<RepoContext, String> {
+    type Contexts = TimedAnswers<(PathBuf, String, String), Result<RepoContext, String>>;
     static CONTEXTS: std::sync::LazyLock<Contexts> = std::sync::LazyLock::new(Default::default);
     remembered(
         &CONTEXTS,
         (root.to_path_buf(), target.repo_selector.clone(), target.target_branch.clone()),
         within_identity_ttl,
-        || crate::mcp::tools::core::task::repo_context::resolve_repo_context(root, target),
+        || (services.resolve_repo)(root, target),
     )
 }
 
@@ -497,22 +517,21 @@ const REF_TIPS_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Branch tips read once per repository per refresh, and reused by later
 /// refreshes while the repository's ref storage is unchanged.
-fn refresh_tips<'a>(
-    tips: &'a mut std::collections::HashMap<std::path::PathBuf, Option<RefTips>>,
+fn refresh_tips<'a, T: Clone>(
+    services: &StatusServices<T>,
+    tips: &'a mut std::collections::HashMap<std::path::PathBuf, Option<T>>,
     repo: &std::path::Path,
     budget: std::time::Duration,
-) -> Option<&'a RefTips> {
-    type Tips = TimedAnswers<(std::path::PathBuf, u64), Option<RefTips>>;
-    static TIPS: std::sync::LazyLock<Tips> = std::sync::LazyLock::new(Default::default);
+) -> Option<&'a T> {
     tips.entry(repo.to_path_buf())
         .or_insert_with(|| match ref_storage_stamp(repo) {
             Some(stamp) => remembered(
-                &TIPS,
+                &services.tip_cache,
                 (repo.to_path_buf(), stamp),
                 |age, tips| age < REF_TIPS_TTL && tips.is_some(),
-                || RefTips::read(repo, budget),
+                || (services.read_tips)(repo, budget),
             ),
-            None => RefTips::read(repo, budget),
+            None => (services.read_tips)(repo, budget),
         })
         .as_ref()
 }
@@ -579,16 +598,13 @@ fn standalone_verdict_cache()
 /// Optional evidence never turns a timed-out/unreadable proof into zero work.
 /// Prioritize the focused/session-active epic and bound the overall read.
 /// Team's ancestry-based display does not run or cache mutation-gate proofs.
-fn project_deliveries(
+fn project_deliveries<T: Clone>(
     status: &mut StatusJson,
     root: &std::path::Path,
     store: Option<&dyn cas_store::TaskStore>,
     budget: DeliveryBudget,
+    services: &StatusServices<T>,
 ) {
-    use crate::mcp::tools::core::task::lifecycle::close_ops::{
-        EpicStatusOptions, collect_epic_ancestry_merges,
-        collect_epic_branch_statuses_with_options, commit_landed, commit_time,
-    };
     let Some(store) = store else { return };
     let started = std::time::Instant::now();
     let now = chrono::Utc::now();
@@ -668,7 +684,7 @@ fn project_deliveries(
             .deliverables
             .work_target
             .as_ref()
-            .map(|target| status_repo_context(root, target))
+            .map(|target| status_repo_context(services, root, target))
             .transpose()
         {
             Ok(context) => context,
@@ -700,9 +716,13 @@ fn project_deliveries(
             .collect();
         // An epic with no anchored delivery needs no repository read at all.
         let anchored = deliveries.iter().any(|task| task.deliverables.factory_branch_anchor.is_some());
-        let tips = if anchored { refresh_tips(&mut tips_by_repo, repo, budget.per_epic) } else { None };
+        let tips = if anchored {
+            refresh_tips(services, &mut tips_by_repo, repo, budget.per_epic)
+        } else {
+            None
+        };
         let merged_children = match tips {
-            Some(tips) => collect_epic_ancestry_merges(&deliveries, target, repo, tips, budget.per_epic),
+            Some(tips) => (services.ancestry_merges)(&deliveries, target, repo, tips, budget.per_epic),
             None => (!anchored).then(Default::default),
         };
         let Some(merged_children) = merged_children else {
@@ -737,10 +757,10 @@ fn project_deliveries(
                             .map(|target| target.target_branch.as_str())
                             .unwrap_or(target);
                         (delivery.merge_ci_admission == Some(cas_types::MergeCiAdmission::Green)
-                            && tips.is_some_and(|tips| commit_landed(repo, tips, commit, child_target)))
+                            && tips.is_some_and(|tips| (services.commit_landed)(repo, tips, commit, child_target)))
                             .then_some(commit)
                     })
-                    .and_then(|commit| commit_time(repo, commit))
+                    .and_then(|commit| (services.commit_time)(repo, commit))
                     .and_then(|unix| chrono::DateTime::<chrono::Utc>::from_timestamp(unix, 0))
             });
             if let Some(at) = at {
@@ -779,50 +799,25 @@ fn project_deliveries(
             continue;
         }
         let Some(context) = record.deliverables.work_target.as_ref().and_then(|target| {
-            status_repo_context(root, target).ok()
+            status_repo_context(services, root, target).ok()
         }) else {
             continue;
         };
         let Some(fingerprint) =
-            refresh_tips(&mut tips_by_repo, &context.repo_root, budget.per_epic).map(RefTips::fingerprint)
+            refresh_tips(services, &mut tips_by_repo, &context.repo_root, budget.per_epic)
+                .map(services.fingerprint)
         else {
             continue;
         };
         let key = (context.repo_root.clone(), record.id.clone(), record.updated_at.timestamp_micros(), fingerprint);
-        if let Some(&(checked, merged)) = standalone_verdict_cache().get(&key) {
-            if checked {
-                task.merge_check_pending = false;
-            }
-            if merged {
-                task.delivery_state = Some("merged");
-            }
+        let cached = standalone_verdict_cache().get(&key).copied();
+        let Some((checked, merged)) = cached.or_else(|| {
+            let verdict = (services.standalone_verdict)(&record, &context, budget.per_epic)?;
+            standalone_verdict_cache().insert(key, verdict);
+            Some(verdict)
+        }) else {
             continue;
-        }
-        let collection = collect_epic_branch_statuses_with_options(
-            std::slice::from_ref(&record),
-            &context.target_branch,
-            &context.repo_root,
-            EpicStatusOptions {
-                offset: 0,
-                limit: Some(1),
-                summary: false,
-                budget: budget.per_epic,
-            },
-        );
-        let checked = collection
-            .statuses
-            .first()
-            .is_some_and(|row| !row.refs_unresolved && row.content_check_error.is_none());
-        let merged = collection.statuses.first().is_some_and(|row| {
-            !row.refs_unresolved
-                && (row.recorded_anchor.is_some() || row.factory_branch.is_some())
-                && row.unmerged_count == 0
-                && row.dropped_paths.is_empty()
-                && row.content_check_error.is_none()
-        });
-        if collection.statuses.first().is_some_and(|row| row.content_check_error.is_none()) {
-            standalone_verdict_cache().insert(key, (checked, merged));
-        }
+        };
         if checked {
             task.merge_check_pending = false;
         }

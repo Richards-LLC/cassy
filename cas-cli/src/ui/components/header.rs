@@ -115,7 +115,7 @@ mod tests {
         let output = String::from_utf8(buf).unwrap();
         assert_eq!(output, "=== Tasks ===\n");
 
-        let mut env = crate::test_support::TestEnvGuard::with_vars(&[("LC_ALL", "C")]);
+        let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[("LC_ALL", "C")]);
         for lang_only in [false, true] {
             if lang_only {
                 env.remove("LC_ALL");
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn test_h1_styled() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
         for theme in [ActiveTheme::default_dark(), ActiveTheme::default_light()] {
             let mut buf = Vec::new();
             Header::h1("Tasks")

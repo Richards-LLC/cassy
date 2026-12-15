@@ -15,7 +15,7 @@ pub(in crate::coordination) use crate::ui::factory::{
 #[cfg(test)]
 pub(in crate::coordination) use crate::ui::factory::daemon::runtime::{
     violet_activity::VioletWakeRuntime,
-    violet_intake::{DrainAcknowledgement, IntakeReply},
+    violet_intake::{CurrentRuntimeIdentity, DrainAcknowledgement, IntakeReply},
 };
 #[cfg(test)]
 pub(in crate::coordination) use crate::ui::factory::{

@@ -461,40 +461,40 @@ async fn run_upstream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hub::factory_hooks::HubFactoryTestHooks;
     use crate::hub::factory_wire::{PaneInfo, PaneKind, SessionState};
 
     /// Reexec can rotate the daemon token after the hub reads it but before
     /// the inherited listener accepts the handshake (cas-ef33).
     #[tokio::test]
     async fn relay_rotation_during_connect_retries_without_losing_operator_trust_cas_ef33() {
-        use crate::ui::factory::relay_token;
         use tokio_tungstenite::tungstenite::Error;
         let home = tempfile::tempdir().unwrap();
         let root = home.path().canonicalize().unwrap().join("hub");
-        let old = relay_token::mint(&root, "rotation").unwrap();
+        let old = Application::mint_relay_token(&root, "rotation").unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = async {
             let (tcp, _) = listener.accept().await.unwrap();
             // TCP acceptance proves the hub already read the previous token.
-            let current = relay_token::mint(&root, "rotation").unwrap();
+            let current = Application::mint_relay_token(&root, "rotation").unwrap();
             assert_ne!(old, current);
-            let stale = relay_token::accept(tcp, Some(&current)).await;
+            let stale = Application::accept_relay(tcp, Some(&current)).await;
             assert!(matches!(stale, Err(Error::Http(ref response)) if response.status() == 401));
             let (tcp, _) = listener.accept().await.unwrap();
-            let (mut socket, trusted) = relay_token::accept(tcp, Some(&current)).await.unwrap();
+            let (mut socket, trusted) = Application::accept_relay(tcp, Some(&current)).await.unwrap();
             assert!(trusted);
             let frame = socket.next().await.unwrap().unwrap();
             assert!(matches!(serde_json::from_slice::<ClientMessage>(&frame.into_data()).unwrap(), ClientMessage::Ping));
             // Tokenless local viewers still connect without gaining trust.
             let (tcp, _) = listener.accept().await.unwrap();
-            let (_, trusted) = relay_token::accept(tcp, Some(&current)).await.unwrap();
+            let (_, trusted) = Application::accept_relay(tcp, Some(&current)).await.unwrap();
             assert!(!trusted);
         };
         let client = async {
             let mut socket = connect_upstream("rotation", port, Some(&root)).await.unwrap();
             socket.send(Message::Binary(serde_json::to_vec(&ClientMessage::Ping).unwrap())).await.unwrap();
-            let request = relay_token::upstream_request(port, None).unwrap();
+            let request = Application::upstream_request(port, None).unwrap();
             tokio_tungstenite::connect_async(request).await.unwrap();
         };
         tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(server, client); }).await.unwrap();
@@ -535,7 +535,7 @@ mod tests {
                     },
                     scrollback: None,
                     protocol_version: crate::hub::factory_wire::PROTOCOL_VERSION,
-                    capabilities: crate::ui::factory::daemon_capabilities(),
+                    capabilities: Application::daemon_capabilities(),
                     pane_bootstrap: vec![],
                     supervisor_commands: Vec::new(),
                 };

@@ -342,6 +342,88 @@ impl HubFactoryHooks for Application {
 }
 
 #[cfg(test)]
+use crate::hub::factory_hooks::{HubFactoryTestHooks, TestSessionManager};
+
+#[cfg(test)]
+impl HubFactoryTestHooks for Application {
+    fn daemon_capabilities() -> Vec<super::ProtocolCapability> {
+        super::daemon_capabilities()
+    }
+
+    fn mint_relay_token(root: &Path, session: &str) -> anyhow::Result<String> {
+        mint(root, session)
+    }
+
+    async fn accept_relay(
+        stream: tokio::net::TcpStream,
+        expected: Option<&str>,
+    ) -> Result<
+        (
+            tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+            bool,
+        ),
+        tokio_tungstenite::tungstenite::Error,
+    > {
+        accept(stream, expected).await
+    }
+
+    fn session_manager() -> impl TestSessionManager {
+        SessionManager::new()
+    }
+
+    fn metadata_path(name: &str) -> PathBuf {
+        super::metadata_path(name)
+    }
+
+    fn worker_holds(name: &str) -> Option<std::collections::HashSet<String>> {
+        super::worker_holds_from_session_metadata_named(name)
+    }
+
+    fn create_metadata(
+        name: &str,
+        pid: u32,
+        supervisor: &str,
+        workers: &[String],
+        epic: Option<&str>,
+        project: Option<&str>,
+        port: Option<u16>,
+    ) -> SessionMetadata {
+        super::create_metadata(name, pid, supervisor, workers, epic, project, port)
+    }
+}
+
+#[cfg(test)]
+impl TestSessionManager for SessionManager {
+    fn save_metadata(&self, metadata: &SessionMetadata) -> io::Result<()> {
+        SessionManager::save_metadata(self, metadata)
+    }
+
+    fn save_daemon_metadata(
+        &self,
+        metadata: SessionMetadata,
+        root: &Path,
+    ) -> io::Result<SessionMetadata> {
+        SessionManager::save_daemon_metadata(self, metadata, root)
+    }
+
+    fn record_ended(&self, name: &str, ended: super::SessionEndOutcome) -> io::Result<()> {
+        SessionManager::record_ended(self, name, ended)
+    }
+
+    fn remove_metadata(&self, name: &str) -> io::Result<()> {
+        SessionManager::remove_metadata(self, name)
+    }
+
+    fn find_session(&self, name: Option<&str>) -> io::Result<Option<SessionInfo>> {
+        SessionManager::find_session(self, name)
+    }
+
+    fn list_sessions_read_only(&self) -> io::Result<Vec<SessionInfo>> {
+        SessionManager::list_sessions_read_only(self)
+    }
+}
+
+#[cfg(test)]
 pub(super) mod worker_tests {
     use std::path::Path;
 

@@ -114,7 +114,7 @@ async fn send_refusal_preserves_pairing_scope_and_lease_causes_cas_5e60() {
 
 #[tokio::test]
 async fn supervisor_commands_require_control_confirmation_and_private_audited_receipts() {
-    use crate::ui::factory::supervisor_commands::{SupervisorCommand, SupervisorCommandPhase, SupervisorCommandReceipt};
+    use crate::hub::factory_wire::{SupervisorCommand, SupervisorCommandPhase, SupervisorCommandReceipt};
     let temp = crate::test_paths::private_hub_tempdir();
     let root = temp.path().join("hub");
     let auth = AuthStore::open(&root, "command-machine").unwrap();

@@ -5,9 +5,8 @@ use serde_json::{Value, json};
 
 use super::{EndSessionReceipt, LeaseRefusal, SessionsResponse};
 use crate::hub::{HubSession, LeaseSummary, MachineEvent};
-use crate::ui::factory::{
-    DaemonWelcome, SessionEndOutcome, SupervisorCommandReceiptFrame,
-    supervisor_commands::SupervisorCommandReceipt,
+use crate::hub::factory_wire::{
+    DaemonWelcome, SessionEndOutcome, SupervisorCommandReceipt, SupervisorCommandReceiptFrame,
 };
 
 fn serializer_fields(schema: &mut Schema) {

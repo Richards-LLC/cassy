@@ -289,7 +289,7 @@ async fn h2_ws_04_cli_revocation_disconnects_a_running_hub_socket() {
             },
             scrollback: None,
             protocol_version: PROTOCOL_VERSION,
-            capabilities: daemon_capabilities(),
+            capabilities: Application::daemon_capabilities(),
             pane_bootstrap: Vec::new(),
             supervisor_commands: Vec::new(),
         };
@@ -480,7 +480,7 @@ fn hub_audit_group_commit_rotates_and_bounds_retention() {
 
 #[test]
 fn h2_scope_05_each_mutation_has_an_exact_scope_and_legacy_interrupt_is_forbidden() {
-    use crate::ui::factory::MessageAttribution;
+    use crate::hub::factory_wire::MessageAttribution;
 
     let input = ClientMessage::Input {
         pane_id: "worker-1".into(),

@@ -6978,6 +6978,7 @@ journeys:
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
   - cas-cli/src/ui/factory/relay_token.rs
+  - crates/cas-factory-runtime/src/factory/relay_token.rs
   - cas-cli/src/hub/factory_hooks.rs
   - cas-cli/src/hub/factory_wire.rs
   - cas-cli/src/hub/server.rs

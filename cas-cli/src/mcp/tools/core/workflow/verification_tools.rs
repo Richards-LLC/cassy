@@ -1873,6 +1873,7 @@ fn supervisor_verification_retry_matches(
 #[cfg(test)]
 mod lifecycle_friction_tests {
     use super::*;
+    use crate::cloud::CloudSyncerExt;
     use crate::mcp::CasCore;
     use crate::test_support::TestEnvGuard;
     use cas_types::{Agent, AgentRole, Task, TaskStatus, VerificationProofBoundary};

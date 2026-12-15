@@ -154,7 +154,7 @@ cas-store = ["cas-code", "cas-types"]
 code-mode-mcp = ["cas-types"]
 ghostty_vt = ["ghostty_vt_sys"]
 
-cas-cloud = ["cas-project"]
+cas-cloud = ["cas-project", "cas-runtime"]
 cas-factory-ops = ["cas-project"]
 cas-project = ["cas-runtime"]
 cas-delivery = ["cas-workflow"]
@@ -181,8 +181,6 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/src/cli/release_report.rs" = 4236
 "cas-cli/src/cli/update.rs" = 6159
 "cas-cli/src/cli/update_tests/tests.rs" = 4274
-"cas-cli/src/cloud/syncer/pull.rs" = 5926
-"cas-cli/src/cloud/syncer/tests.rs" = 6837
 "cas-cli/src/coordination/external_work.rs" = 3564
 "cas-cli/src/factory_preflight.rs" = 3128
 "cas-cli/src/factory_target_cache.rs" = 3536

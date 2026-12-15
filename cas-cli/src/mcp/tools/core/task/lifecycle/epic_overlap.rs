@@ -11,6 +11,7 @@ use std::time::Duration;
 use cas_store::TaskStore;
 
 use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
+use crate::cloud::CloudSyncerExt;
 use crate::mcp::server::CasCore;
 use crate::types::{DependencyType, Scope, Task, TaskStatus, TaskType};
 

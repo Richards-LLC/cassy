@@ -4717,8 +4717,8 @@ journeys:
   - cas-cli/src/mcp/daemon.rs
   - cas-cli/src/mcp/daemon/**
   - cas-cli/src/mcp/daemon_tests/tests.rs
-  - cas-cli/src/cloud/sync_lease.rs
-  - cas-cli/src/cloud/syncer/**
+  - crates/cas-cloud/src/sync_lease.rs
+  - crates/cas-cloud/src/syncer/**
   - crates/cas-project/**
   - cas-cli/src/cli/cloud.rs
   - cas-cli/src/cli/cloud/**
@@ -6852,8 +6852,8 @@ journeys:
   - hub-web/src/styles.css
   - cas-cli/src/agent_model.rs
   - crates/cas-store/src/task_store.rs
-  - cas-cli/src/cloud/syncer/pull.rs
-  - cas-cli/src/cloud/syncer/pull/**
+  - crates/cas-cloud/src/syncer/pull.rs
+  - crates/cas-cloud/src/syncer/pull/**
   - cas-cli/src/supervisor_auto_clear.rs
   - cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs
   - cas-cli/src/ui/factory/daemon/runtime/supervisor_auto_clear_tests.rs

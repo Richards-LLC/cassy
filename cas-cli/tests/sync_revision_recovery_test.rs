@@ -4,6 +4,7 @@
 mod common;
 
 use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncQueue, TeamProject};
+use cas::cloud::CloudSyncerExt;
 use cas::store::{self, TaskStore};
 use cas::types::{Priority, Task, TaskStatus};
 use common::TEST_TEAM;

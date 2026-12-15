@@ -36,6 +36,7 @@ use crate::cloud::{
     CloudConfig, CloudCoordinator, CloudSyncer, CloudSyncerConfig, SyncQueue, SyncResult,
     maybe_mark_personal_scope_notice,
 };
+use crate::cloud::CloudSyncerExt;
 use crate::daemon::{CodeWatcher, DaemonConfig, DaemonRunResult, WatcherConfig};
 use crate::error::CasError;
 use crate::mcp::socket::{self, DaemonEvent, DaemonResponse};

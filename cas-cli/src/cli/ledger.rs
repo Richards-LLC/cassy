@@ -15,6 +15,7 @@ use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 
 use super::Cli;
+use crate::cloud::CloudSyncerExt;
 
 #[path = "ledger_scorers.rs"]
 mod scorers;

@@ -16,26 +16,37 @@ use crate::worktree::GitOperations;
 
 struct CliPullHooks;
 
-impl CloudSyncer {
+/// `CloudSyncer` constructors with the CLI pull hooks installed: published
+/// proof notes, QA receipts and parked-delivery restores need `cas`'s task and
+/// QA machinery, which the `cas-cloud` crate cannot reach.
+pub trait CloudSyncerExt {
     /// Create a syncer for the project that owns the queue.
-    pub fn new(
-        queue: Arc<SyncQueue>,
-        cloud_config: CloudConfig,
-        config: CloudSyncerConfig,
-    ) -> Self {
-        Self::new_with_pull_hooks(queue, cloud_config, config, None, &CliPullHooks)
-    }
+    fn new(queue: Arc<SyncQueue>, cloud_config: CloudConfig, config: CloudSyncerConfig) -> Self;
 
     /// Create a syncer whose personal push envelopes are pinned to the same
     /// project root that owns `queue` and `cloud_config`.
-    pub fn new_for_project(
+    fn new_for_project(
+        queue: Arc<SyncQueue>,
+        cloud_config: CloudConfig,
+        config: CloudSyncerConfig,
+        project_canonical_id: String,
+        cas_root: &Path,
+    ) -> Self;
+}
+
+impl CloudSyncerExt for CloudSyncer {
+    fn new(queue: Arc<SyncQueue>, cloud_config: CloudConfig, config: CloudSyncerConfig) -> Self {
+        CloudSyncer::new_with_pull_hooks(queue, cloud_config, config, None, &CliPullHooks)
+    }
+
+    fn new_for_project(
         queue: Arc<SyncQueue>,
         cloud_config: CloudConfig,
         config: CloudSyncerConfig,
         project_canonical_id: String,
         cas_root: &Path,
     ) -> Self {
-        Self::new_with_pull_hooks(
+        CloudSyncer::new_with_pull_hooks(
             queue,
             cloud_config,
             config,

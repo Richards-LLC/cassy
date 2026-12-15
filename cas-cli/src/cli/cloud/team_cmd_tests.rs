@@ -35,6 +35,7 @@ use super::{
     CloudPullArgs, CloudPushArgs, CloudQueueArgs, CloudQueueCommand, CloudSyncArgs,
     CloudTeamAutoCommands, CloudUnlinkArgs, execute_pull_with_output, require_complete_pull,
 };
+use crate::cloud::CloudSyncerExt;
 
 #[tokio::test]
 async fn cas_8095_team_only_enqueue_and_standalone_push_pull_make_zero_personal_calls() {

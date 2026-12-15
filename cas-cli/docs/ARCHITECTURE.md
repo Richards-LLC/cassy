@@ -38,7 +38,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `consolidation/` | Memory consolidation and decay |
 | `extraction/` | AI-powered extraction of observations into structured memory |
 | `bridge/` | Local helper server for external tool integration |
-| `cloud/` | Cassy Cloud sync (optional) |
+| `cloud/` | Cassy Cloud (optional): re-exports `cas-cloud` at its old `crate::cloud` paths and keeps the peer coordination modules (claims, crown, presence, peers, peer mailbox, shutdown) |
 | `sync/` | Filesystem sync to `.claude/rules/` and `.claude/skills/` |
 
 ### Workspace Crates — `crates/`
@@ -49,6 +49,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-store` | SQLite storage layer — trait definitions (`Store`, `TaskStore`, `RuleStore`, `KnowledgeStore`, etc.) and their SQLite implementations. `knowledge_store.rs` is the odd one out: it keeps page *index rows* in SQLite and page *bodies* as markdown on disk. |
 | `cas-search` | Search infrastructure: `Bm25Index` (Tantivy), `LmdbVectorStore` (heed) and score-combination helpers. Local search is **BM25-only** — the vector store and `HybridSearch` are wired but have no local embedder, so semantic ranking is cloud-gated. |
 | `cas-core` | Core business logic, hooks framework, temporal/artifact search types, skill/rule syncing |
+| `cas-cloud` | Cassy Cloud client below the composition root: push/pull sync (`syncer/`), agent coordination, auth, device identity, embeddings drains, project aliases, team registration and task proposals. CLI-only pull work (proof notes, QA receipts) plugs in through `syncer::pull::PullHooks`. |
 | `cas-runtime` | Runtime foundation below the composition root: configuration (`.cas/config.toml` is the only format written; a legacy `.cas/config.yaml` is migrated once and renamed to `config.yaml.bak`), the builtin catalogs (assets stay in `cas-cli/src/builtins/`), bounded processes, git and GitHub primitives, logging, tracing and telemetry |
 | `cas-mcp` | MCP protocol types and request/response models |
 | `cas-factory` | Factory session lifecycle: `FactoryCore`, config, director, recording, notifications |
@@ -106,7 +107,7 @@ must preserve distinct rows before they reach the client.
 |---|---|
 | Pages, bodies, provenance, the `locked` bit | **Local** — SQLite + markdown on disk. Fully functional with no account, no network, no cloud build. |
 | Embedding vectors | **Cloud computes, local caches.** `cloud/embeddings.rs` posts page text to `/api/embeddings` and stores the vectors in an LMDB cache under `.cas/index/knowledge-vectors/`. |
-| Team distribution of pages | **Cloud transports.** `cloud/syncer/knowledge.rs` pushes/pulls pages over the existing `/api/sync` endpoints. |
+| Team distribution of pages | **Cloud transports.** `crates/cas-cloud/src/syncer/knowledge.rs` pushes/pulls pages over the existing `/api/sync` endpoints. |
 
 Rules that keep that boundary honest:
 
@@ -172,7 +173,7 @@ post-commit continuation without adding a gate.
 
 **Factory worker commit guard** (`cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs`, `check_worker_git_commit_scope`): Fires for ALL factory workers (`CAS_AGENT_ROLE=worker` + `CAS_FACTORY_MODE`) on every `git commit` / `git merge` Bash command. Denies commits to protected branches (`main`, `master`, `staging`, detached HEAD) regardless of whether the worker has an isolated worktree (`CAS_CLONE_PATH`). Isolated workers also get a cwd-outside-worktree guard. Non-isolated (standalone-task) workers that run in the shared primary checkout are therefore prevented from committing to `main` (cas-ba04 fix). The only bypass is switching to a non-protected branch — `--no-verify` does NOT bypass this guard (it only skips git hooks, not the Claude Code PreToolUse harness).
 
-**Team scope resolution chain** (`crates/cas-project/src/cloud/config.rs::active_team_id`, cas-ea2f5): When a write is dual-enqueued to the team push queue, the team UUID is resolved at `open_store` time via a four-step chain. (0) Kill-switch: if `team_auto_promote = Some(false)` in the project `.cas/cloud.json`, the result is always `None` — no team dual-enqueue regardless of other config. (1) Project-level explicit override: `team_id` in the project `.cas/cloud.json` wins unconditionally; set via `cas cloud team set <uuid>`. (2) User default: `default_team_id` in `~/.cas/cloud.json`, populated by `cas cloud team default <slug>` or automatically by `fetch_and_cache_teams` (`cloud/me.rs`) on `cas login`. (3) Implicit single-team auto-pick: if `teams[]` has exactly one entry and no `default_team_id` is set, that team is used automatically — no configuration needed. (4) `None` — ambiguous (0 or ≥2 teams without a nominated default) or not logged in. The testable inner `active_team_id_with_user_config(user_cfg: Option<&CloudConfig>)` accepts an injected user config for unit tests without disk I/O; the production `active_team_id()` reads from `user_level_cloud_json_path()` (honours the `CAS_USER_CLOUD_JSON` test-seam env var).
+**Team scope resolution chain** (`crates/cas-project/src/cloud/config.rs::active_team_id`, cas-ea2f5): When a write is dual-enqueued to the team push queue, the team UUID is resolved at `open_store` time via a four-step chain. (0) Kill-switch: if `team_auto_promote = Some(false)` in the project `.cas/cloud.json`, the result is always `None` — no team dual-enqueue regardless of other config. (1) Project-level explicit override: `team_id` in the project `.cas/cloud.json` wins unconditionally; set via `cas cloud team set <uuid>`. (2) User default: `default_team_id` in `~/.cas/cloud.json`, populated by `cas cloud team default <slug>` or automatically by `fetch_and_cache_teams` (`crates/cas-cloud/src/me.rs`) on `cas login`. (3) Implicit single-team auto-pick: if `teams[]` has exactly one entry and no `default_team_id` is set, that team is used automatically — no configuration needed. (4) `None` — ambiguous (0 or ≥2 teams without a nominated default) or not logged in. The testable inner `active_team_id_with_user_config(user_cfg: Option<&CloudConfig>)` accepts an injected user config for unit tests without disk I/O; the production `active_team_id()` reads from `user_level_cloud_json_path()` (honours the `CAS_USER_CLOUD_JSON` test-seam env var).
 
 ### Shutdown ownership and dead registrations
 
@@ -235,18 +236,18 @@ Cloud owns alias-family folding and computes `<old-id>-fold<12 lowercase hex>`
 from its scoped family and memory identity (petra-stella-cloud#163, PR #169).
 Cassy accepts the rewritten `data.id` as an opaque identity; it does not compute
 Cloud destinations. `cli/cloud.rs::execute_project_adopt_aliases` only adopts
-**task** origins. `cloud/project_aliases.rs` caches project registry aliases;
+**task** origins. `crates/cas-cloud/src/project_aliases.rs` caches project registry aliases;
 neither path folds or renames memories.
 
 The memory identity paths are:
 
 - `cas-types::Entry::generate_id` creates random `mem-` IDs; SQLite, Markdown,
   mocks and the CLI/MCP callers delegate to it. Existing IDs stay unchanged.
-- `cloud/syncer/entry_identity.rs::legacy_counter_id`, `recovery_id`,
+- `crates/cas-cloud/src/syncer/entry_identity.rs::legacy_counter_id`, `recovery_id`,
   `prepare_pulled_entry` and `verify_recovery_birth` implement the independent
   local `-recovered-` namespace for colliding legacy counters. Known-birth hashes
   remain unchanged. Unknown births use title/body instead of a synthetic date.
-- Both HTTP pull loops in `cloud/syncer/pull.rs` deserialize the rewritten ID,
+- Both HTTP pull loops in `crates/cas-cloud/src/syncer/pull.rs` deserialize the rewritten ID,
   then `upsert_entry_lww`/`merge_entry_lww` preserve it. The occupied-fold guard
   recognizes only the final `-fold` plus 12 lowercase hex characters, without
   stripping or reconstructing the ID. Sharing a known birth or identical
@@ -268,7 +269,7 @@ The memory identity paths are:
   strips a memory's fold suffix. Legacy `p-`/`g-` context display prefixes are
   presentation only.
 
-`cloud/syncer/cloud_rekey_vectors.json` contains actual Cloud 193102b function
+`crates/cas-cloud/src/syncer/cloud_rekey_vectors.json` contains actual Cloud 193102b function
 outputs, including its Alpha/Beta test vectors. Named `cas_e29c_` tests consume
 those rows through personal and team HTTP pulls, SQLite, Tantivy, editing,
 compressed HTTP pushes and replay. No client alias-fold calculator is added.

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::cli::Cli;
 use crate::cloud::{CloudConfig, SyncQueue};
+use crate::cloud::CloudSyncerExt;
 
 pub(super) const LAST_KNOWLEDGE_PUSH_PROJECT_KEY: &str = "last_knowledge_push_project_id";
 

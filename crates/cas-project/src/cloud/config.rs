@@ -898,7 +898,7 @@ pub struct CloudConfig {
     /// Re-enable by setting this field to `true` in `.cas/cloud.json` once a
     /// Phoenix-capable backend is reachable (e.g. when the Hetzner Slack
     /// bridge is re-deployed — see `project_claude_code_account_banned`).
-    /// The REST-based cloud syncer (`cas-cli/src/cloud/syncer/`) is
+    /// The REST-based cloud syncer (`crates/cas-cloud/src/syncer/`) is
     /// independent of this flag and always runs when logged in.
     #[serde(default)]
     pub factory_cloud_client_enabled: bool,

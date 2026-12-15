@@ -10,7 +10,7 @@
 //!
 //! 1. **Source-level**: there is exactly one production URL builder for
 //!    `/api/sync/pull`, and it lives in the scoped syncer
-//!    (`cas-cli/src/cloud/syncer/pull.rs`). Any future regression that
+//!    (`crates/cas-cloud/src/syncer/pull.rs`). Any future regression that
 //!    re-introduces a second inline builder will fail this test.
 //!
 //! 2. **Wire-level**: when `CloudSyncer::pull` is invoked, the URL on the wire
@@ -20,13 +20,28 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Parser, Tree};
+use cas::cloud::CloudSyncerExt;
 
 const FIXTURE_PROJECT_ID: &str = "p";
 
-/// Roots that contain shipped source code. Tests, fixtures, and benches are
+/// Roots that contain shipped source code: the `cas` crate and the
+/// `cas-cloud` crate that owns the syncer. Tests, fixtures, and benches are
 /// excluded — they are allowed to construct pull URLs freely.
-fn production_source_root() -> PathBuf {
-    cas::test_paths::crate_root().join("src")
+fn production_source_roots() -> [PathBuf; 2] {
+    [
+        cas::test_paths::crate_root().join("src"),
+        cas::test_paths::workspace_root().join("crates").join("cas-cloud").join("src"),
+    ]
+}
+
+/// The one scoped pull URL builder.
+fn scoped_pull_builder() -> PathBuf {
+    cas::test_paths::workspace_root()
+        .join("crates")
+        .join("cas-cloud")
+        .join("src")
+        .join("syncer")
+        .join("pull.rs")
 }
 
 /// Recursively collect every `.rs` file under `dir`.
@@ -214,13 +229,14 @@ const PRODUCTION: &str = "https://example.invalid/api/sync/pull";
 
 #[test]
 fn only_one_production_pull_url_builder_exists() {
-    let root = production_source_root();
-
     // Files that legitimately contain `/api/sync/pull` as code (not comments).
-    let hits = pull_url_hits(&root);
+    let hits: Vec<_> = production_source_roots()
+        .iter()
+        .flat_map(|root| pull_url_hits(root))
+        .collect();
 
     // The single allowed builder lives in the scoped syncer.
-    let expected = root.join("cloud").join("syncer").join("pull.rs");
+    let expected = scoped_pull_builder();
 
     let unexpected: Vec<_> = hits.iter().filter(|(p, _)| p != &expected).collect();
 
@@ -266,10 +282,7 @@ fn scoped_pull_builder_appends_project_id() {
     // must, in the same file, also append `project_id=`. This catches a
     // regression where someone deletes the project_id line in pull.rs
     // without touching the URL format string.
-    let pull_rs = production_source_root()
-        .join("cloud")
-        .join("syncer")
-        .join("pull.rs");
+    let pull_rs = scoped_pull_builder();
     let src = fs::read_to_string(&pull_rs).expect("read syncer/pull.rs");
     assert!(
         src.contains("project_id="),

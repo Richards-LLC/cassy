@@ -1,0 +1,3 @@
+### Changed — Build
+
+- **Cloud layer crate** — Was: Cassy Cloud push/pull sync, agent coordination, auth, device identity, embedding drains, project aliases, team registration and task proposals compiled inside the `cas` crate. Now: they compile as the separate `cas-cloud` workspace crate, which `cas` re-exports at the same `cas::cloud` paths. The peer coordination modules (claims, crown, presence, peers, peer mailbox, shutdown) stay in `cas`. Code that builds a syncer with `CloudSyncer::new` or `new_for_project` now imports `cas::cloud::CloudSyncerExt`. Log events that use the default module target now report `cas_cloud::` targets.

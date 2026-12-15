@@ -1,0 +1,70 @@
+[package]
+name = "cas-hub"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Cassy Commander machine hub and transport"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Application-hosted tests enable these fixtures through a dev-dependency.
+test-support = ["cas-runtime/test-support"]
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-operator-crypto = { path = "../cas-operator-crypto" }
+cas-mux = { path = "../cas-mux" }
+cas-pty = { path = "../cas-pty" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-workflow = { path = "../cas-workflow" }
+cas-delivery = { path = "../cas-delivery" }
+anyhow.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+fs2 = "0.4"
+futures-util = "0.3"
+hex = "0.4.3"
+hmac = "0.12"
+hostname = "0.4"
+libc = "0.2"
+nix = { version = "0.29", features = ["process", "signal", "user"] }
+notify = { version = "8.0", default-features = false, features = ["macos_fsevent"] }
+p256 = { version = "0.13", features = ["ecdsa"] }
+qrcode = { version = "0.14", default-features = false }
+rand = "0.9.2"
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10.9"
+shell-words = "1.1.1"
+subtle = "2.6"
+tempfile = "3.14"
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+toml = "0.9"
+tracing = "0.1.44"
+ureq = { version = "2.12", features = ["json", "tls"] }
+url = "2.5"
+urlencoding = "2.1"
+uuid = { version = "1.11", features = ["v4"] }
+
+[dev-dependencies]
+cas-factory = { path = "../cas-factory" }
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+cas-project = { path = "../cas-project", features = ["test-support"] }
+cas-cloud = { path = "../cas-cloud", features = ["test-support"] }
+cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
+cas-workflow = { path = "../cas-workflow", features = ["test-support"] }
+cas-delivery = { path = "../cas-delivery", features = ["test-support"] }
+schemars = { version = "1.0", features = ["chrono04"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

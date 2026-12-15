@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A session subscription may wait on a loaded catalog; the machine's health
 /// response must still travel through the actual upgraded socket.
@@ -218,7 +220,7 @@ async fn h1_death_05_receipts_distinguish_exit_and_signal_and_reject_stale_epoch
         })
         .unwrap();
     assert_eq!(
-        crate::hub::death::diagnose_disconnect(Some(&identity), Some(&store))
+        crate::hub::diagnose_disconnect(Some(&identity), Some(&store))
             .await
             .cause,
         DaemonDeathCause::CleanExit { code: 0 }
@@ -233,7 +235,7 @@ async fn h1_death_05_receipts_distinguish_exit_and_signal_and_reject_stale_epoch
         })
         .unwrap();
     assert_eq!(
-        crate::hub::death::diagnose_disconnect(Some(&identity), Some(&store))
+        crate::hub::diagnose_disconnect(Some(&identity), Some(&store))
             .await
             .cause,
         DaemonDeathCause::Signal {
@@ -249,7 +251,7 @@ async fn h1_death_05_receipts_distinguish_exit_and_signal_and_reject_stale_epoch
     };
     assert!(store.read_matching(&replacement_epoch).is_none());
     assert_eq!(
-        crate::hub::death::diagnose_disconnect(Some(&replacement_epoch), Some(&store))
+        crate::hub::diagnose_disconnect(Some(&replacement_epoch), Some(&store))
             .await
             .cause,
         DaemonDeathCause::Unknown
@@ -265,7 +267,7 @@ async fn h1_death_05_live_fingerprinted_daemon_is_transport_loss_not_a_signal() 
         pid: std::process::id(),
         pid_starttime: cas_runtime::server_signals::read_pid_starttime(std::process::id()).unwrap(),
     };
-    let diagnostic = crate::hub::death::diagnose_disconnect(
+    let diagnostic = crate::hub::diagnose_disconnect(
         Some(&identity),
         Some(&DaemonExitEvidenceStore::new(temp.path())),
     )
@@ -394,7 +396,7 @@ async fn h1_real_daemon_connector_transforms_welcome_preserves_output_and_one_up
     release_output.notify_waiters();
     assert_eq!(first.recv().await.unwrap().bytes, output_bytes);
     assert_eq!(second.recv().await.unwrap().bytes, output_bytes);
-    assert!(matches!(first.rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+    assert!(matches!(first.try_recv_frame(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
     assert_eq!(connections.load(Ordering::SeqCst), 1);
     assert_eq!(connector.upstream_connection_count("factory-a").await, 1);
     daemon.abort();

@@ -7,8 +7,11 @@ use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
-use crate::hooks::HookInput;
 use crate::types::{AgentRole, AgentStatus, TaskStatus};
+use cas_project::store;
+use cas_runtime::harness_policy;
+
+pub(crate) use host::{enabled, for_pane, render, reset, shown_whole, surface};
 
 pub(crate) struct Snapshot {
     pub text: String,
@@ -16,8 +19,7 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    fn stamped_text(self) -> String {
-        let clock = crate::mcp::tools::service::agent_search_system::message::operator_clock_at(chrono::Utc::now());
+    fn stamped_text(self, clock: &str) -> String {
         self.text.replacen("<cas-state>\n", &format!("<cas-state>\n[{clock}]\n"), 1)
     }
 }
@@ -144,31 +146,33 @@ fn merge_held_automatically(db: &Connection, root: &Path, task: &str) -> anyhow:
     )?)
 }
 
-fn restated_stall(prompt: &str, age: chrono::Duration) -> bool {
-    use crate::ui::factory::{SUPERVISOR_STALL_REFIRE_SECS, daemon::runtime::progress_watchdog::QUIET_SECS};
-    [("supervisor_stalled", SUPERVISOR_STALL_REFIRE_SECS), ("progress_stalled", QUIET_SECS)]
-        .into_iter()
-        .any(|(kind, window)| prompt.starts_with(&format!("<worker-attention kind=\"{kind}\"")) && age.num_seconds() > window)
+fn restated_stall(prompt: &str, age: chrono::Duration, windows: &[(&str, i64)]) -> bool {
+    windows.iter().any(|(kind, window)| {
+        prompt.starts_with(&format!("<worker-attention kind=\"{kind}\""))
+            && age.num_seconds() > *window
+    })
 }
 
 /// The supervisor's one-block state. It never shows the supervisor its own
 /// context fill: it announced the figure instead of acting, and the daemon
 /// clears it at the idle boundary (`supervisor_auto_clear`).
-pub(crate) fn render(
+fn render_snapshot(
     root: &Path,
     session: &str,
     recipient: &str,
+    stall_windows: &[(&str, i64)],
+    answered_blocker: fn(&Path, &cas_store::QueuedPrompt) -> bool,
 ) -> anyhow::Result<Snapshot> {
     let db = Connection::open_with_flags(root.join("cas.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(std::time::Duration::from_millis(50))?;
-    let queue = crate::store::open_prompt_queue_store(root)?;
-    let tasks = crate::store::open_task_store_local(root)?;
+    let queue = store::open_prompt_queue_store(root)?;
+    let tasks = store::open_task_store_local(root)?;
     let all_tasks = tasks.list(None)?;
-    let agents = crate::store::open_agent_store(root)?.list(None)?;
+    let agents = store::open_agent_store(root)?.list(None)?;
     let own = agents
         .iter()
         .find(|agent| agent.name == recipient && agent.factory_session.as_deref() == Some(session));
-    let aliases = crate::harness_policy::inbox_aliases(recipient, true);
+    let aliases = harness_policy::inbox_aliases(recipient, true);
     let has_outbox: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='peer_message_outbox')", [], |row| row.get(0))?;
     let mut asks = Vec::new();
     let mut ci = Vec::new();
@@ -253,8 +257,8 @@ pub(crate) fn render(
             };
             if acked
                 || resolved
-                || restated_stall(&row.prompt, chrono::Utc::now() - row.created_at)
-                || crate::mcp::tools::core::task::block_hold::answered_blocker_alert(root, &row)
+                || restated_stall(&row.prompt, chrono::Utc::now() - row.created_at, stall_windows)
+                || answered_blocker(root, &row)
             {
                 continue;
             }
@@ -436,17 +440,8 @@ fn unavailable(error: anyhow::Error) -> String {
     format!("state: unavailable ({})", short(&error.to_string(), 140))
 }
 
-/// cas-7aca: the snapshot text a pane wake carries, or why it is unavailable.
-pub(crate) fn for_pane(root: &Path, session: &str, recipient: &str) -> String {
-    render(root, session, recipient).map_or_else(unavailable, Snapshot::stamped_text)
-}
-
-pub(crate) fn reset(root: &Path, input: &HookInput) -> Option<String> {
-    if !enabled(input) {
-        return None;
-    }
-    let recipient = std::env::var("CAS_AGENT_NAME").unwrap_or_default();
-    let path = receipt_path(root, &input.session_id, &recipient);
+fn reset_receipt(root: &Path, session_id: &str, recipient: &str) -> Option<String> {
+    let path = receipt_path(root, session_id, recipient);
     let _ = fs::remove_file(&path);
     fs::write(reset_path(root, &path), uuid::Uuid::new_v4().to_string())
         .context("reset_write")
@@ -454,24 +449,16 @@ pub(crate) fn reset(root: &Path, input: &HookInput) -> Option<String> {
         .map(unavailable)
 }
 
-pub(crate) fn enabled(input: &HookInput) -> bool {
-    crate::harness_policy::is_supervisor(input)
-        && crate::harness_policy::own_harness_from_env() == cas_mux::SupervisorCli::Claude
-        && crate::hooks::handlers::handlers_middle::factory_inbox::owns_factory_inbox(input)
-}
-
-pub(crate) fn surface(root: &Path, input: &HookInput) -> Option<String> {
-    if !enabled(input) {
-        return None;
-    }
-    surface_result(root, input).unwrap_or_else(|error| Some(unavailable(error)))
-}
-
-fn surface_result(root: &Path, input: &HookInput) -> anyhow::Result<Option<String>> {
+fn surface_result(
+    root: &Path,
+    session_id: &str,
+    render: fn(&Path, &str, &str) -> anyhow::Result<Snapshot>,
+    clock: fn() -> String,
+) -> anyhow::Result<Option<String>> {
     let recipient = std::env::var("CAS_AGENT_NAME").context("recipient")?;
     let session = std::env::var("CAS_FACTORY_SESSION").context("session")?;
     let snapshot = render(root, &session, &recipient).context("snapshot_render")?;
-    let path = receipt_path(root, &input.session_id, &recipient);
+    let path = receipt_path(root, session_id, &recipient);
     let generation = match fs::read_to_string(reset_path(root, &path)) {
         Ok(generation) => generation,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -500,7 +487,7 @@ fn surface_result(root: &Path, input: &HookInput) -> anyhow::Result<Option<Strin
         .context("receipt_write")?;
     file.set_len(receipt.len() as u64)
         .context("receipt_truncate")?;
-    Ok(Some(snapshot.stamped_text()))
+    Ok(Some(snapshot.stamped_text(&clock())))
 }
 
 pub(crate) fn blocker(row: &cas_store::QueuedPrompt) -> bool {
@@ -524,12 +511,8 @@ pub(crate) fn blocker(row: &cas_store::QueuedPrompt) -> bool {
 /// urgent control payloads, CAS's session briefs (startup, context clear and
 /// resume), the operator's own messages, anything CAS cannot attribute to
 /// itself or a registered agent, and blockers.
-pub(crate) fn shown_whole(row: &cas_store::QueuedPrompt) -> bool {
-    let session_brief = [
-        crate::ui::factory::daemon::runtime::queue_and_events::SUPERVISOR_STARTUP_SOURCE,
-        crate::supervisor_auto_clear::SOURCE,
-    ]
-    .contains(&row.source.as_str());
+fn is_shown_whole(row: &cas_store::QueuedPrompt, session_brief_sources: &[&str]) -> bool {
+    let session_brief = session_brief_sources.contains(&row.source.as_str());
     row.urgent
         || row.operator.is_some()
         || match &row.origin {
@@ -612,848 +595,203 @@ pub(crate) fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
     Some(wake_line(row))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox;
-    use cas_store::QueueOrigin;
+/// Wire the snapshot and wake decisions to the hook, daemon and MCP services.
+pub(crate) mod host {
+    use super::{
+        Path, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
+        surface_result, unavailable,
+    };
+    use crate::hooks::handlers::handlers_middle::factory_inbox::{
+        owns_factory_inbox, wake_named_ids,
+    };
+    use crate::mcp::tools::core::task::block_hold::answered_blocker_alert;
+    use crate::mcp::tools::service::{
+        agent_search_system::message::{operator_clock_at, parse_peer_copy},
+        factory_ops::worker_transcript_path_for_agent,
+    };
+    use crate::supervisor_auto_clear;
+    use crate::supervisor_message_wakes::{self, BatchFacts, SelectionServices};
+    use crate::ui::factory::{
+        SUPERVISOR_STALL_REFIRE_SECS,
+        daemon::runtime::{
+            progress_watchdog::QUIET_SECS,
+            prompt_queue_jobs::{job_thread_prompt_queue, job_thread_store},
+            queue_and_events::{RowFacts, SUPERVISOR_STARTUP_SOURCE},
+        },
+    };
+    use cas_core::hooks::HookInput;
+    use cas_store::QueuedPrompt;
+    use cas_types::Agent;
+    use chrono::{DateTime, Utc};
+    use rusqlite::Connection;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
 
-    fn input(event: &str) -> HookInput {
-        serde_json::from_value(serde_json::json!({
-            "session_id": "snapshot-session", "hook_event_name": event,
-            "agent_role": "supervisor", "agent_id": "supervisor@snapshot-factory",
-            "prompt": "continue", "cwd": "/tmp", "tool_name": "Bash"
-        }))
-        .unwrap()
+    pub(crate) fn render(root: &Path, session: &str, recipient: &str) -> anyhow::Result<Snapshot> {
+        render_snapshot(
+            root,
+            session,
+            recipient,
+            &[
+                ("supervisor_stalled", SUPERVISOR_STALL_REFIRE_SECS),
+                ("progress_stalled", QUIET_SECS),
+            ],
+            answered_blocker_alert,
+        )
     }
 
-    fn env(root: &Path) -> crate::test_support::TestEnvGuard {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
-        env.set("CAS_ROOT", root);
-        env.set("CAS_AGENT_NAME", "snapshot-supervisor");
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        env.set("CAS_FACTORY_SESSION", "snapshot-factory");
-        env.set("CAS_FACTORY_SUPERVISOR_CLI", "claude");
-        env.remove(crate::internal_llm::INTERNAL_LLM_ENV);
-        env
+    fn clock() -> String {
+        operator_clock_at(Utc::now())
     }
 
-    fn snapshot_part(text: &str) -> &str {
-        let start = text.find("<cas-state>").expect("state block");
-        &text[start..text[start..].find("</cas-state>").unwrap() + start + "</cas-state>".len()]
+    /// cas-7aca: the snapshot text a pane wake carries, or why it is unavailable.
+    pub(crate) fn for_pane(root: &Path, session: &str, recipient: &str) -> String {
+        super::render(root, session, recipient)
+            .map_or_else(unavailable, |snapshot| snapshot.stamped_text(&clock()))
     }
 
-    fn snapshot_fields(text: &str) -> &str {
-        let mut lines = snapshot_part(text).splitn(3, '\n');
-        let _ = lines.next();
-        let stamp = lines.next().unwrap().trim_matches(['[', ']']);
-        let (time, _) = stamp.rsplit_once(' ').unwrap();
-        assert!(chrono::NaiveTime::parse_from_str(time, "%I:%M %p").is_ok());
-        lines.next().unwrap()
+    pub(crate) fn enabled(input: &HookInput) -> bool {
+        harness_policy::is_supervisor(input)
+            && harness_policy::own_harness_from_env() == cas_mux::SupervisorCli::Claude
+            && owns_factory_inbox(input)
     }
 
-    #[test]
-    fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
-        let temp = tempfile::tempdir().unwrap();
-        let _env = env(temp.path());
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        for n in 0..40 {
-            queue
-                .enqueue_with_session(
-                    "worker",
-                    "supervisor",
-                    &crate::supervisor_message_wakes::attach_waking_kind(
-                        &format!("{n} {}", "界".repeat(500)),
-                        "ask",
-                    ),
-                    "snapshot-factory",
-                )
-                .unwrap();
+    pub(crate) fn reset(root: &Path, input: &HookInput) -> Option<String> {
+        if !enabled(input) {
+            return None;
         }
-        let tasks = crate::store::open_task_store_local(&root).unwrap();
-        let mut held =
-            crate::types::Task::new("cas-snapshot-merge".into(), "conflict fixture".into());
-        held.status = TaskStatus::AwaitingMerge;
-        held.deliverables.merge_conflicted = true;
-        tasks.add(&held).unwrap();
-        let mut train =
-            crate::types::Task::new("cas-snapshot-train".into(), "train fixture".into());
-        train.task_type = crate::types::TaskType::Epic;
-        train.labels.push("release-train".into());
-        tasks.add(&train).unwrap();
-        let mut worker = crate::types::Agent::new_with_role(
-            "snapshot-worker-id".into(),
-            "snapshot-worker".into(),
-            AgentRole::Worker,
-        );
-        worker.factory_session = Some("snapshot-factory".into());
-        worker.active_tasks = 1;
-        crate::store::open_agent_store(&root)
-            .unwrap()
-            .register(&worker)
-            .unwrap();
-        let red = queue.enqueue_with_session("lifecycle-wake:ci-red-run:factory/snapshot:head", "supervisor",
-            "<ci-red-run branch=\"factory/snapshot\" head_sha=\"abc\" run_id=\"42\">fixture</ci-red-run>", "snapshot-factory").unwrap();
-        Connection::open(root.join("cas.db"))
-            .unwrap()
-            .execute(
-                "UPDATE prompt_queue SET created_at=?1 WHERE id=?2",
-                params![
-                    (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339(),
-                    red
-                ],
-            )
-            .unwrap();
-        let reminder = crate::store::open_reminder_store(&root)
-            .unwrap()
-            .create_with_scope(
-                "snapshot-supervisor",
-                None,
-                "watch merge",
-                cas_store::ReminderTriggerType::Event,
-                None,
-                Some("task_completed"),
-                Some(&serde_json::json!({"task_id":held.id})),
-                0,
-                Some("snapshot-factory"),
-                None,
-                false,
-                None,
-            )
-            .unwrap();
-        let transcript = temp.path().join("snapshot.jsonl");
-        fs::write(&transcript, "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":100000,\"cache_read_input_tokens\":125000}}}\n").unwrap();
-        let mut prompt = input("UserPromptSubmit");
-        prompt.transcript_path = Some(transcript.display().to_string());
-        let first = surface_factory_inbox(Some(&root), &prompt).unwrap();
-        let snapshot = snapshot_part(&first);
-        assert!(snapshot.chars().count() <= 1000);
-        assert!(snapshot.contains(&held.id));
-        assert!(!snapshot.contains(&train.id));
-        assert!(
-            snapshot
-                .lines()
-                .find(|line| line.starts_with("ci:"))
-                .unwrap()
-                .contains(&format!("msg {red}"))
-        );
-        assert_eq!(
-            snapshot
-                .lines()
-                .find(|line| line.starts_with("workers:"))
-                .unwrap()
-                .split(|c: char| !c.is_ascii_digit())
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>(),
-            ["1", "0", "0", "0"]
-        );
-        assert_eq!(
-            snapshot_fields(snapshot).lines().filter(|line| line.contains(':')).count(),
-            6
-        );
-        let again = surface_factory_inbox(Some(&root), &prompt);
-        assert!(!again.as_deref().unwrap_or("").contains("<cas-state>"));
-        assert!(
-            snapshot
-                .lines()
-                .find(|line| line.starts_with("next:"))
-                .unwrap()
-                .contains(&format!("reminder {reminder}"))
-        );
-        // The transcript above carries 225K of input, which the snapshot must not echo.
-        assert!(!snapshot.lines().any(|line| line.starts_with("context:")));
-        let mut tool = input("PostToolUse");
-        tool.transcript_path = Some(transcript.display().to_string());
-        assert!(
-            !crate::hooks::turn_context::fallback_context(&root, &tool)
-                .as_deref()
-                .unwrap_or("")
-                .contains("<cas-state>")
-        );
-        for source in ["startup", "compact", "clear"] {
-            let start: HookInput = serde_json::from_value(serde_json::json!({
-                "session_id": "snapshot-session", "hook_event_name": "SessionStart",
-                "agent_role": "supervisor", "source": source
-            }))
-            .unwrap();
-            crate::hooks::handle_session_start(&start, Some(&root)).unwrap();
-            let fallback = crate::hooks::turn_context::fallback_context(&root, &tool).unwrap();
-            assert_eq!(snapshot_fields(&fallback), snapshot_fields(snapshot));
-            assert!(surface(&root, &tool).is_none());
+        let recipient = std::env::var("CAS_AGENT_NAME").unwrap_or_default();
+        reset_receipt(root, &input.session_id, &recipient)
+    }
+
+    pub(crate) fn surface(root: &Path, input: &HookInput) -> Option<String> {
+        if !enabled(input) {
+            return None;
         }
-        let compact = input("PreCompact");
-        crate::hooks::handle_pre_compact(&compact, Some(&root)).unwrap();
-        assert_eq!(snapshot_fields(&surface(&root, &tool).unwrap()), snapshot_fields(snapshot));
-        let child: HookInput = serde_json::from_value(serde_json::json!({
-            "session_id":"snapshot-session", "agent_role":"supervisor", "agent_id":"child-hex"
-        }))
-        .unwrap();
-        let old = OpenOptions::new()
-            .write(true)
-            .open(receipt_path(&root, &tool.session_id, "snapshot-supervisor"))
-            .unwrap();
-        old.try_lock_exclusive().unwrap();
-        assert!(reset(&root, &tool).is_none());
-        assert!(surface(&root, &child).is_none());
-        assert!(surface(&root, &tool).is_some());
-        let mut delivered =
-            crate::types::Task::new("cas-snapshot-delivered".into(), "delivered fixture".into());
-        delivered.branch = Some("factory/snapshot".into());
-        delivered.deliverables.factory_branch_anchor = Some("abc".into());
-        delivered.status = TaskStatus::Closed;
-        delivered.closed_at = Some(chrono::Utc::now());
-        tasks.add(&delivered).unwrap();
-        let resolved = surface(&root, &tool).unwrap();
-        assert!(
-            !resolved
-                .lines()
-                .find(|line| line.starts_with("ci:"))
-                .unwrap()
-                .contains(&format!("msg {red}"))
-        );
+        surface_result(root, &input.session_id, super::render, clock)
+            .unwrap_or_else(|error| Some(unavailable(error)))
     }
 
-    #[test]
-    fn state_snapshot_errors_are_visible_and_failed_unlink_still_resets() {
-        let temp = tempfile::tempdir().unwrap();
-        let _env = env(temp.path());
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let hook = input("PostToolUse");
-        assert!(surface(&root, &hook).unwrap().starts_with("<cas-state>"));
-        assert!(surface(&root, &hook).is_none());
-        let path = receipt_path(&root, &hook.session_id, "snapshot-supervisor");
-        let previous = fs::read_to_string(&path).unwrap();
-        let lock = OpenOptions::new().write(true).open(&path).unwrap();
-        lock.try_lock_exclusive().unwrap();
-        let error = crate::hooks::turn_context::fallback_context(&root, &hook).unwrap();
-        assert!(error.contains("receipt_lock"));
-        drop(lock);
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(&path).unwrap();
-        assert!(reset(&root, &hook).is_none());
-        assert!(surface(&root, &hook).unwrap().contains("receipt_open"));
-        fs::remove_dir(&path).unwrap();
-        fs::write(&path, &previous).unwrap();
-        assert!(surface(&root, &hook).unwrap().starts_with("<cas-state>"));
-        assert!(surface(&root, &hook).is_none());
-        let current = fs::read_to_string(&path).unwrap();
-        fs::write(&path, [0xff]).unwrap();
-        assert!(surface(&root, &hook).unwrap().contains("receipt_read"));
-        fs::write(&path, &current).unwrap();
-        let marker = reset_path(&root, &path);
-        fs::remove_file(&marker).unwrap();
-        fs::create_dir(&marker).unwrap();
-        let compact = input("PreCompact");
-        let output =
-            serde_json::to_value(crate::hooks::handle_pre_compact(&compact, Some(&root)).unwrap())
-                .unwrap();
-        assert!(output.to_string().contains("reset_write"));
-        assert!(surface(&root, &hook).unwrap().contains("reset_read"));
-        fs::remove_dir(&marker).unwrap();
-        assert!(surface(&root, &hook).unwrap().starts_with("<cas-state>"));
-        let tasks = crate::store::open_task_store_local(&root).unwrap();
-        let mut held =
-            crate::types::Task::new("cas-invalid-merge-state".into(), "held merge".into());
-        held.status = TaskStatus::AwaitingMerge;
-        tasks.add(&held).unwrap();
-        Connection::open(root.join("cas.db")).unwrap().execute("INSERT INTO task_execution_states(task_id,state,updated_at) VALUES (?1,'invalid-json',CURRENT_TIMESTAMP)", [&held.id]).unwrap();
-        let snapshot = surface(&root, &hook).unwrap();
-        let merge = snapshot
-            .lines()
-            .find(|line| line.starts_with("merge:"))
-            .unwrap();
-        assert!(merge.contains("merge_state_read"));
-        assert!(merge.len() > "merge:".len());
-        assert!(surface(&root, &hook).is_none());
-        let db = root.join("cas.db");
-        fs::rename(&db, root.join("cas.db.saved")).unwrap();
-        assert!(surface(&root, &hook).unwrap().contains("snapshot_render"));
+    pub(crate) fn shown_whole(row: &QueuedPrompt) -> bool {
+        is_shown_whole(
+            row,
+            &[SUPERVISOR_STARTUP_SOURCE, supervisor_auto_clear::SOURCE],
+        )
     }
 
-    #[test]
-    fn asks_survive_surfacing_until_reply_or_task_action_and_operator_blockers_stay_whole() {
-        let temp = tempfile::tempdir().unwrap();
-        let _env = env(temp.path());
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        let ask = queue
-            .enqueue_with_session(
-                "worker",
-                "supervisor",
-                &crate::supervisor_message_wakes::attach_waking_kind("choose retry", "ask"),
-                "snapshot-factory",
-            )
-            .unwrap();
-        let tasks = crate::store::open_task_store_local(&root).unwrap();
-        let mut task =
-            crate::types::Task::new("cas-snapshot-blocked".into(), "blocked fixture".into());
-        task.status = TaskStatus::InProgress;
-        tasks.add(&task).unwrap();
-        let blocker_body = "BLOCKER PAYLOAD: retain every byte";
-        let blocker = crate::prompt_revalidation::attach_blocker_envelope(
-            blocker_body,
-            "worker",
-            Some(&task.id),
-        );
-        let blocker_id = queue
-            .enqueue_with_session("worker", "supervisor", &blocker, "snapshot-factory")
-            .unwrap();
-        let operator_body = "OPERATOR PAYLOAD: retain every byte";
-        queue
-            .enqueue_urgent_with_outcome(
-                "phone",
-                "supervisor",
-                operator_body,
-                Some("snapshot-factory"),
-                None,
-                None,
-                false,
-                Some(&QueueOrigin::PairedDevice {
-                    device_id: "phone".into(),
-                }),
-            )
-            .unwrap();
-        let prompt = input("UserPromptSubmit");
-        let before =
-            render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
-        assert!(
-            before.text.contains(&format!("msg {ask},")),
-            "{}",
-            before.text
-        );
-        assert!(
-            before.text.contains(&format!("msg {blocker_id},")),
-            "{}",
-            before.text
-        );
-        let surfaced = surface_factory_inbox(Some(&root), &prompt).unwrap();
-        assert!(surfaced.contains(operator_body));
-        assert!(surfaced.contains(&blocker));
-        assert!(surfaced.contains(&format!("(msg {ask})")));
-        assert!(!surfaced.contains("choose retry"));
-        let after =
-            render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
-        assert_eq!(
-            before.hash, after.hash,
-            "a display receipt cannot answer an ask"
-        );
-        let reply = queue
-            .enqueue_with_session("supervisor", "worker", "use retry=3", "snapshot-factory")
-            .unwrap();
-        queue
-            .acknowledge_for_recipients(ask, &["supervisor".into()], Some(reply))
-            .unwrap();
-        let answered =
-            render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
-        assert_ne!(answered.hash, before.hash);
-        assert!(!answered.text.contains(&format!("msg {ask},")));
-        task.status = TaskStatus::Blocked;
-        tasks.update(&task).unwrap();
-        task.status = TaskStatus::InProgress;
-        tasks.update(&task).unwrap();
-        let resumed =
-            render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
-        assert_ne!(resumed.hash, answered.hash);
-        assert!(resumed.text.lines().any(|line| line == "asks: none"));
-        let stop: HookInput = serde_json::from_value(serde_json::json!({
-            "session_id":"snapshot-session", "hook_event_name":"Stop", "agent_role":"supervisor", "stop_hook_active":true
-        })).unwrap();
-        let output = crate::hooks::handle_stop(&stop, Some(&root)).unwrap();
-        assert!(output.system_message.is_none());
-        assert!(resumed.text.lines().any(|line| line == "next: none"));
-        let db = Connection::open(root.join("cas.db")).unwrap();
-        let stalls = [6 * 60, 1].map(|minutes: i64| {
-            let stall = crate::prompt_revalidation::attach_blocker_envelope(
-                &format!("<worker-attention kind=\"supervisor_stalled\" worker=\"supervisor\" notification_id=\"{minutes}\">\nSupervisor actionable-idle for 10m.\n</worker-attention>"),
-                "ready work", None,
-            );
-            let id = queue.enqueue_with_session("lifecycle-wake:worker-attention", "supervisor", &stall, "snapshot-factory").unwrap();
-            db.execute("UPDATE prompt_queue SET created_at=?1 WHERE id=?2",
-                params![(chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339(), id]).unwrap();
-            id
-        });
-        let stalled = render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
-        assert!(!stalled.text.contains(&format!("msg {},", stalls[0])), "{}", stalled.text);
-        assert!(stalled.text.contains(&format!("msg {},", stalls[1])), "{}", stalled.text);
-        crate::supervisor_notices::enqueue(
-            &root,
-            &crate::supervisor_notices::Recipient {
-                id: "snapshot-supervisor-id".into(),
-                name: "snapshot-supervisor".into(),
-                session: Some("snapshot-factory".into()),
+    fn is_peer_copy(prompt: &str) -> bool {
+        parse_peer_copy(prompt).is_some()
+    }
+
+    pub(crate) fn wake_db(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
+        job_thread_store(
+            "supervisor_message_wakes",
+            cas,
+            supervisor_message_wakes::open_ledger,
+        )
+    }
+
+    pub(crate) fn record_wake(
+        cas: &Path,
+        lead: i64,
+        recipient: &str,
+        senders: &[String],
+        created_at: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        supervisor_message_wakes::record_in(
+            wake_db(cas)?.as_ref(),
+            lead,
+            recipient,
+            senders,
+            created_at,
+            now,
+        )
+    }
+
+    pub(crate) fn record_wake_started(
+        cas: &Path,
+        lead: i64,
+        recipient: &str,
+        at: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        supervisor_message_wakes::record_started_in(wake_db(cas)?.as_ref(), lead, recipient, at)
+    }
+
+    impl BatchFacts for HashMap<i64, RowFacts> {
+        fn can_batch(&self, id: i64) -> bool {
+            self.get(&id).is_some_and(|fact| {
+                fact.assignment_stale.is_none()
+                    && fact.deferred_inbox.is_none()
+                    && fact.lifecycle_task.is_none()
+                    && fact.merge_request.is_none()
+            })
+        }
+
+        fn set_senders(&mut self, id: i64, senders: Vec<String>) {
+            self.entry(id).or_default().message_senders = senders;
+        }
+
+        fn set_batch(&mut self, id: i64, passengers: Vec<QueuedPrompt>, senders: Vec<String>) {
+            let fact = self.get_mut(&id).unwrap();
+            fact.message_batch = passengers;
+            fact.message_senders = senders;
+        }
+    }
+
+    pub(crate) fn schedule_wakes(
+        cas: &Path,
+        session: &str,
+        supervisor: &str,
+        agents: &[Agent],
+        rows: &mut Vec<QueuedPrompt>,
+        facts: &mut HashMap<i64, RowFacts>,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        supervisor_message_wakes::schedule_selection(
+            cas,
+            session,
+            supervisor,
+            agents,
+            rows,
+            facts,
+            now,
+            &SelectionServices {
+                open_queue: job_thread_prompt_queue,
+                open_ledger: wake_db,
+                is_peer_copy,
             },
-            "blocker",
-            "producer blocker notice",
-            "snapshot-notice-blocker",
         )
-        .unwrap();
-        let notice: i64 = db.query_row("SELECT id FROM prompt_queue WHERE source LIKE 'supervisor-notice:%' ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).unwrap();
-        let outstanding =
-            render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
-        assert!(
-            outstanding.text.contains(&format!("msg {notice},")),
-            "{}",
-            outstanding.text
+    }
+
+    pub(crate) fn retain_wake_senders(
+        senders: &mut Vec<String>,
+        lead: &QueuedPrompt,
+        passengers: &[QueuedPrompt],
+        supervisor: &str,
+        agents: &[Agent],
+    ) {
+        supervisor_message_wakes::filter_batch_senders(
+            senders,
+            lead,
+            passengers,
+            supervisor,
+            agents,
+            is_peer_copy,
         );
-        let notice_body = queue.queued_prompt(notice).unwrap().unwrap().prompt;
-        assert!(
-            surface_factory_inbox(Some(&root), &prompt)
-                .unwrap()
-                .contains(&notice_body)
-        );
-        let notice_reply = queue
-            .enqueue_with_session(
-                "snapshot-supervisor",
-                "worker",
-                "resolved",
-                "snapshot-factory",
-            )
-            .unwrap();
-        queue
-            .acknowledge_for_recipients(notice, &["snapshot-supervisor".into()], Some(notice_reply))
-            .unwrap();
-        let mut sender = crate::types::Agent::new_with_role(
-            "snapshot-supervisor-id".into(),
-            "snapshot-supervisor".into(),
-            AgentRole::Supervisor,
-        );
-        sender.factory_session = Some("snapshot-factory".into());
-        crate::store::open_agent_store(&root)
-            .unwrap()
-            .register(&sender)
-            .unwrap();
-        let mut worker = crate::types::Agent::new_with_role(
-            "snapshot-worker-id".into(),
-            "snapshot-worker".into(),
-            AgentRole::Worker,
-        );
-        worker.factory_session = Some("snapshot-factory".into());
-        let agents = crate::store::open_agent_store(&root).unwrap();
-        agents.register(&worker).unwrap();
-        task.status = TaskStatus::Blocked;
-        tasks.update(&task).unwrap();
-        let supervisor_queue = crate::store::open_supervisor_queue_store(&root).unwrap();
-        use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-            LifecycleTransition, emit_task_lifecycle_transition,
-        };
-        emit_task_lifecycle_transition(
-            supervisor_queue.as_ref(),
-            Some(queue.as_ref()),
-            agents.as_ref(),
-            &task.id,
-            &task.title,
-            TaskStatus::InProgress,
-            TaskStatus::Blocked,
-            &worker.name,
-            Some("fixture blocker"),
-            LifecycleTransition::Blocked,
-            &task.updated_at.to_rfc3339(),
+    }
+
+    pub(crate) fn report_wakes(cas: &Path, recipient: &str) -> anyhow::Result<String> {
+        supervisor_message_wakes::collect_report(
+            cas,
+            recipient,
+            wake_db(cas)?,
+            worker_transcript_path_for_agent,
+            wake_named_ids,
         )
-        .unwrap();
-        let relay = queue
-            .peek_all(30)
-            .unwrap()
-            .into_iter()
-            .find(|row| cas_types::parse_lifecycle_envelope(&row.prompt).is_some())
-            .unwrap();
-        assert_eq!(relay.origin, Some(QueueOrigin::Daemon));
-        let shown = surface_factory_inbox(Some(&root), &prompt).unwrap();
-        assert!(shown.contains(&relay.prompt));
-        assert!(
-            render(&root, "snapshot-factory", "snapshot-supervisor")
-                .unwrap()
-                .text
-                .contains(&format!("msg {},", relay.id))
-        );
-        queue
-            .acknowledge_for_recipients(
-                relay.id,
-                &["snapshot-supervisor".into()],
-                Some(notice_reply),
-            )
-            .unwrap();
-        task.status = TaskStatus::InProgress;
-        tasks.update(&task).unwrap();
-        let peer = crate::cloud::peer_mailbox::PeerEnvelope {
-            id: "cloud-ask-snapshot".into(),
-            sender_name: "remote-peer".into(),
-            sender_agent_id: "remote-peer-id".into(),
-            machine: "other-machine".into(),
-            session: Some("remote-session".into()),
-            repo: "fixture-repo".into(),
-            in_reply_to: None,
-            kind: Some(crate::cloud::peer_mailbox::PeerMessageKind::Ask),
-            scope: crate::cloud::peer_mailbox::PeerScope::Project,
-            user: None,
-        };
-        let id = queue
-            .enqueue_with_session(
-                "peer:remote-peer@other-machine",
-                "snapshot-supervisor",
-                &crate::cloud::peer_mailbox::render_envelope(&peer),
-                "snapshot-factory",
-            )
-            .unwrap();
-        queue.ack(id).unwrap();
-        assert!(
-            render(&root, "snapshot-factory", "snapshot-supervisor")
-                .unwrap()
-                .text
-                .contains(&format!("msg {id},"))
-        );
-        let message = crate::cloud::peer_mailbox::PeerSend {
-            project_id: "fixture-project-id".into(),
-            sender_agent_id: sender.id.clone(),
-            recipient_agent_id: peer.sender_agent_id.clone(),
-            body: "use retry=3".into(),
-            summary: Some("retry answer".into()),
-            in_reply_to: Some(peer.id.clone()),
-            dedupe_key: "snapshot-peer-answer".into(),
-            scope: crate::cloud::peer_mailbox::PeerScope::Project,
-            recipient_project_id: None,
-        };
-        let outbox =
-            crate::cloud::peer_mailbox::enqueue_notice(&root, message.clone(), &peer.sender_name)
-                .unwrap();
-        let payload: String = db
-            .query_row(
-                "SELECT payload FROM peer_message_outbox WHERE id=?1",
-                [outbox],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<crate::cloud::peer_mailbox::PeerSend>(&payload).unwrap(),
-            message
-        );
-        assert!(
-            render(&root, "snapshot-factory", "snapshot-supervisor")
-                .unwrap()
-                .text
-                .contains(&format!("msg {id},"))
-        );
-        let receipt = crate::cloud::peer_mailbox::SendReceipt {
-            id: "cloud-answer-snapshot".into(),
-            status: "queued".into(),
-        };
-        db.execute(
-            "UPDATE peer_message_outbox SET state='sent', attempts=1, cloud_id=?2, last_error=NULL, next_attempt_at=?3 WHERE id=?1 AND state='pending'",
-            params![outbox, receipt.id, chrono::Utc::now().timestamp() + 120],
-        ).unwrap();
-        assert!(
-            !render(&root, "snapshot-factory", "snapshot-supervisor")
-                .unwrap()
-                .text
-                .contains(&format!("msg {id},"))
-        );
-
-        // cas-b0e7a: the state line lists live facts only. An explicit ack
-        // without a reply settles an ask; an ask on a live task stays.
-        let state = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
-        let ask_line = |text: &str| {
-            text.lines()
-                .find(|line| line.starts_with("asks:"))
-                .unwrap()
-                .to_string()
-        };
-        let enqueue_ask = |body: &str| {
-            queue
-                .enqueue_with_session(
-                    "worker",
-                    "supervisor",
-                    &crate::supervisor_message_wakes::attach_waking_kind(body, "ask"),
-                    "snapshot-factory",
-                )
-                .unwrap()
-        };
-        let acked_only = enqueue_ask("acked without a reply");
-        let unanswered = enqueue_ask("nobody has answered this");
-        let shown = ask_line(&state());
-        assert!(shown.contains(&format!("msg {acked_only},")), "{shown}");
-        assert!(shown.contains(&format!("msg {unanswered},")), "{shown}");
-        queue
-            .acknowledge_for_recipients(acked_only, &["supervisor".into()], None)
-            .unwrap();
-        let shown = ask_line(&state());
-        assert!(!shown.contains(&format!("msg {acked_only},")), "{shown}");
-        assert!(shown.contains(&format!("msg {unanswered},")), "{shown}");
-
-        // A cancelled task emits no started/completed event, so only its
-        // terminal status can settle the blocked relay about it.
-        let emit_blocked = |fixture: &crate::types::Task| -> i64 {
-            emit_task_lifecycle_transition(
-                supervisor_queue.as_ref(),
-                Some(queue.as_ref()),
-                agents.as_ref(),
-                &fixture.id,
-                &fixture.title,
-                TaskStatus::InProgress,
-                TaskStatus::Blocked,
-                &worker.name,
-                Some("fixture blocker"),
-                LifecycleTransition::Blocked,
-                &fixture.updated_at.to_rfc3339(),
-            )
-            .unwrap();
-            queue
-                .peek_all(100)
-                .unwrap()
-                .into_iter()
-                .find(|row| {
-                    cas_types::parse_lifecycle_envelope(&row.prompt)
-                        .is_some_and(|event| event.task_id == fixture.id)
-                })
-                .unwrap()
-                .id
-        };
-        let mut cancelled =
-            crate::types::Task::new("cas-snapshot-cancelled".into(), "cancelled fixture".into());
-        cancelled.status = TaskStatus::Blocked;
-        tasks.add(&cancelled).unwrap();
-        let mut live = crate::types::Task::new("cas-snapshot-live".into(), "live fixture".into());
-        live.status = TaskStatus::Blocked;
-        tasks.add(&live).unwrap();
-        let cancelled_relay = emit_blocked(&cancelled);
-        let live_relay = emit_blocked(&live);
-        let shown = ask_line(&state());
-        for id in [unanswered, cancelled_relay, live_relay] {
-            assert!(shown.contains(&format!("msg {id},")), "{shown}");
-        }
-        cancelled.status = TaskStatus::Cancelled;
-        tasks.update(&cancelled).unwrap();
-        let shown = ask_line(&state());
-        assert!(
-            !shown.contains(&format!("msg {cancelled_relay},")),
-            "{shown}"
-        );
-        for id in [unanswered, live_relay] {
-            assert!(shown.contains(&format!("msg {id},")), "{shown}");
-        }
-
-        // "Changes requested" holds only at the rejected tip; a re-park at a
-        // new tip leaves the flag behind but not the merge row.
-        let merge_line = |text: &str| {
-            text.lines()
-                .find(|line| line.starts_with("merge:"))
-                .unwrap()
-                .to_string()
-        };
-        let mut repaired =
-            crate::types::Task::new("cas-snapshot-repair".into(), "repair fixture".into());
-        repaired.status = TaskStatus::AwaitingMerge;
-        repaired.deliverables.factory_branch_anchor = Some("rejected-tip".into());
-        repaired.deliverables.premerge_repair = Some(cas_types::PremergeRepair {
-            dispatch_id: "vd-fixture".into(),
-            rejected_anchor: "rejected-tip".into(),
-            repair_cycle: 1,
-            acceptance: None,
-        });
-        tasks.add(&repaired).unwrap();
-        assert!(merge_line(&state()).contains(&repaired.id));
-        repaired.deliverables.factory_branch_anchor = Some("repaired-tip".into());
-        tasks.update(&repaired).unwrap();
-        assert!(!merge_line(&state()).contains(&repaired.id));
-    }
-
-    /// cas-582dd: the daemon types only a wake line for a peer supervisor's
-    /// reply (untyped, daemon-admitted). The turn-start hook must still put
-    /// the reply's body in front of the supervisor; it used to treat the wake
-    /// line as the whole message, receipt the row, and drop the body.
-    #[test]
-    fn peer_answer_woken_by_its_wake_line_surfaces_its_body() {
-        let temp = tempfile::tempdir().unwrap();
-        let _env = env(temp.path());
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        let body = "I set factory.supervisor_wake_input_budget = 500000 on soundwave";
-        let prompt = format!(
-            "<cas-peer-message v=\"1\" id=\"43a0bfeb\" from=\"agile-hawk-33\" from_agent=\"a1\" \
-             machine=\"soundwave\" repo=\"cas-src\" in_reply_to=\"db4ae45a\" kind=\"answer\" scope=\"user\"/>\n\
-             Supervisor agile-hawk-33@soundwave of another project of your account.\n\n{body}"
-        );
-        let id = match queue
-            .enqueue_idempotent(
-                "peer:agile-hawk-33@soundwave",
-                "snapshot-supervisor",
-                &prompt,
-                Some("snapshot-factory"),
-                Some("peer agile-hawk-33@soundwave: Done"),
-                None,
-                "peer:43a0bfeb",
-                Some(&QueueOrigin::Daemon),
-            )
-            .unwrap()
-        {
-            cas_store::EnqueueIdempotentResult::Created(id) => id,
-            other => panic!("{other:?}"),
-        };
-        let row = queue.peek_all(10).unwrap().into_iter().find(|row| row.id == id).unwrap();
-        let mut hook = input("UserPromptSubmit");
-        hook.user_prompt = Some(wake_line(&row));
-        let surfaced = surface_factory_inbox(Some(&root), &hook).unwrap_or_default();
-        assert!(surfaced.contains(body), "{surfaced}");
-    }
-
-    #[test]
-    fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() {
-        let temp = tempfile::tempdir().unwrap();
-        let _env = env(temp.path());
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        let mut supervisor = crate::types::Agent::new_with_role(
-            "snapshot-supervisor-id".into(),
-            "snapshot-supervisor".into(),
-            AgentRole::Supervisor,
-        );
-        supervisor.factory_session = Some("snapshot-factory".into());
-        crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
-        let mut task = crate::types::Task::new("cas-held-merge".into(), "held merge fixture".into());
-        task.status = TaskStatus::AwaitingMerge;
-        crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
-        let kinds = || -> Vec<Option<String>> {
-            let db = Connection::open(root.join("cas.db")).unwrap();
-            let mut statement = db
-                .prepare("SELECT kind FROM prompt_queue WHERE source LIKE 'supervisor-notice:%' ORDER BY id")
-                .unwrap();
-            let rows: Vec<Option<String>> = statement
-                .query_map([], |row| row.get(0))
-                .unwrap()
-                .map(Result::unwrap)
-                .collect();
-            rows
-        };
-        let publish = |detail: &str, no_action: bool| {
-            crate::supervisor_notices::publish_merge_outcome(
-                &root,
-                Some("snapshot-supervisor"),
-                detail,
-                "cas-held-merge:tip:awaiting_merge",
-                serde_json::json!({"task_id":"cas-held-merge","task_status":"awaiting_merge","no_action":no_action}),
-            )
-            .unwrap();
-        };
-        let hook = input("UserPromptSubmit");
-        assert!(!snapshot_part(&surface_factory_inbox(Some(&root), &hook).unwrap()).contains(&task.id));
-
-        publish("Merge held for factory/held; the merge continues automatically.", true);
-        assert_eq!(kinds(), vec![Some("state".to_string())]);
-        let polled = queue.poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), 10).unwrap();
-        assert!(polled.iter().any(|row| row.prompt.contains("continues automatically")), "{polled:?}");
-        let bar = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
-        assert!(!bar().contains("held, continues automatically"), "no dispatch or retry stands behind the hold: {}", bar());
-        let retry = root.join("merge-ci-retries").join("cas-held-merge.json");
-        std::fs::create_dir_all(retry.parent().unwrap()).unwrap();
-        std::fs::write(&retry, "{}").unwrap();
-        assert!(bar().contains("cas-held-merge held, continues automatically"), "{}", bar());
-        std::fs::remove_file(&retry).unwrap();
-        assert!(!bar().contains("held, continues automatically"), "{}", bar());
-        cas_store::create_verification_dispatch_bound(
-            &root, &task.id, "snapshot-supervisor-id", "snapshot-supervisor-id",
-            &cas_types::VerificationProofBoundary::task(),
-            chrono::Utc::now() + chrono::Duration::minutes(10), false,
-        ).unwrap();
-        let held = surface_factory_inbox(Some(&root), &hook).unwrap();
-        assert!(snapshot_part(&held).contains("cas-held-merge held, continues automatically"), "{held}");
-
-        publish("Merge refused for factory/held; resolve the refusal.", false);
-        assert_eq!(kinds(), vec![Some("state".to_string()), None]);
-        let refused = surface_factory_inbox(Some(&root), &hook).unwrap();
-        assert!(!snapshot_part(&refused).contains("held, continues automatically"), "{refused}");
-    }
-
-    #[test]
-    fn an_unchanged_watchdog_repeat_shows_in_state_until_its_message_is_read() {
-        let temp = tempfile::tempdir().unwrap();
-        let _env = env(temp.path());
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        let send = |target: &str, session: &str, text: &str| {
-            queue.enqueue_with_session("worker", target, text, session).unwrap()
-        };
-        for n in 0..1001 {
-            send("snapshot-supervisor", "snapshot-factory", &format!("earlier unread {n}"));
-        }
-        let older = send("snapshot-supervisor", "snapshot-factory", "please read");
-        let newer = send("snapshot-supervisor", "snapshot-factory", "please read");
-        let other_recipient = send("snapshot-worker", "snapshot-factory", "please read");
-        let other_session = send("snapshot-supervisor", "other-factory", "please read");
-        for (id, target, session) in [
-            (older, "snapshot-supervisor", "snapshot-factory"),
-            (newer, "snapshot-supervisor", "snapshot-factory"),
-            (other_recipient, "snapshot-worker", "snapshot-factory"),
-            (other_session, "snapshot-supervisor", "other-factory"),
-        ] {
-            queue
-                .enqueue_idempotent(
-                    "delivery-watchdog-unchanged",
-                    target,
-                    &format!("Delivery watchdog: message {id} is still unread."),
-                    Some(session),
-                    None,
-                    None,
-                    &format!("delivery-watchdog-unchanged:{id}"),
-                    Some(&QueueOrigin::Daemon),
-                )
-                .unwrap();
-        }
-        let state = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
-        let both = format!("watchdog: 2 unread, unchanged · oldest msg {older}");
-        assert!(state().contains(&both), "{}", state());
-
-        let read = |id: i64| {
-            queue
-                .poll_named_for_recipient("snapshot-supervisor", Some("snapshot-factory"), &[id])
-                .unwrap()
-        };
-        assert_eq!(read(older).len(), 1);
-        let one = format!("watchdog: 1 unread, unchanged · oldest msg {newer}");
-        assert!(state().contains(&one), "{}", state());
-
-        assert_eq!(read(newer).len(), 1);
-        assert!(!state().contains("watchdog:"), "{}", state());
-    }
-
-    #[test]
-    fn notice_wake_line_names_kind_and_task_within_the_cap() {
-        let temp = tempfile::tempdir().unwrap();
-        let _env = env(temp.path());
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        let recipient = crate::supervisor_notices::Recipient {
-            id: "snapshot-supervisor-id".into(),
-            name: "snapshot-supervisor".into(),
-            session: Some("snapshot-factory".into()),
-        };
-        let cases = [
-            ("merge_outcome", "Task cas-59521 dispatch vdispatch-1: approved; the merge landed automatically.".to_string(), Some("cas-59521")),
-            ("premerge_verification", "Task cas-b0e7a dispatch vdispatch-fc985b49d64414bca89fdb1269953a6a: supervisor_call. Resolve this verdict.".to_string(), Some("cas-b0e7a")),
-            ("premerge_candidate_ready", format!("Candidate ready for cas-c8ed5 {}", "x".repeat(300)), Some("cas-c8ed5")),
-            ("merge_outcome", "Merge refused for factory/zealous-finch-28 (receipt 6fbec103); task status now `closed`.".to_string(), None),
-        ];
-        for (index, (kind, detail, _)) in cases.iter().enumerate() {
-            crate::supervisor_notices::enqueue(&root, &recipient, kind, detail, &format!("notice-wake-{index}")).unwrap();
-        }
-        let rows: Vec<_> = queue
-            .peek_all(50)
-            .unwrap()
-            .into_iter()
-            .filter(|row| row.source.starts_with("supervisor-notice:"))
-            .collect();
-        assert_eq!(rows.len(), cases.len());
-        for (row, (kind, _, task)) in rows.iter().zip(&cases) {
-            let line = wake_line(row);
-            let head = match task {
-                Some(task) => format!("wake: {kind} {task}"),
-                None => format!("wake: {kind}"),
-            };
-            assert_eq!(line.split(" · ").next(), Some(head.as_str()), "{line}");
-            assert!(line.chars().count() <= 120, "{line}");
-            assert_eq!(
-                crate::hooks::handlers::handlers_middle::factory_inbox::wake_line_id(&line),
-                Some(row.id),
-                "{line}"
-            );
-        }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/supervisor_state/state_snapshot.rs"]
+mod tests;

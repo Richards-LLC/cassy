@@ -1,10 +1,139 @@
 //! `cas accounts`: one shared base folder for every Claude and Codex account
 //! (cas-e1f4). The engine is [`crate::accounts`].
+use std::path::Path;
+
 use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
 
+use crate::account_registry::{Account, AccountWorkflowHooks, LoginState, RootAccountHost};
 use crate::accounts::{self, Provider};
+use crate::backlog_hygiene::TaskWorkflowHooks;
 use crate::cli::Cli;
+use crate::deterministic_red::CiWorkflowHooks;
+use crate::hooks::handlers::handlers_events;
+use crate::mcp::socket::{self, DaemonEvent};
+use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
+use crate::ui::factory::daemon::runtime::ci_watch;
+
+impl AccountWorkflowHooks for RootAccountHost {
+    type SharedQuota = crate::hub::SharedQuota;
+    type DaemonResponse = socket::DaemonResponse;
+
+    fn validate_new_profile_name(name: &str, main_name: &str) -> Result<(), String> {
+        super::account_picker::validate_new_profile_name(name, main_name)
+    }
+
+    fn take_typeahead_line() -> Option<String> {
+        super::account_picker::take_typeahead_line()
+    }
+
+    fn read_answer(input: &mut impl std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>> {
+        super::account_picker::read_answer(input, terminal)
+    }
+
+    fn quota_on(home: &Path) -> bool {
+        crate::hub::quota_on(home)
+    }
+
+    fn shared_quota(home: &Path) -> Self::SharedQuota {
+        crate::hub::shared_quota(home)
+    }
+
+    fn probe_login_state(account: &Account) -> LoginState {
+        match account.provider {
+            Provider::Claude => super::claude::probe_login_state(&account.name, &account.folder),
+            Provider::Codex => super::codex::probe_login_state(&account.name, &account.folder),
+        }
+    }
+
+    fn session_for_pid(root: &Path, cc_pid: u32) -> std::io::Result<Self::DaemonResponse> {
+        socket::send_event(root, &DaemonEvent::GetSession { cc_pid })
+    }
+}
+
+impl TaskWorkflowHooks for RootAccountHost {
+    fn message_references_task(message: &str, task_id: &str) -> bool {
+        close_ops::message_references_task(message, task_id)
+    }
+
+    fn resolve_default_branch(repo: &Path) -> Result<String, String> {
+        repo_context::resolve_default_branch(repo)
+    }
+
+    fn integration_branch(root: &Path) -> Option<String> {
+        repo_context::integration_branch(root).map(|(_, branch)| branch)
+    }
+
+    fn freshest_target_ref(repo: &Path, target: &str) -> String {
+        close_ops::freshest_target_ref(repo, target)
+    }
+
+    fn supervisor_decisions(root: &Path, task_id: &str) -> Vec<String> {
+        task::supervisor_decisions(root, task_id)
+    }
+
+    fn notes_await_decision(notes: &str) -> bool {
+        crate::ui::factory::notes_await_decision(notes)
+    }
+
+    fn recorded_branches(text: &str) -> Option<(String, Vec<(String, String)>)> {
+        super::integrate::neon::recorded_branches(text)
+    }
+}
+
+impl CiWorkflowHooks for RootAccountHost {
+    type Run = ci_watch::CiRun;
+    type Transport<'a> = dyn ci_watch::CiTransport + 'a;
+    type ShellGitPush = handlers_events::ShellGitPush;
+
+    fn log_text(line: &str) -> String {
+        ci_watch::log_text(line)
+    }
+
+    fn failing_tests(log: &str) -> impl Iterator<Item = String> + '_ {
+        ci_watch::failing_tests(log)
+    }
+
+    fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)> {
+        handlers_events::shell_command_invocations(command)
+    }
+
+    fn shell_git_pushes(command: &str, cwd: &Path) -> Option<Vec<Self::ShellGitPush>> {
+        handlers_events::shell_git_pushes(command, cwd)
+    }
+
+    #[cfg(test)]
+    type DeliveryPrObservation = ci_watch::DeliveryPrObservation;
+
+    #[cfg(test)]
+    fn apply_delivery_pr_observation(root: &Path, observation: &Self::DeliveryPrObservation) -> Result<(), String> {
+        crate::ui::factory::daemon::runtime::lifecycle::apply_delivery_pr_observation(root, observation)
+    }
+}
+
+#[cfg(test)]
+mod ci_test_transport {
+    use super::ci_watch::{CiRun, CiTransport, CiWatchError, DeliveryPullRequest, MergeQueuePullRequest};
+    use crate::deterministic_red::Logs;
+
+    impl CiTransport for Logs {
+        fn completed_runs(&self) -> Result<Vec<CiRun>, CiWatchError> {
+            Ok(Vec::new())
+        }
+        fn failing_job(&self, _run_id: u64) -> Result<Option<String>, CiWatchError> {
+            Ok(None)
+        }
+        fn failed_log(&self, run_id: u64) -> Result<Option<String>, CiWatchError> {
+            Ok(self.0.get(&run_id).cloned())
+        }
+        fn merge_queue_pull_requests(&self) -> Result<Vec<MergeQueuePullRequest>, CiWatchError> {
+            Ok(Vec::new())
+        }
+        fn delivery_pull_requests(&self, _branch: &str) -> Result<Vec<DeliveryPullRequest>, CiWatchError> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 const MACOS_SHELL_NOTE: &str = "macOS: idle /bin/zsh, /bin/bash and /bin/sh shells can hide account selectors.
 Close shells that export CLAUDE_CONFIG_DIR, CLAUDE_SECURESTORAGE_CONFIG_DIR

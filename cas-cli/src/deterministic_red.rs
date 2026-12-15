@@ -13,7 +13,29 @@ use std::path::Path;
 use cas_store::NotificationPriority;
 use serde::{Deserialize, Serialize};
 
-use crate::ui::factory::daemon::runtime::ci_watch::{self, CiRun, CiTransport};
+use crate::account_registry::RootAccountHost;
+use crate::backlog_hygiene::TaskWorkflowHooks;
+
+/// Keep the watcher's run and borrowed transport types at the poll boundary.
+pub(crate) trait CiWorkflowHooks {
+    type Run;
+    type Transport<'a>: ?Sized + 'a;
+    type ShellGitPush;
+
+    fn log_text(line: &str) -> String;
+    fn failing_tests(log: &str) -> impl Iterator<Item = String> + '_;
+    fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)>;
+    fn shell_git_pushes(command: &str, cwd: &Path) -> Option<Vec<Self::ShellGitPush>>;
+
+    #[cfg(test)]
+    type DeliveryPrObservation;
+    #[cfg(test)]
+    fn apply_delivery_pr_observation(root: &Path, observation: &Self::DeliveryPrObservation) -> Result<(), String>;
+}
+
+type CiRun = <RootAccountHost as CiWorkflowHooks>::Run;
+type CiTransport<'a> = <RootAccountHost as CiWorkflowHooks>::Transport<'a>;
+type ShellGitPush = <RootAccountHost as CiWorkflowHooks>::ShellGitPush;
 
 const STATE_FILE: &str = "ci-deterministic.json";
 const LOCK_FILE: &str = "ci-deterministic.lock";
@@ -34,8 +56,8 @@ impl Signature {
     /// `None` when the log names no failing test: a bare exit code or a
     /// runner error is not evidence of the same failure twice.
     pub(crate) fn from_log(log: &str) -> Option<Self> {
-        let lines: Vec<String> = log.lines().map(ci_watch::log_text).collect();
-        let mut files: BTreeSet<String> = ci_watch::failing_tests(log).collect();
+        let lines: Vec<String> = log.lines().map(RootAccountHost::log_text).collect();
+        let mut files: BTreeSet<String> = RootAccountHost::failing_tests(log).collect();
         for line in &lines {
             if let Some(rest) = line.trim().strip_prefix("FAIL ")
                 && let Some(file) = rest.split_whitespace().next()
@@ -140,9 +162,8 @@ fn normalize(branch: &str) -> &str {
 /// default branch, the configured integration branch and `epic/` branches. A
 /// worker's own `factory/` lane is excluded: its pushes are its owner's fix
 /// attempts and the red-lane relay already routes them.
-pub(crate) fn observe(cas_dir: &Path, session_name: &str, transport: &dyn CiTransport, runs: &[CiRun]) {
-    use crate::mcp::tools::core::task::repo_context::{integration_branch, resolve_default_branch};
-    let shared: Vec<String> = [integration_branch(cas_dir).map(|(_, branch)| branch), resolve_default_branch(cas_dir).ok()]
+pub(crate) fn observe(cas_dir: &Path, session_name: &str, transport: &CiTransport<'_>, runs: &[CiRun]) {
+    let shared: Vec<String> = [RootAccountHost::integration_branch(cas_dir), RootAccountHost::resolve_default_branch(cas_dir).ok()]
         .into_iter()
         .flatten()
         .collect();
@@ -316,7 +337,7 @@ pub(crate) fn active_hold(cas_dir: &Path, branch: &str) -> Option<Hold> {
     let hold = read_state(cas_dir).entries.into_iter().filter_map(|entry| entry.hold).find(|hold| hold.branch == branch)?;
     let task = crate::store::open_task_store(cas_dir).ok()?.get(&hold.diagnose_task).ok()?;
     let overridden = || {
-        crate::mcp::tools::core::task::supervisor_decisions(cas_dir, &task.id)
+        RootAccountHost::supervisor_decisions(cas_dir, &task.id)
             .iter()
             .flat_map(|note| note.lines())
             .any(|line| line.split_once(OVERRIDE_MARKER).is_some_and(|(_, reason)| !reason.trim().is_empty()))
@@ -405,7 +426,7 @@ pub(crate) fn shell_refusal(cas_dir: &Path, cwd: &Path, command: &str) -> Option
     if holds.is_empty() {
         return None;
     }
-    let rerun = crate::hooks::handlers::handlers_events::shell_command_invocations(command).into_iter()
+    let rerun = RootAccountHost::shell_command_invocations(command).into_iter()
         .filter(|(name, args)| name == "gh" && matches!(args.get(..2), Some([run, rerun]) if run == "run" && rerun == "rerun"))
         .find_map(|(_, args)| {
             holds.iter().find(|hold| args[2..].iter().any(|word| word.parse::<u64>().is_ok_and(|id| hold.run_ids.contains(&id))))
@@ -423,7 +444,7 @@ pub(crate) fn shell_refusal(cas_dir: &Path, cwd: &Path, command: &str) -> Option
 /// The hold a shell line's push writes, or the first hold with why the push
 /// could not be judged.
 fn pushed<'a>(cas_dir: &Path, cwd: &Path, command: &str, holds: &'a [Hold]) -> Option<(&'a Hold, &'static str)> {
-    let Some(pushes) = crate::hooks::handlers::handlers_events::shell_git_pushes(command, cwd) else {
+    let Some(pushes) = RootAccountHost::shell_git_pushes(command, cwd) else {
         return (command.contains("git") && command.contains("push"))
             .then_some((&holds[0], "The guard could not read this shell line to judge its push."));
     };
@@ -439,7 +460,7 @@ fn pushed<'a>(cas_dir: &Path, cwd: &Path, command: &str, holds: &'a [Hold]) -> O
 /// targets a held branch and is under a watched URL. `Err` says why Git could
 /// not judge it.
 fn push_writes<'a>(
-    push: &crate::hooks::handlers::handlers_events::ShellGitPush,
+    push: &ShellGitPush,
     holds: &'a [Hold],
     watched: &[String],
 ) -> Result<Option<&'a Hold>, &'static str> {
@@ -497,10 +518,13 @@ fn watched_urls(cas_dir: &Path) -> Vec<String> {
 
 /// A URL's repository: a GitHub `owner/repo` in lowercase, else the URL.
 fn identity(url: &str) -> String {
-    crate::cli::integrate::github::parse_origin_url(url)
+    cas_runtime::git_evidence::parse_origin_url(url)
         .map(|repo| repo.full_name().to_lowercase())
         .unwrap_or_else(|| url.trim().to_string())
 }
+
+#[cfg(test)]
+pub(crate) use tests::Logs;
 
 #[cfg(test)]
 #[path = "deterministic_red_tests.rs"]

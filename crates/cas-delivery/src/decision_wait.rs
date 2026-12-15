@@ -2,7 +2,7 @@
 //!
 //! The idle-factory wake asks the supervisor to staff ready work. A task whose
 //! notes leave an unresolved blocker or hold decision
-//! ([`notes_await_decision`](crate::backlog_hygiene::TaskWorkflowHooks::notes_await_decision)),
+//! ([`notes_await_decision`](cas_workflow::backlog_hygiene::TaskWorkflowHooks::notes_await_decision)),
 //! or whose container is parked (blocked or labelled backlog), is not work a
 //! worker can start, so it is gated like the other tasks staffing refuses.
 //! Structured fields only: a title never decides.

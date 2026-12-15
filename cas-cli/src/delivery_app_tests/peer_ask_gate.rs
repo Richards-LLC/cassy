@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use cas_store::SupervisorQueueStore;
 use rmcp::{ErrorData, model::CallToolResult};
 
 use crate::mcp::CasCore;

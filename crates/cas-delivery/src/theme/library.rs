@@ -31,7 +31,7 @@ pub struct LibraryTheme {
     pub name: String,
     pub description: String,
     author: LibraryAuthor,
-    machine: Option<String>,
+    pub machine: Option<String>,
     created_at: String,
     updated_at: String,
 }

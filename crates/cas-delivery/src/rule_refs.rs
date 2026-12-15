@@ -9,7 +9,7 @@ use serde::Serialize;
 pub const RULE_DRIVEN_SITES_EXAMPLE: &str = r#"Rule-driven sites: [{"rule_id":"<id>","path":"src/file.rs","anchor":"<exact source line>","scope":"<verbatim scope>"}]"#;
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct RuleReference {
+pub struct RuleReference {
     pub rule_id: String,
     pub path: String,
     pub line: usize,

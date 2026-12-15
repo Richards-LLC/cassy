@@ -209,7 +209,7 @@ pub use cas_runtime::tracing;
 pub mod ui;
 pub use cas_factory_ops::worktree;
 
-pub use ops::install_factory_ops_host;
+pub use ops::{install_factory_ops_host, install_workflow_host};
 
 /// Tests that drive `cas_workflow` through this application host.
 #[cfg(test)]

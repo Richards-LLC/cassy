@@ -3,7 +3,7 @@
 use cas_types::{Agent, Task, WorkTarget};
 use std::path::{Path, PathBuf};
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub enum DeliveryContent {
     Present,

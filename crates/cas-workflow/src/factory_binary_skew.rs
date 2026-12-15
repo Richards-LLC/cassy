@@ -604,7 +604,7 @@ pub fn update_in_flight(now: DateTime<Utc>) -> Option<String> {
     active.then_some(marker.version)
 }
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait BinarySkewHooks {
     fn serving_state(&self, root: &Path, front_pid: u32) -> Option<ServingState>;

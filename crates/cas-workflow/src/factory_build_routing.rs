@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub struct RoutingSession {
     pub name: String,

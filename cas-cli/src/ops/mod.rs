@@ -8,6 +8,8 @@ pub(crate) mod fleet;
 mod hooks_adapter;
 mod qa_workflow_hooks;
 mod routing_hooks;
+pub(crate) mod workflow_host;
 mod workflow_hooks;
 
 pub use factory_ops_host::install_factory_ops_host;
+pub use workflow_host::install_workflow_host;

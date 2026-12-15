@@ -25,7 +25,7 @@ use crate::bounded_process::{Deadline, run_command};
 
 pub use crate::github_repo::GH_BIN_ENV;
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait IssueAttachmentHooks {
     fn redact_known_credentials(&self, input: &str) -> String;

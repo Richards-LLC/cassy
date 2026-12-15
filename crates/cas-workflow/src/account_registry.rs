@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{self, Provider};
 
 /// Application bindings shared by the account workflows.
-pub struct RootAccountHost;
+pub use crate::host::Application as RootAccountHost;
 
 pub trait AccountWorkflowHooks {
     type SharedQuota: Send;

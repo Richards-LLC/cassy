@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use cas_types::{FindingReach, FindingSeverity, FindingTriage, Priority, Task};
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait FindingTriageHooks {
     fn task_metadata_repo(&self, root: &Path, task: &Task) -> Result<PathBuf, String>;

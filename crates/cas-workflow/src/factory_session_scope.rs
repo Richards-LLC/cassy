@@ -48,7 +48,7 @@ pub struct WorkerHost {
     pub machine: String,
 }
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait SessionScopeHooks {
     type Metadata: SessionMetadata;

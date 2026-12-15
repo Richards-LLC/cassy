@@ -15,7 +15,7 @@ use crate::store::{open_agent_store, open_task_store};
 use cas_store::AgentStore;
 use cas_types::{Agent, AgentRole, TaskStatus};
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait FactoryCapacityHooks {
     fn task_assignee_matches_agent(

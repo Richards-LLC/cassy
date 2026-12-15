@@ -19,7 +19,7 @@ use walkdir::WalkDir;
 
 use crate::config::FactoryConfig;
 
-mod integration;
+pub mod integration;
 mod lane;
 mod named;
 mod unknown;
@@ -118,6 +118,15 @@ pub struct FilesystemCapacity {
     pub high_watermark_percent: u8,
     pub low_watermark_percent: u8,
     pub pressure: bool,
+}
+
+impl cas_factory_ops::factory_scratch::TargetCacheSizes for TargetCacheReport {
+    fn measured(&self, path: &std::path::Path) -> Option<(u64, bool)> {
+        self.caches
+            .iter()
+            .find(|record| record.path == path)
+            .map(|record| (record.bytes, self.inventory_complete))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

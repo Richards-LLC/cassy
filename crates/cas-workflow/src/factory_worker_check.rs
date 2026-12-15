@@ -21,7 +21,7 @@ mod admission;
 mod lane_lock;
 mod receipts;
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait WorkerCheckHooks {
     type Core;

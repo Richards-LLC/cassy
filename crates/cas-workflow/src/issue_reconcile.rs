@@ -593,7 +593,7 @@ pub enum IssueAction {
     Skipped,
 }
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait IssueReconcileHooks {
     type DeliveryClose;

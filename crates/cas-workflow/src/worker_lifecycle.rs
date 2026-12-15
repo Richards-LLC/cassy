@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use cas_types::{Agent, AgentRole, Task, TaskStatus, TaskType};
 
 /// Application bindings for worker and supervisor workflows.
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait WorkerHooks {
     fn try_shutdown_guard(&self, root: &Path, worker: &str) -> Result<Option<File>, String>;

@@ -40,7 +40,7 @@ impl std::ops::Deref for CloudSyncer {
 }
 
 /// Application services used by peer coordination.
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait CloudWorkflowHooks {
     fn is_slack_source(&self, source: &str) -> bool;

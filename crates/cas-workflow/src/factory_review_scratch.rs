@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-pub struct Application;
+pub use crate::host::Application;
 
 pub trait ReviewScratchHooks {
     fn repo_root(&self, cas: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;

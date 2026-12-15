@@ -8,7 +8,7 @@ use syn::{spanned::Spanned, visit::{self, Visit}};
 // Existing G/H/C declaration files extend the scope (passed by the caller).
 const POLICY_ROOTS: &[&str] = &[
     "cas-cli/src/cli/factory", "cas-cli/src/cli/gates_cmd.rs",
-    "cas-cli/src/gates/", "cas-cli/src/hooks/",
+    "cas-cli/src/gates/", "crates/cas-hooks/src/",
     "cas-cli/src/mcp/tools/core/task/lifecycle/",
     "cas-cli/src/mcp/tools/core/workflow/",
     "cas-cli/src/mcp/tools/core/verification", "cas-cli/src/mcp/tools/core/qa_pass",

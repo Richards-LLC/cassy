@@ -1,0 +1,126 @@
+//! Hook tests from `crates/cas-hooks/src/handlers/handlers_state.rs` that need the `cas` application.
+
+use crate::hooks::{HookInput, handle_session_end, handle_session_start};
+use crate::store::open_agent_store;
+use crate::types::{Agent, AgentRole};
+
+/// GH #2519: an older supervisor's receipt was never claimed when the live
+/// predecessor exits. The successor's SessionStart leads with the newest exit.
+#[test]
+fn successor_startup_leads_with_the_newest_supervisor_receipt() {
+    let mut env = super::fixtures::home_env();
+    let temp = tempfile::TempDir::new().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let agents = open_agent_store(&root).unwrap();
+    let machine = Agent::get_or_generate_machine_id();
+    for id in ["crashed-id", "ending-id"] {
+        let mut ending = Agent::new(id.into(), id.into());
+        ending.role = AgentRole::Supervisor;
+        ending.machine_id = Some(machine.clone());
+        agents.register(&ending).unwrap();
+        handle_session_end(&HookInput { session_id: id.into(),
+            reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
+    }
+    let ends = cas_store::SqliteAgentStore::open(&root).unwrap().recent_session_ends(&machine, 2).unwrap();
+    assert_eq!(ends.iter().map(|end| end.agent_id.as_str()).collect::<Vec<_>>(), ["ending-id", "crashed-id"]);
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_AGENT_NAME", "successor");
+    let start = HookInput { session_id: "successor-id".into(), ..Default::default() };
+    let output = serde_json::to_value(handle_session_start(&start, Some(&root)).unwrap()).unwrap();
+    let context = output.pointer("/hookSpecificOutput/additionalContext").and_then(|v| v.as_str()).unwrap();
+    let [newest, earlier] = [&ends[0], &ends[1]].map(|end| {
+        let receipt = format!("{}.json", end.id);
+        context.find(&receipt).unwrap_or_else(|| panic!("receipt {receipt} missing: {context}"))
+    });
+    assert!(newest < earlier, "the newest exit must lead: {context}");
+    // An over-budget SessionStart compacts the handoff; the older unread
+    // receipt's pointer must survive, or that handoff vanishes.
+    let compact = crate::supervisor_continuity::compact_startup(context);
+    for end in &ends {
+        let receipt = format!("{}.json", end.id);
+        assert!(compact.contains(&receipt), "compaction dropped {receipt}: {compact}");
+    }
+}
+
+/// Replay a busy supervisor exiting before it sees phone or Violet mail.
+/// A successor may keep its name but starts a new factory session.
+#[test]
+fn gated_operator_and_violet_messages_survive_supervisor_exit() {
+    let mut env = super::fixtures::home_env();
+    let next_session = "new-session";
+    for successor in ["successor", "ending"] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let agents = open_agent_store(&root).unwrap();
+        let mut ending = Agent::new("ending-id".into(), "ending".into());
+        ending.role = AgentRole::Supervisor;
+        ending.machine_id = Some(Agent::get_or_generate_machine_id());
+        ending.factory_session = Some("old-session".into());
+        agents.register(&ending).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let stamp = cas_store::OperatorStamp {
+            operator: "Fixture operator".into(), device_id: "phone-1".into(),
+            device_label: "Phone".into(), scopes: vec!["message:send".into()], verified: true,
+        };
+        let phone = queue.enqueue_operator_message("commander:fixture@Phone", "ending",
+            "Go", Some("old-session"), None, None, false, None, &stamp).unwrap().id();
+        let mut carried = vec![(phone, "Go".to_string())];
+        let mut retained = Vec::new();
+        for (key, target, session, trusted, seen) in [
+            ("named", "ending", "old-session", true, false),
+            ("alias", "supervisor", "old-session", true, false),
+            ("seen", "supervisor", "old-session", true, true),
+            ("foreign", "supervisor", "other-session", true, false),
+            ("spoofed", "supervisor", "old-session", false, false),
+        ] {
+            let body = format!("<cas-violet-activity v=\"1\" channel=\"C_TEST\" kind=\"mention\">\nSlack message {key}: read its original thread.\n</cas-violet-activity>");
+            let id = match queue.enqueue_idempotent("violet-activity:C_TEST", target, &body,
+                Some(session), None, Some(cas_store::NotificationPriority::High), key,
+                trusted.then_some(&cas_store::QueueOrigin::Daemon)).unwrap()
+            {
+                cas_store::EnqueueIdempotentResult::Created(id)
+                | cas_store::EnqueueIdempotentResult::AlreadyExists(id) => id,
+            };
+            if seen {
+                queue.record_recipient_surfaced(id, "ending", cas_store::SurfacingSource::HookSurfaced).unwrap();
+            }
+            if trusted && session == "old-session" && !seen {
+                carried.push((id, body));
+            } else { retained.push((id, target.to_string(), session.to_string())); }
+        }
+        for (id, _) in &carried {
+            queue.park_for_busy_recipient(*id, Some("wake_declined_by_policy: no transcript evidence"),
+                chrono::Utc::now() + chrono::Duration::hours(24)).unwrap();
+            let report = queue.message_delivery_report(*id).unwrap().unwrap();
+            assert_eq!(report.stage, cas_store::DeliveryStage::Gated);
+        }
+        handle_session_end(&HookInput { session_id: ending.id.clone(),
+            reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        env.set("CAS_AGENT_NAME", successor);
+        env.set("CAS_FACTORY_SESSION", next_session);
+        let start = HookInput { session_id: "successor-id".into(), ..Default::default() };
+        handle_session_start(&start, Some(&root)).unwrap();
+        handle_session_start(&start, Some(&root)).unwrap();
+        for (id, body) in &carried {
+            let row = queue.queued_prompt(*id).unwrap().unwrap();
+            assert_eq!((row.target.as_str(), row.factory_session.as_deref()),
+                (successor, Some(next_session)), "row {id} must survive the ended recipient");
+            assert_eq!(&row.prompt, body);
+            assert!(row.processed_at.is_none(), "retargeting is not delivery");
+        }
+        for (id, target, session) in retained {
+            let row = queue.queued_prompt(id).unwrap().unwrap();
+            assert_eq!((row.target, row.factory_session), (target, Some(session)),
+                "already-read, foreign-session or unstamped lookalike row {id} must not move");
+        }
+        let delivered = queue.poll_unseen_for_recipient(successor, Some(next_session), 100).unwrap();
+        for (id, body) in &carried {
+            assert!(delivered.iter().any(|row| row.id == *id && row.prompt == *body),
+                "the successor's normal inbox must surface gated row {id}");
+        }
+        let again = queue.poll_unseen_for_recipient(successor, Some(next_session), 100).unwrap();
+        assert!(!again.iter().any(|row| carried.iter().any(|(id, _)| *id == row.id)),
+            "a repeated succession or drain must never copy/redeliver a carried row");
+    }
+}

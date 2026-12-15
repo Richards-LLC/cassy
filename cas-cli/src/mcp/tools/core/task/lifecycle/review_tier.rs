@@ -93,8 +93,11 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.starts_with("scripts/release")
         || path.contains("merge-queue")
         || path.contains("merge_queue")
+        || path.starts_with("crates/cas-hooks/src/")
+        // Its path before the cas-hooks crate, which diffs spanning the move still name.
         || path.starts_with("cas-cli/src/hooks/")
         || path == "cas-cli/src/ops/hooks_adapter.rs"
+        || path == "cas-cli/src/ops/delivery_provenance.rs"
         || path == "cas-cli/src/ops/factory_ops_host.rs"
         || path == "crates/cas-factory-ops/build.rs"
         || path.starts_with("crates/cas-factory-ops/src/gates/")
@@ -239,6 +242,7 @@ mod tests {
             "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
             "crates/cas-delivery/src/epic_eta.rs",
             "crates/cas-workflow/src/account_selection.rs",
+            "cas-cli/src/hooks_app_tests/fixtures.rs",
             "cas-cli/src/builtins/skills/cas-worker.md",
             "AGENTS.md",
             ".claude/agents/x.md",
@@ -256,9 +260,16 @@ mod tests {
     #[test]
     fn enforcement_code_gets_the_adversarial_probe() {
         for path in [
+            "crates/cas-hooks/src/integration.rs",
+            "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs",
+            "crates/cas-hooks/src/handlers/handlers_events/pre_tool/git_scope.rs",
+            "crates/cas-hooks/src/handlers/handlers_events/pre_tool/workspace_contract.rs",
+            "crates/cas-hooks/src/handlers/handlers_events/publication_gate.rs",
+            "crates/cas-hooks/src/handlers/handlers_events/worker_denied_tools.rs",
+            "crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs",
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
-            "cas-cli/src/hooks/handlers/handlers_events/pre_tool/git_scope.rs",
             "cas-cli/src/ops/hooks_adapter.rs",
+            "cas-cli/src/ops/delivery_provenance.rs",
             "cas-cli/src/ops/workflow_host.rs",
             "crates/cas-workflow/src/host.rs",
             "crates/cas-workflow/src/qa_batch/release_close.rs",
@@ -329,7 +340,7 @@ mod tests {
         };
         let start = commit("src/lib.rs");
         git(&["branch", "factory/worker"]);
-        commit("cas-cli/src/hooks/guard.rs");
+        commit("crates/cas-hooks/src/guard.rs");
         git(&["checkout", "-q", "factory/worker"]);
         git(&["merge", "-q", "main"]);
         let tip = commit(path);
@@ -366,7 +377,7 @@ mod tests {
 
     #[test]
     fn delivery_that_changes_a_guard_still_escalates() {
-        let (repo, task) = delivery_after_main_changed_a_guard("cas-cli/src/hooks/own.rs");
+        let (repo, task) = delivery_after_main_changed_a_guard("crates/cas-hooks/src/own.rs");
         assert_eq!(tier_for_delivery(&task, repo.path()).unwrap().tier, VerificationTier::Adversarial);
     }
 }

@@ -4745,6 +4745,8 @@ journeys:
   - crates/cas-factory-ops/src/artifacts/retention.rs
   - crates/cas-factory-ops/src/artifacts/retention/**
   - cas-cli/src/mcp/daemon_hooks.rs
+  - cas-cli/src/ops/delivery_provenance.rs
+  - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
   - crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs
   - cas-cli/src/ui/server_ops_adapter.rs
@@ -4792,6 +4794,7 @@ journeys:
   owners:
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
+  - crates/cas-hooks/src/integration.rs
   - crates/cas-factory-ops/src/worktree/**
   - scripts/cas-merge-drivers.py
   - .gitattributes
@@ -4823,6 +4826,7 @@ journeys:
   - crates/cas-factory-ops/src/qa_evidence_tests.rs
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
+  - crates/cas-hooks/src/integration.rs
   - cas-cli/src/ops/workflow_host.rs
   - crates/cas-workflow/src/host.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs
@@ -4844,8 +4848,8 @@ journeys:
   - crates/cas-workflow/src/finding_triage.rs
   - scripts/check-test-shape.py
   - scripts/test-check-test-shape.py
-  - cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs
-  - cas-cli/src/hooks/handlers/handlers_events/pre_tool/**
+  - crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs
+  - crates/cas-hooks/src/handlers/handlers_events/pre_tool/**
   - cas-cli/src/mcp/tools/service/server_handler.rs
   invariants: [FACTORY-SELECTED-TEST-LOG, FACTORY-QUEUED-SOURCE-BOUNDARY, FACTORY-FINDING-PRIORITY, FACTORY-RECOVER-SHIPPED-IDENTITY, FACTORY-CLOSE-PAIR-SCHEMA, FACTORY-REFUSED-CLOSE-CORRECTION, FACTORY-CLI-PAYLOAD-SHAPE, FACTORY-ESCAPED-CALLER-SHAPE, FACTORY-MERGE-QUEUE-CI-IDENTITY, FACTORY-EXACT-TIMEOUT-RECOVERY, FACTORY-COMMIT-DIRECTORY, FACTORY-CLOSE-LATE-PARK, FACTORY-MACHINE-COMMAND-SHAPE, FACTORY-JS-STABILITY-RUNNER-ROOT]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
@@ -5343,7 +5347,7 @@ journeys:
   owners:
   - crates/cas-delivery/src/peer_ask_gate.rs
   - crates/cas-workflow/src/supervisor_notices.rs
-  - cas-cli/src/hooks/handlers/handlers_events/message_display.rs
+  - crates/cas-hooks/src/handlers/handlers_events/message_display.rs
   - cas-cli/src/mcp/tools/core/task/block_hold.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/supervisor_push.rs
   - hub-web/src/composer-markup.ts
@@ -6918,6 +6922,7 @@ journeys:
   owners:
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
+  - crates/cas-hooks/src/integration.rs
   - cas-cli/src/mcp/tools/service/factory_ops/ui_hooks.rs
   - crates/cas-hub/src/factory_hooks.rs
   - crates/cas-hub/src/factory_wire.rs

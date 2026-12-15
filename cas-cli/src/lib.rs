@@ -161,7 +161,20 @@ pub use cas_workflow::task_ownership;
 pub use cas_delivery::task_simulators;
 pub use cas_delivery::db_branch;
 pub use cas_delivery::deliverable;
-pub mod hooks;
+/// `cas_hooks` without its host seam, plus the provenance writer only this
+/// application's PTY delivery may call.
+pub mod hooks {
+    pub use cas_hooks::*;
+
+    pub mod delivery_provenance {
+        pub use cas_hooks::delivery_provenance::{consume, origin_for_source};
+        pub(crate) use crate::ops::delivery_provenance::register;
+    }
+
+    /// Shadows `cas_hooks::integration`, so `cas::hooks::integration` does not
+    /// resolve; only `ops/hooks_adapter.rs` names the host seam.
+    mod integration {}
+}
 pub(crate) use cas_delivery::issue_intake;
 pub use cas_workflow::issue_reconcile;
 pub mod hub;
@@ -242,6 +255,37 @@ mod delivery_app_tests {
     mod qa_seed;
     mod qa_traffic;
     mod theme;
+}
+
+/// Tests that drive `cas_hooks` through this application host.
+#[cfg(test)]
+mod hooks_app_tests {
+    mod attribution;
+    mod codemap;
+    mod context;
+    mod demoted_guards;
+    mod docs_freshness;
+    mod factory_auto_approve;
+    mod factory_inbox;
+    mod factory_inbox_surfacing;
+    mod fixtures;
+    mod handlers_session;
+    mod handlers_state;
+    mod lib_internal_llm;
+    mod neon_sql_guard;
+    mod notifications;
+    mod operation_lessons;
+    mod post_tool;
+    mod process_signal_guard;
+    mod publication_gate;
+    mod session_hygiene;
+    mod session_stop;
+    mod supervisor_foreground_guard;
+    mod turn_context;
+    mod unscoped_test_guard;
+    mod worker_commit_guard;
+    mod worker_denied_tools;
+    mod workspace_contract;
 }
 
 /// Tests that drive `cas_workflow` through this application host.

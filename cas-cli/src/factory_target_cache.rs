@@ -31,6 +31,7 @@ pub(crate) mod parked;
 mod process_probe;
 pub(crate) mod retirement;
 pub(crate) mod scratch;
+pub(crate) use integration::TargetCacheHooks;
 pub use lane::LanePreviewRecord;
 
 const QUARANTINE_PREFIX: &str = ".cas-target-gc-";
@@ -580,7 +581,8 @@ pub(crate) fn deep_reclaim_target(cas_root: &Path, target: &Path) -> io::Result<
     let config = crate::config::Config::load(cas_root).map_err(io::Error::other)?;
     let policy = TargetCachePolicy::from(config.factory());
     let agents = crate::store::open_agent_store(cas_root).map_err(io::Error::other)?;
-    let live = integration::live_target_cache_worktrees(agents.as_ref(), cas_root);
+    let live =
+        crate::factory_build_routing::Application::live_target_cache_worktrees(agents.as_ref(), cas_root);
     let mut report = inspect_named(cas_root, policy, target, &live, false)?;
     cleanup_selected_with_opt_in(cas_root, &mut report, policy, &live, Some(target))?;
     Ok(report)
@@ -1936,7 +1938,7 @@ fn macos_process_arguments_use(worktree: &Path, cache: &Path) -> bool {
         pids.into_iter().filter(|&pid| pid != 0 && pid != own_pid),
         worktree,
         cache,
-        |pid| crate::cli::factory::wedged::process_commandline(pid as u32),
+        |pid| cas_runtime::process_liveness::process_commandline(pid as u32),
         |pid| macos_unreadable_process_is_irrelevant(pid, uid),
     )
 }

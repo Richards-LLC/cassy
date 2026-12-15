@@ -103,7 +103,7 @@ pub(crate) fn record(root: &Path, session_id: &str, model: Option<&str>, effort:
     }
 }
 
-pub(crate) fn record_hook(root: &Path, event: &str, input: &crate::hooks::HookInput) {
+pub(crate) fn record_hook(root: &Path, event: &str, input: &cas_core::hooks::HookInput) {
     let model = match event {
         "SessionStart" => input.model.as_deref(),
         "PostModelSwitch" => input.to_model.as_deref(),
@@ -132,6 +132,9 @@ pub(crate) fn record_hook(root: &Path, event: &str, input: &crate::hooks::HookIn
 
 #[cfg(test)]
 mod tests {
+    use crate::factory_build_routing::Application;
+    use crate::project_hold_tests::ProjectHoldHooks;
+
     #[test]
     fn session_start_records_native_model_over_launch_default() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -149,7 +152,7 @@ mod tests {
             "model":"claude-opus-5-5", "effort":{"level":"high"}
         }))
         .unwrap();
-        crate::hooks::handle_session_start(&input, Some(&root)).unwrap();
+        Application.session_start(&input, &root).unwrap();
         let agent = crate::store::open_agent_store(&root)
             .unwrap()
             .get("native-start")

@@ -1351,7 +1351,7 @@ mod tests {
     #[test]
     fn help_never_displays_secret_environment_values() {
         let sentinel = "cas-help-secret-sentinel-not-a-real-token";
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
             ("CAS_CLOUD_TOKEN", sentinel),
             ("CAS_SERVE_TOKEN", sentinel),
         ]);
@@ -1428,7 +1428,7 @@ mod tests {
         assert_eq!(rows.len(), 6, "the splash must remain at most eight rows");
         assert!(rows.iter().all(|row| row.chars().count() <= 80));
 
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         for (locale, expected_styled) in [
             ("C", "Cassy"),
             ("en_US.ISO-8859-1", "Cassy"),
@@ -1475,7 +1475,7 @@ mod tests {
             }
         }
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();

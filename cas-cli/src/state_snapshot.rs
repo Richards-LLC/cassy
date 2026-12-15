@@ -601,24 +601,9 @@ pub(crate) mod host {
         Path, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
         surface_result, unavailable,
     };
-    use crate::hooks::handlers::handlers_middle::factory_inbox::{
-        owns_factory_inbox, wake_named_ids,
-    };
-    use crate::mcp::tools::core::task::block_hold::answered_blocker_alert;
-    use crate::mcp::tools::service::{
-        agent_search_system::message::{operator_clock_at, parse_peer_copy},
-        factory_ops::worker_transcript_path_for_agent,
-    };
+    use crate::factory_build_routing::Application;
     use crate::supervisor_auto_clear;
-    use crate::supervisor_message_wakes::{self, BatchFacts, SelectionServices};
-    use crate::ui::factory::{
-        SUPERVISOR_STALL_REFIRE_SECS,
-        daemon::runtime::{
-            progress_watchdog::QUIET_SECS,
-            prompt_queue_jobs::{job_thread_prompt_queue, job_thread_store},
-            queue_and_events::{RowFacts, SUPERVISOR_STARTUP_SOURCE},
-        },
-    };
+    use crate::supervisor_message_wakes::{self, SelectionServices};
     use cas_core::hooks::HookInput;
     use cas_store::QueuedPrompt;
     use cas_types::Agent;
@@ -627,33 +612,45 @@ pub(crate) mod host {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
+    pub(crate) trait SnapshotHooks {
+        type RowFacts;
+
+        const STALL_WINDOWS: &'static [(&'static str, i64)];
+        const STARTUP_SOURCE: &'static str;
+
+        fn answered_blocker_alert(root: &Path, row: &QueuedPrompt) -> bool;
+        fn operator_clock() -> String;
+        fn owns_factory_inbox(input: &HookInput) -> bool;
+        fn is_peer_copy(prompt: &str) -> bool;
+        fn wake_ledger(root: &Path) -> anyhow::Result<Arc<Mutex<Connection>>>;
+        fn prompt_queue(root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>>;
+        fn transcript_path(root: &Path, agent: &Agent) -> Option<std::path::PathBuf>;
+        fn wake_named_ids(prompt: &str) -> Vec<i64>;
+    }
+
+    type RowFacts = <Application as SnapshotHooks>::RowFacts;
+
     pub(crate) fn render(root: &Path, session: &str, recipient: &str) -> anyhow::Result<Snapshot> {
         render_snapshot(
             root,
             session,
             recipient,
-            &[
-                ("supervisor_stalled", SUPERVISOR_STALL_REFIRE_SECS),
-                ("progress_stalled", QUIET_SECS),
-            ],
-            answered_blocker_alert,
+            Application::STALL_WINDOWS,
+            Application::answered_blocker_alert,
         )
-    }
-
-    fn clock() -> String {
-        operator_clock_at(Utc::now())
     }
 
     /// cas-7aca: the snapshot text a pane wake carries, or why it is unavailable.
     pub(crate) fn for_pane(root: &Path, session: &str, recipient: &str) -> String {
-        super::render(root, session, recipient)
-            .map_or_else(unavailable, |snapshot| snapshot.stamped_text(&clock()))
+        super::render(root, session, recipient).map_or_else(unavailable, |snapshot| {
+            snapshot.stamped_text(&Application::operator_clock())
+        })
     }
 
     pub(crate) fn enabled(input: &HookInput) -> bool {
         harness_policy::is_supervisor(input)
             && harness_policy::own_harness_from_env() == cas_mux::SupervisorCli::Claude
-            && owns_factory_inbox(input)
+            && Application::owns_factory_inbox(input)
     }
 
     pub(crate) fn reset(root: &Path, input: &HookInput) -> Option<String> {
@@ -668,27 +665,24 @@ pub(crate) mod host {
         if !enabled(input) {
             return None;
         }
-        surface_result(root, &input.session_id, super::render, clock)
-            .unwrap_or_else(|error| Some(unavailable(error)))
+        surface_result(
+            root,
+            &input.session_id,
+            super::render,
+            Application::operator_clock,
+        )
+        .unwrap_or_else(|error| Some(unavailable(error)))
     }
 
     pub(crate) fn shown_whole(row: &QueuedPrompt) -> bool {
         is_shown_whole(
             row,
-            &[SUPERVISOR_STARTUP_SOURCE, supervisor_auto_clear::SOURCE],
+            &[Application::STARTUP_SOURCE, supervisor_auto_clear::SOURCE],
         )
-    }
-
-    fn is_peer_copy(prompt: &str) -> bool {
-        parse_peer_copy(prompt).is_some()
     }
 
     pub(crate) fn wake_db(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
-        job_thread_store(
-            "supervisor_message_wakes",
-            cas,
-            supervisor_message_wakes::open_ledger,
-        )
+        Application::wake_ledger(cas)
     }
 
     pub(crate) fn record_wake(
@@ -718,27 +712,6 @@ pub(crate) mod host {
         supervisor_message_wakes::record_started_in(wake_db(cas)?.as_ref(), lead, recipient, at)
     }
 
-    impl BatchFacts for HashMap<i64, RowFacts> {
-        fn can_batch(&self, id: i64) -> bool {
-            self.get(&id).is_some_and(|fact| {
-                fact.assignment_stale.is_none()
-                    && fact.deferred_inbox.is_none()
-                    && fact.lifecycle_task.is_none()
-                    && fact.merge_request.is_none()
-            })
-        }
-
-        fn set_senders(&mut self, id: i64, senders: Vec<String>) {
-            self.entry(id).or_default().message_senders = senders;
-        }
-
-        fn set_batch(&mut self, id: i64, passengers: Vec<QueuedPrompt>, senders: Vec<String>) {
-            let fact = self.get_mut(&id).unwrap();
-            fact.message_batch = passengers;
-            fact.message_senders = senders;
-        }
-    }
-
     pub(crate) fn schedule_wakes(
         cas: &Path,
         session: &str,
@@ -757,9 +730,9 @@ pub(crate) mod host {
             facts,
             now,
             &SelectionServices {
-                open_queue: job_thread_prompt_queue,
+                open_queue: Application::prompt_queue,
                 open_ledger: wake_db,
-                is_peer_copy,
+                is_peer_copy: Application::is_peer_copy,
             },
         )
     }
@@ -777,7 +750,7 @@ pub(crate) mod host {
             passengers,
             supervisor,
             agents,
-            is_peer_copy,
+            Application::is_peer_copy,
         );
     }
 
@@ -786,8 +759,8 @@ pub(crate) mod host {
             cas,
             recipient,
             wake_db(cas)?,
-            worker_transcript_path_for_agent,
-            wake_named_ids,
+            Application::transcript_path,
+            Application::wake_named_ids,
         )
     }
 }

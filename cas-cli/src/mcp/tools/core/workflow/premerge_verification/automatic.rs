@@ -3,7 +3,8 @@
 use super::*;
 use std::process::Stdio;
 
-use crate::hub::launch_env::{LaunchEnvironment, resolve_for_project};
+use crate::accounts::FinalRootCleanupHooks;
+use crate::factory_build_routing::Application;
 use crate::mcp::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
@@ -225,6 +226,8 @@ fn launch_account(
     ), !selection.exhausted.is_empty()))
 }
 
+type LaunchEnvironment = <Application as FinalRootCleanupHooks>::LaunchEnvironment;
+
 /// A verifier launch: the account, the model when it is not the recipe's, and
 /// the notice naming any fallback (a Claude account or a fallback model).
 struct Launch {
@@ -260,8 +263,8 @@ fn launch_accounts(root: &Path, worktree: &Path) -> Result<Launch, LaunchFailure
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
     let resolve = |cli, account: &crate::account_registry::Account| {
-        resolve_for_project(cli, Some(&account.name), Some(root))
-            .map_err(|error| LaunchFailure::Environment(error.to_string()))
+        Application::launch_environment(cli, &account.name, root)
+            .map_err(LaunchFailure::Environment)
     };
     let (codex, codex_exhausted) = match launch_account(Provider::Codex, root) {
         Ok(account) => {

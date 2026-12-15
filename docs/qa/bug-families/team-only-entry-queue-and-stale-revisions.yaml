@@ -1,3 +1,0 @@
-title: Team-only memory writes stay out of the personal push queue, and a team memory revision conflict behind the pull cursor reconciles from one scoped read while omitted rows stay parked
-tasks: [cas-be3b]
-journeys: [FACTORY-SUPERVISE]

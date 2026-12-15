@@ -1781,7 +1781,7 @@ mod tests {
             ("crates/cas-hooks/src/handlers/handlers_events/worker_denied_tools.rs", Some("guard worker_denied_tools")),
             ("crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs", Some("guard stop_flow")),
             ("cas-cli/src/hooks/handlers.rs", Some("guard handlers")),
-            ("cas-cli/src/hooks_app_tests/mod.rs", None),
+            ("cas-cli/src/hooks_app_tests/fixtures.rs", None),
             ("cas-cli/src/ops/workflow_host.rs", Some("guard workflow_host")),
             ("crates/cas-workflow/src/host.rs", Some("guard host")),
             ("crates/cas-workflow/src/qa_batch/release_close.rs", Some("close gate")),

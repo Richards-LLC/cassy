@@ -241,7 +241,7 @@ mod tests {
             "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
             "crates/cas-delivery/src/epic_eta.rs",
             "crates/cas-workflow/src/account_selection.rs",
-            "cas-cli/src/hooks_app_tests/mod.rs",
+            "cas-cli/src/hooks_app_tests/fixtures.rs",
             "cas-cli/src/builtins/skills/cas-worker.md",
             "AGENTS.md",
             ".claude/agents/x.md",

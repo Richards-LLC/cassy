@@ -1128,6 +1128,18 @@ impl CasCore {
     }
 }
 
+/// The client can close stderr before either half of the server exits.
+/// Diagnostics must also be safe inside the panic hook.
+fn write_diagnostic(mut output: impl std::io::Write, message: std::fmt::Arguments<'_>) {
+    let _ = writeln!(output, "{message}");
+}
+
+macro_rules! serve_stderr {
+    ($($arg:tt)*) => {
+        $crate::mcp::server::write_diagnostic(std::io::stderr(), format_args!($($arg)*))
+    };
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub(crate) mod memory;
 pub(crate) mod parent_watchdog;

@@ -201,6 +201,10 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         // has no tasks or citations to read; one such row must not stall
         // retention for every other store. Present but unreadable stores still
         // fail the inventory, because their citations could protect evidence.
+        // A privacy prompt can block the very first lookup. Unknown citations
+        // must retain evidence, just like any other unreadable store.
+        ensure!(root == cas || !crate::store::known_repos::privacy_protected(&root),
+            "privacy-protected registered store {} was not scanned", root.display());
         let root = match root.canonicalize() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && root != cas => { missing.push(root); continue; }
             canonical => canonical.with_context(|| format!("unreadable registered store {}", root.display()))?,
@@ -452,7 +456,10 @@ pub fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
 }
 
 pub fn preview(cas: &Path, deadline: Instant) -> Result<SweepReport> {
-    sweep_until(&Application, cas, false, deadline)
+    // Only the read-only preview may outlive the report's deadline.
+    crate::store::known_repos::bounded_registry_read(cas, deadline, move |cas| {
+        sweep_until(&Application, cas, false, deadline)
+    }).context("host retention preview unavailable within the report budget")?
 }
 
 /// Directories a sweep would reclaim now, largest first, from a scan bounded
@@ -617,6 +624,25 @@ fn persist(report: &SweepReport) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gc_preview_preserves_evidence_when_a_sibling_is_protected() {
+        use crate::store::known_repos::{ensure_host_schema, open_host_known_repo_store};
+
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
+            ensure_host_schema().unwrap();
+            // Even a missing path must not be probed to classify it as gone.
+            let sibling = home.join("Documents/old");
+            open_host_known_repo_store().unwrap().upsert(&sibling).unwrap();
+            let current = home.join("work/current/.cas");
+            fs::create_dir_all(&current).unwrap();
+            let report = preview(&current, Instant::now() + BUDGET).unwrap();
+            assert!(report.incomplete && report.rows.is_empty());
+            assert!(report.missing_stores.is_empty());
+            assert!(report.errors.iter().any(|error| error.contains("privacy-protected")));
+        });
+    }
 
     /// An idle backend's sweep once matched ~40k keys one `contains` at a time
     /// over ~100 MB of references and held a core for minutes past its budget.

@@ -524,7 +524,7 @@ async fn watch_updates(
                 drain_retry = Some(deferred);
                 if updates.send(backend).await.is_err() { break; }
             },
-            Err(error) => eprintln!("[Cassy] MCP upgrade deferred; current backend remains serving: {error}"),
+            Err(error) => serve_stderr!("[Cassy] MCP upgrade deferred; current backend remains serving: {error}"),
         }
     }
 }
@@ -573,7 +573,7 @@ pub(super) async fn run(
                 Event::Serving { version, pid: Some(backend_pid), image: serving_image } => {
                     crate::timings::auto_reload_served(&version);
                     if let Ok(mut image) = image.lock() { *image = serving_image; }
-                    eprintln!("[Cassy] MCP serving backend {version} (PID {backend_pid}); stable front {} (PID {pid})", env!("CARGO_PKG_VERSION"));
+                    serve_stderr!("[Cassy] MCP serving backend {version} (PID {backend_pid}); stable front {} (PID {pid})", env!("CARGO_PKG_VERSION"));
                     state = Some(ServingState { front_pid: pid,
                         front_build: option_env!("CAS_GIT_HASH").map(str::to_owned),
                         harness_pid, backend_pid,
@@ -582,7 +582,7 @@ pub(super) async fn run(
                         backend_starttime: crate::mcp::daemon::read_pid_starttime(backend_pid).unwrap_or(0) });
                 }
                 Event::Deferred(reason) => {
-                    eprintln!("[Cassy] MCP upgrade deferred; current backend remains serving: {reason}");
+                    serve_stderr!("[Cassy] MCP upgrade deferred; current backend remains serving: {reason}");
                     if let Some(state) = &mut state { state.deferred = Some(reason); }
                 }
                 _ => continue,
@@ -595,7 +595,7 @@ pub(super) async fn run(
                     std::fs::rename(temp, &report_path)?;
                     Ok(())
                 };
-                if let Err(error) = save() { eprintln!("[Cassy] MCP serving-version report failed: {error}"); }
+                if let Err(error) = save() { serve_stderr!("[Cassy] MCP serving-version report failed: {error}"); }
             }
         }
         state.is_some()

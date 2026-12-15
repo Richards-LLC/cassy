@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use crate::bounded_process::Command;
+use std::time::{Duration, Instant};
+use crate::bounded_process::{Command, Deadline, run_command};
 
 use anyhow::{Context, Result, bail, ensure};
 use cas_store::{KnownRepo, KnownRepoStore};
@@ -13,8 +14,12 @@ use sha2::{Digest, Sha256};
 
 use super::{DaemonLiveness, HubSession};
 use crate::config::Config;
-use crate::store::known_repos::{host_cas_dir, open_host_known_repo_store, registry_skip};
+use crate::store::known_repos::{
+    bounded_registry_read, host_cas_dir, open_host_known_repo_store, registry_skip,
+};
 
+const LIST_BUDGET: Duration = Duration::from_secs(4);
+const ROW_BUDGET: Duration = Duration::from_millis(500);
 const MAX_BROWSE_DEPTH: usize = 6;
 const MAX_BROWSE_ENTRIES: usize = 100;
 
@@ -90,12 +95,12 @@ fn stable_id(prefix: &str, path: &Path) -> String {
 }
 
 fn git_output(path: &Path, args: &[&str]) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .output()
-        .ok()?;
+    let output = run_command(
+        Command::new("git").arg("-C").arg(path).args(args),
+        Deadline::after(ROW_BUDGET),
+        ROW_BUDGET,
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -162,8 +167,12 @@ fn find_known_project(
     id: &str,
     mut listed: impl FnMut(&Path) -> bool,
 ) -> Result<PathBuf> {
+    let deadline = Instant::now() + LIST_BUDGET;
     rows.iter()
-        .filter_map(|row| main_checkout_from_git_entries(&row.path))
+        .filter_map(|row| {
+            let until = deadline.min(Instant::now() + ROW_BUDGET);
+            bounded_registry_read(&row.path, until, main_checkout_from_git_entries)?
+        })
         .find(|main| stable_id("project", main) == id)
         .filter(|main| listed(main.as_path()))
         .context("project is not available")
@@ -213,13 +222,16 @@ fn projects_from_rows(
     skip_disposable: bool,
 ) -> Vec<ProjectEntry> {
     let mut projects: BTreeMap<PathBuf, ProjectEntry> = BTreeMap::new();
+    // Bound the entire lookup, including Git, config reads, and live-session
+    // fallback. A budget for the list also bounds a host full of stale mounts.
+    let deadline = Instant::now() + LIST_BUDGET;
+    let until = || deadline.min(Instant::now() + ROW_BUDGET);
     for row in rows {
-        let Some(main) = canonical_main_repo(&row.path) else {
+        let Some(Some(main)) = bounded_registry_read(&row.path, until(), move |path| {
+            canonical_main_repo(path).filter(|main| !skip_disposable || !is_disposable(main))
+        }) else {
             continue;
         };
-        if skip_disposable && is_disposable(&main) {
-            continue;
-        }
         let entry = projects
             .entry(main.clone())
             .or_insert_with(|| project_entry(&main, row.last_touched_at));
@@ -235,9 +247,9 @@ fn projects_from_rows(
         };
         // cas-0273: a running project is listed for Attach whether or not the
         // host registry ever recorded it; Conversations already shows it.
-        let Some(main) = canonical_main_repo(Path::new(project_dir))
-            .or_else(|| Path::new(project_dir).canonicalize().ok())
-        else {
+        let Some(Some(main)) = bounded_registry_read(Path::new(project_dir), until(), |path| {
+            canonical_main_repo(path).or_else(|| path.canonicalize().ok())
+        }) else {
             continue;
         };
         let touched = [&session.last_activity_at, &session.started_at]
@@ -461,9 +473,10 @@ mod tests {
 
     #[test]
     fn registered_worktrees_collapse_to_one_main_project_and_bind_live_session() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, main, linked) = fixture();
         let now = Utc::now();
-        let rows = vec![
+        let mut rows = vec![
             KnownRepo {
                 path: linked.clone(),
                 first_seen_at: now,
@@ -483,6 +496,13 @@ mod tests {
                 touch_count: 99,
             },
         ];
+        if cfg!(target_os = "macos") {
+            // A valid checkout in a protected sibling would otherwise be listed.
+            let protected = env.home().join("Documents/old");
+            fs::create_dir_all(&protected).unwrap();
+            git(&protected, &["init"]);
+            rows.insert(0, KnownRepo { path: protected, ..rows[0].clone() });
+        }
         let sessions = vec![HubSession {
             name: "factory-main".into(),
             mcp_version: None,

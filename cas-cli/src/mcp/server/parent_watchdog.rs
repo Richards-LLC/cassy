@@ -205,14 +205,14 @@ fn poll_interval() -> Duration {
 /// the transport exists is covered too.
 pub(crate) fn spawn(parent_state: fn(u32) -> ParentState) -> ParentWatchdog {
     if !enabled_by_env() {
-        eprintln!("[Cassy] Parent watchdog disabled via {ENV_ENABLED}");
+        serve_stderr!("[Cassy] Parent watchdog disabled via {ENV_ENABLED}");
         return ParentWatchdog::inert();
     }
 
     let original_ppid = std::os::unix::process::parent_id();
     let startup_parent = parent_state(original_ppid);
     if !may_arm(startup_parent) {
-        eprintln!(
+        serve_stderr!(
             "[Cassy] Parent watchdog not armed: already adopted at startup (ppid {original_ppid}) — \
              treating this as a deliberately detached server"
         );
@@ -239,7 +239,7 @@ pub(crate) fn spawn(parent_state: fn(u32) -> ParentState) -> ParentWatchdog {
                 continue;
             }
 
-            eprintln!(
+            serve_stderr!(
                 "[Cassy] Parent harness is gone (ppid {original_ppid} -> {current_ppid}); \
                  shutting down so this server stops holding the project database."
             );
@@ -251,7 +251,7 @@ pub(crate) fn spawn(parent_state: fn(u32) -> ParentState) -> ParentWatchdog {
             // contention this bug causes — exiting hard is still strictly
             // better than squatting write-side fds for another 36 hours.
             tokio::time::sleep(GRACEFUL_SHUTDOWN_GRACE).await;
-            eprintln!("[Cassy] Graceful shutdown did not complete in time; exiting.");
+            serve_stderr!("[Cassy] Graceful shutdown did not complete in time; exiting.");
             std::process::exit(0);
         }
     });

@@ -22,6 +22,7 @@
 //! root per `ui/factory/session.rs:22-26`.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use crate::bounded_process::Command;
 
 use rusqlite::params;
@@ -468,6 +469,75 @@ fn canonical_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+const REGISTRY_SCAN_BUDGET: Duration = Duration::from_secs(1);
+const REGISTRY_ROW_BUDGET: Duration = Duration::from_millis(100);
+
+/// Never ask macOS for access to an unrelated project. Even stat or
+/// canonicalize can wait for a privacy prompt, so compare registry text only.
+pub fn privacy_protected(path: &Path) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let Some(home) = dirs::home_dir() else {
+        return false;
+    };
+    let Ok(relative) = path.strip_prefix(home) else {
+        return false;
+    };
+    let relative = relative.to_string_lossy().to_ascii_lowercase();
+    [
+        "documents",
+        "desktop",
+        "downloads",
+        "library/mobile documents",
+        "library/cloudstorage",
+        "library/mail",
+        "library/messages",
+        ".trash",
+    ]
+    .iter()
+    .any(|folder| Path::new(&relative).starts_with(folder))
+}
+
+/// Bound read-only filesystem work, including the first syscall. A kernel
+/// wait cannot be cancelled. Don't pile up readers on a stuck mount, or
+/// let repeated requests to the hub exhaust the process's threads.
+pub fn bounded_registry_read<T: Send + 'static>(
+    path: &Path,
+    deadline: Instant,
+    read: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Option<T> {
+    use std::sync::{Mutex, mpsc};
+    use std::thread::{Builder, JoinHandle};
+
+    type ActiveRead = (PathBuf, Instant, JoinHandle<()>);
+    static READS: Mutex<Vec<ActiveRead>> = Mutex::new(Vec::new());
+    if privacy_protected(path) || Instant::now() >= deadline {
+        return None;
+    }
+    let (tx, rx) = mpsc::channel();
+    {
+        let mut reads = READS.lock().ok()?;
+        reads.retain(|(_, _, thread)| !thread.is_finished());
+        if reads.len() >= 16
+            || reads
+                .iter()
+                .any(|(key, until, _)| key == path && Instant::now() >= *until)
+        {
+            return None;
+        }
+        let root = path.to_owned();
+        let thread = Builder::new()
+            .spawn(move || {
+                let _ = tx.send(read(&root));
+            })
+            .ok()?;
+        reads.push((path.to_owned(), deadline, thread));
+    }
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+}
+
 /// Register `repo_path` in the host registry.
 ///
 /// **Non-fatal by design.** Every known call site is a best-effort upsert on
@@ -520,7 +590,11 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     let scratch = host_scratch_roots(&rows);
     let (stale, rows): (Vec<_>, Vec<_>) = rows
         .into_iter()
-        .partition(|row| scratch_root_of(&scratch, &row.path).is_some());
+        // Upsert stores canonical keys. Compare against both spellings of
+        // each scratch root without reopening the registered directories.
+        .partition(|row| {
+            !privacy_protected(&row.path) && scratch.iter().any(|base| row.path.starts_with(base))
+        });
     for row in &stale {
         forget_known_repo_row_exact(&row.path)?;
     }
@@ -537,15 +611,20 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
 }
 
 pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
+    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
     let home = dirs::home_dir();
     let mut roots = vec![scratch_root_base()];
     let stores =
         std::iter::once(host_cas_dir()).chain(registered.iter().map(|repo| repo.path.join(".cas")));
     for store in stores {
-        let Some(config) = std::fs::read_to_string(store.join("config.toml"))
-            .ok()
-            .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
-        else {
+        let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
+        let Some(Some(config)) = bounded_registry_read(&store, until, |store| {
+            let path = store.join("config.toml");
+            if !path.is_file() {
+                return None;
+            }
+            toml::from_str::<toml::Value>(&std::fs::read_to_string(path).ok()?).ok()
+        }) else {
             continue;
         };
         for section in ["factory", "staging"] {
@@ -563,6 +642,18 @@ pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
             }
         }
     }
+    // Resolve each configured root once, never once per registered row.
+    for i in 0..roots.len() {
+        let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
+        if let Some(canonical) = bounded_registry_read(&roots[i], until, canonical_path)
+            && !home
+                .as_deref()
+                .is_some_and(|home| home.starts_with(&canonical))
+            && !roots.contains(&canonical)
+        {
+            roots.push(canonical);
+        }
+    }
     roots
 }
 
@@ -570,7 +661,8 @@ pub fn scratch_root_of(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
     let candidates = path_spellings(path);
     roots
         .iter()
-        .find_map(|root| matching_base(&candidates, root))
+        .find(|base| candidates.iter().any(|c| c.starts_with(base)))
+        .cloned()
 }
 
 /// Retain the first registered spelling of a directory when bind mounts give
@@ -578,8 +670,13 @@ pub fn scratch_root_of(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
 pub fn registered_path_for_inode(path: &Path, registered: &[cas_store::KnownRepo]) -> PathBuf {
     let canonical = canonical_path(path);
     if let Some(inode) = project_inode_key(&canonical) {
+        let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
         if let Some(existing) = registered.iter().find(|repo| {
-            project_inode_key(&repo.path) == Some(inode) && is_project_root(&repo.path)
+            let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
+            repo.path == canonical
+                || bounded_registry_read(&repo.path, until, move |path| {
+                    project_inode_key(path) == Some(inode) && is_project_root(path)
+                }) == Some(true)
         }) {
             return existing.path.clone();
         }
@@ -953,6 +1050,51 @@ mod tests {
                     .reason()
                     .contains("scratch")
             );
+        });
+    }
+
+    #[test]
+    fn a_stalled_registry_read_does_not_block_a_healthy_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let stalled = dir.path().join("stalled");
+        let until = Instant::now() + Duration::from_millis(50);
+        let result = bounded_registry_read(&stalled, until, move |_| {
+            let _ = blocked.recv_timeout(Duration::from_secs(5));
+        });
+        assert_eq!(result, None);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert_eq!(bounded_registry_read(&stalled, deadline, |_| ()), None);
+        assert_eq!(
+            bounded_registry_read(dir.path(), deadline, Path::is_dir),
+            Some(true)
+        );
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn registration_respects_host_privacy_without_pruning_siblings() {
+        TestEnvGuard::run_with_temp_home(|home| {
+            ensure_host_schema().unwrap();
+            let store = open_host_known_repo_store().unwrap();
+            let project = registration_fixture();
+            let target = project.path().canonicalize().unwrap();
+            // Reading any sibling here would classify the real project as scratch.
+            for folder in ["Documents", "Desktop", "Downloads"] {
+                let sibling = home.join(folder).join("old");
+                std::fs::create_dir_all(sibling.join(".cas")).unwrap();
+                std::fs::write(
+                    sibling.join(".cas/config.toml"),
+                    format!("[factory]\nscratch_root = {target:?}\n"),
+                )
+                .unwrap();
+                store.upsert(&sibling).unwrap();
+            }
+            register_repo(&target);
+            let rows = store.list().unwrap();
+            let protected = cfg!(target_os = "macos");
+            assert_eq!(rows.len(), if protected { 4 } else { 3 });
+            assert_eq!(host_scratch_roots(&rows).contains(&target), !protected);
         });
     }
 

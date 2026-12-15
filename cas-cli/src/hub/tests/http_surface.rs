@@ -270,6 +270,34 @@ async fn h1_http_surface_is_real_and_origin_authorized() {
 }
 
 #[tokio::test]
+async fn catalog_failures_preserve_cors_for_authorized_reads() {
+    #[derive(Clone)]
+    struct FailedCatalog;
+    impl SessionReadModel for FailedCatalog {
+        fn list_sessions(&self) -> anyhow::Result<Vec<HubSession>> {
+            anyhow::bail!("catalog unavailable")
+        }
+    }
+
+    let origin = "http://127.0.0.1:4173";
+    let events = MachineEventBus::new(16);
+    let app = router(HubState::new(
+        SessionCatalog::new(FailedCatalog),
+        Arc::new(ExactOriginReadAuthorizer(origin)),
+        MachineIdentity { id: "machine-test".into() },
+        DaemonConnector::new(SessionMultiplexer::new(8), events.clone()),
+        events,
+    ));
+    for uri in ["/v1/projects", "/v1/sessions"] {
+        let request = Request::get(uri).header("origin", origin).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.headers()["access-control-allow-origin"], origin);
+        assert_eq!(response.headers()["vary"], "Origin");
+    }
+}
+
+#[tokio::test]
 async fn h4_health_cors_allows_unpaired_trusted_origins_and_preserves_paired_origins() {
     use chrono::Utc;
     use p256::ecdsa::SigningKey;

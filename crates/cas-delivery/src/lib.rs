@@ -29,10 +29,6 @@ pub use error::{CasError, Result};
 #[cfg(test)]
 use cas_runtime::test_env_guard;
 
-#[cfg(test)]
-#[path = "../../cas-core/src/test_child.rs"]
-mod test_child;
-
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod unit_test_process {
     // The loader calls this before the test harness starts any test threads.

@@ -1221,7 +1221,7 @@ pub fn worker_worktree(cas_root: &Path, worker: &str) -> Result<PathBuf, String>
 
 /// A worker has no neonctl or key; asking for its branch is one empty file per
 /// task, which the supervisor's daemon turns into a branch.
-fn requests_dir(cas_root: &Path) -> PathBuf {
+pub fn requests_dir(cas_root: &Path) -> PathBuf {
     cas_root.join("db-branch-requests")
 }
 
@@ -1401,6 +1401,142 @@ pub fn role_gate(is_supervisor: bool, action: &str) -> Result<(), String> {
         Err(crate::gates::tag("H-45", format!(
             "coordination {action} rejected: only the supervisor provisions or deletes database branches, and connection strings never reach a worker through MCP. Ask for one with `coordination action=message target=supervisor blocker=true summary=\"db branch for <task-id>\" message=\"db branch for <task-id>: <why>\"`; the supervisor's db_branch_create writes {ENV_FILE} into your worktree."
         )))
+    }
+}
+
+/// Neon fixtures shared with the `cas` application's tests
+/// (`cas-cli/src/delivery_app_tests/db_branch.rs`): a stubbed Neon API,
+/// a project binding and a cas root with a git worktree. Never built into
+/// a release.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use super::{NeonBranchApi, NeonBranchInfo, NeonCli, NeonProjectBinding};
+
+    /// A stubbed Neon: a branch list, and a log of every mutation.
+    #[derive(Default)]
+    pub struct StubNeon {
+        pub branches: Mutex<Vec<NeonBranchInfo>>,
+        pub created: Mutex<Vec<(String, String)>>,
+        pub deleted: Mutex<Vec<String>>,
+        pub connection: Option<String>,
+        pub fail_connection: bool,
+        pub fail_delete: bool,
+        /// Every script `run_sql` was handed, with the connection it ran on.
+        pub sql: Mutex<Vec<(String, String)>>,
+        /// When set, the owner connection comes from this (fake) neonctl.
+        pub via_neonctl: Option<NeonCli>,
+    }
+
+    pub const CONNECTION: &str = "postgresql://owner:s3cret@ep-x.neon.tech/neondb?sslmode=require";
+
+    impl StubNeon {
+        pub fn with(branches: &[(&str, &str, bool)]) -> Self {
+            Self {
+                branches: Mutex::new(
+                    branches
+                        .iter()
+                        .map(|(id, name, is_default)| NeonBranchInfo {
+                            id: id.to_string(),
+                            name: name.to_string(),
+                            is_default: *is_default,
+                        })
+                        .collect(),
+                ),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl NeonBranchApi for StubNeon {
+        async fn list_branches(&self, _project_id: &str) -> Result<Vec<NeonBranchInfo>, String> {
+            Ok(self.branches.lock().unwrap().clone())
+        }
+        async fn create_branch(
+            &self,
+            _project_id: &str,
+            name: &str,
+            parent_id: &str,
+        ) -> Result<NeonBranchInfo, String> {
+            let branch = NeonBranchInfo {
+                id: format!("br-new-{}", self.created.lock().unwrap().len() + 1),
+                name: name.to_string(),
+                is_default: false,
+            };
+            self.created
+                .lock()
+                .unwrap()
+                .push((name.to_string(), parent_id.to_string()));
+            self.branches.lock().unwrap().push(branch.clone());
+            Ok(branch)
+        }
+        async fn connection_string(
+            &self,
+            project_id: &str,
+            branch_id: &str,
+        ) -> Result<String, String> {
+            if let Some(cli) = &self.via_neonctl {
+                return cli.connection_string(project_id, branch_id).await;
+            }
+            if self.fail_connection {
+                Err(format!("upstream said no for {CONNECTION}"))
+            } else {
+                Ok(self.connection.clone().unwrap_or_else(|| CONNECTION.to_string()))
+            }
+        }
+        async fn run_sql(&self, connection: &str, sql: &str) -> Result<(), String> {
+            self.sql.lock().unwrap().push((connection.to_string(), sql.to_string()));
+            Ok(())
+        }
+        async fn delete_branch(&self, _project_id: &str, branch_id: &str) -> Result<(), String> {
+            if self.fail_delete {
+                return Err("neon is down".to_string());
+            }
+            self.deleted.lock().unwrap().push(branch_id.to_string());
+            self.branches
+                .lock()
+                .unwrap()
+                .retain(|branch| branch.id != branch_id);
+            Ok(())
+        }
+    }
+
+    pub fn binding() -> NeonProjectBinding {
+        NeonProjectBinding {
+            project_id: "proj-1".to_string(),
+            labels: vec![
+                ("production".to_string(), "br-prod".to_string()),
+                ("staging".to_string(), "br-staging".to_string()),
+                ("dev".to_string(), "br-dev".to_string()),
+            ],
+            source: PathBuf::from(".claude/skills/neon-database/SKILL.md"),
+        }
+    }
+
+    pub fn neon() -> StubNeon {
+        StubNeon::with(&[
+            ("br-prod", "main", true),
+            ("br-staging", "staging", false),
+            ("br-dev", "dev", false),
+        ])
+    }
+
+    /// A cas root and a real git worktree for the env file.
+    pub fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cas_root = tmp.path().join(".cas");
+        std::fs::create_dir_all(&cas_root).unwrap();
+        let worktree = tmp.path().join("worktree");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let status = crate::bounded_process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&worktree)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        (tmp, cas_root, worktree)
     }
 }
 

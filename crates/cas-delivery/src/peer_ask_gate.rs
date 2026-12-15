@@ -258,7 +258,7 @@ fn foreign_delivery_refusal_with(
 /// A supervisor's raw `gh pr merge`: every merge in `command` resolves to
 /// its PR the way the QA merge guard does; an unresolvable merge is held by
 /// every explicitly scoped hold.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn github_merge_refusal(
     cas_root: &Path,
     cwd: &Path,
@@ -285,8 +285,10 @@ pub fn github_merge_refusal_with_overrides(
     )
 }
 
+/// [`github_merge_refusal_with_overrides`] with `owner` naming the other
+/// team member who owns an assignee's agent.
 #[allow(clippy::too_many_arguments)]
-fn github_merge_refusal_with_owner(
+pub fn github_merge_refusal_with_owner(
     cas_root: &Path,
     cwd: &Path,
     command: &str,
@@ -403,44 +405,6 @@ mod tests {
 
         crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
         assert!(foreign_delivery_refusal_with(&root, &task, realbuddy).is_none());
-    }
-
-    #[test]
-    fn a_raw_merge_of_another_users_pr_needs_the_operators_decision_cas_bb45() {
-        let (mut env, temp, root, _conn) = fixture();
-        let (tasks, epic, mut task) = foreign_lane(&root);
-        let gh = temp.path().join("fake-gh");
-        let stub = |head: &str| crate::test_paths::warm_stub(&gh, &format!(
-            "#!/bin/sh\nprintf '%s' '{{\"number\":4300,\"headRefName\":\"{head}\",\"headRefOid\":\"abc\"}}'\n"));
-        stub("factory/daring-kestrel-83");
-        env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
-        let git = |args: &[&str]| assert!(
-            crate::bounded_process::Command::new("git").args(args).current_dir(temp.path()).status().unwrap().success());
-        git(&["init", "-q"]);
-        git(&["remote", "add", "origin", "https://github.com/acme/cassy.git"]);
-        let merge = |command: &str, owner: &dyn Fn(&str) -> Option<String>| github_merge_refusal_with_owner(
-            &root, temp.path(), command, "sup-soundwave", "cosmic-shark-29", None, &mut Vec::new(), owner);
-
-        for command in [
-            "gh pr merge 4300 --merge",
-            "gh pr merge factory/daring-kestrel-83 --merge",
-            "gh pr merge 4300 --repo acme/cassy --merge",
-        ] {
-            let refused = merge(command, &realbuddy).unwrap_or_else(|| panic!("{command} must be held"));
-            assert!(refused.contains("ANOTHER USER'S DELIVERY") && refused.contains(&task.id), "{refused}");
-        }
-        assert!(merge("gh pr merge 4300 --merge", &|_| None).is_none(), "an agent of the supervisor's own account merges freely");
-        assert!(merge("gh pr merge 4300 --repo acme/other --merge", &realbuddy).is_none(), "the same branch in another repository is another delivery");
-
-        stub("feature/unrelated");
-        assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "a PR no delivery binds is not another user's");
-        task.deliverables.delivery_pr_number = Some(4300);
-        tasks.update(&task).unwrap();
-        assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_some(), "the recorded PR number binds the delivery");
-        assert!(merge("gh pr merge 4300 --repo acme/other --merge", &realbuddy).is_none(), "the same PR number in another repository is another delivery");
-
-        crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
-        assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "the operator's decision releases it");
     }
 
     fn pr_merge(root: &std::path::Path, sender: &str, pr: u64) -> Option<String> {
@@ -621,21 +585,5 @@ lively-eagle-82 re-parked cas-aa10; yours to merge.')",
         assert!(merge("cas-aa10").is_none(), "{:?}", merge("cas-aa10"));
         let refused = merge("cas-bb20").expect("an ask about another task still holds its merge");
         assert!(refused.contains("ask-other"), "{refused}");
-    }
-
-    /// Verifier ver-37f17bf1f171 (2): `gh pr merge` with a branch or with no
-    /// argument resolves its PR like the QA merge guard and is held too.
-    #[test]
-    fn a_branch_or_bare_pr_merge_is_held_by_its_ask_cas_bddf9() {
-        let (mut env, temp, root, conn) = fixture();
-        sent_ask(&conn, "ask-branch", "CAS_MERGE_HOLD {\"pr\":4249}\nPlease review PR #4249 before staging.");
-        let gh = temp.path().join("fake-gh");
-        crate::test_paths::warm_stub(&gh, "#!/bin/sh\nprintf '%s' '{\"number\":4249}'\n");
-        env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
-        for command in ["gh pr merge release/rebuild-batch-22 --merge", "gh pr merge --squash"] {
-            let refused = github_merge_refusal(&root, temp.path(), command, "sup-soundwave", "cosmic-shark-29", None)
-                .unwrap_or_else(|| panic!("{command} must be held"));
-            assert!(refused.contains("ask-branch"), "{refused}");
-        }
     }
 }

@@ -371,6 +371,66 @@ fn retired(provider: Provider, home: &Path, folder: &Path) -> Option<Retired> {
     }
 }
 
+/// Fixture homes shared with the `cas` application's tests
+/// (`cas-cli/src/delivery_app_tests/account_links.rs`): logins as each
+/// provider stores them and a home whose base every account links to.
+/// Never built into a release.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use std::path::{Path, PathBuf};
+
+    use crate::accounts::{self, Provider};
+
+    pub fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    pub fn logged_out_claude() -> cas_runtime::test_env_guard::TestEnvGuard {
+        let mut env = cas_runtime::test_env_guard::TestEnvGuard::temp_home();
+        let client = env.home().join("claude");
+        crate::test_paths::warm_stub(&client, "#!/bin/sh\nprintf '%s' '{\"loggedIn\":false}'\n");
+        env.set("CAS_TEST_CLAUDE_BIN", &client);
+        env
+    }
+
+    /// A login for `email` in `dir`, as each provider stores it.
+    pub fn login(provider: Provider, dir: &Path, email: &str) {
+        use base64::Engine as _;
+        match provider {
+            Provider::Claude => {
+                write(&dir.join(".credentials.json"), "{\"secret\":1}");
+                write(
+                    &dir.join(".claude.json"),
+                    &format!("{{\"oauthAccount\":{{\"emailAddress\":\"{email}\"}}}}"),
+                );
+            }
+            Provider::Codex => {
+                let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(format!("{{\"email\":\"{email}\"}}"));
+                write(&dir.join("auth.json"), &format!("{{\"tokens\":{{\"id_token\":\"h.{payload}.s\"}}}}"));
+            }
+        }
+    }
+
+    /// A linked home: the base holds every shared item, `a@x.com` is linked.
+    pub fn linked_home(provider: Provider) -> (tempfile::TempDir, PathBuf) {
+        let home = tempfile::tempdir().unwrap();
+        let base = provider.base_dir(home.path());
+        for item in provider.shared() {
+            if item.contains('.') {
+                write(&base.join(item), "shared");
+            } else {
+                write(&base.join(item).join("kept.md"), "shared");
+            }
+        }
+        let account = home.path().join(format!("{}a@x.com", provider.prefix()));
+        login(provider, &account, "a@x.com");
+        accounts::link_new_account(provider, home.path(), &account).unwrap();
+        (home, account)
+    }
+}
+
 #[cfg(test)]
 #[path = "account_links_tests.rs"]
 mod tests;

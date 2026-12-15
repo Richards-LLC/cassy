@@ -151,3 +151,75 @@ async fn unlinked_peer_answer_releases_the_worktree_merge_gate_cas_7435() {
     let after = mcp_merge(&core, "factory/missing-worker", "cas-7435")
         .await.expect_err("the missing source remains subject to normal merge guards");
 }
+
+fn foreign_lane(root: &std::path::Path) -> (std::sync::Arc<dyn cas_store::TaskStore>, cas_types::Task, cas_types::Task) {
+    let tasks = crate::store::open_task_store(root).unwrap();
+    let mut epic = cas_types::Task::new("cas-bb45-epic".into(), "epic".into());
+    epic.task_type = cas_types::TaskType::Epic;
+    let mut task = cas_types::Task::new("cas-bb45-task".into(), "delivery".into());
+    task.assignee = Some("factory/daring-kestrel-83".into());
+    tasks.add(&epic).unwrap();
+    tasks.add(&task).unwrap();
+    tasks.add_dependency(&cas_types::Dependency::new(
+        task.id.clone(), epic.id.clone(), cas_types::DependencyType::ParentChild,
+    )).unwrap();
+    (tasks, epic, task)
+}
+
+fn realbuddy(agent: &str) -> Option<String> {
+    (agent == "daring-kestrel-83").then(|| "realbuddy@example.com".to_string())
+}
+
+#[test]
+fn a_raw_merge_of_another_users_pr_needs_the_operators_decision_cas_bb45() {
+    let (mut env, temp, root, _conn) = fixture();
+    let (tasks, epic, mut task) = foreign_lane(&root);
+    let gh = temp.path().join("fake-gh");
+    let stub = |head: &str| crate::test_paths::warm_stub(&gh, &format!(
+        "#!/bin/sh\nprintf '%s' '{{\"number\":4300,\"headRefName\":\"{head}\",\"headRefOid\":\"abc\"}}'\n"));
+    stub("factory/daring-kestrel-83");
+    env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
+    let git = |args: &[&str]| assert!(
+        crate::bounded_process::Command::new("git").args(args).current_dir(temp.path()).status().unwrap().success());
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "https://github.com/acme/cassy.git"]);
+    let merge = |command: &str, owner: &dyn Fn(&str) -> Option<String>| github_merge_refusal_with_owner(
+        &root, temp.path(), command, "sup-soundwave", "cosmic-shark-29", None, &mut Vec::new(), owner);
+
+    for command in [
+        "gh pr merge 4300 --merge",
+        "gh pr merge factory/daring-kestrel-83 --merge",
+        "gh pr merge 4300 --repo acme/cassy --merge",
+    ] {
+        let refused = merge(command, &realbuddy).unwrap_or_else(|| panic!("{command} must be held"));
+        assert!(refused.contains("ANOTHER USER'S DELIVERY") && refused.contains(&task.id), "{refused}");
+    }
+    assert!(merge("gh pr merge 4300 --merge", &|_| None).is_none(), "an agent of the supervisor's own account merges freely");
+    assert!(merge("gh pr merge 4300 --repo acme/other --merge", &realbuddy).is_none(), "the same branch in another repository is another delivery");
+
+    stub("feature/unrelated");
+    assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "a PR no delivery binds is not another user's");
+    task.deliverables.delivery_pr_number = Some(4300);
+    tasks.update(&task).unwrap();
+    assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_some(), "the recorded PR number binds the delivery");
+    assert!(merge("gh pr merge 4300 --repo acme/other --merge", &realbuddy).is_none(), "the same PR number in another repository is another delivery");
+
+    crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
+    assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "the operator's decision releases it");
+}
+
+/// Verifier ver-37f17bf1f171 (2): `gh pr merge` with a branch or with no
+/// argument resolves its PR like the QA merge guard and is held too.
+#[test]
+fn a_branch_or_bare_pr_merge_is_held_by_its_ask_cas_bddf9() {
+    let (mut env, temp, root, conn) = fixture();
+    sent_ask(&conn, "ask-branch", "CAS_MERGE_HOLD {\"pr\":4249}\nPlease review PR #4249 before staging.");
+    let gh = temp.path().join("fake-gh");
+    crate::test_paths::warm_stub(&gh, "#!/bin/sh\nprintf '%s' '{\"number\":4249}'\n");
+    env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
+    for command in ["gh pr merge release/rebuild-batch-22 --merge", "gh pr merge --squash"] {
+        let refused = github_merge_refusal(&root, temp.path(), command, "sup-soundwave", "cosmic-shark-29", None)
+            .unwrap_or_else(|| panic!("{command} must be held"));
+        assert!(refused.contains("ask-branch"), "{refused}");
+    }
+}

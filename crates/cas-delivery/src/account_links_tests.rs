@@ -1,54 +1,6 @@
 //! cas-05cee: launch and doctor link checks on fixture homes, both providers.
+use super::test_support::*;
 use super::*;
-
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
-
-fn logged_out_claude() -> crate::test_env_guard::TestEnvGuard {
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let client = env.home().join("claude");
-    crate::test_paths::warm_stub(&client, "#!/bin/sh\nprintf '%s' '{\"loggedIn\":false}'\n");
-    env.set("CAS_TEST_CLAUDE_BIN", &client);
-    env
-}
-
-/// A login for `email` in `dir`, as each provider stores it.
-fn login(provider: Provider, dir: &Path, email: &str) {
-    use base64::Engine as _;
-    match provider {
-        Provider::Claude => {
-            write(&dir.join(".credentials.json"), "{\"secret\":1}");
-            write(
-                &dir.join(".claude.json"),
-                &format!("{{\"oauthAccount\":{{\"emailAddress\":\"{email}\"}}}}"),
-            );
-        }
-        Provider::Codex => {
-            let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .encode(format!("{{\"email\":\"{email}\"}}"));
-            write(&dir.join("auth.json"), &format!("{{\"tokens\":{{\"id_token\":\"h.{payload}.s\"}}}}"));
-        }
-    }
-}
-
-/// A linked home: the base holds every shared item, `a@x.com` is linked.
-fn linked_home(provider: Provider) -> (tempfile::TempDir, PathBuf) {
-    let home = tempfile::tempdir().unwrap();
-    let base = provider.base_dir(home.path());
-    for item in provider.shared() {
-        if item.contains('.') {
-            write(&base.join(item), "shared");
-        } else {
-            write(&base.join(item).join("kept.md"), "shared");
-        }
-    }
-    let account = home.path().join(format!("{}a@x.com", provider.prefix()));
-    login(provider, &account, "a@x.com");
-    accounts::link_new_account(provider, home.path(), &account).unwrap();
-    (home, account)
-}
 
 #[test]
 fn ensure_links_empty_slots_keeps_real_items_and_credentials() {
@@ -102,49 +54,6 @@ fn ensure_links_empty_slots_keeps_real_items_and_credentials() {
         ensure(provider, h, &account).unwrap();
         let clean = ensure(provider, h, &account).unwrap();
         assert!(clean.linked.is_empty() && clean.status.is_clean(), "{clean:?}");
-    }
-}
-
-#[test]
-fn recreated_retired_folders_are_named_and_never_linked() {
-    let _env = logged_out_claude();
-    for provider in Provider::ALL {
-        let (home, _) = linked_home(provider);
-        let h = home.path();
-        let default = h.join(format!(".{}", provider.name()));
-        std::fs::create_dir_all(&default).unwrap();
-        let ensured = ensure(provider, h, &default).unwrap();
-        assert!(ensured.linked.is_empty(), "a retired folder stays unlinked");
-        assert_eq!(std::fs::read_dir(&default).unwrap().count(), 0);
-        assert_eq!(
-            notices(provider, h, &default, &ensured),
-            [format!(
-                "Warning: ~/.{} is a retired account folder that came back (it has no login); pick a named account: cas accounts list",
-                provider.name()
-            )]
-        );
-
-        // Claude's non-secret email can identify a duplicate. Codex keeps
-        // explicit aliases distinct rather than opening auth.json to infer it.
-        let typo = h.join(format!("{}a@x.cmo", provider.prefix()));
-        login(provider, &typo, "a@x.com");
-        let ensured = ensure(provider, h, &typo).unwrap();
-        if provider == Provider::Codex {
-            assert!(ensured.status.retired.is_none());
-            assert_eq!(ensured.linked.len(), provider.shared().len());
-            assert_eq!(survey(h).unwrap().iter().filter(|(_, _, s)| s.retired.is_some()).count(), 1);
-            continue;
-        }
-        assert_eq!(
-            notices(provider, h, &typo, &ensured),
-            [format!(
-                "Warning: ~/{p}a@x.cmo is a retired account folder that came back (its login a@x.com duplicates ~/{p}a@x.com); use ~/{p}a@x.com: cas {} a@x.com",
-                provider.name(),
-                p = provider.prefix()
-            )]
-        );
-        let survey = survey(h).unwrap();
-        assert_eq!(survey.iter().filter(|(_, _, s)| s.retired.is_some()).count(), 2);
     }
 }
 

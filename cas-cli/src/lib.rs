@@ -227,6 +227,9 @@ pub use ops::{
 /// Tests that drive `cas_delivery` through this application host.
 #[cfg(test)]
 mod delivery_app_tests {
+    mod account_links;
+    mod capability;
+    mod db_branch;
     mod epic_design_review;
     mod factory_autostaff;
     mod factory_candidate_queue;

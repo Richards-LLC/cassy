@@ -13,7 +13,7 @@ use syn::{
 #[path = "gate_audit_refusals.rs"]
 mod refusals;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const DEFINITION: &str = "A factory check is a policy refusal of a request that is otherwise well-formed and executable. A bypass acceptor is any parameter, env var or flag that lets such a refused request proceed. Scope: checks guarding factory tasks, workers, merges, releases, verification, hooks and scripts protecting those; every registered factory check, bypass candidate, MCP/hook/script result producer and false-positive path is inventoried. Non-factory memory data quality, device APIs and execution confirmations are excluded with reasons. The marker-independent scan discovers only refusals controlled by caller identity/authority (roles, registration, ownership, assignee, leases or live-supervisor predicates). Ordinary I/O, parse, input-validation and not-found error conditions are excluded by construction. Workflow C-row fact emission is deferred to step 3 (cas-d777c, decision 10:54 AM ET).";
 
 #[derive(Default)]
@@ -22,7 +22,7 @@ pub struct Audit {
     pub gaps: Vec<String>,
     pub authority_uncoded: BTreeMap<String, usize>,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Audit {
     pub fn markdown(&self, total: usize) -> String {
         let mut text = format!(

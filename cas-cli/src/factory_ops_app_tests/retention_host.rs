@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-use cas_store::TaskStore;
+use cas_store::{AgentStore, KnownRepoStore, TaskStore};
 use chrono::Utc;
 
 use crate::artifacts::retention::host::{reclaimable_by_size, sweep};

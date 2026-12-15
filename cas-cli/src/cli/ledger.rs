@@ -1369,6 +1369,7 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops", "close gate"),
     ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs", "merge gate"),
+    ("cas-cli/src/mcp/tools/core/workflow/worktree_ops/", "merge gate"),
 ];
 
 /// The skills, guards, rules and gates touched between a release's tags:

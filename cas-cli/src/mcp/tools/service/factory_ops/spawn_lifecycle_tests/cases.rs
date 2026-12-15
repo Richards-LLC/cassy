@@ -265,6 +265,78 @@ fn a_registry_default_model_falls_back_but_an_explicit_one_refuses_cas_3857() {
     assert!(preflight_codex_model_support(&specs[1..], now, &installed).is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn codex_spawn_requires_selected_account_cas_cba9() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = bin.join("codex");
+    std::fs::write(&codex, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.163.0'; exit 0; fi\nif [ -f \"$CODEX_HOME/auth.json\" ]; then echo 'Logged in'; else echo 'Not logged in'; exit 1; fi\n").unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if std::env::var_os("CODEX_SPAWN_FIXTURE_CHILD").is_none() {
+        let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "mcp::tools::service::factory_ops::spawn_lifecycle_tests::cases::codex_spawn_requires_selected_account_cas_cba9", "--nocapture"])
+            .env("PATH", &bin)
+            .env("CODEX_SPAWN_FIXTURE_CHILD", "1")
+            .output().unwrap();
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+    let logged_in = env.home().join(".codex-b@example.com");
+    std::fs::create_dir_all(&logged_in).unwrap();
+    std::fs::write(logged_in.join("auth.json"), "{}").unwrap();
+    let logged_out = env.home().join(".codex-a@example.com");
+    std::fs::create_dir_all(&logged_out).unwrap();
+    let mut spec = spec_for(cas_mux::SupervisorCli::Codex, None);
+    let error = preflight_account_auth(&[spec.clone()])
+        .expect_err("unselected account must refuse before launch");
+    for detail in [
+        "config_dir",
+        logged_in.to_str().unwrap(),
+        "No worktree was created",
+    ] {
+        assert!(error.contains(detail), "missing {detail:?}: {error}");
+    }
+    assert!(
+        !error.contains(logged_out.to_str().unwrap()),
+        "logged-out home must not be offered: {error}"
+    );
+    // cas-2ece: a transiently missing usage report must not send the
+    // spawn back to the logged-out default when one home is logged in.
+    let default = env.home().join(".codex");
+    std::fs::create_dir_all(&default).unwrap();
+    let mut unresolved = vec![spec.clone()];
+    let selection_notice = recommend_spawn_accounts(
+        &mut unresolved,
+        false, // Direct Codex spawn without a lane or explicit account.
+        &Default::default(),
+        &Default::default(),
+        chrono::Utc::now(),
+        |provider| crate::account_registry::collect_for(provider, env.home(), false),
+    ).unwrap();
+    assert_eq!(unresolved[0].config_dir.as_deref(), logged_in.to_str(), "{selection_notice}");
+    assert!(selection_notice.contains("usage unknown"), "{selection_notice}");
+    preflight_account_auth(&unresolved)
+        .expect("the recommended logged-in home passes spawn auth despite unknown usage");
+    spec.config_dir = Some(logged_in.to_str().unwrap().to_string());
+    preflight_account_auth(&[spec.clone()]).expect("explicit account passes auth preflight");
+    spec.requester_config_dir = spec.config_dir.take();
+    preflight_account_auth(&[spec]).expect("captured CODEX_HOME passes auth preflight");
+    // An implicit default is already the worker's launch target; accepting
+    // its authenticated login never chooses a different registered account.
+    let logged_out = preflight_account_auth(&[spec_for(cas_mux::SupervisorCli::Codex, None)])
+        .expect_err("an existing logged-out default must be distinguished from a missing directory");
+    // pin: filesystem absence and affirmative login-status refusal are distinct user remedies.
+    assert!(logged_out.contains("logged out") && !logged_out.contains("is missing"), "{logged_out}");
+    std::fs::write(default.join("auth.json"), "{}").unwrap();
+    preflight_account_auth(&[spec_for(cas_mux::SupervisorCli::Codex, None)])
+        .expect("authenticated default account remains usable without an explicit selector");
+    preflight_account_auth(&[spec_for(cas_mux::SupervisorCli::Codex, None)])
+        .expect("consecutive calls resolve the same authenticated default");
+}
+
 /// cas-9ab7: parallel spawns refused for a missing default Codex home
 /// right after a single spawn succeeded. Their concurrent `codex login
 /// status` probes outlast the 2 s timeout, so no registry read confirms

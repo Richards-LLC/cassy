@@ -994,6 +994,91 @@ model = "local/qwen3.8"
     assert_eq!(spec.effort, None);
 }
 
+#[test]
+fn opencode_spawn_does_not_inherit_codex_worker_role_defaults() {
+    let mut env = TestEnvGuard::temp_home();
+    env.remove(OPENCODE_ACCEPTED_EFFORTS_ENV);
+    std::fs::write(
+        env.home().join(".cas/config.toml"),
+        "[llm.worker]\nharness = \"codex\"\nmodel = \"gpt-6.1-sol\"\nreasoning_effort = \"high\"\n",
+    ).unwrap();
+    // Cover explicit, model-inferred and per-slot harness selection. The
+    // real user config exists here deliberately, inside the isolated HOME.
+    for (cli, model, workers, expected_model) in [
+        (Some("opencode"), None, None, "qwencloud/qwen3.8-max"),
+        (
+            Some("opencode"),
+            Some("local/qwen3.8"),
+            None,
+            "local/qwen3.8",
+        ),
+        (None, Some("local/qwen3.8"), None, "local/qwen3.8"),
+        (
+            None,
+            None,
+            Some(r#"[{"cli":"opencode"}]"#),
+            "qwencloud/qwen3.8-max",
+        ),
+    ] {
+        let (specs, sources, _) =
+            resolve_spawn_specs_with_project_config(1, cli, model, None, None, workers, None)
+                .unwrap();
+        assert_eq!(specs[0].cli, cas_mux::SupervisorCli::OpenCode);
+        assert_eq!(specs[0].model.as_deref(), Some(expected_model));
+        assert_eq!(specs[0].effort, None, "{sources}");
+        assert!(sources.contains("effort=registry"), "{sources}");
+        assert!(!sources.contains("llm config"), "{sources}");
+    }
+    let project = tempfile::tempdir().unwrap();
+    let config = project.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[factory.defaults]\ncli = \"opencode\"\nmodel = \"local/qwen3.8\"\n",
+    )
+    .unwrap();
+    let (specs, sources, _) =
+        resolve_spawn_specs_with_project_config(1, None, None, None, None, None, Some(config))
+            .unwrap();
+    assert_eq!(specs[0].cli, cas_mux::SupervisorCli::OpenCode);
+    assert_eq!(specs[0].model.as_deref(), Some("local/qwen3.8"));
+    assert_eq!(specs[0].effort, None);
+    assert!(
+        sources.contains("cli=factory config, model=factory config, effort=registry"),
+        "{sources}"
+    );
+}
+
+#[test]
+fn opencode_inherits_worker_role_defaults_for_matching_or_unset_harness() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set(OPENCODE_ACCEPTED_EFFORTS_ENV, "low");
+    for harness in ["harness = \"opencode\"\n", ""] {
+        std::fs::write(
+            env.home().join(".cas/config.toml"),
+            format!(
+                "[llm.worker]\n{harness}model = \"local/qwen3.8\"\nreasoning_effort = \"low\"\n"
+            ),
+        )
+        .unwrap();
+        let (specs, sources, _) = resolve_spawn_specs_with_project_config(
+            1,
+            Some("opencode"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(specs[0].model.as_deref(), Some("local/qwen3.8"));
+        assert_eq!(specs[0].effort, Some(cas_mux::Effort::Low));
+        assert!(
+            sources.contains("cli=explicit, model=llm config, effort=llm config"),
+            "{sources}"
+        );
+    }
+}
+
 /// Matching pairs and unrecognized slugs must stay untouched — validation
 /// rejects known-bad combinations, it does not police the model catalog.
 #[test]
@@ -1065,6 +1150,52 @@ fn spawn_spec_omitted_cli_without_config_uses_stock_codex_defaults() {
 }
 
 #[test]
+fn spawn_defaults_honor_worker_llm_config_and_report_actual_sources() {
+    let _home = TestEnvGuard::temp_home();
+    let project = tempfile::tempdir().unwrap();
+    let config = project.path().join("config.toml");
+    for (section, harness, model, effort) in [
+        ("llm", "codex", "gpt-6.1-sol", "high"),
+        ("llm.worker", "codex", "gpt-6.1-sol", "high"),
+        ("llm.worker", "codex", "gpt-6-sol", "low"),
+        ("llm.worker", "claude", "opus", "high"),
+    ] {
+        std::fs::write(&config, format!(
+            "[{section}]\nharness = \"{harness}\"\nmodel = \"{model}\"\nreasoning_effort = \"{effort}\"\n",
+        )).unwrap();
+        let (specs, sources, _) = resolve_spawn_specs_with_project_config(
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(config.clone()),
+        )
+        .unwrap();
+        assert_eq!(specs[0].cli, parse_spawn_cli(Some(harness)).unwrap().unwrap());
+        assert_eq!(specs[0].model.as_deref(), Some(model));
+        assert_eq!(specs[0].effort, Some(effort.parse().unwrap()));
+        // Same as stock is still configured; re-reading a changed file
+        // must affect the very next request, without a daemon restart.
+        assert!(
+            sources.contains("cli=llm config, model=llm config, effort=llm config"),
+            "{sources}"
+        );
+    }
+    std::fs::write(&config, "").unwrap();
+    let (specs, sources, _) =
+        resolve_spawn_specs_with_project_config(1, None, None, None, None, None, Some(config))
+            .unwrap();
+    assert_eq!(specs[0].model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(specs[0].effort, Some(cas_mux::Effort::High));
+    assert!(
+        sources.contains("cli=registry, model=registry, effort=registry"),
+        "{sources}"
+    );
+}
+
+#[test]
 fn spawn_worker_llm_defaults_merge_user_project_and_role_fields() {
     let _home = TestEnvGuard::temp_home();
     let user_dir = dirs::home_dir().unwrap().join(".cas");
@@ -1087,6 +1218,55 @@ fn spawn_worker_llm_defaults_merge_user_project_and_role_fields() {
         build_spawn_specs_with_project_config(1, None, None, None, None, None, None).unwrap();
     assert_eq!(user_specs[0].model.as_deref(), Some("gpt-6-sol"));
     assert_eq!(user_specs[0].effort, Some(cas_mux::Effort::High));
+}
+
+#[test]
+fn spawn_factory_and_explicit_recipes_override_worker_llm_defaults() {
+    let _home = TestEnvGuard::temp_home();
+    let project = tempfile::tempdir().unwrap();
+    let config = project.path().join("config.toml");
+    std::fs::write(&config,
+        "[llm.worker]\nharness = \"codex\"\nmodel = \"gpt-6.1-sol\"\nreasoning_effort = \"high\"\n[factory.defaults]\ncli = \"codex\"\nmodel = \"gpt-6-sol\"\neffort = \"medium\"\n",
+    ).unwrap();
+    let (specs, sources, _) = resolve_spawn_specs_with_project_config(
+        1,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(config.clone()),
+    )
+    .unwrap();
+    assert_eq!(specs[0].model.as_deref(), Some("gpt-6-sol"));
+    assert_eq!(specs[0].effort, Some(cas_mux::Effort::Medium));
+    assert!(
+        sources.contains("cli=factory config, model=factory config, effort=factory config"),
+        "{sources}"
+    );
+    let (specs, sources, _) = resolve_spawn_specs_with_project_config(
+        2,
+        Some("codex"),
+        Some("gpt-6.1-sol"),
+        Some("low"),
+        None,
+        Some(r#"[{"cli":"claude","model":"opus","effort":"high"}]"#),
+        Some(config),
+    )
+    .unwrap();
+    assert_eq!(specs[0].cli, cas_mux::SupervisorCli::Claude);
+    assert_eq!(specs[0].model.as_deref(), Some("opus"));
+    assert_eq!(specs[0].effort, Some(cas_mux::Effort::High));
+    assert_eq!(specs[1].model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(specs[1].effort, Some(cas_mux::Effort::Low));
+    assert!(
+        sources.contains("slot 1: cli=explicit, model=explicit, effort=explicit"),
+        "{sources}"
+    );
+    assert!(
+        sources.contains("slot 2: cli=explicit, model=explicit, effort=explicit"),
+        "{sources}"
+    );
 }
 
 #[test]

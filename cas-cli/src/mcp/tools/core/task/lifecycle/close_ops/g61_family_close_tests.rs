@@ -2,7 +2,7 @@ use super::*;
 use crate::factory_worker_check::stability::{self, Identity, Proof};
 use crate::mcp::CasService;
 use crate::store::{open_agent_store, open_store, open_task_store, open_worktree_store};
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole, WorkTarget};
 use std::path::{Path, PathBuf};
 

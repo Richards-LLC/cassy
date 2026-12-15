@@ -1,7 +1,7 @@
 //! cas-d68f: park names every symbol the delivery left without a caller,
 //! through the real worker close.
 use super::blast_radius_park_tests::{ID, LANE, call, fixture, git};
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use std::path::Path;
 
 type Files = &'static [(&'static str, &'static str)];

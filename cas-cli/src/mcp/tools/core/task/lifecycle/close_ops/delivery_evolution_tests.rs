@@ -6,7 +6,7 @@ fn release_preview_reuses_parallel_proofs_with_identical_outcomes_cas_b7be() {
     use cas_types::{FactoryBranchStart, Task, TaskStatus, WorkTarget};
     use std::sync::atomic::Ordering;
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for members in [4, 32] {
         let repo = env.home().join(format!("preview-{members}"));
         std::fs::create_dir(&repo).unwrap();
@@ -116,7 +116,7 @@ fn release_preview_reuses_parallel_proofs_with_identical_outcomes_cas_b7be() {
 #[test]
 fn ownership_walk_tokenizes_each_hunk_line_once_cas_0e29e() {
     const LINES: usize = 200;
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("tokenize");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -152,7 +152,7 @@ fn ownership_walk_tokenizes_each_hunk_line_once_cas_0e29e() {
 #[test]
 fn repeated_immutable_delivery_proof_avoids_git_spawns_cas_ac43() {
     use super::super::{DeliveryContentPresence, delivery_content_presence_on_target_for_paths};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("memoized-proof");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -197,7 +197,7 @@ fn repeated_immutable_delivery_proof_avoids_git_spawns_cas_ac43() {
 #[test]
 fn deletion_only_effect_stands_beside_a_later_rewrite_until_reverted_cas_afbc() {
     use super::super::{DeliveryContentPresence, delivery_content_presence_on_target_for_paths};
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("effect-stands");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {

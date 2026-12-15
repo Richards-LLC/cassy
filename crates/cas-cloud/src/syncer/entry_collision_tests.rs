@@ -381,9 +381,15 @@ async fn cas_25eb1_pull_preserves_distinct_legacy_memories_and_replays_once() {
             f.syncer.queue.list_all(20).unwrap().is_empty(),
             "an acknowledged recovery must not enqueue again on replay"
         );
+        // Pushed after the recovery row landed and pulled at once: the
+        // recovery copy this pull queues is not a newer local change.
         let mut edited = b.clone();
         edited.content = "checkout B's updated memory".into();
-        f.respond(&edited).await;
+        let mut wire = serde_json::to_value(&edited).unwrap();
+        wire["project_id"] = serde_json::json!(PROJECT);
+        wire["updated_at"] = serde_json::json!(Utc::now().to_rfc3339());
+        wire["revision"] = serde_json::json!("8");
+        f.respond_wires(vec![wire], "2026-10-16T12:00:00Z").await;
         f.pull().unwrap();
         assert_eq!(
             f.entries.get(&recovered_id).unwrap().content,
@@ -508,5 +514,76 @@ async fn cas_e29c_missing_birth_legacy_collisions_use_distinct_stable_local_reco
             assert!(!recovered.has_known_creation());
         }
         assert!(f.entries.list_archived().unwrap().is_empty());
+    }
+}
+
+/// GH #2919: feedback keeps a memory's edit revision but advances the clock a
+/// pull compares, durably and for feedback a pull applied. With a tied or
+/// missing revision, an older snapshot from either route cannot undo it.
+#[tokio::test]
+async fn pull_keeps_feedback_against_an_older_snapshot() {
+    let _env = TestEnvGuard::temp_home();
+    for revision in [Some("3"), None] {
+        let mut local = Entry::new("mem-feedback".into(), "reviewed memory".into());
+        local.created = Utc.with_ymd_and_hms(2026, 7, 21, 9, 0, 0).unwrap();
+        local.origin_project = Some(PROJECT.into());
+        let mut f = Fixture::new(false, &local, &local).await;
+        rusqlite::Connection::open(f.root.join("cas.db"))
+            .unwrap()
+            .execute(
+                "UPDATE entries SET updated_at = '2026-08-09T12:00:00+00:00' WHERE id = ?1",
+                [&local.id],
+            )
+            .unwrap();
+        let wire = |entry: &Entry, at: chrono::DateTime<Utc>| {
+            let mut wire = serde_json::to_value(entry).unwrap();
+            wire["project_id"] = serde_json::json!(PROJECT);
+            wire["updated_at"] = serde_json::json!(at.to_rfc3339());
+            if let Some(revision) = revision {
+                wire["revision"] = serde_json::json!(revision);
+            }
+            wire
+        };
+        let feedback = |f: &Fixture| {
+            let entry = f.entries.get(&local.id).unwrap();
+            (entry.helpful_count, entry.harmful_count)
+        };
+
+        let mut reviewed = f.entries.get(&local.id).unwrap();
+        reviewed.helpful_count += 1;
+        f.entries.update(&reviewed).unwrap();
+        let voted_at = Utc::now();
+        f.respond_wires(
+            vec![wire(&local, voted_at - chrono::Duration::hours(1))],
+            "2026-12-15T12:00:00Z",
+        )
+        .await;
+        f.pull().unwrap();
+        assert_eq!(
+            feedback(&f),
+            (1, 0),
+            "revision {revision:?}: local vote kept"
+        );
+
+        reviewed.harmful_count += 1;
+        f.respond_wires(vec![wire(&reviewed, Utc::now())], "2026-12-15T12:00:00Z")
+            .await;
+        f.pull().unwrap();
+        assert_eq!(
+            feedback(&f),
+            (1, 1),
+            "revision {revision:?}: newer vote applied"
+        );
+
+        f.team = true;
+        f.respond_wires(vec![wire(&local, voted_at)], "2026-12-15T12:00:00Z")
+            .await;
+        let result = f.pull().unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            feedback(&f),
+            (1, 1),
+            "revision {revision:?}: applied vote kept"
+        );
     }
 }

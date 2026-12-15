@@ -90,9 +90,20 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
     const button = node.ownerDocument.createElement("button");
     button.type = "button";
     button.className = "reply-task";
-    button.textContent = `${node.dataset.label} · ${task.delivery_state === "merged" ? "Merged" : statusLabel(task.status)}`;
+    const status = node.ownerDocument.createElement("span");
+    status.className = "reply-task-status";
+    status.textContent = `· ${task.delivery_state === "merged" ? "Merged" : statusLabel(task.status)}`;
+    button.append(`${node.dataset.label} `, status);
     button.disabled = !options.openTask;
     button.onclick = () => options.openTask?.(task.id);
     node.replaceChildren(button);
+    // cas-239c: an opening bracket before the tag and closing punctuation after
+    // it break with the tag, never onto a line of their own.
+    node.classList.add("reply-task-ref");
+    const before = node.previousSibling, after = node.nextSibling;
+    const open = before instanceof Text ? /[([{]+$/.exec(before.data)?.[0] : undefined;
+    if (open) { before!.textContent = before!.textContent!.slice(0, -open.length); node.prepend(open); }
+    const close = after instanceof Text ? /^[)\]},;:.!?]+/.exec(after.data)?.[0] : undefined;
+    if (close) { after!.textContent = after!.textContent!.slice(close.length); node.append(close); }
   }
 }

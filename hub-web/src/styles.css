@@ -2166,7 +2166,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 .thread .markdown-inline-code, .pinned-ask .markdown-inline-code { padding: 1px calc(5 * var(--space-unit)); border-radius: var(--radius-tag); background: color-mix(in srgb, currentColor 11%, transparent); font: var(--weight-medium) 0.9em/1.35 var(--font-mono); overflow-wrap: anywhere; }
 .thread .markdown-code, .pinned-ask .markdown-code { max-width: 100%; margin: calc(10 * var(--space-unit)) 0 0; padding: calc(10 * var(--space-unit)) var(--space-3); border-radius: var(--radius-control); background: var(--sheet-bg); color: var(--ink); font: var(--weight-regular) calc(12.5 * var(--type-unit))/1.45 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .thread .markdown-link, .pinned-ask .markdown-link { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; overflow-wrap: anywhere; }
-.reply-option, .reply-task {
+.reply-option {
   display: inline-block;
   max-inline-size: 100%;
   min-block-size: var(--rail-item-min);
@@ -2182,7 +2182,42 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
   cursor: pointer;
 }
 .reply-option:focus-visible, .reply-task:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--space-1); }
-.reply-option:disabled, .reply-task:disabled { cursor: default; color: var(--ink-mid); }
+.reply-option:disabled { cursor: default; color: var(--ink-mid); }
+/* cas-239c: a task reference sits inside a sentence or a table cell, so it is a
+ * quiet tag on the text's baseline, not an answer pill: it never grows the line
+ * box, and the bubble's own ink keeps its contrast on every surface. The
+ * title is medium weight and the status regular. The element selector
+ * outranks the shell's 44px button floor. */
+button.reply-task {
+  display: inline-block;
+  max-inline-size: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0 calc(6 * var(--space-unit));
+  border: var(--line-width) var(--line-style) var(--line-subtle);
+  border-radius: var(--radius-tag);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: inherit;
+  font: var(--weight-medium) 0.9em/1.3 var(--font-ui);
+  vertical-align: baseline;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.reply-task:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--line-strong); background: color-mix(in srgb, currentColor 11%, transparent); }
+.reply-task:disabled { opacity: 1; cursor: default; }
+.reply-task-status { font-weight: var(--weight-regular); white-space: nowrap; }
+.reply-task-ref { white-space: nowrap; }
+/* Room for the bracket or comma held on its line. */
+.reply-task-ref > .reply-task { max-inline-size: calc(100% - 1em); }
+/* A narrow cell wraps a tag onto two lines: a small block margin keeps stacked
+ * tags apart, and centring keeps a bracket or comma beside the tag instead of
+ * under its last line. */
+.thread .evi-row .reply-task { margin-block: calc(2 * var(--space-unit)); vertical-align: middle; }
+/* A touch target is the tag's own box: an overhanging hit area would cover the
+ * tag stacked above or below it and open the wrong task. */
+@media (pointer: coarse) { button.reply-task { padding-block: calc(2 * var(--space-unit)); } }
 .reply-option[data-answered="true"]::after { content: " · Answered"; }
 .thread .bub.receipt { display: flex; gap: calc(9 * var(--space-unit)); }
 .thread .bub.receipt .receipt-text { min-width: 0; }
@@ -2290,6 +2325,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 .thread .evi-row > :first-child { padding-left: 0; }
 .thread .evi :is(.markdown-inline-code, .markdown-link) { overflow-wrap: anywhere; word-break: normal; }
 .thread .evi-row > .evi-number { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.thread .evi-row > .evi-id { white-space: nowrap; }
 /* One alignment per column, header included (cas-72ff). */
 .thread .evi-row > [data-align="right"] { text-align: right; }
 .thread .evi-row > [data-align="center"] { text-align: center; }

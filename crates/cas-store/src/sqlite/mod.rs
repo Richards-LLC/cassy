@@ -72,7 +72,9 @@ CREATE TABLE IF NOT EXISTS entries (
     indexed_at TEXT,
     -- Entry provenance (JSON array of source entry IDs)
     source_ids TEXT,
-    origin_project TEXT
+    origin_project TEXT,
+    -- Last local write of any field, the cloud conflict clock
+    changed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_entries_created ON entries(created DESC);

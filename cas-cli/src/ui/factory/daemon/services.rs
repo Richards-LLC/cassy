@@ -35,7 +35,7 @@ pub(crate) trait Host: Send + Sync {
     -> Option<&'a Agent>;
     fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: cas_mux::SupervisorCli) -> bool;
     fn promotion_from_reminder(&self, root: &Path, reminder: &Reminder) -> anyhow::Result<()>;
-    fn record_grok_usage(&self, root: &Path, home: &str, now: DateTime<Local>) -> Option<String>;
+    fn record_grok_usage(&self, home: &Path, screen: &str, now: DateTime<Local>) -> Option<String>;
     #[cfg(feature = "mcp-proxy")]
     fn violet_credentials(&self) -> std::collections::BTreeMap<String, String>;
     /// Reconcile receipted source posts through `call`, converting its

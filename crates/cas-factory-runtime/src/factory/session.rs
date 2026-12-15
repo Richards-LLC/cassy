@@ -985,6 +985,8 @@ pub mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     // app-test #[test]
     pub fn bind_and_cleanup_preserve_held_sockets_with_spaces_cas_c636() {
+        #[cfg(target_os = "macos")]
+        use socket_cleanup::macos::tests::with_empty_inventory;
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         use std::os::unix::ffi::OsStrExt;
 
@@ -1001,7 +1003,19 @@ pub mod tests {
         manager.ensure_dir().unwrap();
         let path = socket_path("lease");
         stale_socket(&path);
+        // Unrelated Darwin socket churn can invalidate every pair of reads.
+        // A conflicting pair must retain even this known-closed fixture.
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            with_empty_inventory(1, 2, || bind_factory_socket(&path))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AddrInUse
+        );
         let inventory = cas_factory_ops::host::host().capture_runtime_inventory(false);
+        #[cfg(target_os = "macos")]
+        let live = with_empty_inventory(2, 2, || bind_factory_socket(&path)).unwrap();
+        #[cfg(target_os = "linux")]
         let live = bind_factory_socket(&path).unwrap();
         assert!(
             inventory.validate().is_err(),
@@ -1056,6 +1070,9 @@ pub mod tests {
         assert!(gui_socket_path("lease").exists());
         assert!(nonlistener_path.exists());
         drop((live, datagram, nonlistener));
+        #[cfg(target_os = "macos")]
+        with_empty_inventory(3, 3, || manager.cleanup_stale()).unwrap();
+        #[cfg(target_os = "linux")]
         manager.cleanup_stale().unwrap();
         assert!(!path.exists());
         assert!(!gui_socket_path("lease").exists());

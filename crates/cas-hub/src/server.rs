@@ -74,6 +74,10 @@ use launch::{launch_profiles, launch_session};
 use operations::EndSessionReceipt;
 use operations::{OperationReplay, end_session, session_operation, session_write_grant};
 pub use theme_routes::watch_theme;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use theme_routes::announce_theme_write;
+#[cfg(feature = "test-support")]
+pub use composer_upload::{open_preview, preview_hashes, save};
 
 const MACHINE_PROTOCOL_VERSION: u32 = 2;
 const MACHINE_PROTOCOL_MAGIC: &[u8; 4] = b"CAS2";

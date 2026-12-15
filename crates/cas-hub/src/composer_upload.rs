@@ -18,9 +18,9 @@ struct UploadRequest {
 }
 
 #[derive(Debug, Serialize)]
-struct UploadedFile {
-    artifact_id: String,
-    path: String,
+pub struct UploadedFile {
+    pub artifact_id: String,
+    pub path: String,
     mime: String,
 }
 
@@ -273,7 +273,7 @@ pub(super) fn private_file(path: &FsPath, create_new: bool) -> anyhow::Result<Fi
 /// Resolve only this session's stored upload, never a path supplied by a browser.
 /// Descriptor-relative opens reject replaced directories and symlinks, including
 /// the final file. Keep the opened inode for streaming after verifying its bytes.
-pub(super) fn open_preview(
+pub fn open_preview(
     root: &FsPath,
     session: &str,
     record: &cas_store::PublishedArtifact,
@@ -312,7 +312,7 @@ pub(super) fn open_preview(
     if key.as_ref().is_some_and(VerifiedUpload::is_cached) {
         return Ok(file);
     }
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     PREVIEW_HASHES.with(|count| count.set(count.get() + 1));
     let mut digest = Sha256::new();
     let mut remaining = record.size_bytes;
@@ -383,7 +383,12 @@ pub(super) fn open_beneath(base: &FsPath, relative: &FsPath) -> anyhow::Result<F
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
+pub fn preview_hashes() -> usize {
+    PREVIEW_HASHES.with(std::cell::Cell::get)
+}
+
+#[cfg(feature = "test-support")]
 thread_local! {
     static PREVIEW_HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -454,7 +459,7 @@ impl VerifiedUpload {
 
 /// A process-independent lock spans file persistence and artifact registration, so a lost
 /// response or hub restart replays the same identity rather than minting another artifact.
-fn save(
+pub fn save(
     project: &str,
     session: &str,
     device: &str,
@@ -527,69 +532,4 @@ fn save(
         path: path.display().to_string(),
         mime: mime.into(),
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// cas-a4c4: a ticket and every content request reuse one verified digest;
-    /// a changed file is hashed again and refused.
-    #[test]
-    fn open_preview_hashes_each_upload_once_per_change() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("project/.cas");
-        std::fs::create_dir_all(&root).unwrap();
-        let artifacts = temp.path().join("artifacts");
-        std::fs::write(
-            root.join("config.toml"),
-            format!(
-                "[factory]\nartifacts_root = {:?}\n",
-                artifacts.to_str().unwrap()
-            ),
-        )
-        .unwrap();
-        let project = root.parent().unwrap().to_str().unwrap();
-        let saved = save(
-            project,
-            "factory-a",
-            "device",
-            "upload",
-            "notes.txt",
-            b"hello",
-            "text/plain",
-        )
-        .unwrap()
-        .unwrap();
-        let record = cas_store::SqliteArtifactStore::open(&root)
-            .unwrap()
-            .get(&saved.artifact_id)
-            .unwrap()
-            .unwrap();
-        let age = |path: &str, seconds: u64| {
-            File::options()
-                .write(true)
-                .open(path)
-                .unwrap()
-                .set_modified(
-                    std::time::SystemTime::now() - std::time::Duration::from_secs(seconds),
-                )
-                .unwrap();
-        };
-        age(&saved.path, 60);
-        let hashes = || PREVIEW_HASHES.with(std::cell::Cell::get);
-        let before = hashes();
-        for _ in 0..3 {
-            open_preview(&root, "factory-a", &record).unwrap();
-        }
-        assert_eq!(hashes() - before, 1, "an unchanged upload is hashed once");
-        std::fs::write(&saved.path, b"HELLO").unwrap();
-        age(&saved.path, 30);
-        assert!(open_preview(&root, "factory-a", &record).is_err());
-        assert_eq!(
-            hashes() - before,
-            2,
-            "a changed upload is hashed again and refused"
-        );
-    }
 }

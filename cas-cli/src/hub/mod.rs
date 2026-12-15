@@ -8,6 +8,11 @@ mod tests;
 pub mod server {
     pub use cas_hub::hub::server::*;
     mod upstream_unavailable_tests;
+    #[cfg(target_os = "linux")]
+    mod theme_routes;
+    mod composer_upload {
+        mod tests;
+    }
     mod gateway_accounts {
         mod tests;
     }

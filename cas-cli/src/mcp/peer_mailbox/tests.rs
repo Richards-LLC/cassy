@@ -543,12 +543,17 @@ async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435
     let refused = reseal().await.unwrap();
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert_eq!(sealed_on_host("cas-park-a"), Some(sealed.clone()));
-    host_tasks.update(&parked_a).unwrap();
+    // Restore on a fresh row: a stale-clock write merges the changed notes back.
+    let mut restored = host_tasks.get("cas-park-a").unwrap();
+    restored.notes = parked_a.notes.clone();
+    host_tasks.update(&restored).unwrap();
+    assert_eq!(train_parks::evidence_key(&host_tasks.get("cas-park-a").unwrap()).unwrap(), sealed.evidence);
 
     // The host re-seals A for the successor with only the owner binding changed,
     // and the close journal publishes B once; repeats add nothing.
     let leases = (history("cas-park-a"), history("cas-park-b"));
-    assert!(reseal().await.unwrap().is_empty());
+    let errors = reseal().await.unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
     let resealed = sealed_on_host("cas-park-a").unwrap();
     let successor_generation = crate::factory_session_scope::owner_generation("cas-train", "owner-2");
     assert_eq!((resealed.owner.as_str(), resealed.generation.as_str()), ("owner-2", successor_generation.as_str()));
@@ -556,7 +561,8 @@ async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435
     assert!(publish("cas-park-b", "worker-b").await.unwrap().unwrap().is_some());
     let journalled = sealed_on_host("cas-park-b").unwrap();
     assert_eq!((journalled.owner.as_str(), journalled.tip.as_str()), ("owner-2", deliveries[1].3.as_str()));
-    assert!(reseal().await.unwrap().is_empty());
+    let errors = reseal().await.unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(outbox(), [("worker-a", "owner"), ("worker-a", "owner-2"), ("worker-b", "owner-2")].map(|(from, to)| (from.to_string(), to.to_string())));
     assert_eq!((history("cas-park-a"), history("cas-park-b")), leases, "no lease churn");
     assert!(host_agents.get_lease("cas-park-a").unwrap().is_none() && host_agents.get_lease("cas-park-b").unwrap().is_none());

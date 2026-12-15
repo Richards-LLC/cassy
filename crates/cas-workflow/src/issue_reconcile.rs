@@ -596,7 +596,7 @@ pub enum IssueAction {
 pub use crate::host::Application;
 
 /// Cassy's own close of one release member, as the release close recorded it.
-pub type DeliveryClose = crate::qa_batch::release_close::CassyMergeClose;
+pub type DeliveryClose = crate::qa_batch::integration::MemberClose;
 
 pub trait IssueReconcileHooks {
     fn blocks_issue_close(&self, close: &DeliveryClose) -> bool;

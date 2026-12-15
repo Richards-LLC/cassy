@@ -8,6 +8,10 @@ use rmcp::ErrorData as McpError;
 
 use crate::worker_lifecycle::{Application, WorkerHooks};
 
+/// The future a queued start resolves to: whether the start committed.
+pub type QueuedStart<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, McpError>> + Send + 'a>>;
+
 /// Keep the caller's authority and cached stores throughout a queue operation.
 pub trait WorkflowContext {
     fn root(&self) -> &Path;
@@ -17,12 +21,12 @@ pub trait WorkflowContext {
     fn supervisor(&self) -> Option<Agent>;
     fn config(&self) -> crate::config::Config;
     fn validate_assignee(&self, tasks: &dyn cas_store::TaskStore, task: &cas_types::Task, worker: &str) -> Result<String, String>;
-    async fn start_queued(&self, id: &str, principal: QueueStartPrincipal<'_>) -> Result<bool, McpError>;
+    fn start_queued<'a>(&'a self, id: &'a str, principal: QueueStartPrincipal<'a>) -> QueuedStart<'a>;
 }
 
 pub trait QueueHooks {
-    type Core: WorkflowContext;
-    fn queue_context(&self, root: &Path) -> Self::Core;
+    /// The application's workflow context for `root`, with no caller bound.
+    fn queue_context(&self, root: &Path) -> Box<dyn WorkflowContext>;
     fn supervisor_id(&self, agents: &dyn cas_store::AgentStore, session: &str) -> Option<String>;
     fn lease_claim_error(&self, cause: cas_store::StoreError) -> McpError;
     fn mismatch_brief(&self, artifact: &str) -> String;
@@ -328,9 +332,9 @@ pub fn admit_assignment(root: &Path, task: &cas_types::Task, live: Option<&Agent
     Ok(admitted)
 }
 
-pub struct WorkerQueue<'a, C>(pub &'a C);
+pub struct WorkerQueue<'a, C: ?Sized>(pub &'a C);
 
-impl<C: WorkflowContext> WorkerQueue<'_, C> {
+impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
     // gate-audit[supervisor_only]: selector Restricts the caller to the owning supervisor; when false a worker reads only its own queue. Neither value waives G-162.
     fn queue_worker(&self, name: &str, supervisor_only: bool) -> Result<Agent, McpError> {
         let agents = self.0.agents()?;
@@ -1015,7 +1019,7 @@ pub async fn reconcile_worker_task_queues(
             None
         };
         drop(lock);
-        match WorkerQueue(&core)
+        match WorkerQueue(&*core)
             .advance_queue_for_worker(worker, predecessor.as_deref())
             .await
         {

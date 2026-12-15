@@ -23,7 +23,7 @@ use crate::footprint_budget::{
     CPU_SECS_PER_MIN, GH_CORE_REMAINING_FLOOR, ORPHANS, OVER_BUDGET_FOR, SPAWNS_PER_MIN,
     WRITES_PER_MIN, activity_counts, footprint_dir, now_secs,
 };
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 use crate::footprint_budget::THREAD_COUNTS;
 pub use crate::footprint_budget::{note_spawn, note_write};
 
@@ -493,7 +493,7 @@ pub fn spawn(
     session: String,
     shutdown: Arc<AtomicBool>,
 ) -> Option<std::thread::JoinHandle<()>> {
-    if cfg!(test) {
+    if cas_runtime::in_unit_test_process() {
         return None;
     }
     let dir = footprint_dir()?;

@@ -1092,13 +1092,12 @@ jobs:
       contents: read
       actions: write
     runs-on: ubuntu-latest
-    # Both routes allow 25 min: hosted p99 was 14.8 min, and 2 of 31 main
-    # builds hit the old 15 min limit. The heavy-slot route can spend up to
-    # 10 min on its own slot build before takeover. The daemon requeues builds
-    # stopped by GitHub's "exceeded the maximum execution time" annotation.
+    # cas-4c40: run 49451201119 spent 23m44s building cold and hit the 25 min
+    # limit one second into upload. A comparable cold upload took 6s (run
+    # 49454600305). Allow 26 min for setup, build, packaging and upload.
     # cas-3daae: a run that waits four minutes for a slot suite shards hold
     # gets those four minutes on top, so the hosted takeover keeps its budget.
-    timeout-minutes: ${{ needs.ci-diff.outputs.heavy-pickup-seconds == '240' && 29 || 25 }}
+    timeout-minutes: ${{ needs.ci-diff.outputs.heavy-pickup-seconds == '240' && 30 || 26 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:

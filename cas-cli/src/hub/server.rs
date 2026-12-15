@@ -23,7 +23,7 @@ use super::{
     SessionCatalog, SessionReadModel,
     TransportSecurity, ViewerRecvError, required_scope,
 };
-use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use crate::hub::factory_hooks::{Application, HubBridgeHooks, HubFactoryHooks};
 use crate::hub::factory_wire::{ClientMessage, DaemonMessage, MessageAttribution};
 
 fn valid_session_name(name: &str) -> bool {
@@ -1333,14 +1333,7 @@ async fn status<R: SessionReadModel>(
     ) {
         return with_cors(unauthorized_for(&error), &headers);
     }
-    match tokio::task::spawn_blocking(move || {
-        let session = crate::bridge::server::session::resolve_session_by_name(&session)?;
-        let root =
-            crate::bridge::server::session::cas_root_for_session_with_fallback(&session, None)?;
-        crate::bridge::server::session::build_status_json(&session, &root, 20)
-    })
-    .await
-    {
+    match tokio::task::spawn_blocking(move || Application::session_status(&session)).await {
         Ok(Ok(status)) => with_cors(Json(status).into_response(), &headers),
         Ok(Err(_)) => generic_not_found(),
         Err(error) => internal_error(error.into()),
@@ -1361,9 +1354,7 @@ async fn quality<R: SessionReadModel>(
         return with_cors(unauthorized_for(&error), &headers);
     }
     match tokio::task::spawn_blocking(move || {
-        let session = crate::bridge::server::session::resolve_session_by_name(&session)?;
-        let root =
-            crate::bridge::server::session::cas_root_for_session_with_fallback(&session, None)?;
+        let root = Application::session_project_root(&session)?;
         (state.hooks.quality_reports)(&root, 5)
     })
     .await

@@ -316,7 +316,7 @@ impl EpicChildBranchStatus {
     /// separate so an ancestor branch is never rendered as carrying a
     /// fabricated unmerged commit merely because its historical anchor was
     /// dropped from the target tree.
-    pub(super) fn blocks_epic_close(&self) -> bool {
+    pub fn blocks_epic_close(&self) -> bool {
         self.unmerged_count > 0
             || !self.dropped_paths.is_empty()
             || self.content_check_error.is_some()
@@ -1629,7 +1629,7 @@ pub(super) fn memoized_branch_content_direction(
 /// supervisor-facing `factory_epic_status` action. Stable shape; the
 /// snapshot test in `epic_status_gate_tests` pins the exact layout.
 #[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
-pub(crate) fn render_epic_status_report(
+pub fn render_epic_status_report(
     epic_id: &str,
     parent_branch: &str,
     statuses: &[EpicChildBranchStatus],
@@ -1917,7 +1917,7 @@ pub(crate) fn last_commit_unix(repo_path: &std::path::Path, branch: &str) -> Opt
 /// Symmetric to [`MergeStateGateOutcome`] but at the epic scope.
 /// Bypass-immune by construction (no bypass parameter on the gate).
 #[derive(Debug)]
-pub(crate) enum EpicCloseGateOutcome {
+pub enum EpicCloseGateOutcome {
     Proceed,
     ProceedWithNote(String),
     Reject(String),

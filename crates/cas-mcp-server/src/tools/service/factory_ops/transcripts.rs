@@ -450,7 +450,7 @@ pub(crate) fn default_codex_sessions_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Render known reset instants without making provider requests during polling.
-pub(super) fn worker_usage_reset_lines(agent: &cas_types::Agent, transcript: Option<&std::path::Path>, now: chrono::DateTime<chrono::Utc>) -> String {
+pub fn worker_usage_reset_lines(agent: &cas_types::Agent, transcript: Option<&std::path::Path>, now: chrono::DateTime<chrono::Utc>) -> String {
     let provider = match worker_cli_from_agent(agent) {
         cas_mux::SupervisorCli::Claude => crate::accounts::Provider::Claude,
         cas_mux::SupervisorCli::Codex => crate::accounts::Provider::Codex,
@@ -485,9 +485,9 @@ pub(super) fn reset_lines(windows: &[crate::account_registry::UsageWindow], now:
 }
 
 // Keep polling fallback separate from explicit account inventory collection.
-pub(super) const STATUS_ROLLOUT_ENTRIES: usize = 256;
-pub(super) const STATUS_ROLLOUT_FILES: usize = 8;
-pub(super) fn status_codex_rollout_entries(root: &std::path::Path) -> impl Iterator<Item = std::io::Result<std::fs::DirEntry>> {
+pub const STATUS_ROLLOUT_ENTRIES: usize = 256;
+pub const STATUS_ROLLOUT_FILES: usize = 8;
+pub fn status_codex_rollout_entries(root: &std::path::Path) -> impl Iterator<Item = std::io::Result<std::fs::DirEntry>> {
     // Codex uses sessions/YYYY/MM/DD/rollout-*.jsonl. Prefer new calendar
     // folders and sort each day's filenames newest-first before applying the
     // unchanged 256-entry sample cap. Only one day's entries are materialized

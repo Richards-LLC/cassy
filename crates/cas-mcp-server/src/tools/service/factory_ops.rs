@@ -16,7 +16,7 @@ use cas_factory::routing::{
     validate_lane_request,
 };
 
-mod account_preflight;
+pub mod account_preflight;
 pub mod worker_spec;
 pub mod shutdown_safety;
 pub mod spawn_specs;
@@ -1957,16 +1957,12 @@ mod spawn_lifecycle_tests {
     }
 }
 
-#[cfg(test)]
-mod tests {
+/// Factory fixtures shared with the `cas` application's MCP tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures {
     use super::*;
-    mod lifecycle_tests;
-    mod spawn_spec_tests;
-    mod status_tests;
-    mod transcript_tests;
-    mod git_status_tests;
 
-    async fn spawn_build_check_case(
+    pub async fn spawn_build_check_case(
         session: &str,
         daemon_build_hash: Option<&str>,
         provisioner_build: Option<&str>,
@@ -2044,6 +2040,16 @@ mod tests {
         let queue = crate::store::open_spawn_queue_store(&cas_root).expect("open spawn queue");
         (receipt, queue.peek(10).expect("read spawn queue"))
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    mod lifecycle_tests;
+    mod spawn_spec_tests;
+    mod status_tests;
+    mod transcript_tests;
+    mod git_status_tests;
 
     // -----------------------------------------------------------------
     // cas-2c05: shutdown_workers target resolution.
@@ -2066,86 +2072,6 @@ mod tests {
         agent
     }
 
-    // GH #1362: fresh registry heartbeats can outlive the owning daemon.
-    fn adopted_fleet_gh1362(
-        caller: &str,
-    ) -> (
-        crate::test_env_guard::TestEnvGuard,
-        CasService,
-        cas_types::Agent,
-    ) {
-        use cas_types::{Dependency, DependencyType, Task, TaskType};
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        env.set("CAS_FACTORY_SESSION", "adopter-session");
-        env.set("CAS_AGENT_NAME", "adopter");
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        env.set("CAS_SUPERVISOR_NAME", "old-supervisor");
-        let root = crate::store::init_cas_dir(env.home()).unwrap();
-        let agents = crate::store::open_agent_store(&root).unwrap();
-        for (name, session) in [
-            ("old-supervisor", "dead-session"),
-            ("adopter", "adopter-session"),
-        ] {
-            let mut supervisor = worker_named(name, &format!("id-{name}"));
-            supervisor.role = AgentRole::Supervisor;
-            supervisor.factory_session = Some(session.into());
-            agents.register(&supervisor).unwrap();
-        }
-        let mut worker = worker_named("orphan-worker", "orphan-id");
-        worker.factory_session = Some("dead-session".into());
-        worker.metadata.insert("worker_cli".into(), "claude".into());
-        agents.register(&worker).unwrap();
-        let tasks = crate::store::open_task_store(&root).unwrap();
-        let mut epic = Task::new("cas-adopted-epic".into(), "Adopted epic".into());
-        epic.task_type = TaskType::Epic;
-        epic.epic_verification_owner = Some("adopter".into());
-        tasks.add(&epic).unwrap();
-        let mut task = Task::new("cas-orphan-work".into(), "Orphan work".into());
-        task.assignee = Some(worker.name.clone());
-        task.status = cas_types::TaskStatus::InProgress;
-        tasks.add(&task).unwrap();
-        agents.add_working_epic(&worker.id, &epic.id).unwrap();
-        tasks
-            .add_dependency(&Dependency::new(
-                task.id,
-                epic.id,
-                DependencyType::ParentChild,
-            ))
-            .unwrap();
-        let mut metadata = Application::create_metadata(
-            "dead-session",
-            i32::MAX as u32,
-            "old-supervisor",
-            std::slice::from_ref(&worker.name),
-            env.home().to_str(),
-        );
-        metadata.daemon_pid_starttime = Some(1);
-        Application::ensure_sessions_dir().unwrap();
-        std::fs::write(
-            Application::metadata_path("dead-session"),
-            serde_json::to_vec(&metadata).unwrap(),
-        )
-        .unwrap();
-        Application::init_team(
-            "dead-session",
-            std::slice::from_ref(&worker.name),
-            env.home(),
-            "old-supervisor",
-        )
-        .unwrap();
-        let core = CasCore::with_daemon(root, None, None);
-        core.set_agent_id_for_testing(if caller == "orphan-id" {
-            caller.into()
-        } else {
-            format!("id-{caller}")
-        });
-        #[cfg(feature = "mcp-proxy")]
-        let service = CasService::new(core, None);
-        #[cfg(not(feature = "mcp-proxy"))]
-        let service = CasService::new(core);
-        (env, service, worker)
-    }
-
     fn response_text(response: CallToolResult) -> String {
         response
             .content
@@ -2163,21 +2089,6 @@ mod tests {
         std::fs::write(dir.join(".credentials.json"), "credential").unwrap();
         std::fs::create_dir(dir.join("agents")).unwrap();
         std::fs::create_dir(dir.join("skills")).unwrap();
-    }
-
-    #[cfg(target_os = "linux")]
-    struct SyntheticProcessGroup {
-        child: std::process::Child,
-        pgid: u32,
-    }
-
-    #[cfg(target_os = "linux")]
-    impl Drop for SyntheticProcessGroup {
-        fn drop(&mut self) {
-            // SAFETY: the test child starts a dedicated session/process group.
-            unsafe { libc::killpg(self.pgid as libc::pid_t, libc::SIGKILL) };
-            let _ = self.child.wait();
-        }
     }
 
     use crate::test_env_guard::TestEnvGuard;

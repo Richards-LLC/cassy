@@ -178,7 +178,7 @@ pub(super) fn claude_profile_keychain_service(config_dir: &str) -> String {
 /// Only checks `auth.json` directly under the (tilde-expanded) directory —
 /// the `CODEX_HOME` layout `push_codex_home_env` (cas-pty) actually spawns
 /// with, NOT the `~/.codex` default-home layout.
-pub(super) fn preflight_codex_config_dir(raw: &str) -> Result<(), String> {
+pub fn preflight_codex_config_dir(raw: &str) -> Result<(), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("config_dir is empty; expected a Codex CODEX_HOME directory".to_string());
@@ -231,7 +231,7 @@ pub(super) const ACCOUNT_PREFLIGHT_BUDGET: std::time::Duration = std::time::Dura
 /// probe that timed out, a harness with no account plumbing — must not block a
 /// spawn: a preflight that fails closed on its own unreliability would ground
 /// the factory over a slow binary.
-pub(super) fn preflight_account_auth(specs: &[cas_mux::WorkerSpec]) -> Result<(), String> {
+pub fn preflight_account_auth(specs: &[cas_mux::WorkerSpec]) -> Result<(), String> {
     // cas-c8de: the account probes and the codex version probe share one
     // budget, so the whole preflight stays within it.
     let deadline = crate::bounded_process::Deadline::after(ACCOUNT_PREFLIGHT_BUDGET);

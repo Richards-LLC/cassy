@@ -14,7 +14,7 @@ mod loaded_proof_tests;
 pub mod task_attribution;
 pub use task_attribution::squash_receipt_qa_anchor;
 mod evidence_only;
-mod delivery_evolution;
+pub mod delivery_evolution;
 mod delivery_git;
 mod gate_allocations;
 mod snapshot_approval;
@@ -27,7 +27,7 @@ mod epic_verdict_cache;
 mod receipt_scope;
 mod doc_fragment_gate;
 mod merge_queue_proof;
-pub(crate) mod verified_delivery;
+pub mod verified_delivery;
 pub mod parked_push;
 mod park_pr;
 mod epic_autoclose;
@@ -111,13 +111,13 @@ use commit_identity::{
 };
 #[cfg(test)]
 pub(crate) use commit_identity::check_uncommitted_work;
-mod regenerated_artifacts;
-pub(crate) use regenerated_artifacts::{
-    factory_branch_merge_conflict_paths, regenerated_artifact_drop_note,
-};
+pub mod regenerated_artifacts;
+pub use regenerated_artifacts::factory_branch_merge_conflict_paths;
+pub use regenerated_artifacts::regenerated_artifact_drop_note;
+pub use regenerated_artifacts::REFERENCE_HISTORY_LEDGER;
 use regenerated_artifacts::{
     is_reference_history_regeneration, parse_reference_history, PromotionAudit,
-    REFERENCE_HISTORY_LEDGER, REFERENCE_HISTORY_REGEN_SUBJECT, ReferenceHistory,
+    REFERENCE_HISTORY_REGEN_SUBJECT, ReferenceHistory,
     regenerable_build_artifact, target_identical_delivered_paths,
     without_promoted_changelog_fragments, without_promoted_doc_fragments,
     without_regenerated_artifacts, without_regenerated_history,
@@ -202,9 +202,8 @@ pub use epic_branch_status::{forget_commit_facts};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use epic_branch_status::{render_epic_status_report, render_epic_status_report_with_stack};
 mod epic_close_gate;
-pub(crate) use epic_close_gate::{
-    branch_content_direction, BranchContentDirection, run_epic_close_merge_gate,
-};
+pub(crate) use epic_close_gate::{branch_content_direction, BranchContentDirection};
+pub use epic_close_gate::run_epic_close_merge_gate;
 use epic_close_gate::{branch_content_direction_with_snapshot, git_stdout_lines, own_lane_subjects};
 #[cfg(test)]
 use epic_close_gate::{branch_content_direction_against_ref, run_epic_close_merge_gate_with_budget};
@@ -781,9 +780,6 @@ mod search_manifest_gate_tests;
 pub mod merge_state_gate_tests;
 
 #[cfg(test)]
-mod merge_conflict_detection_tests;
-
-#[cfg(test)]
 mod system_b_worktree_resolution_tests;
 
 #[cfg(test)]
@@ -800,13 +796,6 @@ mod epic_close_owner_gate_tests;
 
 #[cfg(test)]
 mod zero_diff_spike_close_tests;
-
-#[cfg(test)]
-mod identical_delivery_tests;
-
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(dead_code, unused_imports))]
-pub mod recovery_delivery_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]

@@ -10,7 +10,7 @@ use rmcp::{
 impl CasCore {
     /// GH #1447 / #1427: recover identity before recording QA, without asking
     /// close to waive the very receipt which needs that identity to exist.
-    pub(crate) fn recover_task_delivery(
+    pub fn recover_task_delivery(
         &self,
         id: &str,
         receipt: &str,

@@ -22,7 +22,7 @@ pub fn owns(root: &Path, dispatch: &VerificationDispatch) -> bool {
     })
 }
 
-pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<String, String> {
+pub fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<String, String> {
     let store = core.open_task_store().map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
     let recorded = crate::tools::core::task::lifecycle::report_proof::ReportProof::recorded(&core.cas_root, &dispatch.id)?;
@@ -237,7 +237,7 @@ struct Launch {
     notice: Option<String>,
 }
 
-fn codex_verifier_model(
+pub fn codex_verifier_model(
     account: &crate::account_registry::Account,
     installed: &dyn Fn() -> Option<String>,
 ) -> Result<(String, Option<String>), String> {
@@ -396,7 +396,7 @@ fn command(
 }
 
 /// The Codex verifier's `exec` arguments, after the sandbox preflight.
-fn codex_exec_args(model: &str, effort: &str, output: &Path) -> Vec<std::ffi::OsString> {
+pub fn codex_exec_args(model: &str, effort: &str, output: &Path) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--model"]
         .map(std::ffi::OsString::from)
         .into();
@@ -463,7 +463,7 @@ fn sandbox_preflight() -> Result<(), String> {
     Ok(())
 }
 
-const LAUNCH_ATTEMPTS: u32 = 4;
+pub const LAUNCH_ATTEMPTS: u32 = 4;
 const LAUNCH_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(15);
 /// cas-111e: contention waits double from the retry delay up to this cap and
 /// stop after the window, without spending launch attempts.
@@ -570,7 +570,7 @@ pub(super) fn recover_expired_claim(core: &CasCore, dispatch: &VerificationDispa
         crate::daemon::pid_alive, crate::daemon::read_pid_starttime)
 }
 
-pub(super) fn recover_expired_claim_with_probes(
+pub fn recover_expired_claim_with_probes(
     core: &CasCore, dispatch: &VerificationDispatch,
     pid_alive: impl Fn(u32) -> bool, read_starttime: impl Fn(u32) -> Option<u64>,
 ) -> Result<VerificationDispatch, String> {
@@ -770,7 +770,7 @@ pub fn launch_with_preparation(
     })
 }
 
-fn launch_with_runner(
+pub fn launch_with_runner(
     core: &CasCore,
     task: &Task,
     dispatch: &VerificationDispatch,
@@ -895,7 +895,7 @@ fn launch_with_runner(
     Ok(Some(handle))
 }
 
-pub(super) fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
+pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
     let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
     if !retired {
@@ -918,7 +918,7 @@ pub(super) fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
 }
 
 /// A retry is executable only while its recorded owner can launch it.
-pub(super) fn recovery_retry(root: &Path, dispatch: &VerificationDispatch) -> Option<String> {
+pub fn recovery_retry(root: &Path, dispatch: &VerificationDispatch) -> Option<String> {
     let owner_available = cas_store::get_verification_dispatch(root, &dispatch.id).ok()
         .and_then(|live| crate::store::open_agent_store(root).ok()?.get(&live.owner_agent_id).ok())
         .is_some_and(|owner| owner.role == cas_types::AgentRole::Supervisor && owner.is_alive());
@@ -970,7 +970,7 @@ fn resolved(core: &CasCore, dispatch: &VerificationDispatch) -> bool {
         .is_some_and(|t| t.is_terminal())
 }
 
-enum HarnessRun {
+pub enum HarnessRun {
     Exited(std::process::Output),
     AccountsExhausted(String),
 }
@@ -1246,8 +1246,8 @@ fn review(
 /// The provider's safety filter refused the review prompt itself (GH #2141,
 /// Codex `exec`). It is the provider's wording, not a Cassy code, and only
 /// decides that the run is infrastructure; it never becomes a code verdict.
-const PROVIDER_POLICY_REFUSAL: &str = "flagged for possible cybersecurity risk";
-const PROVIDER_POLICY_CODE: &str = "verifier_provider_policy";
+pub const PROVIDER_POLICY_REFUSAL: &str = "flagged for possible cybersecurity risk";
+pub const PROVIDER_POLICY_CODE: &str = "verifier_provider_policy";
 const ACCOUNTS_EXHAUSTED_CODE: &str = "verifier_accounts_exhausted";
 
 pub fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {
@@ -1293,7 +1293,7 @@ fn final_json_object(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json:
 }
 
 // gate[N-16 notice]: Automatic verifier could not start
-pub(super) fn attention(
+pub fn attention(
     core: &CasCore,
     dispatch: &VerificationDispatch,
     detail: &str,
@@ -1304,7 +1304,7 @@ pub(super) fn attention(
 /// Notifies the owner once per `occurrence`, whatever the `delivery_status`.
 /// `reason` is the hold's machine reason: the store classifier decides from it
 /// whether the notice wakes the supervisor or is readable state.
-fn notice(
+pub fn notice(
     core: &CasCore,
     dispatch: &VerificationDispatch,
     detail: &str,
@@ -1370,7 +1370,7 @@ fn hand_to_crown_holder(
     Some(ask().map(|()| label.clone()).map_err(|error| format!("{label}: {error}")))
 }
 
-pub(super) async fn approved(
+pub async fn approved(
     core: &CasCore,
     dispatch: &VerificationDispatch,
 ) -> Result<String, McpError> {
@@ -1479,6 +1479,3 @@ fn approval_receipt(core: &CasCore, dispatch: &VerificationDispatch, detail: Str
     queue.mark_prompt_delivered(id).map_err(fail)?;
     Ok(detail)
 }
-
-#[cfg(test)]
-mod tests;

@@ -129,7 +129,7 @@ impl CasService {
             &mut crate::orchestration::names::generate).await
     }
 
-    pub(in crate::tools::service) async fn factory_shutdown_workers(
+    pub async fn factory_shutdown_workers(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {

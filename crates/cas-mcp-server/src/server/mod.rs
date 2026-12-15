@@ -210,7 +210,7 @@ impl CasCore {
     }
 
     /// Get store (cached — opened once per server lifetime)
-    pub(crate) fn open_store(&self) -> Result<Arc<dyn Store>, McpError> {
+    pub fn open_store(&self) -> Result<Arc<dyn Store>, McpError> {
         Self::cached_or_init(&self.cached_store, || {
             open_store(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -276,7 +276,7 @@ impl CasCore {
     }
 
     /// Get verification store (cached)
-    pub(crate) fn open_verification_store(&self) -> Result<Arc<dyn VerificationStore>, McpError> {
+    pub fn open_verification_store(&self) -> Result<Arc<dyn VerificationStore>, McpError> {
         Self::cached_or_init(&self.cached_verification_store, || {
             open_verification_store(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -317,7 +317,7 @@ impl CasCore {
     }
 
     /// Get worktree manager (for workspace lifecycle operations)
-    pub(crate) fn worktree_manager(&self) -> Option<crate::worktree::WorktreeManager> {
+    pub fn worktree_manager(&self) -> Option<crate::worktree::WorktreeManager> {
         use crate::worktree::{WorktreeConfig, WorktreeManager};
 
         let config = self.load_config();

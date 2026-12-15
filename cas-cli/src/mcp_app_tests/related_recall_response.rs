@@ -1,9 +1,19 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/related_recall_response_tests.rs` that need the `cas` application.
+//!
 //! Response-level regression coverage for GH #257. Recall must be useful at
 //! the decision point, but a project with no prior context must receive the
 //! exact legacy create receipt rather than a permanent empty heading.
-use super::*;
+use crate::mcp::CasCore;
+use crate::mcp::tools::core::task::lifecycle::{
+    DUPLICATE_TITLE_SIMILARITY_THRESHOLD, RELATED_RECALL_CHAR_CAP, RELATED_RECALL_LIMIT,
+    task_recall_query, title_similarity, worker_start_target_base,
+};
+use crate::mcp::tools::types::{DependencyRequest, IdRequest, SearchRequest, TaskCreateRequest};
 use crate::test_env_guard::TestEnvGuard;
-use cas_types::Entry;
+use crate::worktree::GitOperations;
+use cas_types::{Dependency, DependencyType, Entry, Task, TaskStatus, TaskType};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ErrorCode};
 use tempfile::TempDir;
 
 fn text(result: CallToolResult) -> String {
@@ -573,7 +583,7 @@ async fn platform_risk_without_title_prefix_warns_on_create_and_update_gh_2314()
     ] {
         let mut fields = fields;
         fields["id"] = serde_json::json!(id);
-        let request: crate::tools::types::TaskUpdateRequest = serde_json::from_value(fields).unwrap();
+        let request: crate::mcp::tools::types::TaskUpdateRequest = serde_json::from_value(fields).unwrap();
         let updated = text(core.cas_task_update(Parameters(request)).await.unwrap());
         assert_eq!(updated.contains(&warning), warns, "{updated}");
     }
@@ -745,7 +755,7 @@ async fn create_supervisor_assignee_skips_worker_staleness_cas_9197() {
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(root.join("config.toml"),
         "[project]\ncanonical_id=\"github.com/acme/fixture\"\n[factory]\nwarn_stale_assignment=true\nblock_stale_assignment=true\nstale_threshold_commits=1\n").unwrap();
-    assert_eq!(crate::tools::count_unheld_behind(repo, "epic/fixture"), Some(1));
+    assert_eq!(crate::mcp::tools::count_unheld_behind(repo, "epic/fixture"), Some(1));
     let core = CasCore::with_daemon(root.clone(), None, None);
     let agents = core.open_agent_store().unwrap();
     let caller = Agent::new_with_role("caller-id".into(), "filing-worker".into(), AgentRole::Worker);
@@ -979,7 +989,7 @@ async fn cas_ddbb_create_inherits_only_an_eligible_active_binding() {
             .register(&Agent::new("peer-worker".into(), "peer-worker".into()))
             .unwrap();
         core.set_agent_id_for_testing("filing-worker".into());
-        let target = super::super::repo_context::declare_work_target(
+        let target = crate::mcp::tools::core::task::repo_context::declare_work_target(
             &root,
             Some(repo.to_str().unwrap()),
             Some(LANE),
@@ -1116,7 +1126,7 @@ async fn cas_ddbb_create_inherits_only_an_eligible_active_binding() {
                     response.replace(&child.id, "cas-new").trim(),
                     include_str!(concat!(
                         env!("CARGO_MANIFEST_DIR"),
-                        "/../../docs/design/cli/task-create-inheritance.capture.txt"
+                        "/../docs/design/cli/task-create-inheritance.capture.txt"
                     ))
                     .trim(),
                     "real create receipt matches the terminal capture"
@@ -1147,7 +1157,7 @@ async fn cas_ddbb_standard_start_keeps_followups_on_its_epic_lane() {
             .register(&Agent::new("filing-agent".into(), "qa-agent".into()))
             .unwrap();
         core.set_agent_id_for_testing("filing-agent".into());
-        let target = super::super::repo_context::declare_work_target(
+        let target = crate::mcp::tools::core::task::repo_context::declare_work_target(
             &root,
             Some(repo.to_str().unwrap()),
             Some("epic/current-release"),
@@ -1257,7 +1267,7 @@ async fn cas_ddbb_disagreeing_active_bindings_require_an_explicit_binding() {
             .register(&Agent::new("filing-worker".into(), "qa-worker".into()))
             .unwrap();
         core.set_agent_id_for_testing("filing-worker".into());
-        let target = super::super::repo_context::declare_work_target(
+        let target = crate::mcp::tools::core::task::repo_context::declare_work_target(
             &root,
             Some(repo.to_str().unwrap()),
             Some("epic/release"),
@@ -1459,7 +1469,7 @@ async fn epic_create_adopts_an_explicit_epic_target_as_its_lane_gh_1216() {
         "the child inherits the adopted lane"
     );
     assert_eq!(
-        crate::tools::core::task::repo_context::inherited_work_target_from_epic(&epic)
+        crate::mcp::tools::core::task::repo_context::inherited_work_target_from_epic(&epic)
             .map(|target| target.target_branch)
             .as_deref(),
         Some("epic/violet-log-hygiene"),
@@ -1469,9 +1479,9 @@ async fn epic_create_adopts_an_explicit_epic_target_as_its_lane_gh_1216() {
 
 #[tokio::test]
 async fn removed_epic_worktree_recovers_recorded_delivery_lane_g10() {
-    use crate::CasService;
+    use crate::mcp::CasService;
     use cas_types::{Agent, AgentRole, EpicBranchOrigin, WorkTarget};
-    use super::super::repo_context;
+    use crate::mcp::tools::core::task::repo_context;
 
     let mut env = TestEnvGuard::temp_home();
     crate::store::known_repos::ensure_host_schema().unwrap();
@@ -1868,7 +1878,7 @@ async fn qa_task_create_and_start_carry_the_golden_set_memory_cas_3e41() {
             assert!(!context.contains(marker), "{context}");
         }
     }
-    assert!(crate::host::hooks::claim_session_item(
+    assert!(cas_mcp_server::host::host().claim_session_item(
         temp.path(), session, &team_memory.id,
     ));
 }
@@ -1900,7 +1910,7 @@ async fn stakeholder_source_create_names_the_slack_claim_owner_cas_12c1() {
     core.set_agent_id_for_testing(beta.id.clone());
     crate::cloud::set_canonical_id_in_config_toml(temp.path(), "github.com/richards-llc/cassy").unwrap();
     let source = "https://richards-llc.slack.com/archives/C08COORD01/p1760616000123456";
-    let contract: serde_json::Value = serde_json::from_str(include_str!("../../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--claim.json")).unwrap();
+    let contract: serde_json::Value = serde_json::from_str(include_str!("../../tests/fixtures/coordination_contract/v1/external_work--claim.json")).unwrap();
     // pin: the coordination v1 fixture names its cross-machine ownership refusal case.
     let mut held = contract["cases"].as_array().unwrap().iter().find(|case| case["name"] == "held by a peer").unwrap()["response"]["payload"].clone();
     let owner = held["receipt"]["visible_owner"]["label"].as_str().unwrap().to_owned();
@@ -1932,10 +1942,10 @@ async fn stakeholder_source_create_names_the_slack_claim_owner_cas_12c1() {
                     req.external_ref = Some(source.into());
                     core.cas_task_create(Parameters(req)).await
                 }
-                "assign" => core.cas_task_update(Parameters(serde_json::from_value::<crate::tools::TaskUpdateRequest>(serde_json::json!({"id":synced.id,"assignee":"new-worker"})).unwrap())).await,
+                "assign" => core.cas_task_update(Parameters(serde_json::from_value::<crate::mcp::tools::TaskUpdateRequest>(serde_json::json!({"id":synced.id,"assignee":"new-worker"})).unwrap())).await,
                 "start" => core.cas_task_start(Parameters(IdRequest { id: synced.id.clone() })).await,
-                "claim" => core.cas_task_claim(Parameters(crate::tools::TaskClaimRequest {task_id:synced.id.clone(),duration_secs:600,reason:None})).await,
-                _ => core.cas_task_transfer(Parameters(serde_json::from_value::<crate::tools::TaskTransferRequest>(serde_json::json!({"task_id":synced.id,"to_agent":"new-worker"})).unwrap())).await,
+                "claim" => core.cas_task_claim(Parameters(crate::mcp::tools::TaskClaimRequest {task_id:synced.id.clone(),duration_secs:600,reason:None})).await,
+                _ => core.cas_task_transfer(Parameters(serde_json::from_value::<crate::mcp::tools::TaskTransferRequest>(serde_json::json!({"task_id":synced.id,"to_agent":"new-worker"})).unwrap())).await,
             };
             let response = result.map(text).unwrap_or_else(|error| error.message.to_string());
             assert!(response.contains(&owner), "{role}/{entry}: {response}");

@@ -9,7 +9,7 @@ pub mod notes;
 pub use notes::compact_task_notes;
 pub use notes::{supervisor_decisions};
 pub use notes::{note_notification_ids};
-mod proposals;
+pub mod proposals;
 mod query;
 pub mod rebind;
 mod recover_delivery;

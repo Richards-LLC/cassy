@@ -263,7 +263,7 @@ pub fn git(dir: &std::path::Path, args: &[&str]) {
 /// Build a repo with `main` carrying one seed commit, branch off
 /// into `factory/<worker>`, and return the tempdir on the worker
 /// branch. Caller adds whatever commits it wants on top.
-fn init_factory_repo(worker: &str) -> TempDir {
+pub fn init_factory_repo(worker: &str) -> TempDir {
     init_factory_repo_with_parent(worker, "main")
 }
 
@@ -282,7 +282,7 @@ fn init_factory_repo_with_parent(worker: &str, parent_branch: &str) -> TempDir {
     dir
 }
 
-fn worker_task(assignee: &str) -> Task {
+pub fn worker_task(assignee: &str) -> Task {
     Task {
         id: "cas-test1".to_string(),
         title: "worker task".to_string(),
@@ -292,7 +292,7 @@ fn worker_task(assignee: &str) -> Task {
     }
 }
 
-fn base_req(id: &str) -> TaskCloseRequest {
+pub fn base_req(id: &str) -> TaskCloseRequest {
     TaskCloseRequest {
         no_delivery: None,
         stranded_branch_override: None,
@@ -414,7 +414,7 @@ async fn epic_timeout_recovery_commands_execute_cas_bf13() {
 /// A `main` repo with a bare `origin` (so the trunk target is
 /// remote-backed, the shape the GH #1004 staging target had) and a
 /// worker branch `factory/worker` carrying one task commit.
-fn handoff_repo() -> (TempDir, TempDir) {
+pub fn handoff_repo() -> (TempDir, TempDir) {
     let bare = tempfile::tempdir().unwrap();
     git(bare.path(), &["init", "-q", "--bare"]);
     let dir = init_factory_repo("worker");
@@ -455,13 +455,13 @@ fn git_at(dir: &std::path::Path, args: &[&str], date: &str) {
     assert!(status.success(), "git {args:?} failed");
 }
 
-fn commit_file_at(dir: &std::path::Path, name: &str, body: &str, date: &str) {
+pub fn commit_file_at(dir: &std::path::Path, name: &str, body: &str, date: &str) {
     std::fs::write(dir.join(name), body).unwrap();
     git_at(dir, &["add", name], date);
     git_at(dir, &["commit", "-q", "-m", &format!("feat: {name}")], date);
 }
 
-fn window_at(epoch: i64, basis: &'static str) -> TaskCommitReceiptWindow {
+pub fn window_at(epoch: i64, basis: &'static str) -> TaskCommitReceiptWindow {
     TaskCommitReceiptWindow {
         supervisor_override_reason: None,
         not_before: chrono::DateTime::from_timestamp(epoch, 0).unwrap(),
@@ -471,7 +471,7 @@ fn window_at(epoch: i64, basis: &'static str) -> TaskCommitReceiptWindow {
     }
 }
 
-fn head_sha(dir: &std::path::Path) -> String {
+pub fn head_sha(dir: &std::path::Path) -> String {
     let out = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(dir)
@@ -487,123 +487,9 @@ pub fn commit_local(p: &std::path::Path, path: &str, message: &str) -> String {
     rev_parse_local(p, "HEAD")
 }
 
-/// cas-bdd2: the cas-cee5 cost shape. A four-path delivery is followed by
-/// a long merge-heavy history: every merge rewrites a line beside each
-/// delivered line, so each path's ownership walk takes `merge-base --all`
-/// and two union diffs at every merge. Count real merge-base commands
-/// across paths instead of asserting elapsed time on a loaded runner.
-#[test]
-fn multi_path_delivery_across_a_merge_heavy_history_fits_a_tight_budget_cas_bdd2() {
-    const TRACE: &str = "CAS_TEST_BDD2_GIT_TRACE";
-    const MERGES: usize = 150;
-    let Some(trace) = std::env::var_os(TRACE) else {
-        // Git tracing is confined to this child, not the parallel suite's
-        // process environment. Reuse this case rather than add a helper test.
-        let capture = tempfile::tempdir().unwrap();
-        let trace = capture.path().join("git-trace.jsonl");
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "tools::core::task::lifecycle::close_ops::merge_state_gate_tests::multi_path_delivery_across_a_merge_heavy_history_fits_a_tight_budget_cas_bdd2",
-                "--nocapture",
-            ])
-            .env(TRACE, &trace)
-            .env("GIT_TRACE2_EVENT", &trace)
-            .output().unwrap();
-        assert!(child.status.success(), "{}\n{}",
-            String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
-        // The child truncates the trace just before its measured section,
-        // so a merge-base event proves the filter matched and the body ran.
-        let events = std::fs::read_to_string(&trace).expect("child must execute the regression");
-        assert!(events.lines().any(|line| {
-            serde_json::from_str::<serde_json::Value>(line).expect("Git Trace2 JSON")["argv"][1] == "merge-base"
-        }), "child must execute the regression");
-        return;
-    };
-    let dir = init_factory_repo("worker");
-    let p = dir.path();
-    let files = ["a.rs", "b.rs", "c.rs", "d.rs"];
-    // The counter line predates the delivery; the delivery owns only the
-    // line it adds, which every later merge leaves in place.
-    for file in files {
-        std::fs::write(p.join(file), "counter = 0;\n").unwrap();
-    }
-    git(p, &["add", "."]);
-    git(p, &["commit", "-qm", "baseline counters"]);
-    for file in files {
-        std::fs::write(p.join(file), format!("delivered_{file}();\ncounter = 0;\n")).unwrap();
-    }
-    git(p, &["add", "."]);
-    git(p, &["commit", "-qm", "cas-test1: four-path delivery"]);
-    let delivery = head_sha(p);
-    let mut stream = String::new();
-    let mut mark = 1;
-    let mut mainline = delivery.clone();
-    let blob = |file: &str, counter: usize| format!("delivered_{file}();\ncounter = {counter};\n");
-    for index in 0..MERGES {
-        let side = mark;
-        stream.push_str(&format!("commit refs/heads/side\nmark :{side}\n"));
-        stream.push_str("committer fixture <fixture@example.test> 1767225600 +0000\n");
-        let message = format!("side {index}\n");
-        stream.push_str(&format!("data {}\n{message}from {mainline}\n", message.len()));
-        for file in files {
-            let content = blob(file, index + 1);
-            stream.push_str(&format!("M 100644 inline {file}\ndata {}\n{content}\n", content.len()));
-        }
-        let merge = mark + 1;
-        stream.push_str(&format!("commit refs/heads/merge-heavy\nmark :{merge}\n"));
-        stream.push_str("committer fixture <fixture@example.test> 1767225600 +0000\n");
-        let message = format!("merge side {index}\n");
-        stream.push_str(&format!("data {}\n{message}from {mainline}\nmerge :{side}\n", message.len()));
-        for file in files {
-            let content = blob(file, index + 1);
-            stream.push_str(&format!("M 100644 inline {file}\ndata {}\n{content}\n", content.len()));
-        }
-        mainline = format!(":{merge}");
-        mark += 2;
-    }
-    let mut import = crate::bounded_process::Command::new("git")
-        .args(["fast-import", "--quiet"])
-        .current_dir(p)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    {
-        use std::io::Write;
-        import.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
-    }
-    assert!(import.wait().unwrap().success(), "fast-import failed");
-    // Exclude fixture setup. Seed one path so concurrent cache misses in
-    // the subsequent four-path call cannot change the operation count.
-    // Without the cas-bdd2 memo, each remaining path repeats every merge.
-    std::fs::write(&trace, "").unwrap();
-    let first_path = vec![files[0].to_string()];
-    assert_eq!(
-        delivery_content_presence_on_target_for_paths(p, &delivery, "merge-heavy", Some(&first_path), false, &[], ContentBoundary::Delivery),
-        DeliveryContentPresence::Present { paths: first_path },
-    );
-    let presence = delivery_content_presence_on_target(p, &delivery, "merge-heavy");
-    assert_eq!(
-        presence,
-        DeliveryContentPresence::Present {
-            paths: files.iter().map(|file| file.to_string()).collect()
-        }
-    );
-    let events = std::fs::read_to_string(trace).unwrap();
-    let merge_bases = events.lines().map(|line| {
-        serde_json::from_str::<serde_json::Value>(line).expect("Git Trace2 JSON")
-    }).filter(|event| {
-        event["event"] == "start"
-            && event["argv"][1] == "merge-base" && event["argv"][2] == "--all"
-    }).count();
-    assert!((1..=MERGES).contains(&merge_bases),
-        "{merge_bases} merge-base calls for {MERGES} merges across {} paths; expected shared memoization",
-        files.len());
-}
-
 // --- cas-2938: squash-equivalent live-ref convergence -------------------
 
-fn rev_parse_local(dir: &std::path::Path, refname: &str) -> String {
+pub fn rev_parse_local(dir: &std::path::Path, refname: &str) -> String {
     let out = crate::bounded_process::Command::new("git")
         .args(["rev-parse", refname])
         .current_dir(dir)
@@ -624,7 +510,6 @@ mod merge_gate;
 mod supervisor_close;
 #[cfg(test)]
 mod attribution;
-#[cfg(test)]
-mod delivery_content;
+pub mod delivery_content;
 #[cfg(test)]
 mod awaiting_merge_anchor;

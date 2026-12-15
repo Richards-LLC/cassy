@@ -792,7 +792,7 @@ pub fn resolve_task_metadata_repo(
     Ok(checkout)
 }
 
-pub(crate) fn effective_task_work_target(
+pub fn effective_task_work_target(
     task: &cas_types::Task,
     epic: Option<&cas_types::Task>,
 ) -> Option<WorkTarget> {

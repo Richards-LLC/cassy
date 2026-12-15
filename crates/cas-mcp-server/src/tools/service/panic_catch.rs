@@ -39,7 +39,7 @@ use tracing::Instrument;
 
 /// Capture rendering evidence inside the same panic boundary as the handler.
 /// Prefix context lives only for this request and never rewrites response text.
-pub(super) async fn dispatch_with_guidance<F>(
+pub async fn dispatch_with_guidance<F>(
     tool_name: &'static str,
     core: crate::server::CasCore,
     future: F,
@@ -157,33 +157,6 @@ fn panic_message(payload: Box<dyn Any + Send>) -> String {
 mod tests {
     use super::*;
     use rmcp::model::ContentBlock;
-
-    #[tokio::test]
-    async fn recovery_guidance_dispatch_retains_panic_isolation() {
-        let _env = crate::test_env_guard::TestEnvGuard::new();
-        let dir = tempfile::TempDir::new().unwrap();
-        let core = crate::server::CasCore::with_daemon(dir.path().to_path_buf(), None, None);
-        let error = dispatch_with_guidance("task", core.clone(), async {
-            panic!("guidance dispatch panic");
-            #[allow(unreachable_code)]
-            Ok(CallToolResult::success(vec![]))
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
-
-        let result = dispatch_with_guidance("task", core, async {
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                "literal mcp__cas__task stays",
-            )]))
-        })
-        .await
-        .unwrap();
-        assert_eq!(
-            result.content[0].as_text().unwrap().text,
-            "literal mcp__cas__task stays"
-        );
-    }
 
     // The `#[allow(unreachable_code)]` annotations below are required
     // because rustc cannot prove the async block diverges after

@@ -139,7 +139,7 @@ pub(super) fn foreign_task_branch_start_refusal(
 /// A worker joins published target history. A supervisor's shared local epic
 /// may contain an unpublished cut commit that must not become its start base.
 /// Keep the resolved SHA immutable across branch preparation and checkout.
-pub(super) fn worker_start_target_base(git: &GitOperations, target: &str) -> Result<String, String> {
+pub fn worker_start_target_base(git: &GitOperations, target: &str) -> Result<String, String> {
     let fresh = git.resolve_fresh_base(target).map_err(|error| error.to_string())?;
     let base = git.resolve_commit(&format!("refs/remotes/origin/{target}")).unwrap_or(fresh.sha);
     // cas-8bc4: resolve_fresh_base reports an absent branch as an empty sha;

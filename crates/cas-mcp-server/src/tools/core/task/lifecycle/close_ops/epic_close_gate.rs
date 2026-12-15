@@ -407,7 +407,7 @@ pub(super) fn branch_content_direction_against_ref_with_snapshot(
 /// not a review gate. The close route is selected from the epic's persisted
 /// delivery mode.
 // gate[G-125 epic-close integrity]: Per-child epic merge gate (EPIC CLOSE CHECK INCOMPLETE / BLOCKED)
-pub(crate) fn run_epic_close_merge_gate(
+pub fn run_epic_close_merge_gate(
     task: &Task,
     req: &TaskCloseRequest,
     parent_branch: &str,

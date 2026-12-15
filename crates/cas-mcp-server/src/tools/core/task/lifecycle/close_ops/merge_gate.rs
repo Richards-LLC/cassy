@@ -10,7 +10,7 @@ use super::*;
 /// Exposes only `Proceed` / `Reject` because supervisor overrides cannot skip
 /// this data-state guard.
 #[derive(Debug)]
-pub(crate) enum MergeStateGateOutcome {
+pub enum MergeStateGateOutcome {
     /// Close may proceed — factory branch is merged into the parent
     /// epic branch (or the guard is structurally skipped: epic-type
     /// task, no assignee, branch missing locally, or git history
@@ -47,13 +47,13 @@ pub(crate) enum MergeStateGateOutcome {
 /// is what the non-close callers (and the 4-arg
 /// [`run_factory_branch_merge_gate`] shim) use.
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct TaskCommitAttribution<'a> {
+pub struct TaskCommitAttribution<'a> {
     pub receipt: Option<&'a str>,
     pub window: Option<&'a TaskCommitReceiptWindow>,
 }
 
 
-pub(crate) fn run_factory_branch_merge_gate_with_attribution(
+pub fn run_factory_branch_merge_gate_with_attribution(
     task: &Task,
     req: &TaskCloseRequest,
     parent_branch: &str,

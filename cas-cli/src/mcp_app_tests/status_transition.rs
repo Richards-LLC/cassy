@@ -1,8 +1,13 @@
-use super::*;
-use crate::tools::core::task::lifecycle::close_ops::{
-    EpicCloseGateOutcome, run_epic_close_merge_gate,
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/update/status_transition_tests.rs` that need the `cas` application.
+
+use crate::mcp::CasCore;
+use crate::mcp::tools::core::task::lifecycle::close_ops::{
+    epic_branch_status::EpicCloseGateOutcome, run_epic_close_merge_gate,
 };
+use crate::mcp::tools::types::{TaskCloseRequest, TaskReopenRequest, TaskUpdateRequest};
 use cas_types::{Agent, AgentRole, Priority, Task, TaskStatus, TaskType};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::ErrorCode;
 use tempfile::TempDir;
 
 fn git(repo: &std::path::Path, args: &[&str]) -> String {

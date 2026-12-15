@@ -1,7 +1,23 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/identical_delivery_tests.rs` that need the `cas` application.
+//!
 //! Final minified delivery snapshots and their preceding history (cas-5f0b).
-use super::*;
 use std::path::Path;
 use crate::bounded_process::Command;
+use cas_types::{Task, TaskStatus};
+
+use crate::git_evidence::tree_path_blob;
+use crate::mcp::tools::TaskCloseRequest;
+use crate::mcp::tools::core::task::lifecycle::close_ops::delivery_content_gate::{
+    anchored_delivery_content_gate, epic_anchor_content_presence, run_factory_branch_merge_gate,
+};
+use crate::mcp::tools::core::task::lifecycle::close_ops::epic_branch_status::EpicChildBranchStatus;
+use crate::mcp::tools::core::task::lifecycle::close_ops::merge_gate::{
+    MergeStateGateOutcome, TaskCommitAttribution, run_factory_branch_merge_gate_with_attribution,
+};
+use crate::mcp::tools::core::task::lifecycle::close_ops::{
+    DeliveryContentPresence, TaskCommitReceiptWindow, collect_epic_branch_statuses, task_attribution,
+    task_commit_identity, validated_delivery_drop_review,
+};
 
 const DIST: &str = "hub-web/dist/app.js";
 

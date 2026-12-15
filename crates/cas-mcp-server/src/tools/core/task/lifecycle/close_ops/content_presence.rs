@@ -390,7 +390,7 @@ pub(super) fn line_requests(
     }).collect()
 }
 
-pub(super) fn delivery_content_presence_on_target_for_paths(
+pub fn delivery_content_presence_on_target_for_paths(
     repo_path: &std::path::Path,
     delivery_commit: &str,
     target_ref: &str,

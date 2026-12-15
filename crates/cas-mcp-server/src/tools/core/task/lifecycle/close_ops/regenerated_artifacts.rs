@@ -113,7 +113,7 @@ use super::*;
 /// Named paths beat a bare boolean: they're exactly what a
 /// worker needs to go resolve the conflict, and what a supervisor needs to
 /// judge severity, without either party re-running the check by hand.
-pub(crate) fn factory_branch_merge_conflict_paths(
+pub fn factory_branch_merge_conflict_paths(
     repo_path: &std::path::Path,
     parent_branch: &str,
     factory_branch: &str,
@@ -142,7 +142,7 @@ pub(super) fn regenerable_build_artifact(repo_path: &std::path::Path, path: &str
 }
 
 /// cas-2ea6: the builtin reference-history ledger and its generator.
-pub(super) const REFERENCE_HISTORY_LEDGER: &str = "cas-cli/src/builtins/reference-history.json";
+pub const REFERENCE_HISTORY_LEDGER: &str = "cas-cli/src/builtins/reference-history.json";
 pub(super) const REFERENCE_HISTORY_GENERATOR: &str = "scripts/gen-builtin-reference-history.sh";
 pub(super) const REFERENCE_HISTORY_REGEN_SUBJECT: &str = "build(builtins): regenerate reference-history from merged history";
 
@@ -638,7 +638,7 @@ pub(in super::super) fn artifact_left_to_regeneration_rule(
 /// match one branch verbatim. The delivery still has to carry source, and every
 /// source path it delivered was proven present (it is not in `dropped`).
 /// Returns the decision note, or `None` when the drop must stand.
-pub(crate) fn regenerated_artifact_drop_note(
+pub fn regenerated_artifact_drop_note(
     repo_path: &std::path::Path,
     anchor: &str,
     dropped: &[String],

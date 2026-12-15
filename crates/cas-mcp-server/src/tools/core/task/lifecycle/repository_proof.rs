@@ -46,7 +46,7 @@ pub(crate) fn is_git_worktree(path: &Path) -> bool {
 /// worker that fast-forwards to the epic tip for its next task invalidates the
 /// verdict on work that is already merged and unchanged. Pass an empty list to
 /// keep the strict whole-boundary contract.
-pub(crate) fn capture_repository_proof_with_anchors(
+pub fn capture_repository_proof_with_anchors(
     repository_root: &Path,
     worktree_root: &Path,
     anchor_commits: Vec<String>,
@@ -221,7 +221,7 @@ fn resolve_target_branch_ref(
 /// out in a different linked worktree while the primary checkout remains on a
 /// supervisor or staging branch. The tree listing is content-addressed and
 /// excludes Cassy's mutable `.cas` metadata just like the worktree proof.
-pub(crate) fn capture_repository_proof_at_target(
+pub fn capture_repository_proof_at_target(
     repository_root: &Path,
     target_branch: &str,
     anchor_commits: Vec<String>,
@@ -280,7 +280,7 @@ pub(crate) fn capture_repository_proof_at_target(
 /// the epic or the worker's lane can change what was reviewed. Re-binding at
 /// the immutable head keeps the record of that tree without letting a sibling
 /// merge or the worker's next task end the verification cycle.
-pub(crate) fn pin_repository_proof_to_head(
+pub fn pin_repository_proof_to_head(
     proof: &RepositoryProofBoundary,
 ) -> Result<RepositoryProofBoundary, String> {
     // Prefer the durable repository root; a checkout that does not share its

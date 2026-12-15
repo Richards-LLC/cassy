@@ -266,7 +266,7 @@ pub fn repair_parked(
     })
 }
 
-pub(crate) struct RepeatHold {
+pub struct RepeatHold {
     pub detail: String,
 }
 
@@ -274,7 +274,7 @@ fn transition_key(task_id: &str, rejection: &str) -> String {
     format!("repeat-review:{task_id}:{rejection}")
 }
 
-pub(crate) fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> {
+pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> {
     let verifications = SqliteVerificationStore::open(root)?;
     let Some((rejection, _, count)) = verifications.latest_repeated_rejection(task_id)? else {
         return Ok(None);

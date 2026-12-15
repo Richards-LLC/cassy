@@ -1,6 +1,6 @@
 //! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/park.rs` that need the `cas` application.
 
-use cas_types::TaskStatus;
+use cas_types::{Task, TaskStatus, TaskType};
 use rmcp::handler::server::wrapper::Parameters;
 use tempfile::TempDir;
 
@@ -10,7 +10,7 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::commit_receipt_gate::{
 };
 use crate::mcp::tools::core::task::lifecycle::close_ops::merge_state_gate_tests::park::close_relay_fixture_cas_3a82;
 use crate::mcp::tools::core::task::lifecycle::close_ops::merge_state_gate_tests::{
-    commit_local, git, git_command,
+    commit_local, git, git_command, rev_parse_local,
 };
 use crate::mcp::tools::core::task::lifecycle::close_ops::{ParkSource, persist_close_flags};
 use crate::test_env_guard::TestEnvGuard;
@@ -309,4 +309,102 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
         assert_eq!(queue.peek("relay-supervisor-id", 10).unwrap().len(), 1,
             "a refused park cannot enqueue another relay");
     }
+}
+
+#[test]
+fn park_with_epic_inherited_target_arms_completion_wakes_cas_f16b() {
+    use cas_store::TaskStore;
+    let _env = TestEnvGuard::temp_home();
+    for (branch, binding, expected) in [
+        (Some("epic/inherited"), Some("main"), "epic/inherited"),
+        (None, Some("staging"), "staging"),
+        (Some("epic/legacy"), None, "epic/legacy"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path();
+        std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+        std::fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\non: push\n").unwrap();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["commit", "--allow-empty", "-qm", "delivery"]);
+        let tip = rev_parse_local(repo, "HEAD");
+        let root = repo.join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        let (core, tasks, _, task) = close_relay_fixture_cas_3a82(&root);
+        let mut epic = Task::new("cas-f16b-parent".into(), "Inherited delivery target".into());
+        epic.task_type = TaskType::Epic;
+        epic.branch = branch.map(str::to_string);
+        epic.deliverables.work_target = binding.map(|target| cas_types::WorkTarget {
+            repo_selector: "project:fixture".into(), target_branch: target.into(),
+        });
+        tasks.add(&epic).unwrap();
+        tasks.add_dependency(&cas_types::Dependency::new(task.id.clone(), epic.id,
+            cas_types::DependencyType::ParentChild)).unwrap();
+        assert!(task.deliverables.work_target.is_none() && task.branch.is_none());
+        core.park_task_awaiting_merge(&tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+            Some(tip.clone()), false, Some("factory/relay-worker".into()), None, ParkSource::Delivery).unwrap();
+        let watches = crate::store::open_reminder_store(&root).unwrap().list_all_pending().unwrap();
+        assert_eq!(watches.len(), 2, "{expected}");
+        assert!(watches.iter().all(|row| row.owner_id == "relay-supervisor-id" && row.target_id == "relay-supervisor-id"));
+        assert!(watches.iter().any(|row| row.trigger_event.as_deref() == Some("branch_contained_in")
+            && row.trigger_filter.as_ref().unwrap()["target_branch"] == expected
+            && row.trigger_filter.as_ref().unwrap()["commit"] == tip));
+    }
+}
+
+/// cas-0ba7 (cas-f705, cas-7ba8): a park woke its merge owner at once, but
+/// its row reached Cloud only on the daemon's next 60 s tick, so the owner's
+/// merge was refused as "Cloud reports in_progress". The park itself must
+/// publish its row, in-budget or late, before anyone is woken.
+#[tokio::test]
+async fn park_publishes_its_row_to_cloud_instead_of_waiting_for_the_tick_cas_0ba7() {
+    use cas_store::TaskStore;
+    use std::io::Read;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let _env = TestEnvGuard::temp_home();
+    let (project, team) = ("park-publish-project", "park-publish-team");
+    let push_path = format!("/api/teams/{team}/sync/push");
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).and(path(push_path.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "synced": {"tasks": {"inserted": 0, "updated": 1, "skipped": 0}}
+        })))
+        .mount(&server).await;
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("config.toml"), format!("[project]\ncanonical_id = \"{project}\"\n")).unwrap();
+    crate::cloud::CloudConfig {
+        endpoint: server.uri(), token: Some("test-token".into()),
+        team_id: Some(team.into()), team_only: true, ..Default::default()
+    }.save_to_cas_dir(root).unwrap();
+    let (core, local, _, mut task) = close_relay_fixture_cas_3a82(root);
+    task.origin_project = Some(project.into());
+    local.update(&task).unwrap();
+    let syncing = crate::store::open_task_store(root).unwrap();
+    let task = syncing.get(&task.id).unwrap();
+    let mut unrelated = Task::new("cas-0ba7-unrelated".into(), "Unrelated queued task".into());
+    unrelated.origin_project = Some(project.into());
+    syncing.add(&unrelated).unwrap();
+
+    core.park_task_awaiting_merge(
+        syncing.as_ref(), &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+        Some("delivery-tip".into()), false, Some("factory/relay-worker-cas-0ba7".into()),
+        None, ParkSource::Delivery,
+    ).unwrap();
+
+    let pushes: Vec<_> = server.received_requests().await.unwrap().into_iter()
+        .filter(|request| request.url.path() == push_path).collect();
+    assert_eq!(pushes.len(), 1, "the park must publish its own row");
+    let mut body = String::new();
+    flate2::read::GzDecoder::new(pushes[0].body.as_slice()).read_to_string(&mut body).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["tasks"].as_array().unwrap().len(), 1, "an unrelated queued task rode along");
+    assert_eq!(body["tasks"][0]["id"], task.id);
+    assert_eq!(body["tasks"][0]["status"], "awaiting_merge");
+    let still_queued: Vec<_> = crate::cloud::SyncQueue::open(root).unwrap()
+        .pending_for_team(team, usize::MAX, i32::MAX).unwrap().into_iter()
+        .filter(|item| item.entity_type == crate::cloud::EntityType::Task)
+        .map(|item| item.entity_id).collect();
+    assert_eq!(still_queued, [unrelated.id], "the published row leaves the queue; the other stays");
 }

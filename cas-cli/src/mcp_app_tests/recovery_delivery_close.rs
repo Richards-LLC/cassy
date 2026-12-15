@@ -5,7 +5,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::ErrorCode;
 
 use crate::mcp::CasCore;
-use crate::mcp::tools::core::task::lifecycle::close_ops::recovery_delivery_tests::{
+use crate::mcp_app_tests::recovery_delivery::{
     BRANCH, TASK, WORKER, commit_file, fixture, git, parked_for,
 };
 use crate::store::open_task_store;

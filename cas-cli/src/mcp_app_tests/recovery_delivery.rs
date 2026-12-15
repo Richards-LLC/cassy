@@ -1,7 +1,8 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/recovery_delivery_tests.rs` that need the `cas` application.
+//!
 //! cas-c6e1: recovery must bind close and the merge to one
 //! current delivery. This is the installed-520cd74 failure shape; cas-a44a's
 //! record_park fix already exists on the epic, so test its real consumers.
-use super::*;
 use crate::store::{
     open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
     open_worktree_store,
@@ -9,6 +10,19 @@ use crate::store::{
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole, TaskRisk, WorkTarget};
 use std::path::Path;
+
+use cas_types::{Task, TaskStatus, TaskType, VerificationStatus};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ErrorCode};
+
+use crate::git_evidence::{git_commit_is_ancestor, git_ref_exists};
+use crate::mcp::CasCore;
+use crate::mcp::tools::TaskCloseRequest;
+use crate::mcp::tools::core::task::lifecycle::close_ops::commit_identity::task_commit_identity_in_repo;
+use crate::mcp::tools::core::task::lifecycle::close_ops::{
+    REFERENCE_HISTORY_LEDGER, commit_is_merged_into_parent, resolve_task_commit_receipt_window,
+    task_attribution,
+};
 
 pub const TASK: &str = "cas-c6e1-fixture";
 pub const WORKER: &str = "recovered-worker";
@@ -290,7 +304,7 @@ async fn close_classifies_delivery_after_start_boundary_gh1382() {
         tasks.update(&task).unwrap();
 
         let output = close_output(&f).await;
-        assert!(output.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{surface}: {output}");
+        assert!(output.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{surface}: {output}");
         assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::AwaitingMerge, "{output}");
         let state = tasks.get_execution_state(TASK).unwrap().unwrap();
         let files: Vec<_> = state["qa_impact"]["unowned"].as_array().unwrap().iter()
@@ -471,11 +485,11 @@ async fn resume_release_sync_accepts_shipped_but_refuses_unshipped_foreign_commi
         let supervisor = CasCore::with_daemon(root.clone(), None, None);
         supervisor.set_agent_id_for_testing("supervisor-session".into());
         env.set("CAS_AGENT_ROLE", "supervisor");
-        supervisor.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest { class_audit: None,
+        supervisor.cas_task_request_changes(Parameters(crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
             id: TASK.into(), reason: "Keep the sync and rerun the named test".into(),
         })).await.unwrap();
         env.set("CAS_AGENT_ROLE", "worker");
-        let result = f.core.cas_task_start_with_options(Parameters(crate::tools::TaskStartRequest {
+        let result = f.core.cas_task_start_with_options(Parameters(crate::mcp::tools::TaskStartRequest {
             id: TASK.into(), brief: Some(true), force: None,
         })).await;
         let allowed = shipped_by == Some("origin/main");
@@ -536,7 +550,7 @@ async fn request_changes_authorizes_only_pinned_release_import_cas_09f7() {
     supervisor.set_agent_id_for_testing("supervisor-session".into());
     env.set("CAS_AGENT_ROLE", "worker");
     assert!(f.core.cas_task_request_changes(Parameters(
-        crate::tools::TaskRequestChangesRequest { class_audit: None,
+        crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
             id: TASK.into(),
             reason: format!("merge_source={approved}"),
         }
@@ -544,7 +558,7 @@ async fn request_changes_authorizes_only_pinned_release_import_cas_09f7() {
     env.set("CAS_AGENT_ROLE", "supervisor");
     for source in ["release/moving", ""] {
         let invalid = supervisor.cas_task_request_changes(Parameters(
-            crate::tools::TaskRequestChangesRequest { class_audit: None,
+            crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
                 id: TASK.into(), reason: format!("merge_source={source}"),
             }
         )).await;
@@ -554,7 +568,7 @@ async fn request_changes_authorizes_only_pinned_release_import_cas_09f7() {
         assert!(still_parked.deliverables.authorized_merge_sources.is_empty());
     }
     let decision = text(supervisor.cas_task_request_changes(Parameters(
-        crate::tools::TaskRequestChangesRequest { class_audit: None,
+        crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
             id: TASK.into(),
             reason: format!("Merge the required sibling release batch; merge_source={approved}"),
         }
@@ -562,7 +576,7 @@ async fn request_changes_authorizes_only_pinned_release_import_cas_09f7() {
     assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Open, "{decision}");
     env.set("CAS_AGENT_ROLE", "worker");
     let started = text(f.core.cas_task_start_with_options(Parameters(
-        crate::tools::TaskStartRequest { id: TASK.into(), brief: Some(true), force: None }
+        crate::mcp::tools::TaskStartRequest { id: TASK.into(), brief: Some(true), force: None }
     )).await.unwrap());
     assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::InProgress, "{started}");
     // cas-c730 / GH #1912: start names the returned tip H-40 keeps, before proof work.
@@ -654,7 +668,7 @@ async fn first_park_import_grant_uses_syncing_store_cas_a7b5() {
     assert!(task_attribution::started_delivery(repo, &task).is_err());
     let supervisor = CasCore::with_daemon(cas_dir.clone(), None, None);
     supervisor.set_agent_id_for_testing("supervisor-session".into());
-    let request = |sha: &str| Parameters(crate::tools::TaskRequestChangesRequest { class_audit: None,
+    let request = |sha: &str| Parameters(crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
         id: TASK.into(),
         reason: format!("Reviewed epic import merge_source={sha}"),
     });
@@ -748,7 +762,7 @@ async fn merge_source_adopts_fast_forwarded_foreign_named_commit_cas_8144() {
     env.set("CAS_AGENT_ROLE", "supervisor");
     let supervisor = CasCore::with_daemon(cas_dir.clone(), None, None);
     supervisor.set_agent_id_for_testing("supervisor-session".into());
-    supervisor.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest { class_audit: None,
+    supervisor.cas_task_request_changes(Parameters(crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
         id: TASK.into(),
         reason: format!("Follow-up delivers the original fix merge_source={moved}"),
     })).await.unwrap();
@@ -1027,7 +1041,7 @@ async fn repark_target_sync_advances_anchor_and_merge_request_gh1355() {
         let output = text(result);
         let parked = tasks.get(TASK).unwrap();
         assert_eq!(parked.deliverables.factory_branch_anchor.as_deref(), Some(tip.as_str()), "{output}");
-        let service = crate::CasService::new(f.core, None);
+        let service = crate::mcp::CasService::new(f.core, None);
         let request = serde_json::from_value(serde_json::json!({
             "action": "message", "target": "supervisor", "task_id": TASK,
             "summary": "Merge current delivery", "message": "Merge the re-parked tip",
@@ -1086,7 +1100,7 @@ async fn released_request_changes_delivery_still_requires_merge_cas_915b() {
     supervisor.set_agent_id_for_testing("supervisor-session".into());
     env.set("CAS_AGENT_ROLE", "supervisor");
     supervisor
-        .cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest { class_audit: None,
+        .cas_task_request_changes(Parameters(crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
             id: TASK.into(),
             reason: "Correct the declined delivery before re-parking".into(),
         }))
@@ -1094,7 +1108,7 @@ async fn released_request_changes_delivery_still_requires_merge_cas_915b() {
         .unwrap();
     env.set("CAS_AGENT_ROLE", "worker");
     f.core
-        .cas_task_start_with_options(Parameters(crate::tools::TaskStartRequest {
+        .cas_task_start_with_options(Parameters(crate::mcp::tools::TaskStartRequest {
             id: TASK.into(),
             brief: Some(true),
             force: None,
@@ -1108,7 +1122,7 @@ async fn released_request_changes_delivery_still_requires_merge_cas_915b() {
     corrected.deliverables.parked_branch = Some(branch.clone());
     tasks.update(&corrected).unwrap();
     f.core
-        .cas_task_release(Parameters(crate::tools::TaskReleaseRequest {
+        .cas_task_release(Parameters(crate::mcp::tools::TaskReleaseRequest {
             task_id: TASK.into(),
             force: None,
         }))
@@ -1265,7 +1279,7 @@ async fn long_note_history_close_stays_well_under_the_tool_budget_cas_3b81() {
         task.notes.len()
     );
 
-    assert!(short_output.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{short_output}");
+    assert!(short_output.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{short_output}");
     assert!(
         elapsed < std::time::Duration::from_secs(15),
         "long-note close took {elapsed:?}; the tool budget is 55s"
@@ -1348,7 +1362,7 @@ async fn exact_terminal_evidence_waiver_still_records_park_cas_2de9() {
             prose.display().to_string(),
         ] {
             task.notes = format!("qa-bundle: {cited}");
-            let result = super::super::qa_evidence_gate::qa_evidence_close_gate_for_paths(
+            let result = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::qa_evidence_close_gate_for_paths(
                 &cas_dir,
                 &task,
                 f.dir.path(),
@@ -1725,7 +1739,7 @@ pub async fn parked_for(env: &mut TestEnvGuard, target: &str) -> (Recovery, CasC
 
 #[tokio::test]
 async fn merged_supervisor_close_with_expired_delivery_budget_refuses_cas_c129() {
-    use crate::tools::service::mutation_receipt;
+    use crate::mcp::tools::service::mutation_receipt;
     let mut env = TestEnvGuard::temp_home();
     let (fixture, supervisor, tasks) = parked_for(&mut env, "develop").await;
     merge_into(fixture.dir.path(), "develop", BRANCH, "Merge parked delivery");
@@ -1787,7 +1801,7 @@ async fn pr_into_develop_reconciles_through_post_merge_verifier_gh2282() {
 
 #[tokio::test]
 async fn reconcile_closes_landed_open_start_only_delivery() {
-    use crate::tools::core::task::list_ready_tasks;
+    use crate::mcp::tools::core::task::list_ready_tasks;
 
     let mut env = TestEnvGuard::temp_home();
     let (f, supervisor, tasks) = parked_for(&mut env, "main").await;
@@ -1965,7 +1979,7 @@ async fn peer_lane_review_binds_the_refreshed_pushed_tip_not_a_stale_cache_cas_6
         if remote_only {
             git(repo, &["branch", "-q", "-D", BRANCH]);
             assert_eq!(
-                super::peer_lane_tip(repo, &format!("origin/{BRANCH}"), cas_types::DeliveryMode::PushBranch),
+                crate::mcp::tools::core::task::lifecycle::close_ops::delivery_branch_resolution::peer_lane_tip(repo, &format!("origin/{BRANCH}"), cas_types::DeliveryMode::PushBranch),
                 Some(pushed.clone()),
             );
         } else {
@@ -2010,7 +2024,7 @@ async fn foreign_head_review_is_retired_not_merged_gh2280_cas_6c33() {
     git(repo, &["update-ref", "refs/remotes/origin/main", &f.final_tip]);
     git(repo, &["checkout", "-q", "-b", "supervisor/startup"]);
     let foreign = commit_file(repo, "settings.json", "chore: sync managed files");
-    let bound = crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_with_anchors(
+    let bound = crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_with_anchors(
         repo, repo, vec![foreign.clone()],
     ).unwrap();
     let dispatch = cas_store::create_verification_dispatch_bound(
@@ -2163,7 +2177,7 @@ async fn request_changes_on_in_progress_work_names_the_replayable_alternative_ca
     let before = serde_json::to_value(tasks.get(&task.id).unwrap()).unwrap();
 
     let reason = "split the migration from the handler change";
-    let refusal = core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
+    let refusal = core.cas_task_request_changes(Parameters(crate::mcp::tools::TaskRequestChangesRequest {
         class_audit: None, id: task.id.clone(), reason: reason.into(),
     })).await.expect_err("an in-progress task has no park to decline");
     assert_eq!(serde_json::to_value(tasks.get(&task.id).unwrap()).unwrap(), before);
@@ -2365,7 +2379,7 @@ async fn push_to_parked_branch_rebinds_candidate_and_wakes_supervisor_cas_30c2()
     assert_eq!(anchor(), repair);
     let second = cas_store::get_latest_verification_dispatch(&root, TASK).unwrap().unwrap();
     assert_ne!(second.id, first.id, "the review stayed on the superseded tip");
-    let candidate = crate::tools::core::workflow::premerge_verification::candidate_for_dispatch(&root, &second)
+    let candidate = crate::mcp::tools::core::workflow::premerge_verification::candidate_for_dispatch(&root, &second)
         .unwrap().expect("the new review has a candidate");
     assert_eq!(candidate.source_sha, repair);
     assert_eq!(wakes(&repair), 1);

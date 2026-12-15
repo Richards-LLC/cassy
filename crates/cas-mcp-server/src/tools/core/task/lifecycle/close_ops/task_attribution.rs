@@ -13,7 +13,7 @@ struct DeliveryRange {
 
 use super::delivery_git::text as git_text;
 
-pub(crate) struct StartedDelivery {
+pub struct StartedDelivery {
     pub branch: String,
     pub commits: Vec<String>,
 }
@@ -106,7 +106,7 @@ pub(crate) fn include_cycle_anchors(repo: &Path, task: &Task, identity: &mut Tas
     }
 }
 
-pub(crate) fn started_delivery(
+pub fn started_delivery(
     repo: &Path,
     task: &Task,
 ) -> Result<Option<StartedDelivery>, String> {
@@ -1061,7 +1061,7 @@ pub fn paths(
 /// ranges, so a gate can judge what this task's own segments introduced
 /// (including a same-task predecessor merge) without crediting target-sync
 /// or another task's merged work.
-pub(crate) fn range_bounds(
+pub fn range_bounds(
     repo: &Path,
     target: &str,
     window: &TaskCommitReceiptWindow,
@@ -2362,7 +2362,7 @@ fn draft_retired_by_delivery(
 /// A non-merge receipt can be integrated with a later task-owned QA
 /// resolution. Credit each path independently; a foreign resolution cannot
 /// enter this list and still requires the reviewed-drop exit.
-pub(super) fn ordinary_anchor_content_presence(
+pub fn ordinary_anchor_content_presence(
     repo: &Path,
     target: &str,
     anchor: &str,
@@ -2655,5 +2655,6 @@ fn git_diff_is_empty(repo: &Path, left: &str, right: &str, path: &str) -> Option
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod tests;

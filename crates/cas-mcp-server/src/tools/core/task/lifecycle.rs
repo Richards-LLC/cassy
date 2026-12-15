@@ -79,7 +79,7 @@ pub(crate) mod proof_scope;
 pub mod qa_dispatch;
 pub mod qa_impact;
 pub mod qa_evidence_gate;
-pub(crate) mod repository_proof;
+pub mod repository_proof;
 pub mod report_proof;
 pub mod review_loop;
 pub mod review_tier;
@@ -91,22 +91,17 @@ mod factory_branch;
 mod recall;
 mod start;
 #[cfg(test)]
-mod amendment_reassignment_tests;
-#[cfg(test)]
 mod demo_statement_gate_tests;
 #[cfg(test)]
 mod factory_epic_owner_tests;
 #[cfg(test)]
-mod preassigned_start_message_order_tests;
-#[cfg(test)]
-mod related_recall_response_tests;
-#[cfg(test)]
 mod reused_factory_branch_tests;
 
 pub(crate) use create::{resolve_factory_epic_owner, validate_demo_statement_requirement};
+pub use create::{DUPLICATE_TITLE_SIMILARITY_THRESHOLD, title_similarity};
 use create::{
-    DUPLICATE_TITLE_SIMILARITY_THRESHOLD, is_generic_task_token, open_task_similarity, overlap_description,
-    recent_other_epic_planner, title_similarity, validate_parent_blockers,
+    is_generic_task_token, open_task_similarity, overlap_description,
+    recent_other_epic_planner, validate_parent_blockers,
 };
 pub(crate) use factory_branch::initial_factory_branch_reset_target;
 use factory_branch::{
@@ -114,11 +109,11 @@ use factory_branch::{
     occupied_lane_refusal, parked_tip_target_conflicts, publish_parked_delivery_branch,
     reconcile_reused_factory_branch, restore_removed_worker_checkout,
 };
-#[cfg(test)]
-use factory_branch::worker_start_target_base;
-pub(crate) use recall::task_recall_query;
-#[cfg(test)]
-use recall::{RELATED_RECALL_CHAR_CAP, RELATED_RECALL_LIMIT};
+#[cfg(any(test, feature = "test-support"))]
+pub use factory_branch::worker_start_target_base;
+pub use recall::task_recall_query;
+#[cfg(any(test, feature = "test-support"))]
+pub use recall::{RELATED_RECALL_CHAR_CAP, RELATED_RECALL_LIMIT};
 use start::{no_code_external_ref_guidance, peer_claim_refusal, shared_epic_note, start_guidance};
 
 // The create and start bodies stay in this file: gate-audit-authority-baseline.json
@@ -127,7 +122,7 @@ impl CasCore {
     // gate-audit[supervisor_override]: bypass G-130 The missing-demo waiver uses the same policy validator for attribution.
     // gate-audit[confirm_warning]: bypass G-147,G-148 Explicitly accepts a measured competing plan or duplicate create refusal.
     // gate-audit[override_grant]: selector Newly issued source-claim approval from G-133; final creation response retains its tag.
-    pub(crate) async fn cas_task_create_with_delivery_mode(
+    pub async fn cas_task_create_with_delivery_mode(
         &self,
         req: TaskCreateRequest,
         target_repo: Option<&str>,

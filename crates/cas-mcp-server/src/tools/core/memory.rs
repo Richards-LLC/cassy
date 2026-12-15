@@ -1525,16 +1525,13 @@ mod handoff_update_tests {
     }
 }
 
-#[cfg(test)]
-mod secret_refusal_tests {
+/// Memory fixtures shared with the `cas` application's MCP tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod secret_refusal_fixtures {
     use super::*;
     use crate::test_env_guard::TestEnvGuard;
 
-    fn token(separator: char) -> String {
-        format!("sk{separator}live{separator}{}", "a1B2c3D4e5".repeat(4))
-    }
-
-    fn remember(content: &str, title: Option<&str>) -> RememberRequest {
+    pub fn remember(content: &str, title: Option<&str>) -> RememberRequest {
         RememberRequest {
             scope: "project".into(),
             content: content.into(),
@@ -1552,11 +1549,21 @@ mod secret_refusal_tests {
         }
     }
 
-    fn fixture() -> (TestEnvGuard, tempfile::TempDir, CasCore) {
+    pub fn fixture() -> (TestEnvGuard, tempfile::TempDir, CasCore) {
         let env = TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         (env, temp, CasCore::with_daemon(root, None, None))
+    }
+}
+
+#[cfg(test)]
+mod secret_refusal_tests {
+    use super::*;
+    use super::secret_refusal_fixtures::{fixture, remember};
+
+    fn token(separator: char) -> String {
+        format!("sk{separator}live{separator}{}", "a1B2c3D4e5".repeat(4))
     }
 
     fn assert_refusal(error: &McpError, field: &str, value: &str) {
@@ -1585,18 +1592,6 @@ mod secret_refusal_tests {
             assert_refusal(&in_title, "title", &value);
         }
         assert!(core.open_store().unwrap().list().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn remember_keeps_an_ordinary_memory_with_a_redaction_placeholder_cas_7c32() {
-        let (_env, _temp, core) = fixture();
-        core.cas_remember(Parameters(remember(
-            "Authorization: REDACTED\nCookie: [REDACTED]\nthe keys live in the secret store",
-            None,
-        )))
-        .await
-        .expect("a redaction placeholder is not a secret");
-        assert_eq!(core.open_store().unwrap().list().unwrap().len(), 1);
     }
 
     #[tokio::test]

@@ -291,7 +291,7 @@ pub(crate) fn remote_branch_name(branch: &str) -> &str {
 /// and `origin/` ref can be older than what the peer pushed, so neither is
 /// ever the review boundary, and a failed refresh binds no lane at all. A
 /// `local_merge` lane, or a project with no origin, is authoritative locally.
-pub(super) fn peer_lane_tip(
+pub fn peer_lane_tip(
     repo: &std::path::Path,
     branch: &str,
     delivery_mode: cas_types::DeliveryMode,

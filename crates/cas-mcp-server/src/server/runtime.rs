@@ -965,13 +965,13 @@ pub async fn write_proxy_catalog_cache(
 #[cfg(feature = "mcp-proxy")]
 const PROXY_CACHE_LOCK: &str = ".proxy_snapshot.lock";
 #[cfg(feature = "mcp-proxy")]
-const PROXY_SNAPSHOT_CACHE: &str = "proxy_snapshot.json";
+pub const PROXY_SNAPSHOT_CACHE: &str = "proxy_snapshot.json";
 #[cfg(feature = "mcp-proxy")]
 const PROXY_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "mcp-proxy")]
 const MAX_PROXY_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 #[cfg(feature = "mcp-proxy")]
-const PROXY_SNAPSHOT_MAX_AGE_MS: u64 = 120_000;
+pub const PROXY_SNAPSHOT_MAX_AGE_MS: u64 = 120_000;
 
 #[cfg(feature = "mcp-proxy")]
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -1039,7 +1039,7 @@ impl std::fmt::Display for ProxySnapshotReadError {
 impl std::error::Error for ProxySnapshotReadError {}
 
 #[cfg(feature = "mcp-proxy")]
-fn with_proxy_cache_lock<T>(
+pub fn with_proxy_cache_lock<T>(
     cas_root: &std::path::Path,
     exclusive: bool,
     operation: impl FnOnce() -> std::io::Result<T>,
@@ -1075,7 +1075,7 @@ fn atomic_write_proxy_cache_file(
 }
 
 #[cfg(feature = "mcp-proxy")]
-fn atomic_write_proxy_cache_file_with(
+pub fn atomic_write_proxy_cache_file_with(
     cas_root: &std::path::Path,
     name: &str,
     bytes: &[u8],
@@ -1111,7 +1111,7 @@ fn atomic_write_proxy_cache_file_with(
 }
 
 #[cfg(feature = "mcp-proxy")]
-fn publish_proxy_snapshot(
+pub fn publish_proxy_snapshot(
     cas_root: &std::path::Path,
     snapshot: &ProxySnapshotCache,
 ) -> std::io::Result<()> {
@@ -1137,14 +1137,14 @@ fn publish_proxy_snapshot(
 }
 
 #[cfg(feature = "mcp-proxy")]
-fn now_millis() -> Result<u64, std::time::SystemTimeError> {
+pub fn now_millis() -> Result<u64, std::time::SystemTimeError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
 }
 
 #[cfg(feature = "mcp-proxy")]
-fn next_proxy_generation(generated_at_ms: u64) -> String {
+pub fn next_proxy_generation(generated_at_ms: u64) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static GENERATION_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -1504,7 +1504,7 @@ fn empty_health(generated_at_ms: u64) -> cmcp_core::ProxyHealthSnapshot {
 }
 
 #[cfg(feature = "mcp-proxy")]
-fn publish_non_live_proxy_snapshot(
+pub fn publish_non_live_proxy_snapshot(
     cas_root: &std::path::Path,
     config: Option<&cmcp_core::config::Config>,
     state: ProxySnapshotState,
@@ -1561,105 +1561,6 @@ pub async fn write_proxy_health_cache(cas_root: &std::path::Path, engine: &cmcp_
 // =============================================================================
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "mcp-proxy")]
-    #[test]
-    fn worker_proxy_strips_denied_literal_stdio_env_before_connect_and_reload_gh_1047() {
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let project = tempfile::tempdir().unwrap();
-        let root = project.path().join(".cas");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join("config.toml"),
-            "[factory]\nsupervisor_only_env = ['DENIED_LITERAL_FIXTURE_TOKEN']\n",
-        ).unwrap();
-        std::fs::write(root.join("proxy.toml"), r#"
-allowlist = ["allowed-fixture.*"]
-[servers.allowed-fixture]
-transport = "stdio"
-command = "never-executed-fixture"
-env = { DENIED_LITERAL_FIXTURE_TOKEN = "synthetic-denied", ALLOWED_LITERAL_FIXTURE = "synthetic-allowed" }
-"#).unwrap();
-        env.remove("DENIED_LITERAL_FIXTURE_TOKEN");
-        env.set("CAS_AGENT_ROLE", "worker");
-        for _ in 0..2 {
-            let worker = super::load_proxy_config_for_process(&root).unwrap();
-            let cmcp_core::config::ServerConfig::Stdio { env, .. } =
-                &worker.servers["allowed-fixture"] else { panic!("stdio fixture retained") };
-            assert!(!env.contains_key("DENIED_LITERAL_FIXTURE_TOKEN"));
-            assert_eq!(env.get("ALLOWED_LITERAL_FIXTURE").map(String::as_str), Some("synthetic-allowed"));
-        }
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        let supervisor = super::load_proxy_config_for_process(&root).unwrap();
-        let cmcp_core::config::ServerConfig::Stdio { env, .. } =
-            &supervisor.servers["allowed-fixture"] else { panic!("stdio fixture retained") };
-        assert_eq!(env.get("DENIED_LITERAL_FIXTURE_TOKEN").map(String::as_str), Some("synthetic-denied"));
-        assert_eq!(env.get("ALLOWED_LITERAL_FIXTURE").map(String::as_str), Some("synthetic-allowed"));
-    }
-
-    #[cfg(feature = "mcp-proxy")]
-    #[test]
-    fn worker_proxy_filters_boot_and_reload_config_preserving_supervisor_gh_1047() {
-        // A runner may inherit an XDG directory with unrelated machine upstreams.
-        let inherited = tempfile::tempdir().unwrap();
-        let user_proxy = inherited.path().join("code-mode-mcp/config.toml");
-        std::fs::create_dir_all(user_proxy.parent().unwrap()).unwrap();
-        std::fs::write(
-            &user_proxy,
-            "[servers.review]\ntransport = 'http'\n\
-             url = 'https://review.invalid/mcp'\n\
-             auth = 'env:CAS_7401_MISSING_REVIEW_KEY'\n",
-        )
-        .unwrap();
-        let _ambient =
-            crate::test_env_guard::AmbientEnvRestore::set("XDG_CONFIG_HOME", inherited.path());
-        // The shared guard redirects XDG and scrubs provider credentials;
-        // keep the poisoned ambient config above to prove that boundary.
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join(".cas");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("config.toml"), "[factory]\nsupervisor_only_mcp = [\"vercel\", \"neon\"]\nsupervisor_only_env = [\"VERCEL_TOKEN\", \"NEON_API_KEY\"]\n").unwrap();
-        std::fs::write(root.join("proxy.toml"), r#"
-allowlist = ["vercel.*", "neon.*", "context7.*"]
-[servers.vercel]
-transport = "http"
-url = "https://vercel.invalid/mcp"
-[servers.neon]
-transport = "http"
-url = "https://neon.invalid/mcp"
-[servers.context7]
-transport = "http"
-url = "https://context7.invalid/mcp"
-"#).unwrap();
-        env.set("CAS_AGENT_ROLE", "worker");
-        for _ in 0..2 {
-            let worker = super::load_proxy_config_for_process(&root).unwrap();
-            assert_eq!(worker.servers.keys().cloned().collect::<Vec<_>>(), ["context7"]);
-            assert!(worker.allowlist.iter().all(|route| route.server == "context7"));
-        }
-        let snapshot = root.join(super::PROXY_SNAPSHOT_CACHE);
-        std::fs::write(&snapshot, "supervisor-health-sentinel").unwrap();
-        super::write_empty_proxy_snapshot_cache(&root).unwrap();
-        assert_eq!(std::fs::read_to_string(snapshot).unwrap(), "supervisor-health-sentinel");
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        let supervisor = super::load_proxy_config_for_process(&root).unwrap();
-        assert!(supervisor.servers.contains_key("vercel") && supervisor.servers.contains_key("neon"));
-        let core = super::CasCore::with_daemon(root.clone(), None, None);
-        core.register_agent("registered-supervisor".into(), "supervisor-fixture".into(), None).unwrap();
-        let agents = core.open_agent_store().unwrap();
-        let mut agent = agents.get("registered-supervisor").unwrap();
-        agent.role = crate::types::AgentRole::Supervisor;
-        agents.update(&agent).unwrap();
-        env.set("CAS_SESSION_ID", "registered-supervisor");
-        env.set("CAS_AGENT_ROLE", "worker");
-        assert!(super::load_proxy_config_for_process(&root).unwrap().servers.contains_key("vercel"),
-            "durable supervisor registration wins over a stale launch stamp");
-        agent.role = crate::types::AgentRole::Worker;
-        agents.update(&agent).unwrap();
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        assert!(!super::load_proxy_config_for_process(&root).unwrap().servers.contains_key("vercel"),
-            "registered workers cannot acquire supervisor upstreams through an environment stamp");
-    }
     #[tokio::test]
     async fn cas_8095_team_only_startup_without_team_refuses_before_network() {
         let server = wiremock::MockServer::start().await;
@@ -1992,94 +1893,6 @@ url = "https://context7.invalid/mcp"
     }
 
     #[cfg(feature = "mcp-proxy")]
-    #[tokio::test(flavor = "current_thread")]
-    async fn empty_proxy_state_clears_stale_catalog_and_writes_health() {
-        let tmp = TempDir::new().unwrap();
-        let cas_root = tmp.path();
-        let home = tmp.path().join("home");
-        let config_home = home.join(".config");
-        std::fs::create_dir_all(&config_home).unwrap();
-        let _env = TestEnvGuard::with_optional_vars(&[
-            ("HOME", Some(home.to_str().unwrap())),
-            ("XDG_CONFIG_HOME", Some(config_home.to_str().unwrap())),
-        ]);
-        std::fs::write(cas_root.join("proxy_catalog.json"), r#"{"stale":["tool"]}"#).unwrap();
-        std::fs::write(
-            cas_root.join("proxy_health.json"),
-            r#"{"session_id":"proxy-1","generated_at_ms":1,"healthy":1,"degraded":0,"servers":[{"name":"stale","transport":"http","state":"healthy","attempts":1,"consecutive_failures":0,"tool_count":1,"last_error_code":null,"last_attempt_at_ms":1,"next_retry_at_ms":null}]}"#,
-        )
-        .unwrap();
-
-        super::write_empty_proxy_snapshot_cache(cas_root).unwrap();
-
-        let catalog: serde_json::Value =
-            serde_json::from_slice(&super::read_proxy_catalog_cache(cas_root).unwrap()).unwrap();
-        assert_eq!(catalog, serde_json::json!({}));
-
-        let health: serde_json::Value =
-            serde_json::from_slice(&super::read_proxy_health_cache(cas_root).unwrap()).unwrap();
-        assert_eq!(health["healthy"], 0);
-        assert_eq!(health["degraded"], 0);
-        assert!(
-            health["session_id"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty())
-        );
-        assert_eq!(health["servers"], serde_json::json!([]));
-    }
-
-    #[cfg(feature = "mcp-proxy")]
-    #[test]
-    fn failed_manifest_commit_never_exposes_mixed_compatibility_members() {
-        let tmp = TempDir::new().unwrap();
-        let cas_root = tmp.path();
-        let home = tmp.path().join("home");
-        let config_home = home.join(".config");
-        std::fs::create_dir_all(&config_home).unwrap();
-        let _env = TestEnvGuard::with_optional_vars(&[
-            ("HOME", Some(home.to_str().unwrap())),
-            ("XDG_CONFIG_HOME", Some(config_home.to_str().unwrap())),
-        ]);
-        let config = cmcp_core::config::Config::default();
-        super::publish_non_live_proxy_snapshot(
-            cas_root,
-            Some(&config),
-            super::ProxySnapshotState::Empty,
-            None,
-        )
-        .unwrap();
-        let old = super::read_proxy_snapshot_cache(cas_root).unwrap();
-        let mut replacement = old.clone();
-        replacement.generated_at_ms += 1;
-        replacement.generation = super::next_proxy_generation(replacement.generated_at_ms);
-        replacement.health.generated_at_ms = replacement.generated_at_ms;
-        replacement.health.session_id = "proxy-replacement".to_string();
-        let bytes = serde_json::to_vec_pretty(&replacement).unwrap();
-
-        let error = super::with_proxy_cache_lock(cas_root, true, || {
-            // Simulate the historical first member changing before the
-            // authoritative manifest commit is interrupted.
-            std::fs::write(cas_root.join("proxy_catalog.json"), br#"{"new":["tool"]}"#)?;
-            super::atomic_write_proxy_cache_file_with(
-                cas_root,
-                super::PROXY_SNAPSHOT_CACHE,
-                &bytes,
-                |_| Err(std::io::Error::other("injected before manifest commit")),
-            )
-        })
-        .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Other);
-
-        let observed = super::read_proxy_snapshot_cache(cas_root).unwrap();
-        assert_eq!(observed.generation, old.generation);
-        assert_eq!(observed.health.session_id, old.health.session_id);
-        super::publish_proxy_snapshot(cas_root, &replacement).unwrap();
-        let recovered = super::read_proxy_snapshot_cache(cas_root).unwrap();
-        assert_eq!(recovered.generation, replacement.generation);
-        assert_eq!(recovered.generated_at_ms, replacement.generated_at_ms);
-    }
-
-    #[cfg(feature = "mcp-proxy")]
     #[test]
     fn legacy_or_incomplete_members_are_never_authoritative() {
         let tmp = TempDir::new().unwrap();
@@ -2153,69 +1966,6 @@ url = "https://context7.invalid/mcp"
         for forbidden in ["unsafe/name", "example.invalid", "first-secret"] {
             assert!(!first_fingerprint.contains(forbidden));
         }
-    }
-
-    #[cfg(feature = "mcp-proxy")]
-    #[test]
-    fn expired_or_future_manifest_is_fail_honest_when_configuration_is_unchanged() {
-        let tmp = TempDir::new().unwrap();
-        let home = tmp.path().join("home");
-        let config_home = home.join(".config");
-        std::fs::create_dir_all(&config_home).unwrap();
-        let _env = TestEnvGuard::with_optional_vars(&[
-            ("HOME", Some(home.to_str().unwrap())),
-            ("XDG_CONFIG_HOME", Some(config_home.to_str().unwrap())),
-        ]);
-        let mut config = cmcp_core::config::Config::default();
-        config.add_server(
-            "optional".to_string(),
-            cmcp_core::config::ServerConfig::Http {
-                url: "https://example.invalid/mcp".to_string(),
-                auth: None,
-                headers: std::collections::HashMap::new(),
-                oauth: false,
-            },
-        );
-        config.save_to(&tmp.path().join("proxy.toml")).unwrap();
-        super::publish_non_live_proxy_snapshot(
-            tmp.path(),
-            Some(&config),
-            super::ProxySnapshotState::Ready,
-            None,
-        )
-        .unwrap();
-        let mut snapshot = super::read_proxy_snapshot_cache(tmp.path()).unwrap();
-        snapshot.generated_at_ms = super::now_millis()
-            .unwrap()
-            .saturating_sub(super::PROXY_SNAPSHOT_MAX_AGE_MS + 1);
-        snapshot.health.generated_at_ms = snapshot.generated_at_ms;
-        std::fs::write(
-            tmp.path().join(super::PROXY_SNAPSHOT_CACHE),
-            serde_json::to_vec(&snapshot).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            super::read_proxy_snapshot_cache(tmp.path())
-                .unwrap_err()
-                .kind,
-            super::ProxySnapshotReadErrorKind::ConfigMismatch
-        );
-
-        // Stay a full minute beyond the accepted 30s skew so serialization,
-        // filesystem I/O, and scheduler delay cannot cross the boundary.
-        snapshot.generated_at_ms = super::now_millis().unwrap().saturating_add(90_000);
-        snapshot.health.generated_at_ms = snapshot.generated_at_ms;
-        std::fs::write(
-            tmp.path().join(super::PROXY_SNAPSHOT_CACHE),
-            serde_json::to_vec(&snapshot).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            super::read_proxy_snapshot_cache(tmp.path())
-                .unwrap_err()
-                .kind,
-            super::ProxySnapshotReadErrorKind::Invalid
-        );
     }
 
     /// When CLAUDE_PROJECT_DIR is set to a directory that contains a `.cas/`,

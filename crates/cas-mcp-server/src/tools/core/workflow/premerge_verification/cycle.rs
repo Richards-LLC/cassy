@@ -88,7 +88,7 @@ pub fn receipt_cycle(
     }
 }
 
-pub(crate) fn boundary(
+pub fn boundary(
     root: &Path,
     task: &Task,
     proof: RepositoryProofBoundary,
@@ -129,7 +129,7 @@ impl ReviewedScope {
     }
 }
 
-pub(crate) fn stamp(conn: &Connection, verdict: &str) -> Result<Option<Stamp>, String> {
+pub fn stamp(conn: &Connection, verdict: &str) -> Result<Option<Stamp>, String> {
     if !conn
         .table_exists(None, "events")
         .map_err(|e| e.to_string())?

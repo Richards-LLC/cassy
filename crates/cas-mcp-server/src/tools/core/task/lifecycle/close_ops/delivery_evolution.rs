@@ -4,11 +4,11 @@ use std::path::Path;
 use crate::bounded_process::Command;
 use super::epic_measurement::CommandExt as _;
 
-#[cfg(test)]
-pub(super) static USE_SHARED_WALK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+#[cfg(any(test, feature = "test-support"))]
+pub static USE_SHARED_WALK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-#[cfg(test)]
-static USE_PARALLEL_PROOF_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+#[cfg(any(test, feature = "test-support"))]
+pub static USE_PARALLEL_PROOF_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 #[cfg(test)]
 #[path = "delivery_evolution_tests.rs"]
@@ -690,7 +690,7 @@ fn parallel_edit_proofs(
 ) -> Result<ParallelEdits, String> {
     positions.sort_unstable();
     positions.dedup();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if !USE_PARALLEL_PROOF_CACHE.load(std::sync::atomic::Ordering::Relaxed) {
         return parallel_edit_proofs_uncached(repo, base, other, path, context, changes, &positions);
     }
@@ -1122,7 +1122,7 @@ fn advance(
 /// only surviving parent content counts, including an exact additive list
 /// union proved against both parents' edits of the same merge-base line.
 /// `None` leaves binary/deletion-only patches to the reverse-patch proof.
-pub(super) fn line_content_presence(
+pub fn line_content_presence(
     repo: &Path,
     parent: &str,
     delivery: &str,
@@ -1253,8 +1253,8 @@ fn commit_of(repo: &Path, reference: &str) -> Option<String> {
 
 /// Forget every memoized walk answer and parallel-edit proof, so a test
 /// can walk again from scratch.
-#[cfg(test)]
-pub(super) fn forget_walks() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_walks() {
     if let Some(walks) = WALKS.get() {
         walks.lock().unwrap().clear();
     }
@@ -1328,10 +1328,10 @@ fn line_content_presence_impl(
 
 /// The ancestry walk of one release member's delivered path, keyed exactly as
 /// `line_content_presence` memoizes it.
-pub(super) struct LineRequest {
-    pub(super) parent: String,
-    pub(super) delivery: String,
-    pub(super) path: String,
+pub struct LineRequest {
+    pub parent: String,
+    pub delivery: String,
+    pub path: String,
 }
 
 /// cas-0e29e: a release judges its members one at a time, and each member's
@@ -1342,8 +1342,8 @@ pub(super) struct LineRequest {
 /// first. Each path is then walked once to `target`, carrying every member's
 /// owners (`walk_owner_groups`), and every answer is memoized under the key
 /// its member's own call reads. Errors stay unmemoized, as for a single walk.
-pub(super) fn prewalk_line_content_presence(repo: &Path, target: &str, requests: &[LineRequest]) {
-    #[cfg(test)]
+pub fn prewalk_line_content_presence(repo: &Path, target: &str, requests: &[LineRequest]) {
+    #[cfg(any(test, feature = "test-support"))]
     if !USE_SHARED_WALK.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -1987,8 +1987,8 @@ fn walk_owners(
         .unwrap_or_default())
 }
 
-#[cfg(test)]
-pub(super) static EDGE_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(any(test, feature = "test-support"))]
+pub static EDGE_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// One owner group's state on a commit, per walked group; `None` where the
 /// commit is not on that group's `start..target` ancestry path.
@@ -2149,7 +2149,7 @@ fn walk_owner_groups(
                 }
                 continue;
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             EDGE_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let batched = patches
                 .as_ref()

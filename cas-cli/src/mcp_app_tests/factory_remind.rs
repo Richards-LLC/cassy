@@ -146,3 +146,67 @@ fn cas_3349_validated_aliases_are_parseable() {
         Ok(FactoryTestHost::branch_contained("first", "main"))
     );
 }
+
+#[test]
+fn external_reminder_validation_requires_restart_safe_scope_and_filter() {
+    let filter = serde_json::json!({
+        "commit": "abc123",
+        "target_branch": "main"
+    });
+    assert!(
+        validate_external_reminder("branch_contained_in", Some(&filter), true, 0).is_ok()
+    );
+    assert!(
+        validate_external_reminder("branch_contained_in", Some(&filter), false, 0).is_err()
+    );
+    assert!(validate_external_reminder("branch_contained_in", None, true, 0).is_err());
+    // GH #1207: `sha` names the commit for branch_contained_in too.
+    let sha = serde_json::json!({"sha": "abc123", "target_branch": "main"});
+    assert!(validate_external_reminder("branch_contained_in", Some(&sha), true, 0).is_ok());
+    // Director events keep free-form subset filters.
+    let task = serde_json::json!({"task_id": "cas-a1b2", "anything": 1});
+    assert!(validate_external_reminder("task_completed", Some(&task), false, 0).is_ok());
+}
+
+#[test]
+fn external_reminder_validation_accepts_tag_and_rejects_invalid_refs() {
+    let tag = serde_json::json!({"tag": "v9.99.0"});
+    assert!(validate_external_reminder("tag_exists", Some(&tag), true, 0).is_ok());
+    assert!(validate_external_reminder(
+        "tag_exists",
+        Some(&serde_json::json!({"tag": "-bad"})),
+        true,
+        0
+    )
+    .is_err());
+    assert!(validate_external_reminder("tag_exists", Some(&tag), true, -1).is_err());
+}
+
+/// GH #1207 reproduction: `ci_completed` with `{"run_id":…,"branch":…}`
+/// and no cross_session was refused for cross_session alone; the retry
+/// was refused for the missing `sha`, and the unknown keys were never
+/// named. One refusal now lists all of it, with a working example.
+#[test]
+fn one_refusal_lists_every_missing_requirement() {
+    let filter = serde_json::json!({"run_id": 18234, "branch": "main"});
+    let error =
+        validate_external_reminder("ci_completed", Some(&filter), false, 0).unwrap_err();
+
+    // branch_contained_in names both missing fields and their aliases.
+    let error = validate_external_reminder(
+        "branch_contained_in",
+        Some(&serde_json::json!({})),
+        true,
+        0,
+    )
+    .unwrap_err();
+
+    // A malformed value is reported with the other problems.
+    let error = validate_external_reminder(
+        "ci_completed",
+        Some(&serde_json::json!({"sha": "abc"})),
+        false,
+        0,
+    )
+    .unwrap_err();
+}

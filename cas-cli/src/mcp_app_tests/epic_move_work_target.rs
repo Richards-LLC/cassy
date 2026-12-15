@@ -1,7 +1,11 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/update/epic_move_work_target_tests.rs` that need the `cas` application.
+//!
 //! cas-c85e (GH #997): `task update epic=` moves the delivery target with
 //! the task, so worktree_merge never inherits a stale trunk target.
-use super::*;
+use crate::mcp::CasCore;
+use crate::mcp::tools::types::{DependencyRequest, TaskUpdateRequest};
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType, WorkTarget};
+use rmcp::handler::server::wrapper::Parameters;
 use tempfile::TempDir;
 
 const REPO: &str = "project:cas-c85e";
@@ -367,7 +371,7 @@ async fn dep_add_parent_moves_a_trunk_fallback_onto_a_lane_targeted_epic_cas_6fb
         target_branch: branch.into(),
     };
     assert!(
-        crate::tools::core::task::repo_context::resolve_repo_context(&cas_dir, &at("main")).is_ok(),
+        crate::mcp::tools::core::task::repo_context::resolve_repo_context(&cas_dir, &at("main")).is_ok(),
         "precondition: the fixture project resolves"
     );
 

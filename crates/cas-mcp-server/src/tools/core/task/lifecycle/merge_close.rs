@@ -15,7 +15,7 @@ use super::close_ops::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close};
 const NO_DELIVERY_CLOSE_HELD: &str = "CASSY NO-DELIVERY CLOSE HELD on dispatch";
 
 /// The latest recorded gate holding Cassy's no-delivery close of `dispatch_id`.
-pub(crate) fn no_delivery_close_hold<'a>(notes: &'a str, dispatch_id: &str) -> Option<&'a str> {
+pub fn no_delivery_close_hold<'a>(notes: &'a str, dispatch_id: &str) -> Option<&'a str> {
     let marker = format!("{NO_DELIVERY_CLOSE_HELD} {dispatch_id}: ");
     notes.lines().rev().find_map(|line| line.split_once(marker.as_str()).map(|(_, reason)| reason.trim()))
 }
@@ -1213,11 +1213,12 @@ impl CasCore {
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod tests {
     use super::*;
 
-    fn git(repo: &std::path::Path, args: &[&str]) -> String {
+    pub fn git(repo: &std::path::Path, args: &[&str]) -> String {
         let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
@@ -1268,44 +1269,6 @@ mod tests {
         assert!(detail.contains(command));
         assert_eq!(note.lines().count(), 1);
         assert!(note.chars().count() <= 800, "{note}");
-    }
-
-    #[test]
-    fn automatic_post_merge_recovery_keeps_delivery_and_notifies_supervisor_once_cas_5bbe() {
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        env.set("CAS_FACTORY_SESSION", "recovery-session");
-        let repo = tempfile::tempdir().unwrap();
-        git(repo.path(), &["init", "-q", "-b", "main"]);
-        git(repo.path(), &["commit", "-q", "--allow-empty", "-m", "delivery"]);
-        let head = git(repo.path(), &["rev-parse", "HEAD"]);
-        let root = crate::store::init_cas_dir(repo.path()).unwrap();
-        let agents = crate::store::open_agent_store(&root).unwrap();
-        for (id, name, role) in [("sup-id", "supervisor", cas_types::AgentRole::Supervisor),
-            ("worker-id", "worker", cas_types::AgentRole::Worker)] {
-            let mut agent = cas_types::Agent::new_with_role(id.into(), name.into(), role);
-            agent.factory_session = Some("recovery-session".into());
-            agents.register(&agent).unwrap();
-        }
-        let mut task = Task::new("cas-recovery".into(), "parked delivery".into());
-        task.status = TaskStatus::AwaitingMerge;
-        task.assignee = Some("worker".into());
-        task.deliverables.factory_branch_anchor = Some(head.clone());
-        task.deliverables.green_merge_commit = Some(head);
-        task.deliverables.parked_branch = Some("factory/worker".into());
-        let tasks = crate::store::open_task_store(&root).unwrap();
-        tasks.add(&task).unwrap();
-        let core = CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing("sup-id".into());
-        for _ in 0..2 {
-            core.return_merged_delivery_for_source_fix(&task, repo.path(), "main", "upkeep refusal");
-        }
-        let after = tasks.get(&task.id).unwrap();
-        assert_eq!(after.status, TaskStatus::AwaitingMerge);
-        assert_eq!(serde_json::to_value(&after.deliverables).unwrap(), serde_json::to_value(&task.deliverables).unwrap());
-        let rows = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].target, "supervisor");
-        assert_eq!(rows[0].factory_session.as_deref(), Some("recovery-session"));
     }
 
     /// cas-e9d6: agents share one Git identity, so a tip someone else pushed

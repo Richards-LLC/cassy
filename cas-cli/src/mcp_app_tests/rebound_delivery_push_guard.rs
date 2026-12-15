@@ -4,7 +4,7 @@ use cas_types::TaskStatus;
 use rmcp::handler::server::wrapper::Parameters;
 
 use crate::mcp::CasCore;
-use crate::mcp::tools::core::task::lifecycle::close_ops::recovery_delivery_tests::{
+use crate::mcp_app_tests::recovery_delivery::{
     BRANCH, TASK, WORKER, close, commit_file, fixture_with_surface, git, start_on_lane,
 };
 use crate::store::{open_agent_store, open_task_store};

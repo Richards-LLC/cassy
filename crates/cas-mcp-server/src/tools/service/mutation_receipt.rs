@@ -52,7 +52,7 @@ pub(crate) fn current() -> Option<Arc<Receipt>> {
 /// is carried over explicitly: the mutation receipt, and the caller's
 /// recovery-guidance context, without which a close's guidance named the
 /// process's own harness instead of the caller's (cas-0081d).
-pub(crate) async fn run_on_blocking_pool<F, T>(future: F) -> Result<T, tokio::task::JoinError>
+pub async fn run_on_blocking_pool<F, T>(future: F) -> Result<T, tokio::task::JoinError>
 where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,

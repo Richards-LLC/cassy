@@ -6,7 +6,7 @@ use super::*;
 impl CasCore {
     /// Resolve worker ownership synchronously so candidate Task values do not
     /// enlarge the async merge future or its transactional callers' stacks.
-    pub(super) fn parked_delivery_for_worker(&self, id: &str) -> Result<(Box<cas_types::Task>, String), McpError> {
+    pub fn parked_delivery_for_worker(&self, id: &str) -> Result<(Box<cas_types::Task>, String), McpError> {
         let agents = self.open_agent_store()?;
         let token = id.strip_prefix("factory/").unwrap_or(id);
         let worker = agents.get(token).ok().map(|agent| agent.name)
@@ -57,7 +57,7 @@ impl CasCore {
 
 
 
-    pub(super) fn started_task_merge_source(
+    pub fn started_task_merge_source(
         &self,
         repo: &Path,
         task: Option<&cas_types::Task>,
@@ -192,7 +192,7 @@ impl CasCore {
         })))
     }
 
-    pub(super) fn task_merge_source(
+    pub fn task_merge_source(
         &self,
         manager: &crate::worktree::WorktreeManager,
         task: Option<&cas_types::Task>,
@@ -309,7 +309,7 @@ impl CasCore {
     /// Recover a retired delivery through task and supervisor authority.
     /// Local deliveries use their local ref; pushed branches are materialized
     /// for the existing CI gates without overwriting divergent local refs.
-    pub(super) fn prepare_remote_merge_source(
+    pub fn prepare_remote_merge_source(
         &self,
         manager: &crate::worktree::WorktreeManager,
         task: Option<&cas_types::Task>,

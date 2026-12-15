@@ -13,7 +13,7 @@ use super::{CasService, mutation_receipt::Receipt};
 use crate::tools::core::workflow::premerge_verification as premerge;
 
 type ToolResult = Result<CallToolResult, rmcp::ErrorData>;
-type Joined = Result<ToolResult, tokio::task::JoinError>;
+pub type Joined = Result<ToolResult, tokio::task::JoinError>;
 
 pub(super) enum Admission {
     Start(MutationResponseReceipt),
@@ -501,7 +501,7 @@ fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {
     Some((dispatch, error.data.as_ref().and_then(|data| data["production_batch_qa"].as_str())))
 }
 
-fn hold_needs_no_action(joined: &Joined) -> bool {
+pub fn hold_needs_no_action(joined: &Joined) -> bool {
     let data = match joined {
         Ok(Err(error)) => error.data.as_ref(),
         Ok(Ok(result)) => result.structured_content.as_ref(),
@@ -549,33 +549,4 @@ fn persist_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn held(data: Value) -> Joined {
-        Ok(Err(rmcp::ErrorData::invalid_params("task cas-x: merge held", Some(data))))
-    }
-
-    #[test]
-    fn only_a_hold_with_no_outstanding_action_is_quiet() {
-        let queued = {
-            let mut result = CallToolResult::success(vec![]);
-            result.structured_content = Some(json!({"reason": crate::factory_ci_retry::PR_MERGE_QUEUED}));
-            Ok(Ok(result))
-        };
-        let cases = [
-            (held(json!({"reason":"automatic_verifier_scheduled","dispatch_id":"d","production_batch_qa":null})), true),
-            (held(json!({"reason":"candidate_preparation_pending"})), true),
-            (queued, true),
-            (held(json!({"reason":"automatic_verifier_scheduled","production_batch_qa":"staff its browser walk"})), false),
-            (held(json!({"reason":crate::factory_ci_retry::CI_PENDING})), false),
-            (Ok(Err(rmcp::ErrorData::invalid_params("G-104: supervisor must recover", None))), false),
-        ];
-        for (index, (joined, quiet)) in cases.iter().enumerate() {
-            assert_eq!(hold_needs_no_action(joined), *quiet, "case {index}");
-        }
-    }
 }

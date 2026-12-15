@@ -112,7 +112,7 @@ pub fn task_commit_identity(
 
 /// Include the validated start-to-delivery graph without treating its base
 /// (the preceding task's tip) as this task's commit.
-pub(crate) fn task_commit_identity_in_repo(
+pub fn task_commit_identity_in_repo(
     repo: &std::path::Path,
     task: &Task,
     latest_delivery_commit: Option<String>,

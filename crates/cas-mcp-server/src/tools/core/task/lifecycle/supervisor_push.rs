@@ -327,7 +327,7 @@ pub fn queue_auto_unblock_worker_wake(
 /// The exact verdict is durable before this is called. Any remaining ordinary
 /// close belongs to its supervisor, never to a worker forbidden to re-close.
 // gate[N-20 notice]: Approved verdict close recovery
-pub(crate) fn queue_approved_verification_close_recovery(
+pub fn queue_approved_verification_close_recovery(
     cas_root: &Path,
     task: &cas_types::Task,
     dispatch: &cas_types::VerificationDispatch,
@@ -404,7 +404,7 @@ pub fn route_held_no_delivery_close(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum ApprovedCloseRecovery {
+pub enum ApprovedCloseRecovery {
     Queued,
     NotQueued(String),
 }
@@ -2159,6 +2159,16 @@ impl CasCore {
             .map_err(|e| format!("agent registry open: {e}"))?;
         drain_lifecycle_outbox_with_agents(sq.as_ref(), pq.as_ref(), agents.as_ref(), 100)
     }
+}
+
+/// An active agent registered in `session`, for this module's tests and the application's.
+#[cfg(any(test, feature = "test-support"))]
+pub fn agent_in_session(id: &str, name: &str, role: AgentRole, session: &str) -> cas_types::Agent {
+    let mut a = cas_types::Agent::new(id.to_string(), name.to_string());
+    a.role = role;
+    a.status = cas_types::AgentStatus::Active;
+    a.factory_session = Some(session.to_string());
+    a
 }
 
 #[cfg(test)]

@@ -222,7 +222,7 @@ pub(super) fn known_target_cache_worktrees(
     roots.into_iter().collect()
 }
 
-pub(super) fn live_factory_workers_from_agents(
+pub fn live_factory_workers_from_agents(
     agents: impl IntoIterator<Item = cas_types::Agent>,
 ) -> LiveFactoryWorkers {
     use cas_types::AgentRole;
@@ -257,7 +257,7 @@ pub(super) fn live_factory_sessions() -> std::collections::HashSet<String> {
 /// Process groups belonging to live workers are passed in as protected, so a
 /// running worker's own descendants are reported as owned rather than as
 /// orphans — that distinction is the difference between a GC and an outage.
-pub(super) fn scan_orphan_processes(
+pub fn scan_orphan_processes(
     cas_root: &std::path::Path,
     live_workers: &LiveFactoryWorkers,
 ) -> OrphanReport {
@@ -310,7 +310,7 @@ pub(super) fn deregistered_worker_worktrees(
         .collect()
 }
 
-pub(super) fn orphan_process_groups(
+pub fn orphan_process_groups(
     cas_root: &std::path::Path,
     stale_after_secs: i64,
     live_workers: &LiveFactoryWorkers,

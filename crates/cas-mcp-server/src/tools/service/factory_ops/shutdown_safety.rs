@@ -9,19 +9,19 @@ use super::*;
 /// boundary. The daemon receives exact names rather than a selector it could
 /// accidentally broaden.
 #[derive(Debug)]
-pub(super) struct ShutdownWorkerSnapshot {
-    pub(super) worker_name: String,
-    pub(super) worker_id: String,
-    pub(super) task_states: Vec<String>,
-    pub(super) has_in_progress_task: bool,
-    pub(super) worktree_state: String,
-    pub(super) worktree_cleanup_verdict: String,
-    pub(super) unsafe_worktree: bool,
+pub struct ShutdownWorkerSnapshot {
+    pub worker_name: String,
+    pub worker_id: String,
+    pub task_states: Vec<String>,
+    pub has_in_progress_task: bool,
+    pub worktree_state: String,
+    pub worktree_cleanup_verdict: String,
+    pub unsafe_worktree: bool,
     /// The worker's checkout, when it is on disk (cas-2879 rescue).
-    pub(super) clone_path: Option<std::path::PathBuf>,
+    pub clone_path: Option<std::path::PathBuf>,
     /// The checkout is the project's own working tree, shared with the
     /// supervisor, not a worker worktree (GH #2515).
-    pub(super) shared_checkout: bool,
+    pub shared_checkout: bool,
 }
 
 /// The task rows the shutdown safety check judges, or why they are unreadable.
@@ -49,7 +49,7 @@ impl ShutdownWorkerSnapshot {
         self.has_in_progress_task || self.unsafe_worktree
     }
 
-    pub(super) fn render(&self) -> String {
+    pub fn render(&self) -> String {
         format!("{}; {}", self.render_state(), self.worktree_cleanup_verdict)
     }
 
@@ -204,7 +204,7 @@ pub fn worker_shutdown_state(cas_root: &std::path::Path, worker: &cas_types::Age
     snapshot.render_state()
 }
 
-pub(super) fn shutdown_worktree_cleanup_verdict(
+pub fn shutdown_worktree_cleanup_verdict(
     cas_root: &std::path::Path,
     path: &std::path::Path,
     has_open_tasks: bool,

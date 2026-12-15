@@ -185,7 +185,7 @@ pub fn build_lane_spawn_specs(
 /// defaults and the optional `workers=[{...}]` entries as the final cascade
 /// layer. This deliberately reuses `cas_factory::resolve_specs` rather than
 /// introducing an MCP-only interpretation of worker configuration.
-pub(super) fn build_spawn_specs_with_project_config(
+pub fn build_spawn_specs_with_project_config(
     slots: usize,
     cli: Option<&str>,
     model: Option<&str>,
@@ -480,7 +480,7 @@ pub(super) fn spawn_worker_entries_len(raw: Option<&str>) -> Result<Option<usize
     Ok(Some(values.len()))
 }
 
-pub(super) fn recommend_spawn_accounts(
+pub fn recommend_spawn_accounts(
     specs: &mut [cas_mux::WorkerSpec], lane_request: bool, factory: &crate::config::FactoryConfig, policy: &crate::config::AccountsConfig,
     now: chrono::DateTime<chrono::Utc>,
     mut collect: impl FnMut(crate::accounts::Provider) -> std::io::Result<Vec<crate::account_registry::Account>>,
@@ -614,7 +614,7 @@ pub(super) fn spawn_account_links_notice(specs: &[cas_mux::WorkerSpec], home: &s
     lines.into_iter().map(|line| format!("\nAccount links: {line}")).collect()
 }
 
-pub(super) fn spawn_specs_summary(specs: &[cas_mux::WorkerSpec], worker_names: &[String]) -> String {
+pub fn spawn_specs_summary(specs: &[cas_mux::WorkerSpec], worker_names: &[String]) -> String {
     specs
         .iter()
         .enumerate()

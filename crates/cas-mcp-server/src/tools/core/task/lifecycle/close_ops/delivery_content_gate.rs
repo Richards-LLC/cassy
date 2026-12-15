@@ -72,7 +72,7 @@ pub(super) fn epic_anchor_supersession(
 /// Legacy anchors without task-attributed history retain their existing proof.
 /// The recorded anchor is the only accepted snapshot: a reused live lane
 /// cannot supply another task's final blob to this child's epic accounting.
-pub(super) fn epic_anchor_content_presence(
+pub fn epic_anchor_content_presence(
     task: &Task,
     children: &[Task],
     repo: &std::path::Path,
@@ -528,7 +528,7 @@ pub(super) fn delivery_gate_timeout(gate: &'static str, message: String) -> Merg
 }
 
 // gate[G-56 close-after-merge integrity]: Delivery content presence (content dropped, unverifiable, timed out, review rejected)
-pub(super) fn anchored_delivery_content_gate(
+pub fn anchored_delivery_content_gate(
     task: &Task,
     repo_path: &std::path::Path,
     anchor: &str,
@@ -896,8 +896,8 @@ pub(super) fn delivery_content_anchor_at_close<'a>(
 /// evidence (whole-branch semantics). Used by callers that have no close
 /// request in hand (e.g. the `AwaitingMerge` delivery precheck) and by the
 /// pre-cas-e74c unit tests.
-#[cfg(test)]
-pub(crate) fn run_factory_branch_merge_gate(
+#[cfg(any(test, feature = "test-support"))]
+pub fn run_factory_branch_merge_gate(
     task: &Task,
     req: &TaskCloseRequest,
     parent_branch: &str,

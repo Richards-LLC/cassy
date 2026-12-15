@@ -491,7 +491,7 @@ pub(super) fn register_session_start_identity(
 
 /// Both trusted hook registration and native MCP bootstrap use this path.
 /// Public registration never grants dispatch recovery authority.
-pub(crate) fn recover_supervisor_verification_dispatches(
+pub fn recover_supervisor_verification_dispatches(
     cas_root: &std::path::Path,
     store: &dyn crate::store::AgentStore,
     supervisor: &Agent,

@@ -1,3 +1,5 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_conflict_detection_tests.rs` that need the `cas` application.
+//!
 //! cas-a844: `factory_branch_merge_conflict_paths` distinguishes a
 //! genuine git merge conflict from simply "not merged yet" — the
 //! distinction `awaiting_merge`'s status output and refusal message need
@@ -9,8 +11,8 @@
 //! (pure-function coverage, same rationale: no full
 //! `CasCore`/`cas_task_close` harness needed to prove the detection
 //! logic itself).
-use super::*;
 use crate::bounded_process::Command;
+use crate::mcp::tools::core::task::lifecycle::close_ops::factory_branch_merge_conflict_paths;
 
 fn git(dir: &std::path::Path, args: &[&str]) {
     let status = Command::new("git")

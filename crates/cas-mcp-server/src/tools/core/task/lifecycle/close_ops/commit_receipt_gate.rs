@@ -13,7 +13,7 @@ use super::*;
 
 /// Outcome of the cas-ee2b zero-commit ambiguity gate (case 3).
 #[derive(Debug)]
-pub(crate) enum ZeroCommitCloseOutcome {
+pub enum ZeroCommitCloseOutcome {
     /// Close may proceed — either the task is not a code-expecting type,
     /// has an execution_note signalling intentional no-code work, has
     /// committed docs-only changes (count > 0).
@@ -143,7 +143,7 @@ pub(crate) fn observed_merged_delivery_tip(
 /// Delivery authorization companion to [`commit_is_merged_into_parent`].
 /// Reachability alone is insufficient for a close/receipt decision; the
 /// delivery must be present or explicitly superseded on the target.
-pub(super) fn delivery_is_proven_on_parent(
+pub fn delivery_is_proven_on_parent(
     repo_path: &std::path::Path,
     commit_ish: &str,
     parent_branch: &str,
@@ -324,7 +324,7 @@ pub(super) fn squash_preserves_tree(repo: &std::path::Path, source: &str, receip
 }
 
 // gate-audit[supervisor_override_reason]: input Delegates recorded review reasons to validated content-proof consumers; Git resolves delivery identity.
-pub(crate) fn validate_task_commit_receipt(
+pub fn validate_task_commit_receipt(
     repo_path: &std::path::Path,
     receipt: &str,
     parent_branch: &str,
@@ -1221,7 +1221,7 @@ pub(super) fn resolve_merge_evidence(
 /// Returns `Proceed` on any git failure for the count path (graceful
 /// degradation — not ambiguous when history is unknowable). Ancestor
 /// checks fail closed (unknown integration ≠ merge-satisfied).
-pub(crate) fn check_zero_commit_close(
+pub fn check_zero_commit_close(
     worker_worktree_path: &std::path::Path,
     parent_branch: &str,
     task_id: &str,

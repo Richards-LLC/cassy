@@ -1592,10 +1592,97 @@ impl CasCore {
     }
 }
 
+/// Rule fixtures shared with the `cas` application's MCP tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures {
+    use super::*;
+    use crate::store::init_cas_dir;
+
+    pub fn isolated_core() -> (tempfile::TempDir, CasCore) {
+        let temp = tempfile::tempdir().expect("temporary project");
+        let cas_root = init_cas_dir(temp.path()).expect("isolated project");
+        let core = CasCore::with_daemon(cas_root, None, None);
+        core.open_rule_store().unwrap().init().unwrap();
+        core.open_task_store().unwrap().init().unwrap();
+        (temp, core)
+    }
+
+    pub fn update_rule(id: &str, tags: Option<&str>, sources: Option<&str>) -> RuleUpdateRequest {
+        RuleUpdateRequest {
+            approval_notification_id: None,
+            stakeholder: None,
+            stakeholder_quote: None,
+            stakeholder_scope: None,
+            review_after: None,
+            id: id.to_owned(),
+            content: None,
+            paths: None,
+            tags: tags.map(str::to_owned),
+            source_ids: sources.map(str::to_owned),
+            auto_approve_tools: None,
+            auto_approve_paths: None,
+            changed_by: None,
+            change_note: Some("review incident evidence".into()),
+        }
+    }
+
+    pub fn register_rule_author(core: &CasCore, role: crate::types::AgentRole, factory: bool) {
+        let mut agent =
+            crate::types::Agent::new_with_role("rule-author".into(), "rule-author".into(), role);
+        agent.factory_session = factory.then(|| "factory-session".into());
+        let store = core.open_agent_store().unwrap();
+        store.init().unwrap();
+        store.register(&agent).unwrap();
+        core.set_agent_id_for_testing(agent.id);
+    }
+
+    /// A Git checkout whose code and test cite `id` under two recorded scopes.
+    pub fn cited_rule(core: &CasCore, root: &std::path::Path, id: &str) {
+        let git = |args: &[&str]| {
+            let status = crate::bounded_process::Command::new("git").current_dir(root).args(args).status();
+            assert!(status.unwrap().success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        for (path, scope, item) in [
+            ("src/sms.rs", "Only SMS sends", "fn send_sms() {}"),
+            ("tests/sms.rs", "All sending", "fn rejects_send() {}"),
+        ] {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, format!("// cas-rule: {id} scope: {scope:?}\n{item}\n")).unwrap();
+        }
+        git(&["add", "src", "tests"]);
+        let mut rule = Rule::new(id.into(), "Limit SMS sending".into());
+        rule.stakeholder = Some(cas_types::StakeholderAttribution {
+            approval: None,
+            name: "Ben".into(),
+            quote: "Please limit sending".into(),
+            scope: "All sending".into(),
+        });
+        core.open_rule_store().unwrap().add(&rule).unwrap();
+    }
+
+    /// The one cleanup task, its listed sites, and proof nothing was deleted.
+    pub fn cleanup_task(root: &std::path::Path, core: &CasCore, id: &str) -> String {
+        let tasks = core.open_task_store().unwrap().list(None).unwrap();
+        assert_eq!(tasks.len(), 1, "{tasks:?}");
+        let link = tasks[0].external_ref.as_deref().unwrap_or_default();
+        assert!(link.starts_with(&format!("rule-cleanup:{id}:")), "{link}");
+        for path in ["src/sms.rs", "tests/sms.rs"] {
+            let text = std::fs::read_to_string(root.join(path)).unwrap();
+            assert!(text.contains(&format!("cas-rule: {id} ")), "{path} was edited");
+        }
+        tasks[0].description.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::init_cas_dir;
+    use super::test_fixtures::{
+        cited_rule, cleanup_task, isolated_core, register_rule_author, update_rule,
+    };
 
     async fn promote_with_sources(tags: &[&str], sources: &[&str], repeat: bool) -> Vec<Task> {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1670,15 +1757,6 @@ mod tests {
             promote_with_sources(&["enforceable:type"], &["mem-one", "mem-two"], true).await;
         assert_eq!(tasks.len(), 1);
     }
-    fn isolated_core() -> (tempfile::TempDir, CasCore) {
-        let temp = tempfile::tempdir().expect("temporary project");
-        let cas_root = init_cas_dir(temp.path()).expect("isolated project");
-        let core = CasCore::with_daemon(cas_root, None, None);
-        core.open_rule_store().unwrap().init().unwrap();
-        core.open_task_store().unwrap().init().unwrap();
-        (temp, core)
-    }
-
     #[tokio::test]
     async fn rule_list_labels_store_repo_and_held_sources_cas_83c3() {
         use crate::store::RuleStore as _;
@@ -1707,161 +1785,6 @@ mod tests {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
         assert_eq!(text.matches("rule-source").count(), 1, "generated projection is not a second rule");
-    }
-
-    fn update_rule(id: &str, tags: Option<&str>, sources: Option<&str>) -> RuleUpdateRequest {
-        RuleUpdateRequest {
-            approval_notification_id: None,
-            stakeholder: None,
-            stakeholder_quote: None,
-            stakeholder_scope: None,
-            review_after: None,
-            id: id.to_owned(),
-            content: None,
-            paths: None,
-            tags: tags.map(str::to_owned),
-            source_ids: sources.map(str::to_owned),
-            auto_approve_tools: None,
-            auto_approve_paths: None,
-            changed_by: None,
-            change_note: Some("review incident evidence".into()),
-        }
-    }
-
-    fn register_rule_author(core: &CasCore, role: crate::types::AgentRole, factory: bool) {
-        let mut agent =
-            crate::types::Agent::new_with_role("rule-author".into(), "rule-author".into(), role);
-        agent.factory_session = factory.then(|| "factory-session".into());
-        let store = core.open_agent_store().unwrap();
-        store.init().unwrap();
-        store.register(&agent).unwrap();
-        core.set_agent_id_for_testing(agent.id);
-    }
-
-    /// cas-70a6: every encode-producing write uses the current caller's
-    /// authority, including edits to a previously operator-authorised rule.
-    #[tokio::test]
-    async fn encode_chores_require_operator_authority_for_every_write() {
-        use crate::types::AgentRole::{Director, Standard, Supervisor, Worker};
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        for (identity, role, factory, factory_env, allowed) in [
-            ("worker", Some(Worker), true, false, false),
-            ("supervisor", Some(Supervisor), true, false, false),
-            ("director", Some(Director), false, false, false),
-            ("factory agent", Some(Standard), true, false, false),
-            ("factory environment", Some(Standard), false, true, false),
-            ("unregistered", None, false, false, false),
-            ("operator", Some(Standard), false, false, true),
-        ] {
-            if factory_env {
-                env.set("CAS_FACTORY_MODE", "1");
-            } else {
-                env.remove("CAS_FACTORY_MODE");
-            }
-            for action in [
-                "create",
-                "update",
-                "promote",
-                "already proven",
-                "helpful",
-                "restore",
-            ] {
-                let (_temp, core) = isolated_core();
-                if let Some(role) = role {
-                    register_rule_author(&core, role, factory);
-                }
-                let rules = core.open_rule_store().unwrap();
-                let mut rule = Rule::new("rule-mechanical".into(), "Check parser grammar".into());
-                rule.tags = vec!["enforceable:test".into()];
-                rule.source_ids = vec!["incident-one".into()];
-                // Stored authority never delegates permission to the next writer.
-                rule.authorize_operator_hard_rule("operator:previous-author");
-                if action == "already proven" {
-                    rule.status = RuleStatus::Proven;
-                }
-                if action != "create" {
-                    rules.add(&rule).unwrap();
-                }
-                let result = match action {
-                    "create" => {
-                        core.cas_rule_create(Parameters(RuleCreateRequest {
-                            approval_notification_id: None,
-                            stakeholder: None,
-                            stakeholder_quote: None,
-                            stakeholder_scope: None,
-                            review_after: None,
-                            scope: "project".into(),
-                            content: rule.content.clone(),
-                            paths: None,
-                            tags: Some("enforceable:test".into()),
-                            source_ids: Some("incident-one".into()),
-                            auto_approve_tools: None,
-                            auto_approve_paths: None,
-                        }))
-                        .await
-                    }
-                    "update" => {
-                        core.cas_rule_update(Parameters(update_rule(
-                            &rule.id,
-                            Some("enforceable:test"),
-                            None,
-                        )))
-                        .await
-                    }
-                    "promote" | "already proven" => {
-                        core.cas_rule_promote(
-                            rule.id.clone(),
-                            Some("reviewed mechanism".into()),
-                            None,
-                        )
-                        .await
-                    }
-                    "helpful" => {
-                        core.cas_rule_helpful(Parameters(IdRequest {
-                            id: rule.id.clone(),
-                        }))
-                        .await
-                    }
-                    "restore" => {
-                        core.cas_rule_restore(Parameters(VersionRequest {
-                            id: rule.id.clone(),
-                            version: Some(1),
-                            version_id: None,
-                            changed_by: None,
-                            change_note: Some("restore mechanism".into()),
-                        }))
-                        .await
-                    }
-                    _ => unreachable!(),
-                }
-                .unwrap();
-                let text = result
-                    .content
-                    .iter()
-                    .filter_map(|content| content.as_text())
-                    .map(|text| text.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let tasks = core.open_task_store().unwrap().list(None).unwrap();
-                assert_eq!(
-                    tasks.len(),
-                    usize::from(allowed),
-                    "{identity}/{action}: {text}"
-                );
-                if allowed {
-                    assert!(text.contains("encode chore"), "{identity}/{action}: {text}");
-                } else {
-                    assert!(
-                        text.contains("no encode chore created"),
-                        "{identity}/{action}: {text}"
-                    );
-                    assert!(
-                        text.contains("rule action=update"),
-                        "operator command missing: {text}"
-                    );
-                }
-            }
-        }
     }
 
     #[tokio::test]
@@ -2005,45 +1928,6 @@ mod tests {
         assert!(core.ensure_encode_chore(&rule).unwrap().is_some());
     }
 
-    /// A Git checkout whose code and test cite `id` under two recorded scopes.
-    fn cited_rule(core: &CasCore, root: &std::path::Path, id: &str) {
-        let git = |args: &[&str]| {
-            let status = crate::bounded_process::Command::new("git").current_dir(root).args(args).status();
-            assert!(status.unwrap().success(), "git {args:?}");
-        };
-        git(&["init", "-q"]);
-        for (path, scope, item) in [
-            ("src/sms.rs", "Only SMS sends", "fn send_sms() {}"),
-            ("tests/sms.rs", "All sending", "fn rejects_send() {}"),
-        ] {
-            let file = root.join(path);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, format!("// cas-rule: {id} scope: {scope:?}\n{item}\n")).unwrap();
-        }
-        git(&["add", "src", "tests"]);
-        let mut rule = Rule::new(id.into(), "Limit SMS sending".into());
-        rule.stakeholder = Some(cas_types::StakeholderAttribution {
-            approval: None,
-            name: "Ben".into(),
-            quote: "Please limit sending".into(),
-            scope: "All sending".into(),
-        });
-        core.open_rule_store().unwrap().add(&rule).unwrap();
-    }
-
-    /// The one cleanup task, its listed sites, and proof nothing was deleted.
-    fn cleanup_task(root: &std::path::Path, core: &CasCore, id: &str) -> String {
-        let tasks = core.open_task_store().unwrap().list(None).unwrap();
-        assert_eq!(tasks.len(), 1, "{tasks:?}");
-        let link = tasks[0].external_ref.as_deref().unwrap_or_default();
-        assert!(link.starts_with(&format!("rule-cleanup:{id}:")), "{link}");
-        for path in ["src/sms.rs", "tests/sms.rs"] {
-            let text = std::fs::read_to_string(root.join(path)).unwrap();
-            assert!(text.contains(&format!("cas-rule: {id} ")), "{path} was edited");
-        }
-        tasks[0].description.clone()
-    }
-
     /// cas-56266: retiring, superseding or un-attributing a rule lists every
     /// cited site in one linked cleanup task.
     #[tokio::test]
@@ -2082,35 +1966,6 @@ mod tests {
         let listed = cleanup_task(temp.path(), &core, "rule-903");
         assert!(listed.contains(r#"tests/sms.rs:1 scope: "All sending""#), "{listed}");
         assert!(!listed.contains("src/sms.rs"), "{listed}");
-    }
-
-    /// cas-56266: daemon maintenance files one cleanup task when a stakeholder
-    /// rule's review_after passes, and repeated sweeps reuse it.
-    #[test]
-    fn expired_review_after_files_its_cleanup_task_once_cas_56266() {
-        let (temp, core) = isolated_core();
-        cited_rule(&core, temp.path(), "rule-904");
-        let store = core.open_rule_store().unwrap();
-        let mut rule = store.get("rule-904").unwrap();
-        rule.review_after = Some(chrono::Utc::now() - chrono::Duration::days(1));
-        store.update(&rule).unwrap();
-        let config = cas_factory_ops::daemon::DaemonConfig {
-            cas_root: core.cas_root.clone(),
-            process_observations: false,
-            consolidate_memories: false,
-            auto_prune: false,
-            apply_decay: false,
-            update_entity_summaries: false,
-            index_code: false,
-            index_bm25: false,
-            agent_purge_age_hours: 0,
-            ..cas_factory_ops::daemon::DaemonConfig::default()
-        };
-        for _ in 0..2 {
-            cas_factory_ops::daemon::run_maintenance(&config).unwrap();
-        }
-        let listed = cleanup_task(temp.path(), &core, "rule-904");
-        assert!(listed.contains("src/sms.rs:1") && listed.contains("tests/sms.rs:1"), "{listed}");
     }
 
     #[test]

@@ -610,7 +610,7 @@ impl CasCore {
         Ok(())
     }
 
-    pub(super) fn apply_awaiting_merge_anchor_advance(
+    pub fn apply_awaiting_merge_anchor_advance(
         task: &mut Task,
         factory_branch_anchor: &str,
         now: chrono::DateTime<chrono::Utc>,

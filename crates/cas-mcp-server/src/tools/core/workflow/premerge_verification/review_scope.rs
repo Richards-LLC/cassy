@@ -29,7 +29,7 @@ fn capture(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Verifi
         parent_criteria: parent.map(|parent| parent.acceptance_criteria.clone()) }))
 }
 
-pub(super) fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
+pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
     let full = |reason: &str| serde_json::json!({"mode":"full", "reason":reason});
     let Some(current) = capture(core, task, parent, dispatch)? else { return Ok(full("no_source_boundary")); };
     let scope_path = path(&core.cas_root, &dispatch.id);

@@ -2462,12 +2462,8 @@ pub(crate) fn known_epics(task_store: &dyn cas_store::TaskStore) -> Vec<Task> {
 }
 
 #[cfg(test)]
-mod status_transition_tests;
-#[cfg(test)]
 mod epic_owner_transfer_auth_tests;
 #[cfg(test)]
 mod assignment_freshness_branch_tests;
-#[cfg(test)]
-mod epic_move_work_target_tests;
 #[cfg(test)]
 mod merge_hold_tests;

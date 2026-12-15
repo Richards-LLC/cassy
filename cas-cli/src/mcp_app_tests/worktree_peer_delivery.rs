@@ -1,5 +1,7 @@
-use super::StartedMergeSource;
-use crate::CasCore;
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/cas_6b42_peer_delivery_tests.rs` that need the `cas` application.
+
+use crate::mcp::CasCore;
+use crate::mcp::tools::core::workflow::worktree_ops::StartedMergeSource;
 use cas_types::{Agent, AgentRole, Task, TaskStatus, TaskType, WorkTarget};
 use std::path::Path;
 use crate::bounded_process::Command;
@@ -109,7 +111,7 @@ async fn merge_shut_down_peer_delivery(
         if status == TaskStatus::AwaitingMerge {
             remote.updated_at = chrono::Utc::now();
             remote.deliverables.record_park(Some(branch), Some(&anchor), None);
-            remote.notes = crate::tools::core::task::audit::parked_note(remote.updated_at, "MERGE REQUIRED");
+            remote.notes = crate::mcp::tools::core::task::audit::parked_note(remote.updated_at, "MERGE REQUIRED");
         }
         Mock::given(method("GET"))
             .and(path(task_route.clone()))
@@ -245,7 +247,7 @@ async fn takeover_with_a_rebased_base_merges_the_pushed_tip() {
         let mut delivery = task.clone();
         delivery.status = status;
         delivery.deliverables.factory_branch_anchor = Some(old_base.clone());
-        let attributed = crate::tools::core::task::lifecycle::close_ops::task_attribution::started_delivery(repo, &delivery)
+        let attributed = crate::mcp::tools::core::task::lifecycle::close_ops::task_attribution::started_delivery(repo, &delivery)
             .unwrap().unwrap();
         assert_eq!(attributed.branch, branch);
         assert_eq!(attributed.commits, vec![tip.clone()]);
@@ -618,7 +620,7 @@ async fn a_peer_machine_delivery_merges_from_origin_at_its_recorded_tip_cas_6b42
     let parked_at = chrono::Utc::now() - chrono::Duration::minutes(2);
     parked.status = cas_types::TaskStatus::AwaitingMerge;
     parked.deliverables.record_park(Some(branch), Some(&anchor), parked.assignee.as_deref());
-    parked.notes = crate::tools::core::task::audit::parked_note(parked_at, "MERGE REQUIRED");
+    parked.notes = crate::mcp::tools::core::task::audit::parked_note(parked_at, "MERGE REQUIRED");
     parked.updated_at = parked_at;
     builder_tasks.add(&parked).unwrap();
     let parked = builder_tasks.get(&parked.id).unwrap();
@@ -649,7 +651,7 @@ async fn a_peer_machine_delivery_merges_from_origin_at_its_recorded_tip_cas_6b42
             "declined" => receiver.deliverables.declined_factory_branch_anchors = Some(vec![anchor.clone()]),
             "no-audit" => incoming.notes.clear(),
             "rework" => receiver.notes.push_str(&format!("\n\n[{}] {} actor=owner reason=rework",
-                chrono::Utc::now().format("%Y-%m-%d %H:%M"), crate::tools::core::task::audit::REOPENED)),
+                chrono::Utc::now().format("%Y-%m-%d %H:%M"), crate::mcp::tools::core::task::audit::REOPENED)),
             "open" => receiver.status = cas_types::TaskStatus::Open,
             _ => {}
         }

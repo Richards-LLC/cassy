@@ -1,14 +1,14 @@
 //! Related prior-context recall for task create and start responses.
 use super::*;
 
-pub(super) const RELATED_RECALL_LIMIT: usize = 3;
-pub(super) const RELATED_RECALL_CHAR_CAP: usize = 1_200;
+pub const RELATED_RECALL_LIMIT: usize = 3;
+pub const RELATED_RECALL_CHAR_CAP: usize = 1_200;
 
 /// cas-3e41 (GH #993): the recall query for a task: the content terms of its
 /// title, labels and description, filtered by a shared stopword
 /// floor so filler and harness words cannot carry a match. Labels come first
 /// so a domain label such as `qa` is never cut by the term cap.
-pub(crate) fn task_recall_query(title: &str, labels: &[String], description: &str) -> String {
+pub fn task_recall_query(title: &str, labels: &[String], description: &str) -> String {
     let mut terms: Vec<String> = Vec::new();
     for label in labels {
         let label = label.trim().to_ascii_lowercase();
@@ -28,7 +28,7 @@ pub(crate) fn task_recall_query(title: &str, labels: &[String], description: &st
 /// Uses the same unified BM25 index as `search`; failures deliberately add no
 /// noise or friction to task creation/spawning.
 impl CasCore {
-    pub(crate) fn related_recall(&self, query: &str) -> Option<String> {
+    pub fn related_recall(&self, query: &str) -> Option<String> {
         self.related_recall_excluding(query, None)
     }
 
@@ -44,7 +44,7 @@ impl CasCore {
 
     /// Durable start instructions retain matching context even if this session
     /// has already seen it. Only the response path claims session markers.
-    pub(super) fn related_recall_context(&self, query: &str, exclude_id: Option<&str>, dedupe: bool) -> Option<String> {
+    pub fn related_recall_context(&self, query: &str, exclude_id: Option<&str>, dedupe: bool) -> Option<String> {
         use crate::hybrid_search::{DocType, SearchOptions};
 
         let query = query.trim();

@@ -1,6 +1,6 @@
 mod loop_tools;
 pub(crate) mod shadow_review;
-pub(crate) mod verification_tools;
+pub mod verification_tools;
 pub mod worktree_ops;
 pub(super) use worktree_ops::FactoryWorktreeCleanup;
 mod protected_pr;

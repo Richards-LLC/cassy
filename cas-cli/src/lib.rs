@@ -291,30 +291,56 @@ mod hooks_app_tests {
 /// Tests that drive `cas_mcp_server` through this application host.
 #[cfg(test)]
 mod mcp_app_tests {
+    mod agent_session_shared_child;
+    mod amendment_reassignment;
+    mod codex_spawn_accounts;
     mod coordination_external_work;
+    mod daemon_cloud_sync;
     mod daemon_session_identity;
+    mod delivery_evolution_release_preview;
+    mod epic_move_work_target;
     mod factory_ops_lifecycle;
+    mod factory_preflight_proxy_health;
     mod factory_remind;
     mod fast_lane_receipt_close;
+    mod identical_delivery;
     mod memory_lifecycle;
+    mod memory_secret_refusal;
+    mod merge_close_recovery;
+    mod merge_conflict_detection;
+    mod merge_response_hold;
     mod message_provenance;
     mod no_code_close_watchdog;
     mod operator_delivery;
+    mod panic_catch_guidance;
     mod park_completion_wakes;
     mod post_merge_message_inbox;
+    mod preassigned_start_message_order;
     mod premerge_automatic_verifier;
     mod premerge_candidate_regeneration;
     mod premerge_factory_launch;
     mod presence_tests;
+    mod proxy_snapshot_runtime;
+    mod qa_evidence_close_gate;
     mod qa_evidence_ledger_preflight;
     mod rebind_ledger;
     mod rebound_delivery_push_guard;
+    mod recovery_delivery;
     mod recovery_delivery_close;
     mod recovery_guidance;
+    mod related_recall_response;
+    mod review_tier_delivery;
+    mod rule_encode_authority;
     mod server_handler;
+    mod spawn_account_selection;
+    mod status_transition;
+    mod task_dependencies;
+    mod task_proposals;
     mod verification_tools;
+    mod verified_delivery_batch_receipt;
     mod worker_liveness;
     mod worker_status_binary_skew;
+    mod worker_status_usage_reset;
 }
 
 /// Tests that drive `cas_workflow` through this application host.

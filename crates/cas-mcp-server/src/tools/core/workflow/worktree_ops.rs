@@ -11,7 +11,7 @@ mod lifecycle;
 pub(in crate::tools::core) use lifecycle::FactoryWorktreeCleanup;
 mod merge_attempt;
 mod merge_source;
-mod merge_target;
+pub mod merge_target;
 
 use branch_ci::*;
 use merge_target::*;
@@ -745,7 +745,7 @@ fn worker_name_token_matches(token: &str, worker: &str) -> bool {
 }
 
 /// What an active task's recorded source resolves to (cas-06f53).
-enum StartedMergeSource {
+pub enum StartedMergeSource {
     /// Merge this recorded source.
     Merge(RemoteMergeSource),
     /// The recorded delivery is already an ancestor of the target: report it,
@@ -754,10 +754,10 @@ enum StartedMergeSource {
 }
 
 /// A task-recorded delivery recovered without claiming a local worker.
-struct RemoteMergeSource {
+pub struct RemoteMergeSource {
     assignee: String,
-    branch: String,
-    anchor: String,
+    pub branch: String,
+    pub anchor: String,
     parked_recovery: bool,
 }
 
@@ -1115,7 +1115,7 @@ impl CasCore {
         outcome.receipt(&task.id)
     }
 
-    fn parked_merge_source_for_task(
+    pub fn parked_merge_source_for_task(
         &self,
         repo: &Path,
         source: &str,
@@ -1297,6 +1297,3 @@ mod stale_checkout_receipt_tests {
         assert_eq!(second, "");
     }
 }
-
-#[cfg(test)]
-mod cas_6b42_peer_delivery_tests;

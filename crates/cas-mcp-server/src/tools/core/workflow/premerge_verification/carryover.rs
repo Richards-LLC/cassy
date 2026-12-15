@@ -174,7 +174,7 @@ fn may_mint(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, origin
 /// A running verifier owes its dispatch a verdict, unless its candidate only
 /// merges the target into a tip an earlier dispatch of the same delivery cycle
 /// and plan scope already approved: then a supervisor verdict loses nothing.
-pub(crate) fn merges_target_only(core: &CasCore, task: &Task, running: &VerificationDispatch) -> bool {
+pub fn merges_target_only(core: &CasCore, task: &Task, running: &VerificationDispatch) -> bool {
     let proven = || -> Result<bool,String> {
         let root = &core.cas_root;
         if running.receipt()?.transaction().is_some() { return Ok(false); }

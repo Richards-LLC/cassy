@@ -337,10 +337,10 @@ pub(super) fn collect_untracked_git_worktrees(
 /// not merge authority. Any closed parent epic is rejected before git mutation.
 ///
 /// Always returns a human-readable reason on success.
-pub(super) struct ResolvedSystemBMergeTarget {
-    pub(super) branch: String,
+pub struct ResolvedSystemBMergeTarget {
+    pub branch: String,
     pub(super) reason: String,
-    pub(super) trunk_fallback: bool,
+    pub trunk_fallback: bool,
     /// True only when `branch` is the parent epic's own delivery lane (its
     /// recorded branch or WorkTarget), never a task-declared target. Receipts
     /// may say "epic branch" only for these (cas-c85e).
@@ -457,7 +457,7 @@ fn epic_lane_bypassed_by_trunk_target(
 // gate-audit[allow_trunk]: bypass G-140 Explicitly permits the otherwise-refused trunk fallback.
 // gate-audit[epic_lane_bypassed_by_trunk_target]: selector Detects a trunk-pinned child; permission remains controlled by allow_trunk.
 // gate-audit[accepted_by]: worktree_merge_attempt
-pub(super) fn resolve_system_b_merge_target(
+pub fn resolve_system_b_merge_target(
     task_store: &dyn cas_store::TaskStore,
     agent_store: &dyn cas_store::AgentStore,
     task_id: Option<&str>,

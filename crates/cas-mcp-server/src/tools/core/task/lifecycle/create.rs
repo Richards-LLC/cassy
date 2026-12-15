@@ -50,7 +50,7 @@ pub(crate) fn resolve_factory_epic_owner(
 }
 
 const EPIC_PLANNING_RACE_WINDOW: chrono::Duration = chrono::Duration::minutes(10);
-pub(super) const DUPLICATE_TITLE_SIMILARITY_THRESHOLD: f64 = 0.7;
+pub const DUPLICATE_TITLE_SIMILARITY_THRESHOLD: f64 = 0.7;
 const GENERIC_TITLE_SIMILARITY_THRESHOLD: f64 = 0.95;
 const DUPLICATE_DESCRIPTION_SIMILARITY_THRESHOLD: f64 = 0.2;
 const MIN_SHARED_DISTINCTIVE_IDENTIFIERS: usize = 2;
@@ -124,7 +124,7 @@ fn title_terms(title: &str) -> std::collections::HashSet<String> {
 /// new task has been indexed. A candidate may add wording to an existing title,
 /// but cannot replace a title term: `Task A` and `Task B` are siblings, not
 /// duplicates, even when their remaining wording is identical.
-pub(super) fn title_similarity(left: &str, right: &str) -> f64 {
+pub fn title_similarity(left: &str, right: &str) -> f64 {
     let left = title_terms(left);
     let right = title_terms(right);
     if !left.is_subset(&right) && !right.is_subset(&left) {

@@ -33,18 +33,18 @@ pub struct Candidate {
     pub inherited_supervisor_call: Option<InheritedSupervisorCall>,
 }
 
-enum CandidatePreparation {
+pub enum CandidatePreparation {
     Ready(Result<Candidate, McpError>),
     Pending(Option<std::thread::JoinHandle<()>>),
 }
 
 #[derive(Default)]
-struct CandidatePreparationFlight {
+pub struct CandidatePreparationFlight {
     result: Mutex<Option<Result<Candidate, McpError>>>,
     ready: Condvar,
 }
 
-fn candidate_preparations() -> &'static Mutex<HashMap<String, Arc<CandidatePreparationFlight>>> {
+pub fn candidate_preparations() -> &'static Mutex<HashMap<String, Arc<CandidatePreparationFlight>>> {
     static ACTIVE: OnceLock<Mutex<HashMap<String, Arc<CandidatePreparationFlight>>>> = OnceLock::new();
     ACTIVE.get_or_init(Default::default)
 }
@@ -57,7 +57,7 @@ impl Drop for CandidatePreparationClaim {
     }
 }
 
-fn bounded_candidate_preparation(
+pub fn bounded_candidate_preparation(
     key: String,
     wait: std::time::Duration,
     prepare: impl FnOnce() -> Result<Candidate, McpError> + Send + 'static,
@@ -183,7 +183,7 @@ fn walk_forecast_notice(core: &CasCore, task: &Task, held: &McpError) -> Result<
         .map_err(|e| e.to_string())
 }
 
-fn candidate_preparation_notice(
+pub fn candidate_preparation_notice(
     core: &CasCore, task: &Task, source: &str, key: &str,
     result: &Result<Candidate, McpError>,
 ) {
@@ -234,7 +234,7 @@ pub struct InheritedSupervisorCall {
     pub target_sha: String,
 }
 
-fn inherited_supervisor_call_for_candidate(
+pub fn inherited_supervisor_call_for_candidate(
     task: &Task,
     prior_dispatch: &VerificationDispatch,
     prior_candidate: &Candidate,
@@ -325,21 +325,21 @@ struct Promotion {
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
-struct TargetAdvance {
-    dispatch_id: String,
+pub struct TargetAdvance {
+    pub dispatch_id: String,
     verdict_id: String,
-    reviewed_candidate_sha: String,
-    rebuilt_candidate_sha: String,
+    pub reviewed_candidate_sha: String,
+    pub rebuilt_candidate_sha: String,
 }
 
 pub mod peer;
-mod carryover;
+pub mod carryover;
 pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
 pub use automatic::{direct_verdict, waiting_on_exhausted_accounts};
-mod review_scope;
+pub mod review_scope;
 #[cfg(test)]
 pub(crate) use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
 #[cfg(unix)]
@@ -512,7 +512,7 @@ fn delivered_patch_id_for_paths(repo: &Path, target: &str, tree: &str, paths: &[
 /// rolled back after a failed push; binding its SHA would invalidate an
 /// approval when the published target later advances normally (cas-015e).
 /// Local-only repositories retain their existing target fallback.
-fn review_target(repo: &Path, target: &str) -> Result<String, String> {
+pub fn review_target(repo: &Path, target: &str) -> Result<String, String> {
     if let Ok(remote) = git(
         repo,
         &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{target}^{{commit}}")],
@@ -524,7 +524,7 @@ fn review_target(repo: &Path, target: &str) -> Result<String, String> {
 
 /// Refresh origin's copy of the target and refuse a diverged target before
 /// any candidate review is dispatched; the merge would refuse it afterwards.
-fn refresh_review_target(repo: &Path, target: &str) -> Result<(), String> {
+pub fn refresh_review_target(repo: &Path, target: &str) -> Result<(), String> {
     let operations = crate::worktree::GitOperations::new(repo.to_path_buf());
     // Offline keeps the existing local authority; the merge reports it.
     let Ok(Some(remote)) = operations.fetch_merge_target(target) else {
@@ -554,7 +554,7 @@ fn refresh_review_target(repo: &Path, target: &str) -> Result<(), String> {
 // Keep the registered refusal producer unambiguous for authority-site audits.
 use self::premerge_verification_refusal as fail;
 
-fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpError {
+pub fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpError {
     CasCore::error(
         ErrorCode::INVALID_PARAMS,
         crate::gates::tag("G-104",
@@ -577,11 +577,11 @@ pub fn queued_dispatch(error: &McpError) -> Option<&str> {
     .then(|| data["dispatch_id"].as_str())?
 }
 
-fn queued_merge_marker(root: &Path, dispatch_id: &str) -> PathBuf {
+pub fn queued_merge_marker(root: &Path, dispatch_id: &str) -> PathBuf {
     root.join("verification-queued-merges").join(dispatch_id)
 }
 
-pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
+pub fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
     let marker = queued_merge_marker(root, dispatch_id);
     marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(marker, b"").is_ok()
 }
@@ -606,11 +606,11 @@ pub(crate) fn record_held_allow_trunk(root: &Path, task_id: &str, allow_trunk: b
     }
 }
 
-fn held_allows_trunk(root: &Path, task_id: &str) -> bool {
+pub fn held_allows_trunk(root: &Path, task_id: &str) -> bool {
     held_allow_trunk_marker(root, task_id).exists()
 }
 
-pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option<VerificationDispatch> {
+pub fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option<VerificationDispatch> {
     let dispatch = cas_store::get_verification_dispatch(root, dispatch_id).ok()?;
     (dispatch.state == cas_types::VerificationDispatchState::Resolved
         && cas_store::get_verification_for_dispatch(root, dispatch_id).ok().flatten()
@@ -624,16 +624,16 @@ pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option
 /// excludes the continuation the marker later schedules. A published outcome
 /// deletes both files (cas-0c94); an unpublished one puts the marker back so a
 /// retried verdict still lands the merge.
-struct QueuedMergeClaim {
+pub struct QueuedMergeClaim {
     marker: PathBuf,
     claimed: PathBuf,
     /// The claim consumed the queued merge's marker.
-    queued: bool,
+    pub queued: bool,
     published: bool,
 }
 
 impl QueuedMergeClaim {
-    fn settle(mut self, published: bool) {
+    pub fn settle(mut self, published: bool) {
         self.published = published;
     }
 }
@@ -649,7 +649,7 @@ impl Drop for QueuedMergeClaim {
     }
 }
 
-enum MergeClaim {
+pub enum MergeClaim {
     Won(QueuedMergeClaim),
     /// A rival holds the claim: this caller publishes nothing.
     Lost,
@@ -657,12 +657,12 @@ enum MergeClaim {
     Idle,
 }
 
-fn claimed_queued_merge(root: &Path, dispatch_id: &str) -> PathBuf {
+pub fn claimed_queued_merge(root: &Path, dispatch_id: &str) -> PathBuf {
     root.join("verification-queued-merges").join(format!("{dispatch_id}.claimed"))
 }
 
 /// `approving` is a daemon-owned approval, which merges without any marker.
-fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> MergeClaim {
+pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> MergeClaim {
     let (marker, claimed) = (queued_merge_marker(root, dispatch_id), claimed_queued_merge(root, dispatch_id));
     if !approving && !marker.exists() {
         return if claimed.exists() { MergeClaim::Lost } else { MergeClaim::Idle };
@@ -689,7 +689,7 @@ fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
 
 /// A review retired before its queue marker existed found no marker to tell
 /// the owner; the merge that has just queued on it tells them now.
-pub(crate) fn notify_if_retired(core: &CasCore, dispatch_id: &str) {
+pub fn notify_if_retired(core: &CasCore, dispatch_id: &str) {
     if let Ok(dispatch) = cas_store::get_verification_dispatch(&core.cas_root, dispatch_id)
         && dispatch.state == cas_types::VerificationDispatchState::Invalidated
     {
@@ -733,7 +733,7 @@ fn candidate_key(
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn bound_candidate_key(
+pub fn bound_candidate_key(
     task: &str,
     repo: &Path,
     source: &str,
@@ -898,7 +898,7 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
     }).collect()
 }
 
-fn materialize_parent_plan_artifacts(root: &Path, task: &Task) -> Result<Vec<serde_json::Value>, String> {
+pub fn materialize_parent_plan_artifacts(root: &Path, task: &Task) -> Result<Vec<serde_json::Value>, String> {
     referenced_parent_artifacts(root, task)?.into_iter().map(|artifact| match artifact {
         // A resolved artifact still proves its bytes before the verifier reads them.
         ParentArtifact::Found { record, local_path } => {
@@ -987,7 +987,7 @@ pub fn context_digest(root: &Path, task: &Task) -> Result<String, String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn original_candidate_for_dispatch(
+pub fn original_candidate_for_dispatch(
     root: &Path,
     dispatch: &VerificationDispatch,
 ) -> Result<Option<Candidate>, String> {
@@ -1051,7 +1051,7 @@ fn bound_candidate(root: &Path, dispatch: &VerificationDispatch) -> Result<Optio
 }
 
 impl Candidate {
-    fn directory(&self) -> Result<PathBuf, String> {
+    pub fn directory(&self) -> Result<PathBuf, String> {
         let key = candidate_manifest_key(self)?;
         Ok(self.cas_root.join("verification-candidates").join(key))
     }
@@ -1357,7 +1357,7 @@ impl Approval {
         Ok(git(&candidate.repository, &["merge-base", "--is-ancestor", &candidate.source_sha, &target]).is_ok())
     }
 
-    pub(crate) fn validate_for_merge(&self, root: &Path, task: &Task) -> Result<(), String> {
+    pub fn validate_for_merge(&self, root: &Path, task: &Task) -> Result<(), String> {
         let dispatch = cas_store::get_verification_dispatch(root, &self.dispatch_id)
             .map_err(|error| error.to_string())?;
         let verdict = cas_store::get_verification_for_dispatch(root, &self.dispatch_id)
@@ -1438,7 +1438,7 @@ impl Approval {
         candidate.verify_landing(landed)
     }
 
-    pub(crate) fn promote(&self, landed: &str) -> Result<(), String> {
+    pub fn promote(&self, landed: &str) -> Result<(), String> {
         self.candidate.verify_landing(landed)?;
         let candidate = &self.candidate;
         let record = Promotion {
@@ -1525,7 +1525,7 @@ pub(crate) fn restore_unpublished_merge(
 
 impl CasCore {
     /// Close consumes the original approval through its immutable landed mapping.
-    pub(crate) fn verify_premerge_promotion(
+    pub fn verify_premerge_promotion(
         &self,
         task: &Task,
         dispatch: &VerificationDispatch,
@@ -1595,7 +1595,7 @@ impl CasCore {
         Ok(None)
     }
 
-    pub(crate) async fn continue_premerge_after_verdict(
+    pub async fn continue_premerge_after_verdict(
         &self,
         dispatch: &VerificationDispatch,
         status: VerificationStatus,
@@ -2142,7 +2142,7 @@ impl CasCore {
         Err(error)
     }
 
-    pub(crate) fn build_completion_candidate(
+    pub fn build_completion_candidate(
         &self,
         task: &Task,
         repo: &Path,
@@ -2167,7 +2167,7 @@ impl CasCore {
         Ok(candidate)
     }
 
-    pub(super) fn build_verification_candidate_for_batch(
+    pub fn build_verification_candidate_for_batch(
         &self, task: &Task, repo: &Path, source: &str, target: &str,
     ) -> Result<Candidate, McpError> {
         self.build_verification_candidate(task, repo, source, target, context_digest(&self.cas_root, task).map_err(fail)?, None)
@@ -2400,6 +2400,3 @@ impl CasCore {
         Ok(candidate)
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

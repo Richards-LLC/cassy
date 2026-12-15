@@ -1437,6 +1437,28 @@ def rust_function_chunks(source, first_line):
         start = end + 1
 
 
+def declared_origins(path, originals):
+    """Changed files an added Rust file names in backticks in its leading `//!` lines.
+
+    Each answer is the base-side path, so a file renamed since the base is
+    found by either of its names.
+    """
+    renamed = {current: original for original, current in originals.items() if current}
+    origins = []
+    try:
+        lines = Path(path).read_text().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return origins
+    for line in lines:
+        if not line.startswith('//!'):
+            break
+        for named in re.findall(r'`([^`\s]+\.rs)`', line):
+            origin = renamed.get(named, named if named in originals else None)
+            if origin is not None and origin not in origins:
+                origins.append(origin)
+    return origins
+
+
 def scope_split_test_lines(base, added, originals, changed_lines):
     """Spend each original test once, in place or within its Rust module family."""
     @cache
@@ -1491,13 +1513,19 @@ def scope_split_test_lines(base, added, originals, changed_lines):
         for directory in child.parents:
             family.extend((str(directory.parent / (directory.name + '.rs')), str(directory / 'mod.rs')))
         parents = [parent for parent in family if parent in originals]
-        if not parents:
+        declared = declared_origins(path, originals)
+        if not parents and not declared:
             continue
         for name, function in (module_functions(path) or {}).items():
             if function is None:
                 continue
             sources = [(parent, test) for parent in parents
                        if (test := (module_functions(parent, base) or {}).get(name)) is not None]
+            if not sources:
+                # A test relocated to another module tree keeps its text only
+                # when the new file names the file it left.
+                sources = [(parent, test) for parent in declared
+                           if (test := (module_functions(parent, base) or {}).get(name)) is not None]
             if len(sources) != 1:
                 continue
             parent, original = sources[0]

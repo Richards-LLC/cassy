@@ -1915,7 +1915,7 @@ pub mod harness_observation;
 pub mod mutation_receipt;
 pub mod opencode_liveness;
 pub mod orphan_recovery;
-mod panic_catch;
+pub mod panic_catch;
 #[cfg(test)]
 mod panic_regression_test;
 
@@ -1926,7 +1926,7 @@ mod pattern_ops;
 mod qa_pass_ops;
 pub mod server_handler;
 pub mod close_continuation;
-mod merge_response;
+pub mod merge_response;
 pub use server_handler::potentially_mutating_call;
 /// cas-7c93 (GH #87): server_start / server_stop / server_list.
 pub mod server_ops;

@@ -1,4 +1,24 @@
-use super::*;
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/automatic/tests.rs` that need the `cas` application.
+
+use std::path::Path;
+
+use cas_types::{
+    RepositoryProofBoundary, Task, Verification, VerificationDispatch, VerificationProvenance,
+    VerificationStatus,
+};
+use sha2::{Digest, Sha256};
+
+use crate::bounded_process::Command;
+use crate::mcp::CasCore;
+use crate::mcp::tools::core::workflow::premerge_verification::automatic::{
+    HarnessRun, LAUNCH_ATTEMPTS, LaunchError, PROVIDER_POLICY_CODE, PROVIDER_POLICY_REFUSAL, Retry,
+    attention, codex_exec_args, codex_verifier_model, launch_with_preparation, launch_with_runner,
+    notice, notify_retired, owns, prompt, request_with_retry, retry_for_code,
+};
+use crate::mcp::tools::core::workflow::premerge_verification::{
+    context_digest, materialize_parent_plan_artifacts,
+};
+use crate::mcp::tools::core::workflow::verification_tools::INVALID_VERIFICATION_ISSUES;
 use crate::test_env_guard::TestEnvGuard;
 
 #[test]
@@ -10,13 +30,13 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         env.set("CAS_ROOT", &core.cas_root);
         env.set("CAS_AGENT_ROLE", "supervisor");
         let repo = dir.path();
-        let run = |args: &[&str]| super::super::tests::run(repo, args);
+        let run = |args: &[&str]| crate::mcp_app_tests::premerge_verification::run(repo, args);
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.name", "Test"]);
         run(&["config", "user.email", "test@example.invalid"]);
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
         std::fs::create_dir_all(repo.join("src/review")).unwrap();
-        let commit = |file: &str, text: &str| super::super::tests::commit_file(repo, file, text, "fixture");
+        let commit = |file: &str, text: &str| crate::mcp_app_tests::premerge_verification::commit_file(repo, file, text, "fixture");
         let base = commit("src/consumer.rs", "fn caller() { crate::review::apply(); }\n");
         let head = commit("src/review/policy.rs", "pub fn apply() -> bool { false }\n");
         let (mut task, mut dispatch) = rows.pop().unwrap();
@@ -61,7 +81,7 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         core.set_agent_id_for_testing(owner.id.clone());
         let ruling = format!("AC1 reads by its outcome ({change})");
         tokio::runtime::Runtime::new().unwrap().block_on(core.cas_task_notes(rmcp::handler::server::wrapper::Parameters(
-            crate::tools::TaskNotesRequest {
+            crate::mcp::tools::TaskNotesRequest {
                 id: task.id.clone(), note_type: "decision".into(), note: ruling.clone(), reason: None, supervisor_override: None,
             }
         ))).unwrap();
@@ -184,7 +204,7 @@ async fn peer_artifacts_are_verified_before_dispatch_cas_f6ca() {
             core.open_task_store().unwrap().append_trusted_note(&task.id, &note).unwrap();
         }
         task = core.open_task_store().unwrap().get(&task.id).unwrap();
-        let expected = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+        let expected = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
             &core.cas_root, if parent_scope { owner } else { &task }).unwrap().join("art-peer-plan-decision-brief.md");
         assert!(!expected.exists());
         let view = if mode == "missing" { ResponseTemplate::new(404) } else if mode == "revoked" { ResponseTemplate::new(410) } else {
@@ -304,7 +324,7 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
     } else {
         parent.clone()
     };
-    let owner_dir = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+    let owner_dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
         &core.cas_root, &owner,
     ).unwrap();
     let source = owner_dir.join("checks/decision.md");
@@ -400,7 +420,7 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
     tasks.add_dependency(&cas_types::Dependency::new(
         child.id.clone(), parent.id.clone(), cas_types::DependencyType::ParentChild,
     )).unwrap();
-    let remote_evidence = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&remote, &owner).unwrap();
+    let remote_evidence = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&remote, &owner).unwrap();
     std::fs::create_dir_all(&remote_evidence).unwrap();
     std::fs::write(remote_evidence.join(&record.name), bytes).unwrap();
     if separate_owner {
@@ -487,10 +507,10 @@ fn daemon_bound_owner_is_a_live_supervisor_even_when_its_process_is_another_harn
     let mut owner = cas_types::Agent::new("supervisor-owner-d824".into(), "supervisor-owner".into());
     owner.role = cas_types::AgentRole::Supervisor;
     owner.pid = Some(harness.id());
-    crate::daemon::stamp_pid_fingerprint(&mut owner, harness.id());
+    crate::mcp::daemon::stamp_pid_fingerprint(&mut owner, harness.id());
     crate::store::open_agent_store(&root).unwrap().register(&owner).unwrap();
     let bound = CasCore::with_daemon(root.clone(), None, None);
-    bound.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
+    bound.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
     let resolved = bound.resolve_live_supervisor_authority();
     // An identity inherited from the environment is still refused.
     let inherited = CasCore::with_daemon(root.clone(), None, None);
@@ -788,7 +808,7 @@ fn provider_policy_refusal_is_an_infrastructure_error_with_a_supervisor_route_gh
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);
-    let daemon = crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
+    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
         cas_root: root.clone(),
         ..Default::default()
     });
@@ -830,7 +850,7 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);
-    let daemon = crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
+    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
         cas_root: root.clone(),
         ..Default::default()
     });

@@ -259,7 +259,7 @@ fn host() -> &'static dyn FactoryOpsUiHooks {
 }
 
 impl Application {
-    pub(crate) const REAPED: ReapOutcome = ReapOutcome::Reaped;
+    pub const REAPED: ReapOutcome = ReapOutcome::Reaped;
     pub(crate) const FINGERPRINT_MISMATCH: ReapOutcome = ReapOutcome::FingerprintMismatch;
 
     pub fn metadata_path(session: &str) -> PathBuf {
@@ -308,7 +308,7 @@ impl Application {
         host().daemon_identity_is_live(metadata)
     }
 
-    pub(crate) fn installed_provisioner_build_hash() -> anyhow::Result<String> {
+    pub fn installed_provisioner_build_hash() -> anyhow::Result<String> {
         host().installed_provisioner_build_hash()
     }
 
@@ -392,11 +392,11 @@ impl Application {
         host().group_age(group)
     }
 
-    pub(crate) fn untrack_group(root: &Path, pgid: u32) -> io::Result<()> {
+    pub fn untrack_group(root: &Path, pgid: u32) -> io::Result<()> {
         host().untrack_group(root, pgid)
     }
 
-    pub(crate) async fn reap_group(
+    pub async fn reap_group(
         root: &Path,
         group: &TrackedProcessGroup,
     ) -> io::Result<ReapOutcome> {
@@ -429,7 +429,7 @@ impl Application {
         report.processes.is_empty() && report.servers.is_empty()
     }
 
-    pub(crate) fn cleanup_orphans(
+    pub fn cleanup_orphans(
         root: &Path,
         report: &OrphanReport,
         authorized: bool,

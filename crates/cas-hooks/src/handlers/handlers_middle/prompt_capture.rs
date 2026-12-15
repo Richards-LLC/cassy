@@ -525,7 +525,7 @@ pub fn extract_preference_from_prompt(prompt: &str) -> Option<ExtractedPreferenc
 async fn extract_preference_from_prompt_async(
     prompt: &str,
 ) -> Result<Option<ExtractedPreference>, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
+    use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
     let prompt_text = format!(

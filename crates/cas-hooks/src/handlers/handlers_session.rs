@@ -2252,7 +2252,7 @@ async fn session_learn_async(
     file_paths: &[String],
     existing: &[(String, String)],
 ) -> Result<Vec<SessionLearnDraft>, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
+    use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
     // Skip trivial transcripts.

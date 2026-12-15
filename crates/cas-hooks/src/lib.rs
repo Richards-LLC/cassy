@@ -1,11 +1,14 @@
-//! Claude Code hook handling
+//! Cassy hook handling: the harness hook events (session lifecycle, tool
+//! guards, prompt capture and factory inbox surfacing) behind `cas hook`.
 //!
-//! Processes hook events from Claude Code via stdin/stdout JSON protocol.
+//! `cas` re-exports this crate as `cas::hooks`. Calls that belong to the `cas`
+//! application (the CLI, MCP services and the factory daemon) go through the
+//! [`integration::HooksHost`] the application installs at startup.
 //!
 //! # Architecture
 //!
-//! This module re-exports core types from `cas-core::hooks` and provides
-//! CLI-specific wrappers that handle store opening and configuration loading.
+//! This crate re-exports core types from `cas-core::hooks` and provides
+//! wrappers that handle store opening and configuration loading.
 //!
 //! # Supported Hooks
 //!
@@ -23,6 +26,53 @@
 //! cas hook SessionStart
 //! ```
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+use cas_delivery::{
+    ci_waste, db_branch, factory_context_reset, factory_hook_canary, factory_permission_relay,
+    factory_standby, maintenance_jobs, peer_ask_gate, qa_seed,
+};
+use cas_factory_ops::{
+    agent_model, fs_space, gates, prompt_revalidation, qa_pass, qa_registry, worktree,
+};
+use cas_project::{hybrid_search, memory_recall, store};
+use cas_runtime::{
+    bounded_process, builtins, config, error, gh_graphql, git_log, harness_policy, internal_llm,
+    light_lane, otel, timings,
+};
+use cas_types as types;
+use cas_workflow::{
+    agent_id, backlog_hygiene, cloud, deterministic_red, factory_binary_skew, factory_isolation,
+    factory_worker_check, qa_post_release, quality_ledger, state_snapshot, supervisor_auto_clear,
+    supervisor_continuity, supervisor_notices, task_ownership,
+};
+
+#[cfg(test)]
+use cas_runtime::{test_env_guard, test_paths};
+
+#[cfg(test)]
+#[path = "../../cas-core/src/test_child.rs"]
+mod test_child;
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod unit_test_process {
+    // The loader calls this before the test harness starts any test threads.
+    #[used]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+    static INIT: extern "C" fn() = mark_unit_test_process;
+
+    extern "C" fn mark_unit_test_process() {
+        cas_runtime::mark_unit_test_process();
+    }
+
+    #[test]
+    fn runtime_recognizes_cas_hooks_unit_test_process() {
+        assert!(cas_runtime::in_unit_test_process());
+    }
+}
+
 mod context;
 mod handoff_updates;
 pub(crate) mod integration;
@@ -35,7 +85,6 @@ pub(crate) mod session_start_fallback;
 pub(crate) mod tool_card;
 pub(crate) mod tool_output_cap;
 pub(crate) mod turn_context;
-mod types;
 
 // Re-export types from cas-core
 pub use cas_core::hooks::{

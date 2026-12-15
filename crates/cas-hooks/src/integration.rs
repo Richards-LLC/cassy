@@ -1,4 +1,12 @@
 //! Application services and data used across the hook boundary.
+//!
+//! The `cas` application owns the CLI, the MCP services and the factory
+//! daemon, which all depend on this crate. It installs one [`HooksHost`] when
+//! its library loads; the hook handlers reach those services through the
+//! wrappers here.
+//!
+//! A unit test here has no `cas` application. A path that reaches the host
+//! panics; test it from `cas-cli/src/hooks_app_tests` instead.
 
 use crate::config::operator_policy::InvocationClass;
 use cas_store::{AgentStore, QueuedPrompt};
@@ -8,8 +16,6 @@ use chrono::{DateTime, Utc};
 use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
 #[cfg(feature = "mcp-proxy")]
 use serde_json::Value;
-#[cfg(all(test, feature = "mcp-proxy"))]
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "mcp-proxy")]
@@ -19,15 +25,28 @@ use std::sync::OnceLock;
 
 static HOST: OnceLock<&'static dyn HooksHost> = OnceLock::new();
 
-pub(crate) fn install(host: &'static dyn HooksHost) {
+/// Install the application's host. The first install wins.
+pub fn install(host: &'static dyn HooksHost) {
     let _ = HOST.set(host);
 }
 
-pub(super) fn host() -> &'static dyn HooksHost {
-    *HOST.get().expect("Cassy hooks host is not installed")
+/// The installed host.
+///
+/// # Panics
+///
+/// When no host is installed: a `cas_hooks` unit test reached an
+/// application service.
+pub(crate) fn host() -> &'static dyn HooksHost {
+    match HOST.get() {
+        Some(host) => *host,
+        None => panic!(
+            "cas-hooks host not installed; call cas_hooks::integration::install first \
+             (a unit test that reaches it belongs in cas-cli/src/hooks_app_tests)"
+        ),
+    }
 }
 
-pub(crate) enum DaemonEvent {
+pub enum DaemonEvent {
     SessionStart {
         session_id: String,
         agent_name: Option<String>,
@@ -47,7 +66,7 @@ pub(crate) enum DaemonEvent {
     },
 }
 
-pub(crate) enum VerifierSpawnDenial {
+pub enum VerifierSpawnDenial {
     RegistryUnavailable,
     UnregisteredParent,
     InactiveParent,
@@ -63,7 +82,7 @@ pub(crate) enum VerifierSpawnDenial {
 }
 
 /// The Git state used in a worker's Stop-hook checkpoint.
-pub(crate) struct WorkerGitStatus {
+pub struct WorkerGitStatus {
     pub branch: String,
     pub head_sha: String,
     pub ahead: usize,
@@ -77,7 +96,7 @@ pub(crate) struct WorkerGitStatus {
     pub pr_url: String,
 }
 
-pub(crate) struct OrphanReport {
+pub struct OrphanReport {
     pub processes: Vec<OrphanProcess>,
     pub servers: Vec<OrphanServer>,
     pub squatted_ports: Vec<u16>,
@@ -89,20 +108,20 @@ impl OrphanReport {
     }
 }
 
-pub(crate) struct OrphanProcess {
+pub struct OrphanProcess {
     pub pid: u32,
     pub command: String,
     pub disposition: &'static str,
 }
 
-pub(crate) struct OrphanServer {
+pub struct OrphanServer {
     pub name: String,
     pub pid: u32,
     pub session: Option<String>,
     pub disposition: &'static str,
 }
 
-pub(crate) trait HooksHost: Send + Sync {
+pub trait HooksHost: Send + Sync {
     fn director_agent_name(&self) -> &'static str;
     fn supervisor_startup_source(&self) -> &'static str;
 
@@ -181,61 +200,6 @@ pub(crate) trait HooksHost: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
     #[cfg(feature = "mcp-proxy")]
     fn read_proxy_catalog_cache(&self, root: &Path) -> io::Result<Vec<u8>>;
-
-    #[cfg(test)]
-    fn set_project_write_roots(&self, value: &str, root: &Path, cgroup: &str)
-    -> anyhow::Result<()>;
-    #[cfg(test)]
-    fn run_cli(&self, args: &[&str]) -> anyhow::Result<()>;
-    #[cfg(test)]
-    fn write_session_metadata(
-        &self,
-        session: &str,
-        pid: u32,
-        epic: Option<&str>,
-        project: Option<&str>,
-    ) -> anyhow::Result<()>;
-    #[cfg(test)]
-    fn session_has_supervisor_mcp_call(&self, session: &str) -> anyhow::Result<bool>;
-    #[cfg(test)]
-    fn claude_teams_inbox_text(
-        &self,
-        text: &str,
-        body: &str,
-        source: &str,
-        notification_id: i64,
-    ) -> String;
-    #[cfg(test)]
-    fn pointer_wake_payload(&self, source: &str, notification_id: Option<i64>) -> String;
-    #[cfg(test)]
-    fn prepare_pty_machine_delivery(
-        &self,
-        root: &Path,
-        recipient: &str,
-        harness: cas_mux::SupervisorCli,
-        source: &str,
-        text: &str,
-        notification_id: Option<i64>,
-    ) -> String;
-    #[cfg(test)]
-    fn register_orphan_server(
-        &self,
-        root: &Path,
-        id: &str,
-        name: &str,
-        pid: u32,
-        port: u16,
-        session: &str,
-    ) -> io::Result<()>;
-    #[cfg(test)]
-    fn server_is_registered(&self, root: &Path, id: &str) -> io::Result<bool>;
-    #[cfg(all(test, feature = "mcp-proxy"))]
-    fn write_proxy_snapshot_fixture(
-        &self,
-        root: &Path,
-        config: &ProxyConfig,
-        catalog: BTreeMap<String, Vec<String>>,
-    ) -> anyhow::Result<()>;
 }
 
 pub(super) use cas_runtime::process_liveness::pid_alive;
@@ -393,31 +357,4 @@ pub(super) async fn install_proxy_policy(engine: &ProxyEngine, config: &ProxyCon
 #[cfg(feature = "mcp-proxy")]
 pub(super) fn read_proxy_catalog_cache(root: &Path) -> io::Result<Vec<u8>> {
     host().read_proxy_catalog_cache(root)
-}
-
-#[cfg(test)]
-pub(super) fn claude_teams_inbox_text(
-    text: &str,
-    body: &str,
-    source: &str,
-    notification_id: i64,
-) -> String {
-    host().claude_teams_inbox_text(text, body, source, notification_id)
-}
-
-#[cfg(test)]
-pub(super) fn pointer_wake_payload(source: &str, notification_id: Option<i64>) -> String {
-    host().pointer_wake_payload(source, notification_id)
-}
-
-#[cfg(test)]
-pub(super) fn prepare_pty_machine_delivery(
-    root: &Path,
-    recipient: &str,
-    harness: cas_mux::SupervisorCli,
-    source: &str,
-    text: &str,
-    notification_id: Option<i64>,
-) -> String {
-    host().prepare_pty_machine_delivery(root, recipient, harness, source, text, notification_id)
 }

@@ -68,7 +68,6 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/src/cli/release_report.rs" = 4236
 "cas-cli/src/cli/update.rs" = 6159
 "cas-cli/src/cli/update_tests/tests.rs" = 4274
-"cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs" = 14966
 "cas-cli/src/hub/server.rs" = 5827
 "cas-cli/src/hub/tests.rs" = 7845
 "cas-cli/src/mcp/daemon.rs" = 3101

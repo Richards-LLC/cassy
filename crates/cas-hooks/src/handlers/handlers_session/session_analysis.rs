@@ -27,7 +27,7 @@ pub(crate) fn generate_session_summary_sync(
 async fn generate_session_summary_async(
     observations: &[&Entry],
 ) -> Result<SessionSummary, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
+    use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
     // Build prompt from observations
@@ -111,7 +111,7 @@ pub fn generate_session_title_sync(observations: &[&Entry]) -> Result<String, Me
 
 /// Generate a concise session title using AI
 async fn generate_session_title_async(observations: &[&Entry]) -> Result<String, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
+    use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
     if observations.is_empty() {
@@ -203,7 +203,7 @@ async fn extract_learnings_async(
     transcript_path: &str,
     file_paths: &[String],
 ) -> Result<Vec<ExtractedLearning>, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
+    use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
     // Read the transcript file

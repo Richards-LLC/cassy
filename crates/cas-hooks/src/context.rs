@@ -213,7 +213,7 @@ pub(crate) fn build_context_with_scope(
     let promote_on_access = config.memory().decay.promote_on_access;
     let surfaced_callback: Option<SurfacedItemCallback> = Some(Box::new(
         move |id: &str, item_type: &str, preview: Option<&str>| {
-            if let Some(tracer) = crate::tracing::DevTracer::get() {
+            if let Some(tracer) = cas_runtime::tracing::DevTracer::get() {
                 let _ = tracer.record_surfaced_item(id, item_type, preview);
             }
             if item_type.eq_ignore_ascii_case("memory")
@@ -317,8 +317,8 @@ pub(crate) fn build_context_with_scope(
     };
 
     // Record trace if dev tracing is enabled
-    if let Some(tracer) = crate::tracing::DevTracer::get() {
-        let trace = crate::tracing::ContextInjectionTrace {
+    if let Some(tracer) = cas_runtime::tracing::DevTracer::get() {
+        let trace = cas_runtime::tracing::ContextInjectionTrace {
             cwd: input.cwd.clone(),
             tasks_included: stats.tasks_included,
             rules_included: stats.rules_included,

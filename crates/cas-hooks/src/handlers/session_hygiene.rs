@@ -206,7 +206,7 @@ This page is regenerated automatically at SessionEnd from local Cassy data; it i
 - HEAD: {head}\n\
 - HEAD tag: {tag}\n\n\
 ## Open Epics\n\n",
-        env!("CARGO_PKG_VERSION")
+        cas_types::CAS_VERSION
     );
     if epic_lines.is_empty() {
         body.push_str("- None.\n");
@@ -261,7 +261,7 @@ This page is regenerated automatically at SessionEnd from local Cassy data; it i
     let mut page = KnowledgePage::new(id, "workflow", "Current State");
     page.rel_path = CURRENT_STATE_REL_PATH.to_string();
     page.sources = vec![CURRENT_STATE_SOURCE.to_string()];
-    page.snippet = format!("Runtime v{} at HEAD {head}", env!("CARGO_PKG_VERSION"));
+    page.snippet = format!("Runtime v{} at HEAD {head}", cas_types::CAS_VERSION);
     if let Some(existing) = existing {
         page.created_at = existing.created_at;
     }

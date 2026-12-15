@@ -582,7 +582,7 @@ async fn operations_assign_stale_assignee() {
     let seen_at = seen.updated_at.to_rfc3339();
 
     // Another device (or the supervisor) assigns it first.
-    supervisor_task_update(&fixture, "cas-asg3", "other-worker", None).await;
+    task_update_parity::supervisor_task_update(&fixture, "cas-asg3", "other-worker", None).await;
     let current = stored_task(&fixture, "cas-asg3");
 
     let (status, body) = fixture

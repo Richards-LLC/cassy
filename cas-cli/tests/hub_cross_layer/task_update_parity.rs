@@ -14,7 +14,12 @@ fn unstamped_notes(task: &cas_types::Task) -> Vec<String> {
         .collect()
 }
 
-async fn supervisor_task_update(fixture: &OpsFixture, id: &str, assignee: &str, notes: Option<&str>) {
+pub(super) async fn supervisor_task_update(
+    fixture: &OpsFixture,
+    id: &str,
+    assignee: &str,
+    notes: Option<&str>,
+) {
     let core = crate::mcp::CasCore::with_daemon(fixture.cas_dir.clone(), None, None);
     let request: crate::mcp::tools::TaskUpdateRequest = serde_json::from_value(serde_json::json!({
         "id": id,

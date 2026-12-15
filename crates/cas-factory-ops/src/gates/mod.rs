@@ -17,7 +17,7 @@ pub mod claims;
 pub mod declarations;
 // The mechanical source audit lives beside the build scripts, outside the
 // tree it scans. `cas gates audit` and the registry tests share this one copy.
-#[path = "../../gate_audit.rs"]
+#[path = "../../../../cas-cli/gate_audit.rs"]
 pub mod gate_audit;
 
 use std::collections::BTreeSet;

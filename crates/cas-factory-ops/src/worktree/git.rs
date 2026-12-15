@@ -179,7 +179,7 @@ pub const CHANGELOG_MERGE_ATTRIBUTE: &str = "merge=cas-changelog";
 pub const JOURNEYS_MERGE_ATTRIBUTE: &str = "merge=cas-journeys";
 /// cas-7aa5: Cassy's merge drivers, embedded so a merge on any tree (or in
 /// `merge-tree`) runs the same driver whatever the checkout carries.
-const MERGE_DRIVERS_PY: &str = include_str!("../../../scripts/cas-merge-drivers.py");
+const MERGE_DRIVERS_PY: &str = include_str!("../../../../scripts/cas-merge-drivers.py");
 
 /// cas-0c988, cas-7aa5: register Cassy's merge drivers for every merge in
 /// the repository at `dir` when the checkout or the incoming revisions opt

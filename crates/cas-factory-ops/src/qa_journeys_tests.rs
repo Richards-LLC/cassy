@@ -51,7 +51,7 @@ fn catalog(ids: &[(u32, &str)]) -> String {
 
 const SELECTOR: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../scripts/journeys-for-diff.py"
+    "/../../scripts/journeys-for-diff.py"
 ));
 
 /// An older checkout has its own selector and catalog. Like the pre-source-

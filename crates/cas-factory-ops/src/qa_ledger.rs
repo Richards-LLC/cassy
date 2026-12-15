@@ -628,14 +628,16 @@ pub fn capture_matches(path: &Path, sha256: &str) -> bool {
 
 /// Content hash of an image capture (PNG, JPEG or WebP by signature, not by
 /// name); `None` for logs and other text evidence, which steps may share.
-fn frame_digest(path: &Path) -> Option<[u8; 32]> {
+fn frame_digest(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut head = [0u8; 12];
     std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
     let image = head.starts_with(b"\x89PNG\r\n\x1a\n")
         || head.starts_with(b"\xff\xd8\xff")
         || (head.starts_with(b"RIFF") && &head[8..] == b"WEBP");
-    image.then(|| crate::accounts::digest_file(path).ok()).flatten()
+    image
+        .then(|| crate::artifacts::digest_file(path).ok().map(|(sha256, _)| sha256))
+        .flatten()
 }
 
 /// The same parser plus safe readable PASS captures, relative to the ledger.

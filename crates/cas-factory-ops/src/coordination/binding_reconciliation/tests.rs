@@ -7,7 +7,7 @@ fn target() -> ReconciliationRequest {
 
 fn completed() -> Value {
     serde_json::from_str(include_str!(
-        "../../../tests/fixtures/binding_reconciliation/v1/completed.json"
+        "../../../../../cas-cli/tests/fixtures/binding_reconciliation/v1/completed.json"
     ))
     .unwrap()
 }
@@ -20,7 +20,7 @@ fn parse(value: &Value, status: u16) -> Result<ReconciliationResponse, WireError
 fn completed_requires_matching_original_fence_evidence() {
     // pin: approved Cloud art-2ec9e7fb publishes these seven complete wire cases.
     let shared: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/binding_reconciliation/v1/cloud-receipt-identity-r1.json"
+        "../../../../../cas-cli/tests/fixtures/binding_reconciliation/v1/cloud-receipt-identity-r1.json"
     ))
     .unwrap();
     let cases = shared["cases"].as_array().unwrap();
@@ -216,7 +216,7 @@ fn request_serializes_only_valid_identity_without_authority_claims() {
 #[test]
 fn refusals_preserve_blockers_and_keep_unknown_attempts_unresolved() {
     let refusal: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/binding_reconciliation/v1/legacy-intake-active.json"
+        "../../../../../cas-cli/tests/fixtures/binding_reconciliation/v1/legacy-intake-active.json"
     ))
     .unwrap();
     let parsed = parse(&refusal, 409).expect("supported legacy quiet-window refusal");
@@ -290,7 +290,7 @@ fn refusals_preserve_blockers_and_keep_unknown_attempts_unresolved() {
 #[test]
 fn no_eligible_readers_is_a_definite_retryable_refusal_without_settlement() {
     let mut legacy: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/binding_reconciliation/v1/legacy-intake-active.json"
+        "../../../../../cas-cli/tests/fixtures/binding_reconciliation/v1/legacy-intake-active.json"
     ))
     .unwrap();
     legacy["code"] = json!("no_eligible_readers");

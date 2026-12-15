@@ -720,7 +720,7 @@ mod recovery_tests {
         );
         assert!(!restarted.legacy_allowed().unwrap());
         let mut body: serde_json::Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/binding_reconciliation/v1/completed.json"
+            "../../../../cas-cli/tests/fixtures/binding_reconciliation/v1/completed.json"
         ))
         .unwrap();
         body["scope"]["team_id"] = scope.team_id.clone().into();
@@ -776,7 +776,7 @@ mod settle_tests {
             ReconciliationRequest::new(&scope.team_id, &scope.canonical_project_id, &scope.channel_id)
                 .unwrap();
         let mut body: serde_json::Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/binding_reconciliation/v1/legacy-intake-active.json"
+            "../../../../cas-cli/tests/fixtures/binding_reconciliation/v1/legacy-intake-active.json"
         ))
         .unwrap();
         body["scope"]["team_id"] = scope.team_id.clone().into();

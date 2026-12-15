@@ -1735,8 +1735,8 @@ mod tests {
         let evidence: [(&str, &[u8]); 7] = [("proof/shot.png", b"\x89PNG capture"),
             ("proof/second.png", b"\x89PNG second"), ("web-green.log", b"web: PASS\n"),
             ("LEDGER.md", ledger.as_bytes()), ("terminal-qa/status/report.md", b"terminal-qa: PASS\n"),
-            (tip_report, include_bytes!("../../../scripts/visual-qa-fixtures/batch-park/scoped-tip/visual-qa.json")),
-            (base_report, include_bytes!("../../../scripts/visual-qa-fixtures/batch-park/scoped-base/visual-qa.json"))];
+            (tip_report, include_bytes!("../../../../scripts/visual-qa-fixtures/batch-park/scoped-tip/visual-qa.json")),
+            (base_report, include_bytes!("../../../../scripts/visual-qa-fixtures/batch-park/scoped-base/visual-qa.json"))];
         let raw = "raw/requests/0001.json";
         for (index, (name, bytes)) in evidence.iter().enumerate() {
             let leaf = Path::new(name).file_name().unwrap().to_str().unwrap();
@@ -1793,5 +1793,5 @@ mod tests {
         assert_eq!(begins, evidence.len(), "only declared evidence is uploaded");
     }
 
-    include!("../../tests/artifacts_factory_check/proof.rs");
+    include!("../../../../cas-cli/tests/artifacts_factory_check/proof.rs");
 }

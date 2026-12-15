@@ -21,6 +21,7 @@ members = [
     "crates/cas-runtime",
     "crates/cas-project",
     "crates/cas-cloud",
+    "crates/cas-factory-ops",
     "crates/ghostty_vt_sys",
     "crates/ghostty_vt",
 ]

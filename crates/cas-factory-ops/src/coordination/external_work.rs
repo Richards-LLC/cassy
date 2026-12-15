@@ -1608,25 +1608,25 @@ mod tests {
     fn fixture(name: &str) -> Value {
         let source = match name {
             "claim" => include_str!(
-                "../../tests/fixtures/coordination_contract/v1/external_work--claim.json"
+                "../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--claim.json"
             ),
             "release" => include_str!(
-                "../../tests/fixtures/coordination_contract/v1/external_work--release.json"
+                "../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--release.json"
             ),
             "handoff" => include_str!(
-                "../../tests/fixtures/coordination_contract/v1/external_work--handoff_offer.json"
+                "../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--handoff_offer.json"
             ),
             "accept" => {
-                include_str!("../../tests/fixtures/coordination_contract/v1/handoffs--accept.json")
+                include_str!("../../../../cas-cli/tests/fixtures/coordination_contract/v1/handoffs--accept.json")
             }
             "renew" => include_str!(
-                "../../tests/fixtures/coordination_contract/v1/external_work--renew.json"
+                "../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--renew.json"
             ),
             "reply_intents" => include_str!(
-                "../../tests/fixtures/coordination_contract/v1/external_work--reply_intents.json"
+                "../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--reply_intents.json"
             ),
             "lookup" => include_str!(
-                "../../tests/fixtures/coordination_contract/v1/operations--lookup.json"
+                "../../../../cas-cli/tests/fixtures/coordination_contract/v1/operations--lookup.json"
             ),
             _ => panic!("unknown fixture {name}"),
         };
@@ -1636,7 +1636,7 @@ mod tests {
     #[test]
     fn violet_resolver_decodes_the_deployed_identity_only_contract_fixture() {
         let capture: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/coordination_contract/v1/captured/violet-production-2026-10-16.json"
+            "../../../../cas-cli/tests/fixtures/coordination_contract/v1/captured/violet-production-2026-10-16.json"
         ))
         .unwrap();
         let cases = capture["cases"].as_array().unwrap();
@@ -2080,7 +2080,7 @@ mod tests {
                     .context("tool call 'violet_read' on 'violet' failed")))
             } else {
                 let capture: Value = serde_json::from_str(include_str!(
-                    "../../tests/fixtures/coordination_contract/v1/captured/violet-production-2026-10-16.json"
+                    "../../../../cas-cli/tests/fixtures/coordination_contract/v1/captured/violet-production-2026-10-16.json"
                 ))
                 .unwrap();
                 Ok(Ok(capture["cases"][0]["response"].clone()))
@@ -2132,9 +2132,9 @@ mod tests {
         // drive into a reconnecting drop, so the shared-mapping contract is
         // checked on their source; the behaviour is proven by the daemon test.
         for (path, source) in [
-            ("cli/coordination.rs", include_str!("../cli/coordination.rs")), // pin: CLI resolver
-            ("mcp/tools/service/coordination_external_work.rs", include_str!("../mcp/tools/service/coordination_external_work.rs")), // pin: MCP resolver
-            ("ui/factory/daemon/runtime/external_work_reconcile_jobs.rs", include_str!("../ui/factory/daemon/runtime/external_work_reconcile_jobs.rs")), // pin: daemon resolver
+            ("cli/coordination.rs", include_str!("../../../../cas-cli/src/cli/coordination.rs")), // pin: CLI resolver
+            ("mcp/tools/service/coordination_external_work.rs", include_str!("../../../../cas-cli/src/mcp/tools/service/coordination_external_work.rs")), // pin: MCP resolver
+            ("ui/factory/daemon/runtime/external_work_reconcile_jobs.rs", include_str!("../../../../cas-cli/src/ui/factory/daemon/runtime/external_work_reconcile_jobs.rs")), // pin: daemon resolver
         ] {
             let production = source.split("#[cfg(test)]").next().unwrap();
             assert!(production.contains("violet_proxy_outcome(result)"), "{path} must use the shared mapping");

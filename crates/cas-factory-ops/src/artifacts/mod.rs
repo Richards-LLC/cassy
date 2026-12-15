@@ -803,7 +803,7 @@ mod tests {
         // Original closed cas-abb7 bundle, retained verbatim as regression
         // input. Only the task binding changes for this isolated store.
         let mut manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/qa-parts-bundle.json"))
+            serde_json::from_str(include_str!("../../../../cas-cli/tests/fixtures/qa-parts-bundle.json"))
                 .unwrap();
         manifest["task_id"] = "cas-b72a".into();
         let dir = f.task_dir.join("qa");

@@ -27,7 +27,6 @@ use cas_store::{
 };
 use cas_types::{Entry, Rule, RuleStatus, Scope, Skill, Task, TaskStatus};
 
-use crate::hooks::integration;
 use crate::hooks::scorer::HybridContextScorer;
 
 use std::path::Path;
@@ -1139,7 +1138,7 @@ fn fetch_team_suggestions_for_context(cas_root: &Path) -> Result<String, MemErro
 // gate[N-50 notice]: Connected MCP Tools context section
 fn build_mcp_tools_section(cas_root: &Path) -> String {
     #[cfg(feature = "mcp-proxy")]
-    let loaded = integration::read_proxy_catalog_cache(cas_root);
+    let loaded = crate::hooks::integration::read_proxy_catalog_cache(cas_root);
     #[cfg(not(feature = "mcp-proxy"))]
     let loaded: std::io::Result<Vec<u8>> = Err(std::io::Error::new(
         std::io::ErrorKind::NotFound,

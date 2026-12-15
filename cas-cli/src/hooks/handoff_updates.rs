@@ -10,8 +10,6 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::hooks::integration;
-
 const HANDOFF: &str = "## 🔁 Current Handoff";
 const HEADING: &str = "## Messages newer than this handoff";
 const COULD_NOT_CHECK: &str = "Couldn't check all messages newer than this handoff (Violet/Cloud unavailable, partial read, or read cap reached).";
@@ -83,7 +81,9 @@ fn check_violet(
     root: &Path,
     deadline: Instant,
 ) -> Result<String, ()> {
-    use crate::hooks::integration::{cli_caller, connect_config, decode_tool_result};
+    use crate::hooks::integration::{
+        cli_caller, connect_config, decode_tool_result, install_proxy_policy,
+    };
     use cmcp_core::{ProxyEngine, config::VIOLET_SERVER};
 
     if targets(&references(handoff)).is_empty() {
@@ -109,7 +109,7 @@ fn check_violet(
             let engine = ProxyEngine::from_configs(config.servers.clone())
                 .await
                 .map_err(|_| ())?;
-            integration::install_proxy_policy(&engine, &config).await;
+            install_proxy_policy(&engine, &config).await;
             Ok::<_, ()>(engine)
         })
         .await

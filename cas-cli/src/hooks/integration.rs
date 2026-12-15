@@ -10,6 +10,7 @@ pub(super) use crate::cli::operator_classifier::CliInvocationClassifier;
 pub(super) use crate::cli::project_files::recorded_conflicts;
 pub(super) use crate::cli::release_adapters::observe_promotion_merge;
 pub(super) use crate::cli::session_start_channels;
+#[cfg(feature = "mcp-proxy")]
 pub(super) use crate::cli::violet_hub::{cli_caller, connect_config, decode_tool_result};
 pub(super) use crate::mcp::daemon::{
     ensure_factory_process_owner, parse_agent_role_hint, pid_alive, register_session_start_agent,
@@ -28,6 +29,7 @@ pub(super) use crate::mcp::tools::service::agent_search_system::message::{
 pub(super) use crate::mcp::tools::service::factory_ops::{
     collect_worker_git_status, head_sha_for_display,
 };
+#[cfg(feature = "mcp-proxy")]
 pub(super) use crate::mcp::{install_proxy_policy, read_proxy_catalog_cache};
 pub(super) use crate::ui::factory::daemon::runtime::delivery::parse_director_prompt;
 pub(super) use crate::ui::factory::daemon::runtime::queue_and_events::SUPERVISOR_STARTUP_SOURCE;

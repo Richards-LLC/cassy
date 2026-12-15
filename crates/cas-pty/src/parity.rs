@@ -91,6 +91,7 @@ pub const FEATURES: &[Feature] = &[
                 Claude,
                 by_test(
                     "cas-cli/src/mcp/tools/service/tool_schema.rs",
+        "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
                     "core_tools_publish_always_load_by_role",
                 ),
             ),
@@ -313,7 +314,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Agy,
                 by_test(
-                    "cas-cli/src/cloud/peer_mailbox/transcript.rs",
+                    "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
                     "an_agy_supervisor_excerpt_reads_its_own_redacted_conversation_only",
                 ),
             ),
@@ -378,7 +379,6 @@ mod tests {
         "cas-cli/src/cli/hook_tests/tests.rs",
         "cas-cli/src/cli/limits.rs",
         "cas-cli/src/cli/limits/antigravity.rs",
-        "cas-cli/src/cloud/peer_mailbox/transcript.rs",
         "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
         "cas-cli/src/hooks/handlers/handlers_middle/post_tool.rs",
         "cas-cli/src/hooks/handlers/handlers_tests/factory_auto_approve.rs",

@@ -259,7 +259,7 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
     git(&["rm", "docs/product-overview.d/cas-unfolded.md", "docs/qa/bug-families/cas-unfolded.yaml"]);
     std::fs::write(repo.join("hub-web/dist/app.js"), "bundle(release rebuild)\n").unwrap();
     let compile = Command::new("python3")
-        .args(["-c", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/doc-fragments.py"))])
+        .args(["-c", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/doc-fragments.py"))])
         .args(["compile", "--root"]).arg(&repo).output().unwrap();
     assert!(compile.status.success(), "{compile:?}");
     git(&["add", "-A"]);

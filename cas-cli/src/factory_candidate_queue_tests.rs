@@ -11,7 +11,6 @@ use rmcp::model::ContentBlock;
 use tempfile::TempDir;
 
 use super::*;
-use crate::mcp::{CasCore, CasService};
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Agent, AgentRole, Task, TaskStatus};
 
@@ -36,7 +35,7 @@ struct Fixture {
     project: std::path::PathBuf,
     checkout: std::path::PathBuf,
     cas_root: std::path::PathBuf,
-    service: CasService,
+    service: <Application as CandidateQueueHooks>::TestClient,
     /// The commit at the worker's HEAD.
     head: String,
     /// The commit before it, also reachable.
@@ -131,14 +130,13 @@ impl Fixture {
             tasks.add(&task).unwrap();
             agents.try_claim(id, holder, 600, None).unwrap();
         }
-        let core = CasCore::with_daemon(cas_root.clone(), None, None);
-        core.set_agent_id_for_testing("robin-id".to_string());
+        let service = Application.test_client(&cas_root, "robin-id");
         mark_runner_live(&cas_root).unwrap();
         Self {
             _env: env,
             project,
             checkout,
-            service: CasService::new(core, None),
+            service,
             cas_root,
             head,
             parent,
@@ -152,7 +150,7 @@ impl Fixture {
             "action": "candidate_request", "task_id": task, "revision": revision,
         }))
         .unwrap();
-        match self.service.factory(Parameters(request)).await {
+        match self.service.call_factory(Parameters(request)).await {
             Ok(result) => result
                 .content
                 .iter()
@@ -331,14 +329,13 @@ async fn worker_request_builds_in_the_daemon_and_tells_only_the_worker() {
 
 #[tokio::test]
 async fn refused_requests_name_why_and_queue_nothing() {
-    use clap::CommandFactory;
     let fixture = Fixture::new();
     // The supervisor copies this command into the real CLI. Check its parsed
     // task/revision payload, independent of the surrounding refusal prose.
     let candidate_target = |reply: &str| {
         reply.split('`').find_map(|command| {
             let argv = shell_words::split(command).ok()?;
-            let parsed = crate::cli::Cli::command().try_get_matches_from(argv).ok()?;
+            let parsed = Application.cli_command().try_get_matches_from(argv).ok()?;
             let build = parsed.subcommand_matches("qa")?
                 .subcommand_matches("candidate")?.subcommand_matches("build")?;
             Some((build.get_one::<String>("task")?.clone(), build.get_one::<String>("rev")?.clone()))
@@ -356,7 +353,7 @@ async fn refused_requests_name_why_and_queue_nothing() {
         let request: CoordinationRequest = serde_json::from_value(serde_json::json!({
             "action": "candidate_request", "task_id": task, "revision": revision,
         })).unwrap();
-        let error = fixture.service.factory(Parameters(request)).await.unwrap_err();
+        let error = fixture.service.call_factory(Parameters(request)).await.unwrap_err();
         assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     }
     std::fs::remove_file(queue_dir(&fixture.cas_root).join(RUNNER_HEARTBEAT)).unwrap();

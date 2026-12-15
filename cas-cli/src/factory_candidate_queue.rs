@@ -430,7 +430,7 @@ fn sandbox_visible_program(program: &Path) -> Result<PathBuf> {
     }
     let target = std::fs::read_link(program)
         .with_context(|| format!("resolve the builder at {}", program.display()))?;
-    let target = crate::ui::factory::strip_deleted_suffix(target);
+    let target = Application.strip_deleted_suffix(target);
     if !target.is_file() {
         bail!(
             "the daemon's binary is gone from {}; restart the factory daemon",
@@ -759,7 +759,7 @@ impl Runner {
             )?)
         });
         match sent {
-            Ok(_) => crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(
+            Ok(_) => cas_runtime::factory_session::wake_daemon_after_enqueue(
                 &self.cas_root,
             ),
             Err(error) => tracing::warn!(%error, %message, "could not deliver a candidate result"),
@@ -905,7 +905,7 @@ impl Runner {
     }
 
     fn build(&self, request: &CandidateRequest) -> BuildOutcome {
-        let log = match crate::cli::qa::candidate_task_dir(&self.cas_root, &request.task).and_then(
+        let log = match Application.candidate_task_dir(&self.cas_root, &request.task).and_then(
             |dir| {
                 std::fs::create_dir_all(&dir)?;
                 Ok(dir.join(format!("candidate-build-{}.log", &request.revision[..12])))
@@ -1014,7 +1014,7 @@ pub(crate) fn spawn_runner(
     cas_root: PathBuf,
     shutdown: Arc<AtomicBool>,
 ) -> Option<std::thread::JoinHandle<()>> {
-    let program = match crate::ui::factory::provisioner_executable() {
+    let program = match Application.provisioner_executable() {
         Ok(program) => program,
         Err(error) => {
             tracing::warn!(%error, "candidate builds disabled: this daemon cannot name its binary");
@@ -1064,6 +1064,28 @@ pub(crate) fn spawn_runner(
             }
         })
         .ok()
+}
+
+pub(crate) struct Application;
+
+pub(crate) trait CandidateQueueHooks {
+    fn strip_deleted_suffix(&self, path: PathBuf) -> PathBuf;
+    fn candidate_task_dir(&self, root: &Path, task: &str) -> anyhow::Result<PathBuf>;
+    fn provisioner_executable(&self) -> anyhow::Result<PathBuf>;
+
+    #[cfg(test)]
+    type TestClient: CandidateRequestClient;
+    #[cfg(test)]
+    fn test_client(&self, root: &Path, agent: &str) -> Self::TestClient;
+    #[cfg(test)]
+    fn cli_command(&self) -> clap::Command;
+}
+
+#[cfg(test)]
+pub(crate) trait CandidateRequestClient {
+    async fn call_factory(
+        &self, request: rmcp::handler::server::wrapper::Parameters<cas_mcp::types::CoordinationRequest>,
+    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
 }
 
 #[cfg(test)]

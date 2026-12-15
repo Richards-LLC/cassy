@@ -1,7 +1,7 @@
 pub(crate) mod usage_limits;
 mod spawn_names;
 pub(crate) mod ui_hooks;
-use ui_hooks::{Application, FactoryOpsUiHooks, OrphanReport, SessionMetadata, TrackedProcessGroup};
+use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
 use crate::factory_target_cache::missing_gitdir_checkouts;
 use crate::factory_auth_health::{codex_home_path, installed_codex_version, resolve_lane_account_models};
 use crate::mcp::host::FleetContext;
@@ -64,7 +64,7 @@ use crate::factory_context_reset::claude_project_slug as escaped_project_slug;
 
 fn read_session_metadata(session: &str) -> Option<SessionMetadata> {
     let raw = std::fs::read_to_string(Application::metadata_path(session)).ok()?;
-    serde_json::from_str(&raw).ok()
+    Application::decode_session_metadata(&raw).ok()
 }
 
 /// Resolve the ref used by `sync_all_workers` without touching worker clones.
@@ -150,7 +150,7 @@ fn resolve_sync_all_workers_target(
                 "sync_all_workers: cannot validate factory session {factory_session} metadata: {e}"
             )
         })?;
-        let metadata: SessionMetadata = serde_json::from_str(&data).map_err(|e| {
+        let metadata: SessionMetadata = Application::decode_session_metadata(&data).map_err(|e| {
             format!("sync_all_workers: invalid factory session {factory_session} metadata: {e}")
         })?;
 

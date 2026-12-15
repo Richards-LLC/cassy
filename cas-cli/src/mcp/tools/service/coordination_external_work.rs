@@ -413,7 +413,7 @@ fn surface_claim_refusal(
 #[cfg(test)]
 mod mention_claim_tests {
     use super::*;
-    use crate::mcp::tools::{Application, FactoryTestHooks};
+    use crate::mcp::tools::Application;
     use cas_store::{PromptQueueStore, QueueOrigin};
     #[test]
     fn failed_mention_claim_records_one_owner_blocker_cas_0288() {

@@ -239,6 +239,15 @@ struct HubFactoryHost;
 
 static HUB_FACTORY_HOST: HubFactoryHost = HubFactoryHost;
 
+/// Install this application as the hub's factory host. Loading the library
+/// already did on Linux and macOS.
+pub(crate) fn install_hub_factory_host() {
+    use crate::hub::factory_hooks;
+    factory_hooks::install_factory_host(&HUB_FACTORY_HOST);
+    #[cfg(test)]
+    factory_hooks::install_factory_test_host(&HUB_FACTORY_HOST);
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod hub_host_load_time_install {
     // The loader calls this before `main` and before any test thread.
@@ -248,10 +257,7 @@ mod hub_host_load_time_install {
     static INIT: extern "C" fn() = install;
 
     extern "C" fn install() {
-        use crate::hub::factory_hooks;
-        factory_hooks::install_factory_host(&super::HUB_FACTORY_HOST);
-        #[cfg(test)]
-        factory_hooks::install_factory_test_host(&super::HUB_FACTORY_HOST);
+        super::install_hub_factory_host();
     }
 }
 

@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 pub trait PermissionRelayHooks {
     fn redact_credentials(&self, text: &str) -> String;

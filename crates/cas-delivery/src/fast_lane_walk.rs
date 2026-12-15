@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 pub trait FastLaneWalkHooks {
     fn operator_ask_payload(

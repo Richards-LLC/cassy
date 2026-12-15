@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use crate::bounded_process::Command;
 pub use crate::config::FastLaneConfig;
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 pub trait FastLaneHooks {
     /// The label a task filed from a review finding carries.

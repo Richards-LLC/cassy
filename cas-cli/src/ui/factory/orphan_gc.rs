@@ -278,10 +278,6 @@ pub(crate) struct OrphanReport {
 }
 
 impl OrphanReport {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.processes.is_empty() && self.servers.is_empty()
-    }
-
     pub(crate) fn reapable_count(&self) -> usize {
         self.processes
             .iter()

@@ -195,7 +195,7 @@ pub fn transcript_records_clear(path: &Path) -> bool {
     String::from_utf8_lossy(&buf).contains(CLEAR_COMMAND_MARKER)
 }
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 pub trait TranscriptReader {
     fn jsonl_tail(&self, path: &Path, window: u64) -> Option<(u64, String)>;

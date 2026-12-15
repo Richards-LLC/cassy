@@ -174,7 +174,7 @@ pub fn worker_build_pending(cas_root: &Path, worker: &str, session: Option<&str>
         .any(|request| request.worker == worker && request.factory_session.as_deref() == session)
 }
 
-pub fn mark_runner_live(cas_root: &Path) -> Result<()> {
+fn mark_runner_live(cas_root: &Path) -> Result<()> {
     std::fs::create_dir_all(queue_dir(cas_root))?;
     std::fs::write(
         queue_dir(cas_root).join(RUNNER_HEARTBEAT),
@@ -612,7 +612,7 @@ fn initialize_runner(
     Ok(Some((heartbeat, lock)))
 }
 
-pub fn record_sandbox_state(cas_root: &Path, problem: Option<&str>) -> Result<()> {
+fn record_sandbox_state(cas_root: &Path, problem: Option<&str>) -> Result<()> {
     std::fs::create_dir_all(queue_dir(cas_root))?;
     let marker = queue_dir(cas_root).join(RUNNER_UNAVAILABLE);
     match problem {
@@ -1033,6 +1033,25 @@ impl Runner {
     }
 }
 
+/// Seams for the `cas` application's tests: the runner's liveness and
+/// sandbox markers, which only the runner that owns the lock publishes.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use std::path::Path;
+
+    use anyhow::Result;
+
+    /// Publish a runner heartbeat as the lock owner would.
+    pub fn mark_runner_live(cas_root: &Path) -> Result<()> {
+        super::mark_runner_live(cas_root)
+    }
+
+    /// Publish the sandbox probe's `problem`, or its absence.
+    pub fn record_sandbox_state(cas_root: &Path, problem: Option<&str>) -> Result<()> {
+        super::record_sandbox_state(cas_root, problem)
+    }
+}
+
 /// Whether this host can run the build sandbox; prints why it skips when not.
 #[cfg(any(test, feature = "test-support"))]
 pub fn sandbox_available() -> bool {
@@ -1143,7 +1162,7 @@ pub fn spawn_runner(
         .ok()
 }
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 pub trait CandidateQueueHooks {
     fn strip_deleted_suffix(&self, path: PathBuf) -> PathBuf;

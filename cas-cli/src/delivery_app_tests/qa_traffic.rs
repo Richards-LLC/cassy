@@ -2,8 +2,12 @@
 //! hub's usage ledger.
 use chrono::NaiveDate;
 
-use crate::hub::usage::{UsageCount, UsageLedger};
+use crate::hub::usage::{UsageCount, UsageLedger, journey_totals};
 use crate::qa_traffic::*;
+
+fn totals(ledger: &UsageLedger, today: NaiveDate) -> JourneyTotals {
+    JourneyTotals { today, window_days: 30, counts: journey_totals(ledger, today, 30) }
+}
 
 fn record_usage(ledger: &mut UsageLedger, device: &str, day: &str, counts: &[(&str, &str, u64)]) {
     let actions = counts
@@ -32,7 +36,7 @@ fn shares_rank_journeys_and_write_only_traffic_lines() {
     record_usage(&mut ledger, "a", "2026-10-26", &[("reply.typed", "HUB-J5", 3), ("pair.code", "HUB-J1", 1)]);
     record_usage(&mut ledger, "b", "2026-10-26", &[("reply.typed", "HUB-J5", 4), ("other.thing", "HUB-J99", 2)]);
     let today = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
-    let report = report(&registry, &ledger, today, 30);
+    let report = report(&registry, totals(&ledger, today));
     assert_eq!(report.actions, 8);
     assert_eq!(report.journeys.iter().map(|j| (j.id.as_str(), j.share_pct)).collect::<Vec<_>>(), vec![("HUB-J5", 87.5), ("HUB-J1", 12.5)]);
     assert_eq!(report.unregistered.get("HUB-J99"), Some(&2));
@@ -42,6 +46,6 @@ fn shares_rank_journeys_and_write_only_traffic_lines() {
     assert!(written.contains("  # kept comment\n  traffic:\n    share_pct: 87.5\n"));
     let rewritten = crate::qa_registry::parse(&written).unwrap();
     assert!(rewritten.traffic_snapshot.is_some());
-    let empty = crate::qa_traffic::report(&registry, &UsageLedger::default(), today, 30);
+    let empty = crate::qa_traffic::report(&registry, totals(&UsageLedger::default(), today));
     assert!(apply(text, &empty).is_err());
 }

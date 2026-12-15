@@ -71,14 +71,6 @@ pub(crate) enum ServerState {
 }
 
 impl ServerState {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            ServerState::Running => "running",
-            ServerState::Stopped => "stopped",
-            ServerState::Dead => "dead",
-        }
-    }
-
     fn is_terminal(self) -> bool {
         matches!(self, ServerState::Stopped | ServerState::Dead)
     }

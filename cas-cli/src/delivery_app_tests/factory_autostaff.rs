@@ -117,11 +117,11 @@ async fn autostaff_fills_free_slots_with_eligible_tasks_only() {
     fx.task("cas-feature", 0, |task| task.task_type = TaskType::Feature);
 
     fx.policy(false, 3);
-    assert!(staff_pass(&fx.root, SESSION, Utc::now()).await.is_empty());
+    assert!(staff_pass(&fx.root, SESSION).await.is_empty());
     assert!(fx.queued_tasks().is_empty());
 
     fx.policy(true, 3);
-    let decisions = staff_pass(&fx.root, SESSION, Utc::now()).await;
+    let decisions = staff_pass(&fx.root, SESSION).await;
     assert_eq!(
         decisions,
         vec![
@@ -132,7 +132,7 @@ async fn autostaff_fills_free_slots_with_eligible_tasks_only() {
     assert_eq!(fx.queued_tasks(), ["cas-p0", "cas-p1-old"]);
     assert_eq!(fx.supervisor_receipts(), 2);
 
-    let decisions = staff_pass(&fx.root, SESSION, Utc::now()).await;
+    let decisions = staff_pass(&fx.root, SESSION).await;
     assert!(matches!(decisions[..], [Decision::Full { live: 1, booting: 2, cap: 3 }]), "{decisions:?}");
 
     // One spawn dies before registering: its slot is refilled once.
@@ -141,7 +141,7 @@ async fn autostaff_fills_free_slots_with_eligible_tasks_only() {
     queue
         .record_spawn_state(failed, cas_store::SpawnLifecycleState::Failed, None, Some("pane died"))
         .unwrap();
-    let decisions = staff_pass(&fx.root, SESSION, Utc::now()).await;
+    let decisions = staff_pass(&fx.root, SESSION).await;
     assert_eq!(decisions, vec![Decision::Spawned { task_id: "cas-p1-new".into() }]);
     assert_eq!(fx.queued_tasks(), ["cas-p0", "cas-p1-new", "cas-p1-old"]);
 }

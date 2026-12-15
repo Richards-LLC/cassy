@@ -6,26 +6,21 @@
 //! registry. Only the traffic blocks, `updated` and the header change; every
 //! other line of the hand-curated YAML is kept byte for byte.
 
-use std::any::Any;
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
 use chrono::NaiveDate;
 use serde::Serialize;
 
-use crate::host::Application;
 use crate::qa_registry::Registry;
 
-pub trait TrafficHooks {
-    /// Per-journey counted actions in the `window_days` days ending at
-    /// `today`, summed across every device in `ledger`: the application's
-    /// usage ledger, as the caller passed it to [`report`].
-    fn journey_totals(
-        &self,
-        ledger: &dyn Any,
-        today: NaiveDate,
-        window_days: u32,
-    ) -> BTreeMap<String, u64>;
+/// Counted actions per journey id in the `window_days` days ending at
+/// `today`, summed across every device in the application's usage ledger.
+#[derive(Debug, Clone)]
+pub struct JourneyTotals {
+    pub today: NaiveDate,
+    pub window_days: u32,
+    pub counts: BTreeMap<String, u64>,
 }
 
 pub const SOURCE: &str = "Commander usage counter";
@@ -66,9 +61,8 @@ impl TrafficReport {
     }
 }
 
-/// `ledger` is the application's usage ledger; only the host reads it.
-pub fn report(registry: &Registry, ledger: &dyn Any, today: NaiveDate, window_days: u32) -> TrafficReport {
-    let mut totals = Application.journey_totals(ledger, today, window_days);
+pub fn report(registry: &Registry, totals: JourneyTotals) -> TrafficReport {
+    let JourneyTotals { today, window_days, counts: mut totals } = totals;
     let live: Vec<_> = registry.journeys.iter().filter(|j| j.status == "live").collect();
     let counts: Vec<u64> = live.iter().map(|j| totals.remove(&j.id).unwrap_or(0)).collect();
     let actions: u64 = counts.iter().sum();

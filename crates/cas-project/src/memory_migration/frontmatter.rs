@@ -2,7 +2,7 @@
 //!
 //! `knowledge_pages` has no column for importance, tier, feedback counts, tags
 //! or any of the other 20-odd legacy fields (§1), so `migrate-to-page` is not
-//! lossless on its own. `cas-cli/src/knowledge/merge.rs` owns exactly five
+//! lossless on its own. `crates/cas-project/src/knowledge/merge.rs` owns exactly five
 //! frontmatter keys (`OWNED_KEYS`, `merge.rs:92`) and carries every other key
 //! through a distillation round trip verbatim — that passthrough is the
 //! carrier, and the `cas_legacy_` prefix cannot collide with an owned key, so

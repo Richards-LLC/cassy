@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
-use cas::cloud::CloudSyncerExt;
 use cas::store::{
     SqliteStore, Store, StoreError, open_commit_link_store, open_event_store,
     open_file_change_store, open_prompt_store, open_rule_store_local, open_skill_store_local,

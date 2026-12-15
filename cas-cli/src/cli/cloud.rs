@@ -63,7 +63,6 @@ pub use team::{
 pub(crate) use team::{
     LoginTeamSelection, print_login_team_selection, select_cached_team_after_login,
 };
-use crate::cloud::CloudSyncerExt;
 
 #[cfg(test)]
 mod purge_foreign_safety_tests;

@@ -2,7 +2,6 @@ use super::*;
 use crate::factory_isolation::WORKER_CLEANUP_STAGED;
 use cas_types::{Task, TaskStatus};
 use tempfile::TempDir;
-use crate::cloud::CloudSyncerExt;
 
 #[tokio::test]
 async fn dead_pane_recycle_reports_and_retries_retirement_failure_cas_f501() {

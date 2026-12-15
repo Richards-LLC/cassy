@@ -32,7 +32,6 @@ use common::{TEST_TEAM, make_cli_json, make_cloud_config};
 use cas::cli::cloud::execute_team_push;
 use cas::cli::memory::{ShareArgs, execute_share};
 use cas::cloud::{CloudSyncer, CloudSyncerConfig, SyncQueue};
-use cas::cloud::CloudSyncerExt;
 use cas::store::{open_rule_store, open_skill_store, open_store, open_task_store};
 use cas::types::{Entry, EntryType, Scope, ShareScope};
 use tempfile::TempDir;

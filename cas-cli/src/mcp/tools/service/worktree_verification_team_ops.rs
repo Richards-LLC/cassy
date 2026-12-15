@@ -1,5 +1,4 @@
 use crate::mcp::tools::service::imports::*;
-use crate::cloud::CloudSyncerExt;
 
 impl CasService {
     pub(super) async fn worktree_create(

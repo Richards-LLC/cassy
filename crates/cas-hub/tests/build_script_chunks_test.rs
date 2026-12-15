@@ -53,7 +53,11 @@ fn build_script_ran(output: &Output) -> bool {
 
 fn assert_chunks(output: &Output, expected: &[&str]) {
     let stdout = std::str::from_utf8(&output.stdout).expect("fixture output is UTF-8");
-    let mut chunks: Vec<_> = stdout.lines().collect();
+    // Verbose Cargo also forwards the build script's stdout.
+    let mut chunks: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("chunk="))
+        .collect();
     chunks.sort_unstable();
     assert_eq!(chunks, expected);
 }
@@ -84,7 +88,7 @@ edition = "2024"
         r#"fn main() {
     const CHUNKS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/commander_chunks.rs"));
     for (name, bytes) in CHUNKS {
-        println!("{name}:{}", std::str::from_utf8(bytes).unwrap());
+        println!("chunk={name}:{}", std::str::from_utf8(bytes).unwrap());
     }
 }
 "#,

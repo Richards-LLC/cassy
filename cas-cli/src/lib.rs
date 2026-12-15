@@ -87,7 +87,7 @@ pub use cas_factory_ops::daemon;
 pub use cas_workflow::delivery_identity;
 pub(crate) use cas_delivery::rule_refs;
 pub use cas_runtime::error;
-pub(crate) use cas_delivery::epic_design_review;
+pub(crate) mod epic_design_review;
 pub(crate) use cas_delivery::epic_eta;
 pub use cas_factory_ops::extraction;
 pub use cas_delivery::fast_lane;

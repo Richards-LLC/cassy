@@ -5,6 +5,8 @@
 [flat-file]
 stems = [
     "coordination",
+    # The operator-only lift stays here: gate-audit-authority-baseline.json keys its refusal by this path.
+    "epic_design_review",
     "instruction_parity_tests",
     "lib",
     "main",

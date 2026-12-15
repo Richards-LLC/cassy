@@ -297,7 +297,10 @@ pub fn ensure_staffing_allowed(root: &Path, task_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>) -> Result<()> {
+/// Write a lift without the operator check. The one caller is `cas`'s
+/// operator-only `epic_design_review::lift`; the lift lives under operator/
+/// so neither generic task patches nor agent shell writes can clear a pause.
+pub fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>) -> Result<()> {
     ensure!(
         !reason.trim().is_empty(),
         "--reason must explain the design review outcome and why staffing can resume"
@@ -335,20 +338,6 @@ fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>) -> 
         },
     );
     write_map(&root.join(LIFTS_FILE), &lifts)
-}
-
-/// The operator CLI is the sole lift writer. The lift lives under operator/
-/// so neither generic task patches nor agent shell writes can clear a pause.
-pub fn lift(root: &Path, epic_id: &str, reason: &str) -> Result<()> {
-    use crate::config::operator_policy::{InvocationContext, operator_action_refusal};
-    if let Some(refusal) = operator_action_refusal(
-        "Lifting an epic design review pause",
-        "run `cas factory design-review-lift` yourself from your own terminal",
-        &InvocationContext::from_process(),
-    ) {
-        anyhow::bail!(crate::cloud::presence::wrap_line(&refusal).trim_end().to_string());
-    }
-    record_lift(root, epic_id, reason, Utc::now())
 }
 
 #[cfg(test)]

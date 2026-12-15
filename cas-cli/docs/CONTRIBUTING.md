@@ -316,12 +316,12 @@ A section removed from this file is owned by the code and tests below.
 | First child assignment publishes its epic lane | `cas-cli/src/ops/fleet.rs`; `crates/cas-factory-ops/src/worktree/git/epic_branch.rs` |
 | Staffing behind a published release | `cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs`; `cas-cli/tests/factory_mcp_ops_test.rs` |
 | Hand off host operations before staffing | `crates/cas-workflow/src/task_assignment.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
-| Explicit peer merge holds | `cas-cli/src/peer_ask_gate.rs`; `cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs` |
+| Explicit peer merge holds | `crates/cas-delivery/src/peer_ask_gate.rs`; `cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs` |
 | Worker contracts across machines | `crates/cas-workflow/src/cloud/peer_mailbox/workers.rs`; `crates/cas-workflow/src/cloud/peer_mailbox.rs` |
 | Repaired peer approvals | `crates/cas-store/src/verification_store.rs` |
 | Automatic supervisor replies | `cas-cli/src/ui/factory/daemon/runtime/commander_mirror.rs`; `cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs` |
 | Commander questions with quick replies | `cas-cli/src/mcp/tools/service/agent_search_system/message.rs`; `cas-cli/src/cli/factory/mod.rs` |
-| Supervisor succession and committed-work recovery | `cas-cli/src/supervisor_branch_recovery.rs`; `crates/cas-workflow/src/agent_id.rs` |
+| Supervisor succession and committed-work recovery | `crates/cas-delivery/src/supervisor_branch_recovery.rs`; `crates/cas-workflow/src/agent_id.rs` |
 | Peer transcript queries | `crates/cas-workflow/src/cloud/peer_mailbox/transcript.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
 | Claude factory launch options | `crates/cas-types/src/factory_claude.rs`; `crates/cas-workflow/src/worker_sandbox_profile.rs` |
 | Factory launch diagnostics | `cas-cli/src/cli/factory/mod.rs` |
@@ -331,8 +331,8 @@ A section removed from this file is owned by the code and tests below.
 | Peer work awareness | `crates/cas-workflow/src/cloud/epic_split.rs`; `crates/cas-workflow/src/cloud/peers_detail.rs` |
 | Project capture configuration | `crates/cas-runtime/src/config/qa_capture.rs`; `cas-cli/src/cli/deliverable.rs` |
 | QA ledger preflight | `cas-cli/src/cli/release_precheck.rs`; `crates/cas-workflow/src/factory_ci_retry.rs` |
-| Measured phase outcomes | `cas-cli/src/phase_outcome.rs`; `crates/cas-types/src/task.rs` |
-| Model evaluation close proof | `cas-cli/src/model_eval.rs` |
+| Measured phase outcomes | `crates/cas-delivery/src/phase_outcome.rs`; `crates/cas-types/src/task.rs` |
+| Model evaluation close proof | `crates/cas-delivery/src/model_eval.rs` |
 | Verification timing | `cas-cli/src/mcp/tools/core/workflow/verification_tools.rs`; `crates/cas-types/src/verification.rs` |
 | Attach socket input diagnostics | `crates/cas-factory-protocol/src/messages/model.rs` |
 | Explicit hub stops during updates | `cas-cli/src/cli/hub.rs` |

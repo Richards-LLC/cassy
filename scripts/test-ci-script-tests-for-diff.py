@@ -88,7 +88,7 @@ class Selection(unittest.TestCase):
             'test-release-budget-breach.py': 'scripts/release-metrics.py',
             'test-release-breakup-contracts.py': 'cas-cli/build.rs',
             'test-release-report-post.py': 'scripts/release-report-post.py',
-            'test-release-report.py': 'cas-cli/src/deliverable/assets/check-pdf.py',
+            'test-release-report.py': 'crates/cas-delivery/src/deliverable/assets/check-pdf.py',
             'test-verified-web-runners.mjs': 'hub-web/scripts/run-verified-tests.mjs',
             'test_factory_model_history.py': 'scripts/factory-model-history.py',
             **{f'visual-qa{suffix}.test.mjs': 'scripts/visual-qa.mjs' for suffix in

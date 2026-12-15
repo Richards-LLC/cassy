@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS dependencies (
 CREATE INDEX IF NOT EXISTS idx_deps_from ON dependencies(from_id);
 CREATE INDEX IF NOT EXISTS idx_deps_to ON dependencies(to_id);
 CREATE INDEX IF NOT EXISTS idx_deps_type ON dependencies(dep_type);
+CREATE INDEX IF NOT EXISTS idx_deps_to_type_from ON dependencies(to_id, dep_type, from_id);
 
 CREATE TABLE IF NOT EXISTS external_task_dependencies (
     origin_task_id TEXT NOT NULL,
@@ -2197,16 +2198,17 @@ impl TaskStore for SqliteTaskStore {
     }
 
     fn get_subtasks(&self, parent_id: &str) -> Result<Vec<Task>> {
-        // Use recursive CTE to fetch all descendants in a single query
-        // ParentChild dependency: from_id (child) -> to_id (parent)
+        // ParentChild edges point from child to parent. Keep the current
+        // parent on the outer side so a fresh store with no planner stats
+        // can seek by parent and type instead of walking every edge of that type.
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let mut stmt = conn.prepare_cached(
             "WITH RECURSIVE subtree(task_id) AS (
                  SELECT from_id FROM dependencies
                  WHERE to_id = ?1 AND dep_type = 'parent-child'
                  UNION
-                 SELECT d.from_id FROM dependencies d
-                 JOIN subtree s ON d.to_id = s.task_id
+                 SELECT d.from_id FROM subtree s
+                 CROSS JOIN dependencies d ON d.to_id = s.task_id
                  WHERE d.dep_type = 'parent-child'
              )
              SELECT t.id, t.title, t.description, t.design, t.acceptance_criteria, t.notes,

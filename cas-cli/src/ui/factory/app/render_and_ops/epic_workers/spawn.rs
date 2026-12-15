@@ -895,7 +895,7 @@ impl FactoryApp {
             if let Some(outcome) = &adoption {
                 prompt.push_str(&outcome.brief);
             }
-            if let Some(instruction) = crate::worktree::node_modules_setup_instruction(&cwd) {
+            if let Some(instruction) = crate::worktree::node_modules_setup_instruction(&cwd, self.cas_dir(), effective_cli) {
                 prompt.push_str(&format!("\n\n{instruction}"));
             }
             Some(prompt)

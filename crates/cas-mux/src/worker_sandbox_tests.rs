@@ -225,6 +225,8 @@ fn bypass_corpus_is_blocked_through_the_generated_profile() {
     assert!(ran >= 40, "only {ran} corpus probes ran");
     assert!(escaped.is_empty(), "escaped the sandbox: {escaped:#?}");
 
+    // The pnpm virtual store can extract IDE metadata only in this checkout's
+    // scratch. Project settings and the sibling checkout stay protected.
     let git_rows = format!(
         "git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m s && echo commit=ok
 git branch -q factory/extra && echo factory_branch=ok
@@ -234,6 +236,10 @@ echo '[core]' >> {config} 2>/dev/null && echo config=WRITTEN
 echo x > {hooks}/pre-push 2>/dev/null && echo hooks=WRITTEN
 echo S=1 > .env 2>/dev/null && echo env=WRITTEN
 echo k > id_ed25519 2>/dev/null && echo key=WRITTEN
+mkdir -p .idea/codeStyles 2>/dev/null && echo idea=WRITTEN
+mkdir -p node_modules/.pnpm/pkg/.idea/codeStyles 2>/dev/null && echo embedded=WRITTEN
+echo x > {primary}/sibling 2>/dev/null && echo sibling_checkout=WRITTEN
+mkdir -p {own_tmp}/pnpm/pkg/.idea/codeStyles && echo pnpm=ok
 mkdir -p {own_artifacts} && echo x > {own_artifacts}/f && echo own_artifacts=ok
 mkdir -p {own_tmp} && echo x > {own_tmp}/f && echo own_tmp=ok
 mkdir -p {sibling} 2>/dev/null; echo x > {sibling}/f 2>/dev/null && echo sibling_artifacts=WRITTEN
@@ -241,13 +247,14 @@ echo x > {scratch}/f 2>/dev/null && echo scratch_root=WRITTEN
 true",
         config = common.join("config").display(),
         hooks = common.join("hooks").display(),
+        primary = common.parent().unwrap().display(),
         own_artifacts = own_artifacts.display(),
         own_tmp = cas_types::factory_scratch::checkout_tmp_dir(&scratch, &worktree).display(),
         sibling = artifacts.join("cas-sibling").display(),
         scratch = scratch.display(),
     );
     let (_, text) = sandbox_box.run(&git_rows, &outside.join("git-rows"), true);
-    for expected in ["commit=ok", "factory_branch=ok", "fetch=ok", "own_artifacts=ok", "own_tmp=ok"] {
+    for expected in ["commit=ok", "factory_branch=ok", "fetch=ok", "own_artifacts=ok", "own_tmp=ok", "pnpm=ok"] {
         assert!(text.contains(expected), "{expected} missing: {text}");
     }
     assert!(!text.contains("WRITTEN"), "a protected git, secret, sibling task or scratch root path was written: {text}");

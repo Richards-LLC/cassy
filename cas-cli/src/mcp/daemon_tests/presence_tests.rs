@@ -398,6 +398,8 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
             ("unstamped", AgentStatus::Active, None),
             ("recycled", AgentStatus::Active, Some(start + 1)),
             ("already-ended", AgentStatus::Active, Some(start)),
+            ("transport-first", AgentStatus::Active, Some(start)),
+            ("exit-first", AgentStatus::Active, Some(start)),
         ] {
             let mut prior = resumed.clone();
             prior.id = id.into();
@@ -409,10 +411,25 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
                 prior.metadata.insert(PPID_STARTTIME_KEY.into(), stamp.to_string());
             }
             store.register(&prior).unwrap();
-            if id == "already-ended" {
-                registry.record_session_end(id, None).unwrap();
+            // Interleave the two cleanups after the first receipt, before deletion.
+            if id == "transport-first" {
+                registry.record_session_end(id, Some("front_transport_closed")).unwrap();
+                prior.name = "renamed-after-close".into();
+                store.update(&prior).unwrap();
+                crate::hooks::handlers::cleanup_agent_leases_for_end(&fx.cas_root, id, Some("exit")).unwrap();
+            } else {
+                match id {
+                    "already-ended" => registry.record_session_end(id, None).unwrap(),
+                    "exit-first" => registry.record_session_end(id, Some("exit")).unwrap(),
+                    _ => {}
+                }
+                crate::mcp::server::release_front_session(&fx.cas_root, id).unwrap();
             }
-            crate::mcp::server::release_front_session(&fx.cas_root, id).unwrap();
+            if matches!(id, "transport-first" | "exit-first") {
+                let (_, end) = registry.last_supervisor_end(id).unwrap().unwrap();
+                assert_eq!(end.reason, "exit", "{id}");
+                assert_eq!(end.name, id, "preserve the first snapshot");
+            }
             assert!(store.get(id).is_err());
             let reconnect = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
             assert!(reconnect.register_agent(id.into(), prior.name, None).is_err(), "{id}");

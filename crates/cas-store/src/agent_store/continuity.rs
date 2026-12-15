@@ -106,16 +106,20 @@ fn capture_end(conn: &Connection, id: &str, reason: Option<&str>, direct_unregis
         .unwrap_or("unknown");
     let existing: Option<String> = conn
         .query_row(
-            "SELECT id FROM agent_session_ends WHERE agent_id=? AND registered_at=?",
+            "SELECT reason FROM agent_session_ends WHERE agent_id=? AND registered_at=?",
             params![id, epoch],
             |row| row.get(0),
         )
         .optional()?;
-    if existing.is_some() {
-        // Cleanup retries cannot replace the original snapshot or erase an
-        // observed reason with a later reasonless retirement.
-        if reason != "unknown" && !SessionEnd::is_transport_reason(reason) {
-            conn.execute("UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=? AND reason='unknown'", params![reason, id, epoch])?;
+    if let Some(previous) = existing {
+        // The front can close before SessionEnd arrives. Keep the first
+        // snapshot, but an explicit end rules out a transport reconnect.
+        let terminal = |cause: &str| cause != "unknown" && !SessionEnd::is_transport_reason(cause);
+        if !terminal(&previous) && terminal(reason) {
+            conn.execute(
+                "UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=?",
+                params![reason, id, epoch],
+            )?;
         }
         return Ok(());
     }

@@ -4,3 +4,4 @@
 
 pub(crate) mod bridge;
 pub(crate) mod fleet;
+mod routing_hooks;

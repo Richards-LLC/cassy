@@ -40,6 +40,69 @@ fn reopening_an_initialized_store_skips_its_schema_work_cas_7678() {
 }
 
 #[test]
+fn subtree_lookup_cost_is_bounded_by_descendants_on_fresh_and_upgraded_stores() {
+    let (temp, store) = create_test_store();
+    {
+        let conn = store.conn.lock().unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks(id, title, created_at, updated_at)
+             SELECT column1, column1, '2026-01-01', '2026-01-01' FROM
+             (VALUES ('root'), ('a'), ('b'), ('shared'), ('leaf'), ('blocker'), ('unrelated'));
+             INSERT INTO dependencies(from_id, to_id, dep_type, created_at) VALUES
+             ('a', 'root', 'parent-child', ''), ('b', 'root', 'parent-child', ''),
+             ('shared', 'a', 'parent-child', ''), ('shared', 'b', 'parent-child', ''),
+             ('leaf', 'shared', 'parent-child', ''), ('a', 'leaf', 'parent-child', ''),
+             ('blocker', 'a', 'blocks', ''), ('unrelated', 'other', 'parent-child', '');
+             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+             INSERT INTO dependencies(from_id, to_id, dep_type, created_at)
+             SELECT 'child-' || x, 'parent-' || x, 'parent-child', '' FROM n;",
+        )
+        .unwrap();
+    }
+    let check = |store: &SqliteTaskStore| {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let counter = ticks.clone();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .progress_handler(1, Some(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                false
+            }))
+            .unwrap();
+        let mut ids: Vec<_> = store
+            .get_subtasks("root")
+            .unwrap()
+            .into_iter()
+            .map(|task| task.id)
+            .collect();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .progress_handler(0, None::<fn() -> bool>)
+            .unwrap();
+        ids.sort();
+        assert_eq!(ids, ["a", "b", "leaf", "shared"]);
+        let steps = ticks.load(Ordering::Relaxed);
+        assert!(steps > 0 && steps < 1000, "subtree lookup took {steps} VM steps");
+    };
+    check(&store);
+
+    // Reopen a populated store whose older indexes already have statistics.
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch("DROP INDEX IF EXISTS idx_deps_to_type_from; ANALYZE dependencies;")
+        .unwrap();
+    let upgraded = SqliteTaskStore::open(temp.path()).unwrap();
+    upgraded.init().unwrap();
+    check(&upgraded);
+}
+
+#[test]
 fn direct_write_receipt_binds_current_revision_cas_a836() {
     let (temp, store) = create_test_store();
     let mut task = Task::new("cas-a836".into(), "Peer verdict".into());

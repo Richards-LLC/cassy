@@ -32,7 +32,7 @@ impl ReportGate {
         !matches!(self, Self::Exempt)
     }
 
-    pub(crate) fn proof_to_record(&self) -> Option<String> {
+    pub fn proof_to_record(&self) -> Option<String> {
         match self {
             Self::Mint { proof, .. } | Self::Held(proof) => serde_json::to_string(proof).ok(),
             Self::Bound(approval) => serde_json::to_string(&approval.proof).ok(),
@@ -116,7 +116,7 @@ fn connection(root: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-pub(crate) fn require_report_verdict(
+pub fn require_report_verdict(
     root: &Path, verification_on: bool, stored: &Task, effective: &Task,
 ) -> Result<ReportGate, String> {
     if !verification_on {
@@ -134,7 +134,7 @@ fn unreadable(task: &Task, what: &str, error: String) -> String {
     )
 }
 
-pub(crate) fn read_report_verdict(
+pub fn read_report_verdict(
     conn: &Connection, verification_on: bool, stored: &Task, effective: &Task,
 ) -> Result<ReportGate, String> {
     if !verification_on {

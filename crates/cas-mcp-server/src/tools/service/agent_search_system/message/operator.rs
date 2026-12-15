@@ -62,7 +62,7 @@ fn commander_alias_reply_hint() -> String {
 /// already enter the durable Commander lane, including offline catch-up.
 /// Keep the explicit-routing exception in the shared reference, rather than
 /// printing a second-send command beside every mirrored question.
-pub(crate) fn commander_reply_framing(message: &cas_store::QueuedPrompt) -> Option<String> {
+pub fn commander_reply_framing(message: &cas_store::QueuedPrompt) -> Option<String> {
     matches!(operator_class(message), Some(OperatorClass::Verified { .. })).then(|| {
         format!(
             "Reply once in this pane; completed supervisor answers mirror to Commander. \

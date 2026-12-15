@@ -31,7 +31,7 @@ pub struct BoundedRepoProbe {
 }
 
 impl BoundedRepoProbe {
-    pub(crate) fn new(
+    pub fn new(
         deadline: Deadline,
         per_command_cap: Duration,
         candidate_limit: usize,
@@ -44,8 +44,8 @@ impl BoundedRepoProbe {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_git_program(mut self, program: impl Into<PathBuf>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_git_program(mut self, program: impl Into<PathBuf>) -> Self {
         self.git_program = program.into();
         self
     }
@@ -158,7 +158,7 @@ fn canonical(path: PathBuf) -> PathBuf {
     path.canonicalize().unwrap_or(path)
 }
 
-pub(crate) fn git_layout(path: &Path) -> Result<(PathBuf, PathBuf), String> {
+pub fn git_layout(path: &Path) -> Result<(PathBuf, PathBuf), String> {
     let checkout_root = PathBuf::from(git_output(path, &["rev-parse", "--show-toplevel"])?);
     let common_raw = PathBuf::from(git_output(path, &["rev-parse", "--git-common-dir"])?);
     let common_dir = canonical(if common_raw.is_absolute() {
@@ -320,7 +320,7 @@ fn repo_identities(repo_root: &Path) -> Vec<String> {
 }
 
 /// Whether a checkout answers to the declared target selector.
-pub(crate) fn repo_answers_to(repo_root: &Path, target_selector: &str) -> bool {
+pub fn repo_answers_to(repo_root: &Path, target_selector: &str) -> bool {
     let want = canonical_selector(target_selector);
     repo_identities(repo_root)
         .iter()
@@ -621,7 +621,7 @@ fn names_epic_lane(epic: &cas_types::Task, branch: &str) -> bool {
 
 /// Resolve legacy rows whose recorded lane predates a rename of that epic's
 /// own target. A different epic or an integration base is never a rename.
-pub(crate) fn effective_epic_branch(epic: &cas_types::Task) -> Option<&str> {
+pub fn effective_epic_branch(epic: &cas_types::Task) -> Option<&str> {
     epic.effective_epic_branch()
 }
 
@@ -667,7 +667,7 @@ fn removed_epic_worktree_target<'a>(
 }
 
 /// Resolve the lane when the caller already verified the epic's repository.
-pub(crate) fn effective_epic_branch_in_repo<'a>(
+pub fn effective_epic_branch_in_repo<'a>(
     cas_root: &Path,
     repo: &Path,
     epic: &'a cas_types::Task,
@@ -762,7 +762,7 @@ pub(crate) fn effective_epic_ref(cas_root: &Path, branch: &str) -> String {
 /// Read project metadata from the task's assigned checkout, while repository
 /// identity and target selection still come from the durable work target.
 /// A worker from another repository must never supply this task's registry.
-pub(crate) fn resolve_task_metadata_repo(
+pub fn resolve_task_metadata_repo(
     cas_root: &Path,
     task: &cas_types::Task,
 ) -> Result<PathBuf, String> {
@@ -808,7 +808,7 @@ pub(crate) fn effective_task_work_target(
 /// lane is absent, that WorkTarget is itself the delivery target.  This is the
 /// same live-epic-before-epic-target precedence used by worker spawn and
 /// worktree merge, expressed as a portable child WorkTarget for close gates.
-pub(crate) fn inherited_work_target_from_epic(epic: &cas_types::Task) -> Option<WorkTarget> {
+pub fn inherited_work_target_from_epic(epic: &cas_types::Task) -> Option<WorkTarget> {
     let epic_target = epic.deliverables.work_target.as_ref()?;
     let target_branch = effective_epic_branch(epic)
         .unwrap_or(&epic_target.target_branch)
@@ -822,7 +822,7 @@ pub(crate) fn inherited_work_target_from_epic(epic: &cas_types::Task) -> Option<
 /// Follow the epic for an untargeted child, its inherited base, or a recorded
 /// previous name of the same lane. An unrelated explicit child pin remains
 /// authoritative, including pins to another repository.
-pub(crate) fn default_child_work_target_from_epic(
+pub fn default_child_work_target_from_epic(
     child: &cas_types::Task,
     epic: &cas_types::Task,
 ) -> Option<WorkTarget> {

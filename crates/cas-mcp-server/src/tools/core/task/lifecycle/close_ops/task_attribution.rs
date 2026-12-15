@@ -444,7 +444,7 @@ fn subject_claims_another_task(message: &str, identity: &TaskCommitIdentity) -> 
 
 /// GH #1151: whether `commit` is another task's work under the subject rule
 /// above. An unreadable commit is not shown to be foreign.
-pub(crate) fn commit_claims_another_task(
+pub fn commit_claims_another_task(
     repo: &Path,
     commit: &str,
     identity: &TaskCommitIdentity,
@@ -1047,7 +1047,7 @@ pub(super) fn diff_stat(
 /// Return the paths carried by the same task-attributed delivery ranges used
 /// by the close diff stat. Risk proof must not fall back to an unrelated
 /// branch-wide diff: a proof narrower than this set is a hard close failure.
-pub(crate) fn paths(
+pub fn paths(
     repo: &Path,
     target: &str,
     window: &TaskCommitReceiptWindow,
@@ -1110,7 +1110,7 @@ pub(super) fn paths_from_ranges<'a>(repo: &Path, ranges: impl IntoIterator<Item 
 
 /// Reviewable paths from selected task ranges. An empty result is meaningful
 /// when the task only merged history or changed whitespace/deletions.
-pub(crate) fn qa_paths(
+pub fn qa_paths(
     repo: &Path,
     target: &str,
     window: &TaskCommitReceiptWindow,
@@ -1169,7 +1169,7 @@ pub(crate) fn has_recorded_delivery_boundary(
 /// task window and the receipt, so it does not move when the worktree is
 /// rebased, when the branch is merged, or when the gate happens to inspect a
 /// checkout parked on another branch.
-pub(crate) fn delivery_base(
+pub fn delivery_base(
     repo: &Path,
     target: &str,
     window: &TaskCommitReceiptWindow,
@@ -1194,7 +1194,7 @@ pub(crate) fn delivery_base(
 /// every path of the anchor's attributed delivery, return the anchor. QA then
 /// judges the task's own delivery, as the recorded integration-batch receipt
 /// path already does. Anything else returns `None` and keeps the receipt.
-pub(crate) fn squash_receipt_qa_anchor(
+pub fn squash_receipt_qa_anchor(
     repo: &Path,
     target: &str,
     window: &TaskCommitReceiptWindow,

@@ -166,7 +166,7 @@ const AUTO_UNBLOCK_SPAWN_RECEIPT_LIMIT: usize = 100;
 /// queue path, while the idempotent key keeps one unblock occurrence from
 /// producing duplicate turns.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AutoUnblockWakeResult {
+pub enum AutoUnblockWakeResult {
     Queued {
         worker_name: String,
         prompt_id: i64,
@@ -278,7 +278,7 @@ fn auto_unblock_worker_target(
 /// task, worker, blocker, and post-update occurrence, so a replay cannot add a
 /// second prompt while a later unblock cycle can still wake the same worker.
 // gate[N-27 notice]: Auto-unblock worker wake
-pub(crate) fn queue_auto_unblock_worker_wake(
+pub fn queue_auto_unblock_worker_wake(
     cas_root: &Path,
     task: &cas_types::Task,
     blocker_id: &str,
@@ -375,7 +375,7 @@ pub(crate) fn queue_approved_verification_close_recovery(
     Ok(ApprovedCloseRecovery::Queued)
 }
 
-pub(crate) fn route_held_no_delivery_close(
+pub fn route_held_no_delivery_close(
     root: &Path,
     task_id: &str,
 ) -> anyhow::Result<bool> {
@@ -550,7 +550,7 @@ fn queue_owner_relaunch(
 /// cas-1909: relaunch a dead or retired owner of a task Cassy just returned.
 /// `false` means the owner is live or absent, so the caller's prompt already
 /// reaches it or the supervisor must decide.
-pub(crate) fn relaunch_dead_task_owner(cas_root: &Path, task: &cas_types::Task) -> Result<bool, String> {
+pub fn relaunch_dead_task_owner(cas_root: &Path, task: &cas_types::Task) -> Result<bool, String> {
     let OwnerRoute::Relaunch(owner, spec) = owner_route(cas_root, task)? else {
         return Ok(false);
     };
@@ -972,7 +972,7 @@ pub(crate) fn resolve_worker_supervisor_from_agents(
 }
 
 /// Owner notices may cross local supervisor sessions; worker operations may not.
-pub(crate) fn resolve_notice_recipient(
+pub fn resolve_notice_recipient(
     agent_store: &dyn AgentStore,
     session: Option<&str>,
 ) -> crate::supervisor_notices::Recipient {
@@ -1399,7 +1399,7 @@ fn emit_task_lifecycle_transition_in_project(
 
 /// Recent unresolved dispatches use the daemon's expiry relay. Older active
 /// waits retain the generic deadline alert instead of disappearing as history.
-pub(crate) const EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS: i64 = 24;
+pub const EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS: i64 = 24;
 
 /// Exact verification waits have their own action path: the dispatch relay
 /// owns expiry (including close-persisted timeouts), and an approved verdict
@@ -1437,7 +1437,7 @@ fn owned_verification_wait(
 /// verification waits use their dispatch/supervisor recovery path instead. Runs on
 /// the daemon's store lane; `now` is injectable.
 // gate[W-41 watchdog]: Blocked-task alert reconcile
-pub(crate) fn reconcile_blocked_task_alert(
+pub fn reconcile_blocked_task_alert(
     root: &Path,
     task_id: &str,
     now: DateTime<Utc>,
@@ -2067,7 +2067,7 @@ impl CasCore {
     /// Returns `Err` when durable write or prompt outbox step fails — callers must
     /// surface via [`lifecycle_push_failure_message`].
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn push_task_lifecycle(
+    pub fn push_task_lifecycle(
         &self,
         task_id: &str,
         task_title: &str,

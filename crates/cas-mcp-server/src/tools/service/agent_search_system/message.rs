@@ -1,19 +1,15 @@
 pub mod delivery;
 mod dispatch;
-mod formatting;
+pub mod formatting;
 mod inbox;
-mod operator;
+pub mod operator;
 mod receipts;
 mod routing;
 
-pub(crate) use formatting::{
-    first_message_provenance, operator_clock_at, operator_turn_waiting_for_commander,
-    parse_peer_copy, peer_copy_text, recipient_receipt_narrative, recipient_transport_warning,
-    recipient_verdict, wake_attempt_narrative,
-};
-pub(crate) use operator::{
-    COMMANDER_SOURCE_PREFIX, OperatorClass, commander_reply_framing, operator_class,
-};
+pub use formatting::{first_message_provenance, operator_clock_at, parse_peer_copy, peer_copy_text, wake_attempt_narrative};
+pub(crate) use formatting::{operator_turn_waiting_for_commander, recipient_receipt_narrative, recipient_transport_warning, recipient_verdict};
+pub use operator::{commander_reply_framing};
+pub(crate) use operator::{COMMANDER_SOURCE_PREFIX, OperatorClass, operator_class};
 pub(crate) use routing::{resolve_worker_supervisor_target, target_is_reserved_source};
 
 /// Marker prefixed to any inbox row this poll is handing over for a second
@@ -50,7 +46,7 @@ pub fn queued_message_provenance_at(
     )
 }
 
-pub(crate) fn queued_message_provenance(message: &cas_store::QueuedPrompt) -> String {
+pub fn queued_message_provenance(message: &cas_store::QueuedPrompt) -> String {
     queued_message_provenance_at(message, chrono::Utc::now())
 }
 

@@ -70,8 +70,8 @@ pub(super) fn format_effort(effort: Option<cas_mux::Effort>) -> String {
 /// supplied via the MCP `spawn_workers` action or the cloud protocol.
 ///
 /// Returns `Err(String)` when a parameter value is invalid.
-#[cfg(test)]
-pub(crate) fn build_spawn_spec_json(
+#[cfg(any(test, feature = "test-support"))]
+pub fn build_spawn_spec_json(
     cli: Option<&str>,
     model: Option<&str>,
     effort: Option<&str>,
@@ -79,7 +79,7 @@ pub(crate) fn build_spawn_spec_json(
     build_spawn_spec_json_with_project_config(cli, model, effort, None)
 }
 
-pub(crate) fn build_spawn_spec_json_with_project_config(
+pub fn build_spawn_spec_json_with_project_config(
     cli: Option<&str>,
     model: Option<&str>,
     effort: Option<&str>,
@@ -100,7 +100,7 @@ pub(crate) fn build_spawn_spec_json_with_project_config(
 /// not smuggle in a partial explicit recipe through `workers=[...]`. Reject
 /// those fields before queueing so the lane's fallback policy remains
 /// unambiguous and explicit recipes retain their fail-closed behavior.
-pub(crate) fn build_lane_spawn_specs(
+pub fn build_lane_spawn_specs(
     slots: usize,
     lane: &str,
     config_dir: Option<&str>,

@@ -340,7 +340,7 @@ impl Application {
         host().spawn_brief_note(brief, at)
     }
 
-    pub(crate) fn enqueue_context_resume_brief(
+    pub fn enqueue_context_resume_brief(
         root: &Path,
         supervisor: &str,
         session: Option<&str>,

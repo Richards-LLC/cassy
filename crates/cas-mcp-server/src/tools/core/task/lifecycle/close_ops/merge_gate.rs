@@ -1378,7 +1378,7 @@ pub(crate) fn parked_delivery_head(
     Ok(None)
 }
 
-pub(crate) fn delivery_branch_tip(repo: &std::path::Path, task: &Task, branch: &str) -> Option<String> {
+pub fn delivery_branch_tip(repo: &std::path::Path, task: &Task, branch: &str) -> Option<String> {
     peer_lane_tip(repo, branch, task.delivery_mode)
 }
 

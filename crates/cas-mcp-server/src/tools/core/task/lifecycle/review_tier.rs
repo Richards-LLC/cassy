@@ -138,7 +138,7 @@ pub(crate) fn ledger_records_adversarial_probe(ledger: &str) -> bool {
 }
 
 /// The tier a set of changed paths reaches, or `None` when there are no paths.
-pub(crate) fn tier_for_paths(paths: &[String]) -> Option<(VerificationTier, String)> {
+pub fn tier_for_paths(paths: &[String]) -> Option<(VerificationTier, String)> {
     if paths.is_empty() {
         return None;
     }

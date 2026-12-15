@@ -208,7 +208,7 @@ impl std::fmt::Display for WorkerPrUrl {
 /// and, optionally, `gh`. `factory_worker_status` calls it through
 /// `tokio::task::spawn_blocking` and bounds the wait; other strict async callers
 /// should do the same.
-pub(crate) fn collect_worker_git_status(worktree_path: &std::path::Path) -> WorkerGitStatus {
+pub fn collect_worker_git_status(worktree_path: &std::path::Path) -> WorkerGitStatus {
     collect_worker_git_status_with_gh(worktree_path, std::path::Path::new("gh"))
 }
 
@@ -463,7 +463,7 @@ pub(crate) fn shared_checkout_parked_warning(
 /// keeps the pre-existing 8-char visual width. Length-safe by construction, so
 /// the `"?"` error sentinel passes through unchanged rather than panicking on a
 /// slice out of bounds.
-pub(crate) fn head_sha_for_display(sha: &str) -> &str {
+pub fn head_sha_for_display(sha: &str) -> &str {
     &sha[..sha.len().min(8)]
 }
 

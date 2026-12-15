@@ -7,7 +7,8 @@ mod dependencies;
 pub mod lifecycle;
 pub mod notes;
 pub use notes::compact_task_notes;
-pub(crate) use notes::{note_notification_ids, supervisor_decisions};
+pub use notes::{supervisor_decisions};
+pub use notes::{note_notification_ids};
 mod proposals;
 mod query;
 pub mod rebind;
@@ -86,7 +87,7 @@ pub struct ProjectScope {
 }
 
 impl ProjectScope {
-    pub(crate) fn current(cas_root: &std::path::Path) -> Self {
+    pub fn current(cas_root: &std::path::Path) -> Self {
         let project_id = current_project_id(cas_root);
         let project = project_id.as_deref().and_then(crate::cloud::canonical_project_id);
         let accepted = match project {

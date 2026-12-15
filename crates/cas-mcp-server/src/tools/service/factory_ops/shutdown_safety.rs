@@ -195,7 +195,7 @@ pub(super) fn shutdown_worker_snapshot(
 }
 
 /// The same worktree/task evidence used by explicit shutdown, before daemon teardown.
-pub(crate) fn worker_shutdown_state(cas_root: &std::path::Path, worker: &cas_types::Agent) -> String {
+pub fn worker_shutdown_state(cas_root: &std::path::Path, worker: &cas_types::Agent) -> String {
     let tasks = shutdown_safety_tasks(cas_root);
     let mut snapshot = shutdown_worker_snapshot(cas_root, worker, tasks.as_deref().unwrap_or_default(), false, None);
     if let Err(error) = tasks {

@@ -162,11 +162,11 @@ fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Optio
     }
 }
 
-pub(crate) fn is_repair_hold(error: &McpError) -> bool {
+pub fn is_repair_hold(error: &McpError) -> bool {
     error.data.as_ref().and_then(|data| data.get("rule_id")).and_then(|rule| rule.as_str()) == Some(REPEAT_REVIEW_RULE_ID)
 }
 
-pub(crate) fn lease_claim_error(error: StoreError, fallback: impl FnOnce(StoreError) -> McpError) -> McpError {
+pub fn lease_claim_error(error: StoreError, fallback: impl FnOnce(StoreError) -> McpError) -> McpError {
     match error {
         StoreError::RepeatReviewRequired { task_id, rejection_id, count, .. } =>
             repeat_review_refusal(&task_id, Some(&rejection_id), Some(count)),
@@ -174,7 +174,7 @@ pub(crate) fn lease_claim_error(error: StoreError, fallback: impl FnOnce(StoreEr
     }
 }
 
-pub(crate) fn require_review(root: &Path, task_id: &str) -> Result<Option<String>, McpError> {
+pub fn require_review(root: &Path, task_id: &str) -> Result<Option<String>, McpError> {
     Ok(admit_repair(root, task_id)?.artifact_id)
 }
 
@@ -211,7 +211,7 @@ pub(crate) fn admit_repair(root: &Path, task_id: &str) -> Result<RepairAdmission
     Ok(RepairAdmission::default())
 }
 
-pub(crate) fn mismatch_brief(artifact_id: &str) -> String {
+pub fn mismatch_brief(artifact_id: &str) -> String {
     format!("\nWhole-flow mismatch list: {artifact_id}. Use the review's full list for this repair.")
 }
 
@@ -257,7 +257,7 @@ pub(crate) fn transition_error(root: &Path, task_id: &str, error: StoreError) ->
     McpError::new(ErrorCode::INVALID_PARAMS, format!("request_changes rejected: {error}"), None)
 }
 
-pub(crate) fn repair_parked(
+pub fn repair_parked(
     root: &Path, task_id: &str, owner: &str, reason: &str,
 ) -> Result<(RequestChangesOutcome, String), McpError> {
     repair_transition(root, task_id, reason, |brief, reviewed| {
@@ -291,7 +291,7 @@ pub(crate) fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<Repeat
     Ok(Some(RepeatHold { detail: format!("\n{detail}") }))
 }
 
-pub(crate) fn settle_repeated_rejections(root: &Path, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<()> {
+pub fn settle_repeated_rejections(root: &Path, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<()> {
     let verifications = SqliteVerificationStore::open(root)?;
     let notices = crate::store::open_supervisor_queue_store(root)?;
     for task_id in verifications.tasks_with_repeated_rejections(now)? {

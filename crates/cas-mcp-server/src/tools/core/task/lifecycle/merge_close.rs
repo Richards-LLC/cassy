@@ -309,7 +309,7 @@ fn queue_batch_close_holds(
 }
 
 /// The shared, delivery-bound return path for synchronous close and durable QA decisions.
-pub(crate) fn return_merged_delivery_for_source_fix(
+pub fn return_merged_delivery_for_source_fix(
     cas_root: &std::path::Path, actor: &str, task: &Task,
     repo: &std::path::Path, target: &str, gate: &str,
 ) -> Result<String, String> {
@@ -363,7 +363,7 @@ pub(crate) fn return_merged_delivery_for_source_fix(
 impl CasCore {
     /// A close gate after landing belongs to the supervisor. Keep its parked
     /// delivery authority; only an explicit correction decision reopens work.
-    pub(super) fn return_merged_delivery_for_source_fix(
+    pub fn return_merged_delivery_for_source_fix(
         &self, task: &Task, repo: &std::path::Path, target: &str, gate: &str,
     ) -> String {
         let recover = || -> Result<Option<String>, String> {
@@ -999,7 +999,7 @@ impl CasCore {
         outcomes
     }
 
-    pub(crate) async fn close_release_covered_deliveries(&self, receipt: &cas_store::QaBatchReceipt) -> String {
+    pub async fn close_release_covered_deliveries(&self, receipt: &cas_store::QaBatchReceipt) -> String {
         let outcomes = self.close_release_covered_delivery_outcomes(receipt).await;
         let (mut closed, mut already, mut held) = (Vec::new(), Vec::new(), Vec::new());
         for (id, outcome) in &outcomes {
@@ -1171,7 +1171,7 @@ impl CasCore {
 
     /// cas-46ea: a rejected verdict on a merged delivery returns the task to
     /// its worker with the findings, exactly as `request_changes` would.
-    pub(crate) fn return_rejected_merged_delivery(
+    pub fn return_rejected_merged_delivery(
         &self,
         task_id: &str,
         verification: &Verification,

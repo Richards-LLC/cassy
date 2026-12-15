@@ -236,7 +236,7 @@ pub(crate) fn task_changed_hands(task: &Task) -> bool {
 /// audit notes — each checked locally, then as `origin/<branch>`. Returns
 /// `None` when none of the recorded candidates resolves. A released task
 /// retains its recorded delivery even though it no longer has an assignee.
-pub(crate) fn task_delivery_branch(repo_path: &std::path::Path, task: &Task) -> Option<String> {
+pub fn task_delivery_branch(repo_path: &std::path::Path, task: &Task) -> Option<String> {
     let unique = task_delivery_branch_candidates(task);
     unique.into_iter().find_map(|branch| {
         [branch.clone(), format!("origin/{branch}")].into_iter()
@@ -313,7 +313,7 @@ pub(super) fn peer_lane_tip(
 /// cas-e33f: the branch every close-time git probe for `task` should name —
 /// [`task_delivery_branch`] for a task that changed hands, otherwise the
 /// assignee's own `factory/<assignee>` exactly as before.
-pub(crate) fn close_measured_factory_branch(
+pub fn close_measured_factory_branch(
     repo_path: &std::path::Path,
     task: &Task,
     assignee: &str,

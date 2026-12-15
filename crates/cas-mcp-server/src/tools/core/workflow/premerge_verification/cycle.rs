@@ -102,7 +102,7 @@ pub(crate) fn boundary(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Stamp {
+pub struct Stamp {
     pub cycle_id: String,
     pub approved_anchor: String,
     pub dispatch_id: String,
@@ -266,7 +266,7 @@ pub(crate) struct ApprovalMatch {
     pub registry_version: Option<crate::gates::RegistryVersion>,
 }
 
-pub(crate) fn approved(
+pub fn approved(
     root: &Path,
     repo: &Path,
     task: &Task,

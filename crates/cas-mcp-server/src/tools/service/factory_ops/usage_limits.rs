@@ -3,13 +3,13 @@ use super::*;
 use std::path::Path;
 
 /// The episode survives registration changes when the same transcript resumes.
-pub(crate) fn episode_key(session: &str, worker: &str, first_evidence: &str) -> String {
+pub fn episode_key(session: &str, worker: &str, first_evidence: &str) -> String {
     serde_json::json!([session, worker, first_evidence]).to_string()
 }
 
 /// Called on the store worker. Only the exhausted account is read: there is no
 /// replacement selection, recipe mutation, transcript copy or lifecycle request.
-pub(crate) fn record_usage_limit(
+pub fn record_usage_limit(
     root: &Path,
     agent_id: &str,
     occurrence: &str,

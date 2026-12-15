@@ -26,11 +26,11 @@ pub(crate) struct AdoptedBranch {
 
 const REPLAY_REFUSAL: &str = "cannot replay delivery";
 
-pub(crate) fn replay_conflict(reason: &str) -> bool {
+pub fn replay_conflict(reason: &str) -> bool {
     reason.starts_with(REPLAY_REFUSAL)
 }
 
-pub(crate) fn refusal_brief(reason: &str) -> String {
+pub fn refusal_brief(reason: &str) -> String {
     let next = if replay_conflict(reason) {
         "The target moved and the delivery conflicts with it, so carry the delivery by hand: \
          `git fetch origin`, `git merge` the delivery sha above, then `git merge` the target sha above, \
@@ -44,7 +44,7 @@ pub(crate) fn refusal_brief(reason: &str) -> String {
 }
 
 /// What a takeover did with the task's delivery.
-pub(crate) enum Adoption {
+pub enum Adoption {
     Adopted(AdoptedBranch),
     /// cas-7cf0: the delivery is already in the integration target. Nothing
     /// is adopted and the receiver stays on its own branch.
@@ -551,7 +551,7 @@ fn merge_target_into_adoption(
 /// there, with the target merged in when it moved on (cas-7cf0). `None` when
 /// the task has no delivery; `Err` names why adoption was refused, which is
 /// also recorded on the task.
-pub(crate) fn adopt_delivery_at_spawn(
+pub fn adopt_delivery_at_spawn(
     cas_root: &Path,
     task_id: &str,
     worker: &str,

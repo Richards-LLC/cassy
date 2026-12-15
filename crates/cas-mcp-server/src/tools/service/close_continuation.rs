@@ -300,14 +300,14 @@ pub(super) fn worker_close_guard(service: &CasService) -> Result<Option<std::syn
 
 /// Hold through signalling/retirement, not just admission. Force and recycle
 /// cannot discard publication that has not reached its durable outcome yet.
-pub(crate) fn shutdown_guards<'a>(root: &Path, workers: impl IntoIterator<Item = &'a str>) -> Result<Vec<File>, String> {
+pub fn shutdown_guards<'a>(root: &Path, workers: impl IntoIterator<Item = &'a str>) -> Result<Vec<File>, String> {
     workers.into_iter().map(|id| {
         try_shutdown_guard(root, id)?.ok_or_else(|| format!(
             "Worker {id} still owns a close or its outcome writer. Wait for CLOSE_OUTCOME, then retry shutdown. code=worker_close_pending"))
     }).collect()
 }
 
-pub(crate) fn try_shutdown_guard(root: &Path, id: &str) -> Result<Option<File>, String> {
+pub fn try_shutdown_guard(root: &Path, id: &str) -> Result<Option<File>, String> {
     let lock = worker_lock(root, id)?;
     match fs2::FileExt::try_lock_exclusive(&lock) {
         Ok(()) => Ok(Some(lock)),

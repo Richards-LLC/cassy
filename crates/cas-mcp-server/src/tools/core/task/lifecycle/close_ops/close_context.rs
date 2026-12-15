@@ -200,7 +200,7 @@ pub(super) fn terminal_close_lock(cas_root: &std::path::Path, task_id: &str) -> 
     }
 }
 
-pub(crate) fn required_verification_type(task_type: TaskType) -> VerificationType {
+pub fn required_verification_type(task_type: TaskType) -> VerificationType {
     if task_type == TaskType::Epic {
         VerificationType::Epic
     } else {
@@ -213,7 +213,7 @@ pub(crate) fn required_verification_type(task_type: TaskType) -> VerificationTyp
 /// A pending/new dispatch prevents an older legacy row from authorizing close.
 /// Daemon merge relays use the same selection before asking a worker to close;
 /// repository, promotion and all other close gates remain authoritative.
-pub(crate) fn close_cycle_verdict(
+pub fn close_cycle_verdict(
     root: &std::path::Path,
     dispatch: Option<&cas_types::VerificationDispatch>,
     legacy: Option<&cas_types::Verification>,

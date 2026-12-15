@@ -26,7 +26,7 @@ pub(crate) const WORKER_DEAD_SECS: i64 = 75;
 /// than diverging on an arbitrary event count or activity class.
 pub(super) const WORKER_ACTIVITY_WINDOW_SECS: i64 = 600;
 pub(super) const WORKER_FILE_WRITE_SCAN_LIMIT: usize = 2_000;
-pub(crate) const SPAWN_BOOT_VERIFICATION_WINDOW_SECS: i64 = 60;
+pub const SPAWN_BOOT_VERIFICATION_WINDOW_SECS: i64 = 60;
 /// cas-ee68: a spawn brief is a short orientation, not a design document.
 pub(crate) const SPAWN_BRIEF_MAX_CHARS: usize = 2_000;
 
@@ -116,7 +116,7 @@ pub fn worker_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli
 /// A supervisor never carries `worker_cli`, so [`worker_cli_from_agent`] would
 /// name Claude for every Codex or Grok supervisor. Defaults to `Claude` when the
 /// key is missing or unparseable.
-pub(crate) fn supervisor_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
+pub fn supervisor_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
     agent
         .metadata
         .get("supervisor_cli")
@@ -200,7 +200,7 @@ pub(super) fn factory_rehome_label(agent: &cas_types::Agent) -> String {
 /// session. Prefer the freshest heartbeat: it is the strongest evidence of
 /// which same-name process is currently answering. This keeps a live respawn
 /// from being hidden behind its older ghost row.
-pub(crate) fn dedupe_authoritative_agents(agents: Vec<cas_types::Agent>) -> (Vec<cas_types::Agent>, usize) {
+pub fn dedupe_authoritative_agents(agents: Vec<cas_types::Agent>) -> (Vec<cas_types::Agent>, usize) {
     let original_len = agents.len();
     let mut by_identity = std::collections::BTreeMap::<(String, String), cas_types::Agent>::new();
 
@@ -313,7 +313,7 @@ pub(super) fn worker_spec_from_agent(agent: &cas_types::Agent) -> cas_mux::Worke
     }
 }
 
-pub(crate) fn resolve_worker_relaunch_spec(
+pub fn resolve_worker_relaunch_spec(
     agent: &cas_types::Agent,
 ) -> Result<cas_mux::WorkerSpec, cas_factory::RoutingError> {
     let mut spec = worker_spec_from_agent(agent);

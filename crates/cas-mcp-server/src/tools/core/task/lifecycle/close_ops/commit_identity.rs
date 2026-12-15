@@ -74,7 +74,7 @@ impl TaskCommitIdentity {
 ///
 /// `latest_delivery_commit` is the commit sha from the task's most recent
 /// worker delivery receipt (the caller reads it from the delivery store).
-pub(crate) fn task_commit_identity(
+pub fn task_commit_identity(
     task: &Task,
     latest_delivery_commit: Option<String>,
 ) -> TaskCommitIdentity {
@@ -211,7 +211,7 @@ pub(super) fn current_factory_branch_receipt_for_identity(
 ///
 /// Guards against prefix collisions: `cas-f1b12` must not be read as a
 /// reference to `cas-f1b1`.
-pub(crate) fn message_references_task(message: &str, task_id: &str) -> bool {
+pub fn message_references_task(message: &str, task_id: &str) -> bool {
     if task_id.is_empty() {
         return false;
     }
@@ -262,7 +262,7 @@ pub(crate) fn message_claims_other_task(message: &str, own_task_id: Option<&str>
 /// id, or a commit message that names the task. Returns false when attribution
 /// evidence is unavailable — callers use this to *relax* a gate, so an unknown
 /// commit must stay unattributed.
-pub(crate) fn commit_is_task_attributable(
+pub fn commit_is_task_attributable(
     repo_path: &std::path::Path,
     commit: &str,
     identity: &TaskCommitIdentity,

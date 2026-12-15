@@ -347,7 +347,7 @@ fn codex_has_pending_tool_call(lines: &[String]) -> bool {
 /// Missing or unreadable files read as "no in-flight call" — fail safe,
 /// falling through to mtime-based classification instead of masking a
 /// genuine stall on a read error.
-pub(crate) fn transcript_has_in_flight_tool_call(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
+pub fn transcript_has_in_flight_tool_call(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
     cas_store::lane_guard::note_blocking_call(cas_store::lane_guard::BlockingKind::Transcript, "transcript in-flight tool call");
     match std::fs::File::open(path) {
         Ok(f) => has_in_flight_tool_call(f, cli, IN_FLIGHT_TAIL_LINES),

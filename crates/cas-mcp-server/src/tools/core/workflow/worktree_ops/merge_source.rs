@@ -536,7 +536,7 @@ impl CasCore {
 
     /// `gate_released`: the daemon saw the run that queued this target's
     /// merges finish, so its whole batch lands in this pass.
-    pub(crate) async fn worktree_merge_checked(
+    pub async fn worktree_merge_checked(
         &self,
         id: &str,
         force: bool,

@@ -1489,7 +1489,7 @@ pub(crate) fn send_continuation_status(
     Ok(answer)
 }
 
-pub(crate) fn potentially_mutating_call(tool_name: &str, action: &str) -> bool {
+pub fn potentially_mutating_call(tool_name: &str, action: &str) -> bool {
     match tool_name {
         "task" => !matches!(
             action,

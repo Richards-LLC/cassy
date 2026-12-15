@@ -55,7 +55,7 @@ impl CasCore {
         true
     }
 
-    pub(crate) fn resolve_live_supervisor_authority(
+    pub fn resolve_live_supervisor_authority(
         &self,
     ) -> Result<cas_types::Agent, SupervisorAuthorityError> {
         let caller_id = self.get_registered_agent_id_read_only().map_err(|error| {

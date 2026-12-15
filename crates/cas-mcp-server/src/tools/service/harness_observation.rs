@@ -47,14 +47,14 @@ pub(crate) struct ArtifactObservation {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HarnessObservations {
+pub struct HarnessObservations {
     pub wake: Option<ArtifactObservation>,
     pub reaction: Option<ArtifactObservation>,
     pub completion: Option<ArtifactObservation>,
 }
 
 /// Observe the first concrete wake/reaction records at or after delivery.
-pub(crate) fn observations_after_delivery(
+pub fn observations_after_delivery(
     artifact_path: &Path,
     cli: cas_mux::SupervisorCli,
     delivered_at: DateTime<Utc>,
@@ -81,7 +81,7 @@ pub(crate) fn observations_after_delivery(
 /// frame, with its recipient's transcript. Both the id and the complete body
 /// must match; a pointer, quoted fragment or same-body sibling is insufficient.
 /// Unsupported wire shapes remain unknown rather than implying consumption.
-pub(crate) fn observations_for_queued_message(
+pub fn observations_for_queued_message(
     artifact_path: &Path,
     cli: cas_mux::SupervisorCli,
     created_at: DateTime<Utc>,
@@ -100,7 +100,7 @@ pub(crate) fn observations_for_queued_message(
 }
 
 /// Observe the latest concrete turn records for `worker_status`.
-pub(crate) fn latest_turn_observations(
+pub fn latest_turn_observations(
     artifact_path: &Path,
     cli: cas_mux::SupervisorCli,
 ) -> HarnessObservations {
@@ -121,7 +121,7 @@ pub(crate) fn latest_turn_observations(
 /// request shapes) pushes its turn-start record out of the tail window, so
 /// `latest_turn_observations` loses the wake and with it the reaction.
 /// Assistant output from this launch proves its first prompt ran (GH #2338).
-pub(crate) fn claude_turn_activity_since(artifact_path: &Path, since: DateTime<Utc>) -> bool {
+pub fn claude_turn_activity_since(artifact_path: &Path, since: DateTime<Utc>) -> bool {
     let mut seen = false;
     super::worker_liveness::tail_records(artifact_path, |value| {
         seen = seen
@@ -149,7 +149,7 @@ pub(crate) fn turn_completed_after(
 }
 
 /// Return the latest authoritative turn-completion timestamp after `after`.
-pub(crate) fn turn_completion_after(
+pub fn turn_completion_after(
     artifact_path: &Path,
     cli: cas_mux::SupervisorCli,
     after: DateTime<Utc>,
@@ -432,7 +432,7 @@ fn scan_codex_turns(path: &Path) -> HarnessObservations {
     observations
 }
 
-pub(crate) fn codex_turn_end_kind(value: &Value) -> Option<&str> {
+pub fn codex_turn_end_kind(value: &Value) -> Option<&str> {
     if value.get("type").and_then(Value::as_str) != Some("event_msg") {
         return None;
     }
@@ -548,7 +548,7 @@ fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> Harness
 /// `GENERIC` one finished tool call. Steps carry no call ids, and a timestamp
 /// only as `created_at` in whole seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AgyStep {
+pub enum AgyStep {
     TurnStart,
     ToolCalls(usize),
     ToolResult,
@@ -556,7 +556,7 @@ pub(crate) enum AgyStep {
     Other,
 }
 
-pub(crate) fn agy_step(value: &Value) -> AgyStep {
+pub fn agy_step(value: &Value) -> AgyStep {
     match value.get("type").and_then(Value::as_str) {
         Some("USER_INPUT" | "SYSTEM_MESSAGE") => AgyStep::TurnStart,
         Some("GENERIC") => AgyStep::ToolResult,
@@ -577,7 +577,7 @@ pub(crate) fn agy_step(value: &Value) -> AgyStep {
     }
 }
 
-pub(crate) fn agy_step_time(value: &Value) -> Option<DateTime<Utc>> {
+pub fn agy_step_time(value: &Value) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value.get("created_at")?.as_str()?)
         .ok()
         .map(|at| at.with_timezone(&Utc))
@@ -683,7 +683,7 @@ fn json_timestamp(value: &Value) -> Option<DateTime<Utc>> {
 /// A top-level textual user record: the Claude turn-start boundary. Local
 /// commands and bash-mode (`!`) input and output never reach the model, and an
 /// interrupt record ends a turn.
-pub(crate) fn claude_user_text(value: &Value) -> Option<&str> {
+pub fn claude_user_text(value: &Value) -> Option<&str> {
     claude_text(value).filter(|text| !text.trim_start().starts_with(CLAUDE_INTERRUPT))
 }
 
@@ -717,7 +717,7 @@ fn claude_is_assistant(value: &Value) -> bool {
         && value.get("isSidechain").and_then(Value::as_bool) != Some(true)
 }
 
-pub(crate) fn claude_is_turn_end(value: &Value) -> bool {
+pub fn claude_is_turn_end(value: &Value) -> bool {
     (value.get("type").and_then(Value::as_str) == Some("system")
         && value.get("subtype").and_then(Value::as_str) == Some("turn_duration"))
         || claude_text(value).is_some_and(|text| text.trim_start().starts_with(CLAUDE_INTERRUPT))
@@ -729,7 +729,7 @@ pub(crate) fn claude_is_turn_end(value: &Value) -> bool {
                 == Some("end_turn"))
 }
 
-pub(crate) fn context_limit_exceeded(value: &Value, cli: cas_mux::SupervisorCli) -> bool {
+pub fn context_limit_exceeded(value: &Value, cli: cas_mux::SupervisorCli) -> bool {
     match cli {
         cas_mux::SupervisorCli::Claude => value["type"] == "assistant"
             && value["isApiErrorMessage"] == true

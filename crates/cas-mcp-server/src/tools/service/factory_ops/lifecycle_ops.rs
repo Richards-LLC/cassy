@@ -13,7 +13,7 @@ impl CasService {
     /// [`Self::factory_spawn_workers`] with the factory context passed in rather than read
     /// from this process's environment, so the Commander hub's operator
     /// facade runs the same body (cas-9b08).
-    pub(crate) async fn factory_spawn_workers_in(
+    pub async fn factory_spawn_workers_in(
         &self,
         ctx: &FleetContext,
         req: FactoryRequest,
@@ -139,7 +139,7 @@ impl CasService {
     /// [`Self::factory_shutdown_workers`] with the factory context passed in rather than read
     /// from this process's environment, so the Commander hub's operator
     /// facade runs the same body (cas-9b08).
-    pub(crate) async fn factory_shutdown_workers_in(
+    pub async fn factory_shutdown_workers_in(
         &self,
         ctx: &FleetContext,
         req: FactoryRequest,
@@ -718,7 +718,7 @@ impl CasService {
     /// [`Self::factory_recycle_worker`] with the factory context passed in rather than read
     /// from this process's environment, so the Commander hub's operator
     /// facade runs the same body (cas-9b08).
-    pub(crate) async fn factory_recycle_worker_in(
+    pub async fn factory_recycle_worker_in(
         &self,
         ctx: &FleetContext,
         req: FactoryRequest,
@@ -1094,14 +1094,14 @@ impl CasService {
 
     /// Resume for the supervisor hook: the same body as `status=resume`, with
     /// the fleet context read from the environment.
-    pub(crate) async fn standby_resume_from_env(&self, session: &str) -> Result<String, McpError> {
+    pub async fn standby_resume_from_env(&self, session: &str) -> Result<String, McpError> {
         self.standby_resume(&mcp_fleet_context(), session, None).await
     }
 
     /// Resume from standby (cas-94a0): queue one replacement per held task,
     /// including tasks saved together in legacy markers. Shared by
     /// `status=resume`, the supervisor's operator-message hook and Commander.
-    pub(crate) async fn standby_resume(
+    pub async fn standby_resume(
         &self,
         ctx: &FleetContext,
         session: &str,
@@ -1169,7 +1169,7 @@ impl CasService {
     /// from this process's environment, so the Commander hub's operator
     /// facade runs the same body (cas-9b08).
     // gate-audit[held]: selector Chooses hold versus release operation; both enforce the same supervisor authority.
-    pub(crate) async fn factory_set_worker_hold_in(
+    pub async fn factory_set_worker_hold_in(
         &self,
         ctx: &FleetContext,
         req: FactoryRequest,

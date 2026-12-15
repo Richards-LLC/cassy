@@ -236,7 +236,7 @@ pub(crate) fn rejected_premerge_review(task_id: &str, dispatch_id: &str, supervi
     )
 }
 
-pub(crate) const BATCH_CLOSE_RULE: &str = "In qa.mode=batch, QA receipts retry ordinary close using existing merge approvals. A QA receipt cannot replace a missing code approval; the worker does nothing.";
+pub const BATCH_CLOSE_RULE: &str = "In qa.mode=batch, QA receipts retry ordinary close using existing merge approvals. A QA receipt cannot replace a missing code approval; the worker does nothing.";
 
 /// cas-5597: a successful park answers the worker as done. It keeps the
 /// `MERGE REQUIRED` head that runtime detectors read, drops the merge/retry
@@ -345,7 +345,7 @@ pub(crate) fn proposed_close_reason_line(reason: &str, verifier_agent: &str) -> 
 
 /// Why a task-verifier spawn was refused, as the spawning agent sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VerifierSpawnDenial {
+pub enum VerifierSpawnDenial {
     RegistryUnavailable,
     UnregisteredParent,
     InactiveParent,
@@ -361,7 +361,7 @@ pub(crate) enum VerifierSpawnDenial {
 }
 
 /// Verifier-authority denial with the next call the spawning agent can make.
-pub(crate) fn verifier_spawn_denial(
+pub fn verifier_spawn_denial(
     denial: VerifierSpawnDenial,
     task_id: Option<&str>,
     prefix: &str,

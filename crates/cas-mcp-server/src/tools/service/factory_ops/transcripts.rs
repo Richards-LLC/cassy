@@ -288,7 +288,7 @@ pub(super) fn transcript_roots_for_worker(
 /// Only Claude actually searches more than one (cas-9e81); Codex and Grok keep
 /// their existing single-root resolution byte-for-byte so this change cannot
 /// alter their behavior.
-pub(crate) fn resolve_transcript_in_roots(
+pub fn resolve_transcript_in_roots(
     roots: &[std::path::PathBuf],
     clone_path: Option<&str>,
     session_id: &str,
@@ -560,13 +560,13 @@ pub(crate) fn worker_reports_usage_limit(
 /// unresolved rollout is not a recovery: callers retain a previously-open
 /// episode until they have affirmative later-turn evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum UsageLimitEvidence {
+pub enum UsageLimitEvidence {
     Limited { first_evidence: String },
     Recovered,
     Unavailable,
 }
 
-pub(crate) fn worker_usage_limit_evidence(
+pub fn worker_usage_limit_evidence(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
 ) -> UsageLimitEvidence {
@@ -581,7 +581,7 @@ pub(crate) fn worker_usage_limit_evidence(
 /// even better than an exhausted account: a harness that cannot authenticate
 /// ends its first turn in about a second and then heartbeats forever, so the
 /// worker reads as live, assigned and merely slow (cas-8a55).
-pub(crate) fn worker_auth_failure_evidence(
+pub fn worker_auth_failure_evidence(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
 ) -> crate::factory_auth_health::AuthFailureEvidence {
@@ -673,7 +673,7 @@ pub(super) fn normalized_worker_account_path(raw: &str) -> std::path::PathBuf {
     path.canonicalize().unwrap_or(path)
 }
 
-pub(crate) fn worker_account_dir(agent: &cas_types::Agent) -> Option<String> {
+pub fn worker_account_dir(agent: &cas_types::Agent) -> Option<String> {
     agent
         .metadata
         .get("worker_account_dir")
@@ -1075,7 +1075,7 @@ pub(super) fn worker_status_codex_path_from_resolution(
 /// `worker_status` uses a stricter Resolved-only selector below. The Codex
 /// resolver now disambiguates normal cli+exec cwd collisions before either
 /// selector sees them, but exact-ID collisions can still be Ambiguous.
-pub(crate) fn transcript_path_from_resolution(
+pub fn transcript_path_from_resolution(
     resolution: TranscriptResolution,
 ) -> Option<std::path::PathBuf> {
     match resolution {
@@ -1128,7 +1128,7 @@ pub fn resolve_worker_transcript_path_for_account(
 /// Find a non-exec rollout in this Codex account that passes the caller's
 /// identity check. A recorded turn ID is enough to resolve historical replay
 /// even when the original checkout is gone or the store has been copied.
-pub(crate) fn resolve_codex_mirror_transcript(
+pub fn resolve_codex_mirror_transcript(
     clone_path: Option<&str>,
     account_dir: Option<&str>,
     accepts: &dyn Fn(&std::path::Path) -> bool,

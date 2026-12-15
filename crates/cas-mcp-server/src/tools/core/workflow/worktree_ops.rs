@@ -16,7 +16,9 @@ mod merge_target;
 use branch_ci::*;
 use merge_target::*;
 pub use branch_ci::delivery_tip_ci_conclusion;
-pub(crate) use branch_ci::{check_runs_still_running, check_suite_passed, delivery_ci_pending, delivery_tip_ci_reading, delivery_tip_rust_tests, rerun_workflow_run, retry_ci_status, standing_ci_reads};
+pub use branch_ci::{delivery_ci_pending, delivery_tip_ci_reading, rerun_workflow_run, retry_ci_status, standing_ci_reads};
+pub use branch_ci::{check_runs_still_running, check_suite_passed};
+pub(crate) use branch_ci::{delivery_tip_rust_tests};
 
 // Epic close has stricter required-check and exact-tree rules than lane CI.
 pub(crate) use epic_ci::epic_tip_ci_proof;

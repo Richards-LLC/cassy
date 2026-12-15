@@ -21,7 +21,7 @@ pub(crate) struct InFlight {
 /// The open PR from `target` into the default branch whose head has a gate
 /// run or QA walk in flight. An unreadable forge never holds: an outage must
 /// not stop every merge into a branch.
-pub(crate) fn in_flight(cas_root: &Path, repo: &Path, target: &str) -> Option<InFlight> {
+pub fn in_flight(cas_root: &Path, repo: &Path, target: &str) -> Option<InFlight> {
     let trunk = crate::worktree::GitOperations::new(repo.to_path_buf()).detect_default_branch();
     if target == trunk {
         return None;

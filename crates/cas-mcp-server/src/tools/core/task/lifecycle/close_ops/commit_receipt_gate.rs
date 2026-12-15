@@ -59,7 +59,7 @@ pub struct TaskCommitReceiptWindow {
 
 /// Prefer the most recent claim/transfer (the current work cycle), falling
 /// back to task creation when lease history is unavailable.
-pub(crate) fn resolve_task_commit_receipt_window(
+pub fn resolve_task_commit_receipt_window(
     task_created_at: chrono::DateTime<chrono::Utc>,
     lease_history: &[cas_store::LeaseHistoryEntry],
     identity: TaskCommitIdentity,
@@ -95,7 +95,7 @@ pub(crate) fn resolve_task_commit_receipt_window(
 /// parked an anchor, supervisor already integrated those commits" — after
 /// a successful merge, `count_worker_branch_commits` is 0 even though real
 /// work landed on the parent. Fail closed on any git error.
-pub(crate) fn commit_is_merged_into_parent(
+pub fn commit_is_merged_into_parent(
     repo_path: &std::path::Path,
     commit_ish: &str,
     parent_branch: &str,
@@ -762,7 +762,7 @@ pub(super) fn fast_forward_local_epic_ref(
 /// Find a commit already on the target whose complete tree equals the
 /// submitted branch tip. This is the exact shape produced by a squash merge:
 /// the original commit is not an ancestor, but the resulting snapshot is.
-pub(crate) fn find_squash_tree_match(
+pub fn find_squash_tree_match(
     repo_path: &std::path::Path,
     source_commit: &str,
     parent_branch: &str,

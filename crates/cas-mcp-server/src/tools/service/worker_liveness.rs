@@ -57,7 +57,7 @@ impl Observation {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ProcessEvidence {
+pub struct ProcessEvidence {
     // None means unavailable, not exited.
     pub alive: Option<bool>,
     pub cpu_busy: Option<bool>,
@@ -531,7 +531,7 @@ fn codex_budget_terminal(value: &Value) -> bool {
         })
 }
 
-pub(crate) fn observe(
+pub fn observe(
     cli: SupervisorCli,
     path: Option<&Path>,
     process: ProcessEvidence,
@@ -883,7 +883,7 @@ pub(crate) fn process_evidence(agent: &cas_types::Agent) -> ProcessEvidence {
 /// readers share the timestamp, so a status read cannot consume a watchdog's
 /// delta. A cold sample, changed session/PID, exited child or service heartbeat
 /// supplies no progress. No transcript or arbitrary checkout mtime is trusted.
-pub(crate) fn child_progress(agent: &cas_types::Agent, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+pub fn child_progress(agent: &cas_types::Agent, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     let registered = agent.pid?;
     let expected = agent.pid_starttime?;
     if !pid_matches_fingerprint(registered, expected) { return None; }

@@ -338,7 +338,7 @@ pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
-pub(crate) use automatic::{direct_verdict, waiting_on_exhausted_accounts};
+pub use automatic::{direct_verdict, waiting_on_exhausted_accounts};
 mod review_scope;
 #[cfg(test)]
 pub(crate) use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
@@ -353,12 +353,12 @@ pub(crate) use factory_launch::launch_with as launch_factory_verifier_with;
 pub use automatic::launch as launch_automatic_verifier;
 
 pub const VERIFIER_FACTORY_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-pub(crate) const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
+pub const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 pub mod cycle;
 pub use peer::legacy_peer_approval;
 pub(crate) use carryover::merges_target_only;
 
-pub(crate) const CANDIDATE_COMMIT_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
+pub const CANDIDATE_COMMIT_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
 
 fn proof_candidate_key(proof: &RepositoryProofBoundary) -> Result<Option<String>, String> {
     commit_candidate_key(Path::new(&proof.repository_root), &proof.head_commit)
@@ -423,7 +423,7 @@ fn git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// Build the tree the merge will ship, including repository-owned regeneration.
-pub(crate) fn regenerated_merge_tree(repo: &Path, target: &str, source: &str) -> Result<String, String> {
+pub fn regenerated_merge_tree(repo: &Path, target: &str, source: &str) -> Result<String, String> {
     let merged = git(repo, &["merge-tree", "--write-tree", target, source])?;
     let tree = merged.lines().next().ok_or("merge candidate tree missing")?;
     if git(
@@ -442,7 +442,7 @@ pub(crate) fn regenerated_merge_tree(repo: &Path, target: &str, source: &str) ->
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn prepared_merge_tree(repo: &Path, target: &str, source: &str) -> Option<String> {
+pub fn prepared_merge_tree(repo: &Path, target: &str, source: &str) -> Option<String> {
     let parents = format!("{target} {source} ");
     git(repo, &["for-each-ref", "--format=%(parent) %(tree)", "refs/cas/verification-candidates"]).ok()?
         .lines()
@@ -1424,7 +1424,7 @@ impl Approval {
         Ok(())
     }
 
-    pub(crate) fn verify_landing(&self, landed: &str) -> Result<(), String> {
+    pub fn verify_landing(&self, landed: &str) -> Result<(), String> {
         let candidate = &self.candidate;
         if self.target_advance == TargetAdvancePolicy::RequireDisjoint {
             let target = candidate.landing_base(landed)?;

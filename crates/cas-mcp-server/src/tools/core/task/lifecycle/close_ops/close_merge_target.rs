@@ -255,7 +255,7 @@ pub(super) fn scoped_proof_base_for_work_target(
 /// layouts bound to the owning repository while refusing roots that are not
 /// contained in a git checkout at all. A `.git` file is accepted as well as a
 /// directory so linked worktrees use the same path.
-pub(crate) fn resolve_close_gate_repo_root(
+pub fn resolve_close_gate_repo_root(
     cas_root: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {
     use crate::bounded_process::Command;
@@ -501,7 +501,7 @@ pub(super) fn resolve_standalone_merge_target(repo_path: &std::path::Path) -> Re
 /// worker-spawn normalization, so a late parent link cannot leave close
 /// checking the stale trunk. A distinct task target remains explicit
 /// supervisor authority and is never overwritten.
-pub(crate) fn effective_close_work_target(
+pub fn effective_close_work_target(
     task: &Task,
     parent_epic: Option<&Task>,
 ) -> Option<cas_types::WorkTarget> {
@@ -561,7 +561,7 @@ pub(crate) fn effective_close_work_target(
 /// Never a bare `"main"` literal: tier 3 is a real resolution (configured
 /// value or git-detected default), not a guess, so this function always
 /// returns a genuine answer rather than silently guessing.
-pub(crate) fn resolve_close_parent_branch(
+pub fn resolve_close_parent_branch(
     worktree_parent_branch: Option<String>,
     epic_branch: Option<String>,
     epic_work_target_branch: Option<String>,

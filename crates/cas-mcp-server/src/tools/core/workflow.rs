@@ -6,11 +6,12 @@ pub(super) use worktree_ops::FactoryWorktreeCleanup;
 mod protected_pr;
 pub mod gate_hold;
 pub mod premerge_verification;
-pub(crate) use worktree_ops::{check_runs_still_running, check_suite_passed};
-pub(crate) use worktree_ops::{rerun_workflow_run, retry_ci_status};
-pub(crate) use worktree_ops::delivery_ci_pending;
+pub use worktree_ops::{check_runs_still_running, check_suite_passed};
+pub use worktree_ops::{rerun_workflow_run, retry_ci_status};
+pub use worktree_ops::delivery_ci_pending;
 pub use worktree_ops::delivery_tip_ci_conclusion;
-pub(crate) use worktree_ops::{delivery_tip_ci_reading, delivery_tip_rust_tests, standing_ci_reads};
+pub use worktree_ops::{delivery_tip_ci_reading, standing_ci_reads};
+pub(crate) use worktree_ops::{delivery_tip_rust_tests};
 pub(crate) use worktree_ops::epic_tip_ci_proof;
 pub use worktree_ops::task_delivery_branch_matches;
 

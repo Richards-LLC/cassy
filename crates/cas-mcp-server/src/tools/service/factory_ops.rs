@@ -19,34 +19,34 @@ use cas_factory::routing::{
 mod account_preflight;
 pub mod worker_spec;
 pub mod shutdown_safety;
-mod spawn_specs;
+pub mod spawn_specs;
 mod lifecycle_helpers;
 mod gc_report;
 pub mod process_cleanup;
-mod worker_sync;
+pub mod worker_sync;
 mod worker_activity;
 pub mod transcripts;
 pub mod transcript_evidence;
 pub mod liveness_rows;
-mod context_tracking;
+pub mod context_tracking;
 pub mod worker_git;
 mod lifecycle_ops;
 mod worker_status_ops;
 mod sync_gc_ops;
 mod epic_ops;
 use account_preflight::*;
-pub(crate) use worker_spec::*;
-pub(crate) use shutdown_safety::*;
-pub(crate) use spawn_specs::*;
+pub use worker_spec::*;
+pub use shutdown_safety::*;
+pub use spawn_specs::*;
 use lifecycle_helpers::*;
 pub(in crate::tools::service) use gc_report::*;
-pub(crate) use process_cleanup::*;
-pub(crate) use worker_sync::*;
+pub use process_cleanup::*;
+pub use worker_sync::*;
 pub(crate) use worker_activity::*;
-pub(crate) use transcripts::*;
-pub(crate) use liveness_rows::*;
-pub(crate) use context_tracking::*;
-pub(crate) use worker_git::*;
+pub use transcripts::*;
+pub use liveness_rows::*;
+pub use context_tracking::*;
+pub use worker_git::*;
 
 /// Heartbeat age at which a worker is considered **stale** and becomes
 /// eligible for the opportunistic prune in `factory_worker_status`.

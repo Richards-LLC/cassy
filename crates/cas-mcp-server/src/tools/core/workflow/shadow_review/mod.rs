@@ -280,7 +280,7 @@ impl CasCore {
             })
     }
 
-    pub(crate) fn shadow_review_inner(
+    pub fn shadow_review_inner(
         &self,
         payload: Option<&str>,
     ) -> ReviewResult<serde_json::Value> {

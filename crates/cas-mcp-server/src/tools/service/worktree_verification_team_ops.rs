@@ -54,7 +54,7 @@ impl CasService {
             .await
     }
 
-    pub(super) async fn worktree_merge(
+    pub async fn worktree_merge(
         &self,
         req: WorktreeRequest,
     ) -> Result<CallToolResult, McpError> {

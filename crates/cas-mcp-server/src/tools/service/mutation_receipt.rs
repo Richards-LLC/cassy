@@ -3,9 +3,10 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 
 use crate::store::mutation_receipt;
-pub(crate) use crate::store::mutation_receipt::{Commit, scope, task_committed};
+pub use crate::store::mutation_receipt::{scope};
+pub(crate) use crate::store::mutation_receipt::{Commit, task_committed};
 
-pub(crate) type Receipt = mutation_receipt::Receipt<McpReceiptState>;
+pub type Receipt = mutation_receipt::Receipt<McpReceiptState>;
 
 pub(crate) struct SpawnAdmission {
     pub request_id: i64,
@@ -90,7 +91,7 @@ where
 
 /// Run synchronous work on the blocking pool with this request's receipt in
 /// scope, so a message write inside it can record its commit (cas-cd0f).
-pub(crate) fn spawn_blocking<F, T>(work: F) -> tokio::task::JoinHandle<T>
+pub fn spawn_blocking<F, T>(work: F) -> tokio::task::JoinHandle<T>
 where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
@@ -127,7 +128,7 @@ pub(crate) fn message_committed(id: i64) {
 /// (a peer outbox row, an external inbox notification), named by `reference`.
 /// Every message write records its commit before any later fallible step, so
 /// a send that errors without one wrote nothing.
-pub(crate) fn message_ref_committed(reference: &str) {
+pub fn message_ref_committed(reference: &str) {
     if let Some(receipt) = current()
         && receipt.tool() == "coordination"
     {

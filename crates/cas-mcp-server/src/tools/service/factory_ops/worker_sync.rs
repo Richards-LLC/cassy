@@ -352,7 +352,7 @@ pub(super) fn format_worker_activity_worktree_snapshot(snapshot: &WorkerActivity
 /// Factory agent rows created before clone-path metadata was persisted still
 /// resolve through `{cas_root}/worktrees/{worker_name}`; message_status must
 /// not silently lose rollout evidence for those legacy/live rows.
-pub(crate) fn worker_transcript_path_for_agent(
+pub fn worker_transcript_path_for_agent(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
 ) -> Option<std::path::PathBuf> {

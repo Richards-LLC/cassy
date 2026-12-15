@@ -158,7 +158,7 @@ impl BranchCiState {
 /// still running is answered from the commit's shared check-runs answer, one
 /// read per commit for every poll on the machine. Any other answer is read
 /// again fresh before the retry acts on it.
-pub(crate) fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
+pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &str, target: &str, cwd: &Path, ci_sha: &str) -> crate::factory_ci_retry::CiStatus {
     use crate::factory_ci_retry::CiStatus;
     let read = || lane.and_then(|lane| fast_lane_ci(lane, sha, cwd))
         .unwrap_or_else(|| lookup_branch_ci(sha, target, cwd));
@@ -411,7 +411,7 @@ pub(super) fn require_code_validation(state: BranchCiState) -> BranchCiState {
 
 /// cas-207e: whether a parked delivery's lane CI is still running, so the
 /// supervisor-stall relay does not call it a ready merge (cas-6c13).
-pub(crate) fn delivery_ci_pending(root: Option<&Path>, branch: &str, target: &str, cwd: &Path) -> bool {
+pub fn delivery_ci_pending(root: Option<&Path>, branch: &str, target: &str, cwd: &Path) -> bool {
     matches!(
         lookup_branch_ci(branch, target, cwd).state,
         BranchCiState::Pending { .. } | BranchCiState::CodePending { .. }
@@ -427,7 +427,7 @@ pub fn delivery_tip_ci_conclusion(sha: &str, cwd: &Path) -> &'static str {
 
 /// cas-2421 (GH #2051): the conclusion plus, for "unknown", the check-runs
 /// query it read and why that answer was not settled.
-pub(crate) fn delivery_tip_ci_reading(sha: &str, cwd: &Path) -> (&'static str, String) {
+pub fn delivery_tip_ci_reading(sha: &str, cwd: &Path) -> (&'static str, String) {
     match delivery_tip_ci_answer(sha, cwd) {
         Ok(conclusion) => (conclusion, String::new()),
         Err(reason) => ("unknown", reason),
@@ -716,7 +716,7 @@ fn cancelled_workflow_runs(output: &GhApiOutput, run_cancelled: impl Fn(&str) ->
 }
 
 /// cas-fef6: re-run a whole cancelled workflow run, as `gh run rerun <id>` does.
-pub(crate) fn rerun_workflow_run(cwd: &Path, repo: &str, run_id: &str) -> bool {
+pub fn rerun_workflow_run(cwd: &Path, repo: &str, run_id: &str) -> bool {
     let mut command = Command::new(crate::github_repo::gh_binary());
     command
         .current_dir(cwd)
@@ -770,7 +770,7 @@ thread_local! {
 /// the shared answer only whether CI is still running ([`retry_ci_status`]).
 /// The scope is the current thread; a read on a thread it did not start stays
 /// fresh.
-pub(crate) fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
+pub fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -1154,13 +1154,13 @@ fn check_run_failed(run: &serde_json::Value) -> bool {
 /// check settles at once, as admission answers CI RED. A check whose runs were
 /// all cancelled has no rerun at this SHA: admission waits for one before it
 /// merges, but a completion wake settles and reports the cancellation.
-pub(crate) fn check_runs_still_running(runs: &[serde_json::Value]) -> bool {
+pub fn check_runs_still_running(runs: &[serde_json::Value]) -> bool {
     let (latest, _all_cancelled) = select_latest_check_runs(runs);
     !latest.iter().any(|run| check_run_failed(run))
         && latest.into_iter().any(check_run_unfinished)
 }
 
-pub(crate) fn check_suite_passed(runs: &[serde_json::Value]) -> bool {
+pub fn check_suite_passed(runs: &[serde_json::Value]) -> bool {
     let (latest, superseded) = select_latest_check_runs(runs);
     !superseded
         && !latest.is_empty()

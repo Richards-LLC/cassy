@@ -22,14 +22,14 @@ const MAX_EXPORT_BYTES: usize = 64 * 1024;
 const EXPORT_DEADLINE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OpenCodeObservation {
+pub struct OpenCodeObservation {
     pub state: OpenCodeSessionState,
     pub verdict: OpenCodeLivenessVerdict,
 }
 
 /// Read one worker's CAS↔OpenCode projection. A missing or invalid mapping is
 /// deliberately distinguishable from a Claude/Codex transcript miss.
-pub(crate) fn observe(
+pub fn observe(
     cas_root: &Path,
     cas_session_id: &str,
     now_ms: u64,
@@ -51,11 +51,11 @@ pub(crate) fn observe(
 
 /// Session identity used for blame/export attribution. `None` means the
 /// plugin has not delivered its root-session mapping yet.
-pub(crate) fn mapped_session_id(observation: &OpenCodeObservation) -> Option<&str> {
+pub fn mapped_session_id(observation: &OpenCodeObservation) -> Option<&str> {
     observation.state.opencode_session_id.as_deref()
 }
 
-pub(crate) fn active_tool(observation: &OpenCodeObservation) -> bool {
+pub fn active_tool(observation: &OpenCodeObservation) -> bool {
     observation.state.active_tool.is_some()
 }
 
@@ -86,7 +86,7 @@ pub(crate) fn last_activity_secs(
     })
 }
 
-pub(crate) fn verdict_label(verdict: OpenCodeLivenessVerdict) -> &'static str {
+pub fn verdict_label(verdict: OpenCodeLivenessVerdict) -> &'static str {
     match verdict {
         OpenCodeLivenessVerdict::Signal(OpenCodeLiveness::Unknown) => "signal: unknown",
         OpenCodeLivenessVerdict::Signal(OpenCodeLiveness::Busy) => "signal: busy",
@@ -113,7 +113,7 @@ pub(crate) fn render_status(observation: Option<&OpenCodeObservation>) -> String
 /// Export the mapped OpenCode session with a bounded read-only subprocess.
 /// This is the debug/attribution equivalent of a transcript tail and is never
 /// used as a fallback to a Claude path.
-pub(crate) fn export_session(
+pub fn export_session(
     observation: &OpenCodeObservation,
     account_dir: Option<&str>,
 ) -> Result<String, String> {

@@ -67,7 +67,7 @@ pub(crate) const EPIC_CLOSE_GATE_BUDGET: std::time::Duration = std::time::Durati
 pub(super) const EPIC_CHILD_PROOF_CAP: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct EpicStatusOptions {
+pub struct EpicStatusOptions {
     pub offset: usize,
     pub limit: Option<usize>,
     pub summary: bool,
@@ -87,7 +87,7 @@ impl EpicStatusOptions {
 }
 
 #[derive(Debug)]
-pub(crate) struct EpicStatusCollection {
+pub struct EpicStatusCollection {
     pub statuses: Vec<EpicChildBranchStatus>,
     pub total_children: usize,
     pub offset: usize,
@@ -555,13 +555,13 @@ pub(super) fn child_delivery_target<'a>(child: &'a Task, epic_target: &'a str) -
 /// status refresh. A deleted branch is simply absent, so nothing asks git
 /// about a name that no longer resolves.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct RefTips {
+pub struct RefTips {
     pub(super) tips: std::collections::HashMap<String, String>,
     pub(super) fingerprint: u64,
 }
 
 impl RefTips {
-    pub(crate) fn read(repo_path: &std::path::Path, budget: std::time::Duration) -> Option<Self> {
+    pub fn read(repo_path: &std::path::Path, budget: std::time::Duration) -> Option<Self> {
         use std::hash::{Hash, Hasher};
         let _scope = epic_measurement::Scope::new(budget);
         let output = crate::bounded_process::Command::new("git")
@@ -589,7 +589,7 @@ impl RefTips {
     }
 
     /// Changes whenever any listed ref moves, appears or disappears.
-    pub(crate) fn fingerprint(&self) -> u64 {
+    pub fn fingerprint(&self) -> u64 {
         self.fingerprint
     }
 }
@@ -618,8 +618,8 @@ pub(super) fn commit_facts() -> std::sync::MutexGuard<'static, CommitFacts> {
     facts
 }
 
-#[cfg(test)]
-pub(crate) fn forget_commit_facts() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_commit_facts() {
     *commit_facts() = CommitFacts::default();
 }
 
@@ -707,7 +707,7 @@ pub(super) fn uncontained_anchors(
 }
 
 /// Whether `commit` is on `target` or `origin/<target>`, read from `tips`.
-pub(crate) fn commit_landed(repo_path: &std::path::Path, tips: &RefTips, commit: &str, target: &str) -> bool {
+pub fn commit_landed(repo_path: &std::path::Path, tips: &RefTips, commit: &str, target: &str) -> bool {
     if !is_commit_id(commit) {
         return false;
     }
@@ -734,7 +734,7 @@ pub(crate) fn commit_landed(repo_path: &std::path::Path, tips: &RefTips, commit:
 }
 
 /// Committer time of a commit id, asked of git once.
-pub(crate) fn commit_time(repo_path: &std::path::Path, commit: &str) -> Option<i64> {
+pub fn commit_time(repo_path: &std::path::Path, commit: &str) -> Option<i64> {
     if !is_commit_id(commit) {
         return None;
     }
@@ -753,7 +753,7 @@ pub(crate) fn commit_time(repo_path: &std::path::Path, commit: &str) -> Option<i
 /// unchanged refs cost no git at all. This produces no reusable close verdict;
 /// close gates and squash reconciliation keep their full content/lost-work
 /// checks below. Unreadable or timed-out input is None.
-pub(crate) fn collect_epic_ancestry_merges(
+pub fn collect_epic_ancestry_merges(
     subtasks: &[Task],
     parent_branch: &str,
     repo_path: &std::path::Path,
@@ -804,7 +804,7 @@ pub(crate) fn collect_epic_ancestry_merges(
 /// Collect an epic-status view with an explicit page and deadline. The close
 /// gate uses the full-fidelity mode with its own bounded deadline, while the
 /// public status action selects its page and summary mode independently.
-pub(crate) fn collect_epic_branch_statuses_with_options(
+pub fn collect_epic_branch_statuses_with_options(
     subtasks: &[Task],
     parent_branch: &str,
     repo_path: &std::path::Path,

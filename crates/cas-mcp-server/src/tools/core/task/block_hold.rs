@@ -4,7 +4,7 @@ use cas_store::TaskStore;
 use cas_types::{Task, TaskAnsweredBlocker as AnsweredBlocker, TaskBlockedHold};
 
 /// Bind the active worker question without copying its prose into resume state.
-pub(crate) fn record_blocker_ask(
+pub fn record_blocker_ask(
     cas_dir: &std::path::Path, worker: &cas_types::Agent, task_id: &str, ask: &str,
 ) -> Result<(), String> {
     let tasks = crate::store::open_task_store_local(cas_dir).map_err(|e| e.to_string())?;
@@ -33,7 +33,7 @@ pub(crate) fn record_blocker_ask(
 
 /// Called only after a real registered supervisor's direct message commits.
 /// An unbound message cannot guess among multiple blocked tasks.
-pub(crate) fn record_supervisor_answer(
+pub fn record_supervisor_answer(
     cas_dir: &std::path::Path, supervisor: &cas_types::Agent, worker: &cas_types::Agent,
     task_id: Option<&str>, message_id: i64,
 ) -> Result<(), String> {
@@ -119,7 +119,7 @@ pub(crate) fn answered_blocker_wait(
     Some(())
 }
 
-pub(crate) fn worker_has_answered_blocker(
+pub fn worker_has_answered_blocker(
     cas_dir: &std::path::Path, worker: &str, recipient: &str,
 ) -> bool {
     let Some(agents) = crate::store::open_agent_store(cas_dir).ok() else { return false; };
@@ -134,7 +134,7 @@ pub(crate) fn worker_has_answered_blocker(
 
 /// Re-check queued alerts as well as newly emitted events. An answered row
 /// remains readable; only its wake is withdrawn.
-pub(crate) fn answered_blocker_alert(cas_dir: &std::path::Path, row: &cas_store::QueuedPrompt) -> bool {
+pub fn answered_blocker_alert(cas_dir: &std::path::Path, row: &cas_store::QueuedPrompt) -> bool {
     if row.origin != Some(cas_store::QueueOrigin::Daemon) { return false; }
     if let Some(envelope) = crate::prompt_revalidation::parse_lifecycle_envelope(&row.prompt) {
         return envelope.new_status == cas_types::TaskStatus::Blocked
@@ -306,7 +306,7 @@ fn is_any_verification_wait_note(reason: &str) -> bool {
 /// last `status=blocked` recorded when it is not older than the newest blocker
 /// note, otherwise that note (GH #1904). An older worker blocker note must not
 /// outrank a later hold the supervisor recorded for the operator.
-pub(crate) fn current_hold_reason(
+pub fn current_hold_reason(
     task_store: &dyn TaskStore,
     task_id: &str,
     notes: &str,
@@ -332,7 +332,7 @@ pub(crate) fn current_hold_reason(
 /// Keep the explicit `owner:` marker authoritative, matching the progress
 /// watchdog's cas-e239 exclusion; older notes without it retain the operator
 /// mention fallback.
-pub(crate) fn reason_is_operator_owned(reason: &str) -> bool {
+pub fn reason_is_operator_owned(reason: &str) -> bool {
     let words: Vec<_> = reason
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())

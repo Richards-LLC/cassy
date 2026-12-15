@@ -951,7 +951,7 @@ pub(crate) fn retry_call(root: &Path, dispatch: &VerificationDispatch) -> String
 
 /// The other supported route. A native Task/Agent child on the supervisor's
 /// MCP connection shares its caller and cannot record this verdict.
-pub(crate) fn direct_verdict(dispatch: &VerificationDispatch) -> String {
+pub fn direct_verdict(dispatch: &VerificationDispatch) -> String {
     format!(
         "For mechanical evidence only, the registered supervisor may record it directly: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<review and verdict>\". Do not spawn a native Task/Agent verifier; it shares your MCP caller and cannot record.",
         crate::tools::core::guidance::supervisor_prefix(),

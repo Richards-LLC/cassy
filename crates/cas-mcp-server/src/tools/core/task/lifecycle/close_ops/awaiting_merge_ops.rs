@@ -772,7 +772,7 @@ impl CasCore {
     ///
     /// The update handler resolves a declared RepoContext once and passes it
     /// here for both this gate and the later task-owned pre-close hook.
-    pub(crate) fn guard_direct_update_close_merge_state(
+    pub fn guard_direct_update_close_merge_state(
         &self,
         task_store: &dyn cas_store::TaskStore,
         task: &Task,

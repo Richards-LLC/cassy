@@ -45,7 +45,7 @@ fn render_artifact_line(artifact: &PublishedArtifact) -> String {
 
 impl CasCore {
     /// Shared CLI/MCP authority boundary. No role environment override is accepted.
-    pub(crate) fn revoke_artifact(&self, id: &str, reason: &str) -> Result<crate::artifacts::RevokeOutcome, McpError> {
+    pub fn revoke_artifact(&self, id: &str, reason: &str) -> Result<crate::artifacts::RevokeOutcome, McpError> {
         let actor = self.resolve_live_supervisor_authority().map_err(|error| {
             use super::task::lifecycle::close_ops::SupervisorAuthorityError;
             let (stage, cause) = match error {

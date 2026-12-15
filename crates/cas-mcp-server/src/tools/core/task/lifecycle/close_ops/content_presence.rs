@@ -181,7 +181,7 @@ pub(super) fn commit_changes_path(
     }
 }
 
-pub(crate) fn delivery_content_presence_on_target(
+pub fn delivery_content_presence_on_target(
     repo_path: &std::path::Path,
     delivery_commit: &str,
     target_ref: &str,
@@ -189,7 +189,7 @@ pub(crate) fn delivery_content_presence_on_target(
     delivery_content_presence_on_target_for_paths(repo_path, delivery_commit, target_ref, None, false, &[], ContentBoundary::Delivery)
 }
 
-pub(crate) fn delivery_content_presence_on_target_for_task(
+pub fn delivery_content_presence_on_target_for_task(
     repo_path: &std::path::Path,
     delivery_commit: &str,
     target_ref: &str,
@@ -207,7 +207,7 @@ pub(crate) fn delivery_content_presence_on_target_for_task(
 
 /// A release inventory binds the whole parked delivery range, including work
 /// before its last commit. Reuse the verifier's content-continuity proof.
-pub(crate) fn delivery_content_presence_from_base_on_target_for_task(
+pub fn delivery_content_presence_from_base_on_target_for_task(
     repo: &std::path::Path,
     base: &str,
     anchor: &str,
@@ -223,7 +223,7 @@ pub(crate) fn delivery_content_presence_from_base_on_target_for_task(
 
 /// Release-generated outputs cannot establish that a delivery's source was
 /// reverted (cas-895d3). Folded fragments retain their existing blob proof.
-pub(crate) fn release_generated_output(repo: &std::path::Path, path: &str) -> bool {
+pub fn release_generated_output(repo: &std::path::Path, path: &str) -> bool {
     matches!(path, ".claude/CODEMAP.md" | "docs/PRODUCT_OVERVIEW.md" | "docs/qa/journeys.yaml"
         | "CHANGELOG.md" | REFERENCE_HISTORY_LEDGER)
         || regenerable_build_artifact(repo, path)
@@ -232,7 +232,7 @@ pub(crate) fn release_generated_output(repo: &std::path::Path, path: &str) -> bo
 /// Generated-only losses still need real delivery evidence. Reuse the same
 /// task-owned ranges as the content walk; a sync import or a zero-net red
 /// control cannot supply that source evidence.
-pub(crate) fn release_delivery_has_source(
+pub fn release_delivery_has_source(
     repo: &std::path::Path, base: &str, anchor: &str, task_id: &str,
 ) -> bool {
     !release_delivery_source_paths(repo, base, anchor, task_id).is_empty()
@@ -262,7 +262,7 @@ pub(super) fn release_delivery_source_paths(
 /// A deletion that rides in the commit rewriting other source the delivery
 /// shipped is evolution too (cas-7b48, v4.56.0 cas-8a96: a sibling replaced
 /// the test and dropped its fixture logs); a delete-only commit stays a drop.
-pub(crate) fn release_dropped_path_reverted(
+pub fn release_dropped_path_reverted(
     repo: &std::path::Path,
     base: &str,
     anchor: &str,
@@ -315,10 +315,10 @@ pub(crate) fn release_dropped_path_reverted(
 /// as `delivery_content_presence_from_base_on_target_for_task` takes them, or
 /// no base for `delivery_content_presence_on_target_for_task`.
 pub struct TaskDeliveryRange<'a> {
-    pub(crate) base: Option<&'a str>,
-    pub(crate) anchor: &'a str,
-    pub(crate) shipped: &'a str,
-    pub(crate) task_id: &'a str,
+    pub base: Option<&'a str>,
+    pub anchor: &'a str,
+    pub shipped: &'a str,
+    pub task_id: &'a str,
 }
 
 /// cas-0e29e: before a release judges its members one at a time, enumerate
@@ -327,7 +327,7 @@ pub struct TaskDeliveryRange<'a> {
 /// per-member calls then read those answers. Walks that depend on an earlier
 /// answer (a dropped path's resolution, task-cycle, rename or regeneration
 /// proofs) cannot be enumerated here and still run when reached.
-pub(crate) fn prewalk_task_deliveries(repo: &std::path::Path, target: &str, deliveries: &[TaskDeliveryRange<'_>]) {
+pub fn prewalk_task_deliveries(repo: &std::path::Path, target: &str, deliveries: &[TaskDeliveryRange<'_>]) {
     let mut requests = Vec::new();
     for delivery in deliveries {
         let (base, anchor) = match delivery.base {

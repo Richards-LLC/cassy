@@ -1,7 +1,7 @@
 use crate::tools::core::imports::*;
 
 /// Exact numeric notification references, without prefix collisions (#12 != #123).
-pub(crate) fn note_notification_ids(text: &str) -> Vec<i64> {
+pub fn note_notification_ids(text: &str) -> Vec<i64> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '#' && c != '=')
         .filter_map(|token| {
             token
@@ -15,7 +15,7 @@ pub(crate) fn note_notification_ids(text: &str) -> Vec<i64> {
 
 /// Decision notes a live supervisor recorded on this task, oldest first. The
 /// notes tool stamps their body on the event, so a worker cannot author one.
-pub(crate) fn supervisor_decisions(cas_root: &std::path::Path, task_id: &str) -> Vec<String> {
+pub fn supervisor_decisions(cas_root: &std::path::Path, task_id: &str) -> Vec<String> {
     use cas_types::{EventEntityType, EventType};
     let Ok(events) = crate::store::open_event_store(cas_root)
         .and_then(|store| Ok(store.list_for_entity(EventEntityType::Task, task_id, 10_000)?))

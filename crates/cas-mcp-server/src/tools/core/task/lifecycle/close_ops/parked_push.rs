@@ -8,7 +8,7 @@ use super::*;
 /// local refs (a worktree's push updates the project's `origin/<branch>`), so
 /// the daemon's pass makes no network call. `None` while the lane's local and
 /// published tips differ: the pre-merge verifier reads the local branch.
-pub(crate) fn published_tip(repo: &std::path::Path, task: &Task) -> Option<(String, String)> {
+pub fn published_tip(repo: &std::path::Path, task: &Task) -> Option<(String, String)> {
     let lane = task_delivery_branch(repo, task)?;
     let branch = remote_branch_name(&lane);
     let published = if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
@@ -24,7 +24,7 @@ pub(crate) fn published_tip(repo: &std::path::Path, task: &Task) -> Option<(Stri
 
 /// The branch and tip of a push that continues `task`'s parked delivery: a
 /// published tip strictly ahead of the recorded anchor.
-pub(crate) fn pushed_continuation(repo: &std::path::Path, task: &Task) -> Option<(String, String)> {
+pub fn pushed_continuation(repo: &std::path::Path, task: &Task) -> Option<(String, String)> {
     let recorded = task.deliverables.factory_branch_anchor.as_deref()?;
     let (branch, tip) = published_tip(repo, task).filter(|_| task.status == TaskStatus::AwaitingMerge)?;
     (!commit_ids_match(recorded, &tip) && git_commit_is_ancestor(repo, recorded, &tip))

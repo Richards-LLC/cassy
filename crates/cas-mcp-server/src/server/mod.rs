@@ -97,7 +97,7 @@ pub(crate) struct WorkerMcpActivityState {
 }
 
 impl CasCore {
-    pub(crate) fn for_cli(cas_root: PathBuf) -> Self {
+    pub fn for_cli(cas_root: PathBuf) -> Self {
         let mut core = Self::with_daemon(cas_root, None, None);
         core.cli_harness = Some(crate::agent_id::get_harness_pid_for_cli());
         core
@@ -375,7 +375,7 @@ impl CasCore {
     }
 
     /// Get search index (cached — opened once per server lifetime)
-    pub(crate) fn open_search_index(&self) -> Result<SearchIndex, McpError> {
+    pub fn open_search_index(&self) -> Result<SearchIndex, McpError> {
         if let Some(idx) = self.cached_search_index.get() {
             return Ok(idx.clone());
         }

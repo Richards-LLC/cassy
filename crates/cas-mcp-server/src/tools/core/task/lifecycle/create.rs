@@ -503,8 +503,8 @@ impl CasCore {
 
     /// cas-fd0a: only tests create with an explicit target since the
     /// integration-sweep task fan-out (`factory sweep_tasks`) was retired.
-    #[cfg(test)]
-    pub(crate) async fn cas_task_create_with_target(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn cas_task_create_with_target(
         &self,
         req: TaskCreateRequest,
         target_repo: Option<&str>,

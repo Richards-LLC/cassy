@@ -6,7 +6,7 @@ use crate::tools::service::receipt_policy;
 /// The operator's host-local clock, including its actual zone abbreviation.
 /// Chrono's Local offset formats `%Z` as a numeric offset; libc retains the
 /// host/TZ zone name and DST rules. Keep the numeric offset as a truthful fallback.
-pub(crate) fn operator_clock_at(observed_at: chrono::DateTime<chrono::Utc>) -> String {
+pub fn operator_clock_at(observed_at: chrono::DateTime<chrono::Utc>) -> String {
     #[cfg(unix)]
     {
         let timestamp = observed_at.timestamp() as libc::time_t;
@@ -108,12 +108,12 @@ pub(super) fn message_provenance_at(
 const PEER_COPY_LEAD: &str = "Peer worker message copy — from ";
 
 /// The text of the supervisor's copy of a worker peer message.
-pub(crate) fn peer_copy_text(from: &str, to: &str, message: &str) -> String {
+pub fn peer_copy_text(from: &str, to: &str, message: &str) -> String {
     format!("{PEER_COPY_LEAD}{from} to {to}.\n\n{message}")
 }
 
 /// `(from, to, body)` of a supervisor peer copy built by [`peer_copy_text`].
-pub(crate) fn parse_peer_copy(prompt: &str) -> Option<(&str, &str, &str)> {
+pub fn parse_peer_copy(prompt: &str) -> Option<(&str, &str, &str)> {
     let (header, body) = prompt.strip_prefix(PEER_COPY_LEAD)?.split_once(".\n\n")?;
     let (from, to) = header.split_once(" to ")?;
     Some((from, to, body))
@@ -121,7 +121,7 @@ pub(crate) fn parse_peer_copy(prompt: &str) -> Option<(&str, &str, &str)> {
 
 /// A successful shared delivery claim is the first handoff for this recipient.
 /// Queue processing timestamps describe transport work, not earlier model delivery.
-pub(crate) fn first_message_provenance(message: &cas_store::QueuedPrompt) -> String {
+pub fn first_message_provenance(message: &cas_store::QueuedPrompt) -> String {
     let mut claimed = message.clone();
     claimed.processed_at = None;
     queued_message_provenance(&claimed)
@@ -170,7 +170,7 @@ pub(crate) fn operator_turn_waiting_for_commander(
 /// demonstrably carried the content. `nudge_fired` + `unobserved` is the
 /// GH #155 signature and is called out by name — that combination used to be
 /// completely invisible.
-pub(crate) fn wake_attempt_narrative(
+pub fn wake_attempt_narrative(
     attempt: cas_store::WakeAttempt,
     wake: cas_store::ObservationStatus,
 ) -> String {

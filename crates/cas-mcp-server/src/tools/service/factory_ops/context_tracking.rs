@@ -10,9 +10,9 @@ use super::*;
 /// its model's actual context window. Never infer the latter from a model
 /// name; agy's declared Gemini 4 window (`agy_declared_window`) is the one exception.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ContextUsage {
-    pub(crate) input_tokens: u64,
-    pub(crate) model_context_window: Option<u64>,
+pub struct ContextUsage {
+    pub input_tokens: u64,
+    pub model_context_window: Option<u64>,
 }
 
 /// Classify live prompt occupancy against the harness-reported context window.
@@ -82,7 +82,7 @@ pub(super) fn context_notice_key(root: &std::path::Path, agent: &cas_types::Agen
     format!("{}|{}|{}", root.display(), agent.id, agent.cc_session_id.as_deref().unwrap_or_default())
 }
 
-pub(crate) fn worker_context_usage(
+pub fn worker_context_usage(
     root: &std::path::Path,
     agent: &cas_types::Agent,
     path: &std::path::Path,
@@ -242,7 +242,7 @@ pub(crate) fn read_context_usage_from_tail_for_cli(
     None
 }
 
-pub(crate) fn grok_context_window(updates: &std::path::Path) -> Option<u64> {
+pub fn grok_context_window(updates: &std::path::Path) -> Option<u64> {
     let signals = std::fs::read_to_string(updates.with_file_name("signals.json")).ok()?;
     serde_json::from_str::<serde_json::Value>(&signals).ok()?["contextWindowTokens"].as_u64()
 }
@@ -256,7 +256,7 @@ fn agy_declared_window(model: &str) -> Option<u64> {
     model.starts_with("gemini-4-").then_some(512_000)
 }
 
-pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorCli) -> Option<ContextUsage> {
+pub fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorCli) -> Option<ContextUsage> {
     if cli == cas_mux::SupervisorCli::Codex {
         if value.pointer("/payload/type").and_then(|v| v.as_str()) != Some("token_count") {
             return None;

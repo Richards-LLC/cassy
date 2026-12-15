@@ -33,7 +33,7 @@ use cas_store::{NotifyIdempotentResult, PromptQueueStore, SupervisorQueueStore};
 /// duplicate registry cleanup must collapse before it can monopolize turns,
 /// while the finite cap keeps one malformed queue from creating an unbounded
 /// allocation on the hot path.
-pub(crate) const WORKER_DEATH_COALESCE_SCAN_LIMIT: usize = 4_096;
+pub const WORKER_DEATH_COALESCE_SCAN_LIMIT: usize = 4_096;
 
 /// Summary of a single recovery pass.
 #[derive(Debug, Default, Clone)]
@@ -95,7 +95,7 @@ pub(crate) fn recover_worker_vanished_with_exit(
 
 /// Whether a worker's end reaches the supervisor as a death alarm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DeathRelay {
+pub enum DeathRelay {
     /// An unexpected death: one blocker-class `worker_died` relay (P2.6).
     Alarm,
     /// The supervisor asked for this stop (cas-b06f, spec-6194 P2.6). Tasks
@@ -114,7 +114,7 @@ pub(crate) enum DeathRelay {
 /// the recovery summary only when a death was actually recorded (not a live
 /// successor or a still-running process), for a later
 /// [`relay_worker_death`] or folded group relay.
-pub(crate) fn recover_worker_deferring_relay(
+pub fn recover_worker_deferring_relay(
     cas_root: &Path,
     agent_store: &dyn AgentStore,
     agent: &Agent,
@@ -136,7 +136,7 @@ pub(crate) fn recover_worker_deferring_relay(
 
 /// [`recover_worker_vanished`] for a worker stopped by a supervisor request
 /// (cas-b06f): the same task parking, no per-worker death alarm.
-pub(crate) fn recover_worker_retired_on_request(
+pub fn recover_worker_retired_on_request(
     cas_root: &Path,
     agent_store: &dyn AgentStore,
     agent: &Agent,
@@ -154,7 +154,7 @@ pub(crate) fn recover_worker_retired_on_request(
     )
 }
 
-pub(crate) fn recover_worker(
+pub fn recover_worker(
     cas_root: &Path,
     agent_store: &dyn AgentStore,
     agent: &Agent,
@@ -545,7 +545,7 @@ fn emit_worker_died_signals_with_exit(
 
 /// cas-26c8: the per-worker Critical `worker_died` relay for a death recorded
 /// with [`DeathRelay::Deferred`] that turned out to be a lone death.
-pub(crate) fn relay_worker_death(
+pub fn relay_worker_death(
     cas_root: &Path,
     agent_store: &dyn AgentStore,
     agent: &Agent,
@@ -648,7 +648,7 @@ pub fn live_session_supervisors(agent_store: &dyn AgentStore, factory_session: &
 /// injected, because the daemon that held it for the correlation window
 /// stopped or restarted, or because an injection failed.
 #[derive(Debug, Clone)]
-pub(crate) struct UnstampedWorkerDeath {
+pub struct UnstampedWorkerDeath {
     pub supervisor: String,
     pub notification_id: i64,
     pub incident: String,
@@ -660,7 +660,7 @@ pub(crate) struct UnstampedWorkerDeath {
 /// supervisors and rows recorded for this session are read, so factories
 /// sharing one cas.db never see each other's held deaths, and the cost is
 /// bounded by the live supervisors.
-pub(crate) fn list_unstamped_worker_deaths(
+pub fn list_unstamped_worker_deaths(
     cas_root: &Path,
     agent_store: &dyn AgentStore,
     factory_session: &str,
@@ -714,7 +714,7 @@ pub(crate) fn list_unstamped_worker_deaths(
 /// cas-26c8 (relay write job): inject one unstamped death's prompt. The row
 /// is re-read first: a fold that stamped it in the meantime (both run on the
 /// one write lane, so they never interleave) means nothing is sent.
-pub(crate) fn inject_unstamped_worker_death(cas_root: &Path, death: &UnstampedWorkerDeath) -> bool {
+pub fn inject_unstamped_worker_death(cas_root: &Path, death: &UnstampedWorkerDeath) -> bool {
     let (Ok(queue), Ok(prompt_queue)) =
         (open_supervisor_queue_store(cas_root), open_prompt_queue_store(cas_root))
     else {
@@ -801,7 +801,7 @@ fn worker_died_payload(
 /// heartbeat → die-again cycle moves the heartbeat and earns a second notice.
 /// This is what makes the reported 1,452-notices-for-one-agent class impossible
 /// rather than merely unlikely.
-pub(crate) fn death_incident_key(agent: &Agent) -> String {
+pub fn death_incident_key(agent: &Agent) -> String {
     format!(
         "worker_died:{}:{}",
         agent.id,
@@ -940,7 +940,7 @@ fn inject_worker_died_prompt(
 
 /// Result of coalescing task-free duplicate worker-death relays.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WorkerDeathCoalesceReport {
+pub struct WorkerDeathCoalesceReport {
     /// Logical no-action incident families replaced by a batch.
     pub families: usize,
     /// Duplicate prompt/durable rows made terminal behind their canonical row.
@@ -977,7 +977,7 @@ fn worker_death_families(rows: &[cas_store::QueuedPrompt]) -> WorkerDeathFamilie
 
 /// Whether [`coalesce_pending_worker_deaths`] would collapse anything in
 /// `rows`, read without writing (cas-b355: decides off the store writer).
-pub(crate) fn has_coalescible_worker_deaths(rows: &[cas_store::QueuedPrompt]) -> bool {
+pub fn has_coalescible_worker_deaths(rows: &[cas_store::QueuedPrompt]) -> bool {
     worker_death_families(rows).values().any(|family| family.len() >= 2)
 }
 
@@ -990,7 +990,7 @@ pub(crate) fn has_coalescible_worker_deaths(rows: &[cas_store::QueuedPrompt]) ->
 /// every registration UUID and durable notification ID for forensics; sibling
 /// prompt rows are suppressed and sibling durable rows are processed so both
 /// `message_*` and `queue_*` views expose one batch.
-pub(crate) fn coalesce_pending_worker_deaths(
+pub fn coalesce_pending_worker_deaths(
     prompt_queue: &dyn PromptQueueStore,
     supervisor_queue: Option<&dyn SupervisorQueueStore>,
     rows: &[cas_store::QueuedPrompt],

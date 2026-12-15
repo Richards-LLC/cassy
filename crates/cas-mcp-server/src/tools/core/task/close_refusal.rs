@@ -27,7 +27,7 @@ fn input_digest(task: &Task) -> String {
     )
 }
 
-pub(crate) fn key(refusal: &Refusal) -> String {
+pub fn key(refusal: &Refusal) -> String {
     format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(refusal).expect("serializable close refusal"))
@@ -62,7 +62,7 @@ pub(super) fn from_state(task: &Task, state: Option<&Value>) -> Result<Option<Re
 
 /// Give an actual gate a machine identity at its rejecting branch. Ordinary
 /// parameter errors and park handoffs never acquire a gate identity here.
-pub(crate) fn gate(code: &str, next_action: &str, message: impl Into<String>) -> CallToolResult {
+pub fn gate(code: &str, next_action: &str, message: impl Into<String>) -> CallToolResult {
     let mut result = CallToolResult::error(vec![rmcp::model::ContentBlock::text(message.into())]);
     result.structured_content = Some(serde_json::json!({
         "code": code, "next_action": next_action, "operator_action_required": false,

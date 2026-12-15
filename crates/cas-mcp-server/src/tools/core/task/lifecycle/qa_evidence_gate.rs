@@ -176,7 +176,7 @@ pub fn task_evidence_dir(cas_root: &Path, task: &Task) -> Result<PathBuf, String
     Ok(task_qa_artifacts_dir(cas_root, &paths.base, task))
 }
 
-pub(crate) fn check_batch_visual_evidence(
+pub fn check_batch_visual_evidence(
     cas_root: &Path,
     task: &Task,
     dir: &Path,
@@ -582,7 +582,7 @@ pub(crate) struct DeliveryEvidence {
 /// task's changes, only those are judged, including an empty content range
 /// from a merge-only or formatting-only task. With no selected task range or
 /// legacy history, the branch diff against the live target applies.
-pub(crate) fn qa_evidence_close_gate_for_paths(
+pub fn qa_evidence_close_gate_for_paths(
     cas_root: &Path,
     task: &Task,
     repo: &Path,

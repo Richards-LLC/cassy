@@ -4,7 +4,7 @@ use crate::qa_batch::{ReleaseInventory, release_close::ReleaseClose};
 use crate::release_reconcile::ParentOutcome;
 
 impl CasCore {
-    pub(crate) async fn close_release_parent(
+    pub async fn close_release_parent(
         &self,
         inventory: &ReleaseInventory,
         id: &str,

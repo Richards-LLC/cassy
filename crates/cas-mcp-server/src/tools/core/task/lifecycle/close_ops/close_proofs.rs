@@ -92,7 +92,7 @@ pub(super) fn declared_risk_close_gaps(
 
 /// The latest `ASSEMBLY_PROOF:` line on an epic, only when passing (cas-4cbb):
 /// the supervisor's single build and test of the epic tip.
-pub(crate) fn assembly_proof_line(notes: &str) -> Option<String> {
+pub fn assembly_proof_line(notes: &str) -> Option<String> {
     // A later failed assembly invalidates an earlier pass. A substring such
     // as result=PASSING is not a passing receipt.
     let line = notes

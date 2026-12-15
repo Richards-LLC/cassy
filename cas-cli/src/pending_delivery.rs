@@ -1,14 +1,27 @@
-use std::path::Path;
-use crate::bounded_process::Command;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cas_store::TaskStore;
 use cas_types::Task;
 
-use crate::bounded_process::{Deadline, run_command};
+use crate::bounded_process::{Command, Deadline, run_command};
+use crate::factory_build_routing::Application;
 use crate::git_evidence::{git_commit_is_ancestor, git_merge_base, is_safe_git_refname};
-use crate::mcp::tools::core::task::{lifecycle::close_ops, repo_context};
-use crate::ui::factory::daemon::runtime::ci_watch::{CiTransport, GhCiTransport};
+
+pub(crate) trait DeliveryHooks {
+    fn delivery_target(
+        &self,
+        root: &Path,
+        task: &Task,
+        epic: Option<Task>,
+    ) -> Option<(PathBuf, String)>;
+    fn has_open_pull(
+        &self,
+        repo: &Path,
+        branch: &str,
+        matches: impl Fn(&str, &str) -> bool,
+    ) -> bool;
+}
 
 pub(crate) fn pending_branch<'task>(
     cas_root: &Path,
@@ -46,21 +59,7 @@ pub(crate) fn pending_branch<'task>(
         return None;
     }
     let epic = tasks.get_parent_epic(&task.id).ok()?;
-    let (repo, target) =
-        if let Some(target) = close_ops::effective_close_work_target(task, epic.as_ref()) {
-            let context = repo_context::resolve_repo_context(cas_root, &target).ok()?;
-            (context.repo_root, context.target_branch)
-        } else {
-            let repo = close_ops::resolve_close_gate_repo_root(cas_root).ok()?;
-            let target = close_ops::resolve_close_parent_branch(
-                None,
-                epic.and_then(|epic| epic.branch),
-                None,
-                &repo,
-            )
-            .ok()?;
-            (repo, target)
-        };
+    let (repo, target) = Application.delivery_target(cas_root, task, epic)?;
     if branch == target {
         return None;
     }
@@ -97,25 +96,9 @@ pub(crate) fn pending_branch<'task>(
         return Some(branch);
     }
 
-    let github = GhCiTransport::from_project(&repo).ok()?;
-    let pulls = github.merge_queue_pull_requests().ok()?;
-    let matching_pr = |head_branch: &str, head: &str| {
-        head_branch == branch && (head == anchor || (unmerged && on_delivery(head)))
-    };
-    if pulls
-        .iter()
-        .any(|pull| matching_pr(&pull.head_branch, &pull.head_sha))
-    {
-        return Some(branch);
-    }
-    if pulls.len() == 100
-        && github.delivery_pull_requests(branch).is_ok_and(|pulls| {
-            pulls
-                .iter()
-                .any(|pull| pull.state == "OPEN" && matching_pr(&pull.head_branch, &pull.head_sha))
+    Application
+        .has_open_pull(&repo, branch, |head_branch, head| {
+            head_branch == branch && (head == anchor || (unmerged && on_delivery(head)))
         })
-    {
-        return Some(branch);
-    }
-    None
+        .then_some(branch)
 }

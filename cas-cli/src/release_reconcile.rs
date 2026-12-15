@@ -5,8 +5,8 @@ use std::path::Path;
 use cas_store::release_reconcile_store::{ReleaseOperation, ReleaseOperationKey};
 use serde::{Deserialize, Serialize};
 
+use crate::factory_build_routing::Application;
 use crate::issue_reconcile::IssueOutcome;
-use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
 use crate::qa_batch::{ReleaseInventory, ReleaseScope};
 
 tokio::task_local! { static RECONCILING: (); }
@@ -16,6 +16,30 @@ pub(crate) fn active() -> bool {
 }
 
 type Result<T> = std::result::Result<T, String>;
+
+// Keep the same member outcome type across the checkpoint, receipt and issue reconciler.
+type CassyMergeClose = <Application as ReleaseHooks>::MemberOutcome;
+
+pub(crate) trait ReleaseHooks {
+    type MemberOutcome;
+    type Core;
+
+    fn release_repo(&self, root: &Path) -> Result<std::path::PathBuf>;
+    fn release_core(&self, root: &Path) -> Self::Core;
+    fn owns_proof(&self, owner: &cas_types::Task, root: &Path, project_id: &str) -> bool;
+    async fn close_members(
+        &self,
+        core: &Self::Core,
+        inventory: &ReleaseInventory,
+        checkpoint: &mut impl FnMut(&str, Self::MemberOutcome) -> Result<()>,
+    ) -> Result<()>;
+    async fn close_parent(
+        &self,
+        core: &Self::Core,
+        inventory: &ReleaseInventory,
+        id: &str,
+    ) -> ParentOutcome;
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -397,8 +421,7 @@ pub(crate) async fn reconcile_release(
         }
         _ => {}
     }
-    let repo =
-        crate::mcp::tools::core::task::lifecycle::close_ops::resolve_close_gate_repo_root(root)?;
+    let repo = Application.release_repo(root)?;
     // Reconciliation writes task/sync outcomes; initialize optional queue tables
     // before issue, quarantine, or sync-state reads on a fresh project store.
     let queue = crate::cloud::SyncQueue::open(root).map_err(|e| e.to_string())?;
@@ -406,7 +429,7 @@ pub(crate) async fn reconcile_release(
     let mut effects = CoreEffects {
         root,
         repo,
-        core: crate::mcp::CasCore::for_cli(root.into()),
+        core: Application.release_core(root),
     };
     RECONCILING
         .scope((), resume(root, scope, inventory, trigger, &mut effects))
@@ -548,7 +571,7 @@ pub(crate) fn validate_no_code_proofs(
         if proof.sha256.len() != 64 || !proof.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             || proof.sha256 != artifact.sha256 || proof.size_bytes == 0
             || proof.size_bytes != artifact.size_bytes
-            || !crate::mcp::tools::core::task::task_owned_by_project(&owner, root, Some(&scope.project_id))
+            || !Application.owns_proof(&owner, root, &scope.project_id)
             || (proof.kind == crate::qa_batch::ReleaseProofKind::Report && artifact.task_id != task_id)
         {
             return Err(format!("RELEASE_NO_CODE_PROOF_BINDING: {task_id}"));
@@ -562,7 +585,7 @@ pub(crate) fn validate_no_code_proofs(
 struct CoreEffects<'a> {
     root: &'a Path,
     repo: std::path::PathBuf,
-    core: crate::mcp::CasCore,
+    core: <Application as ReleaseHooks>::Core,
 }
 
 impl ReleaseEffects for CoreEffects<'_> {
@@ -591,8 +614,7 @@ impl ReleaseEffects for CoreEffects<'_> {
         inventory: &ReleaseInventory,
         checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<()>,
     ) -> Result<()> {
-        self.core.close_release_inventory_with_checkpoint(inventory, checkpoint).await?;
-        Ok(())
+        Application.close_members(&self.core, inventory, checkpoint).await
     }
     fn issues(
         &mut self,
@@ -667,7 +689,7 @@ impl ReleaseEffects for CoreEffects<'_> {
         let current =
             crate::qa_batch::resolve_release_inventory(self.root, &self.repo, &inventory.scope)?;
         for id in order {
-            let outcome = self.core.close_release_parent(&current, &id).await;
+            let outcome = Application.close_parent(&self.core, &current, &id).await;
             checkpoint(&id, outcome)?;
         }
         Ok(())

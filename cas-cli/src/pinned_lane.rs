@@ -2,10 +2,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use cas_runtime::git_evidence::normalize_external_target_branch;
 use cas_store::TaskStore;
 use cas_types::{Task, TaskType};
 
-use crate::ui::factory::daemon::runtime::ci_watch::normalize_external_target_branch;
+use crate::factory_build_routing::Application;
+
+pub(crate) trait LaneRepository {
+    fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool;
+    fn default_branch(&self, repo: &Path) -> Option<String>;
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PinnedTarget {
@@ -168,8 +174,6 @@ pub(crate) fn unstaffable<'a>(
     store: &dyn TaskStore,
     tasks: impl IntoIterator<Item = &'a Task>,
 ) -> BTreeMap<String, String> {
-    use crate::mcp::tools::core::task::repo_context;
-
     let repo = cas_root.parent().unwrap_or(cas_root);
     let mut owners = HashMap::new();
     let mut local: HashMap<String, bool> = HashMap::new();
@@ -180,7 +184,7 @@ pub(crate) fn unstaffable<'a>(
             let selector = &task.deliverables.work_target.as_ref()?.repo_selector;
             let in_repo = *local
                 .entry(selector.clone())
-                .or_insert_with(|| repo_context::repo_answers_to(repo, selector));
+                .or_insert_with(|| Application.repo_answers_to(repo, selector));
             in_repo.then_some((task, lane, retired))
         })
         .collect();
@@ -188,7 +192,7 @@ pub(crate) fn unstaffable<'a>(
         return BTreeMap::new();
     }
     let Some(trunk) = crate::config::Config::configured_epic_base_branch(repo)
-        .or_else(|| repo_context::resolve_default_branch(repo).ok())
+        .or_else(|| Application.default_branch(repo))
     else {
         return BTreeMap::new();
     };

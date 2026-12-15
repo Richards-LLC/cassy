@@ -1104,9 +1104,9 @@ mod post_tool_wiring_tests {
         env.set("CAS_FACTORY_SESSION", "post-tool-supervisor");
         env.set("CAS_AGENT_NAME", "supervisor");
 
-        let metadata_path = crate::ui::factory::metadata_path("post-tool-supervisor");
+        let metadata_path = integration::metadata_path("post-tool-supervisor");
         std::fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
-        let metadata = crate::ui::factory::create_metadata(
+        let metadata = integration::create_metadata(
             "post-tool-supervisor",
             std::process::id(),
             "supervisor",
@@ -1134,7 +1134,7 @@ mod post_tool_wiring_tests {
         })
         .unwrap();
 
-        let updated: crate::ui::factory::SessionMetadata = serde_json::from_str(
+        let updated: integration::SessionMetadata = serde_json::from_str(
             &std::fs::read_to_string(metadata_path).unwrap(),
         )
         .unwrap();

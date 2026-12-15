@@ -102,7 +102,7 @@ PROVISIONED_INPUTS = {
         ".markdownlint-cli2.jsonc", "package.json", "package-lock.json"),
     "scripts/test-codex-cargo-admission.py": (".codex/hooks.json",),
     "scripts/test-factory-client-terminal.py": (
-        "cas-cli/src/ui/factory/client.rs", "cas-cli/src/ui/factory/session.rs",
+        "crates/cas-factory-runtime/src/factory/client.rs", "crates/cas-factory-runtime/src/factory/session.rs",
         "crates/cas-delivery/src/factory_wire/*.rs", "cas-cli/src/cli/factory/mod.rs",
         "Cargo.lock", "Cargo.toml", "cas-cli/Cargo.toml"),
     "scripts/test-journey-bundles.py": ("scripts/journey-bundles.py",),

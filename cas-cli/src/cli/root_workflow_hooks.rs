@@ -313,26 +313,12 @@ impl crate::factory_target_cache::TargetCacheHooks for crate::ops::workflow_host
     }
 }
 
-impl crate::factory_target_cache::ProcessGroup
-    for crate::ui::factory::process_groups::TrackedProcessGroup
-{
-    fn worker_name(&self) -> &str {
-        &self.worker_name
-    }
-
-    fn may_be_live(&self) -> bool {
-        crate::ui::factory::process_groups::may_be_live(self)
-    }
-}
-
 mod snapshot {
     use super::*;
     use crate::hooks::handlers::handlers_middle::factory_inbox;
     use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
-    use crate::supervisor_message_wakes::{self, RowBatchFacts};
-    use crate::ui::factory::daemon::runtime::{
-        progress_watchdog, prompt_queue_jobs, queue_and_events::RowFacts,
-    };
+    use crate::supervisor_message_wakes;
+    use crate::ui::factory::daemon::runtime::{progress_watchdog, prompt_queue_jobs};
     use cas_store::QueuedPrompt;
     use std::sync::{Arc, Mutex};
 
@@ -386,24 +372,6 @@ mod snapshot {
 
         fn wake_named_ids(&self, prompt: &str) -> Vec<i64> {
             factory_inbox::wake_named_ids(prompt)
-        }
-    }
-
-    impl RowBatchFacts for RowFacts {
-        fn can_batch(&self) -> bool {
-            self.assignment_stale.is_none()
-                && self.deferred_inbox.is_none()
-                && self.lifecycle_task.is_none()
-                && self.merge_request.is_none()
-        }
-
-        fn set_senders(&mut self, senders: Vec<String>) {
-            self.message_senders = senders;
-        }
-
-        fn set_batch(&mut self, passengers: Vec<QueuedPrompt>, senders: Vec<String>) {
-            self.message_batch = passengers;
-            self.message_senders = senders;
         }
     }
 }

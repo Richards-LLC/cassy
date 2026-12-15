@@ -2918,7 +2918,7 @@ mod workflow_bindings {
     use crate::factory_binary_skew::{BinarySkewHooks, ServingState};
     use crate::factory_candidate_queue;
     use crate::factory_delivery_wake::{
-        CiRunEvidence, DeliveryCiRun, DeliveryReconciler, DeliveryWakeHooks, GitProbe,
+        DeliveryReconciler, DeliveryWakeHooks, GitProbe,
     };
     use crate::factory_session_scope::{self, SessionScopeHooks};
     use crate::factory_standby;
@@ -3059,21 +3059,6 @@ mod workflow_bindings {
             )
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             Ok(Box::new(core))
-        }
-    }
-
-    impl CiRunEvidence for ci_watch::CiRun {
-        fn delivery_evidence(&self) -> DeliveryCiRun<'_> {
-            DeliveryCiRun {
-                id: self.id,
-                run_attempt: self.run_attempt,
-                name: &self.name,
-                event: &self.event,
-                head_branch: &self.head_branch,
-                head_sha: &self.head_sha,
-                conclusion: self.conclusion.as_deref(),
-                updated_at: self.updated_at,
-            }
         }
     }
 

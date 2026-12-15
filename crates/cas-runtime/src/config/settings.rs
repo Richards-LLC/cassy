@@ -683,6 +683,7 @@ pub fn default_terminal_render_paths() -> Vec<String> {
         "**/ghostty_vt/**",
         "**/ghostty_vt_sys/**",
         "**/cas-diffs/**",
+        "**/cas-factory-runtime/**",
     ]
     .into_iter()
     .map(ToOwned::to_owned)
@@ -690,7 +691,12 @@ pub fn default_terminal_render_paths() -> Vec<String> {
 }
 
 pub fn default_terminal_interaction_paths() -> Vec<String> {
-    ["**/ui/factory/**", "**/cas-pty/**", "**/cas-mux/**"]
+    [
+        "**/ui/factory/**",
+        "**/cas-factory-runtime/src/factory/**",
+        "**/cas-pty/**",
+        "**/cas-mux/**",
+    ]
         .into_iter()
         .map(ToOwned::to_owned)
         .collect()

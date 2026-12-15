@@ -50,24 +50,6 @@ mod load_time_install {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn project_syncer(
-    cas_dir: &Path,
-    config: crate::cloud::CloudConfig,
-    project_id: &str,
-) -> cas_cloud::CloudSyncer {
-    let queue = std::sync::Arc::new(crate::cloud::SyncQueue::open(cas_dir).unwrap());
-    queue.init().unwrap();
-    crate::cloud::CloudSyncer::new_for_project(
-        queue,
-        config,
-        crate::cloud::CloudSyncerConfig::default(),
-        project_id.into(),
-        cas_dir,
-    )
-    .0
-}
-
 impl ModelSource for CliHost {
     fn agy_models_text(&self) -> Option<String> {
         crate::cli::limits::agy_models_text()

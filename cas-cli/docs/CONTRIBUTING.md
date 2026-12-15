@@ -45,7 +45,7 @@ Do not drain another recipient's queue to measure delivery.
 ## Factory cloud client (disabled by default)
 
 The factory daemon ships with a live-stream WebSocket client
-(`cas-cli/src/ui/factory/daemon/cloud_client.rs`) that pushes factory state,
+(`crates/cas-factory-runtime/src/factory/daemon/cloud_client.rs`) that pushes factory state,
 events, and pane output to a Phoenix-framework endpoint
 (`/socket/websocket`). That endpoint is **not** implemented on the current
 cloud backend (petra-stella-cloud is Next.js on Vercel, which can't host
@@ -319,7 +319,7 @@ A section removed from this file is owned by the code and tests below.
 | Explicit peer merge holds | `crates/cas-delivery/src/peer_ask_gate.rs`; `crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs` |
 | Worker contracts across machines | `crates/cas-workflow/src/cloud/peer_mailbox/workers.rs`; `crates/cas-workflow/src/cloud/peer_mailbox.rs` |
 | Repaired peer approvals | `crates/cas-store/src/verification_store.rs` |
-| Automatic supervisor replies | `cas-cli/src/ui/factory/daemon/runtime/commander_mirror.rs`; `cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs` |
+| Automatic supervisor replies | `crates/cas-factory-runtime/src/factory/daemon/runtime/commander_mirror.rs`; `crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events.rs` |
 | Commander questions with quick replies | `crates/cas-mcp-server/src/tools/service/agent_search_system/message.rs`; `cas-cli/src/cli/factory/mod.rs` |
 | Supervisor succession and committed-work recovery | `crates/cas-delivery/src/supervisor_branch_recovery.rs`; `crates/cas-workflow/src/agent_id.rs` |
 | Peer transcript queries | `crates/cas-workflow/src/cloud/peer_mailbox/transcript.rs`; `crates/cas-mcp-server/src/tools/service/factory_ops.rs` |

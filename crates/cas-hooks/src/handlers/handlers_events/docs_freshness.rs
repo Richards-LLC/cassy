@@ -103,7 +103,7 @@ impl Measurement {
 
     /// Preserve explicit fixture/project roots while letting shared-store
     /// consumers follow a cwd in another linked checkout of that repository.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_store(cas_root: &Path) -> Self {
         Self::resolve_store(cas_root, false)
     }
@@ -375,10 +375,4 @@ fn task_target(root: &Path, store: &Path) -> Option<String> {
     let target = deliverables.work_target?;
     let matches = |repo| integration::repo_answers_to(repo, &target.repo_selector);
     (matches(root) || store.parent().is_some_and(matches)).then_some(target.target_branch)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
 }

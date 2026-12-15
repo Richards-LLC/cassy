@@ -476,7 +476,7 @@ pub(crate) const HOOK_CONTEXT_CAP_CHARS: usize = 9_500;
 
 /// cas-1f0c: what a hook's mail block may spend beyond its bodies: the
 /// header and the notes (already shown, withdrawn, not shown, sent in full).
-pub(crate) const HOOK_MAIL_NOTES_RESERVE_CHARS: usize = 1_500;
+pub const HOOK_MAIL_NOTES_RESERVE_CHARS: usize = 1_500;
 
 /// cas-1f0c: the body budget for a hook whose output already carries
 /// `reserved` characters of other context (PostToolUse lessons and
@@ -517,7 +517,7 @@ pub struct SurfacingOutcome {
 /// cas-6ccb: `polled_before` also shows, in the same block, rows read with
 /// `inbox_poll` before that turn start and never acknowledged, so one row
 /// gets one note (the repeat), not also "[already shown]".
-pub(crate) fn surface_turn_prompt_rows(
+pub fn surface_turn_prompt_rows(
     cas_root: &Path,
     input: &HookInput,
     prompt: &str,

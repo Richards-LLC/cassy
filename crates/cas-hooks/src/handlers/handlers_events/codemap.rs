@@ -365,7 +365,7 @@ pub fn check_codemap_freshness(cas_root: &Path) -> Option<CodemapStaleness> {
 }
 
 /// Evaluate the caller's worktree against its task/project integration ref.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn evaluate_codemap_freshness(cas_root: &Path) -> Option<CodemapFreshnessEvaluation> {
     if cas_root.parent().is_none() { return None; }
     evaluate_codemap_at(&super::docs_freshness::Measurement::for_store(cas_root))

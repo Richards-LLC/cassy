@@ -654,7 +654,7 @@ fn captured_265_prompt_payload_reaches_handler_and_records_turn() {
         .enqueue_with_session("supervisor", WORKER, "captured payload mail", SESSION)
         .unwrap();
     let payload = include_str!(
-        "../../../../../crates/cas-core/src/hooks/fixtures/claude-2.1.265-user-prompt-submit.json"
+        "../../../crates/cas-core/src/hooks/fixtures/claude-2.1.265-user-prompt-submit.json"
     );
     let input: HookInput = serde_json::from_str(payload).unwrap();
     assert_eq!(

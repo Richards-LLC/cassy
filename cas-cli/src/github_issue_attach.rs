@@ -25,6 +25,12 @@ use crate::bounded_process::{Deadline, run_command};
 
 pub use crate::github_repo::GH_BIN_ENV;
 
+pub(crate) struct Application;
+
+pub(crate) trait IssueAttachmentHooks {
+    fn redact_known_credentials(&self, input: &str) -> String;
+}
+
 /// At most this many cited issues are attached per task.
 pub const MAX_ATTACHED_ISSUES: usize = 5;
 /// An attachment is capped so one runaway thread cannot flood a brief.
@@ -239,9 +245,7 @@ impl GhIssueSource {
             return Err(format!(
                 "gh api {path} failed ({}): {}",
                 output.status,
-                crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(
-                    detail.trim()
-                )
+                Application.redact_known_credentials(detail.trim())
             ));
         }
         serde_json::from_slice(&output.stdout)
@@ -332,8 +336,7 @@ pub fn render_issue(issue: &IssueRef, body: &serde_json::Value, comments: &[serd
             field(comment, "body").trim(),
         ));
     }
-    let mut out =
-        crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(&out);
+    let mut out = Application.redact_known_credentials(&out);
     if out.len() > MAX_ATTACHMENT_BYTES {
         let mut end = MAX_ATTACHMENT_BYTES;
         while !out.is_char_boundary(end) {

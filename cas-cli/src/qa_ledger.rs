@@ -6,6 +6,28 @@ use std::{
     path::Path,
 };
 
+/// Application bindings shared by the QA workflows.
+pub(crate) struct Application;
+
+#[cfg(test)]
+pub(crate) trait QaTestHooks {
+    fn run_cli<'a>(&self, args: impl IntoIterator<Item = &'a str>) -> anyhow::Result<()>;
+    fn check_ledger(&self, path: &Path, task: Option<&cas_types::Task>) -> Report;
+    fn pre_tool_use(
+        &self,
+        root: &Path,
+        input: &cas_core::hooks::types::HookInput,
+    ) -> serde_json::Value;
+    fn evidence_notes(
+        &self,
+        root: &Path,
+        task: &cas_types::Task,
+        repo: &Path,
+        head: &str,
+        paths: &[String],
+    ) -> Result<Vec<String>, String>;
+}
+
 pub const HEADER: &str =
     "| id | cell | expected | observed | verdict | label | evidence path | defect task |";
 const LABELS: &[&str] = &[
@@ -901,7 +923,7 @@ mod tests {
             let pass = usize::from(verdict == "PASS");
             let body = format!("{schema}\ncells=1; PASS={pass}; FAIL={}; NOT EXERCISED=0\nlabels: real-build=1\n{HEADER}\n| M01 | revise | {expected} | {observed} | {verdict} | real-build | capture.txt | cas-fixture |\n", 1 - pass);
             std::fs::write(&path, body).unwrap();
-            let report = crate::cli::qa_ledger::check(&path, None);
+            let report = Application.check_ledger(&path, None);
             match diagnostic {
                 Some(code) => assert!(report.diagnostics.iter().any(|d| d.code == code), "{observed}: {}", report.refusal()),
                 None => assert!(report.ok, "{}", report.refusal()),
@@ -919,7 +941,7 @@ mod tests {
         for no_code in [false, true] {
             task.execution_note = no_code.then(|| "no-code".into());
             std::fs::write(&path, scaffold(&task, &journeys, "fixture-revision")).unwrap();
-            let report = crate::cli::qa_ledger::check(&path, Some(&task));
+            let report = Application.check_ledger(&path, Some(&task));
             assert!(report.ok, "{}", report.refusal());
             assert_eq!(report.rows[0].id, "M02");
             assert_eq!(report.rows[0].cell, "Help | reader");

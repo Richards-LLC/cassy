@@ -1,4 +1,5 @@
 //! Read-only post-release observations, persisted independently of publication.
+use crate::qa_ledger::Application;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -140,8 +141,46 @@ impl Receipt {
     }
 }
 
+pub(crate) trait PostReleaseHooks {
+    const BATCH_CLOSE_RULE: &'static str;
+    fn refusal_key(&self, tasks: &dyn cas_store::TaskStore, task: &Task) -> Result<Option<String>>;
+}
+
+#[cfg(test)]
+pub(crate) trait PostReleaseTestHooks {
+    fn stale_claim(&self, root: &Path, session: &str, row: i64, worker: &str) -> bool;
+    fn service(&self, root: &Path, agent: &str) -> impl QaService;
+    fn surface_inbox(
+        &self,
+        root: &Path,
+        input: &cas_core::hooks::types::HookInput,
+    ) -> Option<String>;
+    fn record_refusal(
+        &self,
+        root: &Path,
+        id: &str,
+        code: &str,
+        next_action: &str,
+        message: &str,
+    ) -> Result<()>;
+}
+
+#[cfg(test)]
+pub(crate) trait QaService {
+    async fn verify(
+        &self,
+        request: cas_mcp::VerificationRequest,
+    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
+    async fn coordinate(
+        &self,
+        request: cas_mcp::CoordinationRequest,
+    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
+    async fn close_covered(&self, receipt: &cas_store::QaBatchReceipt);
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::qa_ledger::QaTestHooks;
     use super::*;
     use serde_json::json;
 
@@ -297,9 +336,8 @@ mod tests {
         epic.epic_verification_owner = Some("remote-owner-not-registered-here".into());
         tasks.update(&epic).unwrap();
         assert_eq!(offer_batch_receipts(&cas).unwrap(), 0);
-        use crate::ui::factory::daemon::runtime::prompt_queue_jobs::{run_claim_for_inject, ClaimOutcome};
         for row in &old {
-            assert_eq!(run_claim_for_inject(&cas, "old-session", row.id, &supervisor.name, &supervisor.name, 1).outcome, ClaimOutcome::Stale);
+            assert!(Application.stale_claim(&cas, "old-session", row.id, &supervisor.name));
             assert!(queue.queued_prompt(row.id).unwrap().unwrap().processed_at.is_some());
         }
         assert!(crate::store::open_supervisor_queue_store(&cas).unwrap().list_pending(&supervisor.id).unwrap().is_empty());
@@ -332,9 +370,7 @@ mod tests {
             task_id: "cas-live".into(), cloud: None,
         };
         let artifact = crate::artifacts::publish(&context, &ledger).unwrap().artifact.id;
-        let core = crate::mcp::CasCore::with_daemon(cas.clone(), None, None);
-        core.set_agent_id_for_testing(unrelated.id.clone());
-        let service = crate::mcp::CasService::new(core, None);
+        let service = Application.service(&cas, &unrelated.id);
         let request = |kind: &str| serde_json::from_value(serde_json::json!({
             "action": "batch_receipt", "verification_type": kind,
             "task_ids": ["cas-live", "cas-retired", "cas-held-a", "cas-held-b"], "staging_sha": target_tip,
@@ -343,7 +379,7 @@ mod tests {
         let text = |response: rmcp::model::CallToolResult| response.content.iter()
             .filter_map(|content| match content { rmcp::model::ContentBlock::Text(t) => Some(t.text.as_str()), _ => None })
             .collect::<Vec<_>>().join("\n");
-        let qa = text(service.verification(rmcp::handler::server::wrapper::Parameters(request("task"))).await.unwrap());
+        let qa = text(service.verify(request("task")).await.unwrap());
         let pending_holds = || crate::store::open_supervisor_queue_store(&cas).unwrap()
             .list_pending(&unrelated.id).unwrap().into_iter().filter(|row| {
                 serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()["kind"] == "batch_close_hold"
@@ -378,13 +414,13 @@ mod tests {
             assert!(pending_holds().iter().any(|row| row.payload.contains(id)));
         }
         // A continuation replay retries ordinary gates without duplicating its notice or outcome.
-        service.inner.close_release_covered_deliveries(&receipt).await;
+        service.close_covered(&receipt).await;
         assert_eq!(pending_holds().len(), 1);
         for id in ["cas-live", "cas-retired"] {
             assert_eq!(tasks.get(id).unwrap().notes.matches(&format!("BATCH_CLOSE_OUTCOME {}:", receipt.id)).count(), 1);
         }
         // A new receipt gets one grouped notice; replay of that receipt stays quiet.
-        let qa = text(service.verification(rmcp::handler::server::wrapper::Parameters(request("task"))).await.unwrap());
+        let qa = text(service.verify(request("task")).await.unwrap());
         assert_eq!(pending_holds().len(), 2);
         // cas-809a: an epic takes no receipt of its own, so its status names the child receipts covering it.
         let mut train = Task::new("cas-train".into(), "train".into());
@@ -397,9 +433,9 @@ mod tests {
         reopened.deliverables.historical_factory_branch_anchors.push(retired);
         crate::qa_batch::ensure_deferred_close(&cas, &reopened, None, None).unwrap();
         let receipt_id = qa.split("qab-").nth(1).map(|rest| format!("qab-{}", rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>())).unwrap();
-        let status = text(service.verification(rmcp::handler::server::wrapper::Parameters(serde_json::from_value(serde_json::json!({
+        let status = text(service.verify(serde_json::from_value(serde_json::json!({
             "action": "qa_status", "task_id": "cas-train",
-        })).unwrap())).await.unwrap());
+        })).unwrap()).await.unwrap());
         assert!(status.contains("cas-live") && status.contains(&receipt_id), "{status}");
         // pin: a QA walk must name the remaining delivery-approval gate.
 
@@ -409,7 +445,7 @@ mod tests {
         let latest = rows.iter().filter(|row| row.payload.contains("batch_receipt_offer"))
             .max_by_key(|row| row.id).unwrap();
         assert!(!latest.payload.contains("cas-live"), "covered anchor cannot be re-offered: {latest:?}");
-        let refused = service.verification(rmcp::handler::server::wrapper::Parameters(request("release"))).await.unwrap_err();
+        let refused = service.verify(request("release")).await.unwrap_err();
         assert!(refused.message.contains("RELEASE_REVIEW_COMPUTED"));
         assert!(cas_store::release_verdicts_for_task(&cas, "batch-offer-fixture", "cas-live").unwrap().is_empty());
         for id in ["cas-live", "cas-retired"] {
@@ -444,13 +480,11 @@ mod tests {
                         user_prompt: Some(format!("CAS wake: message {} from supervisor", row.id)),
                         ..Default::default()
                     };
-                    let output = crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(&root), &input);
+                    let output = Application.surface_inbox(&root, &input);
                     assert!(!output.is_some_and(|output| output.contains(&body)));
                 } else {
-                    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-                    core.set_agent_id_for_testing(owner.id.clone());
-                    let service = crate::mcp::CasService::new(core, None);
-                    let result = service.coordination(rmcp::handler::server::wrapper::Parameters(serde_json::from_value(json!({"action":"inbox_poll", "notification_id":row.id})).unwrap())).await.unwrap();
+                    let service = Application.service(&root, &owner.id);
+                    let result = service.coordinate(serde_json::from_value(json!({"action":"inbox_poll", "notification_id":row.id})).unwrap()).await.unwrap();
                     assert!(result.content.iter().all(|content| match content {
                         rmcp::model::ContentBlock::Text(text) => !text.text.contains(&body),
                         _ => true,
@@ -588,7 +622,7 @@ mod tests {
         fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).unwrap();
         let sha = "b".repeat(40);
         env.set("CAS_ROOT", &cas);
-        let cli = crate::cli::try_parse_from_with_wordmark([
+        Application.run_cli([
             "cas",
             "qa",
             "post-release",
@@ -599,7 +633,6 @@ mod tests {
             &sha,
         ])
         .unwrap();
-        crate::cli::run(cli).unwrap();
         let started = load(&cas, &epic.id).unwrap().unwrap();
         assert_eq!(
             super::start(&cas, &epic.id, &sha).unwrap().started_at,
@@ -616,7 +649,7 @@ mod tests {
         let receipt = load(&cas, &epic.id).unwrap().unwrap();
         assert_eq!(receipt.verdict(Utc::now()), Verdict::Clean, "{receipt:?}");
         assert!(gate(&cas, &tasks.get(&epic.id).unwrap(), false).is_none());
-        let cli = crate::cli::try_parse_from_with_wordmark([
+        Application.run_cli([
             "cas",
             "qa",
             "post-release",
@@ -626,7 +659,6 @@ mod tests {
             "--json",
         ])
         .unwrap();
-        crate::cli::run(cli).unwrap();
         let artifact_base = crate::config::resolved_factory_artifacts_root(
             config.factory().artifacts_root.as_deref(),
         );
@@ -1161,9 +1193,8 @@ pub(crate) fn batch_notice_deliverable(root: &Path, queue: &dyn cas_store::Promp
         let id = payload["task_id"].as_str().context("close refusal task identity unavailable")?;
         let tasks = crate::store::open_task_store_local(root)?;
         let task = tasks.get(id)?;
-        match crate::mcp::tools::core::task::close_refusal::current(tasks.as_ref(), &task)? {
-            Some(refusal) => payload["occurrence"].as_str() == Some(format!("close-gate-held:{id}:{}",
-                crate::mcp::tools::core::task::close_refusal::key(&refusal)).as_str()),
+        match Application.refusal_key(tasks.as_ref(), &task)? {
+            Some(key) => payload["occurrence"].as_str() == Some(format!("close-gate-held:{id}:{key}").as_str()),
             None => false,
         }
     } else if payload["kind"] == "post_merge_close_recovery" {
@@ -1303,7 +1334,7 @@ pub(crate) fn offer_batch_receipts(cas_root: &Path) -> Result<usize> {
             ids.join(", "),
             ids.join(","),
             covered = ids.join(","),
-            batch_close = crate::mcp::tools::core::task::lifecycle::close_ops::gate_text::BATCH_CLOSE_RULE,
+            batch_close = Application::BATCH_CLOSE_RULE,
         );
         let recipient = crate::supervisor_notices::Recipient { id, name, session };
         crate::supervisor_notices::enqueue_once(cas_root, &recipient, "batch_receipt_offer", &detail, &occurrence, Some(serde_json::json!({"task_ids": ids})))?;
@@ -1488,8 +1519,7 @@ fn terminal_close_hold_notices_retire_before_transport_gh1813() {
     tasks.add(&task).unwrap();
     let mut other = cas_types::Task::new("cas-still-held".into(), "remaining hold".into());
     tasks.add(&other).unwrap();
-    let reply = crate::mcp::tools::core::task::close_refusal::gate("fixture_gate", "resolve_fixture", "held");
-    crate::mcp::tools::core::task::close_refusal::record(&root, &task.id, &Ok(reply)).unwrap();
+    Application.record_refusal(&root, &task.id, "fixture_gate", "resolve_fixture", "held").unwrap();
     crate::supervisor_notices::enqueue_keyed(&root, &crate::supervisor_notices::Recipient::agent(&supervisor),
         "batch_close_hold", "held", "fixture-hold", Some(serde_json::json!({"held_by_kind": {"fixture_gate": [{"task_id":task.id}, {"task_id":other.id}]}}))).unwrap();
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();

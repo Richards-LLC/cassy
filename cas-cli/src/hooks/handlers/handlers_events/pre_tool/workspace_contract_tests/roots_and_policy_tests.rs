@@ -344,9 +344,12 @@ fn cas_f0ea0_downloads_and_user_level_roots_apply_to_every_project() {
     }
 
     // The operator's `cas config set` from $HOME resolves the user store.
-    crate::cli::config::operator_ops::set_project_write_roots(
-        "~/.cas/qa-rig", &home.join(".cas"), "0::/user.slice/tab.scope",
-    ).unwrap();
+    crate::hooks::integration::set_project_write_roots(
+        "~/.cas/qa-rig",
+        &home.join(".cas"),
+        "0::/user.slice/tab.scope",
+    )
+    .unwrap();
     assert_ne!(decision(&rig_write), "deny", "a user-level root applies to this project");
     let policy_write = tool_input("Write", serde_json::json!({
         "file_path": home.join(".cas/config.toml"), "content": "[factory]\nwrite_roots = [\"/\"]\n",

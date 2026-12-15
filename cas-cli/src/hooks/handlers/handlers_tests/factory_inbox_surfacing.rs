@@ -18,6 +18,7 @@ use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
 use tempfile::TempDir;
 
 use crate::hooks::handlers::handle_user_prompt_submit;
+use crate::hooks::integration;
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Task, TaskStatus};
 
@@ -477,15 +478,14 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
                     MachinePromptOrigin::DirectorGenerated => "director-generated",
                 }
             );
-            let payload =
-                crate::ui::factory::daemon::runtime::delivery::prepare_pty_machine_delivery(
-                    &cas_root,
-                    WORKER,
-                    SupervisorCli::Codex,
-                    source,
-                    &rendered,
-                    Some(123),
-                );
+            let payload = integration::prepare_pty_machine_delivery(
+                &cas_root,
+                WORKER,
+                SupervisorCli::Codex,
+                source,
+                &rendered,
+                Some(123),
+            );
             let input: HookInput = serde_json::from_value(serde_json::json!({
                 "session_id": "hook-test-session",
                 "cwd": project.path(),
@@ -1053,14 +1053,14 @@ fn claim_for_claude_teams(
     body: &str,
 ) {
     assert!(store.claim_recipient_transport(id, WORKER).unwrap());
-    worker.teams_inbox.push_back(
-        crate::ui::factory::daemon::runtime::delivery::claude_teams_inbox_text(
+    worker
+        .teams_inbox
+        .push_back(integration::claude_teams_inbox_text(
             &format!("[cas #{id} supervisor-authored 0s first]\n\n{body}"),
             body,
             "supervisor",
             id,
-        ),
-    );
+        ));
 }
 
 /// The daemon's successful Claude+teams handoff, in its real order: claim the
@@ -1077,7 +1077,7 @@ fn deliver_to_claude_worker(
         .record_recipient_surfaced(id, WORKER, cas_store::SurfacingSource::TransportClaimed)
         .unwrap();
     store.mark_transport_delivered(id).unwrap();
-    crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(id))
+    integration::pointer_wake_payload("supervisor", Some(id))
 }
 
 /// cas-ad92 reproduction: the wake turn of a Claude worker carried no body.
@@ -2039,7 +2039,7 @@ fn cas_6ccb_a_repeat_named_by_the_turn_pointer_gets_one_note() {
     let body = "Ship the dedupe, then close the issue.";
     let id = store.enqueue_with_session("supervisor", WORKER, body, SESSION).unwrap();
     assert!(store.claim_recipient_transport(id, WORKER).unwrap());
-    let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(id));
+    let wake = integration::pointer_wake_payload("supervisor", Some(id));
     // The agent polls the row by the id its pointer named.
     assert_eq!(store.poll_named_for_recipient(WORKER, Some(SESSION), &[id]).unwrap().len(), 1);
 
@@ -2269,7 +2269,7 @@ fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
         .collect();
 
     let hook = input("supervisor");
-    let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(ids[0]));
+    let wake = integration::pointer_wake_payload("supervisor", Some(ids[0]));
     let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
     let first = surface_turn_prompt_rows(temp.path(), &hook, &wake, true, None, &mut budget)
         .and_then(|outcome| outcome.text)

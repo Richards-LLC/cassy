@@ -11,7 +11,7 @@ use super::transcript_evidence::transcript_has_in_flight_tool_call;
 use super::*;
 
 impl CasService {
-    pub(in crate::tools::service) async fn factory_worker_status(
+    pub async fn factory_worker_status(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {

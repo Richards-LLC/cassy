@@ -310,6 +310,7 @@ mod mcp_app_tests {
     mod server_handler;
     mod verification_tools;
     mod worker_liveness;
+    mod worker_status_binary_skew;
 }
 
 /// Tests that drive `cas_workflow` through this application host.

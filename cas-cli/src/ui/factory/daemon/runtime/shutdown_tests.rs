@@ -72,7 +72,7 @@ fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1() 
     impl Drop for Shared {
         fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
     }
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut shared = Shared(crate::bounded_process::Command::new("/bin/sleep").arg("300").spawn().unwrap());
     let mut failures = Vec::new();
     for route in ["quit", "term", "int", "hup", "client-death", "detach"] {
@@ -268,7 +268,7 @@ fn detached_factory_attach_and_later_resize_use_the_owner_terminal_cas_9631() {
         Some((cols, rows))
     }
 
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir(root.join("project")).unwrap();
@@ -390,7 +390,7 @@ async fn full_viewer_resize_does_not_debounce_the_owner_cas_4fde() {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
 
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon(&cas_dir);
@@ -437,7 +437,7 @@ async fn same_size_keyboard_takeover_does_not_debounce_cas_4fde() {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
 
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon(&cas_dir);

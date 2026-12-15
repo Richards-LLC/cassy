@@ -160,7 +160,7 @@ fn mention(channel: &str, secs: i64) -> serde_json::Value {
 }
 
 struct Fixture {
-    _env: crate::test_support::TestEnvGuard,
+    _env: crate::test_env_guard::TestEnvGuard,
     _temp: tempfile::TempDir,
     queue: SqlitePromptQueueStore,
     watch_path: PathBuf,
@@ -168,7 +168,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
         let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
         queue.init().unwrap();
@@ -354,7 +354,7 @@ fn cas_639c_claimed_reply_routes_to_existing_thread_watch_owner_before_ack() {
 
 #[test]
 fn cas_639c_wake_started_before_login_claims_after_credentials_are_saved() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_USER_CLOUD_JSON", env.home().join("cloud.json"));
@@ -506,7 +506,7 @@ fn cas_639c_review_missing_metadata_prunes_old_owner_before_routing() {
 
 #[test]
 fn cas_639c_review_logged_out_ticks_do_not_write_or_warn() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_USER_CLOUD_JSON", env.home().join("cloud.json"));
@@ -967,7 +967,7 @@ fn cas_639c_review_process_race_child() {
     let root = PathBuf::from(std::env::var_os("CAS_639C_RACE_ROOT").expect("child root"));
     let session = std::env::var("CAS_639C_RACE_SESSION").expect("child session");
     let home = std::env::var_os("HOME").unwrap();
-    let mut env = crate::test_support::TestEnvGuard::new();
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("HOME", home);
     let metadata = crate::ui::factory::session::create_metadata(
         &session,

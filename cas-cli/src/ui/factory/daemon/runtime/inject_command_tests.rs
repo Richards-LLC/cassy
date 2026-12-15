@@ -88,7 +88,7 @@ impl InjectWritePort {
 #[tokio::test(start_paused = true)]
 async fn cas_bdbc_blocked_write_escalates_once_without_retyping() {
     use super::inject_commands::{BroadcastTally, UrgentInject};
-    let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[(
+    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[(
         "CAS_FACTORY_SESSION",
         Some(SESSION),
     )]);
@@ -644,7 +644,7 @@ async fn urgent_broadcast_members_settle_as_commands_and_count_once() {
     // gates `all_workers` like a pane (pre-existing), so run with a team tree.
     let claude_config = root.path().join("claude-config");
     std::fs::create_dir_all(claude_config.join("teams").join(SESSION).join("inboxes")).unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[(
+    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[(
         "CLAUDE_CONFIG_DIR",
         claude_config.to_str(),
     )]);
@@ -878,7 +878,7 @@ async fn a_bare_claimed_broadcast_member_counts_as_failed() {
     let (root, cas_dir) = project_with_workers(&[WORKER, "worker-b"]);
     let claude_config = root.path().join("claude-config");
     std::fs::create_dir_all(claude_config.join("teams").join(SESSION).join("inboxes")).unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[(
+    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[(
         "CLAUDE_CONFIG_DIR",
         claude_config.to_str(),
     )]);

@@ -1,4 +1,5 @@
 //! GH #1231: real queue, Teams tree and PTY input, with a private harness.
+use crate::test_env_guard::fake_cas_on_path;
 use crate::ui::factory::daemon::FactoryDaemon;
 use cas_store::SurfacingSource;
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19() {
     use rmcp::handler::server::wrapper::Parameters;
     if !fixture_child("commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19") { return; }
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for handling in ["unread", "polled", "acknowledged"] {
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
         let cas = daemon.app.cas_dir().to_path_buf();
@@ -100,7 +101,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
     if !fixture_child("cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_reply") { return; }
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (root, mut daemon) = fixture().await;
     daemon.teams = None;
     let name = daemon.app.supervisor_name().to_owned();
@@ -241,7 +242,7 @@ pub(super) fn fixture_child(test: &str) -> bool {
     if std::env::var_os("CAS_SINGLE_TURN_CHILD").is_some() {
         return true;
     }
-    let cas = crate::test_support::fake_cas_on_path();
+    let cas = fake_cas_on_path();
     let name = if test.starts_with("ui::") {
         test.to_string()
     } else {
@@ -269,7 +270,7 @@ pub(super) async fn fixture() -> (tempfile::TempDir, FactoryDaemon) {
 #[tokio::test(flavor = "current_thread")]
 async fn automatic_context_reset_preserves_drafts_and_newer_turns() {
     if !fixture_child("automatic_context_reset_preserves_drafts_and_newer_turns") { return; }
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Claude] {
         let (root, mut daemon) = fixture_for(cli).await;
         let cas = daemon.app.cas_dir().to_path_buf();
@@ -458,7 +459,7 @@ fn enqueue(daemon: &FactoryDaemon, source: &str, body: &str, origin: cas_store::
 #[tokio::test(flavor = "current_thread")]
 async fn candidate_completion_reaches_idle_supervisor_without_another_event_cas_2ba4() {
     if !fixture_child("candidate_completion_reaches_idle_supervisor_without_another_event_cas_2ba4") { return; }
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     notice_reaches_idle_supervisor("premerge_candidate_ready", 2733).await;
 }
 
@@ -467,14 +468,14 @@ async fn candidate_completion_reaches_idle_supervisor_without_another_event_cas_
 #[tokio::test(flavor = "current_thread")]
 async fn merge_outcome_reaches_idle_supervisor_without_another_event_cas_5a84() {
     if !fixture_child("merge_outcome_reaches_idle_supervisor_without_another_event_cas_5a84") { return; }
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     notice_reaches_idle_supervisor("merge_outcome", 0).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6() {
     if !fixture_child("named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6") { return; }
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (root, mut daemon, id) = notice_reaches_idle_supervisor("premerge_candidate_ready", 0).await;
     let cas = daemon.app.cas_dir().to_path_buf();
     let name = daemon.app.supervisor_name().to_string();

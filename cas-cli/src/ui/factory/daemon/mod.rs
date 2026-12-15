@@ -581,7 +581,7 @@ mod tests {
         // feature detection. CI intentionally has no `claude` binary, so pin
         // the capability probe just as cas-pty's PTY argument tests do.
         let _env =
-            crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_EFFORT_SUPPORTED", "1")]);
+            crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_EFFORT_SUPPORTED", "1")]);
         let explicit_spec = WorkerSpec {
             name: Some("effort-worker".to_string()),
             cli: SupervisorCli::Claude,

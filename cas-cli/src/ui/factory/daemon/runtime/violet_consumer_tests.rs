@@ -29,7 +29,7 @@ fn set_wake_enabled(root: &Path, enabled: bool) {
 /// without its own receipt (an old build) is unknown, never inferred.
 #[test]
 fn cas_ef94_running_consumer_comes_from_the_live_daemon_receipt() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = temp.path();
     let runtime = VioletWakeRuntime::start(root, "s1", "supervisor").unwrap();
@@ -77,7 +77,7 @@ fn cas_ef94_running_consumer_comes_from_the_live_daemon_receipt() {
 /// `slack.wake_enabled` is read only at start; a later change is reported.
 #[test]
 fn cas_ef94_push_wake_off_at_start_reports_config_drift() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = temp.path();
     set_wake_enabled(root, false);
@@ -151,7 +151,7 @@ fn cas_a6f2_retirement_serializes_with_successor_publication() {
 /// A failed rename cleans its temp file and reports this daemon's write failure.
 #[test]
 fn cas_a6f2_failed_publication_cleans_temp_and_reports_write_failure() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = temp.path();
     let path = receipt_path(root, "s1").unwrap();

@@ -1140,7 +1140,7 @@ fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
     let trace = tempfile::tempdir().unwrap();
     let fifo = trace.path().join("git.trace");
     assert!(crate::bounded_process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-    let mut env = crate::test_support::TestEnvGuard::new();
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("GIT_TRACE", &fifo);
     let writer = TestWriter::start(false);
     let mut jobs = jobs_on(&writer);

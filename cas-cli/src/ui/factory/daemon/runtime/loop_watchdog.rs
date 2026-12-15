@@ -1572,7 +1572,7 @@ mod tests {
     /// daemon.log and ends the process.
     #[test]
     fn gh1363_wedged_loop_exits_with_recorded_reason_after_shutdown() {
-        let _home = crate::test_support::TestEnvGuard::temp_home();
+        let _home = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let clock = FakeClock::new();
         let progress = LoopProgress::with_clock(LoopClock::Fake(Arc::clone(&clock)));

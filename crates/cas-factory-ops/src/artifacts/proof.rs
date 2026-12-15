@@ -663,7 +663,7 @@ fn cites_file(token: &str, path: &Path, build_tree: &Path, evidence_dir: &Path) 
 /// Publish close-reason citations for a reviewer on either machine. Routed
 /// builds additionally require their ledger evidence and strict restoration;
 /// uncited ordinary QA captures remain best effort (cas-dae1, cas-2de9).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn publish_routed_evidence(
     cas_root: &Path,
     task: &cas_types::Task,

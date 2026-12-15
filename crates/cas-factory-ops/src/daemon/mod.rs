@@ -27,7 +27,7 @@ mod observation;
 pub mod source_text;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod worktree_index_tests;
 mod types;
 

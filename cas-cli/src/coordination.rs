@@ -9,7 +9,7 @@ mod binding_runtime;
 pub(crate) mod source_reactions;
 
 pub mod binding_repair {
-    pub use super::binding_runtime::RuntimeSnapshot;
+    pub(crate) use super::binding_runtime::RuntimeSnapshot;
     pub use cas_factory_ops::coordination::binding_repair::*;
 
     #[cfg(test)]

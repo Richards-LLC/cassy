@@ -26,7 +26,7 @@ pub struct QaEligibility {
 }
 
 impl QaEligibility {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_eligible(&self) -> bool {
         !self.reasons.is_empty()
     }

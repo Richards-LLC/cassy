@@ -458,7 +458,7 @@ pub fn is_index_lock_busy(error: &str) -> bool {
 /// How long one indexing run may spend, in total, waiting for the BM25 writer.
 pub const WRITER_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static WRITER_LOCK_BUDGET_OVERRIDE: std::cell::Cell<Option<std::time::Duration>> =
         const { std::cell::Cell::new(None) };
@@ -466,7 +466,7 @@ thread_local! {
 
 /// Shorten [`WRITER_LOCK_BUDGET`] for indexing runs on the calling thread, so
 /// tests that hold the writer need not wait out the production ten seconds.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_writer_lock_budget_for_tests(budget: std::time::Duration) {
     // pin: shortening the budget in tests must not lower the production one.
     assert_eq!(WRITER_LOCK_BUDGET, std::time::Duration::from_secs(10));
@@ -475,7 +475,7 @@ pub fn set_writer_lock_budget_for_tests(budget: std::time::Duration) {
 
 /// The writer-lock budget for one indexing run.
 pub fn writer_lock_budget() -> std::time::Duration {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(budget) = WRITER_LOCK_BUDGET_OVERRIDE.with(std::cell::Cell::get) {
         return budget;
     }

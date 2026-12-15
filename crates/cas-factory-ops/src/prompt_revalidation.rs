@@ -730,7 +730,7 @@ impl WorkerExitCause {
 
 /// Render a worker-death relay for PTY injection into the supervisor's session.
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn format_worker_died_relay(
     worker_id: &str,
     worker_name: &str,
@@ -1536,7 +1536,7 @@ fn xml_attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     Some(&tag[start..end])
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn revalidate_lifecycle_prompt(
     prompt: &str,
     current_status: TaskStatus,

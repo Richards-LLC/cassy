@@ -9,9 +9,13 @@ use crate::qa_ledger::{Application, QaTestHooks};
 #[path = "../../../crates/cas-factory-ops/src/qa_evidence/test_fixture.rs"]
 mod fixture;
 use fixture::*;
+// The shared fixture (another crate's file) touches no process state. Its own
+// name keeps the test-env lint from resolving `Fixture::new` to this crate's
+// unrelated fixtures, which take a guard themselves.
+type QaEvidenceFixture = Fixture;
 
 fn scoped_factory_fixture() -> (Fixture, PathBuf, PathBuf) {
-    let mut fx = Fixture::new();
+    let mut fx = QaEvidenceFixture::new();
     let cas_root = fx.repo.join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
     let base = fx.task_dir.parent().unwrap().to_path_buf();

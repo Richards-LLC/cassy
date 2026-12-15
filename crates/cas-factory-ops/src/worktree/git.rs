@@ -1818,7 +1818,7 @@ impl GitOperations {
 
     /// Test seam for the receipt contract: records a note exactly as a real
     /// refusal does, without needing to drive a whole merge.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn record_stale_checkout_for_test(
         &self,
         branch: &str,

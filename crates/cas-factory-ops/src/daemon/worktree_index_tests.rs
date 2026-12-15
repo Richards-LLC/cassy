@@ -289,6 +289,7 @@ fn daemon_retries_a_deferred_retirement_without_new_events_cas_e4aa() {
     assert!(retry.errors.is_empty(), "{:?}", retry.errors);
 }
 
+#[cfg(test)]
 fn nested_watch_cycle(explicit_nested_root: bool) {
     use super::{CodeWatcher, WatcherConfig};
     let fixture = Worktrees::new();

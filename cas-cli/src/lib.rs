@@ -199,8 +199,7 @@ pub use cas_runtime::tracing;
 pub mod ui;
 pub use cas_factory_ops::worktree;
 
-mod factory_ops_host;
-pub use factory_ops_host::install_factory_ops_host;
+pub use ops::install_factory_ops_host;
 
 /// Tests that drive `cas_factory_ops` through this application host.
 #[cfg(test)]

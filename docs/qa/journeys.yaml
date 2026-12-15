@@ -4756,8 +4756,8 @@ journeys:
   entry: {url: 'mcp:factory', trigger: worktree_merge}
   steps: [Select the parked delivery, Review the candidate, Merge and read the landing receipt]
   owners:
-  - cas-cli/src/worktree/git.rs
-  - cas-cli/src/worktree/git/**
+  - crates/cas-factory-ops/src/worktree/git.rs
+  - crates/cas-factory-ops/src/worktree/git/**
   - scripts/cas-merge-drivers.py
   - .gitattributes
   - cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs
@@ -4786,8 +4786,8 @@ journeys:
   - scripts/worker-proof-guards.py
   - cas-cli/src/mcp/tools/core/task/lifecycle.rs
   - cas-cli/src/mcp/tools/core/task/rebind.rs
-  - cas-cli/src/qa_evidence.rs
-  - cas-cli/src/qa_evidence/**
+  - crates/cas-factory-ops/src/qa_evidence.rs
+  - crates/cas-factory-ops/src/qa_evidence/**
   - cas-cli/src/deliverable/capture.rs
   - cas-cli/src/deliverable/capture/journeys.rs
   - cas-cli/src/deliverable/pairs.rs
@@ -4864,7 +4864,7 @@ journeys:
   - cas-cli/src/finding_triage.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs
-  - cas-cli/src/worktree/git/branch_ops.rs
+  - crates/cas-factory-ops/src/worktree/git/branch_ops.rs
   - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
   - cas-cli/src/ui/factory/app/render_and_ops/epic_workers/**
   invariants: [FACTORY-FRESH-WORKER-CAPACITY, FACTORY-DIRTY-REVIEW-RESUME, FACTORY-DETACHED-SUCCESSOR, FACTORY-FINDING-PRIORITY, FACTORY-SPAWN-ACCOUNT-PREFERENCE, FACTORY-SOURCE-WORK-DELEGATION, FACTORY-BOOT-DIAGNOSTICS, FACTORY-SPAWN-FETCH-TRACKING]
@@ -4875,7 +4875,7 @@ journeys:
   kind: factory
   entry: {url: 'mcp:verification', trigger: qa_record or batch_receipt}
   steps: [Review the delivered candidate, Record independent evidence, Read the receipt bound to the delivery, Resolve one grouped notice of held members after the receipt closes settle]
-  owners: [cas-cli/src/mcp/tools/service/qa_pass_ops.rs, cas-cli/src/qa_pass.rs, cas-cli/src/qa_batch.rs, cas-cli/src/qa_ledger.rs, cas-cli/src/cli/qa_ledger.rs, cas-cli/src/finding_triage.rs, cas-cli/src/qa_post_release.rs, cas-cli/src/supervisor_notices.rs, cas-cli/src/artifacts/cloud.rs, cas-cli/src/artifacts/proof.rs]
+  owners: [cas-cli/src/mcp/tools/service/qa_pass_ops.rs, crates/cas-factory-ops/src/qa_pass.rs, cas-cli/src/qa_batch.rs, cas-cli/src/qa_ledger.rs, crates/cas-factory-ops/src/qa_ledger.rs, cas-cli/src/cli/qa_ledger.rs, cas-cli/src/finding_triage.rs, cas-cli/src/qa_post_release.rs, cas-cli/src/supervisor_notices.rs, crates/cas-factory-ops/src/artifacts/cloud.rs, crates/cas-factory-ops/src/artifacts/proof.rs]
   invariants: [FACTORY-FINDING-PRIORITY, FACTORY-QA-NOTICE-OWNER, FACTORY-LEDGER-HISTORICAL-BUILD, FACTORY-QA-LEDGER-COVERAGE, FACTORY-QA-EVIDENCE-IDENTITY, FACTORY-ARTIFACT-METADATA]
   check: Run waived_ledger_author_release_exit_cas_ace0 through supervisor MCP; an exact-head waiver closes a QA-record-only delivery on its release verdict, while missing or stale waivers, product or catalog changes, self-authored QA receipts and an implementing recorder remain refused.
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
@@ -6853,7 +6853,7 @@ journeys:
   - hub-web/src/conversation-shell.ts
   - hub-web/src/main.ts
   - hub-web/src/styles.css
-  - cas-cli/src/agent_model.rs
+  - crates/cas-factory-ops/src/agent_model.rs
   - crates/cas-store/src/task_store.rs
   - crates/cas-cloud/src/syncer/pull.rs
   - crates/cas-cloud/src/syncer/pull/**

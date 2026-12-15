@@ -19,7 +19,8 @@ pub use crate::config::FastLaneConfig;
 pub use crate::host::Application;
 
 pub trait FastLaneHooks {
-    const FINDING_LABEL: &'static str;
+    /// The label a task filed from a review finding carries.
+    fn finding_label(&self) -> &'static str;
 
     fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String>;
 }
@@ -63,7 +64,7 @@ pub fn evaluate(lane: &FastLaneConfig, task: &Task, changes: &[Change]) -> Eligi
     let labelled = |label: &str| task.labels.iter().any(|own| own == label);
     if task.task_type == TaskType::Epic
         || !(task.task_type == TaskType::Bug
-            || labelled(Application::FINDING_LABEL)
+            || labelled(Application.finding_label())
             || labelled(HOTFIX_LABEL))
     {
         return Eligibility::Refused(format!(

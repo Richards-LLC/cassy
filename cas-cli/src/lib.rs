@@ -227,6 +227,9 @@ pub use ops::{ensure_delivery_host_installed, install_factory_ops_host, install_
 /// Tests that drive `cas_delivery` through this application host.
 #[cfg(test)]
 mod delivery_app_tests {
+    mod epic_design_review;
+    mod fast_lane;
+    mod peer_ask_gate;
     pub(crate) mod project_hold;
     mod qa_seed;
     mod qa_traffic;

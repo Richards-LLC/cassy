@@ -70,8 +70,8 @@ impl Store for SqliteStore {
         self.store_list_prunable(stability_threshold)
     }
 
-    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
-        self.store_recent(n)
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(DateTime<Utc>, Entry)>> {
+        self.store_recent_ranked(n)
     }
 
     fn recent_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {

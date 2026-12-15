@@ -155,10 +155,10 @@ impl Store for MockStore {
         Ok(list)
     }
 
-    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(chrono::DateTime<Utc>, Entry)>> {
         let mut list = self.list()?;
         list.truncate(n);
-        Ok(list)
+        Ok(list.into_iter().map(|entry| (entry.created, entry)).collect())
     }
 
     fn archive(&self, id: &str) -> Result<()> {

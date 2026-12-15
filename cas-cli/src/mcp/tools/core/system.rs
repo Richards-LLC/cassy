@@ -521,11 +521,10 @@ impl CasCore {
             Ok(store) => match store.list() {
                 Ok(entries) => {
                     expected_index.entries = entries.len();
-                    if let Ok(recent) = store.recent(1)
-                        && let Some(entry) = recent.first()
-                        && let Ok(updated) = store.recent_timestamp(entry)
+                    if let Ok(recent) = store.recent_ranked(1)
+                        && let Some((updated, _)) = recent.first()
                     {
-                        expected_index.observe(updated);
+                        expected_index.observe(*updated);
                     }
                     checks.push(format!("Store: OK ({} entries)", entries.len()));
                 }

@@ -497,8 +497,15 @@ pub trait Store: Send + Sync {
             .collect())
     }
 
+    /// The N most recent entries, each with the timestamp it was ranked by.
+    /// Both come from one read, so a concurrent edit cannot pair an entry's
+    /// position with a later timestamp.
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(DateTime<Utc>, Entry)>>;
+
     /// Get the N most recent entries
-    fn recent(&self, n: usize) -> Result<Vec<Entry>>;
+    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
+        Ok(self.recent_ranked(n)?.into_iter().map(|(_, entry)| entry).collect())
+    }
 
     /// Timestamp used to rank an entry returned by [`Store::recent`].
     ///

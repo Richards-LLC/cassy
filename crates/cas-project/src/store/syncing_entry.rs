@@ -246,8 +246,8 @@ impl Store for SyncingEntryStore {
         self.inner.list_by_scope_and_tag(scope, tag)
     }
 
-    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
-        self.inner.recent(n)
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(chrono::DateTime<chrono::Utc>, Entry)>> {
+        self.inner.recent_ranked(n)
     }
 
     fn recent_timestamp(&self, entry: &Entry) -> Result<chrono::DateTime<chrono::Utc>> {
@@ -461,6 +461,16 @@ mod tests {
         let pending = queue.pending(10, 5).unwrap();
         assert_eq!(pending.len(), 1);
         assert!(pending[0].payload.as_ref().unwrap().contains("Merged content"));
+        let merged_at = store.recent_timestamp(&entry).unwrap();
+        assert_eq!(store.recent_ranked(1).unwrap()[0].0, merged_at);
+
+        // An archive between read and merge is a conflict, not a failure
+        // after the write commits, and nothing is queued.
+        store.archive(&entry.id).unwrap();
+        queue.clear().unwrap();
+        entry.content = "Merged after archive".to_string();
+        assert!(!store.update_if_unmodified(&entry, merged_at).unwrap());
+        assert!(queue.pending(10, 5).unwrap().is_empty());
     }
 
     #[test]

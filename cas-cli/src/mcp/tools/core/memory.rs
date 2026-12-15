@@ -1063,7 +1063,7 @@ impl CasCore {
         let store = self.open_store()?;
 
         // Fetch more to account for visibility and branch filtering.
-        let all_entries = store.recent(req.n * 3).map_err(|e| McpError {
+        let all_entries = store.recent_ranked(req.n * 3).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to get recent: {e}")),
             data: None,
@@ -1080,8 +1080,8 @@ impl CasCore {
         let current_branch = self.current_worktree_branch();
         let entries: Vec<_> = all_entries
             .into_iter()
-            .filter(|entry| recall.legacy_visible(entry))
-            .filter(|e| {
+            .filter(|(_, entry)| recall.legacy_visible(entry))
+            .filter(|(_, e)| {
                 match (&current_branch, &e.branch) {
                     // In a worktree: show entries from this branch or unscoped entries
                     (Some(cb), Some(eb)) => cb == eb,
@@ -1101,12 +1101,7 @@ impl CasCore {
             "Recent entries ({}):\nordered_by: recent_at desc, id desc\n\n",
             entries.len()
         );
-        for entry in entries {
-            let recent_at = store.recent_timestamp(&entry).map_err(|e| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!("Failed to get recent timestamp: {e}")),
-                data: None,
-            })?;
+        for (recent_at, entry) in entries {
             let branch_indicator = entry
                 .branch
                 .as_ref()

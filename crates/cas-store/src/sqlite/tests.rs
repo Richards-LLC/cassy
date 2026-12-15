@@ -500,14 +500,16 @@ fn test_recent_resurfaces_an_old_entry_updated_later() {
     store.conn.lock().unwrap().execute(
         "UPDATE entries SET updated_at = created", [],
     ).unwrap();
-    let recent_ids = || {
+    // Each ranked id with the time it was ranked by, read together.
+    let ranked = || {
         store
-            .recent(2)
+            .recent_ranked(2)
             .unwrap()
             .into_iter()
-            .map(|entry| entry.id)
+            .map(|(at, entry)| (entry.id, at))
             .collect::<Vec<_>>()
     };
+    let newer_at = store.recent_timestamp(&newer).unwrap();
 
     // GH #2919: a decay/access sweep rewrites the row but is not an edit.
     let mut swept_old = store.get(&old.id).unwrap();
@@ -517,15 +519,27 @@ fn test_recent_resurfaces_an_old_entry_updated_later() {
     swept_old.access_count += 1;
     swept_old.last_accessed = Some(Utc::now());
     store.update(&swept_old).unwrap();
-    assert_eq!(recent_ids(), vec!["p-newer-memory", "p-old-handoff"]);
-    assert_eq!(store.recent_timestamp(&swept_old).unwrap(), revision);
+    assert_eq!(
+        ranked(),
+        vec![("p-newer-memory".to_string(), newer_at), ("p-old-handoff".to_string(), revision)]
+    );
 
     let mut updated_old = store.get(&old.id).unwrap();
     updated_old.content.push_str(" with latest session notes");
     store.update(&updated_old).unwrap();
+    let edited_at = store.recent_timestamp(&updated_old).unwrap();
+    assert!(edited_at > revision);
+    assert_eq!(
+        ranked(),
+        vec![("p-old-handoff".to_string(), edited_at), ("p-newer-memory".to_string(), newer_at)]
+    );
 
-    assert_eq!(recent_ids(), vec!["p-old-handoff", "p-newer-memory"]);
-    assert!(store.recent_timestamp(&updated_old).unwrap() > revision);
+    // An unshare is an edit too: cloud conflict resolution orders a local
+    // privacy change against remote snapshots by this timestamp.
+    updated_old.share = Some(ShareScope::Private);
+    store.update(&updated_old).unwrap();
+    assert!(store.recent_timestamp(&updated_old).unwrap() > edited_at);
+
     // A caller holding the pre-edit revision is still refused.
     updated_old.content = "stale overwrite".to_string();
     assert!(!store.update_if_unmodified(&updated_old, revision).unwrap());

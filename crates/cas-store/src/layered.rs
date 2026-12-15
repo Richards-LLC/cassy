@@ -145,9 +145,7 @@ impl LayeredEntryStore {
                 // Merge on each tier's own ranking key, newest first, ties by id.
                 let mut ranked = Vec::new();
                 for store in std::iter::once(&self.global).chain(self.project.as_ref()) {
-                    for entry in store.recent(n)? {
-                        ranked.push((store.recent_timestamp(&entry)?, entry));
-                    }
+                    ranked.extend(store.recent_ranked(n)?);
                 }
                 ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
                 ranked.truncate(n);

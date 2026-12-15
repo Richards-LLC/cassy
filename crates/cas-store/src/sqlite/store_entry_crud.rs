@@ -260,8 +260,10 @@ impl SqliteStore {
         }) // with_write_retry
     }
 
-    /// The fields a caller edits: the ones a memory merge writes, which
-    /// include everything the search index reads.
+    /// Whether `next` writes anything beyond maintenance metadata: feedback,
+    /// access, decay, tier, review and pending-work flags. Every other written
+    /// field is an edit, including the share, scope and archive changes cloud
+    /// conflict resolution orders by this timestamp.
     fn edited_fields_differ(current: &Entry, next: &Entry) -> bool {
         current.entry_type != next.entry_type
             || current.tags != next.tags
@@ -270,11 +272,24 @@ impl SqliteStore {
             || current.importance != next.importance
             || current.valid_from != next.valid_from
             || current.valid_until != next.valid_until
+            || current.archived != next.archived
+            || current.share != next.share
+            || current.scope != next.scope
+            || current.branch != next.branch
+            || current.source_ids != next.source_ids
+            || current.session_id != next.session_id
+            || current.source_tool != next.source_tool
+            || current.observation_type != next.observation_type
+            || current.raw_content != next.raw_content
+            || current.compressed != next.compressed
+            || current.belief_type != next.belief_type
+            || current.confidence != next.confidence
+            || current.domain != next.domain
     }
 
     /// Atomically apply the fields used by a memory merge only while the
-    /// lifecycle timestamp observed by the caller still matches. Returning
-    /// `Ok(false)` is a normal optimistic-concurrency conflict.
+    /// lifecycle timestamp and archive state observed by the caller still
+    /// match. Returning `Ok(false)` is a normal optimistic-concurrency conflict.
     pub(crate) fn store_update_if_unmodified(
         &self,
         entry: &Entry,
@@ -288,7 +303,8 @@ impl SqliteStore {
                  importance = ?5, valid_from = ?6, valid_until = ?7,
                  pending_embedding = 1, updated_at = ?8
                  WHERE id = ?9
-                   AND MAX(created, COALESCE(updated_at, created)) = ?10",
+                   AND MAX(created, COALESCE(updated_at, created)) = ?10
+                   AND archived = ?11",
                 params![
                     entry.entry_type.to_string(),
                     Self::tags_to_string(&entry.tags),
@@ -300,6 +316,7 @@ impl SqliteStore {
                     Utc::now().to_rfc3339(),
                     entry.id,
                     expected_updated_at.to_rfc3339(),
+                    entry.archived,
                 ],
             )?;
             tx.commit()?;
@@ -419,22 +436,28 @@ impl SqliteStore {
         Ok(entries)
     }
 
-    pub(crate) fn store_recent(&self, n: usize) -> Result<Vec<Entry>> {
+    pub(crate) fn store_recent_ranked(&self, n: usize) -> Result<Vec<(chrono::DateTime<Utc>, Entry)>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let mut stmt = conn.prepare_cached(
             "SELECT id, type, tags, created, content, title, helpful_count,
              harmful_count, last_accessed, archived, session_id, source_tool,
              pending_extraction, observation_type, stability, access_count,
              raw_content, compressed, memory_tier, importance, valid_from, valid_until, review_after, last_reviewed, pending_embedding,
-             belief_type, confidence, domain, branch, scope, team_id, share, source_ids, origin_project
+             belief_type, confidence, domain, branch, scope, team_id, share, source_ids, origin_project,
+             MAX(created, COALESCE(updated_at, created)) AS recent_at
              FROM entries
              WHERE archived = 0
-             ORDER BY MAX(created, COALESCE(updated_at, created)) DESC, id DESC
+             ORDER BY recent_at DESC, id DESC
              LIMIT ?",
         )?;
 
         let entries = stmt
-            .query_map(params![n as i64], Self::row_to_entry)?
+            .query_map(params![n as i64], |row| {
+                let entry = Self::row_to_entry(row)?;
+                let recent_at = Self::parse_datetime(&row.get::<_, String>(34)?)
+                    .unwrap_or(entry.created);
+                Ok((recent_at, entry))
+            })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(entries)

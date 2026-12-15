@@ -240,10 +240,10 @@ impl Store for MarkdownStore {
         self.list_dir(&self.entries_dir)
     }
 
-    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(DateTime<Utc>, Entry)>> {
         let mut entries = self.list()?;
         entries.truncate(n);
-        Ok(entries)
+        Ok(entries.into_iter().map(|entry| (entry.created, entry)).collect())
     }
 
     fn archive(&self, id: &str) -> Result<()> {

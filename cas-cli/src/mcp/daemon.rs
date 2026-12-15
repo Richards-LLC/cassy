@@ -734,7 +734,7 @@ impl EmbeddedDaemon {
         let expected_owner = self.agent_id.read().await.clone();
         if let Ok(store) = open_agent_store(&self.config.cas_root)
             && let Ok(Some(agent)) = store.get_by_pid(cc_pid)
-            && !crate::cloud::shutdown::is_ended(&self.config.cas_root, &agent).unwrap_or(true)
+            && self.can_adopt_heartbeat(&agent)
         {
             let mut pid_sessions = self.pid_sessions.write().await;
             let mut owner = self.agent_id.write().await;
@@ -1766,6 +1766,22 @@ impl EmbeddedDaemon {
         }
     }
 
+    async fn clear_heartbeat_owner(&self, id: &str) {
+        let mut owner = self.agent_id.write().await;
+        if owner.as_deref() == Some(id) {
+            *owner = None;
+        }
+    }
+
+    fn can_adopt_heartbeat(&self, agent: &crate::types::Agent) -> bool {
+        agent.is_alive()
+            && if agent.role == crate::types::AgentRole::Supervisor {
+                !supervisor_session_ended(&self.config.cas_root, agent).unwrap_or(true)
+            } else {
+                !crate::cloud::shutdown::is_ended(&self.config.cas_root, agent).unwrap_or(true)
+            }
+    }
+
     /// Send agent heartbeat to keep agent alive
     ///
     /// Agent registration is handled via Unix socket events from hooks.
@@ -1787,7 +1803,9 @@ impl EmbeddedDaemon {
             if self.agent_id.read().await.is_none() {
                 let our_cc_pid = crate::agent_id::get_cc_pid_for_mcp();
 
-                if let Ok(Some(agent)) = store.get_by_pid(our_cc_pid) {
+                if let Ok(Some(agent)) = store.get_by_pid(our_cc_pid)
+                    && self.can_adopt_heartbeat(&agent)
+                {
                     eprintln!(
                         "[Cassy] Adopted agent by PID match: {} (pid: {})",
                         agent.id.chars().take(8).collect::<String>(),
@@ -1814,8 +1832,7 @@ impl EmbeddedDaemon {
                     && newest.id != id
                     // Reviving an old MCP row refreshes its local heartbeat,
                     // but does not supersede its ended-incarnation fence.
-                    && !crate::cloud::shutdown::is_ended(&self.config.cas_root, &newest)
-                        .unwrap_or(true)
+                    && self.can_adopt_heartbeat(&newest)
                 {
                     let mut owner = self.agent_id.write().await;
                     if owner.as_deref() != Some(id.as_str()) {
@@ -1844,6 +1861,14 @@ impl EmbeddedDaemon {
                 // stale, clear our local agent_id, and skip heartbeat. Next
                 // tick will no-op.
                 if let Ok(agent) = store.get(&id) {
+                    let ended = supervisor_session_ended(&self.config.cas_root, &agent);
+                    if !matches!(ended, Ok(false)) {
+                        if ended.is_ok() {
+                            self.clear_heartbeat_owner(&id).await;
+                        }
+                        self.kick_cloud_presence(String::new()).await;
+                        return;
+                    }
                     let short_id = id.chars().take(8).collect::<String>();
                     match evaluate_liveness(&agent, pid_alive, pid_matches_fingerprint) {
                         LivenessOutcome::NoPidRecorded => {
@@ -1918,11 +1943,7 @@ impl EmbeddedDaemon {
                                      heartbeat (cas-2749/cas-ea46/cas-3e56 liveness gate)"
                                 );
                                 let _ = store.mark_stale(&id);
-                                let mut guard = self.agent_id.write().await;
-                                if guard.as_deref() == Some(id.as_str()) {
-                                    *guard = None;
-                                }
-                                drop(guard);
+                                self.clear_heartbeat_owner(&id).await;
                                 self.kick_cloud_presence(String::new()).await;
                                 return;
                             }
@@ -1967,11 +1988,7 @@ impl EmbeddedDaemon {
                     }
                 }
                 if terminal {
-                    // Clear agent_id so we stop heartbeating on future ticks
-                    let mut guard = self.agent_id.write().await;
-                    if guard.as_deref() == Some(id.as_str()) {
-                        *guard = None;
-                    }
+                    self.clear_heartbeat_owner(&id).await;
                 } else if !succeeded {
                     tracing::error!(
                         agent_id = %id.chars().take(8).collect::<String>(),

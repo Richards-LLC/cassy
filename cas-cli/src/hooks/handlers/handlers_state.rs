@@ -248,6 +248,12 @@ pub(crate) fn cleanup_agent_leases_for_end(
         return Some(Vec::new());
     }
 
+    let end_reason = match end_reason.map(str::trim) {
+        None | Some("" | "unknown") if agent.role == crate::types::AgentRole::Supervisor => {
+            Some("session_end")
+        }
+        reason => reason,
+    };
     if let Err(error) = crate::supervisor_continuity::record_end(cas_root, &agent.id, end_reason) {
         tracing::error!(agent_id = %agent.id, %error, "SessionEnd handoff failed; preserving identity");
         return None;

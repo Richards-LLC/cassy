@@ -343,7 +343,8 @@ async fn cas_f707_daemon_retries_a_rejected_registration_and_reregisters_after_a
 
 #[tokio::test]
 async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
-    let (fx, daemon) = fixture("cas-571d").await;
+    let (mut fx, daemon) = fixture("cas-571d").await;
+    fx._env.set("CAS_AGENT_ROLE", "supervisor");
     let mut config = crate::config::Config::load(&fx.cas_root).unwrap();
     config.set("factory.slot_id", "second-supervisor").unwrap();
     config.save(&fx.cas_root).unwrap();
@@ -354,6 +355,7 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
     let mut agent = Agent::new(me.to_string(), "eager-sup".to_string());
     agent.role = AgentRole::Supervisor;
     agent.pid = Some(our_cc_pid());
+    agent.cc_session_id = Some("after-clear".into());
     store.register(&agent).unwrap();
 
     daemon.set_agent_id(me.to_string()).await;
@@ -369,6 +371,18 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         peer_ids(&fx.peer_root, "someone-else"),
         vec![(me.to_string(), Some("cas-571d".to_string()))]
     );
+
+    let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
+    crate::store::open_event_store(&fx.cas_root).unwrap();
+    registry.record_session_end(me, Some("transport_eof")).unwrap();
+    crate::cloud::shutdown::enqueue_supervisor_exit(&fx.cas_root, &agent);
+    store.unregister(me).unwrap();
+    let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
+    core.register_agent(me.into(), agent.name, None).unwrap();
+    let resumed = store.get(me).unwrap();
+    assert_eq!(resumed.cc_session_id.as_deref(), Some("after-clear"));
+    assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
+    assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Registered);
 }
 
 #[tokio::test]
@@ -397,6 +411,10 @@ async fn cas_f707_focus_epic_refreshes_the_registered_focus() {
     let record = presence::load(&fx.cas_root, me).unwrap();
     assert_eq!(record.state, PresenceState::Registered);
     assert_eq!(record.focus, None, "a cleared focus is pushed too");
+
+    let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
+    registry.record_session_end(me, Some("exit")).unwrap();
+    assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Failing);
 
     let state = fx.cloud.state();
     let focuses: Vec<Option<String>> = state
@@ -467,6 +485,29 @@ async fn cas_f707_eager_supervisor_then_session_start_registers_once() {
     assert_eq!(fx.cloud.state().heartbeats.last(), Some(&(me.to_string(), 404)));
     assert_eq!(fx.cloud.state().registrations.len(), 2);
     assert_eq!(peer_ids(&fx.peer_root, "someone-else").len(), 1);
+
+    let agents = open_agent_store(&fx.cas_root).unwrap();
+    let queued = agents.get(me).unwrap();
+    let registered = presence::load(&fx.cas_root, me).unwrap();
+    let coordinator = presence::project_coordinator(&fx.cas_root).unwrap();
+    Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path(format!("/api/agents/{me}/heartbeat")))
+        .respond_with(move |_: &Request| {
+            agents.mark_stale(me).unwrap();
+            ResponseTemplate::new(404).set_body_string("agent not found")
+        })
+        .with_priority(1)
+        .expect(1)
+        .mount(&fx._server)
+        .await;
+    for _ in 0..2 {
+        assert_eq!(
+            presence::tick(&coordinator, &fx.cas_root, &queued, Utc::now()),
+            presence::TickAction::Waiting
+        );
+    }
+    assert_eq!(fx.cloud.state().registrations.len(), 2);
+    assert_eq!(presence::load(&fx.cas_root, me).unwrap(), registered);
 }
 
 
@@ -878,8 +919,15 @@ async fn cas_4ac8_same_session_resume_can_end_again() {
         }
         let root = fx.cas_root.clone();
         tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
-            &crate::hooks::HookInput { session_id: id.into(), ..Default::default() }, Some(&root)))
-            .await.unwrap().unwrap();
+            &crate::hooks::HookInput {
+                session_id: id.into(),
+                reason: Some("exit".into()),
+                ..Default::default()
+            }, Some(&root))).await.unwrap().unwrap();
+        let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
+        assert!(core.register_agent(id.into(), original.name.clone(), None).is_err());
+        assert!(core.ensure_agent_active(id).is_err());
+        assert!(open_agent_store(&fx.cas_root).unwrap().get(id).is_err());
         let root = fx.cas_root.clone();
         let endpoint = fx._server.uri();
         tokio::task::spawn_blocking(move || {
@@ -908,10 +956,13 @@ async fn cas_4ac8_round3_clear_auto_reinsert_stays_ended() {
         &crate::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
     let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
+    assert!(core.register_agent(id.into(), "clearing".into(), None).is_err());
     core.ensure_agent_active(id).unwrap();
     daemon.await_cloud_presence().await;
     let row = crate::store::open_agent_store(&fx.cas_root).unwrap().get(id).unwrap();
     assert!(row.cc_session_id.is_none());
+    assert_eq!(row.status, AgentStatus::Shutdown);
+    assert!(cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap().session_end_recorded(id).unwrap());
     assert!(crate::cloud::shutdown::is_ended(&fx.cas_root, &row).unwrap());
     assert_eq!(fx.cloud.state().registrations.len(), 1, "automatic reinsertion must not register with Cloud");
 }
@@ -922,10 +973,16 @@ async fn cas_4ac8_round3_failed_unregister_real_start_is_new_incarnation() {
     let id = "failed-delete-resume";
     session_start(&daemon, id, "resuming").await;
     let agents = crate::store::open_agent_store(&fx.cas_root).unwrap();
-    // An interrupted cleanup can leave just the local SessionEnd receipt.
     let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
     registry.record_session_end(id, Some("exit")).unwrap();
     assert!(registry.session_end_recorded(id).unwrap());
+    let before = agents.get(id).unwrap().last_heartbeat;
+    heartbeat_tick(&daemon).await;
+    assert!(daemon.agent_id.read().await.is_none());
+    let unowned = daemon_for(&fx.cas_root);
+    heartbeat_tick(&unowned).await;
+    assert!(unowned.agent_id.read().await.is_none());
+    assert_eq!(agents.get(id).unwrap().last_heartbeat, before);
     let resumed = daemon_for(&fx.cas_root);
     session_start(&resumed, id, "resuming").await;
     assert!(!registry.session_end_recorded(id).unwrap());
@@ -1278,8 +1335,6 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     use crate::cloud::peers::{PeerDiscovery, discover_peers};
     use crate::mcp::server::CasCore;
 
-    // The front activates its candidate while the previous backend still owns
-    // the row. Isolate the one-shot harness binding in the candidate process.
     let Ok(previous) = std::env::var("CASSY_TEST_OLD_BACKEND") else {
         let mut old = Command::new("sh")
             .args(["-c", "read line || exit 0"])
@@ -1335,12 +1390,14 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     };
     assert!(live_ids().is_empty());
     let core = CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
-    for (status, session) in [
-        (AgentStatus::Stale, SESSION),
-        (AgentStatus::Shutdown, SESSION),
-        (AgentStatus::Active, "foreign"),
+    for (status, session, machine) in [
+        (AgentStatus::Stale, SESSION, prior.machine_id.clone()),
+        (AgentStatus::Shutdown, SESSION, prior.machine_id.clone()),
+        (AgentStatus::Active, "foreign", prior.machine_id.clone()),
+        (AgentStatus::Active, SESSION, Some("foreign-machine".into())),
     ] {
         let mut ineligible = prior.clone();
+        ineligible.machine_id = machine;
         ineligible.status = status;
         ineligible.factory_session = Some(session.into());
         store.update(&ineligible).unwrap();
@@ -1358,9 +1415,12 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     assert_eq!(store.get(id).unwrap().pid, Some(std::process::id()));
     assert_eq!(fx.cloud.state().heartbeats.last(), Some(&(id.into(), 200)));
     assert_eq!(live_ids(), [id]);
+    let coordinator = presence::project_coordinator(&fx.cas_root).unwrap();
+    assert_eq!(
+        presence::tick(&coordinator, &fx.cas_root, &prior, Utc::now()),
+        presence::TickAction::Waiting
+    );
 
-    // SessionEnd can fail after the durable receipt but before Cloud cleanup.
-    // Recreate that interruption while the previous sibling is still alive.
     store.update(&prior).unwrap();
     let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
     registry.record_session_end(id, Some("exit")).unwrap();

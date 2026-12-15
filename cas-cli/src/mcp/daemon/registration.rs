@@ -171,7 +171,9 @@ pub(crate) fn supervisor_session_ended(
 ) -> crate::store::Result<bool> {
     Ok(agent.role == AgentRole::Supervisor
         && (agent.status == AgentStatus::Shutdown
-            || cas_store::SqliteAgentStore::open(root)?.session_end_recorded(&agent.id)?))
+            || cas_store::SqliteAgentStore::open(root)?.session_end_recorded(&agent.id)?
+            || crate::cloud::shutdown::is_ended(root, agent)
+                .map_err(crate::store::StoreError::Other)?))
 }
 
 /// Inherited factory environment identifies a pane, not a nested harness.
@@ -228,9 +230,6 @@ pub(crate) fn ensure_factory_process_owner(
             "Factory identity {id} belongs to another machine"
         )));
     }
-    // A hot swap activates the candidate before retiring its sibling. For an
-    // unstamped harness the recorded PPID is one level above their shared
-    // front. Only the private control socket can bind that grandparent.
     #[cfg(unix)]
     if prior.role == AgentRole::Supervisor
         && prior.is_alive()
@@ -510,7 +509,8 @@ pub(super) fn register_session_start_identity(
     // active row for an ended incarnation. Its status is not a resume receipt.
     let ended = if let Ok(prior) = store.get(&agent.id) {
         supervisor_session_ended(cas_root, &prior)?
-            || (prior.cc_session_id.as_deref().is_none_or(|id| id == session_id)
+            || (prior.role != AgentRole::Supervisor
+                && prior.cc_session_id.as_deref().is_none_or(|id| id == session_id)
                 && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false))
     } else {
         false

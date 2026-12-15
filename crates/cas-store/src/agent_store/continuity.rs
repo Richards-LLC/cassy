@@ -428,15 +428,41 @@ impl SqliteAgentStore {
             .collect()
     }
 
-    /// Exact ID only. A successor can reuse a supervisor name or factory slot.
-    pub fn last_supervisor_end_reason(&self, id: &str) -> Result<Option<String>> {
+    /// Match the queued supervisor and its retirement receipt in one SQLite snapshot.
+    pub fn current_supervisor_registration(&self, agent: &Agent) -> Result<bool> {
         let conn = self.lock_conn()?;
         Ok(conn.query_row(
-            "SELECT reason FROM agent_session_ends WHERE agent_id=? AND role='supervisor'
+            "SELECT EXISTS(SELECT 1 FROM agents a
+             WHERE a.id=? AND a.role='supervisor' AND a.status IN ('active','idle')
+               AND a.registered_at=? AND a.cc_session_id IS ? AND a.factory_session IS ?
+               AND a.machine_id IS ? AND a.pid IS ? AND a.pid_starttime IS ?
+               AND NOT EXISTS (SELECT 1 FROM agent_session_ends e
+                               WHERE e.agent_id=a.id AND e.registered_at=a.registered_at))",
+            params![
+                agent.id, agent.registered_at.to_rfc3339(), agent.cc_session_id,
+                agent.factory_session, agent.machine_id, agent.pid,
+                agent.pid_starttime.map(|v| v as i64),
+            ],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Exact ID only. A successor can reuse a supervisor name or factory slot.
+    pub fn last_supervisor_end(&self, id: &str) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT reason,registered_at FROM agent_session_ends WHERE agent_id=? AND role='supervisor'
              ORDER BY ended_at DESC LIMIT 1",
             [id],
-            |row| row.get(0),
-        ).optional()?)
+            |row| Ok((row.get(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .map(|(reason, epoch)| {
+            Self::parse_datetime(&epoch)
+                .map(|at| (reason, at))
+                .ok_or_else(|| StoreError::Parse("invalid supervisor registration time".into()))
+        })
+        .transpose()
     }
 
     /// The harness session a retired agent row was last bound to. An MCP

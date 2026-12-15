@@ -645,28 +645,31 @@ impl CasCore {
         Ok(id)
     }
 
-    /// A transport shutdown also deletes the row. Only a harness exit requires
-    /// explicit SessionStart. Plain unregister has no observed exit reason.
-    fn check_deleted_supervisor(&self, id: &str) -> Result<(), McpError> {
-        let reason = cas_store::SqliteAgentStore::open(&self.cas_root)
-            .and_then(|store| store.last_supervisor_end_reason(id))
-            .map_err(|error| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!("Could not inspect supervisor exit: {error}")),
-                data: None,
-            })?;
-        match reason.as_deref() {
-            None | Some("unknown" | "transport_eof" | "front_eof" | "parent_watchdog") => Ok(()),
-            Some(_) => Err(Self::ended_supervisor_error()),
+    fn retired_supervisor_epoch(
+        &self,
+        agent: &crate::types::Agent,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
+        let retired = cas_store::SqliteAgentStore::open(&self.cas_root)
+            .and_then(|store| store.last_supervisor_end(&agent.id))
+            .map_err(Self::registration_error)?;
+        let Some((reason, epoch)) = retired else { return Ok(None) };
+        match reason.as_str() {
+            "transport_eof" | "front_eof" | "parent_watchdog" => Ok(None),
+            "unknown" if !crate::cloud::shutdown::is_ended(&self.cas_root, agent).unwrap_or(true) => Ok(None),
+            "session_end" | "unknown" => Ok(Some(epoch)),
+            _ => Err(Self::ended_supervisor_error()),
         }
     }
 
+    fn registration_error(error: crate::store::StoreError) -> McpError {
+        Self::error(
+            ErrorCode::INTERNAL_ERROR,
+            format!("Could not inspect existing registration: {error}"),
+        )
+    }
+
     fn ended_supervisor_error() -> McpError {
-        McpError {
-            code: ErrorCode::INVALID_REQUEST,
-            message: Cow::from("Ended supervisor requires a new SessionStart."),
-            data: None,
-        }
+        Self::error(ErrorCode::INVALID_REQUEST, "Ended supervisor requires a new SessionStart.")
     }
 
     /// Ensure agent is active, reviving if necessary
@@ -681,7 +684,7 @@ impl CasCore {
                 // A cached server-authenticated owner proves its own process;
                 // reviving status alone leaves the daemon reaping the exited
                 // child's PID on every heartbeat tick (cas-b815).
-                if self.has_server_internal_identity(agent_id)
+                let repair = self.has_server_internal_identity(agent_id)
                     && matches!(
                         crate::mcp::daemon::evaluate_liveness(
                             &agent,
@@ -689,8 +692,14 @@ impl CasCore {
                             crate::mcp::daemon::pid_matches_fingerprint,
                         ),
                         crate::mcp::daemon::LivenessOutcome::Dead { .. }
-                    )
+                    );
+                if (!repair && agent.is_alive())
+                    || crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &agent)
+                        .map_err(Self::registration_error)?
                 {
+                    return Ok(());
+                }
+                if repair {
                     let pid = std::process::id();
                     agent.pid = Some(pid);
                     crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
@@ -728,9 +737,7 @@ impl CasCore {
 
                 Ok(())
             }
-            Err(_) => {
-                // Agent doesn't exist - re-register it
-                self.check_deleted_supervisor(agent_id)?;
+            Err(crate::store::StoreError::NotFound(_)) => {
                 warn!(agent_id = %agent_id, "Re-registering missing agent");
                 let mut agent = crate::types::Agent::new(
                     agent_id.to_string(),
@@ -762,6 +769,12 @@ impl CasCore {
                     };
                 }
 
+                if let Some(epoch) = self.retired_supervisor_epoch(&agent)? {
+                    agent.registered_at = epoch;
+                    agent.last_heartbeat = epoch;
+                    agent.status = crate::types::AgentStatus::Shutdown;
+                    agent.role = crate::types::AgentRole::Supervisor;
+                }
                 crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
 
                 crate::mcp::daemon::register_with_role_reconciliation(
@@ -786,6 +799,7 @@ impl CasCore {
 
                 Ok(())
             }
+            Err(error) => Err(Self::registration_error(error)),
         }
     }
 
@@ -838,11 +852,6 @@ impl CasCore {
             AgentIdentitySource::PublicRegistration => role_hint.or(environment_role),
         };
 
-        let inspect_error = |error| McpError {
-            code: ErrorCode::INTERNAL_ERROR,
-            message: Cow::from(format!("Could not inspect existing registration: {error}")),
-            data: None,
-        };
         // A new transcript does not create a new supervisor in the same pane.
         // Only the authenticated caller's live, same-name process can rebind;
         // unrelated registrations and retired predecessors keep their identity.
@@ -864,7 +873,7 @@ impl CasCore {
                     .and_then(|_| self.resolve_registered_agent_id_read_only().ok()),
             };
             let existing = caller.as_deref()
-                .map(|id| agent_store.get(id)).transpose().map_err(inspect_error)?;
+                .map(|id| agent_store.get(id)).transpose().map_err(Self::registration_error)?;
             let harness = crate::agent_id::get_cc_pid_for_mcp();
             match existing.filter(|agent| {
                 // The row this call itself registered (session_start writes
@@ -879,7 +888,7 @@ impl CasCore {
             }) {
                 Some(agent) => {
                     let ended = crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &agent)
-                        .map_err(inspect_error)?;
+                        .map_err(Self::registration_error)?;
                     (!ended).then_some(agent)
                 }
                 None => None,
@@ -966,27 +975,30 @@ impl CasCore {
         // mirror) back at the pre-clear transcript.
         // The previous MCP's end deletes the row, so a reconnect that finds
         // none resumes the session that row had been rebound to (GH #1829).
-        let prior_session = if source == AgentIdentitySource::ServerInternal {
-            match agent_store.get(&canonical_id) {
-                Ok(prior) => {
-                    if crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &prior)
-                        .map_err(inspect_error)?
-                    {
-                        return Err(Self::ended_supervisor_error());
-                    }
-                    prior.cc_session_id
+        let bootstrap = source == AgentIdentitySource::ServerInternal;
+        let prior_session = match agent_store.get(&canonical_id) {
+            Ok(prior) => {
+                if crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &prior)
+                    .map_err(Self::registration_error)?
+                {
+                    return Err(Self::ended_supervisor_error());
                 }
-                Err(crate::store::StoreError::NotFound(_)) => {
-                    self.check_deleted_supervisor(&canonical_id)?;
+                bootstrap.then_some(prior.cc_session_id).flatten()
+            }
+            Err(crate::store::StoreError::NotFound(_)) => {
+                if self.retired_supervisor_epoch(&agent)?.is_some() {
+                    return Err(Self::ended_supervisor_error());
+                }
+                if bootstrap {
                     cas_store::SqliteAgentStore::open(&self.cas_root)
                         .and_then(|store| store.retired_cc_session_id(&canonical_id))
                         .ok()
                         .flatten()
+                } else {
+                    None
                 }
-                Err(error) => return Err(inspect_error(error)),
             }
-        } else {
-            None
+            Err(error) => return Err(Self::registration_error(error)),
         };
         agent.cc_session_id = prior_session.or_else(|| Some(session_id.clone()));
 

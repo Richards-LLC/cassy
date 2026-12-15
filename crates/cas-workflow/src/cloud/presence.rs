@@ -32,6 +32,7 @@ pub const PRESENCE_DIR: &str = "cloud_presence";
 /// Per-request cap for presence calls, so a slow cloud never holds a
 /// heartbeat tick for the coordinator's default thirty seconds.
 pub const PRESENCE_TIMEOUT: Duration = Duration::from_secs(10);
+const INACTIVE_SUPERVISOR: &str = "supervisor registration is no longer active or current";
 const SESSION_ENDED_CAUSE: &str = "session ended; cloud shutdown pending or completed";
 /// Backoff after the second consecutive failure; it doubles from here.
 pub const BACKOFF_BASE_SECS: i64 = 30;
@@ -280,36 +281,25 @@ pub fn register_now(
 
 /// A queued push or heartbeat can outlive the registration that scheduled it.
 /// Recheck under the publication lease, including before a 404 retry.
-fn publication_blocked(
+fn publication_blocker(
     root: &Path,
     agent: &Agent,
     now: DateTime<Utc>,
     shutdown: &mut super::shutdown::Snapshot,
-) -> Result<bool, String> {
-    use cas_store::{AgentStore, SqliteAgentStore};
-
+) -> Result<Option<&'static str>, String> {
     shutdown.refresh_after_lease(root);
     if shutdown.is_ended(root, agent, now)? {
-        return Ok(true);
+        return Ok(Some(SESSION_ENDED_CAUSE));
     }
-    if agent.role != crate::types::AgentRole::Supervisor {
-        return Ok(false);
+    if agent.role == crate::types::AgentRole::Supervisor
+        && root.join("cas.db").try_exists().map_err(|error| error.to_string())?
+        && !cas_store::SqliteAgentStore::open(root)
+            .and_then(|store| store.current_supervisor_registration(agent))
+            .map_err(|error| error.to_string())?
+    {
+        return Ok(Some(INACTIVE_SUPERVISOR));
     }
-    let store = SqliteAgentStore::open(root).map_err(|error| error.to_string())?;
-    let current = match store.get(&agent.id) {
-        Ok(current) => current,
-        Err(cas_store::StoreError::NotFound(_)) => return Ok(true),
-        Err(error) => return Err(error.to_string()),
-    };
-    Ok(!current.is_alive()
-        || current.role != agent.role
-        || current.registered_at != agent.registered_at
-        || current.cc_session_id != agent.cc_session_id
-        || current.factory_session != agent.factory_session
-        || current.machine_id != agent.machine_id
-        || current.pid != agent.pid
-        || current.pid_starttime != agent.pid_starttime
-        || store.session_end_recorded(&agent.id).map_err(|error| error.to_string())?)
+    Ok(None)
 }
 
 fn register_with_shutdown(
@@ -338,15 +328,14 @@ fn register_with_shutdown(
             );
         }
     };
-    let cause = match publication_blocked(cas_root, agent, now, shutdown) {
-        Ok(false) => None,
-        Ok(true) => Some(SESSION_ENDED_CAUSE.into()),
-        Err(error) => Some(error),
-    };
-    if let Some(cause) = cause {
-        let record = failing(None, &agent.id, cause, now);
-        save(cas_root, &record);
-        return record;
+    match publication_blocker(cas_root, agent, now, shutdown) {
+        Ok(None) => {}
+        Ok(Some(cause)) => return failing(None, &agent.id, cause.into(), now),
+        Err(error) => {
+            let record = failing(None, &agent.id, error, now);
+            save(cas_root, &record);
+            return record;
+        }
     }
     let previous =
         load(cas_root, &agent.id).filter(|record| record.last_attempt_at >= agent.registered_at);
@@ -453,7 +442,8 @@ pub fn tick_with_shutdown(
     }
     let outcome = |record: PresenceRecord, ok: TickAction| match record.state {
         PresenceState::Registered => ok,
-        PresenceState::Failing if record.cause.as_deref() == Some(SESSION_ENDED_CAUSE) => {
+        PresenceState::Failing
+            if matches!(record.cause.as_deref(), Some(SESSION_ENDED_CAUSE | INACTIVE_SUPERVISOR)) => {
             TickAction::Waiting
         }
         PresenceState::Failing => TickAction::Failed(record.cause.unwrap_or_default()),
@@ -496,9 +486,9 @@ pub fn tick_with_shutdown(
             Ok(None) => return TickAction::Waiting,
             Err(error) => return TickAction::Failed(format!("cloud presence lease: {error}")),
         };
-        match publication_blocked(cas_root, agent, now, shutdown) {
-            Ok(true) => return TickAction::Waiting,
-            Ok(false) => {}
+        match publication_blocker(cas_root, agent, now, shutdown) {
+            Ok(Some(_)) => return TickAction::Waiting,
+            Ok(None) => {}
             Err(cause) => return TickAction::Failed(cause),
         }
         coordinator.heartbeat_presence(&agent.id, Some(&metadata))

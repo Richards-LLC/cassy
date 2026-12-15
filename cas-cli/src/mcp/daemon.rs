@@ -372,9 +372,6 @@ impl EmbeddedDaemon {
                     let Ok(agent) = store.get(&agent_id) else {
                         continue;
                     };
-                    if supervisor_session_ended(&cas_root, &agent).unwrap_or(true) {
-                        continue;
-                    }
                     let short: String = agent_id.chars().take(8).collect();
                     match crate::cloud::presence::tick_with_shutdown(
                         &coordinator,

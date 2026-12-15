@@ -645,6 +645,30 @@ impl CasCore {
         Ok(id)
     }
 
+    /// A transport shutdown also deletes the row. Only a harness exit requires
+    /// explicit SessionStart. Plain unregister has no observed exit reason.
+    fn check_deleted_supervisor(&self, id: &str) -> Result<(), McpError> {
+        let reason = cas_store::SqliteAgentStore::open(&self.cas_root)
+            .and_then(|store| store.last_supervisor_end_reason(id))
+            .map_err(|error| McpError {
+                code: ErrorCode::INTERNAL_ERROR,
+                message: Cow::from(format!("Could not inspect supervisor exit: {error}")),
+                data: None,
+            })?;
+        match reason.as_deref() {
+            None | Some("unknown" | "transport_eof" | "front_eof" | "parent_watchdog") => Ok(()),
+            Some(_) => Err(Self::ended_supervisor_error()),
+        }
+    }
+
+    fn ended_supervisor_error() -> McpError {
+        McpError {
+            code: ErrorCode::INVALID_REQUEST,
+            message: Cow::from("Ended supervisor requires a new SessionStart."),
+            data: None,
+        }
+    }
+
     /// Ensure agent is active, reviving if necessary
     ///
     /// Called from get_agent_id() to auto-revive stale/shutdown agents on MCP tool use.
@@ -706,6 +730,7 @@ impl CasCore {
             }
             Err(_) => {
                 // Agent doesn't exist - re-register it
+                self.check_deleted_supervisor(agent_id)?;
                 warn!(agent_id = %agent_id, "Re-registering missing agent");
                 let mut agent = crate::types::Agent::new(
                     agent_id.to_string(),
@@ -947,18 +972,17 @@ impl CasCore {
                     if crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &prior)
                         .map_err(inspect_error)?
                     {
-                        return Err(McpError {
-                            code: ErrorCode::INVALID_REQUEST,
-                            message: Cow::from("Ended supervisor requires a new SessionStart."),
-                            data: None,
-                        });
+                        return Err(Self::ended_supervisor_error());
                     }
                     prior.cc_session_id
                 }
-                Err(crate::store::StoreError::NotFound(_)) => cas_store::SqliteAgentStore::open(&self.cas_root)
-                    .and_then(|store| store.retired_cc_session_id(&canonical_id))
-                    .ok()
-                    .flatten(),
+                Err(crate::store::StoreError::NotFound(_)) => {
+                    self.check_deleted_supervisor(&canonical_id)?;
+                    cas_store::SqliteAgentStore::open(&self.cas_root)
+                        .and_then(|store| store.retired_cc_session_id(&canonical_id))
+                        .ok()
+                        .flatten()
+                }
                 Err(error) => return Err(inspect_error(error)),
             }
         } else {

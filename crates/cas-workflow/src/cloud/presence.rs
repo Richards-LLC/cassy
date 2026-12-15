@@ -278,6 +278,40 @@ pub fn register_now(
     )
 }
 
+/// A queued push or heartbeat can outlive the registration that scheduled it.
+/// Recheck under the publication lease, including before a 404 retry.
+fn publication_blocked(
+    root: &Path,
+    agent: &Agent,
+    now: DateTime<Utc>,
+    shutdown: &mut super::shutdown::Snapshot,
+) -> Result<bool, String> {
+    use cas_store::{AgentStore, SqliteAgentStore};
+
+    shutdown.refresh_after_lease(root);
+    if shutdown.is_ended(root, agent, now)? {
+        return Ok(true);
+    }
+    if agent.role != crate::types::AgentRole::Supervisor {
+        return Ok(false);
+    }
+    let store = SqliteAgentStore::open(root).map_err(|error| error.to_string())?;
+    let current = match store.get(&agent.id) {
+        Ok(current) => current,
+        Err(cas_store::StoreError::NotFound(_)) => return Ok(true),
+        Err(error) => return Err(error.to_string()),
+    };
+    Ok(!current.is_alive()
+        || current.role != agent.role
+        || current.registered_at != agent.registered_at
+        || current.cc_session_id != agent.cc_session_id
+        || current.factory_session != agent.factory_session
+        || current.machine_id != agent.machine_id
+        || current.pid != agent.pid
+        || current.pid_starttime != agent.pid_starttime
+        || store.session_end_recorded(&agent.id).map_err(|error| error.to_string())?)
+}
+
 fn register_with_shutdown(
     coordinator: &CloudCoordinator,
     cas_root: &Path,
@@ -304,8 +338,7 @@ fn register_with_shutdown(
             );
         }
     };
-    shutdown.refresh_after_lease(cas_root);
-    let cause = match shutdown.is_ended(cas_root, agent, now) {
+    let cause = match publication_blocked(cas_root, agent, now, shutdown) {
         Ok(false) => None,
         Ok(true) => Some(SESSION_ENDED_CAUSE.into()),
         Err(error) => Some(error),
@@ -463,8 +496,7 @@ pub fn tick_with_shutdown(
             Ok(None) => return TickAction::Waiting,
             Err(error) => return TickAction::Failed(format!("cloud presence lease: {error}")),
         };
-        shutdown.refresh_after_lease(cas_root);
-        match shutdown.is_ended(cas_root, agent, now) {
+        match publication_blocked(cas_root, agent, now, shutdown) {
             Ok(true) => return TickAction::Waiting,
             Ok(false) => {}
             Err(cause) => return TickAction::Failed(cause),

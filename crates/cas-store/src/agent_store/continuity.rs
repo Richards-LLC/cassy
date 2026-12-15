@@ -428,6 +428,17 @@ impl SqliteAgentStore {
             .collect()
     }
 
+    /// Exact ID only. A successor can reuse a supervisor name or factory slot.
+    pub fn last_supervisor_end_reason(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.lock_conn()?;
+        Ok(conn.query_row(
+            "SELECT reason FROM agent_session_ends WHERE agent_id=? AND role='supervisor'
+             ORDER BY ended_at DESC LIMIT 1",
+            [id],
+            |row| row.get(0),
+        ).optional()?)
+    }
+
     /// The harness session a retired agent row was last bound to. An MCP
     /// reconnect deletes the row at the old process's end, so the new process
     /// would otherwise fall back to the launch session and lose a `/clear`

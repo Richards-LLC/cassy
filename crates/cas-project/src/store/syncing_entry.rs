@@ -62,6 +62,13 @@ impl SyncingEntryStore {
         self
     }
 
+    /// Queue the row as committed, whether or not it is archived by now.
+    fn queue_persisted(&self, id: &str) -> Result<()> {
+        let persisted = self.inner.get(id).or_else(|_| self.inner.get_archived(id))?;
+        self.queue_upsert(&persisted);
+        Ok(())
+    }
+
     fn queue_upsert(&self, entry: &Entry) {
         if is_user_prompt(entry) {
             let _ = self
@@ -184,33 +191,26 @@ impl Store for SyncingEntryStore {
             .is_ok_and(|before| is_access_metadata_only_update(&before, entry));
         self.inner.update(entry)?;
         if !access_metadata_only {
-            // The write may have archived the row. Active-only reads exclude
-            // it and would report an error after the local mutation committed.
-            let persisted = if entry.archived {
-                self.inner.get_archived(&entry.id)?
-            } else {
-                self.inner.get(&entry.id)?
-            };
-            self.queue_upsert(&persisted);
+            self.queue_persisted(&entry.id)?;
         }
         Ok(())
+    }
+
+    fn update_explicit(&self, entry: &Entry) -> Result<()> {
+        self.inner.update_explicit(entry)?;
+        self.queue_persisted(&entry.id)
     }
 
     fn update_if_unmodified(
         &self,
         entry: &Entry,
         expected_updated_at: chrono::DateTime<chrono::Utc>,
-    ) -> Result<bool> {
-        if !self.inner.update_if_unmodified(entry, expected_updated_at)? {
-            return Ok(false);
+    ) -> Result<Option<(chrono::DateTime<chrono::Utc>, Entry)>> {
+        let written = self.inner.update_if_unmodified(entry, expected_updated_at)?;
+        if let Some((_, persisted)) = &written {
+            self.queue_upsert(persisted);
         }
-        let persisted = if entry.archived {
-            self.inner.get_archived(&entry.id)?
-        } else {
-            self.inner.get(&entry.id)?
-        };
-        self.queue_upsert(&persisted);
-        Ok(true)
+        Ok(written)
     }
 
     fn delete(&self, id: &str) -> Result<()> {
@@ -350,6 +350,7 @@ impl Store for SyncingEntryStore {
 mod tests {
     use crate::store::SqliteStore;
     use crate::store::syncing_entry::*;
+    use cas_types::MemoryTier;
     use tempfile::TempDir;
 
     fn create_test_store() -> (TempDir, SyncingEntryStore) {
@@ -454,22 +455,48 @@ mod tests {
         assert!(revision > entry.created);
         queue.clear().unwrap();
         entry.content = "Stale content".to_string();
-        assert!(!store.update_if_unmodified(&entry, entry.created).unwrap());
+        assert!(store.update_if_unmodified(&entry, entry.created).unwrap().is_none());
         assert!(queue.pending(10, 5).unwrap().is_empty());
         entry.content = "Merged content".to_string();
-        assert!(store.update_if_unmodified(&entry, revision).unwrap());
+        let (merged_at, _) = store.update_if_unmodified(&entry, revision).unwrap().unwrap();
         let pending = queue.pending(10, 5).unwrap();
         assert_eq!(pending.len(), 1);
         assert!(pending[0].payload.as_ref().unwrap().contains("Merged content"));
-        let merged_at = store.recent_timestamp(&entry).unwrap();
+        assert_eq!(store.recent_timestamp(&entry).unwrap(), merged_at);
         assert_eq!(store.recent_ranked(1).unwrap()[0].0, merged_at);
 
-        // An archive between read and merge is a conflict, not a failure
-        // after the write commits, and nothing is queued.
-        store.archive(&entry.id).unwrap();
+        // An explicit tier change advances the inner revision and is queued.
+        queue.clear().unwrap();
+        entry.memory_tier = MemoryTier::Cold;
+        store.update_explicit(&entry).unwrap();
+        let tiered_at = store.recent_timestamp(&entry).unwrap();
+        assert!(tiered_at > merged_at);
+        assert_eq!(queue.pending(10, 5).unwrap().len(), 1);
+
+        // An archive landing as the merge commits: the wrapper queues the row
+        // the write returned rather than failing an active-only reload.
+        rusqlite::Connection::open(temp.path().join("cas.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER archive_on_merge AFTER UPDATE OF content ON entries
+                 BEGIN UPDATE entries SET archived = 1 WHERE id = NEW.id; END",
+            )
+            .unwrap();
+        queue.clear().unwrap();
+        entry.content = "Merged as archived".to_string();
+        let (archived_at, persisted) =
+            store.update_if_unmodified(&entry, tiered_at).unwrap().unwrap();
+        assert!(persisted.archived);
+        let pending = queue.pending(10, 5).unwrap();
+        let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
+        assert!(payload.archived);
+        assert_eq!(payload.content, "Merged as archived");
+
+        // A merge from a caller that read the row active is now a conflict,
+        // and nothing is queued.
         queue.clear().unwrap();
         entry.content = "Merged after archive".to_string();
-        assert!(!store.update_if_unmodified(&entry, merged_at).unwrap());
+        assert!(store.update_if_unmodified(&entry, archived_at).unwrap().is_none());
         assert!(queue.pending(10, 5).unwrap().is_empty());
     }
 

@@ -631,7 +631,7 @@ impl CasCore {
                         existing.expire_if_superseded(Utc::now());
                         existing.pending_embedding = true;
 
-                        if !store
+                        let Some((updated_at, merged)) = store
                             .update_if_unmodified(&existing, expected)
                             .map_err(|e| McpError {
                                 code: ErrorCode::INTERNAL_ERROR,
@@ -640,7 +640,7 @@ impl CasCore {
                                 )),
                                 data: None,
                             })?
-                        {
+                        else {
                             let actual =
                                 store.recent_timestamp(&existing).map_err(|e| McpError {
                                     code: ErrorCode::INTERNAL_ERROR,
@@ -659,30 +659,22 @@ impl CasCore {
                                 "Autofix merge conflict: the overlapping memory changed; reload it and retry.".to_string(),
                                 true,
                             ));
-                        }
+                        };
 
-                        let updated_at =
-                            store.recent_timestamp(&existing).map_err(|e| McpError {
-                                code: ErrorCode::INTERNAL_ERROR,
-                                message: Cow::from(format!(
-                                    "Failed to read merged memory revision: {e}"
-                                )),
-                                data: None,
-                            })?;
                         if let Ok(search) = self.open_search_index() {
-                            let _ = search.index_entry(&existing);
+                            let _ = search.index_entry(&merged);
                         }
                         let response = MemoryRememberResponse::Merged {
-                            slug: existing.id.clone(),
+                            slug: merged.id.clone(),
                             receipt: MemoryMergeReceipt {
-                                merged_into: existing.id.clone(),
+                                merged_into: merged.id.clone(),
                                 expected_updated_at: expected.to_rfc3339(),
                                 updated_at: updated_at.to_rfc3339(),
                             },
                         };
                         return Ok(build_remember_result(
                             &response,
-                            format!("Merged into existing entry: {}", existing.id),
+                            format!("Merged into existing entry: {}", merged.id),
                             false,
                         ));
                     }

@@ -26,7 +26,11 @@ impl Store for SqliteStore {
     }
 
     fn update(&self, entry: &Entry) -> Result<()> {
-        self.store_update(entry)
+        self.store_update(entry, false)
+    }
+
+    fn update_explicit(&self, entry: &Entry) -> Result<()> {
+        self.store_update(entry, true)
     }
 
     fn record_recall_access(&self, id: &str, promote: bool) -> Result<()> {
@@ -46,7 +50,7 @@ impl Store for SqliteStore {
         &self,
         entry: &Entry,
         expected_updated_at: DateTime<Utc>,
-    ) -> Result<bool> {
+    ) -> Result<Option<(DateTime<Utc>, Entry)>> {
         self.store_update_if_unmodified(entry, expected_updated_at)
     }
 

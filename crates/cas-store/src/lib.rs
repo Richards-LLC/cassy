@@ -439,20 +439,29 @@ pub trait Store: Send + Sync {
         self.update(&entry)
     }
 
+    /// Write an explicit user change, such as a tier the user set. Unlike
+    /// [`Store::update`], it always advances the revision, so cloud conflict
+    /// resolution keeps it over an older remote snapshot even when only
+    /// maintenance fields changed.
+    fn update_explicit(&self, entry: &Entry) -> Result<()> {
+        self.update(entry)
+    }
+
     /// Update an entry only if its current lifecycle timestamp still equals
-    /// `expected_updated_at`. SQLite overrides this with a single conditional
-    /// write; the legacy fallback preserves the precondition for backends
-    /// without update metadata.
+    /// `expected_updated_at`. On success, returns the new revision with the
+    /// row as written; `None` is an optimistic-concurrency conflict. SQLite
+    /// overrides this with a single conditional write; the legacy fallback
+    /// preserves the precondition for backends without update metadata.
     fn update_if_unmodified(
         &self,
         entry: &Entry,
         expected_updated_at: DateTime<Utc>,
-    ) -> Result<bool> {
+    ) -> Result<Option<(DateTime<Utc>, Entry)>> {
         if self.recent_timestamp(entry)? != expected_updated_at {
-            return Ok(false);
+            return Ok(None);
         }
         self.update(entry)?;
-        Ok(true)
+        Ok(Some((self.recent_timestamp(entry)?, entry.clone())))
     }
 
     /// Delete an entry

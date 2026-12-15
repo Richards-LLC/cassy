@@ -80,7 +80,7 @@ fn load_state(cas_root: &Path, session: &str) -> State {
         .unwrap_or_default()
 }
 
-pub fn save_state(cas_root: &Path, session: &str, state: &State) {
+fn save_state(cas_root: &Path, session: &str, state: &State) {
     let path = state_path(cas_root, session);
     let written = path
         .parent()
@@ -419,6 +419,13 @@ pub(crate) fn morning_report(
     state.last_report = Some(local.date_naive());
     save_state(cas_root, session, &state);
     Some(report)
+}
+
+/// `save_state` for the `cas` application's tests, which seed a session's
+/// autostaff state before a pass.
+#[cfg(any(test, feature = "test-support"))]
+pub fn save_state_for_test(cas_root: &Path, session: &str, state: &State) {
+    save_state(cas_root, session, state);
 }
 
 /// `morning_report` with stand-in GitHub counts, for the `cas`

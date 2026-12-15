@@ -316,7 +316,7 @@ async fn h1_real_daemon_connector_transforms_welcome_preserves_output_and_one_up
             vec![b"scrollback\n".to_vec()],
         )])),
         protocol_version: PROTOCOL_VERSION,
-        capabilities: Application::daemon_capabilities(),
+        capabilities: factory_test_host().daemon_capabilities(),
         pane_bootstrap: vec![PaneBootstrap {
             pane_id: "worker-1".into(),
             epoch: 1_723_456_789_012,

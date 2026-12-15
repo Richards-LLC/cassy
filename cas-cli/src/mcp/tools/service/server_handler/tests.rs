@@ -614,7 +614,7 @@ async fn isolated_spawn_deadline_reconciles_one_queue_admission_cas_b5f3() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_scoped_spawn_can_restaff_after_shutdown_cas_3a51() {
-    use crate::mcp::tools::{Application, FactoryTestHooks};
+    use crate::mcp::tools::Application;
     use cas_store::{SpawnLifecycleState, SpawnRequest};
     use std::time::Duration;
 

@@ -9,7 +9,7 @@
 use super::*;
 use std::io::Write;
 use std::path::{Path as FsPath, PathBuf};
-use crate::hub::factory_hooks::HubOpsHooks;
+use crate::hub::factory_hooks::ops_host;
 use crate::hub::secret_auto_delete::{self, AutoDelete};
 
 /// One pasted credential, with JSON overhead. Bounded before parsing.
@@ -219,13 +219,13 @@ fn save(
         .filter(|row| {
             row.source == "supervisor"
                 && row.target.eq_ignore_ascii_case("operator")
-                && row.kind.as_deref() == Some(Application::secret_turn_kind())
+                && row.kind.as_deref() == Some(factory_host().secret_turn_kind())
                 && row.factory_session.as_deref() == Some(session)
                 && row.acked_at.is_none()
         })
         .ok_or(Refusal::NotOpen)?;
     let name = request.summary.as_deref().map(str::trim).unwrap_or_default().to_owned();
-    if !Application::valid_secret_name(&name) {
+    if !factory_host().valid_secret_name(&name) {
         return Err(Refusal::NotOpen);
     }
     let (outcome, text, summary) = match value {
@@ -278,7 +278,7 @@ fn save(
         .filter(|row| row.id != notification_id && key.is_some() && cas_store::secret_request_key(row) == key)
         .map(|row| row.id)
         .collect();
-    let reply = Application::enqueue_supervisor_receipt(
+    let reply = ops_host().enqueue_supervisor_receipt(
         &cas_dir, session, &text, &summary, Some(notification_id), attribution,
     )
     .map_err(Refusal::Storage)?;
@@ -293,7 +293,7 @@ fn save(
         tracing::warn!(%error, %session, notification_id, "cas-2f55: after-use secret could not bind its reply");
     }
     if matches!(reply, cas_store::EnqueueOutcome::Created(_)) {
-        Application::wake_daemon_after_enqueue(&cas_dir);
+        factory_host().wake_daemon_after_enqueue(&cas_dir);
     }
     Ok((name, outcome))
 }

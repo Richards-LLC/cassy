@@ -97,7 +97,7 @@ pub fn ingest(root: &Path, recipient: &Agent, message: &ClaimedPeerMessage) -> R
     let Some(latest) = parked(&task)? else { return Err("Remote park has not synced yet; admission will retry".into()) };
     // G-113: a re-seal for the current owner can arrive before its note replaces the old seal.
     if latest != *park && park.rebinds(&latest) && park.owned(&tasks.get(&park.train).map_err(|e| e.to_string())?)? {
-        return Err("Re-sealed remote park has not synced yet; admission will retry".into());
+        return Err("TRAIN_PARK_RESEAL_PENDING: re-sealed remote park has not synced yet; admission will retry".into());
     }
     if !park.scope(root, &task)? { return reject; }
     let directory = WorkerDirectory::load(root, &recipient.id)?;
@@ -215,7 +215,7 @@ pub fn reseal_adopted(root: &Path) -> Vec<String> {
     };
     match crate::store::open_task_store_local(root).map_err(|e| e.to_string())
         .and_then(|tasks| tasks.list(Some(TaskStatus::AwaitingMerge)).map_err(|e| e.to_string())) {
-        Ok(parked) => parked.iter().filter_map(|task| reseal(task).err().map(|error| format!("{}: {error}", task.id))).collect(),
+        Ok(tasks) => tasks.iter().filter_map(|task| reseal(task).err().map(|error| format!("{}: {error}", task.id))).collect(),
         Err(error) => vec![error],
     }
 }

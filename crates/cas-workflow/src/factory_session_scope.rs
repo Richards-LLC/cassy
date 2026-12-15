@@ -50,21 +50,19 @@ pub fn owner_generation(train: &str, owner: &str) -> String {
 /// routing already continues. Adopting a train onto any other supervisor
 /// keeps invalidating parks sealed for the previous owner.
 pub fn continues_owner(agents: &[crate::cloud::AgentInfo], predecessor: &str, successor: &str, now: DateTime<Utc>) -> bool {
+    use crate::cloud::AgentInfo;
     use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_HARNESS_AUTH_FAILED, META_ROLE, PEER_LIVE_SECS};
-    let meta = |agent: &crate::cloud::AgentInfo, key: &str| agent.metadata.get(key).map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    let live = |agent: &crate::cloud::AgentInfo| !matches!(agent.status.as_str(), "shutdown" | "stale")
+    let text = |value: Option<&str>| value.map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
+    let meta = |agent: &AgentInfo, key: &str| text(agent.metadata.get(key).map(String::as_str));
+    let live = |agent: &AgentInfo| !matches!(agent.status.as_str(), "shutdown" | "stale")
         && meta(agent, META_HARNESS_AUTH_FAILED).is_none()
         && DateTime::parse_from_rfc3339(&agent.last_heartbeat)
             .is_ok_and(|seen| (now - seen.with_timezone(&Utc)).num_seconds() <= PEER_LIVE_SECS);
-    let slot = |agent: &crate::cloud::AgentInfo| Some((
-        (meta(agent, META_ROLE)? == "supervisor").then_some(())?,
-        agent.user_id.as_deref().map(str::trim).filter(|user| !user.is_empty())?.to_string(),
-        agent.machine_id.as_deref().map(str::trim).filter(|machine| !machine.is_empty())?.to_string(),
-        meta(agent, META_FACTORY_SESSION)?,
-        crate::cloud::normalize_project_canonical_id(&meta(agent, META_CANONICAL_ID)?)?,
-        agent.name.trim().to_ascii_lowercase(),
-    ));
+    let slot = |agent: &AgentInfo| -> Option<[String; 5]> {
+        (meta(agent, META_ROLE)?.as_str() == "supervisor").then_some(())?;
+        Some([text(agent.user_id.as_deref())?, text(agent.machine_id.as_deref())?, meta(agent, META_FACTORY_SESSION)?,
+            crate::cloud::normalize_project_canonical_id(&meta(agent, META_CANONICAL_ID)?)?, agent.name.trim().to_ascii_lowercase()])
+    };
     let Some(old) = agents.iter().find(|agent| agent.id == predecessor).filter(|&old| !live(old)) else { return false };
     let Some(held) = slot(old) else { return false };
     let holders = agents.iter().filter(|&agent| live(agent) && slot(agent).as_ref() == Some(&held)).collect::<Vec<_>>();

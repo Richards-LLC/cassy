@@ -35,7 +35,6 @@ impl WorkerDirectory {
         // slot successor that adopted their train.
         let mut ended = peers::repo_ended_peers(&agents, &repo, &aliases, None, now);
         ended.retain(|old| supervisors.iter().any(|new| crate::factory_session_scope::continues_owner(&agents, &old.agent_id, &new.agent_id, now)));
-        peers::mark_own(&mut ended, Some(&owner));
         let roster = supervisors.iter().chain(&ended).cloned().collect::<Vec<_>>();
         let workers = peers_detail::live_peer_workers(&roster, &agents, &aliases, now)
             .into_iter().filter(|worker| agents.iter().any(|a| a.id == worker.agent_id

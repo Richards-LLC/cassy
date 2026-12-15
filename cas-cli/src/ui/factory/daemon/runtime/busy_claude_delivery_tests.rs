@@ -3,6 +3,7 @@
 //! The pane-silence gate decides only whether the daemon types a PTY nudge.
 //! The Teams inbox write, and the row's visibility at the worker's next tool
 //! boundary, must not wait on it.
+use super::test_mcp_hooks::{DaemonTestMcpHooks, TestApp};
 use std::time::{Duration, Instant};
 
 use cas_store::PromptQueueStore;
@@ -423,12 +424,7 @@ async fn ct2_p1_send_returns_named_outcome() {
         queue.enqueue_with_session("supervisor", "unregistered", "backlog", SESSION).unwrap();
     }
     assert!(queue.pending_count().unwrap() > 10);
-    let core = crate::mcp::CasCore::with_daemon(factory.cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing("supervisor-id".into());
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::tools::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::tools::CasService::new(core);
+    let service = TestApp::service_for(&factory.cas_dir, "supervisor-id".into());
     // The running daemon listens on its notify socket.
     let _socket = cas_factory::DaemonNotifier::bind(&factory.cas_dir).unwrap();
     let request: cas_mcp::types::CoordinationRequest = serde_json::from_value(serde_json::json!({
@@ -439,7 +435,7 @@ async fn ct2_p1_send_returns_named_outcome() {
     }))
     .unwrap();
 
-    let send = service.coordination(Parameters(request));
+    let send = TestApp::coordination(&service, Parameters(request));
     let daemon = &mut factory.daemon;
     let passes = async {
         for _ in 0..200 {
@@ -504,12 +500,7 @@ async fn urgent_send_to_a_worker_mid_tool_call_reports_the_hold_gh2275() {
     ])
     .await;
     factory.tool_call_in_flight();
-    let core = crate::mcp::CasCore::with_daemon(factory.cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing("supervisor-id".into());
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::tools::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::tools::CasService::new(core);
+    let service = TestApp::service_for(&factory.cas_dir, "supervisor-id".into());
     let _socket = cas_factory::DaemonNotifier::bind(&factory.cas_dir).unwrap();
     let request: cas_mcp::types::CoordinationRequest = serde_json::from_value(serde_json::json!({
         "action": "message",
@@ -520,7 +511,7 @@ async fn urgent_send_to_a_worker_mid_tool_call_reports_the_hold_gh2275() {
     }))
     .unwrap();
     let queue = factory.queue();
-    let send = service.coordination(Parameters(request));
+    let send = TestApp::coordination(&service, Parameters(request));
     let daemon = &mut factory.daemon;
     let passes = async {
         for _ in 0..1500 {

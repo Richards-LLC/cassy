@@ -17,15 +17,16 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use crate::bounded_process::Command;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use cas_runtime::bounded_process::Command;
 use serde::{Deserialize, Serialize};
 
+use super::ops::{Host, ThemeFixyHost};
 use super::render::{self, Line};
 use super::store::ThemeChoice;
 use super::{PairCheck, PairKind, Scheme, skin};
@@ -121,7 +122,7 @@ fn unavailable(why: impl Into<String>, fix: impl Into<String>) -> CapturesUnavai
 /// where the theme needs one and the verdict measured the views it needs, is returned as it is.
 pub fn capture(previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
     let browser = BrowserSearch::from_env().find()?;
-    run(&browser, crate::hub::commander_capture_asset, previews_dir, choice)
+    run(&browser, Host::commander_capture_asset, previews_dir, choice)
 }
 
 /// `unreadable.json`: the views it measured beyond the specimen, so a verdict from before a part had a view is measured again.
@@ -508,7 +509,7 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
     let head = String::from_utf8_lossy(&request);
     let target = head.lines().next().and_then(|line| line.strip_prefix("GET ")).and_then(|rest| rest.split(' ').next()).unwrap_or_default();
     let name = target.split('?').next().and_then(|path| path.strip_prefix("/commander/")).unwrap_or_default();
-    let wrapper = crate::hub::scene_wrapper();
+    let wrapper = Host::scene_wrapper();
     let framed = head.lines().filter_map(|line| line.split_once(':')).any(|(name, value)| name.eq_ignore_ascii_case("sec-fetch-dest") && value.trim() == "iframe");
     let asset: Option<(&[u8], &str)> = match name {
         "preview-settle" => {
@@ -525,9 +526,9 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
         Some((bytes, content_type)) => {
             // A scene runs script, so it gets the sandbox the hub gives it: no network, no Commander, framed only by this page.
             let policy = if name == "preview-scene/wrapper" {
-                format!("content-security-policy: {}\r\n", crate::hub::scene_wrapper_csp(&format!("http://{}", stream.local_addr()?)))
+                format!("content-security-policy: {}\r\n", Host::scene_wrapper_csp(&format!("http://{}", stream.local_addr()?)))
             } else if name == "preview-scene/scene" {
-                format!("content-security-policy: {}\r\n", crate::hub::scene_csp(&format!("http://{} 'self'", stream.local_addr()?)))
+                format!("content-security-policy: {}\r\n", Host::scene_csp(&format!("http://{} 'self'", stream.local_addr()?)))
             } else {
                 String::new()
             };
@@ -715,7 +716,7 @@ mod tests {
         assert!(!found.contains("content-security-policy"), "{found}");
         let wrapper = get("/commander/preview-scene/wrapper");
         assert!(wrapper.contains("script-src 'sha256-") && wrapper.contains("frame-src 'self'"));
-        assert!(wrapper.ends_with(&crate::hub::scene_wrapper()));
+        assert!(wrapper.ends_with(&Host::scene_wrapper()));
         let scene = get("/commander/preview-scene/scene");
         let policy = scene.lines().find(|line| line.starts_with("content-security-policy: ")).unwrap_or_default();
         assert!(scene.ends_with("<p>scene</p>") && policy.contains("sandbox allow-scripts;") && !policy.contains("allow-same-origin") && policy.ends_with(&format!("frame-ancestors http://{} 'self'", server.addr)), "{scene}");

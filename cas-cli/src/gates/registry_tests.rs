@@ -11,14 +11,16 @@ fn approval_stamp_applies_registry_policy_and_survives_carry_cas_278a() {
     struct Approval { stamp: RegistryVersion }
 
     let current = registry_version_in_force();
-    let mut old = current.clone();
     // The registry itself supplies both the new checks and expected policy;
     // no handwritten gate list can conceal an unclassified delivery row.
     for policy in [ApprovalPolicy::AsOf, ApprovalPolicy::Integrity] {
         assert!(REGISTRY.iter().any(|row| row.approval_policy == Some(policy)));
     }
-    old.0.retain(|code| super::find(code).unwrap().approval_policy.is_none());
-    let approved = Approval { stamp: old };
+    let historical: Vec<_> = REGISTRY.iter()
+        .filter(|row| row.approval_policy.is_none())
+        .map(|row| row.code)
+        .collect();
+    let approved = Approval { stamp: serde_json::from_value(serde_json::json!(historical)).unwrap() };
     let carried = approved.clone();
     let persisted = serde_json::to_string(&approved.stamp).unwrap();
     let restored: RegistryVersion = serde_json::from_str(&persisted).unwrap();
@@ -27,8 +29,7 @@ fn approval_stamp_applies_registry_policy_and_survives_carry_cas_278a() {
 
     for row in REGISTRY {
         assert_eq!(row.approval_policy.is_some(), DELIVERY_STAGES.contains(&row.stage), "{}", row.code);
-        let expected = row.approval_policy != Some(ApprovalPolicy::AsOf)
-            || approved.stamp.0.contains(row.code);
+        let expected = row.approval_policy != Some(ApprovalPolicy::AsOf);
         assert_eq!(check_applies(row.code, Some(&carried.stamp)).unwrap(), expected, "{}", row.code);
         assert!(check_applies(row.code, Some(&current)).unwrap());
         assert!(check_applies(row.code, None).unwrap());
@@ -38,7 +39,7 @@ fn approval_stamp_applies_registry_policy_and_survives_carry_cas_278a() {
 
 #[test]
 fn audited_retirements_match_the_measured_registry() {
-    let audit: serde_json::Value = serde_json::from_str(include_str!("retirements.json")).unwrap();
+    let audit: serde_json::Value = serde_json::from_str(include_str!("../../../crates/cas-factory-ops/src/gates/retirements.json")).unwrap();
     use std::collections::BTreeSet;
     let baseline: BTreeSet<_> = audit["baseline_codes"].as_array().unwrap().iter()
         .map(|code| code.as_str().unwrap()).collect();

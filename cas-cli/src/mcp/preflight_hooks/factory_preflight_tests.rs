@@ -106,7 +106,7 @@ fn forged_cached_proxy_health_is_sanitized_before_preflight_json() {
     )
     .unwrap();
 
-    let report = crate::factory_preflight::tests::report_with_cached_proxy(temp.path());
+    let report = crate::factory_preflight::test_support::report_with_cached_proxy(temp.path());
     let servers = &report.optional_upstreams.servers;
     assert_eq!(servers.len(), 2);
     assert_ne!(servers[0].name, servers[1].name);

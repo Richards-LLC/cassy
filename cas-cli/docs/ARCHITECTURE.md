@@ -33,10 +33,8 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `knowledge/` | LLM distillation pipeline for the project wiki: `sources.rs` (what is distillable), `chunk.rs`, `prompt.rs` (role-isolation armor), `llm.rs` (provider-CLI runner + `ScriptedLlm` mock), `merge.rs` (cost-tiered merge), `pipeline.rs` (`run_distillation`) |
 | `ui/` | Ratatui TUI components for factory view: `factory/`, `components/`, `widgets/`, `theme/`, `markdown/` |
 | `config`, `builtins`, `bounded_process`, `logging`, `tracing`, `telemetry` and 18 other foundation modules | Re-exported from `cas-runtime` at their old paths, so `crate::config` and friends resolve unchanged |
-| `orchestration/` | Agent name generation and orchestration logic |
-| `worktree/` | Git worktree management for factory workers |
-| `consolidation/` | Memory consolidation and decay |
-| `extraction/` | AI-powered extraction of observations into structured memory |
+| `worktree`, `artifacts`, `daemon`, `gates`, `qa_evidence`, `qa_pass`, `qa_registry`, `factory_preflight`, `prompt_revalidation`, `orchestration`, `consolidation`, `extraction` and the other factory operations | Re-exported from `cas-factory-ops` at their old paths. `coordination` and `qa_ledger` are facades that add the CLI-only pieces (binding runtime, source reactions, ledger test hooks) |
+| `cas-cli/src/ops/factory_ops_host.rs` | The `cas-factory-ops` host: implements `FactoryOpsHost` with the MCP, hook, UI, account and QA batch services the factory operations call back into, and installs it at load time and first thing in `main` |
 | `bridge/` | Local helper server for external tool integration |
 | `cloud/` | Cassy Cloud (optional): re-exports `cas-cloud` at its old `crate::cloud` paths and keeps the peer coordination modules (claims, crown, presence, peers, peer mailbox, shutdown) |
 | `sync/` | Filesystem sync to `.claude/rules/` and `.claude/skills/` |
@@ -50,6 +48,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-search` | Search infrastructure: `Bm25Index` (Tantivy), `LmdbVectorStore` (heed) and score-combination helpers. Local search is **BM25-only** — the vector store and `HybridSearch` are wired but have no local embedder, so semantic ranking is cloud-gated. |
 | `cas-core` | Core business logic, hooks framework, temporal/artifact search types, skill/rule syncing |
 | `cas-cloud` | Cassy Cloud client below the composition root: push/pull sync (`syncer/`), agent coordination, auth, device identity, embeddings drains, project aliases, team registration and task proposals. CLI-only pull work (proof notes, QA receipts) plugs in through `syncer::pull::PullHooks`. |
+| `cas-factory-ops` | Factory operations below the composition root: worker worktrees and git, artifacts and proof publication, binding coordination, the background daemon, approval gates, QA evidence, passes and registry, factory preflight, prompt revalidation, scratch and orchestration names. Calls into the application (MCP handlers, hooks, UI, accounts) go through `host::FactoryOpsHost`, which `cas` installs; its own unit tests get a neutral host, and tests that need the application live in `cas-cli/src/factory_ops_app_tests/`. |
 | `cas-runtime` | Runtime foundation below the composition root: configuration (`.cas/config.toml` is the only format written; a legacy `.cas/config.yaml` is migrated once and renamed to `config.yaml.bak`), the builtin catalogs (assets stay in `cas-cli/src/builtins/`), bounded processes, git and GitHub primitives, logging, tracing and telemetry |
 | `cas-mcp` | MCP protocol types and request/response models |
 | `cas-factory` | Factory session lifecycle: `FactoryCore`, config, director, recording, notifications |

@@ -1,19 +1,3 @@
-impl PeerReviewer {
-    /// One merge attempt: the verification dispatch it held on, or its refusal.
-    pub(crate) fn attempt(&self) -> Result<String, String> {
-        let core = crate::mcp::CasCore::with_daemon(self.root.clone(), None, None);
-        core.set_agent_id_for_testing("owner".into());
-        core.open_agent_store().unwrap().register(&cas_types::Agent::new_with_role(
-            "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor)).unwrap();
-        let held = core.prepare_premerge_verification(&self.task, &self.repo, "factory/w", "main");
-        assert!(held.is_err(), "an unreviewed delivery cannot merge");
-        match cas_store::get_latest_verification_dispatch(&self.root, &self.task.id).unwrap() {
-            Some(dispatch) => Ok(dispatch.id),
-            None => Err(format!("{:?}", held.err())),
-        }
-    }
-}
-
     /// cas-e556: a ledger parked on one machine cites two same-named captures
     /// in different directories. The merge machine holds only the fetched
     /// artifacts (flat `art-<id>-<leaf>`), yet `cas qa ledger check` and the

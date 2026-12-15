@@ -1,8 +1,20 @@
 //! Read-only snapshots and Git/legacy selector boundary for the pure impact engine.
 use super::*;
+use crate::qa_ledger::Application;
 use crate::qa_registry::Registry;
 use anyhow::{Context, anyhow, ensure};
 use crate::bounded_process::Command;
+
+pub(crate) trait ImpactHooks {
+    fn codemap_drift(&self, repo: &Path, head: Option<&str>) -> Option<(usize, String)>;
+
+    #[cfg(test)]
+    fn codemap_counts(&self, repo: &Path, store: &Path) -> (Option<usize>, Option<usize>);
+    #[cfg(test)]
+    fn render_impact(&self, report: &serde_json::Value) -> String;
+    #[cfg(test)]
+    fn parse_qa(&self, args: &[&str]) -> (bool, bool);
+}
 
 const LEGACY_SELECTOR_PATH: &str = "scripts/journeys-for-diff.py";
 
@@ -402,25 +414,7 @@ pub(super) fn analyze(
         // `cas qa journeys --status` use: committed history after the CODEMAP
         // commit on the measured ref, so neither that commit's own files nor
         // untracked checkout debris count as drift.
-        use crate::hooks::handlers::handlers_events::{codemap, docs_freshness::Measurement};
-        let measurement = match &tree.head {
-            Some(head) => Measurement {
-                root: repo.to_path_buf(),
-                store: repo.join(".cas"),
-                reference: head.clone(),
-            },
-            // A linked worktree's shared store names its task's integration ref.
-            None => Measurement::at(
-                repo,
-                &crate::store::detect::find_cas_root_ignoring_env(repo)
-                    .unwrap_or_else(|_| repo.join(".cas")),
-            ),
-        };
-        let count = codemap::evaluate_codemap_at(&measurement)
-            .and_then(|evaluation| evaluation.structural_change_count());
-        if let (Some(count @ 1..), Some(last)) =
-            (count, measurement.last_commit(".claude/CODEMAP.md"))
-        {
+        if let Some((count @ 1.., last)) = Application.codemap_drift(repo, tree.head.as_deref()) {
             warnings.push(format!("CODEMAP is stale ({count} structural changes since {last}): unowned files may be mislabelled."));
         }
     }

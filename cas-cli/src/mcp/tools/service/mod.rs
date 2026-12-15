@@ -1902,7 +1902,7 @@ pub(crate) mod close_continuation;
 mod merge_response;
 pub(crate) use server_handler::potentially_mutating_call;
 /// cas-7c93 (GH #87): server_start / server_stop / server_list.
-mod server_ops;
+pub(crate) mod server_ops;
 mod spec_ops;
 mod theme_ops;
 mod tool_schema;

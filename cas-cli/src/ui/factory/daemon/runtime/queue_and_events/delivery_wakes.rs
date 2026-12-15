@@ -1,3 +1,4 @@
+use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_SOURCE_PREFIX, MCP};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::director::AgentSummary;
 
@@ -999,13 +1000,10 @@ impl FactoryDaemon {
         source: &str,
         prompt: &str,
     ) -> Option<SupervisorWakeClass> {
-        use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-            LIFECYCLE_SOURCE_PREFIX, is_lifecycle_wake_source,
-        };
         // cas-bf20: checked before the acknowledgement filter because the
         // operator's "ok" is usually an approval, not a receipt.
         if *sender == WakeSender::Operator { return Some(SupervisorWakeClass::Operator); }
-        if crate::supervisor_message_wakes::quiet(prompt) || crate::mcp::tools::service::agent_search_system::message::parse_peer_copy(prompt).is_some() { return None; }
+        if crate::supervisor_message_wakes::quiet(prompt) || (MCP.parse_peer_copy)(prompt).is_some() { return None; }
         match sender {
             // cas-f02b / cas-3dcb: a lifecycle transition, worker death, spawn
             // failure, CI red or worker-attention relay parks a lane behind
@@ -1074,7 +1072,7 @@ impl FactoryDaemon {
                 {
                     return Some(SupervisorWakeClass::LifecycleProgress);
                 }
-                (is_lifecycle_wake_source(source)
+                ((MCP.is_lifecycle_wake_source)(source)
                     && crate::prompt_revalidation::is_supervisor_wake_envelope(prompt))
                 .then_some(SupervisorWakeClass::Lifecycle)
             }
@@ -1751,7 +1749,7 @@ impl FactoryDaemon {
     pub(super) fn worker_awaits_cassy_tools(&self, pane: &str) -> bool {
         self.app.mux.get(pane).is_some_and(|pane| {
             matches!(pane.kind(), cas_mux::PaneKind::Worker) && pane.harness() == cas_mux::SupervisorCli::Codex
-        }) && !crate::factory_tools_ready::tools_listed(self.app.cas_dir(), &self.session_name, pane, crate::mcp::daemon::pid_alive)
+        }) && !crate::factory_tools_ready::tools_listed(self.app.cas_dir(), &self.session_name, pane, cas_runtime::process_liveness::pid_alive)
     }
 
     /// Combine off-loop transcript inputs with the pane's current vetoes.

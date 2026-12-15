@@ -48,6 +48,24 @@ pub struct WorkerHost {
     pub machine: String,
 }
 
+pub(crate) struct Application;
+
+pub(crate) trait SessionScopeHooks {
+    type Metadata: SessionMetadata;
+    fn decode_metadata(&self, bytes: &[u8]) -> serde_json::Result<Self::Metadata>;
+    fn valid_session_name(&self, session: &str) -> bool;
+}
+
+pub(crate) trait SessionMetadata {
+    fn worker_host(&self) -> Option<&WorkerHost>;
+    fn project_dir(&self) -> Option<&str>;
+    fn name(&self) -> &str;
+    fn daemon_pid(&self) -> u32;
+    fn daemon_pid_starttime(&self) -> Option<u64>;
+    fn daemon_identity_is_live(&self) -> bool;
+    fn supervisor_name(&self) -> &str;
+}
+
 impl WorkerHost {
     pub(crate) fn resolve(root: &Path, train: &str) -> Result<Self, String> {
         use crate::cloud::peers::{PeerDiscovery, discover_peers};
@@ -71,12 +89,12 @@ impl WorkerHost {
 
     pub(crate) fn current(root: &Path, session: Option<&str>) -> Result<Option<Self>, String> {
         let Some(session) = session else { return Ok(None) };
-        let path = crate::ui::factory::metadata_path(session);
+        let path = cas_runtime::factory_session::metadata_path(session);
         if !path.exists() { return Ok(None); }
-        let metadata: crate::ui::factory::SessionMetadata = serde_json::from_slice(
-            &std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let Some(host) = metadata.worker_host else { return Ok(None) };
-        let project = metadata.project_dir.as_deref().ok_or("Worker host has no project")?;
+        let metadata = Application.decode_metadata(&std::fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let Some(host) = metadata.worker_host() else { return Ok(None) };
+        let project = metadata.project_dir().ok_or("Worker host has no project")?;
         // Both sides physical: metadata may record a logical path such as
         // macOS /var for /private/var (cas-fd37).
         if crate::store::find_cas_root_ignoring_env(Path::new(project)).map_err(|e| e.to_string())?
@@ -90,7 +108,7 @@ impl WorkerHost {
             || train_owner_generation(&epic)? != host.generation {
             return Err("Worker host owner generation changed; restart it for the current train owner".into());
         }
-        Ok(Some(host))
+        Ok(Some(host.clone()))
     }
 }
 
@@ -180,8 +198,8 @@ pub fn foreign_owner_of_worker(
                 .map(|live| live.name.clone())
                 .or_else(|| {
                     let metadata = project_session_metadata(cas_root?, session)?;
-                    crate::ui::factory::daemon_identity_is_live(&metadata)
-                        .then_some(metadata.supervisor.name)
+                    metadata.daemon_identity_is_live()
+                        .then(|| metadata.supervisor_name().to_owned())
                 })?;
             Some(ForeignOwner {
                 worker: agent.name.clone(),
@@ -192,19 +210,19 @@ pub fn foreign_owner_of_worker(
         .max_by(|a, b| a.worker.cmp(&b.worker))
 }
 
-fn project_session_metadata(cas_root: &Path, session: &str) -> Option<crate::ui::factory::SessionMetadata> {
-    if !crate::ui::factory::valid_session_name(session) {
+fn project_session_metadata(cas_root: &Path, session: &str) -> Option<impl SessionMetadata> {
+    if !Application.valid_session_name(session) {
         return None;
     }
-    let metadata: crate::ui::factory::SessionMetadata =
-        serde_json::from_slice(&std::fs::read(crate::ui::factory::metadata_path(session)).ok()?)
-            .ok()?;
-    let project = Path::new(metadata.project_dir.as_deref()?)
+    let metadata = Application.decode_metadata(
+        &std::fs::read(cas_runtime::factory_session::metadata_path(session)).ok()?,
+    ).ok()?;
+    let project = Path::new(metadata.project_dir()?)
         .canonicalize()
         .ok()?;
-    if metadata.name != session
-        || metadata.daemon_pid <= 1
-        || metadata.daemon_pid > i32::MAX as u32
+    if metadata.name() != session
+        || metadata.daemon_pid() <= 1
+        || metadata.daemon_pid() > i32::MAX as u32
         || project != cas_root.parent()?.canonicalize().ok()?
     {
         return None;
@@ -220,7 +238,7 @@ pub(crate) fn adopted_worker_supervisor(cas_root: &Path, worker: &Agent) -> Opti
     if worker.role != AgentRole::Worker { return None; }
     let session = session_of(worker)?;
     let metadata = project_session_metadata(cas_root, session)?;
-    if metadata.daemon_pid_starttime.is_none() || crate::ui::factory::daemon_identity_is_live(&metadata) {
+    if metadata.daemon_pid_starttime().is_none() || metadata.daemon_identity_is_live() {
         return None;
     }
     let agents = crate::store::open_agent_store(cas_root).ok()?;

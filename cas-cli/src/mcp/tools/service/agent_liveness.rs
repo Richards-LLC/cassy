@@ -20,7 +20,7 @@ pub use cas_runtime::agent_liveness::should_keep_worker_pane;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::factory::wedged::ProcessTable;
+    use cas_runtime::agent_liveness::ProcessTable;
     use cas_types::{Agent, AgentRole, AgentStatus};
 
     fn worker(status: AgentStatus, hb_age_secs: i64) -> Agent {

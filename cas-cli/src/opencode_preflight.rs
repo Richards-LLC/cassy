@@ -42,12 +42,9 @@ pub const DASHSCOPE_INTL_ENDPOINT: &str = "https://dashscope-intl.aliyuncs.com/c
 /// international request.
 pub const DASHSCOPE_CN_ENDPOINT: &str = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 
-/// QwenCloud Token Plan's OpenAI-compatible endpoint.
-pub const QWENCLOUD_TOKEN_PLAN_ENDPOINT: &str =
-    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";
-
-/// Canonical OpenCode provider id for the operator's Token Plan route.
-pub const QWENCLOUD_TOKEN_PLAN_PROVIDER: &str = "qwencloud";
+pub use cas_factory_ops::factory_preflight::{
+    QWENCLOUD_TOKEN_PLAN_ENDPOINT, QWENCLOUD_TOKEN_PLAN_PROVIDER,
+};
 
 /// Canonical OpenCode provider id for DashScope pay-as-you-go.
 pub const HOSTED_PAYG_PROVIDER: &str = "alibaba";

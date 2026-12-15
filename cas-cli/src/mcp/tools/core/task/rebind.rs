@@ -24,7 +24,7 @@ mod ledger_tests {
         tasks.add(&task).unwrap();
         let since = Utc::now() - ChronoDuration::days(1);
         let count = || {
-            let report = crate::cli::ledger::quality_reports(&root, 0).unwrap();
+            let report = crate::mcp::host::task_tests::quality_reports(&root, 0).unwrap();
             report["releases"][0]["interventions"]["rebind"].as_u64().unwrap()
         };
         let rows = || cas_store::quality_events_for_task(&root, &task.id).unwrap().into_iter()

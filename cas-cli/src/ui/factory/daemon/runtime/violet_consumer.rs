@@ -102,7 +102,7 @@ pub(crate) fn record(
         format_version: RECEIPT_VERSION,
         factory_session: factory_session.to_string(),
         pid,
-        pid_starttime: crate::mcp::daemon::read_pid_starttime(pid),
+        pid_starttime: cas_runtime::process_liveness::read_pid_starttime(pid),
         build: option_env!("CAS_GIT_HASH").unwrap_or("unknown").to_string(),
         started_at: Utc::now(),
         wake_enabled_at_start,
@@ -204,7 +204,7 @@ pub(crate) fn observe(
         daemon_running
             && receipt.pid == session.daemon_pid
             && receipt.pid_starttime.is_some()
-            && crate::mcp::daemon::read_pid_starttime(receipt.pid) == receipt.pid_starttime
+            && cas_runtime::process_liveness::read_pid_starttime(receipt.pid) == receipt.pid_starttime
             && session
                 .daemon_pid_starttime
                 .is_none_or(|expected| Some(expected) == receipt.pid_starttime)

@@ -5,10 +5,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-#[cfg(test)]
-#[path = "templates_tests.rs"]
-mod tests;
-
 pub(super) fn selected(
     repo: &Path,
     qa: &crate::config::QaConfig,

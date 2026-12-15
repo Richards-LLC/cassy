@@ -1,33 +1,29 @@
-//! Durable, fail-closed authority operations for external Slack threads.
+//! Coordination from `cas_factory_ops`, plus the halves that drive the
+//! factory UI daemon and Violet: runtime inventory and source reactions.
 
-pub mod binding_reconciliation;
-pub mod binding_intake;
-pub mod binding_repair;
-mod binding_runtime;
-pub mod external_work;
-pub(crate) mod source_reactions;
+pub use cas_factory_ops::coordination::{binding_intake, binding_reconciliation, external_work};
 #[cfg(feature = "mcp-proxy")]
-pub mod stakeholder_contacts;
+pub use cas_factory_ops::coordination::stakeholder_contacts;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn coordination_actions_are_registered() {
-        for action in [
-            "claim",
-            "claim_status",
-            "release_claim",
-            "transfer_claim",
-            "accept_claim",
-        ] {
-            assert!(
-                cas_mcp::actions::FACTORY_ACTIONS.contains(&action),
-                "factory action {action} is missing"
-            );
-            assert!(
-                !cas_mcp::actions::COORDINATION_ACTIONS.contains(&action),
-                "coordination must not publish supervisor-only action {action}"
-            );
-        }
-    }
+mod binding_runtime;
+pub(crate) mod source_reactions;
+
+pub mod binding_repair {
+    pub(crate) use super::binding_runtime::RuntimeSnapshot;
+    pub use cas_factory_ops::coordination::binding_repair::*;
+
+    #[cfg(test)]
+    use super::binding_runtime::RuntimeInventory;
+    #[cfg(test)]
+    use super::{
+        binding_intake::{IntakeJournal, IntakeScope},
+        binding_reconciliation::ReconciliationCode,
+    };
+    #[cfg(test)]
+    use std::{path::Path, time::Duration};
+    #[cfg(test)]
+    use uuid::Uuid;
+
+    #[cfg(test)]
+    mod tests;
 }

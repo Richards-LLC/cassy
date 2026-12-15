@@ -352,20 +352,41 @@ pub(crate) fn lift(root: &Path, epic_id: &str, reason: &str) -> Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) struct Application;
+
+#[cfg(test)]
+pub(crate) trait DesignReviewTestHooks {
+    fn core(&self, root: &Path) -> impl TestCore;
+    fn staffing_service(&self, root: &Path) -> impl TestStaffingService;
+}
+
+#[cfg(test)]
+pub(crate) trait TestCore {
+    fn open_task_store(&self) -> Result<std::sync::Arc<dyn cas_store::TaskStore>, rmcp::ErrorData>;
+    fn open_agent_store(&self) -> Result<std::sync::Arc<dyn cas_store::AgentStore>, rmcp::ErrorData>;
+    fn set_agent_id_for_testing(&self, agent: String);
+    async fn start(&self, id: &str) -> Result<(), rmcp::ErrorData>;
+    async fn create(&self, request: serde_json::Value) -> Result<(), rmcp::ErrorData>;
+    async fn update(&self, request: serde_json::Value) -> Result<(), rmcp::ErrorData>;
+}
+
+#[cfg(test)]
+pub(crate) trait TestStaffingService {
+    async fn spawn_workers(&self, session: &str, request: serde_json::Value) -> Result<(), rmcp::ErrorData>;
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::CasCore;
-    use crate::mcp::tools::{TaskCreateRequest, TaskStartRequest};
     use cas_types::{Agent, Dependency, DependencyType, Priority, Task, TaskStatus, TaskType};
     use chrono::{Duration, Utc};
-    use rmcp::handler::server::wrapper::Parameters;
 
     #[tokio::test]
     async fn nth_stakeholder_bug_pauses_only_its_epic() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
-        let core = CasCore::with_daemon(root.clone(), None, None);
+        let core = Application.core(&root);
         let tasks = core.open_task_store().unwrap();
         tasks.init().unwrap();
         core.open_agent_store()
@@ -417,20 +438,12 @@ mod tests {
         add_child("minor", "epic-risk", 0, 2, true);
         add_child("internal", "epic-risk", 0, 0, false);
         add_child("first-start", "epic-risk", 0, 2, false);
-        let start = |id: &str| TaskStartRequest {
-            id: id.into(),
-            brief: Some(true),
-            force: None,
-        };
-        core.cas_task_start_with_options(Parameters(start("first-start")))
-            .await
-            .unwrap();
-        let report: TaskCreateRequest = serde_json::from_value(serde_json::json!({
+        core.start("first-start").await.unwrap();
+        let report = serde_json::json!({
             "title": "Stakeholder checkout tax is applied twice", "task_type": "bug", "priority": 1,
             "risk": "none", "labels": "stakeholder-reported", "epic": "epic-risk"
-        }))
-        .unwrap();
-        core.cas_task_create(Parameters(report)).await.unwrap();
+        });
+        core.create(report).await.unwrap();
         let report_id = tasks
             .list(None)
             .unwrap()
@@ -445,7 +458,7 @@ mod tests {
         );
         add_child("next-start", "epic-risk", 0, 2, false);
         let refusal = core
-            .cas_task_start_with_options(Parameters(start("next-start")))
+            .start("next-start")
             .await
             .expect_err("the fifth stakeholder P0/P1 must stop new starts");
         assert!(
@@ -455,22 +468,18 @@ mod tests {
         );
         assert_eq!(tasks.get("next-start").unwrap().status, TaskStatus::Open);
         add_child("unrelated", "epic-other", 0, 2, false);
-        core.cas_task_start_with_options(Parameters(start("unrelated")))
-            .await
-            .unwrap();
+        core.start("unrelated").await.unwrap();
 
-        let update = serde_json::from_value(serde_json::json!({
+        let update = serde_json::json!({
             "id": "next-start", "status": "in_progress"
-        }))
-        .unwrap();
-        let update_error = core.cas_task_update(Parameters(update)).await.unwrap_err();
+        });
+        let update_error = core.update(update).await.unwrap_err();
 
         add_child("moving-start", "epic-other", 0, 2, false);
-        let update = serde_json::from_value(serde_json::json!({
+        let update = serde_json::json!({
             "id": "moving-start", "status": "in_progress", "epic": "epic-risk"
-        }))
-        .unwrap();
-        let move_error = core.cas_task_update(Parameters(update)).await.unwrap_err();
+        });
+        let move_error = core.update(update).await.unwrap_err();
 
         assert_eq!(
             tasks.get_parent_epic("moving-start").unwrap().unwrap().id,
@@ -478,11 +487,7 @@ mod tests {
             "a refused start-and-retarget must preserve epic membership"
         );
 
-        let service_core = CasCore::with_daemon(root.clone(), None, None);
-        #[cfg(feature = "mcp-proxy")]
-        let service = crate::mcp::CasService::new(service_core, None);
-        #[cfg(not(feature = "mcp-proxy"))]
-        let service = crate::mcp::CasService::new(service_core);
+        let service = Application.staffing_service(&root);
         for fields in [
             serde_json::json!({"task_id": "next-start"}),
             serde_json::json!({"task_ids": ["unrelated", "next-start"]}),
@@ -491,10 +496,7 @@ mod tests {
             request["action"] = serde_json::json!("spawn_workers");
             request["force"] = serde_json::json!(true);
             let error = service
-                .factory_spawn_workers_in(
-                    &crate::ops::fleet::FleetContext::operator("design-review-session"),
-                    serde_json::from_value(request).unwrap(),
-                )
+                .spawn_workers("design-review-session", request)
                 .await
                 .unwrap_err();
         }
@@ -525,9 +527,7 @@ mod tests {
             lifted_at,
         )
         .unwrap();
-        core.cas_task_start_with_options(Parameters(start("next-start")))
-            .await
-            .unwrap();
+        core.start("next-start").await.unwrap();
         assert!(
             tasks
                 .get("epic-risk")

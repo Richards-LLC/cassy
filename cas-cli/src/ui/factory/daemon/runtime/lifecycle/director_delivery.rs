@@ -1,3 +1,4 @@
+use crate::ui::factory::daemon::mcp_hooks::MCP;
 use super::{enqueue_stall_nudge_prompt, relay_delivery_events};
 use crate::ui::factory::daemon::{imports::*, runtime};
 
@@ -304,7 +305,7 @@ impl FactoryDaemon {
                 // so an unchanged blocked task is still rechecked every
                 // BLOCKED_RECONCILE_RECHECK.
                 for task in &blocked_tasks {
-                    if let Err(error) = crate::mcp::tools::core::task::lifecycle::supervisor_push::reconcile_blocked_task_alert(
+                    if let Err(error) = (MCP.reconcile_blocked_task_alert)(
                         &cas_dir, task, chrono::Utc::now(),
                     ) {
                         tracing::warn!(task_id = %task, %error, "blocked lifecycle reconciliation failed");

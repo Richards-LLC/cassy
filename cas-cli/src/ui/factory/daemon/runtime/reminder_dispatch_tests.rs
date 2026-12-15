@@ -1,4 +1,6 @@
 //! cas-f265: real reminder dispatcher -> queue -> supervisor PTY and alarms.
+use super::super::test_mcp_hooks::TEST_HOOKS;
+use super::super::super::mcp_hooks::MCP;
 use super::super::supervisor_single_turn_tests::{fixture, fixture_child, teams_messages, typed_once};
 use super::*;
 
@@ -193,7 +195,7 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
             agent_role: Some("supervisor".into()),
             ..Default::default()
         };
-        let turn = crate::hooks::handlers::handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir())).unwrap();
+        let turn = (TEST_HOOKS.handle_user_prompt_submit)(&hook, Some(daemon.app.cas_dir())).unwrap();
         turn.user_prompt_context().unwrap_or_default().matches(body).count()
     };
     assert_eq!(shown(0, id, &body), 1, "ci={ci} plain reminder");
@@ -271,7 +273,7 @@ pub(crate) fn write_agent_transcript(
     // The wake gate reads this file, not an unknown transcript.
     let registered = agents.get(id).unwrap();
     assert_eq!(
-        crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(cas, &registered),
+        (MCP.worker_transcript_path_for_agent)(cas, &registered),
         Some(path.clone()),
         "{registered:?}"
     );
@@ -608,7 +610,7 @@ async fn cas_f265_busy_supervisor_reads_reminder_once_at_next_turn() {
         ..Default::default()
     };
     let first =
-        crate::hooks::handlers::handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir()))
+        (TEST_HOOKS.handle_user_prompt_submit)(&hook, Some(daemon.app.cas_dir()))
             .unwrap();
     assert_eq!(
         first
@@ -620,7 +622,7 @@ async fn cas_f265_busy_supervisor_reads_reminder_once_at_next_turn() {
     );
     hook.prompt_id = Some("later-turn".into());
     let later =
-        crate::hooks::handlers::handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir()))
+        (TEST_HOOKS.handle_user_prompt_submit)(&hook, Some(daemon.app.cas_dir()))
             .unwrap();
     assert!(
         !later

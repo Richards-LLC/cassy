@@ -1,6 +1,7 @@
 //! Factory loop v2 C4a (cas-786a6, spec §4.3 and §7): an urgent inject is a
 //! command on the loop. Its 1.2 s settle is a per-pane state, so no control
 //! pass waits for it.
+use super::test_mcp_hooks::TEST_HOOKS;
 use std::time::{Duration, Instant};
 
 use crate::store::{open_agent_store, open_prompt_queue_store};
@@ -749,7 +750,7 @@ fn provenance_is_written_off_the_lane_before_the_submit() {
         .expect("the next submit on this pane is held for the envelope");
     assert!(gate.wait(Duration::from_secs(5)), "the envelope write opens the gate");
     let provenance =
-        crate::hooks::delivery_provenance::consume(root.path(), "gated-worker", &payload)
+        (TEST_HOOKS.consume_provenance)(root.path(), "gated-worker", &payload)
             .expect("the envelope is written before the submit is let go");
     assert_eq!(provenance.notification_id, 4242);
 }

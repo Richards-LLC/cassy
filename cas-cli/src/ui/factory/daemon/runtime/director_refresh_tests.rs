@@ -1,4 +1,6 @@
 //! cas-ee9ab: a slow store never extends a daemon loop pass.
+use super::super::test_mcp_hooks::{DaemonTestMcpHooks, LifecycleTransition, TEST_HOOKS, TestApp};
+use super::super::super::mcp_hooks::{Liveness, MCP};
 use super::super::super::imports::*;
 use super::{DirectorRefresh, ReadGate};
 use std::sync::Arc;
@@ -28,10 +30,6 @@ async fn resumed_blocker_replay_does_not_claim_its_delivered_notice_was_lost_cas
 }
 
 async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, case: &str) {
-    use crate::mcp::tools::core::task::block_hold::record_blocker_ask;
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, reconcile_blocked_task_alert,
-    };
     use cas_store::{DeliveryStage, PendingReason, SurfacingSource};
     use cas_types::{Agent, AgentRole, Task, TaskStatus};
     let temp = tempfile::tempdir().unwrap();
@@ -41,8 +39,8 @@ async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, c
     env.set("CAS_FACTORY_SESSION", &daemon.session_name);
     env.set("CAS_AGENT_NAME", &name);
     env.set("CAS_AGENT_ROLE", "supervisor");
-    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-    let agents = core.open_agent_store().unwrap();
+    let core = (TEST_HOOKS.core)(root.clone());
+    let agents = (TEST_HOOKS.open_agent_store)(&core).unwrap();
     for (id, label, role) in [("lead-id", name.as_str(), AgentRole::Supervisor), ("worker-id", "worker", AgentRole::Worker)] {
         let mut agent = Agent::new_with_role(id.into(), label.into(), role);
         agent.factory_session = Some(daemon.session_name.clone());
@@ -59,11 +57,11 @@ async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, c
         "reason": "Waiting for supervisor", "who": "worker-id", "when": start
     }})).unwrap();
     let push = |actor, old_status, occurrence: chrono::DateTime<chrono::Utc>| {
-        core.push_task_lifecycle(&task.id, &task.title, old_status,
+        (TEST_HOOKS.push_task_lifecycle)(&core, &task.id, &task.title, old_status,
             TaskStatus::Blocked, actor, None, LifecycleTransition::Blocked, &occurrence.to_rfc3339())
     };
     let mut worker = agents.get("worker-id").unwrap();
-    record_blocker_ask(&root, &worker, &task.id, "First question").unwrap();
+    (TEST_HOOKS.record_blocker_ask)(&root, &worker, &task.id, "First question").unwrap();
     push("worker-id", TaskStatus::InProgress, start).unwrap();
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     let original = queue.peek_all(10).unwrap().pop().unwrap();
@@ -72,7 +70,7 @@ async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, c
         "claimed" => queue.record_recipient_surfaced(original.id, &name, SurfacingSource::TransportClaimed).unwrap(),
         "handoff" => queue.record_recipient_transport_delivered(original.id, &name).unwrap(),
         _ => {
-            let rendered = crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(&root), &crate::hooks::HookInput {
+            let rendered = (TEST_HOOKS.surface_factory_inbox)(Some(&root), &cas_core::hooks::types::HookInput {
                 session_id: "supervisor-turn".into(), agent_role: Some("supervisor".into()), ..Default::default()
             }).expect("the real turn hook injects the lifecycle body");
             assert!(rendered.contains(&original.prompt));
@@ -80,7 +78,7 @@ async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, c
         }
     }
 
-    record_blocker_ask(&root, &worker, &task.id, "Renewed question").unwrap();
+    (TEST_HOOKS.record_blocker_ask)(&root, &worker, &task.id, "Renewed question").unwrap();
     let mut lead = agents.get("lead-id").unwrap();
     if case == "recipient" {
         lead.name = "successor".into();
@@ -97,7 +95,7 @@ async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, c
     push(actor, old_status, occurrence).unwrap();
     let renewed = queue.peek_all(10).unwrap().into_iter().find(|row| row.id > original.id).unwrap();
     let replay = if case == "deadline" {
-        reconcile_blocked_task_alert(&root, &task.id, chrono::Utc::now() + chrono::Duration::minutes(10)).unwrap();
+        (MCP.reconcile_blocked_task_alert)(&root, &task.id, chrono::Utc::now() + chrono::Duration::minutes(10)).unwrap();
         queue.peek_all(10).unwrap().into_iter().find(|row| row.id > renewed.id).unwrap()
     } else {
         renewed
@@ -154,9 +152,6 @@ async fn r1_approved_verdict_leaves_close_recovery_with_supervisor() {
 
 #[test]
 fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
-    use crate::mcp::tools::core::task::{block_hold, lifecycle::supervisor_push::{
-        is_lifecycle_wake_source, reconcile_blocked_task_alert,
-    }};
     use cas_types::{Agent, AgentRole, Dependency, DependencyType, Task, TaskStatus};
     // One state-transition table: only a recorded wait from this hold owns the
     // deadline; all its blockers must finish, including when an answer exists.
@@ -182,7 +177,7 @@ fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
             "reason": "Wait for the main-sync prerequisite", "who": "merge-w", "when": start
         }})).unwrap();
         let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        reconcile_blocked_task_alert(&root, &task.id, start).unwrap();
+        (MCP.reconcile_blocked_task_alert)(&root, &task.id, start).unwrap();
         assert_eq!(queue.peek_all(20).unwrap().len(), 1, "{case}: initial blocker reaches the supervisor");
         let mut dependency = Task::new("cas-f8c7-dep".into(), "main sync in flight".into());
         dependency.status = TaskStatus::InProgress;
@@ -199,32 +194,32 @@ fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
             tasks.add_dependency(&older).unwrap();
         }
         if answered {
-            block_hold::record_supervisor_answer(&root, &lead, &agents.get("merge-w").unwrap(), Some(&task.id), 42).unwrap();
+            (TEST_HOOKS.record_supervisor_answer)(&root, &lead, &agents.get("merge-w").unwrap(), Some(&task.id), 42).unwrap();
         }
         let owns_wait = edge_type == DependencyType::Blocks && seconds >= 0;
         for minutes in [10, 20] {
-            reconcile_blocked_task_alert(&root, &task.id, start + chrono::Duration::minutes(minutes)).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, start + chrono::Duration::minutes(minutes)).unwrap();
             assert_eq!(queue.peek_all(20).unwrap().len(), if owns_wait { 1 } else { 2 },
                 "{case}: only a new blocking edge owns the next wake");
         }
         dependency.status = terminal;
         tasks.update(&dependency).unwrap();
         if second_blocker {
-            reconcile_blocked_task_alert(&root, &task.id, start + chrono::Duration::minutes(25)).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, start + chrono::Duration::minutes(25)).unwrap();
             assert_eq!(queue.peek_all(20).unwrap().len(), 1, "{case}: one unresolved blocker still owns the wait");
             other.status = TaskStatus::Closed;
             tasks.update(&other).unwrap();
         }
         for _ in 0..3 {
-            reconcile_blocked_task_alert(&root, &task.id, start + chrono::Duration::minutes(30)).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, start + chrono::Duration::minutes(30)).unwrap();
         }
         let rows = queue.peek_all(20).unwrap();
         assert_eq!(rows.len(), 2, "{case}: exactly one follow-up");
         if owns_wait {
             let completed = rows.iter().find(|row| row.prompt.contains(&dependency.id)
                 && row.prompt.contains(&terminal.to_string())).unwrap();
-            assert!(is_lifecycle_wake_source(&completed.source), "{case}");
-            assert!(!block_hold::answered_blocker_alert(&root, completed), "{case}: a linked answer cannot withdraw completion at delivery");
+            assert!((MCP.is_lifecycle_wake_source)(&completed.source), "{case}");
+            assert!(!(MCP.answered_blocker_alert)(&root, completed), "{case}: a linked answer cannot withdraw completion at delivery");
         }
         assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::Blocked, "{case}: preserve the explicit hold");
     }
@@ -238,9 +233,6 @@ async fn r1_expired_dispatch_wakes_supervisor_once() {
 }
 
 async fn r1_verification_wait_wakes(release: &str) {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, emit_verification_dispatch_handoff,
-    };
     use cas_types::{Agent, AgentRole, TaskStatus};
     let mut fixture = crate::ui::factory::app::merge_alert_tests::Fixture::new();
     let root = fixture.app.cas_dir().to_path_buf();
@@ -272,11 +264,11 @@ async fn r1_verification_wait_wakes(release: &str) {
     task.notes = format!(
         "[{}] 🚫 BLOCKER {}",
         chrono::Utc::now().format("%Y-%m-%d %H:%M"),
-        crate::mcp::tools::core::task::block_hold::verification_wait_note(&dispatch.id)
+        (TEST_HOOKS.verification_wait_note)(&dispatch.id)
     );
     tasks.update(&task).unwrap();
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-    emit_verification_dispatch_handoff(
+    (TEST_HOOKS.emit_verification_dispatch_handoff)(
         &root,
         queue.as_ref(),
         &dispatch.id,
@@ -289,8 +281,9 @@ async fn r1_verification_wait_wakes(release: &str) {
         None,
     )
     .unwrap();
-    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-    core.push_task_lifecycle(
+    let core = (TEST_HOOKS.core)(root.clone());
+    (TEST_HOOKS.push_task_lifecycle)(
+        &core,
         &task.id,
         &task.title,
         TaskStatus::InProgress,
@@ -313,10 +306,10 @@ async fn r1_verification_wait_wakes(release: &str) {
         inputs.set_idle_liveness(
             [(
                 "merge-w".into(),
-                Some(crate::mcp::tools::service::worker_liveness::Observation {
-                    state: crate::mcp::tools::service::worker_liveness::Liveness::WaitingForInput,
-                    evidence: "recorded task_complete".into(),
-                }),
+                Some((TEST_HOOKS.worker_observation)(
+                    Liveness::WaitingForInput,
+                    "recorded task_complete".into(),
+                )),
             )]
             .into(),
         );
@@ -324,7 +317,8 @@ async fn r1_verification_wait_wakes(release: &str) {
             .app
             .revalidate_and_prompt_for_delivery_from(&[idle], inputs);
         assert!(prompts.is_empty());
-        core.push_task_lifecycle(
+        (TEST_HOOKS.push_task_lifecycle)(
+            &core,
             &task.id,
             &task.title,
             TaskStatus::InProgress,
@@ -344,14 +338,14 @@ async fn r1_verification_wait_wakes(release: &str) {
         "the dispatch handoff is the sole wake while verification owns the next step"
     );
     assert_eq!(rows.len(), 2);
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::reconcile_blocked_task_alert;
-    reconcile_blocked_task_alert(&root, &task.id, deadline - chrono::Duration::seconds(1)).unwrap();
+    (MCP.reconcile_blocked_task_alert)(&root, &task.id, deadline - chrono::Duration::seconds(1)).unwrap();
     assert_eq!(queue.peek_all(20).unwrap().len(), 2);
     if release == "verdict" {
         fixture._env.set("CAS_AGENT_ROLE", "supervisor");
-        core.set_agent_id_for_testing(lead.id.clone());
-        let result = core
-            .cas_verification_add(rmcp::handler::server::wrapper::Parameters(
+        (TEST_HOOKS.set_agent_id)(&core, lead.id.clone());
+        let result = TestApp::verification_add(
+            &core,
+            rmcp::handler::server::wrapper::Parameters(
                 serde_json::from_value(serde_json::json!({
                     "task_id": task.id,
                     "dispatch_id": dispatch.id,
@@ -359,9 +353,8 @@ async fn r1_verification_wait_wakes(release: &str) {
                     "summary": "Review passed; supervisor owns close recovery."
                 }))
                 .unwrap(),
-            ))
-            .await
-            .unwrap();
+            ),
+        ).await.unwrap();
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let rows = queue.peek_all(20).unwrap();
         assert_eq!(
@@ -387,7 +380,7 @@ async fn r1_verification_wait_wakes(release: &str) {
         assert_eq!(timed_out.state, cas_types::VerificationDispatchState::TimedOut);
     }
     for _ in 0..3 {
-        reconcile_blocked_task_alert(&root, &task.id, released_at).unwrap();
+        (MCP.reconcile_blocked_task_alert)(&root, &task.id, released_at).unwrap();
         crate::ui::factory::daemon::runtime::lifecycle::escalate_expired_verification_dispatches(
             &root,
             released_at,
@@ -403,11 +396,11 @@ async fn r1_verification_wait_wakes(release: &str) {
         let resolved_at = cas_store::get_latest_verification_dispatch(&root, &task.id)
             .unwrap().unwrap().resolved_at.unwrap();
         let close_deadline = resolved_at + chrono::Duration::minutes(5);
-        reconcile_blocked_task_alert(&root, &task.id, close_deadline - chrono::Duration::seconds(1)).unwrap();
+        (MCP.reconcile_blocked_task_alert)(&root, &task.id, close_deadline - chrono::Duration::seconds(1)).unwrap();
         assert_eq!(queue.peek_all(20).unwrap().len(), rows.len(),
             "approval gives the supervisor a bounded chance to complete recovery");
         for _ in 0..3 {
-            reconcile_blocked_task_alert(&root, &task.id, close_deadline).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, close_deadline).unwrap();
             crate::ui::factory::daemon::runtime::lifecycle::escalate_expired_verification_dispatches(
                 &root, close_deadline,
             );
@@ -490,11 +483,9 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
             .app
             .revalidate_and_prompt_for_delivery(std::slice::from_ref(&event));
         assert!(prompts.is_empty());
-        let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-        use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-            LifecycleTransition, is_lifecycle_wake_source,
-        };
-        core.push_task_lifecycle(
+        let core = (TEST_HOOKS.core)(cas_dir.clone());
+        (TEST_HOOKS.push_task_lifecycle)(
+            &core,
             "cas-9efb-test",
             "verification wait",
             TaskStatus::InProgress,
@@ -511,7 +502,7 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
         let owned = matches!(cause, "owned" | "expired" | "timed-out");
         // pin: owned dispatches use their handoff/expiry relay instead of a generic blocker wake.
         assert_eq!(
-            is_lifecycle_wake_source(&rows[0].source),
+            (MCP.is_lifecycle_wake_source)(&rows[0].source),
             !owned,
             "{cause}: lifecycle routing must use the same sole-blocker classification"
         );
@@ -523,13 +514,12 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
             assert!(queue.surface_for_recipient_within_budget(&supervisor.name, None,
                 cas_store::HookDrain::NoticeDigest, 10, 10000).unwrap().rows.is_empty());
         }
-        use crate::mcp::tools::core::task::lifecycle::supervisor_push::reconcile_blocked_task_alert;
         for _ in 0..3 {
-            reconcile_blocked_task_alert(&cas_dir, "cas-9efb-test", chrono::Utc::now()).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&cas_dir, "cas-9efb-test", chrono::Utc::now()).unwrap();
         }
         assert_eq!(queue.peek_all(10).unwrap().len(), 1);
         for _ in 0..3 {
-            reconcile_blocked_task_alert(
+            (MCP.reconcile_blocked_task_alert)(
                 &cas_dir,
                 "cas-9efb-test",
                 chrono::Utc::now() + chrono::Duration::minutes(20),
@@ -540,7 +530,7 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
             "{cause}: a worker's own task reminder replaces the deadline escalation");
         if owned {
             for _ in 0..2 {
-                reconcile_blocked_task_alert(&cas_dir, "cas-9efb-test",
+                (MCP.reconcile_blocked_task_alert)(&cas_dir, "cas-9efb-test",
                     dispatch.deadline_at + chrono::Duration::hours(24)).unwrap();
             }
             assert_eq!(queue.peek_all(10).unwrap().len(), 2,
@@ -553,9 +543,6 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
 
 #[tokio::test]
 async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
-    use crate::mcp::tools::core::task::{block_hold, lifecycle::supervisor_push::{
-        is_lifecycle_wake_source, reconcile_blocked_task_alert,
-    }};
     use cas_types::{Agent, AgentRole, Task, TaskStatus};
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -581,22 +568,18 @@ async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
         tasks.patch_execution_state(&other.id, &serde_json::json!({"blocked_hold": {
             "reason": "Another question", "who": "merge-w", "when": start
         }})).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing(lead.id.clone());
-        let service = crate::mcp::CasService::new(core, None);
-        let worker_core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-        worker_core.set_agent_id_for_testing("merge-w".into());
-        let worker_service = crate::mcp::CasService::new(worker_core, None);
+        let service = TestApp::service_for(&root, lead.id.clone());
+        let worker_service = TestApp::service_for(&root, "merge-w".into());
         let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        reconcile_blocked_task_alert(&root, &task.id, start).unwrap();
+        (MCP.reconcile_blocked_task_alert)(&root, &task.id, start).unwrap();
         let initial = queue.peek_all(30).unwrap().into_iter()
-            .find(|row| is_lifecycle_wake_source(&row.source)).unwrap();
-        let worker_note = worker_service.task(Parameters(serde_json::from_value(serde_json::json!({
+            .find(|row| (MCP.is_lifecycle_wake_source)(&row.source)).unwrap();
+        let worker_note = TestApp::task(&worker_service, Parameters(serde_json::from_value(serde_json::json!({
             "action": "notes", "id": task.id, "note_type": "decision",
             "notes": "The worker has picked a recovery approach."
         })).unwrap())).await.unwrap();
         assert!(!worker_note.is_error.unwrap_or(false), "{worker_note:?}");
-        assert!(!block_hold::answered_blocker_alert(&root, &initial), "a worker decision is not a supervisor answer");
+        assert!(!(MCP.answered_blocker_alert)(&root, &initial), "a worker decision is not a supervisor answer");
         // Same recipient, wrong task: neither kind of answer may swallow this blocker.
         for id in [&other.id, &task.id] {
             let request = if decision {
@@ -607,41 +590,41 @@ async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
                     "summary": "Rebase accepted", "message": "The rebase is accepted; resume this task."})
             };
             let result = if decision {
-                service.task(Parameters(serde_json::from_value(request).unwrap())).await.unwrap()
+                TestApp::task(&service, Parameters(serde_json::from_value(request).unwrap())).await.unwrap()
             } else {
-                service.coordination(Parameters(serde_json::from_value(request).unwrap())).await.unwrap()
+                TestApp::coordination(&service, Parameters(serde_json::from_value(request).unwrap())).await.unwrap()
             };
             assert!(!result.is_error.unwrap_or(false), "{result:?}");
-            assert_eq!(block_hold::answered_blocker_alert(&root, &initial), id == &task.id,
+            assert_eq!((MCP.answered_blocker_alert)(&root, &initial), id == &task.id,
                 "only an answer to this task retires its queued wake (decision={decision})");
         }
         let count = queue.peek_all(100).unwrap().len();
         for minutes in 6..=26 {
-            reconcile_blocked_task_alert(&root, &task.id, start + chrono::Duration::minutes(minutes)).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, start + chrono::Duration::minutes(minutes)).unwrap();
         }
         assert_eq!(queue.peek_all(100).unwrap().len(), count, "answered episode must not escalate");
         // A different question re-arms the same hold without waiting for a status write.
-        let question = worker_service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+        let question = TestApp::coordination(&worker_service, Parameters(serde_json::from_value(serde_json::json!({
             "action": "message", "target": "supervisor", "task_id": task.id, "blocker": true,
             "summary": "New blocker", "message": "A new credential is required."
         })).unwrap())).await.unwrap();
         assert!(!question.is_error.unwrap_or(false), "{question:?}");
-        assert!(!block_hold::answered_blocker_alert(&root, &initial));
+        assert!(!(MCP.answered_blocker_alert)(&root, &initial));
         let before = queue.peek_all(100).unwrap().len();
-        let next_start = block_hold::read(tasks.as_ref(), &task.id).unwrap().unwrap().when;
+        let next_start = (TEST_HOOKS.read_hold)(tasks.as_ref(), &task.id).unwrap().unwrap().when;
         for minutes in [0, 4] {
-            reconcile_blocked_task_alert(&root, &task.id, next_start + chrono::Duration::minutes(minutes)).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, next_start + chrono::Duration::minutes(minutes)).unwrap();
             assert_eq!(queue.peek_all(100).unwrap().len(), before + 1, "new question gets its own deadline");
         }
         for minutes in [5, 6, 7] {
-            reconcile_blocked_task_alert(&root, &task.id, next_start + chrono::Duration::minutes(minutes)).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, next_start + chrono::Duration::minutes(minutes)).unwrap();
         }
         assert_eq!(queue.peek_all(100).unwrap().len(), before + 2,
             "one initial notice and one deadline escalation for the new question");
         for status in [TaskStatus::AwaitingMerge, TaskStatus::Closed] {
             task.status = status;
             tasks.update(&task).unwrap();
-            reconcile_blocked_task_alert(&root, &task.id, start + chrono::Duration::minutes(30)).unwrap();
+            (MCP.reconcile_blocked_task_alert)(&root, &task.id, start + chrono::Duration::minutes(30)).unwrap();
             assert_eq!(queue.peek_all(100).unwrap().len(), before + 2, "terminal episode stays retired");
         }
     }
@@ -649,7 +632,6 @@ async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
 
 #[tokio::test]
 async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8e() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{LifecycleTransition, is_lifecycle_wake_source};
     use cas_types::{Agent, AgentRole, TaskStatus, Verification, VerificationStatus};
     use rmcp::handler::server::wrapper::Parameters;
     let mut fixture = crate::ui::factory::app::merge_alert_tests::Fixture::new();
@@ -670,25 +652,23 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
         }})).unwrap();
     };
     block(&mut task, "Awaiting operator decision");
-    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-    core.set_agent_id_for_testing(lead.id.clone());
+    let core = (TEST_HOOKS.core)(root.clone());
+    (TEST_HOOKS.set_agent_id)(&core, lead.id.clone());
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-    core.push_task_lifecycle(&task.id, &task.title, TaskStatus::InProgress, TaskStatus::Blocked,
+    (TEST_HOOKS.push_task_lifecycle)(&core, &task.id, &task.title, TaskStatus::InProgress, TaskStatus::Blocked,
         "merge-w", None, LifecycleTransition::Blocked, &chrono::Utc::now().to_rfc3339()).unwrap();
-    assert!(queue.peek_all(20).unwrap().iter().any(|row| is_lifecycle_wake_source(&row.source)),
+    assert!(queue.peek_all(20).unwrap().iter().any(|row| (MCP.is_lifecycle_wake_source)(&row.source)),
         "an unanswered blocker must still wake its supervisor");
-    let service = crate::mcp::CasService::new(core.clone(), None);
-    let worker_core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-    worker_core.set_agent_id_for_testing("merge-w".into());
-    let worker_service = crate::mcp::CasService::new(worker_core, None);
-    let ask = worker_service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+    let service = (TEST_HOOKS.service)(core.clone());
+    let worker_service = TestApp::service_for(&root, "merge-w".into());
+    let ask = TestApp::coordination(&worker_service, Parameters(serde_json::from_value(serde_json::json!({
         "action": "message", "target": "supervisor", "task_id": task.id, "blocker": true,
         "summary": "Operator decision needed", "message": "Which option should I implement?"
     })).unwrap())).await.unwrap();
     assert!(!ask.is_error.unwrap_or(false), "{ask:?}");
     let blocker_id = queue.peek_all(30).unwrap().into_iter()
         .find(|row| crate::prompt_revalidation::parse_blocker_envelope(&row.prompt).is_some()).unwrap().id;
-    let status = worker_service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+    let status = TestApp::coordination(&worker_service, Parameters(serde_json::from_value(serde_json::json!({
         "action": "message", "target": "supervisor", "task_id": task.id,
         "summary": "Progress", "message": "The completed checks are recorded."
     })).unwrap())).await.unwrap();
@@ -697,7 +677,7 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
         .filter(|row| row.source == "merge-w").max_by_key(|row| row.id).unwrap().id;
     // Neither a typed status ping nor a reply to ordinary status owns the blocker.
     for reply_to in [None, Some(status_id)] {
-        let ping = service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+        let ping = TestApp::coordination(&service, Parameters(serde_json::from_value(serde_json::json!({
             "action": "message", "target": "merge-w", "task_id": task.id, "in_reply_to": reply_to,
             "kind": "status",
             "summary": "Status query", "message": "Are your checks complete?"
@@ -709,13 +689,13 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
         assert_eq!(fixture.app.revalidate_and_prompt_for_delivery(&[event]).0.len(), 1,
             "an unrelated supervisor message must leave the blocker armed (reply_to={reply_to:?})");
     }
-    let answered = service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+    let answered = TestApp::coordination(&service, Parameters(serde_json::from_value(serde_json::json!({
         "action": "message", "target": "merge-w",
         "in_reply_to": blocker_id, "summary": "Decision relayed", "message": "I relayed your question to the operator; wait for their decision."
     })).unwrap())).await.unwrap();
     assert!(!answered.is_error.unwrap_or(false), "{answered:?}");
     let before_answer = queue.peek_all(20).unwrap().into_iter()
-        .find(|row| is_lifecycle_wake_source(&row.source)).unwrap();
+        .find(|row| (MCP.is_lifecycle_wake_source)(&row.source)).unwrap();
     assert!(super::super::queue_and_events::read_row_facts(
         &root, queue.as_ref(), Some(tasks.as_ref()), &agents.list(None).unwrap(), &before_answer,
     ).answered_blocker, "already-queued blocker wake must also be withdrawn after the answer");
@@ -772,7 +752,7 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
             let mut verdict = Verification::new(task.id.clone(), "reviewer".into());
             verdict.status = VerificationStatus::Rejected;
             verdict.summary = "Operator decision remains outstanding; re-open to finish after the answer.".into();
-            core.return_rejected_merged_delivery(&task.id, &verdict);
+            (TEST_HOOKS.return_rejected_merged_delivery)(&core, &task.id, &verdict);
             task = tasks.get(&task.id).unwrap();
             assert_eq!(task.status, TaskStatus::Open);
             task.status = TaskStatus::InProgress;
@@ -789,16 +769,16 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
         assert!(current.is_empty() && prompts.is_empty(),
             "answered blocker must suppress idle and director-blocked wakes (rejected={rejected}): {prompts:?}");
         for row in queue.peek_all(30).unwrap() { queue.mark_processed(row.id).unwrap(); }
-        core.push_task_lifecycle(&task.id, &task.title, TaskStatus::InProgress, TaskStatus::Blocked,
+        (TEST_HOOKS.push_task_lifecycle)(&core, &task.id, &task.title, TaskStatus::InProgress, TaskStatus::Blocked,
             "merge-w", None, LifecycleTransition::Blocked, &chrono::Utc::now().to_rfc3339()).unwrap();
         let rows = queue.peek_all(30).unwrap();
         assert_eq!(rows.len(), 1);
-        assert!(is_lifecycle_wake_source(&rows[0].source));
+        assert!((MCP.is_lifecycle_wake_source)(&rows[0].source));
         assert!(super::super::queue_and_events::read_row_facts(
             &root, queue.as_ref(), Some(tasks.as_ref()), &agents.list(None).unwrap(), &rows[0],
         ).answered_blocker);
     }
-    let asked = worker_service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+    let asked = TestApp::coordination(&worker_service, Parameters(serde_json::from_value(serde_json::json!({
         "action": "message", "target": "supervisor", "task_id": task.id, "blocker": true,
         "summary": "New operator question", "message": "The operator must now decide a different question."
     })).unwrap())).await.unwrap();
@@ -809,7 +789,7 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
     let (events, prompts, _) = fixture.app.revalidate_and_prompt_for_delivery(&[event]);
     assert_eq!(events.len(), 1);
     assert!(prompts.is_empty());
-    let answered_again = service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+    let answered_again = TestApp::coordination(&service, Parameters(serde_json::from_value(serde_json::json!({
         "action": "message", "target": "merge-w", "task_id": task.id,
         "kind": "answer", "summary": "New question relayed", "message": "I also relayed your new question; wait for that answer."
     })).unwrap())).await.unwrap();
@@ -817,7 +797,7 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
     let reply_id = queue.peek_all(30).unwrap().into_iter()
         .filter(|row| row.source == "supervisor" && row.target == "merge-w")
         .max_by_key(|row| row.id).unwrap().id;
-    let repeated = worker_service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+    let repeated = TestApp::coordination(&worker_service, Parameters(serde_json::from_value(serde_json::json!({
         "action": "message", "target": "supervisor", "task_id": task.id, "blocker": true,
         "in_reply_to": reply_id, "summary": "Same pending question",
         "message": "The operator must now decide a different question."
@@ -835,7 +815,7 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
     let (events, prompts, _) = fixture.app.revalidate_and_prompt_for_delivery(&[event]);
     assert_eq!(events.len(), 1);
     assert!(prompts.is_empty());
-    let opened = service.task(Parameters(serde_json::from_value(serde_json::json!({
+    let opened = TestApp::task(&service, Parameters(serde_json::from_value(serde_json::json!({
         "action": "update", "id": task.id, "status": "open"
     })).unwrap())).await.unwrap();
     assert!(!opened.is_error.unwrap_or(false), "{opened:?}");

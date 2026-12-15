@@ -101,8 +101,18 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
+use cas_core::hooks::{ContextScorer, ContextStores, HookInput};
 use cas_store::{SqliteStore, Store};
 use cas_types::{Entry, EntryType, MemoryTier, Scope};
+
+use crate::factory_build_routing::Application;
+
+pub(crate) trait RetrievalHooks {
+    fn build_context(&self, input: &HookInput, limit: usize, root: &Path) -> crate::Result<String>;
+    fn open_scorer(&self, root: &Path) -> crate::Result<impl ContextScorer + 'static>;
+    fn session_stores<'a>(&self, root: &Path, input: &HookInput) -> ContextStores<'a>;
+    fn contextual_overlap_bonus(&self, entry: &Entry, query: &str) -> f32;
+}
 
 /// The production SessionStart limit (`hooks/handlers/handlers_session.rs`).
 pub const SESSION_START_LIMIT: usize = 5;
@@ -610,7 +620,7 @@ pub fn helpful_memories_ranking(
     corpus: &EvalCorpus,
     case: &EvalCase,
 ) -> Result<Vec<String>, EvalError> {
-    use cas_core::hooks::context::{ContextStores, SurfacedItemCallback};
+    use cas_core::hooks::context::SurfacedItemCallback;
     use std::sync::{Arc, Mutex};
 
     let store =
@@ -905,7 +915,7 @@ pub fn parse_helpful_memories_section(rendered: &str) -> Vec<String> {
 
 /// Rank the Helpful Memories the PRODUCTION SessionStart path would inject.
 ///
-/// Drives `crate::hooks::build_context`, which is what
+/// Drives `build_context`, which is what
 /// `handle_session_start` calls: it opens the stores, opens
 /// `HybridContextScorer::open_with_graph`, and passes it as `entry_scorer`.
 pub fn helpful_memories_production_ranking(
@@ -931,12 +941,13 @@ pub fn helpful_memories_production_ranking_in(
     let _task = SeededTask::install(corpus.cas_dir(), case, query_mode)?;
     let _prompt = SeededPrompt::install(corpus.cas_dir(), case, query_mode);
 
-    let rendered = crate::hooks::build_context(
-        &production_hook_input(case),
-        production_context_limit(corpus.cas_dir()),
-        corpus.cas_dir(),
-    )
-    .map_err(|e| EvalError::Store(format!("build_context: {e}")))?;
+    let rendered = Application
+        .build_context(
+            &production_hook_input(case),
+            production_context_limit(corpus.cas_dir()),
+            corpus.cas_dir(),
+        )
+        .map_err(|e| EvalError::Store(format!("build_context: {e}")))?;
 
     Ok(parse_helpful_memories_section(&rendered))
 }
@@ -944,7 +955,7 @@ pub fn helpful_memories_production_ranking_in(
 /// The same production wiring as [`helpful_memories_production_ranking`], with
 /// the store and scorer opens hoisted out of the per-case loop.
 ///
-/// `crate::hooks::build_context` re-opens six SQLite stores, the Tantivy index
+/// `build_context` re-opens six SQLite stores, the Tantivy index
 /// and the entity store on every call — measured at ~260 ms per case, which is
 /// ~58 s for the full matrix and would put the suite over its runtime budget.
 /// This runner opens each of those once and then drives the identical
@@ -965,9 +976,9 @@ pub struct ProductionRunner<'a> {
 impl<'a> ProductionRunner<'a> {
     /// The production scorer, exactly as `context.rs` opens it.
     pub fn open(corpus: &'a EvalCorpus) -> Result<Self, EvalError> {
-        let scorer =
-            crate::hooks::scorer::HybridContextScorer::open_with_graph(corpus.cas_dir())
-                .map_err(|e| EvalError::Store(format!("open scorer: {e}")))?;
+        let scorer = Application
+            .open_scorer(corpus.cas_dir())
+            .map_err(|e| EvalError::Store(format!("open scorer: {e}")))?;
         Self::with_scorer(corpus, Box::new(scorer))
     }
 
@@ -1002,7 +1013,7 @@ impl<'a> ProductionRunner<'a> {
 
     /// Rank one case exactly as `context.rs` would, reusing the open handles.
     pub fn rank(&self, case: &EvalCase, query_mode: QueryMode) -> Result<Vec<String>, EvalError> {
-        use cas_core::hooks::context::{ContextStores, SurfacedItemCallback};
+        use cas_core::hooks::context::SurfacedItemCallback;
         use std::sync::{Arc, Mutex};
 
         let neutral = NeutralHookEnvironment::new(self.corpus.cas_dir());
@@ -1027,19 +1038,10 @@ impl<'a> ProductionRunner<'a> {
         // The same session facts `hooks/context.rs` assembles — carried prompt,
         // recent files, branch, reading agent. Read through the production
         // helper rather than replicated, so the equivalence pin cannot drift.
-        let session = crate::hooks::handlers::session_query::session_query_context(
-            self.corpus.cas_dir(),
-            &input,
-        );
-
-        let mut stores = ContextStores::empty();
+        let mut stores = Application.session_stores(self.corpus.cas_dir(), &input);
         stores.project_store = Some(&self.store as &dyn Store);
         stores.task_store = Some(task_store.as_ref());
         stores.entry_scorer = Some(self.scorer.as_ref());
-        stores.recent_files = session.recent_files;
-        stores.carried_prompt = session.carried_prompt;
-        stores.git_branch = session.git_branch;
-        stores.agent_id = session.agent_id;
 
         cas_core::hooks::context::build_context_with_stores(
             &input,
@@ -1187,7 +1189,7 @@ impl cas_core::hooks::context::ContextScorer for ConfigurableHybridScorer {
         };
 
         for (entry, score) in &mut scored {
-            *score += crate::hooks::scorer::contextual_overlap_bonus(entry, &query);
+            *score += Application.contextual_overlap_bonus(entry, &query);
         }
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         scored
@@ -1273,8 +1275,6 @@ pub fn helpful_memories_rendered_ranking(
     corpus: &EvalCorpus,
     case: &EvalCase,
 ) -> Result<Vec<String>, EvalError> {
-    use cas_core::hooks::context::ContextStores;
-
     let store = SqliteStore::open(corpus.cas_dir())
         .map_err(|e| EvalError::Store(format!("open: {e}")))?;
     let mut stores = ContextStores::empty();
@@ -1317,13 +1317,12 @@ pub fn probe_production_scorer_state(
     };
     let _prompt = SeededPrompt::install(corpus.cas_dir(), case, query_mode);
 
-    if crate::hooks::scorer::HybridContextScorer::open_with_graph(corpus.cas_dir()).is_err() {
+    if Application.open_scorer(corpus.cas_dir()).is_err() {
         return ProductionScorerState::ScorerUnavailable;
     }
 
     let input = production_hook_input(case);
-    let session =
-        crate::hooks::handlers::session_query::session_query_context(corpus.cas_dir(), &input);
+    let session = Application.session_stores(corpus.cas_dir(), &input);
     let task_titles: Vec<String> = crate::store::open_task_store_local(corpus.cas_dir())
         .ok()
         .and_then(|ts| ts.list(Some(TaskStatus::InProgress)).ok())

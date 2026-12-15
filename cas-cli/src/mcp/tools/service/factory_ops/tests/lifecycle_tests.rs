@@ -1,4 +1,5 @@
 use super::*;
+use cas_runtime::process_liveness;
 
 #[tokio::test]
 async fn no_session_recycle_refuses_dead_foreign_workers_cas_35f6() {
@@ -171,24 +172,21 @@ async fn older_factory_daemon_build_is_reported_before_spawn_is_queued_gh_1174()
     epic.task_type = TaskType::Epic;
     tasks.add(&epic).expect("add active epic");
     let session = "older daemon 1174";
-    let metadata = crate::ui::factory::create_metadata(
+    let metadata = Application::create_metadata(
         session,
         std::process::id(),
         "supervisor",
         &[],
-        None,
         Some(cas_root.to_string_lossy().as_ref()),
-        None,
     );
     let mut metadata = serde_json::to_value(metadata).expect("serialize metadata");
     assert!(metadata["daemon_build_hash"].is_string());
     metadata["daemon_build_hash"] = serde_json::json!("older-daemon-build");
-    let provisioner_build = crate::ui::factory::installed_provisioner_build_hash()
+    let provisioner_build = Application::installed_provisioner_build_hash()
         .expect("read the provisioner build id");
-    let sessions = crate::ui::factory::SessionManager::new();
-    sessions.ensure_dir().expect("create session directory");
+    Application::ensure_sessions_dir().expect("create session directory");
     std::fs::write(
-        crate::ui::factory::metadata_path(session),
+        Application::metadata_path(session),
         serde_json::to_vec(&metadata).expect("encode metadata"),
     )
     .expect("write old daemon identity");
@@ -308,11 +306,11 @@ async fn adopted_worker_routes_and_replies_to_current_supervisor_gh1362() {
 async fn adopter_can_reset_only_after_original_daemon_dies_gh1362() {
     let (_env, service, _) = adopted_fleet_gh1362("adopter");
     let other_project = tempfile::tempdir().unwrap();
-    let path = crate::ui::factory::metadata_path("dead-session");
-    let mut metadata: crate::ui::factory::SessionMetadata =
+    let path = Application::metadata_path("dead-session");
+    let mut metadata: SessionMetadata =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     metadata.daemon_pid = std::process::id();
-    metadata.daemon_pid_starttime = crate::mcp::daemon::read_pid_starttime(metadata.daemon_pid);
+    metadata.daemon_pid_starttime = process_liveness::read_pid_starttime(metadata.daemon_pid);
     std::fs::write(&path, serde_json::to_vec(&metadata).unwrap()).unwrap();
     let request = || {
         rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::TaskReleaseRequest {
@@ -398,16 +396,13 @@ async fn adopter_delivers_to_original_claude_inbox_gh1362() {
     }))
     .unwrap();
     service.message_send(request).await.unwrap();
-    let teams = crate::ui::factory::daemon::runtime::teams::TeamsManager::new("dead-session");
     let queue = crate::store::open_prompt_queue_store(&service.inner.cas_root).unwrap();
     let row = queue
         .latest_session_activity("dead-session")
         .unwrap()
         .unwrap();
-    let body =
-        crate::ui::factory::daemon::runtime::queue_and_events::teams_body_fallback_text(&row);
     assert!(
-        teams.inbox_has_unread_copy(&worker.name, "supervisor", &body),
+        Application::inbox_has_unread_copy("dead-session", &worker.name, "supervisor", &row),
         "orphan Claude must receive its body in the original team inbox"
     );
     env.set("CAS_AGENT_NAME", &worker.name);
@@ -460,11 +455,11 @@ async fn adopter_shutdown_stops_original_worker_process_gh1362() {
         .await
         .unwrap();
     let escaped_pid: u32 = ready.trim().parse().unwrap();
-    let escaped_start = crate::mcp::daemon::read_pid_starttime(escaped_pid).unwrap();
+    let escaped_start = process_liveness::read_pid_starttime(escaped_pid).unwrap();
     struct EscapedChild(u32, u64);
     impl Drop for EscapedChild {
         fn drop(&mut self) {
-            if crate::mcp::daemon::pid_matches_fingerprint(self.0, self.1) {
+            if process_liveness::pid_matches_fingerprint(self.0, self.1) {
                 // SAFETY: this fixture captured and rechecked its disposable child identity.
                 unsafe {
                     libc::kill(self.0 as libc::pid_t, libc::SIGKILL);
@@ -473,7 +468,7 @@ async fn adopter_shutdown_stops_original_worker_process_gh1362() {
         }
     }
     let escaped = EscapedChild(escaped_pid, escaped_start);
-    let mut record = crate::ui::factory::process_groups::track(
+    let mut record = Application::track_group(
         &service.inner.cas_root,
         &worker.name,
         "dead-session",
@@ -500,7 +495,7 @@ async fn adopter_shutdown_stops_original_worker_process_gh1362() {
         child.try_wait().unwrap().is_none(),
         "fingerprint refusal must preserve the live process"
     );
-    crate::ui::factory::process_groups::track(
+    Application::track_group(
         &service.inner.cas_root,
         &worker.name,
         "dead-session",
@@ -535,7 +530,7 @@ async fn adopter_shutdown_stops_original_worker_process_gh1362() {
         .args(["-p", &escaped.0.to_string(), "-o", "stat="])
         .output().unwrap();
     assert!(
-        !crate::mcp::daemon::pid_matches_fingerprint(escaped.0, escaped.1)
+        !process_liveness::pid_matches_fingerprint(escaped.0, escaped.1)
             || String::from_utf8_lossy(&state.stdout).trim_start().starts_with('Z'),
         "worker shutdown must also stop a child that started its own session"
     );
@@ -548,7 +543,7 @@ async fn adopter_shutdown_stops_original_worker_process_gh1362() {
         cas_types::AgentStatus::Shutdown
     );
     // Model GC dropping the stopped parent's record after its handle is reaped.
-    crate::ui::factory::process_groups::untrack(&service.inner.cas_root, pid).unwrap();
+    Application::untrack_group(&service.inner.cas_root, pid).unwrap();
     agents.graceful_shutdown(&unrecorded.id).unwrap();
     let mut own = worker_named("local-worker", "local-id");
     own.factory_session = Some("adopter-session".into());
@@ -1736,7 +1731,7 @@ async fn orphan_gc_skips_stale_heartbeat_worker_with_live_registered_process() {
     let pgid = child.id();
     let mut group = SyntheticProcessGroup { child, pgid };
     let session = format!("dead-test-session-{}", uuid::Uuid::new_v4());
-    let record = crate::ui::factory::process_groups::track(
+    let record = Application::track_group(
         temp.path(),
         "synthetic-live-worker",
         &session,
@@ -1752,7 +1747,7 @@ async fn orphan_gc_skips_stale_heartbeat_worker_with_live_registered_process() {
     agent.status = cas_types::AgentStatus::Stale;
     agent.last_heartbeat = chrono::Utc::now() - chrono::Duration::minutes(10);
     agent.pid = Some(pgid);
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pgid);
+    process_liveness::stamp_pid_fingerprint(&mut agent, pgid);
     // Legacy/malformed registrations may lack this field; liveness must
     // still protect the matching named lane.
     agent.factory_session = None;
@@ -1767,15 +1762,15 @@ async fn orphan_gc_skips_stale_heartbeat_worker_with_live_registered_process() {
     assert_eq!(skipped_live, vec![record.clone()]);
     assert!(unverifiable.is_empty());
     assert!(
-        crate::mcp::daemon::pid_alive(pgid),
+        process_liveness::pid_alive(pgid),
         "GC classification must not signal a stale-heartbeat live owner"
     );
 
     assert_eq!(
-        crate::ui::factory::process_groups::reap(temp.path(), &record)
+        Application::reap_group(temp.path(), &record)
             .await
             .unwrap(),
-        crate::ui::factory::process_groups::ReapOutcome::Reaped
+        Application::REAPED
     );
     let _ = group.child.wait();
 }
@@ -1819,7 +1814,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         child,
         pgid: live_pgid,
     };
-    crate::ui::factory::process_groups::track(&cas_root, "worker-a", "live-session", live_pgid)
+    Application::track_group(&cas_root, "worker-a", "live-session", live_pgid)
         .unwrap();
 
     // A genuine orphan in the same worktree: launcher exits, child adopted.
@@ -1835,10 +1830,10 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         .unwrap();
     // Let the launcher exit so the child is adopted.
     for _ in 0..200 {
-        if !crate::mcp::daemon::pid_alive(orphan_pid) {
+        if !process_liveness::pid_alive(orphan_pid) {
             break;
         }
-        let adopted = crate::ui::factory::orphan_gc::parent_state(
+        let parent_alive = Application::parent_alive(
             std::fs::read_to_string(format!("/proc/{orphan_pid}/stat"))
                 .ok()
                 .and_then(|stat| {
@@ -1851,7 +1846,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
                 })
                 .unwrap_or(1),
         );
-        if adopted != crate::ui::factory::orphan_gc::ParentState::Alive {
+        if !parent_alive {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -1866,7 +1861,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         .find(|p| p.pid == orphan_pid)
         .expect("planted orphan must be reported");
     assert!(
-        orphan.disposition.is_reapable(),
+        Application::is_reapable(orphan),
         "planted orphan should be reapable, was {:?}",
         orphan.disposition
     );
@@ -1875,16 +1870,16 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
     // spared (reported as owned, never reapable).
     let live_entry = report.processes.iter().find(|p| p.pid == live_pgid);
     assert!(
-        live_entry.is_none_or(|p| !p.disposition.is_reapable()),
+        live_entry.is_none_or(|p| !Application::is_reapable(p)),
         "a tracked live worker process must never be reapable: {live_entry:?}"
     );
 
     // Preview must kill nothing at all.
-    let preview = crate::ui::factory::orphan_gc::cleanup(&cas_root, &report, false);
+    let preview = Application::cleanup_orphans(&cas_root, &report, false);
     assert!(preview.killed.is_empty());
-    assert!(crate::mcp::daemon::pid_alive(orphan_pid));
+    assert!(process_liveness::pid_alive(orphan_pid));
 
-    let done = crate::ui::factory::orphan_gc::cleanup(&cas_root, &report, true);
+    let done = Application::cleanup_orphans(&cas_root, &report, true);
     assert!(
         done.killed.contains(&orphan_pid),
         "authorized cleanup must reap the orphan; errors {:?}",
@@ -1894,7 +1889,7 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         !done.killed.contains(&live_pgid),
         "and must never reap the live worker"
     );
-    assert!(crate::mcp::daemon::pid_alive(live_pgid));
+    assert!(process_liveness::pid_alive(live_pgid));
 
     // SAFETY: test cleanup for a pid this test planted.
     unsafe { libc::kill(orphan_pid as libc::pid_t, libc::SIGKILL) };

@@ -8,9 +8,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use super::{HubState, authorize, launch_error, unauthorized, unauthorized_for, with_cors};
+use super::{HubState, authorize, launch_error, unauthorized, unauthorized_for, valid_session_name, with_cors};
 use crate::hub::{AuthContext, AuthStore, HubAction, Scope, SessionReadModel};
-use crate::ui::factory::valid_session_name;
+use crate::hub::factory_hooks::{Application, HubFactoryHooks};
 
 #[derive(Deserialize)]
 pub(super) struct LaunchProfilesQuery {
@@ -403,7 +403,7 @@ fn launch_session_blocking(
     };
     // The lock covers both the live-session check and process spawn. A pending
     // name bridges the period before the daemon writes its metadata.
-    let sessions = match crate::ui::factory::SessionManager::new().list_sessions() {
+    let sessions = match Application::list_sessions() {
         Ok(sessions) => sessions,
         Err(error) => {
             return launch_error(
@@ -462,9 +462,9 @@ fn launch_session_blocking(
     }
     let name = request
         .name
-        .unwrap_or_else(|| crate::ui::factory::generate_session_name(None));
+        .unwrap_or_else(Application::generate_session_name);
     if sessions.iter().any(|session| session.name == name)
-        || crate::ui::factory::metadata_path(&name).exists()
+        || Application::metadata_exists(&name)
     {
         return launch_error(
             StatusCode::CONFLICT,
@@ -508,7 +508,7 @@ fn launch_session_blocking(
             );
         }
     };
-    let log_path = crate::ui::factory::daemon_log_path(&name);
+    let log_path = Application::daemon_log_path(&name);
     if let Some(parent) = log_path.parent() {
         if let Err(error) = std::fs::create_dir_all(parent) {
             return launch_error(
@@ -678,14 +678,7 @@ fn spawn_factory_daemon(
             }
             Err(error) => return Err(error.into()),
         }
-        let scope =
-            crate::ui::factory::cgroup::create_server_scope(name, "daemon").ok_or_else(|| {
-                anyhow::anyhow!("no separate Cassy cgroup available after systemd-run failed")
-            })?;
-        if !crate::ui::factory::cgroup::outside_current_scope(&scope) {
-            crate::ui::factory::cgroup::remove_scope(&scope);
-            anyhow::bail!("separate Cassy cgroup is inside the hub's own scope");
-        }
+        let scope = Application::create_daemon_scope(name)?;
         // The fixed shell command stops itself before exec.
         let mut command = cassy_scope_command(executable, root, &args);
         command.stdin(Stdio::null()).stdout(Stdio::null());
@@ -706,18 +699,18 @@ fn spawn_factory_daemon(
         });
         if !stopped {
             let _ = child.kill(); let _ = child.wait();
-            crate::ui::factory::cgroup::remove_scope(&scope);
+            Application::remove_scope(&scope);
             anyhow::bail!("factory launch barrier did not stop before exec");
         }
-        if let Err(error) = crate::ui::factory::cgroup::add_pid(&scope, pid) {
+        if let Err(error) = Application::add_pid(&scope, pid) {
             let _ = child.kill(); let _ = child.wait();
-            crate::ui::factory::cgroup::remove_scope(&scope);
+            Application::remove_scope(&scope);
             return Err(error.into());
         }
         if unsafe { libc::kill(pid as i32, libc::SIGCONT) } != 0 {
             let error = std::io::Error::last_os_error();
             let _ = child.kill(); let _ = child.wait();
-            crate::ui::factory::cgroup::remove_scope(&scope);
+            Application::remove_scope(&scope);
             return Err(error.into());
         }
         if let Some(store) = crate::hub::DaemonExitEvidenceStore::default_for_user() {

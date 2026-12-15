@@ -1365,6 +1365,12 @@ fn merged_in_window(
 const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/builtins/skills/", "skill"),
     ("cas-cli/src/hooks/", "guard"),
+    ("cas-cli/src/ops/hooks_adapter.rs", "guard"),
+    ("cas-cli/src/ops/factory_ops_host.rs", "guard"),
+    ("crates/cas-factory-ops/build.rs", "guard"),
+    ("crates/cas-factory-ops/src/gates/", "guard"),
+    ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", "guard"),
+    // Its path before the cas-factory-ops crate, for release ranges that span the move.
     ("cas-cli/src/worktree/git/porcelain.rs", "guard"),
     (".claude/rules/", "rule"),
     // Git treats a directory pathspec and its sibling Rust file separately.
@@ -1748,19 +1754,24 @@ mod tests {
         git_in(repo, &["init", "-q"]);
         git_in(repo, &["commit", "-qm", "base", "--allow-empty"]);
         for (path, expected) in [
-            ("worktree/git/porcelain.rs", Some("guard porcelain")),
-            ("worktree/git/branch_ops.rs", None),
-            ("mcp/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),
-            ("mcp/tools/core/task/lifecycle/close_ops/close_context.rs", Some("close gate")),
-            ("mcp/tools/core/task/lifecycle/merge_close.rs", Some("merge gate")),
-            ("mcp/tools/core/task/lifecycle/merge_close/receipt.rs", Some("merge gate")),
-            ("mcp/tools/core/workflow_bindings.rs", Some("merge gate")),
-            ("mcp/tools/core/workflow_bindings/verifier_socket.rs", Some("merge gate")),
-            ("mcp/tools/core/workflow/worktree_ops.rs", Some("merge gate")),
-            ("mcp/tools/core/workflow/worktree_ops/merge_attempt.rs", Some("merge gate")),
-            ("mcp/tools/core/workflow/worktree_ops_extra/merge.rs", None),
+            ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", Some("guard porcelain")),
+            ("cas-cli/src/ops/hooks_adapter.rs", Some("guard hooks_adapter")),
+            ("cas-cli/src/ops/factory_ops_host.rs", Some("guard factory_ops_host")),
+            ("crates/cas-factory-ops/build.rs", Some("guard build")),
+            ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),
+            ("crates/cas-factory-ops/src/worktree/git/branch_ops.rs", None),
+            ("cas-cli/src/worktree/git/porcelain.rs", Some("guard porcelain")),
+            ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),
+            ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/close_context.rs", Some("close gate")),
+            ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close.rs", Some("merge gate")),
+            ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close/receipt.rs", Some("merge gate")),
+            ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", Some("merge gate")),
+            ("cas-cli/src/mcp/tools/core/workflow_bindings/verifier_socket.rs", Some("merge gate")),
+            ("cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs", Some("merge gate")),
+            ("cas-cli/src/mcp/tools/core/workflow/worktree_ops/merge_attempt.rs", Some("merge gate")),
+            ("cas-cli/src/mcp/tools/core/workflow/worktree_ops_extra/merge.rs", None),
         ] {
-            let file = repo.join("cas-cli/src").join(path);
+            let file = repo.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, path).unwrap();
             git_in(repo, &["add", "-A"]);

@@ -673,13 +673,15 @@ mod tests {
     /// yields the specs the parent resolved.
     #[test]
     fn subprocess_relaunch_carries_resolved_specs_cas_a5c0() {
+        use super::super::runtime::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
         use clap::Parser;
+        type Cli = <DaemonLifecycleHost as DaemonLifecycleTestHooks>::Cli;
         let config = relaunch_config();
         let args = daemon_relaunch_args(&config);
 
         let mut argv: Vec<std::ffi::OsString> = vec!["cas".into()];
         argv.extend(args.iter().cloned());
-        crate::cli::Cli::try_parse_from(argv).expect("relaunch arguments parse as `cas factory daemon`");
+        Cli::try_parse_from(argv).expect("relaunch arguments parse as `cas factory daemon`");
 
         assert_eq!(flag_values(&args, "--worker-host"), ["cas-owner-train"]);
         let worker_jsons = flag_values(&args, "--worker-spec-json");

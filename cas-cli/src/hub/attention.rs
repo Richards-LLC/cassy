@@ -197,7 +197,7 @@ mod tests {
 
     use super::*;
     use crate::ai_enrichment::HttpAiEnrichmentProvider;
-    use crate::ui::factory::DaemonMessage;
+    use crate::hub::factory_wire::DaemonMessage;
     use cas_factory::AiEnrichmentConfig;
 
     struct RecordingProvider {

@@ -4,6 +4,7 @@
 //! that had already landed, and its `status: ready` named a new tip (PR #4200).
 //! CAS bound the reply to the parked anchor, filed it as a supervisor digest,
 //! and nothing woke the supervisor for 8 h.
+use super::test_mcp_hooks::{DaemonTestMcpHooks, TestApp};
 use rmcp::handler::server::wrapper::Parameters;
 
 use crate::ui::factory::daemon::FactoryDaemon;
@@ -30,18 +31,13 @@ fn worker_with_landed_park(daemon: &FactoryDaemon) {
 /// Send `kind=ready` through the real coordination tool, as the worker.
 async fn worker_ready(daemon: &FactoryDaemon, body: &str) -> i64 {
     let cas_dir = daemon.app.cas_dir().to_path_buf();
-    let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing("worker-id".into());
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::tools::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::tools::CasService::new(core);
+    let service = TestApp::service_for(&cas_dir, "worker-id".into());
     let request: cas_mcp::types::CoordinationRequest = serde_json::from_value(serde_json::json!({
         "action": "message", "target": "supervisor", "kind": "ready", "task_id": TASK,
         "summary": "Guard entry fixed: PR #4200", "message": body,
     }))
     .unwrap();
-    service.coordination(Parameters(request)).await.unwrap();
+    TestApp::coordination(&service, Parameters(request)).await.unwrap();
     rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap()
         .query_row("SELECT MAX(id) FROM prompt_queue WHERE instr(prompt, ?) > 0", [body], |row| row.get(0))
         .expect("the ready row is queued")
@@ -110,18 +106,13 @@ async fn a_capped_worker_ask_wakes_the_idle_supervisor_at_once_cas_922d() {
         crate::supervisor_message_wakes::record(&cas_dir, 900_000 + lead, daemon.app.supervisor_name(),
             &["worker-id".to_string()], spent, spent).unwrap();
     }
-    let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing("worker-id".into());
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::tools::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::tools::CasService::new(core);
+    let service = TestApp::service_for(&cas_dir, "worker-id".into());
     let request: cas_mcp::types::CoordinationRequest = serde_json::from_value(serde_json::json!({
         "action": "message", "target": "supervisor", "kind": "ask",
         "summary": "Which base?", "message": "Should cas-922d start from origin/main or the parked branch?",
     }))
     .unwrap();
-    service.coordination(Parameters(request)).await.unwrap();
+    TestApp::coordination(&service, Parameters(request)).await.unwrap();
     let id: i64 = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap()
         .query_row("SELECT MAX(id) FROM prompt_queue WHERE instr(prompt, 'origin/main or the parked') > 0", [], |row| row.get(0))
         .expect("the ask is queued");
@@ -144,15 +135,7 @@ async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
                 &["worker-id".to_string()], spent, spent,
             ).unwrap();
         }
-        let service = |agent: &str| {
-            let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-            core.set_agent_id_for_testing(agent.into());
-            #[cfg(feature = "mcp-proxy")]
-            let service = crate::mcp::tools::CasService::new(core, None);
-            #[cfg(not(feature = "mcp-proxy"))]
-            let service = crate::mcp::tools::CasService::new(core);
-            service
-        };
+        let service = |agent: &str| TestApp::service_for(&cas_dir, agent.into());
         let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
         let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
         let session = daemon.session_name.clone();
@@ -179,10 +162,10 @@ async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
                 "message": evidence,
             })).unwrap()
         };
-        worker.coordination(Parameters(request(None))).await.unwrap();
+        TestApp::coordination(&worker, Parameters(request(None))).await.unwrap();
         let unsolicited = last_row(evidence);
         assert!(held_by_policy(unsolicited), "unsolicited {kind:?} traffic stays capped");
-        worker.coordination(Parameters(request(Some(unsolicited)))).await.unwrap();
+        TestApp::coordination(&worker, Parameters(request(Some(unsolicited)))).await.unwrap();
         let thread_reference = last_row(evidence);
         assert!(held_by_policy(thread_reference),
             "citing the worker's own {kind:?} message grants no answer authority");
@@ -191,7 +174,7 @@ async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
             "action": "message", "target": WORKER,
             "summary": "Continue work", "message": "Continue the assigned implementation.",
         })).unwrap();
-        service("local-sup").coordination(Parameters(instruction)).await.unwrap();
+        TestApp::coordination(&service("local-sup"), Parameters(instruction)).await.unwrap();
         let instructed = last_row("Continue the assigned implementation.");
         for attempt in 0..2 {
             let mut status: cas_mcp::types::CoordinationRequest = request(Some(instructed));
@@ -200,7 +183,7 @@ async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
             }
             let body = format!("{evidence} Instruction update {attempt}.");
             status.message = Some(body.clone());
-            worker.coordination(Parameters(status)).await.unwrap();
+            TestApp::coordination(&worker, Parameters(status)).await.unwrap();
             let update = last_row(&body);
             assert!(held_by_policy(update),
                 "repeated {kind:?} replies to non-ask instructions stay capped");
@@ -212,7 +195,7 @@ async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
         // Answer authority must not override an explicit delivery opt-out.
         for receipt in [false, true] {
             let body = format!("Which evidence for quiet reply {receipt}?");
-            service("local-sup").coordination(Parameters(ask_request(&body))).await.unwrap();
+            TestApp::coordination(&service("local-sup"), Parameters(ask_request(&body))).await.unwrap();
             let asked = last_row(&body);
             let mut quiet: cas_mcp::types::CoordinationRequest = request(Some(asked));
             if receipt {
@@ -220,15 +203,15 @@ async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
             } else {
                 quiet.wake = Some(false);
             }
-            worker.coordination(Parameters(quiet)).await.unwrap();
+            TestApp::coordination(&worker, Parameters(quiet)).await.unwrap();
             let quiet_answer = last_row(evidence);
             assert!(held_by_policy(quiet_answer),
                 "linked {kind:?} reply stays quiet with receipt={receipt}");
         }
         let body = "Which artifact contains the updated evidence?";
-        service("local-sup").coordination(Parameters(ask_request(body))).await.unwrap();
+        TestApp::coordination(&service("local-sup"), Parameters(ask_request(body))).await.unwrap();
         let asked = last_row(body);
-        worker.coordination(Parameters(request(Some(asked)))).await.unwrap();
+        TestApp::coordination(&worker, Parameters(request(Some(asked)))).await.unwrap();
         let answer = last_row(evidence);
         let mut attempt = wake_attempt(&mut daemon, answer).await;
         let report = queue.message_delivery_report(answer).unwrap().unwrap();
@@ -250,7 +233,7 @@ async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
             }
             let body = format!("{evidence} Repeated answer {attempt}.");
             repeated.message = Some(body.clone());
-            worker.coordination(Parameters(repeated)).await.unwrap();
+            TestApp::coordination(&worker, Parameters(repeated)).await.unwrap();
             let id = last_row(&body);
             assert!(held_by_policy(id), "only the first {kind:?} answer to an ask gets a cap exemption");
         }

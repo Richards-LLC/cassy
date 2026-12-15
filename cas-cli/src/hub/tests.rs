@@ -11,9 +11,10 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 use super::*;
-use crate::ui::factory::{
+use super::factory_hooks::{HubFactoryTestHooks, TestSessionManager};
+use super::factory_wire::{
     ClientMessage, DaemonMessage, PROTOCOL_VERSION, PaneBootstrap, PaneInfo, PaneKind,
-    SessionState, daemon_capabilities,
+    SessionState, WORK_EVENT_SCHEMA_VERSION, WorkEvent,
 };
 
 mod content;
@@ -815,7 +816,7 @@ fn work_events_reach_only_the_requesting_socket_and_old_clients_are_unchanged() 
     }));
     let page = serde_json::to_vec(&DaemonMessage::WorkEvents {
         request_id: "events-1".into(),
-        schema_version: crate::ui::factory::WORK_EVENT_SCHEMA_VERSION,
+        schema_version: WORK_EVENT_SCHEMA_VERSION,
         events: vec![serde_json::from_value(serde_json::json!({
             "id":"v2-tool", "kind":"tool", "session":"factory-1",
             "at":"2026-10-28T12:00:00Z", "label":"Read: lib.rs",
@@ -831,7 +832,7 @@ fn work_events_reach_only_the_requesting_socket_and_old_clients_are_unchanged() 
     let roundtrip = serde_json::to_value(decoded).unwrap();
     assert_eq!(roundtrip["WorkEvents"]["events"][0]["tool"]["targets"], serde_json::json!(["lib.rs"]));
     assert_eq!(roundtrip["WorkEvents"]["events"][0]["lifecycle"]["stage"], "end");
-    let legacy: crate::ui::factory::WorkEvent = serde_json::from_value(serde_json::json!({
+    let legacy: WorkEvent = serde_json::from_value(serde_json::json!({
         "id":"v1", "kind":"tool", "session":"factory-1", "at":"2026-10-28T12:00:00Z", "label":"old"
     })).unwrap();
     assert!(legacy.tool.is_none() && legacy.lifecycle.is_none());
@@ -849,7 +850,7 @@ fn work_events_reach_only_the_requesting_socket_and_old_clients_are_unchanged() 
     assert!(!admit_correlated_daemon_frame(&mut old_client, "factory-1", &None, &page), "the old client never receives work events");
     assert!(admit_correlated_daemon_frame(&mut old_client, "factory-1", &None, &history), "its history page still arrives");
     let appended = serde_json::to_vec(&DaemonMessage::WorkEventsAppended {
-        schema_version: crate::ui::factory::WORK_EVENT_SCHEMA_VERSION,
+        schema_version: WORK_EVENT_SCHEMA_VERSION,
     })
     .unwrap();
     assert!(!admit_correlated_daemon_frame(&mut new_client, "factory-1", &None, &appended), "no notice before the socket reads a page");
@@ -1215,9 +1216,9 @@ async fn end_session_writes_audit_row() {
 
     // cas-1ce3: names accepted by the CLI's real session registry must also
     // pass the hub's launch/attach validation and reach End session cleanup.
-    let manager = crate::ui::factory::SessionManager::new();
+    let manager = Application::session_manager();
     for name in ["q", "q2", "build_dev.v1"] {
-        let metadata = crate::ui::factory::create_metadata(
+        let metadata = Application::create_metadata(
             name,
             i32::MAX as u32, // A dead PID: cleanup must never signal a real process.
             "supervisor",
@@ -1437,8 +1438,6 @@ async fn composer_upload_is_authenticated_bounded_and_idempotent() {
 /// with the same name cannot inherit the old generation's end state.
 #[test]
 fn cec1_session_end_projection_survives_cleanup_without_ending_a_replacement() {
-    use crate::ui::factory::{SessionManager, create_metadata};
-    use crate::ui::factory::SessionEndOutcome;
     use crate::store::{AgentStore, SqliteAgentStore, init_cas_dir};
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = env.home().join("ended-project");
@@ -1458,8 +1457,8 @@ fn cec1_session_end_projection_survives_cleanup_without_ending_a_replacement() {
         ("supervisor_account_dir".into(), account.to_string_lossy().into_owned()),
     ]);
     agents.register(&agent).unwrap();
-    let manager = SessionManager::new();
-    let mut metadata = create_metadata("ended-session", std::process::id(), "supervisor-a", &[], None, project.to_str(), Some(4173));
+    let manager = Application::session_manager();
+    let mut metadata = Application::create_metadata("ended-session", std::process::id(), "supervisor-a", &[], None, project.to_str(), Some(4173));
     metadata.created_at = "2026-10-28T15:00:00Z".into();
     manager.save_metadata(&metadata).unwrap();
     let outcome = SessionEndOutcome {
@@ -1536,12 +1535,12 @@ mod retained_command_receipts {
     /// Record one birth of `name`. An orderly teardown keeps its end receipt
     /// and unlinks metadata while its PID still runs; a crash leaves metadata.
     fn birth(f: &Fixture, name: &str, pid: u32, starttime: Option<u64>, ended: bool) -> serde_json::Value {
-        let manager = SessionManager::new();
-        let mut metadata = crate::ui::factory::create_metadata(name, pid, "lead", &[], None, f.project.to_str(), None);
+        let manager = Application::session_manager();
+        let mut metadata = Application::create_metadata(name, pid, "lead", &[], None, f.project.to_str(), None);
         metadata.daemon_pid_starttime = starttime;
         manager.save_daemon_metadata(metadata, &f.root).unwrap();
         if ended {
-            manager.record_ended(name, crate::ui::factory::SessionEndOutcome {
+            manager.record_ended(name, SessionEndOutcome {
                 at: Utc::now().to_rfc3339(), reason: "prompt_input_exit".into(), workers_stopped: vec![],
                 worker_states: vec![], orphans: vec![], unverified: vec![],
             }).unwrap();
@@ -1654,9 +1653,9 @@ mod retained_command_receipts {
         let earlier = birth(&f, "reused", dead_pid(), Some(7), true);
         command(&f, "reused", "cmd-earlier", "refused", earlier);
         let pid = std::process::id();
-        let mut replacement = crate::ui::factory::create_metadata("reused", pid, "lead-2", &[], None, f.project.to_str(), None);
+        let mut replacement = Application::create_metadata("reused", pid, "lead-2", &[], None, f.project.to_str(), None);
         replacement.daemon_pid_starttime = cas_runtime::server_signals::read_pid_starttime(pid);
-        SessionManager::new().save_daemon_metadata(replacement, &f.root).unwrap();
+        Application::session_manager().save_daemon_metadata(replacement, &f.root).unwrap();
         assert_eq!(get(&f, 0, "/v1/sessions/reused/commands/cmd-earlier").await.0, StatusCode::NOT_FOUND);
     }
 }

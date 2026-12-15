@@ -148,12 +148,14 @@ fn blast_radius_ancestor_target_covers_descendant_modules() {
         "cas-cli/src/cli/integrate/mod.rs",
         "cas-cli/src/cli/integrate/nested/deep.rs",
     ]);
+    let module = "cli::integrate";
+    let crate_qualified = format!("crate::{module}");
     for target in [
-        "cli::integrate",
+        module,
         "cli/integrate",
         "cas::cli::integrate",
         "cas_cli::cli::integrate",
-        "crate::cli::integrate",
+        &crate_qualified,
         "cas-cli/src/cli/integrate",
         "cas -p cas --lib cli::integrate",
         "test(=cli::integrate)",

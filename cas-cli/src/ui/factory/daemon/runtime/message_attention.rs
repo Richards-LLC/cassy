@@ -1,5 +1,6 @@
 //! Read-only alarm eligibility, shared by the sender and supervisor alarm lanes.
 //! Acting on work retires its alarm without inventing a per-message read receipt.
+use crate::ui::factory::daemon::mcp_hooks::MCP;
 use super::*;
 use std::collections::HashSet;
 
@@ -161,7 +162,7 @@ impl AttentionInputs {
                 event.event_type == cas_types::EventType::TaskNoteAdded
                     && event.session_id.as_deref() == Some(recipient.id.as_str())
                     && event.created_at > row.created_at
-                    && (crate::mcp::tools::core::task::note_notification_ids(&event.summary)
+                    && ((MCP.note_notification_ids)(&event.summary)
                         .contains(&row.id)
                         || event
                             .metadata
@@ -184,7 +185,7 @@ impl AttentionInputs {
                         recipient.metadata.insert("worker_cli".into(), cli);
                     }
                     let cli =
-                        crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&recipient);
+                        (MCP.worker_cli_from_agent)(&recipient);
                     // cas-c1598: an eagerly registered Codex supervisor has a
                     // synthetic id until its rollout binds. Find that rollout
                     // the way the Commander mirror does, so a natively answered
@@ -200,7 +201,7 @@ impl AttentionInputs {
                         return Some((path, cli));
                     }
                     let path =
-                        crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(
+                        (MCP.worker_transcript_path_for_agent)(
                             &self.cas_dir,
                             &recipient,
                         )?;
@@ -212,14 +213,14 @@ impl AttentionInputs {
                     cli,
                     cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex
                 ) {
-                    let consumed = crate::mcp::tools::service::harness_observation::observations_for_queued_message(
+                    let consumed = (MCP.observations_for_queued_message)(
                         path, *cli, row.created_at, row.id, &row.prompt,
                     );
                     if consumed.wake.is_some() {
                         decisions.insert(row.id, MessageAttention::Consumed);
                         continue;
                     }
-                    let observed = crate::mcp::tools::service::harness_observation::observations_after_delivery(
+                    let observed = (MCP.observations_after_delivery)(
                         path, *cli, row.created_at, &row.prompt,
                     );
                     if observed.wake.is_some() || observed.reaction.is_some() {

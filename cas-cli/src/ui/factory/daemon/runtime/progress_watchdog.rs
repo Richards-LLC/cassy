@@ -9,6 +9,7 @@
 //! A current gate-refused close is reported with its code and remedy instead
 //! of starting an operator-page clock, unless the gate explicitly needs the operator.
 
+use crate::ui::factory::daemon::mcp_hooks::MCP;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
@@ -21,7 +22,7 @@ pub(crate) const QUIET_SECS: i64 = 45 * 60;
 /// the last wake cadence and whether this episode paged the operator.
 static EPISODES: Mutex<Option<HashMap<String, (String, DateTime<Utc>, Option<i64>, bool)>>> = Mutex::new(None);
 
-type CloseHeld = BTreeMap<String, crate::mcp::tools::core::task::close_refusal::Refusal>;
+type CloseHeld = BTreeMap<String, cas_types::TaskCloseRefusal>;
 
 /// cas-e37f: one sample's reads, gathered off the store writer; only
 /// [`apply`] writes.
@@ -79,7 +80,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
             dependency_held.insert(task.id.clone());
         }
         // An unreadable receipt is uncertainty, never proof of a stall.
-        match crate::mcp::tools::core::task::close_refusal::current(store.as_ref(), task) {
+        match (MCP.current_close_refusal)(store.as_ref(), task) {
             Ok(Some(refusal)) => { refusals.insert(task.id.clone(), refusal); }
             Ok(None) => {}
             Err(error) => {
@@ -119,9 +120,8 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
         // Inspect only the current blocker, never historical operator waits.
         if task.status == TaskStatus::Blocked {
             if is_held(&task.notes) { return false; }
-            use crate::mcp::tools::core::task::block_hold;
-            let reason = block_hold::current_hold_reason(store.as_ref(), &task.id, &task.notes);
-            if reason.is_some_and(|reason| block_hold::reason_is_operator_owned(&reason)) {
+            let reason = (MCP.current_hold_reason)(store.as_ref(), &task.id, &task.notes);
+            if reason.is_some_and(|reason| (MCP.reason_is_operator_owned)(&reason)) {
                 return false;
             }
         }
@@ -182,7 +182,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
         && tasks.iter().any(|task| task.status == TaskStatus::InProgress
             && task.assignee.as_ref().is_some_and(|who| who == &agent.id || who == &agent.name)))
     {
-        if let Some(at) = crate::mcp::tools::service::worker_liveness::child_progress(agent, now) {
+        if let Some(at) = (MCP.child_progress)(agent, now) {
             fingerprint.push(format!("child {} {}", agent.id, at.to_rfc3339()));
         }
     }
@@ -209,7 +209,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
 
 fn report_close_held(cas_dir: &Path, held: CloseHeld) {
     for (id, refusal) in held {
-        let key = format!("close-gate-held:{id}:{}", crate::mcp::tools::core::task::close_refusal::key(&refusal));
+        let key = format!("close-gate-held:{id}:{}", (MCP.close_refusal_key)(&refusal));
         super::lifecycle::enqueue_worker_attention_relay_detail_with_key(
             cas_dir, "progress_close_refused", "supervisor", Some(&id), None,
             |prefix| format!(
@@ -397,6 +397,7 @@ fn report_unwatched(cas_dir: &Path, unwatched: &[(String, String, cas_types::Age
 
 #[cfg(test)]
 mod tests {
+    use super::super::lifecycle::{CasCore, DaemonLifecycleHost, DaemonLifecycleTestHooks};
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
 
@@ -937,7 +938,7 @@ mod tests {
         let mut task = Task::new("cas-098dd-parameter".into(), "Unfinished work".into());
         task.assignee = Some(supervisor.name.clone());
         crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+        let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing(supervisor.id);
         let error = core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({
@@ -982,7 +983,7 @@ mod tests {
         child.status = TaskStatus::Closed;
         tasks.add(&child).unwrap();
         tasks.add_dependency(&cas_types::Dependency::new(child.id, epic.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+        let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing(supervisor.id);
         let refused = core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({"id":epic.id,"reason":"Delivered work is ready"})).unwrap()
@@ -1036,7 +1037,7 @@ mod tests {
         for (metadata, code) in [(None, "close_gate"), (refused.structured_content.clone(), "post_release_gate")] {
             let mut reply = refused.clone();
             reply.structured_content = metadata;
-            crate::mcp::tools::core::task::close_refusal::record(&root, &post_release.id, &Ok(reply)).unwrap();
+            DaemonLifecycleHost::record_close_refusal(&root, &post_release.id, &Ok(reply)).unwrap();
             for minutes in [300, 345, 390, 435] {
                 super::sweep(&root, SESSION, now + chrono::Duration::minutes(minutes));
             }

@@ -14,7 +14,8 @@ use super::{
     DaemonExitEvidenceStore, DaemonIdentity, MachineEventBus, ProxyFrame, ProxyFrameKind,
     SessionMultiplexer, ViewerReceiver,
 };
-use crate::ui::factory::{
+use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use crate::hub::factory_wire::{
     COMMANDER_REPLAY_BYTES_PER_PANE, ClientMessage, DaemonMessage, PaneKind, ProtocolCapability,
 };
 
@@ -252,12 +253,12 @@ type UpstreamSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::Mayb
 async fn connect_upstream(session: &str, port: u16, hub_root: Option<&std::path::Path>) -> Result<UpstreamSocket> {
     // cas-ca22: present the daemon's relay token, so this connection alone
     // may carry the operator_verified attribution the hub sets.
-    let mut token = hub_root.and_then(|root| crate::ui::factory::relay_token::read(root, session));
+    let mut token = hub_root.and_then(|root| Application::relay_token(root, session));
     if token.is_none() {
         tracing::warn!(session, "cas-ca22: no relay token for this daemon; its Commander messages will be stored unverified");
     }
     for retry in [false, true] {
-        let request = crate::ui::factory::relay_token::upstream_request(port, token.as_deref())?;
+        let request = Application::upstream_request(port, token.as_deref())?;
         let config = WebSocketConfig {
             max_message_size: Some(COMMANDER_LEGACY_UPSTREAM_MAX_MESSAGE_BYTES),
             max_frame_size: Some(COMMANDER_LEGACY_UPSTREAM_MAX_MESSAGE_BYTES),
@@ -267,7 +268,7 @@ async fn connect_upstream(session: &str, port: u16, hub_root: Option<&std::path:
             Ok((socket, _)) => return Ok(socket),
             Err(error) => {
                 if !retry && matches!(&error, tokio_tungstenite::tungstenite::Error::Http(response) if response.status() == 401) {
-                    let current = hub_root.and_then(|root| crate::ui::factory::relay_token::read(root, session));
+                    let current = hub_root.and_then(|root| Application::relay_token(root, session));
                     if current.is_some() && current != token {
                         // Reexec can rotate between our read and its accept.
                         // Keep this upstream's queued controls while retrying.
@@ -460,40 +461,40 @@ async fn run_upstream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::factory::{PaneInfo, PaneKind, SessionState};
+    use crate::hub::factory_hooks::HubFactoryTestHooks;
+    use crate::hub::factory_wire::{PaneInfo, PaneKind, SessionState};
 
     /// Reexec can rotate the daemon token after the hub reads it but before
     /// the inherited listener accepts the handshake (cas-ef33).
     #[tokio::test]
     async fn relay_rotation_during_connect_retries_without_losing_operator_trust_cas_ef33() {
-        use crate::ui::factory::relay_token;
         use tokio_tungstenite::tungstenite::Error;
         let home = tempfile::tempdir().unwrap();
         let root = home.path().canonicalize().unwrap().join("hub");
-        let old = relay_token::mint(&root, "rotation").unwrap();
+        let old = Application::mint_relay_token(&root, "rotation").unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = async {
             let (tcp, _) = listener.accept().await.unwrap();
             // TCP acceptance proves the hub already read the previous token.
-            let current = relay_token::mint(&root, "rotation").unwrap();
+            let current = Application::mint_relay_token(&root, "rotation").unwrap();
             assert_ne!(old, current);
-            let stale = relay_token::accept(tcp, Some(&current)).await;
+            let stale = Application::accept_relay(tcp, Some(&current)).await;
             assert!(matches!(stale, Err(Error::Http(ref response)) if response.status() == 401));
             let (tcp, _) = listener.accept().await.unwrap();
-            let (mut socket, trusted) = relay_token::accept(tcp, Some(&current)).await.unwrap();
+            let (mut socket, trusted) = Application::accept_relay(tcp, Some(&current)).await.unwrap();
             assert!(trusted);
             let frame = socket.next().await.unwrap().unwrap();
             assert!(matches!(serde_json::from_slice::<ClientMessage>(&frame.into_data()).unwrap(), ClientMessage::Ping));
             // Tokenless local viewers still connect without gaining trust.
             let (tcp, _) = listener.accept().await.unwrap();
-            let (_, trusted) = relay_token::accept(tcp, Some(&current)).await.unwrap();
+            let (_, trusted) = Application::accept_relay(tcp, Some(&current)).await.unwrap();
             assert!(!trusted);
         };
         let client = async {
             let mut socket = connect_upstream("rotation", port, Some(&root)).await.unwrap();
             socket.send(Message::Binary(serde_json::to_vec(&ClientMessage::Ping).unwrap())).await.unwrap();
-            let request = relay_token::upstream_request(port, None).unwrap();
+            let request = Application::upstream_request(port, None).unwrap();
             tokio_tungstenite::connect_async(request).await.unwrap();
         };
         tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(server, client); }).await.unwrap();
@@ -533,8 +534,8 @@ mod tests {
                         rows: 40,
                     },
                     scrollback: None,
-                    protocol_version: crate::ui::factory::PROTOCOL_VERSION,
-                    capabilities: crate::ui::factory::daemon_capabilities(),
+                    protocol_version: crate::hub::factory_wire::PROTOCOL_VERSION,
+                    capabilities: Application::daemon_capabilities(),
                     pane_bootstrap: vec![],
                     supervisor_commands: Vec::new(),
                 };
@@ -712,7 +713,7 @@ mod tests {
             )])),
             protocol_version: 3,
             capabilities: vec![ProtocolCapability::AuthoritativePaneKeyframes],
-            pane_bootstrap: vec![crate::ui::factory::PaneBootstrap {
+            pane_bootstrap: vec![crate::hub::factory_wire::PaneBootstrap {
                 pane_id: "supervisor".into(),
                 epoch: 42,
                 cols: 80,

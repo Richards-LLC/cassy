@@ -868,7 +868,7 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
         .join("\n");
     assert!(text.contains("Supervisor brief: stored on cas-brief1"), "{text}");
     assert!(text.contains(&main.id), "{text}");
-    let prompt = crate::ui::factory::daemon::runtime::queue_and_events::worker_spawn_prompt(
+    let prompt = Application::worker_spawn_prompt(
         &cas_root, "worker-1", "cas-brief1", "Fix the sweep", cas_mux::SupervisorCli::Claude, None,
     );
     assert!(prompt.contains(focus), "{prompt}");

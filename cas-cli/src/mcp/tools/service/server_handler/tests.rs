@@ -614,9 +614,7 @@ async fn isolated_spawn_deadline_reconciles_one_queue_admission_cas_b5f3() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_scoped_spawn_can_restaff_after_shutdown_cas_3a51() {
-    use crate::ui::factory::{
-        WorkerRetirement, assign_task_to_new_worker_with_review, settle_retired_worker_bindings,
-    };
+    use crate::mcp::tools::{Application, FactoryTestHooks};
     use cas_store::{SpawnLifecycleState, SpawnRequest};
     use std::time::Duration;
 
@@ -649,11 +647,11 @@ async fn task_scoped_spawn_can_restaff_after_shutdown_cas_3a51() {
     agent.agent_type = cas_types::AgentType::Worker;
     agent.factory_session = Some(SPAWN_FIXTURE_SESSION.into());
     agents.register(&agent).unwrap();
-    assign_task_to_new_worker_with_review(&root, task_id, worker).unwrap();
+    Application::assign_worker(&root, task_id, worker);
     queue.record_spawn_state(admitted.id, SpawnLifecycleState::Registered, Some(worker), None).unwrap();
 
     agents.unregister(&agent.id).unwrap();
-    assert_eq!(settle_retired_worker_bindings(&root, agents.as_ref(), &agent, &[], WorkerRetirement::Shutdown), 1);
+    assert_eq!(Application::settle_shutdown(&root, agents.as_ref(), &agent), 1);
 
     spawn().await;
     let [queued]: [SpawnRequest; 1] = queue.peek(10).unwrap().try_into().unwrap();

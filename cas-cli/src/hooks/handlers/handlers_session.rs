@@ -1685,10 +1685,7 @@ pub fn handle_session_end(
         if std::env::var("CAS_AGENT_ROLE").ok().as_deref() == Some("supervisor") {
             std::env::var("CAS_FACTORY_SESSION")
                 .ok()
-                .and_then(|session| {
-                    integration::supervisor_progress_from_session_metadata_named(&session)
-                })
-                .map(|(_, tracker)| tracker.actionable_idle_minutes_at(chrono::Utc::now()))
+                .and_then(|session| integration::supervisor_actionable_idle_minutes(&session))
         } else {
             None
         };

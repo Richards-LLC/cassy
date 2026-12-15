@@ -413,11 +413,12 @@ fn surface_claim_refusal(
 #[cfg(test)]
 mod mention_claim_tests {
     use super::*;
+    use crate::mcp::tools::{Application, FactoryTestHooks};
     use cas_store::{PromptQueueStore, QueueOrigin};
     #[test]
     fn failed_mention_claim_records_one_owner_blocker_cas_0288() {
         let temp = tempfile::tempdir().unwrap();
-        let mut env = crate::test_support::TestEnvGuard::temp_home(); env.set("CAS_ROOT", temp.path());
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home(); env.set("CAS_ROOT", temp.path());
         let mut owner = cas_types::Agent::new_with_role("owner-id".into(), "owner".into(), cas_types::AgentRole::Supervisor);
         owner.factory_session = Some("owner-session".into());
         let agents = crate::store::open_agent_store(temp.path()).unwrap(); agents.init().unwrap(); agents.register(&owner).unwrap();
@@ -451,11 +452,6 @@ mod mention_claim_tests {
         assert_eq!(prompt.target, owner.name);
         assert_eq!(prompt.factory_session, owner.factory_session);
         assert_eq!(prompt.origin, Some(QueueOrigin::Daemon));
-        use crate::ui::factory::daemon::{FactoryDaemon, runtime::queue_and_events::SupervisorWakeClass};
-        let sender = FactoryDaemon::wake_sender_from_origin(prompt.origin.as_ref(), None);
-        assert_eq!(
-            FactoryDaemon::supervisor_wake_class(&sender, &owner.name, &prompt.source, &prompt.prompt),
-            Some(SupervisorWakeClass::Blocker),
-        );
+        Application::assert_blocker_wake(prompt, &owner.name);
     }
 }

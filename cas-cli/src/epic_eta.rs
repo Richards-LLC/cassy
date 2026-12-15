@@ -11,7 +11,7 @@ use cas_store::{DeliveryReason, QualityPayload};
 use cas_types::{Task, TaskStatus};
 use chrono::{DateTime, Duration, Utc};
 
-use crate::cli::release_report::{eastern, eastern_time};
+use cas_runtime::fs_stamp::{eastern, eastern_time};
 use crate::quality_ledger::estimates::{MIN_REFERENCES, percentile};
 
 const WINDOW_DAYS: i64 = 7;

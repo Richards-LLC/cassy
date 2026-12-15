@@ -1,4 +1,5 @@
 //! C2d: owned spawn ingress and prompt evidence preparation off control.
+use crate::ui::factory::daemon::mcp_hooks::{HarnessObservations, Liveness, MCP};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -382,7 +383,7 @@ use std::collections::HashMap;
 
 #[derive(Debug)]
 pub(crate) struct RecipientInputs {
-    pub latest: crate::mcp::tools::service::harness_observation::HarnessObservations,
+    pub latest: HarnessObservations,
     pub tool_call: ToolCallEvidence,
     pub has_transcript: bool,
     pub wait: WorkerWaitState,
@@ -859,19 +860,19 @@ fn read_wake_inputs(
         let cli = if is_supervisor {
             agent.metadata.get("supervisor_cli").and_then(|value| value.parse().ok()).unwrap_or(cas_mux::SupervisorCli::Claude)
         } else {
-            crate::mcp::tools::service::factory_ops::worker_cli_from_agent(agent)
+            (MCP.worker_cli_from_agent)(agent)
         };
         let path = if is_supervisor && cli == cas_mux::SupervisorCli::Codex {
             agent.factory_session.as_deref().and_then(|session|
                 super::supervisor_commands::supervisor_transcript(cas_dir, session, name, cli))
         } else {
-            crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(cas_dir, agent)
+            (MCP.worker_transcript_path_for_agent)(cas_dir, agent)
         }
         .filter(|path| path.exists());
         let latest = path
             .as_ref()
             .map(|path| {
-                crate::mcp::tools::service::harness_observation::latest_turn_observations(path, cli)
+                (MCP.latest_turn_observations)(path, cli)
             })
             .unwrap_or_default();
         let tool_call = path
@@ -903,7 +904,7 @@ fn read_wake_inputs(
             && crate::ui::factory::director::idle_worker_liveness(cas_dir, name).is_some_and(
                 |observation| {
                     observation.state
-                        == crate::mcp::tools::service::worker_liveness::Liveness::WaitingForInput
+                        == Liveness::WaitingForInput
                 },
             );
         observations.insert(

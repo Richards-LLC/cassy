@@ -51,7 +51,7 @@ impl CasService {
         }
         let visible = |agent: &cas_types::Agent| req.full == Some(true)
             || (now - agent.last_heartbeat) <= chrono::Duration::hours(1)
-            || super::super::agent_liveness::is_live_factory_worker(agent);
+            || cas_runtime::agent_liveness::is_live_factory_worker(agent);
         let (scoped_workers, outside_scope_worker_count) =
             worker_status_scope_workers(store.as_ref(), factory_session.as_deref(), visible)
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e))?;
@@ -258,7 +258,7 @@ impl CasService {
         let mut stale_pruned = 0usize;
         let held_workers = factory_session
             .as_deref()
-            .and_then(crate::ui::factory::worker_holds_from_session_metadata_named)
+            .and_then(Application::worker_holds)
             .unwrap_or_default();
         if let Ok(stale_agents) = store.list_stale(worker_stale_threshold_secs) {
             for agent in stale_agents {
@@ -841,7 +841,7 @@ impl CasService {
             let focus = session
                 .map(str::trim)
                 .filter(|session| !session.is_empty())
-                .and_then(crate::ui::factory::preferred_epic_id_from_session_metadata_named);
+                .and_then(Application::preferred_epic_id);
             crate::factory_supervisor_overlap::resolve_supervisor_epic(
                 agent_id,
                 agent_name,
@@ -851,13 +851,8 @@ impl CasService {
         };
         let actionable_idle_label = |session: Option<&str>| {
             session
-                .and_then(crate::ui::factory::supervisor_progress_from_session_metadata_named)
-                .map(|(_, tracker)| {
-                    format!(
-                        " [actionable-idle: {}m]",
-                        tracker.actionable_idle_minutes_at(now)
-                    )
-                })
+                .and_then(|session| Application::actionable_idle_minutes(session, now))
+                .map(|minutes| format!(" [actionable-idle: {minutes}m]"))
                 .unwrap_or_default()
         };
 
@@ -1314,7 +1309,7 @@ impl CasService {
                         && !has_active_work
                         && !approval_hang,
                 );
-                let effective_stall_threshold = crate::ui::factory::effective_stall_threshold_secs(
+                let effective_stall_threshold = Application::effective_stall_threshold_secs(
                     stall_threshold_secs as u64,
                     worker_effort_from_agent(agent),
                 ) as i64;

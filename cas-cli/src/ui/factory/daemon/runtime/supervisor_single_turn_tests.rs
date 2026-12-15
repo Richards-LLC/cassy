@@ -1,4 +1,6 @@
 //! GH #1231: real queue, Teams tree and PTY input, with a private harness.
+use super::test_mcp_hooks::{DaemonTestMcpHooks, LifecycleTransition, TEST_HOOKS, TestApp};
+use super::super::mcp_hooks::MCP;
 use crate::test_env_guard::fake_cas_on_path;
 use crate::ui::factory::daemon::FactoryDaemon;
 use cas_store::SurfacingSource;
@@ -47,14 +49,9 @@ async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19
             }
         }).await.expect("relay selection and claim complete before the inbox poll");
         if handling != "unread" {
-            let core = crate::mcp::CasCore::with_daemon(cas.clone(), None, None);
-            core.set_agent_id_for_testing("single-sup".into());
-            #[cfg(feature = "mcp-proxy")]
-            let service = crate::mcp::CasService::new(core, None);
-            #[cfg(not(feature = "mcp-proxy"))]
-            let service = crate::mcp::CasService::new(core);
+            let service = TestApp::service_for(&cas, "single-sup".into());
             for action in if handling == "acknowledged" { vec!["inbox_poll", "message_ack"] } else { vec!["inbox_poll"] } {
-                let result = service.coordination(Parameters(serde_json::from_value(serde_json::json!({
+                let result = TestApp::coordination(&service, Parameters(serde_json::from_value(serde_json::json!({
                     "action":action,"notification_id":id,
                 })).unwrap())).await.unwrap();
                 assert_ne!(result.is_error, Some(true), "{result:?}");
@@ -90,7 +87,6 @@ async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19
 /// The real hub must reach the live composer while its local viewer reads history.
 #[tokio::test(flavor = "current_thread")]
 async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_reply() {
-    use crate::hub::*;
     use crate::ui::factory::{ClientMessage, DaemonMessage, MessageAttribution};
     use crate::ui::factory::supervisor_commands::{SupervisorCommand, SupervisorCommandPhase};
     use cas_store::HistoryStore;
@@ -111,7 +107,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     let mut agent = agents.get("single-sup").unwrap();
     agent.cc_session_id = Some("idle-hub".into());
     agent.pid = Some(std::process::id());
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
+    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
     agents.update(&agent).unwrap();
     let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
     epoch.pid = Some(std::process::id().into());
@@ -133,28 +129,12 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     let daemon_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let daemon_port = daemon_listener.local_addr().unwrap().port();
     daemon.ws_listener = Some(daemon_listener);
-    let hub_root = HubRuntimePaths::default_for_user().unwrap();
-    daemon.relay_token = Some(crate::ui::factory::relay_token::mint(hub_root.root(), &session).unwrap());
-    let auth = AuthStore::open(hub_root.root(), "idle-hub").unwrap();
     let origin = "https://controller.example";
-    let scopes = [Scope::PaneRead, Scope::PaneInput, Scope::MessageSend].into_iter().collect();
-    let invite = auth.mint_pairing(origin, scopes, now).unwrap();
-    let credential = auth.exchange_pairing(PairingExchange::test_fixture(invite.token, "idle-hub", origin,
-        [Scope::PaneRead, Scope::PaneInput, Scope::MessageSend].into_iter().collect()), now).unwrap();
-    let mut context = AuthContext::test_fixture(&credential.device_id, origin, credential.scopes.clone());
-    context.credential_id = credential.credential_id.clone();
-    auth.acquire_lease(&context, &session, now).unwrap();
     let endpoint = format!("/v1/sessions/{session}/attach");
-    let ticket = auth.issue_ws_ticket(&context, &session, &endpoint, now).unwrap();
-    let mut projected = fixture_session(&session);
-    projected.supervisor = name.clone();
-    projected.project_dir = Some(root.path().to_string_lossy().into_owned());
-    projected.ws_port = Some(daemon_port);
-    let events = MachineEventBus::new(16);
-    let app = router(HubState::new(SessionCatalog::new(RecordingReadModel::with_sessions(vec![projected])),
-        Arc::new(PreAuthAuthorizer), MachineIdentity { id: "idle-hub".into() },
-        DaemonConnector::new(SessionMultiplexer::new(8), events.clone()), events)
-        .with_auth(auth).with_effective_origin(origin));
+    let (relay_token, ticket, app) = (TEST_HOOKS.idle_hub)(
+        &session, &name, root.path(), daemon_port, now, origin, &endpoint,
+    );
+    daemon.relay_token = Some(relay_token);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let hub_address = listener.local_addr().unwrap();
     let hub = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
@@ -179,7 +159,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
                 }
             }
         }
-        let mut request = format!("ws://{hub_address}{endpoint}?ticket={}", ticket.ticket).into_client_request().unwrap();
+        let mut request = format!("ws://{hub_address}{endpoint}?ticket={ticket}").into_client_request().unwrap();
         request.headers_mut().insert("origin", origin.parse().unwrap());
         let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
         while !matches!(next(&mut socket).await, DaemonMessage::Welcome { .. }) {}
@@ -1165,7 +1145,7 @@ async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
         ..Default::default()
     };
     let context =
-        crate::hooks::handlers::handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir())).unwrap();
+        (TEST_HOOKS.handle_user_prompt_submit)(&hook, Some(daemon.app.cas_dir())).unwrap();
     let rendered = context.user_prompt_context().unwrap_or_default();
     assert!(!rendered.contains(BODY), "a carried wake must not render its body: {rendered}");
     assert!(rendered.contains("<cas-state>"), "the hook adds the snapshot: {rendered}");
@@ -1267,9 +1247,6 @@ async fn cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, drain_lifecycle_outbox_with_agents, emit_task_lifecycle_transition,
-    };
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
     if !fixture_child("cas_4760_replayed_close_reaches_idle_and_busy_supervisors") { return; }
@@ -1299,7 +1276,7 @@ async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
                 serde_json::json!({"timestamp":now,"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}}),
                 serde_json::json!({"timestamp":now,"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"still-running","arguments":"{}"}}),
             )).unwrap();
-            assert!(crate::cli::factory::wedged::transcript_has_in_flight_tool_call(&transcript, cas_mux::SupervisorCli::Codex));
+            assert!((TEST_HOOKS.transcript_has_in_flight_tool_call)(&transcript, cas_mux::SupervisorCli::Codex));
             assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(transcript));
             daemon.app.refresh_data().unwrap();
         }
@@ -1309,12 +1286,12 @@ async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
         if late { task.updated_at -= chrono::Duration::seconds(65); }
         crate::store::open_task_store_local(&cas).unwrap().add(&task).unwrap();
         let outbox = crate::store::open_supervisor_queue_store(&cas).unwrap();
-        assert!(emit_task_lifecycle_transition(outbox.as_ref(), None, agents.as_ref(),
+        assert!((TEST_HOOKS.emit_task_lifecycle_transition)(outbox.as_ref(), None, agents.as_ref(),
             &task.id, &task.title, old, new, &worker.id,
             None, LifecycleTransition::Closed, &task.updated_at.to_rfc3339(),
         ).is_err());
         let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
-        assert_eq!(drain_lifecycle_outbox_with_agents(outbox.as_ref(), queue.as_ref(), agents.as_ref(), 10).unwrap().recovered, 1);
+        assert_eq!((MCP.drain_lifecycle_outbox_with_agents)(outbox.as_ref(), queue.as_ref(), agents.as_ref(), 10).unwrap().recovered, 1);
         let [row]: [cas_store::QueuedPrompt; 1] = queue.peek_for_targets(&["supervisor", &name], Some(&daemon.session_name), 10).unwrap().try_into().unwrap();
         if late {
             daemon.app.mux.get_mut(&name).unwrap()
@@ -1545,7 +1522,7 @@ async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle()
                         serde_json::json!({"timestamp":at,"type":"event_msg","payload":{"type":"task_complete","turn_id":"aa152"}})));
                 }
                 std::fs::write(&path, transcript).unwrap();
-                assert_eq!(crate::cli::factory::wedged::transcript_has_in_flight_tool_call(
+                assert_eq!((TEST_HOOKS.transcript_has_in_flight_tool_call)(
                     &path, cas_mux::SupervisorCli::Codex), busy);
                 assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(path));
                 daemon.app.refresh_data().unwrap();
@@ -1654,7 +1631,7 @@ async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
         if !budget {
             let row = queue.queued_prompt(ids[held]).unwrap().unwrap();
             let legacy = super::delivery::claude_teams_inbox_text(
-                &format!("{}\n{}", crate::mcp::tools::service::agent_search_system::message::first_message_provenance(&row), row.prompt),
+                &format!("{}\n{}", (MCP.first_message_provenance)(&row), row.prompt),
                 &row.prompt, "director", row.id,
             );
             daemon.teams.as_ref().unwrap().write_to_inbox("supervisor", "director", &legacy, None, None).unwrap();
@@ -1984,7 +1961,7 @@ async fn cas_9594c_operator_message_reaches_idle_supervisor_when_claims_outlast_
     let mut agent = agents.get("single-sup").unwrap();
     agent.cc_session_id = Some("idle-9594c".into());
     agent.pid = Some(std::process::id());
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
+    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
     agents.update(&agent).unwrap();
     let now = chrono::Utc::now();
     let mut epoch = crate::history::epochs::current_daemon_epoch(&now.to_rfc3339(), option_env!("CAS_GIT_HASH"));

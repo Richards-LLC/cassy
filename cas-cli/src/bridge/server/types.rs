@@ -3,6 +3,8 @@ use std::fmt;
 use cas_types::Event;
 use serde::{Deserialize, Serialize};
 
+use super::{SessionInfo, SupervisorPhase};
+
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) struct ServeInfo {
@@ -182,7 +184,7 @@ pub(crate) struct StatusJson {
     /// Populated by completed reconciliation only (#3/#4), never by a tracked release.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) release_scope: Option<ReconciledReleaseScopeJson>,
-    pub(crate) supervisor_phase: Option<crate::ui::factory::daemon::runtime::work_events::SupervisorPhase>,
+    pub(crate) supervisor_phase: Option<SupervisorPhase>,
     pub(crate) session: SessionJson,
     pub(crate) prompt_queue_pending: usize,
     pub(crate) activity: Vec<Event>,
@@ -369,7 +371,7 @@ pub(crate) struct PaneTailJson {
     pub(crate) lines: Vec<String>,
 }
 
-pub(crate) fn session_json(s: &crate::ui::factory::SessionInfo) -> SessionJson {
+pub(crate) fn session_json(s: &SessionInfo) -> SessionJson {
     let workers = s.worker_names();
     SessionJson {
         name: s.name.clone(),

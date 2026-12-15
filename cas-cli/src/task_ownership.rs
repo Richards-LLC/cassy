@@ -32,12 +32,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Other projects' task stores, consulted read-only.
-pub trait OtherProjects {
-    /// The other projects whose store holds `task_id`. `Err` means ownership
-    /// cannot be proven (a store is missing, unreadable or changed while read).
-    fn holders(&self, task_id: &str) -> Result<Vec<String>, String>;
-}
+// The ownership contract lives with artifact retention, its consumer.
+pub use cas_factory_ops::artifacts::retention::{OtherProjects, is_task_id};
 
 type StoreIds = Result<Vec<(String, HashSet<String>)>, String>;
 
@@ -484,12 +480,6 @@ fn main_task_ids(db: &Path) -> Result<HashSet<String>, String> {
 /// A path as an SQLite URI path (`%`, `?` and `#` escaped).
 fn uri_path(path: &Path) -> String {
     path.display().to_string().replace('%', "%25").replace('?', "%3f").replace('#', "%23")
-}
-
-/// Whether `name` is exactly a task id (`cas-` and 4 to 16 hex digits).
-pub fn is_task_id(name: &str) -> bool {
-    name.strip_prefix("cas-")
-        .is_some_and(|hex| (4..=16).contains(&hex.len()) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]

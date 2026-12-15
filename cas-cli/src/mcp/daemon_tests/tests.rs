@@ -752,10 +752,10 @@ fn repeated_factory_worker_session_start_reuses_live_pid_identity() {
         generation: crate::factory_session_scope::train_owner_generation(&epic).unwrap(),
         name: "remote-owner".into(), session: "remote-owner-session".into(), machine: "remote-machine".into(),
     };
-    let mut metadata = crate::ui::factory::create_metadata(&host.session, 0, &host.name,
-        &["host-worker".into()], Some(&epic.id), project.path().to_str(), None);
+    let mut metadata = FactoryTestHost::create_metadata(&host.session, 0, &host.name,
+        &["host-worker".into()], Some(&epic.id), project.path().to_str());
     metadata.worker_host = Some(host.clone());
-    crate::ui::factory::SessionManager::new().save_daemon_metadata(metadata, &root).unwrap();
+    FactoryTestHost::save_daemon_metadata(metadata, &root).unwrap();
     env.set("CAS_FACTORY_SESSION", &host.session);
     let agents = crate::store::open_agent_store(&root).unwrap();
     let (worker, _) = register_session_start_agent(&root, agents.as_ref(), "host-native-session",

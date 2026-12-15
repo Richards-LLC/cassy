@@ -230,7 +230,7 @@ fn no_struct_holding_a_credential_derives_debug() {
     assert!(
         violations.is_empty(),
         "a derived Debug prints the credential verbatim. Replace it with a redacting \
-         `impl fmt::Debug` (see `ArtifactUploadClient` in cas-cli/src/artifacts/cloud.rs) \
+         `impl fmt::Debug` (see `ArtifactUploadClient` in crates/cas-factory-ops/src/artifacts/cloud.rs) \
          and add a test asserting the value never appears in `{{:?}}`:\n{}",
         render(&violations)
     );

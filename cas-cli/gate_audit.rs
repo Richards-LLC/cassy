@@ -13,7 +13,7 @@ use syn::{
 #[path = "gate_audit_refusals.rs"]
 mod refusals;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const DEFINITION: &str = "A factory check is a policy refusal of a request that is otherwise well-formed and executable. A bypass acceptor is any parameter, env var or flag that lets such a refused request proceed. Scope: checks guarding factory tasks, workers, merges, releases, verification, hooks and scripts protecting those; every registered factory check, bypass candidate, MCP/hook/script result producer and false-positive path is inventoried. Non-factory memory data quality, device APIs and execution confirmations are excluded with reasons. The marker-independent scan discovers only refusals controlled by caller identity/authority (roles, registration, ownership, assignee, leases or live-supervisor predicates). Ordinary I/O, parse, input-validation and not-found error conditions are excluded by construction. Workflow C-row fact emission is deferred to step 3 (cas-d777c, decision 10:54 AM ET).";
 
 #[derive(Default)]
@@ -22,7 +22,7 @@ pub struct Audit {
     pub gaps: Vec<String>,
     pub authority_uncoded: BTreeMap<String, usize>,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Audit {
     pub fn markdown(&self, total: usize) -> String {
         let mut text = format!(
@@ -698,7 +698,7 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
             ]);
         }
         for observer in ["observe_tool_result", "observe_tool_result_as", "observe_hook_output", "observe_cli_output"] {
-            if f.calls.contains(observer) && !f.site.starts_with("cas-cli/src/gates/") {
+            if f.calls.contains(observer) && !GATES_SOURCE.iter().any(|gates| f.site.starts_with(gates)) {
                 audit.rows.push([
                     format!("fact recording boundary {}", f.name), f.site.clone(),
                     "registered codes in final result".into(), "deduplicated".into(), "explicit tags only".into(),
@@ -875,10 +875,13 @@ pub fn scan_against(root: &Path, registry: &[(String, String, String, String)], 
     audit
 }
 
+/// The registry module: its source and its tests, which stay in package `cas`.
+const GATES_SOURCE: &[&str] = &["crates/cas-factory-ops/src/gates/", "cas-cli/src/gates/"];
+
 /// Inputs of the registry tests themselves: any change can move their verdict.
 const AUDIT_INPUTS: &[&str] = &[
     "cas-cli/gate_audit.rs", "cas-cli/gate_audit_refusals.rs", "cas-cli/gate-audit-authority-baseline.json",
-    "cas-cli/build.rs", "scripts/check-test-shape.py", "scripts/release.sh", "scripts/fast-rows-pre-push.sh",
+    "crates/cas-factory-ops/build.rs", "scripts/check-test-shape.py", "scripts/release.sh", "scripts/fast-rows-pre-push.sh",
 ];
 
 /// Whether `scan_against` reads this repository-relative path (see `files`).
@@ -989,7 +992,7 @@ pub fn touches_audited(root: &Path, base: &str, registry: &[(String, String, Str
     }
     let tree = std::cell::OnceCell::new();
     for (path, [old, new]) in &changed {
-        if AUDIT_INPUTS.contains(&path.as_str()) || path.starts_with("cas-cli/src/gates/") {
+        if AUDIT_INPUTS.contains(&path.as_str()) || GATES_SOURCE.iter().any(|gates| path.starts_with(gates)) {
             return Ok(true);
         }
         if !scanned(path) {

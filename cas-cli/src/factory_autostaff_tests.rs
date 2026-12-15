@@ -56,7 +56,7 @@ impl Fixture {
         task.priority = Priority(priority);
         task.description = format!("Reported in https://github.com/o/r/issues/{}", id.len() + priority as usize);
         task.deliverables.work_target =
-            crate::mcp::tools::core::task::repo_context::declare_work_target(&self.root, None, Some("main"))
+            Application.declare_main_target(&self.root)
                 .unwrap();
         edit(&mut task);
         crate::store::open_task_store(&self.root).unwrap().add(&task).unwrap();

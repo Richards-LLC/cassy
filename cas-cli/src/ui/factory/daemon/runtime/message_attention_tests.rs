@@ -1,3 +1,4 @@
+use super::super::test_mcp_hooks::{DaemonTestMcpHooks, LifecycleTransition, TEST_HOOKS, TestApp};
 use super::*;
 use cas_types::{
     Agent, AgentRole, AgentStatus, Event, EventEntityType, EventType, Task, TaskStatus,
@@ -510,7 +511,7 @@ fn cas_07ee_teammate_surface_confirms_supervisor_and_never_alerts() {
     let body = "ready: request 2574 complete";
     let id = f.aged("worker", "supervisor", body);
     assert!(f.queue.claim_recipient_transport(id, SUPERVISOR).unwrap());
-    let input = crate::hooks::HookInput {
+    let input = cas_core::hooks::types::HookInput {
         session_id: "sup-session".into(),
         agent_role: Some("supervisor".into()),
         agent_id: Some(format!("supervisor@{SESSION}")),
@@ -520,7 +521,7 @@ fn cas_07ee_teammate_surface_confirms_supervisor_and_never_alerts() {
     let prompt = format!(
         "<teammate-message teammate_id=\"worker\">\n[cas #{id} worker-authored 0s first]\n\n{body}\n</teammate-message>"
     );
-    crate::hooks::handlers::handlers_middle::factory_inbox::record_turn_prompt_envelopes(
+    (TEST_HOOKS.record_turn_prompt_envelopes)(
         &f.cas_dir, &input, &prompt,
     );
     let report = f.queue.message_delivery_report(id).unwrap().unwrap();
@@ -799,19 +800,13 @@ async fn cas_07ee_explicit_reply_confirms_the_referenced_row() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("supervisor", "worker", "Please perform request 2574");
-    let core = crate::mcp::CasCore::with_daemon(f.cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing("worker-id".into());
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::CasService::new(core);
+    let service = TestApp::service_for(&f.cas_dir, "worker-id".into());
     let request = serde_json::from_value(serde_json::json!({
         "action":"message", "target":"supervisor", "in_reply_to":id,
         "summary":"request complete", "message":"Your request 2574 is complete"
     }))
     .unwrap();
-    service
-        .coordination(rmcp::handler::server::wrapper::Parameters(request))
+    TestApp::coordination(&service, rmcp::handler::server::wrapper::Parameters(request))
         .await
         .unwrap();
     assert!(
@@ -839,13 +834,13 @@ async fn cas_07ee_note_reference_is_row_bound_even_after_summary_truncation() {
             .unwrap()
             .add(&Task::new("cas-other".into(), "implementation".into()))
             .unwrap();
-        let core = crate::mcp::CasCore::with_daemon(f.cas_dir.clone(), None, None);
-        core.set_agent_id_for_testing("worker-id".into());
+        let core = (TEST_HOOKS.core)(f.cas_dir.clone());
+        (TEST_HOOKS.set_agent_id)(&core, "worker-id".into());
         let request = serde_json::from_value(serde_json::json!({
             "id":"cas-other", "note_type":"progress",
             "note":format!("{} Applied the instruction in {spelling}{id}.", "implementation detail ".repeat(8))
         })).unwrap();
-        core.cas_task_notes(rmcp::handler::server::wrapper::Parameters(request))
+        TestApp::task_notes(&core, rmcp::handler::server::wrapper::Parameters(request))
             .await
             .unwrap();
         let events = crate::store::open_event_store(&f.cas_dir)
@@ -1124,17 +1119,12 @@ async fn gh_2568_supervisor_scope_answer_retires_unconfirmed_request_alarm() {
             cas_mux::SupervisorCli::Codex,
         );
         let pending = candidates.into_iter().find(|candidate| candidate.row.id == id).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(f.cas_dir.clone(), None, None);
-        core.set_agent_id_for_testing(format!("{SUPERVISOR}-id"));
-        #[cfg(feature = "mcp-proxy")]
-        let service = crate::mcp::CasService::new(core, None);
-        #[cfg(not(feature = "mcp-proxy"))]
-        let service = crate::mcp::CasService::new(core);
+        let service = TestApp::service_for(&f.cas_dir, format!("{SUPERVISOR}-id"));
         let request = serde_json::from_value(serde_json::json!({
             "action":"message", "target":"worker", "kind":kind,
             "summary":"Scope granted", "message":"Granted the requested producer scope."
         })).unwrap();
-        service.coordination(rmcp::handler::server::wrapper::Parameters(request)).await.unwrap();
+        TestApp::coordination(&service, rmcp::handler::server::wrapper::Parameters(request)).await.unwrap();
         let update = match case {
             "other recipient" => Some("target='other-worker'".to_string()),
             "forged author" => Some("origin_agent_id='worker-id'".to_string()),
@@ -1169,12 +1159,7 @@ async fn supervisor_answer_retires_only_the_request_it_answers() {
     let _env = env();
     let f = Fixture::new();
     let [oldest, middle, newest] = [0; 3].map(|_| handed_off_row(&f, "worker", SUPERVISOR));
-    let core = crate::mcp::CasCore::with_daemon(f.cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing(format!("{SUPERVISOR}-id"));
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::CasService::new(core);
+    let service = TestApp::service_for(&f.cas_dir, format!("{SUPERVISOR}-id"));
     let retired = |id| f.queue.recipient_action_satisfies_alarm(id).unwrap();
     for (step, (in_reply_to, expect_retired)) in [
         (Some(newest), [false, false]),
@@ -1185,7 +1170,7 @@ async fn supervisor_answer_retires_only_the_request_it_answers() {
             "action": "message", "target": "worker", "in_reply_to": in_reply_to,
             "summary": "Unrelated", "message": format!("The build number is {step}.")
         })).unwrap();
-        service.coordination(rmcp::handler::server::wrapper::Parameters(request)).await.unwrap();
+        TestApp::coordination(&service, rmcp::handler::server::wrapper::Parameters(request)).await.unwrap();
         assert_eq!([retired(oldest), retired(middle)], expect_retired, "step {step}");
     }
 }
@@ -1244,9 +1229,6 @@ fn cas_0cdaa_real_task_claim_and_release_retire_watchdog_alarms() {
 
 #[test]
 fn cas_6d5c_task_lifecycle_retires_only_the_related_workers_alarms() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, emit_task_lifecycle_transition,
-    };
     let _env = env();
     for (transition, status, case, actor) in [
         (
@@ -1296,7 +1278,7 @@ fn cas_6d5c_task_lifecycle_retires_only_the_related_workers_alarms() {
         task.status = status;
         tasks.update(&task).unwrap();
         let agents = open_agent_store(&f.cas_dir).unwrap();
-        emit_task_lifecycle_transition(
+        (TEST_HOOKS.emit_task_lifecycle_transition)(
             crate::store::open_supervisor_queue_store(&f.cas_dir)
                 .unwrap()
                 .as_ref(),
@@ -1478,7 +1460,7 @@ fn cas_37b8_fyi_rows_left_unread_raise_no_alarm_and_stay_unacked() {
         .unwrap()
         .id();
     let body = "cas-f9b7 touches the same store; I will stay read-only.";
-    let copy = crate::mcp::tools::service::agent_search_system::message::peer_copy_text(
+    let copy = (TEST_HOOKS.peer_copy_text)(
         "worker", "other-worker", body,
     );
     let peer = f

@@ -1,5 +1,6 @@
 //! One account policy shared by launchers, factory workers and Commander.
 use crate::account_registry::{Account, LoginState, UsageSource};
+use crate::account_registry::usage::{CLAUDE_SNAPSHOT_MAX_AGE, format_reset};
 use crate::accounts::Provider;
 use crate::config::{AccountSelection, AccountsConfig};
 use chrono::{DateTime, Utc};
@@ -11,7 +12,7 @@ pub(crate) const LOGIN_UNAVAILABLE_REASON: &str = "not logged in or login unknow
 pub(crate) const EXHAUSTION_MARKER: &str = ".cas-launch-exhausted-until";
 
 pub(crate) fn mark_exhausted(folder: &Path, now: DateTime<Utc>) -> anyhow::Result<()> {
-    crate::cli::integrate::fs::atomic_write(
+    cas_runtime::fs_stamp::atomic_write(
         &folder.join(EXHAUSTION_MARKER),
         &(now + chrono::Duration::hours(1)).to_rfc3339(),
     )
@@ -208,7 +209,7 @@ pub fn recommend<'a>(
     for skipped in later {
         result
             .excluded
-            .push((skipped, format!("resets later than {}; {}", account.name, crate::cli::limits::format_reset(skipped.windows.iter().find(|w| w.name == "weekly").and_then(|w| w.resets_at), now))));
+            .push((skipped, format!("resets later than {}; {}", account.name, format_reset(skipped.windows.iter().find(|w| w.name == "weekly").and_then(|w| w.resets_at), now))));
     }
     if reset.is_some() && config.selection == AccountSelection::SoonestReset {
         for &(skipped, candidate_reset, ..) in candidates.iter().skip(1) {
@@ -220,7 +221,7 @@ pub fn recommend<'a>(
         }
     }
     let reset_reason = match reset {
-        Some(reset) => crate::cli::limits::format_reset(Some(reset), now),
+        Some(reset) => format_reset(Some(reset), now),
         None => "weekly reset unknown".to_string(),
     };
     result.recommended = Some(Recommendation {
@@ -290,7 +291,7 @@ fn capacity(
         return Err(Unavailable("disabled".into()));
     }
     if let Some(until) = account.flags.exhausted_until.filter(|until| *until > now) {
-        return Err(Exhausted(format!("provider reported exhausted credits or usage; {}", crate::cli::limits::format_reset(Some(until), now))));
+        return Err(Exhausted(format!("provider reported exhausted credits or usage; {}", format_reset(Some(until), now))));
     }
     if account.flags.stale_login || account.login_state == LoginState::StaleLogin {
         return Err(Unavailable("stale login".into()));
@@ -308,7 +309,7 @@ fn capacity(
     }
     let assumed = std::cell::Cell::new(false);
     let stale_observation = account.usage_observed_at.is_some_and(|at|
-        at > now || now.signed_duration_since(at).num_seconds() > crate::cli::limits::CLAUDE_SNAPSHOT_MAX_AGE);
+        at > now || now.signed_duration_since(at).num_seconds() > CLAUDE_SNAPSHOT_MAX_AGE);
     let window = |name: &str| -> Result<(Option<DateTime<Utc>>, f64), CapacityExclusion> {
         let Some(w) = account.windows.iter().find(|w| w.name == name) else {
             // An omitted window is unopened, not a cleared stale observation.
@@ -332,7 +333,7 @@ fn capacity(
             _ => return Err(Unavailable(format!("{name} usage unknown"))),
         };
         if used >= f64::from(threshold) {
-            return Err(Exhausted(format!("{name} at {used:.0}% (threshold {threshold}%); {}", crate::cli::limits::format_reset(w.resets_at, now))));
+            return Err(Exhausted(format!("{name} at {used:.0}% (threshold {threshold}%); {}", format_reset(w.resets_at, now))));
         }
         Ok((w.resets_at, used))
     };

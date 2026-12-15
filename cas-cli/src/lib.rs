@@ -60,8 +60,8 @@ pub mod account_registry;
 pub mod account_selection;
 pub mod accounts;
 pub mod agent_id;
-pub mod agent_model;
-pub mod artifacts;
+pub use cas_factory_ops::agent_model;
+pub use cas_factory_ops::artifacts;
 pub mod async_runtime;
 use cas_runtime::bounded_process;
 use cas_runtime::git_memo;
@@ -72,15 +72,15 @@ pub mod cloud;
 pub mod capability;
 mod claude_credentials;
 pub use cas_runtime::config;
-pub mod consolidation;
+pub use cas_factory_ops::consolidation;
 pub mod coordination;
-pub mod daemon;
+pub use cas_factory_ops::daemon;
 pub mod delivery_identity;
 pub(crate) mod rule_refs;
 pub use cas_runtime::error;
 pub(crate) mod epic_design_review;
 pub(crate) mod epic_eta;
-pub mod extraction;
+pub use cas_factory_ops::extraction;
 pub mod fast_lane;
 pub mod fixy;
 pub(crate) mod fast_lane_walk;
@@ -91,7 +91,7 @@ pub mod factory_auth_health;
 pub mod factory_hook_canary;
 pub(crate) mod factory_build_guard;
 pub(crate) mod factory_build_routing;
-pub(crate) mod factory_build_memory;
+pub(crate) use cas_factory_ops::factory_build_memory;
 pub(crate) mod factory_candidate_queue;
 #[doc(hidden)]
 pub mod factory_ci_retry;
@@ -108,7 +108,7 @@ pub(crate) use cas_runtime::fs_stamp;
 pub mod factory_context_reset;
 pub mod factory_isolation;
 pub mod factory_permission_relay;
-pub mod factory_preflight;
+pub use cas_factory_ops::factory_preflight;
 pub mod factory_daemon_health;
 pub(crate) mod factory_autostaff;
 pub mod factory_standby;
@@ -128,14 +128,20 @@ mod gh_shim;
 pub use gh_shim::run as run_gh_shim;
 pub(crate) mod supervisor_message_wakes;
 pub(crate) mod state_snapshot;
-pub(crate) mod factory_scratch;
+pub(crate) use cas_factory_ops::factory_scratch;
 pub mod factory_review_scratch;
 pub mod factory_target_cache;
 pub use cas_runtime::footprint_budget;
 pub(crate) mod footprint_watchdog;
-pub mod fs_space;
+pub use cas_factory_ops::fs_space;
 pub(crate) mod efficiency_facts;
-pub mod gates;
+pub mod gates {
+    pub use cas_factory_ops::gates::*;
+    // The registry tests stay in package `cas`: worker proof guards and CI
+    // impact select them as `-p cas --lib gates::registry_tests`.
+    #[cfg(test)]
+    mod registry_tests;
+}
 pub use cas_runtime::gh_graphql;
 pub mod github_issue_attach;
 pub(crate) use cas_runtime::github_repo;
@@ -153,23 +159,23 @@ pub mod hub;
 pub(crate) use cas_runtime::internal_llm;
 pub use cas_runtime::logging;
 pub mod maintenance_jobs;
-pub mod orchestration;
+pub use cas_factory_ops::orchestration;
 pub use cas_runtime::otel;
 pub(crate) mod ops;
-pub mod qa_evidence;
+pub use cas_factory_ops::qa_evidence;
 pub mod qa_ledger;
 pub(crate) mod qa_walk_progress;
 pub(crate) mod quality_ledger;
 pub(crate) mod peer_ask_gate;
 pub(crate) mod ci_waste;
 pub mod opencode_preflight;
-pub(crate) mod prompt_revalidation;
+pub(crate) use cas_factory_ops::prompt_revalidation;
 pub(crate) mod task_assignment;
 pub(crate) mod pending_delivery;
 pub(crate) mod worker_task_queue;
 pub(crate) mod worker_lifecycle;
-pub mod qa_pass;
-pub mod qa_registry;
+pub use cas_factory_ops::qa_pass;
+pub use cas_factory_ops::qa_registry;
 pub mod qa_impact;
 pub mod qa_upkeep;
 pub mod qa_seed;
@@ -197,7 +203,23 @@ pub use cas_runtime::timings;
 pub mod tools_manifest;
 pub use cas_runtime::tracing;
 pub mod ui;
-pub mod worktree;
+pub use cas_factory_ops::worktree;
+
+pub use ops::install_factory_ops_host;
+
+/// Tests that drive `cas_factory_ops` through this application host.
+#[cfg(test)]
+mod factory_ops_app_tests {
+    mod agent_model;
+    mod artifacts_proof;
+    mod daemon_maintenance;
+    mod factory_preflight;
+    mod prompt_revalidation;
+    mod qa_evidence;
+    mod qa_pass;
+    mod retention_host;
+    mod worktree_manager;
+}
 
 #[cfg(test)]
 use cas_runtime::test_env_guard;

@@ -6,7 +6,7 @@
 //! same canonical binding from the worker's *registered identity*, never from
 //! whatever directory the ambient process happens to be sitting in:
 //!
-//! - provisioning ([`crate::ui::factory::app::WorkerSpawnPrep::run`]) proves
+//! - provisioning (`WorkerSpawnPrep::run`) proves
 //!   the binding before any harness process is started, and fails the spawn
 //!   closed otherwise;
 //! - the PreToolUse commit guard denies writes made from another worker's
@@ -25,23 +25,7 @@ use std::path::{Path, PathBuf};
 
 use crate::store::open_agent_store;
 
-/// The one branch a factory worker of this name owns.
-///
-/// Mirrors `WorktreeManager::branch_name_for_worker`, which is what
-/// provisioning actually creates.
-pub fn expected_worker_branch(worker_name: &str) -> String {
-    format!("factory/{}", worker_name.trim())
-}
-
-/// The per-task branch a worker uses while its own `factory/<name>` is frozen
-/// for a parked delivery under QA (cas-73b8): `factory/<name>-<task-id>`.
-///
-/// It cannot be `factory/<name>/<task-id>`: git refs are files, so a ref named
-/// `factory/<name>` and one inside a `factory/<name>/` directory cannot
-/// coexist.
-pub fn worker_task_branch(worker_name: &str, task_id: &str) -> String {
-    format!("factory/{}-{}", worker_name.trim(), task_id.trim())
-}
+pub use cas_factory_ops::worktree::{expected_worker_branch, worker_task_branch};
 
 /// cas-47a2: a reset ends the previous holder's delivery cycle. Its branch
 /// moves to handoff history and its anchor to historical anchors, so the live
@@ -559,7 +543,7 @@ pub fn adopt_recorded_delivery_advice(worker_name: &str, task_id: &str) -> Strin
          to_agent={worker_name} adopt_branch=true` (a supervisor adds `supervisor_override=true`) \
          from a clean checkout; it moves you onto '{own}' at the recorded tip, then retry \
          `{prefix}task action=start id={task_id}`.",
-        prefix = crate::mcp::tools::core::guidance::caller_prefix(),
+        prefix = Application.caller_prefix(),
         own = worker_task_branch(worker_name, task_id),
     )
 }
@@ -999,6 +983,15 @@ pub(crate) fn stage_dead_worker_cleanup(
     Ok(())
 }
 
+pub(crate) struct Application;
+
+pub(crate) trait IsolationHooks {
+    fn caller_prefix(&self) -> &'static str;
+
+    #[cfg(test)]
+    fn worker_hook_templates(&self) -> [&'static str; 2];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1205,12 +1198,11 @@ mod tests {
     /// same task-branch suffixes; the hooks run with no registry or binary.
     #[test]
     fn hook_task_branch_predicate_matches_rust_grammar_cas_ea31() {
-        use crate::ui::factory::daemon::runtime::teams::TeamsManager;
         let suffixes = [
             "cas-ea31", "cas-73b8.1", "cas-ef33-diag", "release-notes", "staging",
             "e9e5", "2", "2-cas-x", "cas--x", "a-.b-c", "", "x/y-z",
         ];
-        for template in [TeamsManager::WORKER_PRE_COMMIT_HOOK, TeamsManager::WORKER_PRE_PUSH_HOOK] {
+        for template in Application.worker_hook_templates() {
             let start = template.find("own_task_branch() {").expect("hook defines own_task_branch");
             let end = start + template[start..].find("\n}\n").expect("function end") + 3;
             let script = format!(

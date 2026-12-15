@@ -1,4 +1,5 @@
 //! Message-bound watchdog evidence on the shared relay job lanes (cas-031e).
+use crate::ui::factory::daemon::mcp_hooks::{Liveness, MCP};
 use super::queue_and_events::message_attention::{AttentionInputs, MessageAttention};
 use super::queue_and_events::{
     IDLE_UNACKED_RELAY_AFTER, NormalDeliveryProbe, NormalDeliveryTurnEvidence, RecipientActivity,
@@ -136,7 +137,7 @@ pub(crate) fn read_normal_probe(
         if let Some(path) = super::supervisor_commands::supervisor_transcript(
             cas_dir, session, &probe.pane, cli,
         ).filter(|path| path.is_file()) {
-            let latest = crate::mcp::tools::service::harness_observation::latest_turn_observations(
+            let latest = (MCP.latest_turn_observations)(
                 &path, cli,
             );
             evidence = classify_normal_delivery_turn(
@@ -155,7 +156,7 @@ pub(crate) fn read_normal_probe(
         );
         if evidence != NormalDeliveryTurnEvidence::TurnStarted
             && crate::ui::factory::director::idle_worker_liveness(cas_dir, &probe.pane).is_some_and(
-                |o| o.state == crate::mcp::tools::service::worker_liveness::Liveness::Executing,
+                |o| o.state == Liveness::Executing,
             )
         {
             evidence = NormalDeliveryTurnEvidence::RecipientBusy;
@@ -409,24 +410,24 @@ pub(crate) fn normal_delivery_turn_evidence_io(
     else {
         return unavailable;
     };
-    let cli = crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&agent);
+    let cli = (MCP.worker_cli_from_agent)(&agent);
     if cli == cas_mux::SupervisorCli::OpenCode {
         return unavailable;
     }
     let Some(path) =
-        crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(cas_dir, &agent)
+        (MCP.worker_transcript_path_for_agent)(cas_dir, &agent)
             .filter(|path| path.is_file())
     else {
         return unavailable;
     };
-    let message = crate::mcp::tools::service::harness_observation::observations_after_delivery(
+    let message = (MCP.observations_after_delivery)(
         &path,
         cli,
         delivered_at,
         prompt,
     );
     let latest =
-        crate::mcp::tools::service::harness_observation::latest_turn_observations(&path, cli);
+        (MCP.latest_turn_observations)(&path, cli);
     classify_normal_delivery_turn(
         delivered_at,
         message.wake.map(|observation| observation.at),
@@ -451,11 +452,11 @@ pub(crate) fn recipient_turn_completion_after_io(
     else {
         return None;
     };
-    let cli = crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&agent);
+    let cli = (MCP.worker_cli_from_agent)(&agent);
     let Some(path) =
-        crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(cas_dir, &agent)
+        (MCP.worker_transcript_path_for_agent)(cas_dir, &agent)
     else {
         return None;
     };
-    crate::mcp::tools::service::harness_observation::turn_completion_after(&path, cli, after)
+    (MCP.turn_completion_after)(&path, cli, after)
 }

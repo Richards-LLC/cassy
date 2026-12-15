@@ -9,6 +9,13 @@ use chrono::Utc;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::theme::ops::ThemeFixyTestHost;
+
+type CasCore = <Host as ThemeFixyTestHost>::CasCore;
+type CasService = <Host as ThemeFixyTestHost>::CasService;
+type IdRequest = <Host as ThemeFixyTestHost>::IdRequest;
+type TaskCloseRequest = <Host as ThemeFixyTestHost>::TaskCloseRequest;
+type FixyCommands = <Host as ThemeFixyTestHost>::FixyCommands;
 
 struct Request {
     method: String,
@@ -882,7 +889,6 @@ fn an_edit_sends_the_version_last_read_and_a_rival_change_is_refused_until_read_
 
 #[tokio::test]
 async fn fixy_mcp_creates_and_links_a_ticket_and_refuses_an_edit_at_a_stale_version() {
-    use crate::mcp::{CasCore, CasService};
     use rmcp::{ServiceExt, model::CallToolRequestParams};
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -960,8 +966,6 @@ async fn fixy_mcp_creates_and_links_a_ticket_and_refuses_an_edit_at_a_stale_vers
 
 #[tokio::test]
 async fn closing_through_the_core_close_path_writes_the_ticket_back() {
-    use crate::mcp::CasCore;
-    use crate::mcp::tools::{IdRequest, TaskCloseRequest};
     use cas_types::{Agent, AgentRole};
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -1020,7 +1024,7 @@ fn a_worker_reaches_its_tickets_attachments_by_task_id_and_a_delete_asks_first()
     #[derive(clap::Parser)]
     struct Fixy {
         #[command(subcommand)]
-        command: crate::cli::fixy_cmd::FixyCommands,
+        command: FixyCommands,
     }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let board = Arc::new(Mutex::new(Board { status: "todo".into(), version: 1, ..Board::default() }));
@@ -1044,7 +1048,7 @@ fn a_worker_reaches_its_tickets_attachments_by_task_id_and_a_delete_asks_first()
     let (brief, sheet, saved) = (file("brief.txt", "first draft"), file("sheet.csv", "a,b\n1,2\n"), file("saved.csv", "local edits"));
     let cas = |args: &[&str], confirm: &dyn Fn(&str) -> anyhow::Result<bool>| {
         let parsed = <Fixy as clap::Parser>::try_parse_from(std::iter::once("fixy").chain(args.iter().copied())).unwrap();
-        crate::cli::fixy_cmd::run(&parsed.command, &cas_dir, false, confirm)
+        Host::run_fixy(&parsed.command, &cas_dir, false, confirm)
     };
     let unasked = |_: &str| -> anyhow::Result<bool> { panic!("--yes deletes without asking") };
     let refuse = |_: &str| -> anyhow::Result<bool> { Ok(false) };

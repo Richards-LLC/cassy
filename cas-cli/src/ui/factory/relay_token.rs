@@ -226,6 +226,300 @@ pub(crate) async fn accept(
     Ok((socket, trusted))
 }
 
+// Bind hub operations here so factory state and daemon internals stay on the UI side.
+use super::daemon::runtime::supervisor_commands::Birth;
+use super::model_catalog::{self, ModelList};
+use super::supervisor_commands::{SupervisorCommand, SupervisorCommandPhase};
+use super::{EndedSession, SessionInfo, SessionManager, SessionMetadata};
+use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use cas_mux::SupervisorCli;
+use std::io;
+
+impl HubFactoryHooks for Application {
+    fn list_sessions() -> io::Result<Vec<SessionInfo>> {
+        SessionManager::new().list_sessions()
+    }
+
+    fn sessions_with_ends() -> io::Result<(Vec<SessionInfo>, Vec<EndedSession>)> {
+        let manager = SessionManager::new();
+        Ok((manager.list_sessions()?, manager.ended_sessions()?))
+    }
+
+    fn list_sessions_read_only(home: &Path) -> io::Result<Vec<SessionInfo>> {
+        SessionManager::for_home_read_only(home).list_sessions_read_only()
+    }
+
+    fn project_worker_names(session: &SessionInfo) -> Vec<String> {
+        session.project_worker_names()
+    }
+
+    fn recorded_birth(session: &str) -> Option<SessionMetadata> {
+        SessionManager::new().recorded_birth(session)
+    }
+
+    fn daemon_identity_is_live(birth: &SessionMetadata) -> bool {
+        super::daemon_identity_is_live(birth)
+    }
+
+    fn command_matches_birth(saved: &Birth, birth: &SessionMetadata) -> bool {
+        saved.matches(&Birth::of(birth))
+    }
+
+    fn needs_confirmation(command: SupervisorCommand) -> bool {
+        command.needs_confirmation()
+    }
+
+    fn audit_outcome(phase: &SupervisorCommandPhase) -> &'static str {
+        phase.audit_outcome()
+    }
+
+    fn relay_token(root: &Path, session: &str) -> Option<String> {
+        read(root, session)
+    }
+
+    fn upstream_request(port: u16, token: Option<&str>) -> anyhow::Result<HandshakeRequest> {
+        upstream_request(port, token)
+    }
+
+    fn wake_daemon_after_enqueue(root: &Path) {
+        super::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
+    }
+
+    fn secret_turn_kind() -> &'static str {
+        super::OperatorTurnKind::Secret.as_str()
+    }
+
+    fn valid_secret_name(name: &str) -> bool {
+        super::valid_secret_name(name)
+    }
+
+    fn model_list(cli: SupervisorCli, dir: Option<&Path>) -> Option<ModelList> {
+        model_catalog::model_list(cli, dir)
+    }
+
+    fn pick_is_session_only(cli: SupervisorCli) -> bool {
+        model_catalog::pick_is_session_only(cli)
+    }
+
+    fn valid_session_name(name: &str) -> bool {
+        super::valid_session_name(name)
+    }
+
+    fn generate_session_name() -> String {
+        super::generate_session_name(None)
+    }
+
+    fn metadata_exists(name: &str) -> bool {
+        super::metadata_path(name).exists()
+    }
+
+    fn daemon_log_path(name: &str) -> PathBuf {
+        super::daemon_log_path(name)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn create_daemon_scope(name: &str) -> anyhow::Result<PathBuf> {
+        use super::cgroup;
+        let scope = cgroup::create_server_scope(name, "daemon").ok_or_else(|| {
+            anyhow::anyhow!("no separate Cassy cgroup available after systemd-run failed")
+        })?;
+        if !cgroup::outside_current_scope(&scope) {
+            cgroup::remove_scope(&scope);
+            anyhow::bail!("separate Cassy cgroup is inside the hub's own scope");
+        }
+        Ok(scope)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn add_pid(scope: &Path, pid: u32) -> io::Result<()> {
+        super::cgroup::add_pid(scope, pid)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn remove_scope(scope: &Path) {
+        super::cgroup::remove_scope(scope);
+    }
+}
+
+#[cfg(test)]
+use crate::hub::factory_hooks::{HubFactoryTestHooks, TestSessionManager};
+
+#[cfg(test)]
+impl HubFactoryTestHooks for Application {
+    fn daemon_capabilities() -> Vec<super::ProtocolCapability> {
+        super::daemon_capabilities()
+    }
+
+    fn mint_relay_token(root: &Path, session: &str) -> anyhow::Result<String> {
+        mint(root, session)
+    }
+
+    async fn accept_relay(
+        stream: tokio::net::TcpStream,
+        expected: Option<&str>,
+    ) -> Result<
+        (
+            tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+            bool,
+        ),
+        tokio_tungstenite::tungstenite::Error,
+    > {
+        accept(stream, expected).await
+    }
+
+    fn session_manager() -> impl TestSessionManager {
+        SessionManager::new()
+    }
+
+    fn metadata_path(name: &str) -> PathBuf {
+        super::metadata_path(name)
+    }
+
+    fn worker_holds(name: &str) -> Option<std::collections::HashSet<String>> {
+        super::worker_holds_from_session_metadata_named(name)
+    }
+
+    fn create_metadata(
+        name: &str,
+        pid: u32,
+        supervisor: &str,
+        workers: &[String],
+        epic: Option<&str>,
+        project: Option<&str>,
+        port: Option<u16>,
+    ) -> SessionMetadata {
+        super::create_metadata(name, pid, supervisor, workers, epic, project, port)
+    }
+}
+
+#[cfg(test)]
+impl TestSessionManager for SessionManager {
+    fn save_metadata(&self, metadata: &SessionMetadata) -> io::Result<()> {
+        SessionManager::save_metadata(self, metadata)
+    }
+
+    fn save_daemon_metadata(
+        &self,
+        metadata: SessionMetadata,
+        root: &Path,
+    ) -> io::Result<SessionMetadata> {
+        SessionManager::save_daemon_metadata(self, metadata, root)
+    }
+
+    fn record_ended(&self, name: &str, ended: super::SessionEndOutcome) -> io::Result<()> {
+        SessionManager::record_ended(self, name, ended)
+    }
+
+    fn remove_metadata(&self, name: &str) -> io::Result<()> {
+        SessionManager::remove_metadata(self, name)
+    }
+
+    fn find_session(&self, name: Option<&str>) -> io::Result<Option<SessionInfo>> {
+        SessionManager::find_session(self, name)
+    }
+
+    fn list_sessions_read_only(&self) -> io::Result<Vec<SessionInfo>> {
+        SessionManager::list_sessions_read_only(self)
+    }
+}
+
+#[cfg(test)]
+pub(super) mod worker_tests {
+    use std::path::Path;
+
+    use cas_mcp::{CoordinationRequest, FactoryRequest, TaskRequest};
+    use cas_types::Agent;
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::CallToolResult;
+
+    use crate::mcp::tools::{IdRequest, TaskStartRequest, service};
+    use crate::mcp::{CasCore, CasService};
+    use crate::store::AgentStore;
+
+    type Reply = Result<CallToolResult, rmcp::ErrorData>;
+
+    /// Keep a real service per agent across the worker takeover and recovery steps.
+    pub(crate) struct WorkerMcp(CasService);
+
+    pub(crate) trait EpicWorkerTestHooks: Sized {
+        fn new(root: &Path, agent: &str) -> Self;
+        fn retire_dead_worker(root: &Path, name: &str) -> crate::Result<Option<usize>>;
+        fn recover_worker_vanished(
+            root: &Path,
+            agents: &dyn AgentStore,
+            agent: &Agent,
+            tasks: &[String],
+            reason: &str,
+        );
+        async fn start(root: &Path, agent: &str, task: &str, brief: Option<bool>) -> Reply;
+        async fn task(&self, request: Parameters<TaskRequest>) -> Reply;
+        async fn coordination(&self, request: Parameters<CoordinationRequest>) -> Reply;
+        async fn factory(&self, request: Parameters<CoordinationRequest>) -> Reply;
+        async fn factory_request(&self, request: Parameters<FactoryRequest>) -> Reply;
+    }
+
+    fn core(root: &Path, agent: &str) -> CasCore {
+        let core = CasCore::with_daemon(root.to_owned(), None, None);
+        core.set_agent_id_for_testing(agent.to_owned());
+        core
+    }
+
+    impl EpicWorkerTestHooks for WorkerMcp {
+        fn new(root: &Path, agent: &str) -> Self {
+            Self(CasService::new(
+                core(root, agent),
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            ))
+        }
+
+        fn retire_dead_worker(root: &Path, name: &str) -> crate::Result<Option<usize>> {
+            service::factory_ops::retire_dead_worker_for_shutdown(root, name, None)
+        }
+
+        fn recover_worker_vanished(
+            root: &Path,
+            agents: &dyn AgentStore,
+            agent: &Agent,
+            tasks: &[String],
+            reason: &str,
+        ) {
+            service::orphan_recovery::recover_worker_vanished(root, agents, agent, tasks, reason);
+        }
+
+        async fn start(root: &Path, agent: &str, task: &str, brief: Option<bool>) -> Reply {
+            let core = core(root, agent);
+            let id = task.to_owned();
+            if brief.is_some() {
+                core.cas_task_start_with_options(Parameters(TaskStartRequest {
+                    id,
+                    brief,
+                    force: None,
+                }))
+                .await
+            } else {
+                core.cas_task_start(Parameters(IdRequest { id })).await
+            }
+        }
+
+        async fn task(&self, request: Parameters<TaskRequest>) -> Reply {
+            self.0.task(request).await
+        }
+
+        async fn coordination(&self, request: Parameters<CoordinationRequest>) -> Reply {
+            self.0.coordination(request).await
+        }
+
+        async fn factory(&self, request: Parameters<CoordinationRequest>) -> Reply {
+            self.0.factory(request).await
+        }
+
+        async fn factory_request(&self, request: Parameters<FactoryRequest>) -> Reply {
+            self.0.factory_request(request).await
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

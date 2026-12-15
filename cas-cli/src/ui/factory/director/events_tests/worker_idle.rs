@@ -766,12 +766,7 @@ fn cas_521d_failed_qa_reviewer_is_not_paged_between_rounds() {
     )
     .unwrap();
 
-    let core = crate::mcp::CasCore::with_daemon(temp_dir.path().to_path_buf(), None, None);
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::CasService::new(core);
-    let routed = service.route_qa_rejection(&rejected, &reviewer.name, "fix needed");
+    let routed = integration::route_qa_rejection(temp_dir.path(), &rejected, &reviewer.name);
     let reopened = stores.task_store.get(&delivery.id).unwrap();
     assert_eq!(reopened.status, TaskStatus::Open, "{routed}");
     assert_eq!(reopened.assignee, delivery.assignee);

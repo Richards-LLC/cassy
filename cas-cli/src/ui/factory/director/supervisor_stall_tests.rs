@@ -1012,7 +1012,7 @@ fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
 /// backlog. Never its title.
 #[test]
 fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let cas = crate::store::init_cas_dir(project.path()).unwrap();
     let tasks = crate::store::open_task_store_cached(&cas).unwrap();

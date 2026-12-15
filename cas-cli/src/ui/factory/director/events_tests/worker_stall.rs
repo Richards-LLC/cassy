@@ -804,7 +804,7 @@ fn test_7e85_no_in_flight_call_does_not_suppress_genuine_stall() {
 /// independent of the DirectorEventDetector plumbing above.
 #[test]
 fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
-    use crate::cli::factory::wedged::TRANSCRIPT_FRESH_WINDOW;
+    use integration::TRANSCRIPT_FRESH_WINDOW;
     assert!(
         !transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(5)),
@@ -844,7 +844,7 @@ fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
 /// transcript parsing has already recorded `in-flight tool call: false`.
 #[test]
 fn test_058e_background_process_suppresses_director_stall_alarm() {
-    use crate::cli::factory::wedged::TRANSCRIPT_FRESH_WINDOW;
+    use integration::TRANSCRIPT_FRESH_WINDOW;
     assert!(
         !transcript_confirms_stall_for_age_with_background(
             Some(std::time::Duration::from_secs(10 * 60)),
@@ -862,7 +862,7 @@ fn test_058e_background_process_suppresses_director_stall_alarm() {
 /// Claude 60s window the same age confirms.
 #[test]
 fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
-    use crate::cli::factory::wedged::{
+    use integration::{
         CODEX_TRANSCRIPT_FRESH_WINDOW, GROK_TRANSCRIPT_FRESH_WINDOW, TRANSCRIPT_FRESH_WINDOW,
         activity_fresh_window,
     };
@@ -918,7 +918,7 @@ fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
 /// director stall nudge even when checkpoint activity is long past threshold.
 #[test]
 fn test_ab80_codex_mid_window_transcript_suppresses_stall_alert() {
-    use crate::cli::factory::wedged::CODEX_TRANSCRIPT_FRESH_WINDOW;
+    use integration::CODEX_TRANSCRIPT_FRESH_WINDOW;
 
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -1412,7 +1412,7 @@ fn stall_confirmation_real_codex_open_call_suppresses_then_cold_closed_call_reco
     let cold = std::time::SystemTime::now() - Duration::from_secs(1800);
     std::fs::write(&rollout, format!("{meta}\n{call}\n")).unwrap();
     std::fs::File::open(&rollout).unwrap().set_modified(cold).unwrap();
-    assert_eq!(crate::cli::factory::wedged::resolve_worker(root.path(), &worker.name).unwrap().transcript_path.as_deref(), Some(rollout.canonicalize().unwrap().as_path()));
+    integration::assert_codex_rollout(&root, &worker, &rollout);
     let mut data = stalled_data_for(make_agent_working_stalled(&worker.id, &worker.name, "cas-real", 0, Some(1800), now));
     let mut detector = DirectorEventDetector::new(vec![worker.name.clone()], "supervisor".into());
     detector.set_cas_root(root.path().into());

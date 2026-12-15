@@ -1,5 +1,12 @@
-use super::*;
+//! `factory_autostaff` through the `cas` application: a pass spawns through
+//! the host's spawner, and the morning report through its operator reply.
+
+use std::path::PathBuf;
+
 use cas_types::{Agent, AgentRole, Priority, Task, TaskStatus, TaskType};
+use chrono::{DateTime, Local, Utc};
+
+use crate::factory_autostaff::*;
 
 const SESSION: &str = "autostaff-fixture";
 
@@ -56,7 +63,7 @@ impl Fixture {
         task.priority = Priority(priority);
         task.description = format!("Reported in https://github.com/o/r/issues/{}", id.len() + priority as usize);
         task.deliverables.work_target =
-            Application.declare_main_target(&self.root)
+            crate::mcp::tools::core::task::repo_context::declare_work_target(&self.root, None, Some("main"))
                 .unwrap();
         edit(&mut task);
         crate::store::open_task_store(&self.root).unwrap().add(&task).unwrap();
@@ -165,10 +172,10 @@ async fn morning_report_carries_the_four_numbers_once_a_day() {
     state.staffed.insert("cas-overnight".into(), at(4, 0));
     save_state(&fx.root, SESSION, &state);
 
-    assert_eq!(morning_report(&fx.root, SESSION, at(6, 59), &FakeGithub), None);
-    let report = morning_report(&fx.root, SESSION, at(7, 0), &FakeGithub).unwrap();
+    assert_eq!(morning_report_with(&fx.root, SESSION, at(6, 59), &FakeGithub), None);
+    let report = morning_report_with(&fx.root, SESSION, at(7, 0), &FakeGithub).unwrap();
     assert_eq!((report.since, report.cap), (at(1, 0), 6));
     assert!((report.average_live - 3.0).abs() < 1e-9, "{report:?}");
     assert_eq!((report.merged_prs, report.closed_issues, report.auto_spawns), (Some(4), Some(3), 1));
-    assert_eq!(morning_report(&fx.root, SESSION, at(7, 30), &FakeGithub), None);
+    assert_eq!(morning_report_with(&fx.root, SESSION, at(7, 30), &FakeGithub), None);
 }

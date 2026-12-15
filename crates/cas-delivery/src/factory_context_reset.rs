@@ -195,16 +195,16 @@ pub fn transcript_records_clear(path: &Path) -> bool {
     String::from_utf8_lossy(&buf).contains(CLEAR_COMMAND_MARKER)
 }
 
-/// Whether a Claude transcript shows the harness in the terminal prompt-size
-/// failure loop reported by GH #751. The paired failure markers avoid treating
-/// an ordinary user sentence containing "prompt is too long" as a harness
-/// failure.
 pub use crate::host::Application;
 
 pub trait TranscriptReader {
     fn jsonl_tail(&self, path: &Path, window: u64) -> Option<(u64, String)>;
 }
 
+/// Whether a Claude transcript shows the harness in the terminal prompt-size
+/// failure loop reported by GH #751. The paired failure markers avoid treating
+/// an ordinary user sentence containing "prompt is too long" as a harness
+/// failure.
 pub fn transcript_has_prompt_overflow_failure(path: &Path) -> bool {
     let Some((_, tail)) = Application.jsonl_tail(
         path,
@@ -684,29 +684,5 @@ mod tests {
             Some(&"simulated assertion failure after timeout override")
         );
         assert_eq!(confirmation_timeout(), std::time::Duration::from_secs(7));
-    }
-
-    #[test]
-    fn prompt_overflow_failure_is_detected_from_bounded_transcript_tail() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let transcript = tmp.path().join("failed-session.jsonl");
-        std::fs::write(
-            &transcript,
-            format!("{{\"idleReason\":\"failed\",\"failureReason\":\"Prompt is too long\"}}\n"),
-        )
-        .unwrap();
-        assert!(transcript_has_prompt_overflow_failure(&transcript));
-        assert_eq!(
-            prompt_overflow_failure_evidence(&[tmp.path().to_path_buf()]),
-            Some(transcript)
-        );
-    }
-
-    #[test]
-    fn ordinary_prompt_text_does_not_trigger_overflow_guard() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let transcript = tmp.path().join("healthy-session.jsonl");
-        std::fs::write(&transcript, "{\"message\":\"Prompt is too long\"}\n").unwrap();
-        assert!(!transcript_has_prompt_overflow_failure(&transcript));
     }
 }

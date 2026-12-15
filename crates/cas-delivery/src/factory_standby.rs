@@ -19,9 +19,13 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::host::Application;
 
+/// The resume [`StandbyResumer`] runs: the report, or the MCP error.
+pub type ResumeFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, rmcp::ErrorData>> + Send + 'a>>;
+
 pub trait StandbyResumer {
-    async fn resume_as_operator(&self, root: &Path, session: &str) -> Result<String, rmcp::ErrorData>;
-    async fn resume_from_env(&self, root: PathBuf, session: &str) -> Result<String, rmcp::ErrorData>;
+    fn resume_as_operator(&self, root: &Path, session: &str) -> ResumeFuture<'_>;
+    fn resume_from_env(&self, root: PathBuf, session: &str) -> ResumeFuture<'_>;
 }
 
 /// A worker that held tasks when the session went on standby.

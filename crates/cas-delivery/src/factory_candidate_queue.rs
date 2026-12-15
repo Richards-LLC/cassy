@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 const QUEUE_DIR: &str = "candidate-queue";
 /// The daemon's own source checkout: the project's main checkout may be stale,
 /// and a stale checkout runs a stale builder.
-const BUILDER_CHECKOUT: &str = "candidate-builder";
+pub const BUILDER_CHECKOUT: &str = "candidate-builder";
 const RUNNER_LOCK: &str = "runner.lock";
-const RUNNER_HEARTBEAT: &str = "runner.heartbeat";
+pub const RUNNER_HEARTBEAT: &str = "runner.heartbeat";
 /// Written by a daemon whose own context cannot run the build sandbox.
 const RUNNER_UNAVAILABLE: &str = "runner.unavailable";
 const READY_PREFIX: &str = "Candidate ready for ";
@@ -97,19 +97,19 @@ pub enum Enqueued {
     AlreadyBuilding,
 }
 
-fn queue_dir(cas_root: &Path) -> PathBuf {
+pub fn queue_dir(cas_root: &Path) -> PathBuf {
     cas_root.join(QUEUE_DIR)
 }
 
-fn queued_path(cas_root: &Path, task: &str) -> PathBuf {
+pub fn queued_path(cas_root: &Path, task: &str) -> PathBuf {
     queue_dir(cas_root).join(format!("{task}.json"))
 }
 
-fn building_path(cas_root: &Path, task: &str) -> PathBuf {
+pub fn building_path(cas_root: &Path, task: &str) -> PathBuf {
     queue_dir(cas_root).join(format!("{task}.building"))
 }
 
-fn read_request(path: &Path) -> Result<CandidateRequest> {
+pub fn read_request(path: &Path) -> Result<CandidateRequest> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
@@ -174,7 +174,7 @@ pub fn worker_build_pending(cas_root: &Path, worker: &str, session: Option<&str>
         .any(|request| request.worker == worker && request.factory_session.as_deref() == session)
 }
 
-pub(crate) fn mark_runner_live(cas_root: &Path) -> Result<()> {
+pub fn mark_runner_live(cas_root: &Path) -> Result<()> {
     std::fs::create_dir_all(queue_dir(cas_root))?;
     std::fs::write(
         queue_dir(cas_root).join(RUNNER_HEARTBEAT),
@@ -190,7 +190,7 @@ pub(crate) fn machine_lock_path() -> Result<PathBuf> {
         .join(".cas/candidate-build.lock"))
 }
 
-fn open_lock(path: &Path) -> Result<std::fs::File> {
+pub fn open_lock(path: &Path) -> Result<std::fs::File> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -239,7 +239,7 @@ pub fn hold_machine_build_lock() -> Result<std::fs::File> {
     Ok(lock)
 }
 
-fn machine_lock_is_free() -> Result<bool> {
+pub fn machine_lock_is_free() -> Result<bool> {
     let lock = open_lock(&machine_lock_path()?)?;
     Ok(lock.try_lock_exclusive().is_ok())
 }
@@ -409,7 +409,7 @@ fn build_processes(leader: Option<u32>, tag: &str) -> Vec<libc::pid_t> {
 /// Uses the worker's credential-store policy on every host. Linux adds a private
 /// PID namespace, so every build descendant, including a new session, dies with
 /// the sandbox; macOS relies on `stop_build` to find them.
-fn sandboxed_builder_command(program: &Path) -> Result<Command> {
+pub fn sandboxed_builder_command(program: &Path) -> Result<Command> {
     let os = std::env::consts::OS;
     sandboxed_command(os, sandbox_tool(os), program)
 }
@@ -530,7 +530,7 @@ fn allow_build_environment(command: &mut Command) {
 /// Why this process cannot run a queued build, tried with the build's own argv
 /// and environment. Only the daemon's answer counts: a worker's `cas serve` is
 /// usually confined in ways the daemon is not.
-fn sandbox_problem(os: &str, tool: &str, program: &Path) -> Option<String> {
+pub fn sandbox_problem(os: &str, tool: &str, program: &Path) -> Option<String> {
     let mut probe = match sandboxed_command(os, tool, program) {
         Ok(probe) => probe,
         Err(error) => return Some(format!("{error:#}")),
@@ -612,7 +612,7 @@ fn initialize_runner(
     Ok(Some((heartbeat, lock)))
 }
 
-fn record_sandbox_state(cas_root: &Path, problem: Option<&str>) -> Result<()> {
+pub fn record_sandbox_state(cas_root: &Path, problem: Option<&str>) -> Result<()> {
     std::fs::create_dir_all(queue_dir(cas_root))?;
     let marker = queue_dir(cas_root).join(RUNNER_UNAVAILABLE);
     match problem {
@@ -766,7 +766,7 @@ impl Runner {
         }
     }
 
-    fn queued(&self) -> Vec<CandidateRequest> {
+    pub fn queued(&self) -> Vec<CandidateRequest> {
         let Ok(entries) = std::fs::read_dir(queue_dir(&self.cas_root)) else {
             return Vec::new();
         };
@@ -809,8 +809,8 @@ impl Runner {
     }
 
     /// Test entry point; the daemon retains this lock for its entire runner.
-    #[cfg(test)]
-    pub(crate) fn run_next(&self) -> Result<bool> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_next(&self) -> Result<bool> {
         let dir = queue_dir(&self.cas_root);
         if !dir.is_dir() {
             return Ok(false);
@@ -823,6 +823,7 @@ impl Runner {
     }
 
     /// Build the oldest request while the caller holds the runner lock.
+    #[cfg(any(test, feature = "test-support"))]
     fn run_next_owned(&self) -> Result<bool> {
         self.run_next_unless_idle(&mut None)
     }
@@ -993,6 +994,82 @@ impl Runner {
     }
 }
 
+/// Seams for the `cas` application's tests, which drive a runner over a
+/// stand-in builder. The daemon's runner comes only from [`spawn_runner`].
+#[cfg(any(test, feature = "test-support"))]
+impl Runner {
+    pub fn for_test(
+        cas_root: PathBuf,
+        program: PathBuf,
+        admit: fn(&Path) -> Result<std::fs::File, String>,
+        build_command: fn(&Path) -> Result<Command>,
+    ) -> Self {
+        Self {
+            cas_root,
+            program,
+            shutdown: Arc::new(AtomicBool::new(false)),
+            admit,
+            build_elapsed: |started| started.elapsed(),
+            heartbeat_interval: HEARTBEAT_INTERVAL,
+            git_program: PathBuf::from("git"),
+            build_command,
+        }
+    }
+
+    pub fn set_build_command(&mut self, build_command: fn(&Path) -> Result<Command>) {
+        self.build_command = build_command;
+    }
+
+    pub fn set_build_elapsed(&mut self, build_elapsed: fn(Instant) -> Duration) {
+        self.build_elapsed = build_elapsed;
+    }
+
+    pub fn set_git_program(&mut self, git_program: PathBuf) {
+        self.git_program = git_program;
+    }
+
+    pub fn set_heartbeat_interval(&mut self, heartbeat_interval: Duration) {
+        self.heartbeat_interval = heartbeat_interval;
+    }
+}
+
+/// Whether this host can run the build sandbox; prints why it skips when not.
+#[cfg(any(test, feature = "test-support"))]
+pub fn sandbox_available() -> bool {
+    let probe = if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(allow default)", "true"])
+            .output()
+    } else {
+        Command::new("bwrap")
+            .args([
+                "--dev-bind",
+                "/",
+                "/",
+                "--unshare-user",
+                "--unshare-pid",
+                "--proc",
+                "/proc",
+                "--",
+                "true",
+            ])
+            .output()
+    };
+    match probe {
+        Ok(output) if output.status.success() => true,
+        outcome => {
+            let reason = match outcome {
+                Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                Err(error) => error.to_string(),
+            };
+            eprintln!(
+                "SKIP candidate sandbox/detached-session coverage: sandbox unavailable ({reason}); run on the supervisor host"
+            );
+            false
+        }
+    }
+}
+
 enum BuildOutcome {
     Built(BuiltCandidate, PathBuf),
     Failed(String, Option<PathBuf>),
@@ -1072,20 +1149,6 @@ pub trait CandidateQueueHooks {
     fn strip_deleted_suffix(&self, path: PathBuf) -> PathBuf;
     fn candidate_task_dir(&self, root: &Path, task: &str) -> anyhow::Result<PathBuf>;
     fn provisioner_executable(&self) -> anyhow::Result<PathBuf>;
-
-    #[cfg(test)]
-    type TestClient: CandidateRequestClient;
-    #[cfg(test)]
-    fn test_client(&self, root: &Path, agent: &str) -> Self::TestClient;
-    #[cfg(test)]
-    fn cli_command(&self) -> clap::Command;
-}
-
-#[cfg(test)]
-pub trait CandidateRequestClient {
-    async fn call_factory(
-        &self, request: rmcp::handler::server::wrapper::Parameters<cas_mcp::types::CoordinationRequest>,
-    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
 }
 
 #[cfg(test)]

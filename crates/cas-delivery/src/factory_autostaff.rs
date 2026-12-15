@@ -21,13 +21,18 @@ use crate::config::AutostaffConfig;
 pub use crate::host::Application;
 
 pub trait AutostaffHooks {
-    fn spawner(
-        &self, root: &Path, session: &str,
-    ) -> impl std::ops::AsyncFn(serde_json::Value) -> Result<(), String>;
+    /// One pass's spawner for `session`: each call spawns a worker with
+    /// operator authority.
+    fn spawner(&self, root: &Path, session: &str) -> Box<dyn WorkerSpawner>;
     fn morning_reply(&self, message: String) -> serde_json::Result<String>;
+}
 
-    #[cfg(test)]
-    fn declare_main_target(&self, root: &Path) -> Result<Option<cas_types::WorkTarget>, String>;
+/// Spawns autostaffed workers; [`AutostaffHooks::spawner`] returns one per pass.
+pub trait WorkerSpawner {
+    /// Spawn one worker for a `spawn_workers` request; `Err` is the refusal.
+    fn spawn_worker(
+        &self, request: serde_json::Value,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + '_>>;
 }
 
 /// The brief every autostaffed worker reads before task start.
@@ -70,7 +75,7 @@ fn load_state(cas_root: &Path, session: &str) -> State {
         .unwrap_or_default()
 }
 
-fn save_state(cas_root: &Path, session: &str, state: &State) {
+pub fn save_state(cas_root: &Path, session: &str, state: &State) {
     let path = state_path(cas_root, session);
     let written = path
         .parent()
@@ -83,7 +88,7 @@ fn save_state(cas_root: &Path, session: &str, state: &State) {
 }
 
 impl State {
-    fn sample(&mut self, now: DateTime<Utc>, live: usize) {
+    pub fn sample(&mut self, now: DateTime<Utc>, live: usize) {
         if self.samples.last().map(|(_, count)| *count) != Some(live) {
             self.samples.push((now, live));
         }
@@ -159,7 +164,7 @@ pub enum Decision {
 
 /// One autostaff pass: fill free slots with the highest-priority eligible
 /// tasks. Returns the decisions taken; empty when disabled or held.
-pub(crate) async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc>) -> Vec<Decision> {
+pub async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc>) -> Vec<Decision> {
     let config = crate::config::Config::load(cas_root).unwrap_or_default();
     let policy = config.factory().autostaff;
     if !policy.enabled || cas_store::project_hold::is_held(cas_root) {
@@ -244,7 +249,7 @@ pub(crate) async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc
                 request[key] = serde_json::json!(value);
             }
         }
-        match spawn(request).await {
+        match spawn.spawn_worker(request).await {
             Ok(()) => {
                 spawned += 1;
                 state.staffed.insert(task.id.clone(), now);
@@ -295,7 +300,7 @@ fn notify_supervisor(cas_root: &Path, session: &str, task: &cas_types::Task, use
 }
 
 /// Counts the morning line needs from GitHub since a moment; `None` = unknown.
-pub(crate) trait GithubCounts {
+pub trait GithubCounts {
     fn merged_prs(&self, since: DateTime<Utc>) -> Option<u64>;
     fn closed_issues(&self, since: DateTime<Utc>) -> Option<u64>;
 }
@@ -325,7 +330,7 @@ impl GithubCounts for GhCounts {
 
 /// The four numbers of the morning line.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MorningReport {
+pub struct MorningReport {
     pub since: DateTime<Utc>,
     pub average_live: f64,
     pub cap: usize,
@@ -408,6 +413,18 @@ pub(crate) fn morning_report(
     Some(report)
 }
 
+/// `morning_report` with stand-in GitHub counts, for the `cas`
+/// application's tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn morning_report_with(
+    cas_root: &Path,
+    session: &str,
+    now: DateTime<Utc>,
+    github: &dyn GithubCounts,
+) -> Option<MorningReport> {
+    morning_report(cas_root, session, now, github)
+}
+
 /// The daemon's change detector: a pass runs only when the director snapshot
 /// that decides staffing changed since the last pass.
 #[derive(Debug, Default)]
@@ -460,7 +477,3 @@ pub fn run_job(cas_root: &Path, session: &str, staff: bool, report: bool) {
         morning_report(cas_root, session, now, &GhCounts(repo));
     }
 }
-
-#[cfg(test)]
-#[path = "factory_autostaff_tests.rs"]
-mod tests;

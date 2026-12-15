@@ -228,6 +228,10 @@ pub use ops::{ensure_delivery_host_installed, install_factory_ops_host, install_
 #[cfg(test)]
 mod delivery_app_tests {
     mod epic_design_review;
+    mod factory_autostaff;
+    mod factory_candidate_queue;
+    mod factory_context_reset;
+    mod factory_permission_relay;
     mod fast_lane;
     mod fixy;
     mod peer_ask_gate;

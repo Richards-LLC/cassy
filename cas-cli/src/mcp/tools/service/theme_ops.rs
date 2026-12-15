@@ -13,9 +13,6 @@ use crate::theme::ops::{Preview, SetRequest, Themes, require_role};
 use crate::theme::store::Author;
 use crate::theme::{Refusal, RefusalCode, show};
 
-#[cfg(test)]
-mod show_tests;
-
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
 ) -> Result<Result<T, Refusal>, McpError> {

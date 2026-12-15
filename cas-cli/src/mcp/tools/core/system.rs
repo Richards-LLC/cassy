@@ -890,7 +890,7 @@ async fn run_bm25_reindex(
 mod tests {
     use super::*;
     use crate::mcp::tools::service::CasService;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_types::{Rule, Skill, Task};
 
     #[tokio::test]

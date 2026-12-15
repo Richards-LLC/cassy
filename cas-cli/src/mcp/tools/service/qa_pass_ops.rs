@@ -798,7 +798,7 @@ mod tests {
 
     #[test]
     fn matched_comment_error_does_not_file_duplicate_cas_47f7() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         env.set("CAS_ROOT", &root);

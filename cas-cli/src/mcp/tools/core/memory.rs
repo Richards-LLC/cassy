@@ -1460,7 +1460,7 @@ impl CasCore {
 #[cfg(test)]
 mod handoff_update_tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_types::AgentRole;
 
     #[tokio::test]
@@ -1528,7 +1528,7 @@ mod handoff_update_tests {
 #[cfg(test)]
 mod secret_refusal_tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn token(separator: char) -> String {
         format!("sk{separator}live{separator}{}", "a1B2c3D4e5".repeat(4))

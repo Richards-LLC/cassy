@@ -958,13 +958,10 @@ async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
     assert_eq!(git(root, &["rev-parse", source]), tip);
     // The real private pre-push guard still refuses a supervisor's ordinary
     // push from the dead worker's checkout. Recovery has no foreign-ref bypass.
+    use crate::mcp::tools::{Application, FactoryTestHooks};
     let hooks = tempfile::TempDir::new().unwrap();
     let hook = hooks.path().join("pre-push");
-    std::fs::write(
-        &hook,
-        crate::ui::factory::daemon::runtime::teams::TeamsManager::WORKER_PRE_PUSH_HOOK,
-    )
-    .unwrap();
+    std::fs::write(&hook, Application::WORKER_PRE_PUSH_HOOK).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -9,6 +9,7 @@
 use super::*;
 use std::io::Write;
 use std::path::{Path as FsPath, PathBuf};
+use crate::hub::factory_hooks::HubOpsHooks;
 use crate::hub::secret_auto_delete::{self, AutoDelete};
 
 /// One pasted credential, with JSON overhead. Bounded before parsing.
@@ -277,8 +278,8 @@ fn save(
         .filter(|row| row.id != notification_id && key.is_some() && cas_store::secret_request_key(row) == key)
         .map(|row| row.id)
         .collect();
-    let reply = crate::ops::fleet::enqueue_commander_message_with_client_ref(
-        &cas_dir, session, "supervisor", &text, Some(&summary), false, Some(notification_id), None, attribution,
+    let reply = Application::enqueue_supervisor_receipt(
+        &cas_dir, session, &text, &summary, Some(notification_id), attribution,
     )
     .map_err(Refusal::Storage)?;
     for repeat in repeats {

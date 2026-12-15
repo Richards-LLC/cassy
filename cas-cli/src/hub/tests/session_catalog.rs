@@ -1,4 +1,5 @@
 use super::*;
+use crate::hub::factory_hooks::HubBridgeHooks;
 
 #[path = "../../../tests/hub_cross_layer/session_registration.rs"]
 mod registration;
@@ -803,9 +804,7 @@ fn idle_minute_of_catalog_and_status_reads_spawns_no_git() {
     let heartbeat = || {
         assert_eq!(model.list_sessions().unwrap().len(), 4);
         for name in &live {
-            let session = crate::bridge::server::session::resolve_session_by_name(name).unwrap();
-            let root = crate::bridge::server::session::cas_root_for_session_with_fallback(&session, None).unwrap();
-            crate::bridge::server::session::build_status_json(&session, &root, 20).unwrap();
+            Application::session_status(name).unwrap();
         }
     };
     heartbeat();

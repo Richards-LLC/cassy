@@ -235,6 +235,18 @@ class SourceContracts(unittest.TestCase):
                     ('leak', 'std::env::remove_var'), ('local', 'leak'),
                     ('bad', 'leak'), ('bad', 'leak'), ('bad', 'local')])
 
+    def test_parent_glob_stays_in_its_block(self):
+        for inner in ('setup()', 'run()'):
+            with self.subTest(inner=inner):
+                rows = LINT.Analyzer({
+                    'cas-cli/src/lib.rs': 'mod other; mod tests; fn run() {} fn setup() {}',
+                    'cas-cli/src/other.rs': 'pub fn run() { std::env::set_current_dir(".").unwrap(); }',
+                    'cas-cli/src/tests.rs': 'use crate::other::*; #[test] fn bad() { { use super::*; '
+                                            + inner + '; } run(); }',
+                }).run()
+                self.assertCountEqual([(r['function'], r['kind']) for r in rows], [
+                    ('run', 'unguarded-mutation'), ('bad', 'unguarded-helper-call')])
+
     def test_reviewed_production_mutations_are_reported_once_at_the_source(self):
         sources = {
             'cas-cli/src/eval.rs': 'struct NeutralEnv; impl NeutralEnv { fn acquire() { std::env::set_var("HOME", "fixture"); } } pub fn rank() { NeutralEnv::acquire(); }',

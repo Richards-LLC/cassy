@@ -813,13 +813,18 @@ fn old_contract() {
     );
 }
 '''
-            retained = '#[test]\nfn retained() { assert!(true); }\n'
+            retained = '#[test]\nfn retained() { assert!(stderr.contains(expected)); }\n'
             baseline = old_pin + error_pin + retained
             path.write_text(baseline)
             git('add', '.')
             git('commit', '-qm', 'legacy prose pin')
             base = git('rev-parse', 'HEAD')
             command = ['python3', str(Path(shape.__file__).resolve()), '--changed-since', base]
+
+            path.write_text(baseline.replace('contains(expected)', 'contains(r#"expected"#)'))
+            literal = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(literal.returncode, 1, literal.stdout)
+            self.assertIn('TEST_ASSERTION_PROSE', literal.stdout)
 
             # Only the added prose pin fails; a pin comment cannot waive it.
             reasoned_pin = '''

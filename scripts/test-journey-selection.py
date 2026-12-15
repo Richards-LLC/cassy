@@ -306,6 +306,14 @@ class SelectionTests(unittest.TestCase):
     def test_catalog_change_is_not_generic_documentation(self):
         self.assertEqual(self.ids('docs/qa/journeys.md'), {'HUB-J1', 'HUB-J2', 'HUB-J3'})
 
+    def test_split_hub_handlers_retain_server_journeys(self):
+        catalog = 'docs/qa/journeys.md'
+        self.write(catalog, (REPO / catalog).read_text())
+        for path in ('server.rs', 'server/launch.rs', 'server/device_auth.rs', 'server/operations.rs'):
+            with self.subTest(path=path):
+                self.assertEqual(self.ids('cas-cli/src/hub/' + path),
+                                 {'HUB-J13', 'HUB-J14', 'HUB-J27', 'HUB-J29'})
+
     def test_non_hub_delivery_reads_no_hub_web_source(self):
         # cas-d78a: a Rust-only close spent 30-50 s building a hub-web import graph it never used.
         trace = self.root / 'git.trace'

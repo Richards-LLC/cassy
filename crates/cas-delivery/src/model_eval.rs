@@ -494,7 +494,7 @@ mod tests {
             r#"{"service":{"min":1}}"#,
         )
         .unwrap();
-        crate::phase_outcome::record_override(
+        crate::phase_outcome::test_support::record_override(
             &root,
             store.as_ref(),
             "eval",

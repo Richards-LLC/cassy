@@ -297,10 +297,25 @@ pub fn ensure_staffing_allowed(root: &Path, task_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Write a lift without the operator check. The one caller is `cas`'s
-/// operator-only `epic_design_review::lift`; the lift lives under operator/
-/// so neither generic task patches nor agent shell writes can clear a pause.
-pub fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>) -> Result<()> {
+/// Lift `epic_id`'s pause as the operator at their own terminal. The lift
+/// lives under operator/ so neither generic task patches nor agent shell
+/// writes can clear a pause, and this check keeps any other caller from
+/// writing one.
+pub fn lift(root: &Path, epic_id: &str, reason: &str) -> Result<()> {
+    use crate::config::operator_policy::{InvocationContext, operator_action_refusal};
+    if let Some(refusal) = operator_action_refusal(
+        "Lifting an epic design review pause",
+        "run `cas factory design-review-lift` yourself from your own terminal",
+        &InvocationContext::from_process(),
+    ) {
+        anyhow::bail!(crate::gates::tag("H-41", refusal));
+    }
+    record_lift(root, epic_id, reason, Utc::now())
+}
+
+/// Write a lift without the operator check; [`lift`] is the only production
+/// caller.
+fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>) -> Result<()> {
     ensure!(
         !reason.trim().is_empty(),
         "--reason must explain the design review outcome and why staffing can resume"
@@ -341,8 +356,8 @@ pub fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>)
 }
 
 /// Seams for the `cas` application's tests (`cas-cli/src/delivery_app_tests`):
-/// the stored pause state and the clock-injected evaluation. Never built
-/// into a release.
+/// the stored pause state and the clock-injected evaluation and lift. Never
+/// built into a release.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use std::collections::BTreeMap;
@@ -369,5 +384,10 @@ pub mod test_support {
     pub fn refresh_at(root: &Path, task_id: &str, now: DateTime<Utc>) -> Result<Option<(String, Pause)>> {
         Ok(super::refresh_at(root, task_id, now)?
             .map(|(epic, pause)| (epic, Pause { reports: pause.reports })))
+    }
+
+    /// Record a lift at `now` without the operator check.
+    pub fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>) -> Result<()> {
+        super::record_lift(root, epic_id, reason, now)
     }
 }

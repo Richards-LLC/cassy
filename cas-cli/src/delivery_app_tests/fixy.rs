@@ -819,6 +819,7 @@ fn a_ticket_reopened_after_its_task_closed_is_reported_and_noted_once_and_the_ta
 
 #[test]
 fn an_item_created_from_a_task_links_it_so_sync_updates_it_and_an_uncertain_create_links_instead_of_repeating() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let desk = Desk::new(Board { status: "todo".into(), version: 1, ..Board::default() });
     let client = desk.client().unwrap();
     let titled = |title: &str| {

@@ -16,7 +16,7 @@ use std::path::Path;
 
 use crate::cloud::peer_mailbox::OpenPeerAsk;
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 pub trait PeerAskHooks {
     fn is_local_agent(&self, store: &dyn cas_store::AgentStore, token: &str) -> bool;
@@ -286,9 +286,10 @@ pub fn github_merge_refusal_with_overrides(
 }
 
 /// [`github_merge_refusal_with_overrides`] with `owner` naming the other
-/// team member who owns an assignee's agent.
+/// team member who owns an assignee's agent. Production resolves `owner`
+/// live; only tests substitute it, through `test_support`.
 #[allow(clippy::too_many_arguments)]
-pub fn github_merge_refusal_with_owner(
+fn github_merge_refusal_with_owner(
     cas_root: &Path,
     cwd: &Path,
     command: &str,
@@ -312,6 +313,32 @@ pub fn github_merge_refusal_with_owner(
             if !accepted.is_empty() { accepted_override_codes.push("H-26"); }
             refusal
         })
+}
+
+/// Seams for the `cas` application's tests (`cas-cli/src/delivery_app_tests`).
+/// Never built into a release.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use std::path::Path;
+
+    /// A supervisor's raw `gh pr merge`, with `owner` standing in for the
+    /// live Cloud lookup of who owns an assignee's agent.
+    #[allow(clippy::too_many_arguments)]
+    pub fn github_merge_refusal_with_owner(
+        cas_root: &Path,
+        cwd: &Path,
+        command: &str,
+        supervisor_agent_id: &str,
+        supervisor_name: &str,
+        operator_session: Option<&str>,
+        accepted_override_codes: &mut Vec<&'static str>,
+        owner: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        super::github_merge_refusal_with_owner(
+            cas_root, cwd, command, supervisor_agent_id, supervisor_name, operator_session,
+            accepted_override_codes, owner,
+        )
+    }
 }
 
 fn announce_override(

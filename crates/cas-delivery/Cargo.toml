@@ -14,7 +14,7 @@ workspace = true
 # Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
 # dependent crates' tests; enabled only through their dev-dependencies, never
 # in a release build.
-test-support = []
+test-support = ["cas-runtime/test-support"]
 
 [dependencies]
 cas-types = { path = "../cas-types" }

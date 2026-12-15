@@ -1171,12 +1171,12 @@ impl FactoryDaemon {
                 if matches!(outcome, SendOutcome::Enqueued(_))
                     && receipt.stamped
                     && target == self.app.supervisor_name()
-                    && text == "Resume from standby."
+                    && text == crate::factory_standby::COMMANDER_RESUME_TEXT
                     && !urgent
                     && in_reply_to.is_none()
                     && crate::factory_standby::active(self.app.cas_dir(), &self.session_name)
                 {
-                    match crate::factory_standby::resume_for_commander(self.app.cas_dir(), &self.session_name).await {
+                    match crate::factory_standby::resume_for_commander(self.app.cas_dir(), &self.session_name, receipt.notification_id).await {
                         Ok(report) => tracing::info!(target: "cas::commander", %report),
                         Err(error) => tracing::warn!(target: "cas::commander", session = %self.session_name, %error, "Commander could not resume standby"),
                     }

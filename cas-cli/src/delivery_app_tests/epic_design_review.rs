@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cas_delivery::epic_design_review::test_support::{Pause, STATE_FILE, read_map, refresh_at};
+use cas_delivery::epic_design_review::test_support::{Pause, STATE_FILE, read_map, record_lift, refresh_at};
 use cas_types::{Agent, Dependency, DependencyType, Priority, Task, TaskStatus, TaskType};
 use chrono::{Duration, Utc};
 use rmcp::{ErrorData, handler::server::wrapper::Parameters};
@@ -192,6 +192,10 @@ async fn nth_stakeholder_bug_pauses_only_its_epic() {
     assert!(
         lift(&root, "epic-risk", "reviewed").is_err(),
         "agent contexts cannot lift a pause"
+    );
+    assert!(
+        cas_delivery::epic_design_review::lift(&root, "epic-risk", "reviewed").is_err(),
+        "nor can a direct caller of the delivery writer"
     );
     assert!(record_lift(&root, "epic-risk", "  ", Utc::now()).is_err());
     let lifted_at = Utc::now() + Duration::seconds(1);

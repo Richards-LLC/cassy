@@ -17,16 +17,26 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 /// The resume [`StandbyResumer`] runs: the report, or the MCP error.
 pub type ResumeFuture<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, rmcp::ErrorData>> + Send + 'a>>;
 
 pub trait StandbyResumer {
-    fn resume_as_operator(&self, root: &Path, session: &str) -> ResumeFuture<'_>;
+    /// Resume `session` with operator authority. Only
+    /// [`resume_for_commander`] holds a [`VerifiedResume`], after it checked
+    /// the operator's Commander send.
+    fn resume_as_operator(&self, verified: &VerifiedResume, root: &Path, session: &str) -> ResumeFuture<'_>;
     fn resume_from_env(&self, root: PathBuf, session: &str) -> ResumeFuture<'_>;
 }
+
+/// Proof that [`resume_for_commander`] verified the operator's send. Its
+/// field is private, so no other module or crate can make one.
+pub struct VerifiedResume(());
+
+/// The text the Commander Resume button sends.
+pub const COMMANDER_RESUME_TEXT: &str = "Resume from standby.";
 
 /// A worker that held tasks when the session went on standby.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,9 +115,30 @@ pub fn try_resume_lock(cas_root: &Path, session: &str) -> io::Result<Option<File
     }
 }
 
-/// Resume the session owned by the daemon that accepted the verified send.
-pub async fn resume_for_commander(cas_root: &Path, session: &str) -> Result<String, rmcp::ErrorData> {
-    Application.resume_as_operator(cas_root, session).await
+/// Resume `session` for the Commander send queued as `notification_id`. The
+/// queued row is the evidence: the hub must have authenticated its device,
+/// and it must be this session's plain [`COMMANDER_RESUME_TEXT`].
+pub async fn resume_for_commander(
+    cas_root: &Path,
+    session: &str,
+    notification_id: i64,
+) -> Result<String, rmcp::ErrorData> {
+    let row = crate::store::open_prompt_queue_store(cas_root)
+        .and_then(|queue| Ok(queue.queued_prompt(notification_id)?))
+        .map_err(|error| rmcp::ErrorData::internal_error(format!("{error:#}"), None))?;
+    let verified = row.is_some_and(|row| {
+        row.factory_session.as_deref() == Some(session)
+            && row.prompt == COMMANDER_RESUME_TEXT
+            && !row.urgent
+            && row.operator.is_some_and(|stamp| stamp.verified)
+    });
+    if !verified {
+        return Err(rmcp::ErrorData::invalid_params(
+            format!("notification {notification_id} is not a verified Commander resume for session {session}"),
+            None,
+        ));
+    }
+    Application.resume_as_operator(&VerifiedResume(()), cas_root, session).await
 }
 
 /// The supervisor's current handoff, the one resume tells it to reload.

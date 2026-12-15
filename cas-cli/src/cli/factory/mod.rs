@@ -3237,7 +3237,12 @@ mod workflow_bindings {
     }
 
     impl factory_autostaff::AutostaffHooks for crate::ops::delivery_host::Host {
-        fn spawner(&self, root: &Path, session: &str) -> Box<dyn factory_autostaff::WorkerSpawner> {
+        fn spawner(
+            &self,
+            _pass: &factory_autostaff::PolicyPass,
+            root: &Path,
+            session: &str,
+        ) -> Box<dyn factory_autostaff::WorkerSpawner> {
             let core = CasCore::with_daemon(root.to_path_buf(), None, None);
             let service = CasService::new(
                 core,
@@ -3266,7 +3271,12 @@ mod workflow_bindings {
     }
 
     impl factory_standby::StandbyResumer for crate::ops::delivery_host::Host {
-        fn resume_as_operator(&self, root: &Path, session: &str) -> factory_standby::ResumeFuture<'_> {
+        fn resume_as_operator(
+            &self,
+            _verified: &factory_standby::VerifiedResume,
+            root: &Path,
+            session: &str,
+        ) -> factory_standby::ResumeFuture<'_> {
             let (root, session) = (root.to_path_buf(), session.to_owned());
             Box::pin(async move {
                 let ctx = crate::ops::fleet::FleetContext::operator(&session);

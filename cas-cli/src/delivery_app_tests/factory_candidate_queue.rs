@@ -14,6 +14,7 @@ use rmcp::model::ContentBlock;
 use tempfile::TempDir;
 
 use crate::bounded_process::Command;
+use crate::factory_candidate_queue::test_support::{mark_runner_live, record_sandbox_state};
 use crate::factory_candidate_queue::*;
 use crate::mcp::{CasCore, CasService};
 use crate::test_env_guard::TestEnvGuard;

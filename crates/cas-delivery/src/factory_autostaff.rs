@@ -18,14 +18,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AutostaffConfig;
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 pub trait AutostaffHooks {
     /// One pass's spawner for `session`: each call spawns a worker with
-    /// operator authority.
-    fn spawner(&self, root: &Path, session: &str) -> Box<dyn WorkerSpawner>;
+    /// operator authority. Only [`staff_pass`] holds a [`PolicyPass`], after
+    /// the operator's policy chose the tasks and found free slots.
+    fn spawner(&self, pass: &PolicyPass, root: &Path, session: &str) -> Box<dyn WorkerSpawner>;
     fn morning_reply(&self, message: String) -> serde_json::Result<String>;
 }
+
+/// Proof that [`staff_pass`] applied the autostaff policy and capacity
+/// checks. Its field is private, so no other module or crate can make one.
+pub struct PolicyPass(());
 
 /// Spawns autostaffed workers; [`AutostaffHooks::spawner`] returns one per pass.
 pub trait WorkerSpawner {
@@ -233,7 +238,7 @@ pub async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc>) -> V
             .then_with(|| left.id.cmp(&right.id))
     });
 
-    let spawn = Application.spawner(cas_root, session);
+    let spawn = Application.spawner(&PolicyPass(()), cas_root, session);
     let mut spawned = 0;
     let mut refused = 0;
     for task in candidates {

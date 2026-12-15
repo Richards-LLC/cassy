@@ -15,6 +15,7 @@ fn main() -> ExitCode {
     cas::install_workflow_host();
     cas::ensure_delivery_host_installed();
     cas::ensure_hooks_host_installed();
+    cas::ensure_hub_and_mcp_hosts_installed();
     cas::init_process_accounting();
     cas::cloud::set_client_build(option_env!("CAS_GIT_HASH").unwrap_or("unknown"));
     #[cfg(target_os = "macos")]

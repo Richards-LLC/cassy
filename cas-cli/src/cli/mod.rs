@@ -12,6 +12,11 @@ mod claude_md;
 pub(crate) mod codex;
 mod codemap_cmd;
 pub(crate) mod gates_cmd;
+// Keep cross-layer tests in the gates::registry_tests CI selection.
+#[cfg(test)]
+mod gates {
+    mod registry_tests;
+}
 pub(crate) mod fixy_cmd;
 mod history_cmd;
 mod install_on_publish;

@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use cas_types::{QaPass, QaPassState, Task};
 
-use crate::hooks::handlers::handlers_events::{shell_command_invocations, shell_heredocs};
+use super::integration::{shell_command_invocations, shell_heredocs};
 
 /// Commit status context branch protection requires.
 pub const QA_STATUS_CONTEXT: &str = "cassy/independent-qa";
@@ -851,9 +851,7 @@ pub(crate) fn task_repo(cas_root: &Path, task: &Task) -> PathBuf {
     task.deliverables
         .work_target
         .as_ref()
-        .and_then(|target| {
-            crate::mcp::tools::core::task::repo_context::resolve_repo_context(cas_root, target).ok()
-        })
+        .and_then(|target| super::integration::resolve_repo_context(cas_root, target).ok())
         .map(|repo| repo.repo_root)
         .unwrap_or_else(|| cas_root.parent().unwrap_or(cas_root).to_path_buf())
 }
@@ -1191,7 +1189,7 @@ mod tests {
     #[test]
     fn raw_merge_warns_while_the_verifier_has_not_approved_the_pr_head_gh2461() {
         use cas_types::{VerificationDispatchState, VerificationProofBoundary, VerificationStatus};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let head = "a".repeat(40);

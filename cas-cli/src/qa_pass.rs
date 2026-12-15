@@ -11,6 +11,7 @@ use cas_types::{QaPass, Task, TaskType};
 use crate::config::QaConfig;
 
 pub mod github_gate;
+mod integration;
 pub mod preflight;
 pub mod sync;
 pub use github_gate::github_merge_refusal;
@@ -256,9 +257,7 @@ pub(crate) fn delivery_implementer(cas_root: &Path, task: &Task) -> String {
         .map(|assigned| {
             crate::store::open_agent_store(cas_root)
                 .ok()
-                .and_then(|store| {
-                    crate::mcp::tools::core::task::resolve_agent_identity(store.as_ref(), assigned)
-                })
+                .and_then(|store| integration::resolve_agent_identity(store.as_ref(), assigned))
                 .map(|agent| agent.name)
                 .unwrap_or_else(|| assigned.to_string())
         })
@@ -1140,7 +1139,7 @@ pub fn follow_up_task(
     task.scope = crate::types::Scope::Project;
     task.origin_project = delivery.origin_project.clone();
     task.description = follow_up_description(delivery, pass, issue, ledger_path);
-    task.notes = crate::mcp::tools::core::task::lifecycle::review_loop::origin_note(
+    task.notes = integration::origin_note(
         &format!("qa:{}", delivery.id),
         issue.triage.repro.as_deref().unwrap_or(&issue.repro),
         &issue.affected,
@@ -1150,18 +1149,14 @@ pub fn follow_up_task(
     task.labels = vec![
         "qa-follow-up".to_string(),
         "pre-existing".to_string(),
-        crate::mcp::tools::core::task::lifecycle::review_loop::FINDING_LABEL.to_string(),
+        integration::FINDING_LABEL.to_string(),
     ];
     crate::finding_triage::finding_labels(&mut task.labels, &issue.triage);
     task.external_ref = Some(ledger_path.to_string());
     task.deliverables.work_target = delivery.deliverables.work_target.clone();
     task.delivery_mode = delivery.delivery_mode;
     if let Some(epic) = epic {
-        if let Some(target) =
-            crate::mcp::tools::core::task::repo_context::default_child_work_target_from_epic(
-                delivery, epic,
-            )
-        {
+        if let Some(target) = integration::default_child_work_target_from_epic(delivery, epic) {
             task.deliverables.work_target = Some(target);
         }
         task.delivery_mode = epic.delivery_mode;

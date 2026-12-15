@@ -1,5 +1,7 @@
 use super::*;
+use integration::BatchTestEvidence;
 use cas_types::{Agent, AgentRole, TaskStatus};
+use serde_json::Value;
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::bounded_process::Command::new("git")
@@ -126,7 +128,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
         tasks.add(&owner).unwrap();
         cas_store::defer_qa_batch_evidence(&root, &task.id, &head).unwrap();
         assert_eq!(
-            super::super::production::rendered_journeys(&root, repo, &task, &head, "main", &head)
+            super::production::rendered_journeys(&root, repo, &task, &head, "main", &head)
                 .unwrap()
                 .unwrap(),
             entries
@@ -187,7 +189,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
             .unwrap()
             .artifact;
         let receive = || {
-            super::super::prepare_receipt(
+            super::prepare_receipt(
                 &root,
                 &recorder,
                 "independent-reviewer",
@@ -265,24 +267,24 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
         let mut image_task = task.clone();
         image_task.notes = format!("{head} {}", image.id);
         write("visual-qa/visual-qa.json", &stale_app_build.to_string());
-        assert!(crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::check_batch_visual_evidence(
+        assert!(Application.visual_evidence(
             &root, &image_task, repo, repo, &head, None).is_ok(), "{selection}: tip-bound image alternative");
         for optional in ["{", r#"{"screenshots": "unparseable"}"#] {
             write("visual-qa/visual-qa.json", optional);
             assert!(crate::qa_evidence::check_batch_template_scope(repo, &head, repo,
                 "docs/qa/journeys.yaml").is_ok(), "{selection}: malformed optional report");
-            assert!(crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::check_batch_visual_evidence(
+            assert!(Application.visual_evidence(
                 &root, &image_task, repo, repo, &head, None).is_ok(), "{selection}: malformed report retains image alternative");
         }
         std::fs::remove_file(repo.join("visual-qa/visual-qa.json")).unwrap();
         std::fs::create_dir(repo.join("visual-qa/visual-qa.json")).unwrap();
         assert!(crate::qa_evidence::check_batch_template_scope(repo, &head, repo,
             "docs/qa/journeys.yaml").is_ok(), "{selection}: unreadable optional report");
-        assert!(crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::check_batch_visual_evidence(
+        assert!(Application.visual_evidence(
             &root, &image_task, repo, repo, &head, None).is_ok(), "{selection}: unreadable report retains image alternative");
         std::fs::remove_dir(repo.join("visual-qa/visual-qa.json")).unwrap();
         write("visual-qa/visual-qa.json", &undeclared(&mixed).to_string());
-        assert!(crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::check_batch_visual_evidence(
+        assert!(Application.visual_evidence(
             &root, &image_task, repo, repo, &head, None).is_err(), "{selection}: image alternative retains template scope");
         assert!(receive().is_err(), "{selection}: mixed undeclared");
         let connection = rusqlite::Connection::open(root.join("cas.db")).unwrap();
@@ -337,7 +339,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
         let stamp = serde_json::json!({"cycle_id":cycle.cycle_id,"approved_anchor":head,"dispatch_id":dispatch.id,"verdict_id":"ver-approved"});
         connection.execute("INSERT INTO events(event_type,entity_type,entity_id,summary,metadata) VALUES ('verification_added','verification','ver-approved','approval',?1)", [stamp.to_string()]).unwrap();
         let approved = || {
-            crate::mcp::tools::core::workflow::premerge_verification::cycle::approved(
+            Application.reviewed_delivery(
                 &root, repo, &task, &head, &head,
             )
             .unwrap()

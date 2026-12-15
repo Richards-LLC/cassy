@@ -1246,6 +1246,9 @@ mod launch_tests {
         assert!(placement("demo", refused(
             "Failed to find executable /home/me/.local/bin/cas (deleted): No such file or directory\n"
         )).is_err());
+        assert!(placement("demo", refused(
+            "Failed to find executable /tmp/Failed to connect to bus: No medium found/cas: No such file or directory\n"
+        )).is_err());
         assert!(placement("demo", Err(std::io::ErrorKind::NotFound.into())).is_err());
         assert_eq!(placement("demo", refused(
             "Failed to connect to user scope bus via local transport: No such file or directory\n"

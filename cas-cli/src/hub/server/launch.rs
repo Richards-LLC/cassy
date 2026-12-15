@@ -587,10 +587,11 @@ pub(super) fn launch_executable(current: std::path::PathBuf) -> anyhow::Result<s
 
 #[cfg(target_os = "linux")]
 pub(super) fn systemd_user_manager_unavailable(stderr: &str) -> bool {
-    stderr.contains("Failed to connect to bus")
-        || stderr.contains("Failed to connect to user scope bus")
-        || stderr.contains("Failed to create bus connection")
-        || stderr.contains("No medium found")
+    stderr.lines().any(|line| {
+        line.starts_with("Failed to connect to bus:")
+            || line.starts_with("Failed to connect to user scope bus")
+            || line.starts_with("Failed to create bus connection:")
+    })
 }
 
 #[cfg(target_os = "linux")]

@@ -1011,7 +1011,7 @@ impl FactoryDaemon {
 
     /// The daemon transport-handoff receipt (tests; the delivery path uses
     /// `QueueStamp::TransportReceipt`, cas-786a6).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn record_transport_receipt(
         queue: &dyn cas_store::PromptQueueStore,
         prompt_id: i64,
@@ -1028,7 +1028,7 @@ impl FactoryDaemon {
 
     /// With `cas_dir`, a failed write is deferred to the store worker so a
     /// busy store never drops the receipt (GH #1165).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn record_surfacing_receipt(
         cas_dir: Option<&std::path::Path>,
         queue: &dyn cas_store::PromptQueueStore,
@@ -1233,7 +1233,7 @@ impl FactoryDaemon {
     /// under; see [`UrgentWakeProbe::target`]. The receipt is best-effort and
     /// never propagates; only the stamp's failure is returned, preserving the
     /// arm's original error behaviour.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn consume_urgent_wake_row(
         queue: &dyn cas_store::PromptQueueStore,
         row_id: i64,

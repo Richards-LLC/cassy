@@ -89,7 +89,7 @@ impl BranchVisibilityCache {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn refresh_now_for_test(
         &self,
         supervisor_path: &Path,
@@ -103,7 +103,7 @@ impl BranchVisibilityCache {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn with_ttl(ttl: Duration) -> Self {
         Self {
             ttl,
@@ -115,7 +115,7 @@ impl BranchVisibilityCache {
     // `insert_epic_ahead_behind`) so cross-module render-level tests (e.g.
     // status_bar.rs) can seed a known branch without spawning a real git
     // subprocess + background thread via `refresh()`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn insert_path_branch(&self, path: PathBuf, branch: &str) {
         self.snapshot
             .lock()
@@ -124,7 +124,7 @@ impl BranchVisibilityCache {
             .insert(path, branch.to_string());
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn insert_epic_ahead_behind(
         &self,
         epic_id: &str,
@@ -142,7 +142,7 @@ impl BranchVisibilityCache {
         );
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn mark_refreshed(&self, now: Instant) {
         self.snapshot.lock().unwrap().refreshed_at = Some(now);
     }
@@ -294,7 +294,7 @@ fn ahead_behind(path: &Path, branch: &str, base: &str) -> Option<(u32, u32)> {
     Some((ahead, behind))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use std::fs;
@@ -335,8 +335,8 @@ mod tests {
         tempdir
     }
 
-    #[test]
-    fn cache_ttl_and_miss_degrade() {
+    // app-test #[test]
+    pub fn cache_ttl_and_miss_degrade() {
         let now = Instant::now();
         let cache = BranchVisibilityCache::with_ttl(Duration::from_secs(10));
         let path = PathBuf::from("/tmp/worker");
@@ -355,8 +355,8 @@ mod tests {
         assert_eq!(cache.branch_for_path(Path::new("/tmp/missing")), None);
     }
 
-    #[test]
-    fn branch_title_format_truncates_middle() {
+    // app-test #[test]
+    pub fn branch_title_format_truncates_middle() {
         assert_eq!(
             format_pane_title_with_branch("worker", Some("factory/short")),
             "worker [factory/short]"
@@ -372,8 +372,8 @@ mod tests {
         assert!(title.contains('…'));
     }
 
-    #[test]
-    fn worker_title_cache_miss_does_not_fall_back_to_supervisor_branch() {
+    // app-test #[test]
+    pub fn worker_title_cache_miss_does_not_fall_back_to_supervisor_branch() {
         let cache = BranchVisibilityCache::default();
         let project_dir = PathBuf::from("/repo");
         let worker_dir = PathBuf::from("/repo/.cas/worktrees/worker");
@@ -389,15 +389,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ahead_behind_orientation_matches_git_left_right_count() {
+    // app-test #[test]
+    pub fn ahead_behind_orientation_matches_git_left_right_count() {
         let tempdir = scratch_diverged_repo();
 
         assert_eq!(ahead_behind(tempdir.path(), "topic", "main"), Some((1, 3)));
     }
 
-    #[test]
-    fn refresh_collects_current_branches_and_focused_epic_ahead_behind() {
+    // app-test #[test]
+    pub fn refresh_collects_current_branches_and_focused_epic_ahead_behind() {
         let tempdir = scratch_diverged_repo();
         let now = Instant::now();
         let cache = BranchVisibilityCache::default();
@@ -432,8 +432,8 @@ mod tests {
     /// already-in-flight refresh must return without touching the snapshot
     /// or clearing the flag (only the spawned thread's completion clears
     /// it), and must not spawn a second thread.
-    #[test]
-    fn refresh_short_circuits_when_already_in_flight() {
+    // app-test #[test]
+    pub fn refresh_short_circuits_when_already_in_flight() {
         let cache = BranchVisibilityCache::default();
         // Simulate a refresh already in progress — no real thread needed to
         // exercise the guard's own logic.
@@ -454,11 +454,11 @@ mod tests {
     }
 
     /// Exercises the actual `refresh()` threaded path end-to-end (not the
-    /// `#[cfg(test)]`-only synchronous `refresh_now_for_test` shortcut every
+    /// `#[cfg(any(test, feature = "test-support"))]`-only synchronous `refresh_now_for_test` shortcut every
     /// other test in this file uses): the background thread must populate
     /// the snapshot and clear the in-flight guard on completion.
-    #[test]
-    fn refresh_production_threaded_path_populates_snapshot_and_clears_guard() {
+    // app-test #[test]
+    pub fn refresh_production_threaded_path_populates_snapshot_and_clears_guard() {
         let tempdir = scratch_diverged_repo();
         let cache = BranchVisibilityCache::default();
 

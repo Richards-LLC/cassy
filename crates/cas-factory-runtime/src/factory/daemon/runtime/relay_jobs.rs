@@ -244,7 +244,7 @@ pub struct RelayJobs {
     /// not one a tick).
     last_refusal_warning: Option<Instant>,
     /// Test hook: give up in-flight reads after this.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub timeout_override: Option<Duration>,
     /// cas-58a3 review M1: crashed workers' reaps and worktree checks not yet
     /// applied, by cleanup key. Each runs after its death record reports, or
@@ -256,16 +256,16 @@ pub struct RelayJobs {
     pub death_sweep_given_up: std::collections::HashSet<i64>,
     /// Test hook (cas-26c8): relay a death group with this instead of
     /// `relay_death_group_io`, e.g. to make a group keep asking for a retry.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub death_group_override:
         Option<fn(&std::path::Path, &str, &[ObservedWorkerExit], chrono::Duration) -> bool>,
     /// Test hook (cas-ff42): record a worker death with this instead of
     /// `record_worker_death_io`, e.g. to make the record job panic.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub death_record_override: Option<DeathRecordFn>,
     /// Test hook (cas-58a3): run a crashed worker's cleanup with this instead
     /// of `crash_cleanup_io`, e.g. to make it slow.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub crash_cleanup_override: Option<
         fn(
             &crate::factory::app::render_and_ops::epic_workers::CrashCleanup,
@@ -287,7 +287,7 @@ pub struct PendingCrashCleanup {
 }
 
 /// The shape of `record_worker_death_io`, for the cas-ff42 test hook.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub type DeathRecordFn = fn(
     &std::path::Path,
     &str,
@@ -306,7 +306,7 @@ impl RelayJobs {
     }
 
     /// Whether no relay job is in flight.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn idle(&self) -> bool {
         self.in_flight.is_empty()
     }
@@ -531,13 +531,13 @@ impl RelayJobs {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn timeout(&self, budget: Duration) -> Duration {
         self.timeout_override
             .unwrap_or_else(|| super::factory_jobs::in_flight_timeout(budget))
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn timeout(&self, budget: Duration) -> Duration {
         super::factory_jobs::in_flight_timeout(budget)
     }
@@ -596,7 +596,7 @@ impl RelayJobs {
     }
 
     /// Write records kept for reads in flight (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn write_records(&self) -> usize {
         self.written_at.len()
     }

@@ -6,8 +6,8 @@ use cas_types::{AgentStatus, Task, TaskStatus};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[test]
-fn external_wake_delivery_is_durable_and_not_repeated_after_restart() {
+// app-test #[test]
+pub fn external_wake_delivery_is_durable_and_not_repeated_after_restart() {
     let temp = tempfile::TempDir::new().unwrap();
     let reminder_store: Arc<dyn cas_store::ReminderStore> =
         Arc::new(cas_store::SqliteReminderStore::open(temp.path()).unwrap());
@@ -131,8 +131,8 @@ fn external_wake_delivery_is_durable_and_not_repeated_after_restart() {
     assert_eq!(prompt_store.peek_all(10).unwrap().len(), 1);
 }
 
-#[test]
-fn accepted_split_last_remote_child_wakes_epic_owner_once_cas_d8a1() {
+// app-test #[test]
+pub fn accepted_split_last_remote_child_wakes_epic_owner_once_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
     let cas = root.path();
@@ -196,8 +196,8 @@ fn accepted_split_last_remote_child_wakes_epic_owner_once_cas_d8a1() {
     assert!(queue.peek_all(10).unwrap().is_empty());
 }
 
-#[test]
-fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
+// app-test #[test]
+pub fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     // Pin the history window before and after midnight. SQL-formatted
     // creation dates must compare as instants against the RFC3339 cutoff.
@@ -254,8 +254,8 @@ fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
     }
 }
 
-#[tokio::test]
-async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1() {
+// app-test #[tokio::test]
+pub async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
     let cas = root.path();
@@ -325,8 +325,8 @@ async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1()
     super::cancel_task_reminder(reminders.as_ref(), &stale).unwrap();
 }
 
-#[test]
-fn worker_reminders_end_silently_on_shutdown_or_terminal_task() {
+// app-test #[test]
+pub fn worker_reminders_end_silently_on_shutdown_or_terminal_task() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (shutdown, terminal, suspended, watch_remote, retired_supervisor) in [
         (true, false, false, false, false), (true, false, true, false, false),
@@ -382,8 +382,8 @@ fn worker_reminders_end_silently_on_shutdown_or_terminal_task() {
 
 /// cas-0f05: a pending `ci_completed` row is a watcher candidate, and its
 /// satisfied wake fires once with the run conclusions.
-#[test]
-fn ci_completed_reminder_fires_once_with_run_conclusions() {
+// app-test #[test]
+pub fn ci_completed_reminder_fires_once_with_run_conclusions() {
     let project = tempfile::TempDir::new().unwrap();
     // cas-be96: only a workflow the checkout defines is a watcher candidate.
     std::fs::create_dir_all(project.path().join(".github/workflows")).unwrap();
@@ -433,8 +433,8 @@ fn ci_completed_reminder_fires_once_with_run_conclusions() {
 /// cas-73b89: hold, the awaited event during the hold, release, and the
 /// worker is woken with that event. Cancelling on hold left kind-hound-79
 /// with no wake for about an hour.
-#[test]
-fn held_worker_reminder_wakes_worker_with_event_caught_during_hold() {
+// app-test #[test]
+pub fn held_worker_reminder_wakes_worker_with_event_caught_during_hold() {
     let temp = tempfile::TempDir::new().unwrap();
     let reminders: Arc<dyn cas_store::ReminderStore> =
         Arc::new(cas_store::SqliteReminderStore::open(temp.path()).unwrap());
@@ -481,8 +481,8 @@ fn held_worker_reminder_wakes_worker_with_event_caught_during_hold() {
 
 /// cas-923c / GH #1015: a missing worker pane is not a delegation to the
 /// supervisor. Only a retired supervisor's target can move to its successor.
-#[test]
-fn reminder_delivery_preserves_owner_and_target_across_retirement_cas_923c() {
+// app-test #[test]
+pub fn reminder_delivery_preserves_owner_and_target_across_retirement_cas_923c() {
     use cas_types::{Agent, AgentRole, AgentStatus};
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -622,8 +622,8 @@ fn reminder_delivery_preserves_owner_and_target_across_retirement_cas_923c() {
 
 /// cas-207e: a Commander ask's deadline reminder fires as a
 /// Daemon-stamped blocker wake carrying the default to proceed with.
-#[test]
-fn operator_ask_deadline_fires_as_a_blocker_wake_cas_207e() {
+// app-test #[test]
+pub fn operator_ask_deadline_fires_as_a_blocker_wake_cas_207e() {
     let temp = tempfile::TempDir::new().unwrap();
     let reminder_store: Arc<dyn cas_store::ReminderStore> =
         Arc::new(cas_store::SqliteReminderStore::open(temp.path()).unwrap());
@@ -688,8 +688,8 @@ fn operator_ask_deadline_fires_as_a_blocker_wake_cas_207e() {
 // cas-fcd4: event remind session scoping
 // -----------------------------------------------------------------------
 
-#[test]
-fn reminder_session_scope_blocks_foreign_factory_session() {
+// app-test #[test]
+pub fn reminder_session_scope_blocks_foreign_factory_session() {
     assert!(
         !reminder_matches_factory_session(Some("session-a"), false, "session-b"),
         "session A remind must not fire in session B"
@@ -700,8 +700,8 @@ fn reminder_session_scope_blocks_foreign_factory_session() {
     );
 }
 
-#[test]
-fn reminder_session_scope_legacy_none_matches_any_session() {
+// app-test #[test]
+pub fn reminder_session_scope_legacy_none_matches_any_session() {
     // Single-session / pre-cas-fcd4 rows keep working.
     assert!(reminder_matches_factory_session(None, false, "session-a"));
     assert!(reminder_matches_factory_session(None, false, "session-b"));
@@ -717,8 +717,8 @@ fn reminder_session_scope_legacy_none_matches_any_session() {
     ));
 }
 
-#[test]
-fn cross_session_reminder_bypasses_the_factory_session_gate() {
+// app-test #[test]
+pub fn cross_session_reminder_bypasses_the_factory_session_gate() {
     assert!(reminder_matches_factory_session(
         Some("factory-session-a"),
         true,
@@ -726,8 +726,8 @@ fn cross_session_reminder_bypasses_the_factory_session_gate() {
     ));
 }
 
-#[test]
-fn matches_event_filter_task_id_still_works() {
+// app-test #[test]
+pub fn matches_event_filter_task_id_still_works() {
     let reminder = cas_store::Reminder {
         id: 1,
         owner_id: "owner".into(),

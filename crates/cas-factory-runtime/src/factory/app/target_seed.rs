@@ -392,7 +392,7 @@ fn publish_target_seed(staging: &Path, target: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn hardlink_seed_tree(
     source: &Path,
     destination: &Path,

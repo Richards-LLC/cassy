@@ -734,7 +734,7 @@ fn kill_process_group_fingerprinted(pgid: u32, expected_starttime: Option<u64>) 
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use chrono::Utc;
@@ -858,8 +858,8 @@ mod tests {
     // Pure disposition matrix — no processes required.
     // ---------------------------------------------------------------
 
-    #[test]
-    fn registry_shared_entries_are_spared_even_when_their_session_is_gone() {
+    // app-test #[test]
+    pub fn registry_shared_entries_are_spared_even_when_their_session_is_gone() {
         assert_eq!(
             registry_disposition(ServerLiveness::Live, true, false),
             OrphanDisposition::SparedShared,
@@ -872,8 +872,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn registry_live_session_is_never_touched() {
+    // app-test #[test]
+    pub fn registry_live_session_is_never_touched() {
         for shared in [true, false] {
             assert_eq!(
                 registry_disposition(ServerLiveness::Live, shared, true),
@@ -882,8 +882,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn registry_identity_failures_refuse_before_ownership_is_considered() {
+    // app-test #[test]
+    pub fn registry_identity_failures_refuse_before_ownership_is_considered() {
         // Ordering matters: an unprovable pid must never be signalled, even
         // when every ownership signal says "orphan".
         assert_eq!(
@@ -900,8 +900,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_process_with_a_live_parent_is_not_a_candidate() {
+    // app-test #[test]
+    pub fn a_process_with_a_live_parent_is_not_a_candidate() {
         // The developer's editor / test runner case: cwd is inside a worktree
         // but a real parent owns it.
         assert_eq!(
@@ -910,8 +910,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn adopted_process_matrix() {
+    // app-test #[test]
+    pub fn adopted_process_matrix() {
         for parent in [ParentState::Reaped, ParentState::Gone] {
             assert_eq!(
                 worktree_process_disposition(parent, true, false, false),
@@ -932,8 +932,8 @@ mod tests {
 
     // cas-4614 (GH #107): a build tool whose parent has been reaped is waste
     // even inside a live worker's process group.
-    #[test]
-    fn orphaned_build_tool_is_not_spared_by_a_live_process_group() {
+    // app-test #[test]
+    pub fn orphaned_build_tool_is_not_spared_by_a_live_process_group() {
         for parent in [ParentState::Reaped, ParentState::Gone] {
             assert_eq!(
                 worktree_process_disposition(parent, true, true, true),
@@ -945,8 +945,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_running_build_is_never_a_candidate_even_though_it_is_a_build_tool() {
+    // app-test #[test]
+    pub fn a_running_build_is_never_a_candidate_even_though_it_is_a_build_tool() {
         // The regression that would matter most: killing rustc out from under
         // a live cargo. `parent.is_adopted()` is checked first, so a build
         // tool with a live parent is not a candidate at all.
@@ -960,8 +960,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn build_tool_flag_does_not_bypass_the_fingerprint_refusal() {
+    // app-test #[test]
+    pub fn build_tool_flag_does_not_bypass_the_fingerprint_refusal() {
         // Identity still outranks everything: an unverifiable pid may already
         // be a different process, so being a build tool must not license a kill.
         assert_eq!(
@@ -970,8 +970,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn build_tool_detection_matches_comm_exactly() {
+    // app-test #[test]
+    pub fn build_tool_detection_matches_comm_exactly() {
         for comm in ["rustc", "rustdoc"] {
             assert!(looks_like_build_tool(comm), "{comm} should be a build tool");
         }
@@ -1002,8 +1002,8 @@ mod tests {
     /// was found on the dev host during review: a working `cargo test`
     /// adopted by `systemd --user`, cwd inside a worktree, which the first
     /// draft classified `Reapable`.
-    #[test]
-    fn cargo_is_not_a_build_tool_because_adopted_cargo_is_usually_working() {
+    // app-test #[test]
+    pub fn cargo_is_not_a_build_tool_because_adopted_cargo_is_usually_working() {
         assert!(
             !looks_like_build_tool("cargo"),
             "an adopted cargo is routinely a live backgrounded build; giving it \
@@ -1016,8 +1016,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn dev_server_annotation_matches_the_documented_patterns() {
+    // app-test #[test]
+    pub fn dev_server_annotation_matches_the_documented_patterns() {
         for command in [
             "node server.js",
             "/usr/bin/vite --port 5173",
@@ -1030,8 +1030,8 @@ mod tests {
         assert!(!looks_like_dev_server("/usr/bin/sleep 300"));
     }
 
-    #[test]
-    fn proc_stat_is_parsed_from_the_last_paren() {
+    // app-test #[test]
+    pub fn proc_stat_is_parsed_from_the_last_paren() {
         let stat = "42 (my (weird) server) S 1 42 42 0 -1 4194304 0 0";
         let parsed = parse_proc_stat(stat).expect("parse");
         assert_eq!(parsed.comm, "my (weird) server");
@@ -1045,8 +1045,8 @@ mod tests {
     // ---------------------------------------------------------------
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn planted_orphan_is_reported_and_reaped_only_when_authorized() {
+    // app-test #[test]
+    pub fn planted_orphan_is_reported_and_reaped_only_when_authorized() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         let worktree = cas_root.join("worktrees/worker-a");
@@ -1123,8 +1123,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn a_live_workers_own_process_group_is_never_reaped() {
+    // app-test #[test]
+    pub fn a_live_workers_own_process_group_is_never_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         let worktree = cas_root.join("worktrees/worker-a");
@@ -1150,8 +1150,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn deregistered_worker_pane_in_its_worktree_is_reported_and_group_reaped() {
+    // app-test #[test]
+    pub fn deregistered_worker_pane_in_its_worktree_is_reported_and_group_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         let worktree = cas_root.join("worktrees/worker-a");
@@ -1184,8 +1184,8 @@ mod tests {
     /// said "spared (live owner)", and one of them went on to block a later
     /// build in a different `CARGO_TARGET_DIR` for 57 minutes.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn orphaned_rustc_in_a_live_workers_group_is_reaped() {
+    // app-test #[test]
+    pub fn orphaned_rustc_in_a_live_workers_group_is_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         let worktree = cas_root.join("worktrees/worker-a");
@@ -1326,8 +1326,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     const PLANT_ATTEMPTS: usize = 5;
 
-    #[test]
-    fn stale_registry_entry_for_a_dead_session_is_reported_and_its_record_cleared() {
+    // app-test #[test]
+    pub fn stale_registry_entry_for_a_dead_session_is_reported_and_its_record_cleared() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         std::fs::create_dir_all(&cas_root).unwrap();
@@ -1373,8 +1373,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn shared_registry_entry_from_a_dead_session_survives_cleanup() {
+    // app-test #[test]
+    pub fn shared_registry_entry_from_a_dead_session_survives_cleanup() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         std::fs::create_dir_all(&cas_root).unwrap();
@@ -1408,8 +1408,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_running_session_keeps_its_servers_out_of_the_report() {
+    // app-test #[test]
+    pub fn a_running_session_keeps_its_servers_out_of_the_report() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         std::fs::create_dir_all(&cas_root).unwrap();

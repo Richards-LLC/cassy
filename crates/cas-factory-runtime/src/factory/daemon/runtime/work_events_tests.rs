@@ -85,8 +85,8 @@ fn claude_turn(path: &Path) {
 /// typed events, paged newest-first by cursor, and reading them changes
 /// nothing on disk: the agent's transcript and its recorded token usage are
 /// byte-for-byte what they were.
-#[test]
-fn claude_transcript_pages_by_cursor_without_touching_the_transcript() {
+// app-test #[test]
+pub fn claude_transcript_pages_by_cursor_without_touching_the_transcript() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("supervisor.jsonl");
     claude_turn(&path);
@@ -137,8 +137,8 @@ fn claude_transcript_pages_by_cursor_without_touching_the_transcript() {
 
 /// Codex reasoning summaries, function calls, custom tool calls and plan
 /// updates become the same typed events; a non-zero exit marks the call failed.
-#[test]
-fn codex_rollout_reasoning_and_calls_become_events() {
+// app-test #[test]
+pub fn codex_rollout_reasoning_and_calls_become_events() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("rollout.jsonl");
     write_lines(&path, &[
@@ -165,8 +165,8 @@ fn codex_rollout_reasoning_and_calls_become_events() {
 
 /// A credential in a tool's input or output never leaves the daemon: neither
 /// the page label nor the on-demand detail carries it.
-#[test]
-fn a_token_in_tool_output_never_leaves_the_daemon() {
+// app-test #[test]
+pub fn a_token_in_tool_output_never_leaves_the_daemon() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("supervisor.jsonl");
     let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
@@ -193,8 +193,8 @@ fn a_token_in_tool_output_never_leaves_the_daemon() {
 /// Task transitions and worker notices for this session, and its workers'
 /// hook events, join the supervisor's transcript in one time-ordered stream.
 /// Another session's rows never appear, and their detail does not resolve.
-#[test]
-fn task_db_and_hook_events_join_the_session_stream() {
+// app-test #[test]
+pub fn task_db_and_hook_events_join_the_session_stream() {
     let temp = tempfile::tempdir().unwrap();
     let cas_dir = temp.path();
     let path = cas_dir.join("supervisor.jsonl");
@@ -242,8 +242,8 @@ fn task_db_and_hook_events_join_the_session_stream() {
 /// rows, never the supervisor's; the session stream still reads only the
 /// supervisor. The change probe moves when either transcript grows, and only
 /// a changed probe tells the stream's followers, once each.
-#[test]
-fn a_worker_timeline_reads_its_own_transcript_and_the_probe_tells_followers_of_changes() {
+// app-test #[test]
+pub fn a_worker_timeline_reads_its_own_transcript_and_the_probe_tells_followers_of_changes() {
     let temp = tempfile::tempdir().unwrap();
     let supervisor_path = temp.path().join("supervisor.jsonl");
     let worker_path = temp.path().join("worker.jsonl");
@@ -304,9 +304,9 @@ fn a_worker_timeline_reads_its_own_transcript_and_the_probe_tells_followers_of_c
 /// `CAS_WORK_EVENTS_MEASURE=<transcript.jsonl>` and `--ignored`. It prints
 /// the transcript's recorded token usage before and after serving every page
 /// and the newest details, plus timings.
-#[test]
-#[ignore = "measures a real transcript named by CAS_WORK_EVENTS_MEASURE"]
-fn measure_real_transcript() {
+// app-test #[test]
+// app-test #[ignore = "measures a real transcript named by CAS_WORK_EVENTS_MEASURE"]
+pub fn measure_real_transcript() {
     let Ok(live) = std::env::var("CAS_WORK_EVENTS_MEASURE") else { return };
     // A copy, so a live supervisor appending to its transcript cannot move
     // the before/after comparison.
@@ -375,8 +375,8 @@ fn measure_real_transcript() {
     assert_eq!(before, after);
 }
 
-#[test]
-fn v2_tool_payloads_use_explicit_inputs_and_results() {
+// app-test #[test]
+pub fn v2_tool_payloads_use_explicit_inputs_and_results() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("claude.jsonl");
     write_lines(
@@ -409,8 +409,8 @@ fn v2_tool_payloads_use_explicit_inputs_and_results() {
     assert_eq!(wire[3]["tool"]["operation"], "other");
 }
 
-#[test]
-fn native_phase_uses_scoped_hook_identity_and_compaction_boundaries() {
+// app-test #[test]
+pub fn native_phase_uses_scoped_hook_identity_and_compaction_boundaries() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(project.path()).unwrap();
@@ -466,8 +466,8 @@ fn native_phase_uses_scoped_hook_identity_and_compaction_boundaries() {
     assert!(phase().is_none(), "a new empty context must not inherit its old tool/compaction phase");
 }
 
-#[test]
-fn v2_lifecycle_updates_existing_calls_and_notifies_on_completion() {
+// app-test #[test]
+pub fn v2_lifecycle_updates_existing_calls_and_notifies_on_completion() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("rollout.jsonl");
     write_lines(
@@ -561,8 +561,8 @@ fn v2_lifecycle_updates_existing_calls_and_notifies_on_completion() {
 /// Nov 13 8:33-8:46 AM ET: one supervisor turn ran many tools, including three
 /// three-minute release.sh runs. Each tool's end replaced the open turn, so
 /// Commander read the supervisor as done between steps (cas-c3377).
-#[test]
-fn supervisor_phase_follows_the_native_turn_across_its_tools() {
+// app-test #[test]
+pub fn supervisor_phase_follows_the_native_turn_across_its_tools() {
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
         let claude = cli == cas_mux::SupervisorCli::Claude;
         let temp = tempfile::tempdir().unwrap();
@@ -620,8 +620,8 @@ fn supervisor_phase_follows_the_native_turn_across_its_tools() {
     }
 }
 
-#[test]
-fn v2_reasoning_publishes_only_recorded_summary_and_detail() {
+// app-test #[test]
+pub fn v2_reasoning_publishes_only_recorded_summary_and_detail() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("rollout.jsonl");
     write_lines(
@@ -645,8 +645,8 @@ fn v2_reasoning_publishes_only_recorded_summary_and_detail() {
     assert!(!detail.contains("PRIVATE_SENTINEL"));
 }
 
-#[test]
-fn v2_changed_files_are_per_turn_successful_edit_provenance() {
+// app-test #[test]
+pub fn v2_changed_files_are_per_turn_successful_edit_provenance() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("claude.jsonl");
     write_lines(
@@ -706,8 +706,8 @@ fn v2_changed_files_are_per_turn_successful_edit_provenance() {
     assert!(decoded.changed_files.unwrap().files[0].line_counts.is_none(), "legacy edits without counts still decode");
 }
 
-#[test]
-fn v2_patch_counts_are_per_file_and_unknown_counts_replace_old_ones() {
+// app-test #[test]
+pub fn v2_patch_counts_are_per_file_and_unknown_counts_replace_old_ones() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("codex.jsonl");
     let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n-old\n+new\n+extra\n context\n*** Add File: b.rs\n+one\n+two\n*** Delete File: c.rs\n*** Update File: d.rs\n*** Move to: e.rs\n@@\n-old\n+new\n*** End Patch";

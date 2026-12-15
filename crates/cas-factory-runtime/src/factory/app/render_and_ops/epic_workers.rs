@@ -17,7 +17,7 @@ pub use spawn_base::{
     resolve_spawn_worktree_repo, settle_pinned_target, spawn_base_provenance_notice,
     spawn_worktree_repo_root, task_epic_base,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use task_assignments::settle_retired_worker_bindings;
 pub use task_assignments::{
     INTERRUPTED_HOLD_WHO, Interruption, StartupHandoff, WorkerRetirement,
@@ -27,14 +27,14 @@ pub use task_assignments::{
     settle_retired_worker_bindings_reporting, startup_handoff,
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use shutdown::{worker_has_open_tasks, worker_registry_rows_for_shutdown};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use spawn::{cleanup_cancelled_spawn_worktree_with_manager, validate_live_spawn_repo_root};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use task_assignments::{append_recycle_received_messages, assign_task_to_new_worker};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use spawn::resolve_live_worker_harness;
 
 /// cas-7587 (GH #122): the epic branch a pre-assigned task belongs to,
@@ -160,12 +160,12 @@ impl FactoryApp {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "epic_spawn_readiness_tests.rs"]
 mod spawn_readiness_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod spawn_base_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;

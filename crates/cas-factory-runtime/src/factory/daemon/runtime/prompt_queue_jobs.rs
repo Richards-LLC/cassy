@@ -806,7 +806,7 @@ impl InFlightSet {
         stale
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -991,7 +991,7 @@ pub struct QueueJobs {
     /// When the current or last QueueSelect was submitted.
     select_submitted_at: Instant,
     /// Mirror results collected, current or stale (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mirror_results_seen: usize,
     /// Inbox prunes completed (watchdog and tests).
     pub prunes_done: u64,
@@ -1037,7 +1037,7 @@ impl QueueJobs {
     }
 
     /// Jobs on explicit wiring (tests: a recording or gated writer).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn start_with(wiring: LaneWiring) -> Self {
         Self::with_exec(Exec::Lanes(Arc::new(JobRuntime::start_with(LANE_CAPACITY, wiring))))
     }
@@ -1047,7 +1047,7 @@ impl QueueJobs {
     /// every test daemon shares it, so this daemon's claims and stamps would
     /// queue behind other tests' writes. Each deferred write against a test
     /// directory that has since been deleted retries for about 3.1 s.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn start_with_private_writer(cas_dir: PathBuf, project_id: Option<String>) -> Self {
         let mut wiring = LaneWiring::daemon(cas_dir, project_id);
         wiring.writer = Arc::new(super::store_worker::StoreWorker::start());
@@ -1055,13 +1055,13 @@ impl QueueJobs {
     }
 
     /// Jobs on explicit wiring with a small lane capacity (tests: drops).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn start_with_capacity(wiring: LaneWiring, capacity: usize) -> Self {
         Self::with_exec(Exec::Lanes(Arc::new(JobRuntime::start_with(capacity, wiring))))
     }
 
     /// Every job runs on the submitting thread before `submit` returns.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn inline() -> Self {
         Self::with_exec(Exec::Inline(VecDeque::new()))
     }
@@ -1100,7 +1100,7 @@ impl QueueJobs {
             carried: HashMap::new(),
             last_roster: None,
             select_submitted_at: Instant::now(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mirror_results_seen: 0,
         }
     }
@@ -1229,7 +1229,7 @@ impl QueueJobs {
         let refused = (stamp != QueueStamp::Settled)
             .then(|| (cas_dir.clone(), recipient.clone(), stamp.clone()));
         let submitted = self.submit_job(spec, false, move || {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if stamp != QueueStamp::Settled && take_injected_stamp_panic(&cas_dir) {
                 panic!("injected stamp job panic");
             }
@@ -1289,7 +1289,7 @@ impl QueueJobs {
     /// fresh per-row check (review round 1, H2): it fails for a row a hook,
     /// poll or earlier handoff already holds. On `Inject` the row is in
     /// flight from `now` and holds the claim's token.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn admit(
         &mut self,
         row: i64,
@@ -1674,7 +1674,7 @@ impl QueueJobs {
                     }
                 }
                 QueueJobOutcome::Mirrored(mut state) => {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         self.mirror_results_seen += 1;
                     }
@@ -1896,14 +1896,14 @@ impl QueueJobs {
     }
 
     /// Finished external jobs, including ones that panicked (`outcome` Err).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn take_external_completions(&mut self) -> Vec<JobResult<ExternalOutcome>> {
         std::mem::take(&mut self.external)
     }
 
     /// Finished external jobs applied but not yet taken (tests: wait for a
     /// whole batch to finish without taking it).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn external_completions_ready(&mut self) -> usize {
         self.apply_completions();
         self.external.len()
@@ -1997,7 +1997,7 @@ impl QueueJobs {
     }
 
     /// Stop the lanes taking work, as at shutdown (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn close_lanes_for_test(&self) {
         if let Exec::Lanes(runtime) = &self.exec {
             runtime.close();
@@ -2263,13 +2263,13 @@ impl QueueJobs {
 
     /// Whether a claim job for `(row, recipient)` is out or came back
     /// untaken (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_claim(&self, row: i64, recipient: &str) -> bool {
         self.claims.contains_key(&(row, recipient.to_string()))
     }
 
     /// Observe the prepared result without advancing its recipient recheck.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn claim_ready(&self, row: i64, recipient: &str) -> bool {
         matches!(self.claims.get(&(row, recipient.to_string())), Some(ClaimState::Ready(..)))
     }
@@ -2468,12 +2468,12 @@ pub fn defer_stamp(
 
 /// Tests: fail the next N stamp attempts on the job lane, before the store
 /// is touched, to drive the exhausted-retries path for real.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static INJECTED_STAMP_FAILURES: std::sync::Mutex<Option<HashMap<PathBuf, usize>>> =
     std::sync::Mutex::new(None);
 
 /// Tests: fail the next `count` stamp attempts for stores in `cas_dir` only.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn inject_stamp_failures(cas_dir: &Path, count: usize) {
     INJECTED_STAMP_FAILURES
         .lock()
@@ -2482,13 +2482,13 @@ pub fn inject_stamp_failures(cas_dir: &Path, count: usize) {
         .insert(cas_dir.to_path_buf(), count);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 static INJECTED_STAMP_PANICS: std::sync::Mutex<Option<HashMap<PathBuf, usize>>> =
     std::sync::Mutex::new(None);
 
 /// Tests: make the next `count` stamp jobs for `cas_dir` panic outside the
 /// write's own catch, as a broken job would.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn inject_stamp_panics(cas_dir: &Path, count: usize) {
     INJECTED_STAMP_PANICS
         .lock()
@@ -2497,7 +2497,7 @@ pub fn inject_stamp_panics(cas_dir: &Path, count: usize) {
         .insert(cas_dir.to_path_buf(), count);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn take_injected_stamp_panic(cas_dir: &Path) -> bool {
     let mut injected = INJECTED_STAMP_PANICS.lock().unwrap();
     match injected.as_mut().and_then(|map| map.get_mut(cas_dir)) {
@@ -2509,7 +2509,7 @@ fn take_injected_stamp_panic(cas_dir: &Path) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn take_injected_stamp_failure(cas_dir: &Path) -> bool {
     let mut injected = INJECTED_STAMP_FAILURES.lock().unwrap();
     match injected.as_mut().and_then(|map| map.get_mut(cas_dir)) {
@@ -2527,7 +2527,7 @@ fn apply_stamp_with_retry(cas_dir: &Path, row: i64, recipient: &str, stamp: &Que
     let mut pause = Duration::from_millis(100);
     let mut last = None;
     for attempt in 1..=4 {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if take_injected_stamp_failure(cas_dir) {
             last = Some("injected stamp failure".to_string());
             continue;
@@ -2641,7 +2641,7 @@ fn log_prune(report: &PruneReport) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "prompt_queue_jobs_tests.rs"]
 pub(super) mod tests;
 

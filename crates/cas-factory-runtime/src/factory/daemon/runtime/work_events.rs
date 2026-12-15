@@ -1879,7 +1879,7 @@ impl WorkEventService {
     }
 
     /// Requests whose answers have not been handed out yet.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn in_flight(&self) -> usize {
         self.pending.len()
     }
@@ -2090,6 +2090,6 @@ fn probe(
     .ok()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "work_events_tests.rs"]
 mod tests;

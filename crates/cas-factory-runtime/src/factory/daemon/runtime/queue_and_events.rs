@@ -1,5 +1,5 @@
 use crate::factory::daemon::imports::*;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use message_attention::MessageAttention;
 
 mod commander;
@@ -157,9 +157,9 @@ pub use spawn_verification::{
     worker_spawn_prompt,
 };
 pub(super) use spawn_verification::{append_spawn_audit, backfill_closed_rapid_response_windows};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use commander::commander_history_turns;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use delivery_attention::{
     PROMPT_POISON_SWEEP_INTERVAL,
     delivery_stalled_threshold_i64,
@@ -167,25 +167,25 @@ use delivery_attention::{
     prompt_poison_sweep_targets,
     registered_prompt_sweep_agents,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use delivery_attention::escalate_undelivered_supervisor_relays;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use delivery_probes::{
     INBOX_DRAIN_TURN_WINDOW,
     NORMAL_DELIVERY_OBSERVE_WINDOW,
     URGENT_WAKE_OBSERVE_WINDOW,
     normal_delivery_probe_targets_worker,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use delivery_wakes::{
     LIFECYCLE_RENUDGE_INTERVAL,
     MAX_CONSECUTIVE_WAKE_GATE_DECLINES,
     SILENCE_FOR_IDLE_RECIPIENT_WAKE,
     is_exact_agent_name_match,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use delivery_wakes::claude_redelivery_decision;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use event_dispatch::{
     WORKER_DEATH_TAIL_MAX_CHARS,
     supervisor_exit_reason,
@@ -194,14 +194,14 @@ use event_dispatch::{
     worker_exit_cause,
     worker_exit_info,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use reminders::{
     ReminderScanInput,
     cancel_task_reminder,
     matches_event_filter,
     run_reminder_scan,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use shutdown::{
     cancel_targeted_in_flight_spawn,
     enqueue_spawn_cancelled_notice,
@@ -210,14 +210,14 @@ use shutdown::{
     spawn_predates_shutdown,
     take_spawn_cancellation,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use spawn_queue::{
     describe_pending_spawn,
     spawn_provisioning_timed_out,
     spawn_queue_reset_report,
     take_next_pending_spawn,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use spawn_verification::{
     append_spawn_audit_line,
     boot_hook_review_detail,
@@ -236,7 +236,7 @@ use spawn_verification::{
 pub mod message_attention;
 
 /// Test-only application entry points shared by the daemon's nested test modules.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod subdir_test_hooks {
     use cas_core::hooks::types::{HookInput, HookOutput, MachinePromptProvenance};
     use cas_store::{ObservationStatus, PromptQueueStore, QueuedPrompt, WakeAttempt};
@@ -317,53 +317,53 @@ pub mod subdir_test_hooks {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "message_attention_tests.rs"]
 mod message_attention_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod commander_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod spawn_startup_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod usage_limit_relay_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod delivery_attention_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod delivery_receipt_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod delivery_retry_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod prompt_queue_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod recipient_wake_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod reminder_lifecycle_tests;
 
 // The spawn canary re-executes the test binary with its original exact test name.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "queue_and_events/spawn_lifecycle_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod worker_exit_tests;
 
 /// cas-ac7e (GH #130): urgent interrupts must record their wake outcome
 /// truthfully, and a wake that did not grant a turn must not consume the row.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod urgent_wake_probe_tests;
 
 /// cas-f84d (GH #1023 finding 8): supervisor decisions to workers parked on
 /// them. In the field, decisions to blocked or waiting workers (cas-f056,
 /// cas-65d7, cas-e983) were recorded `wake_declined_by_policy: pane has not
 /// been silent long enough`, and each needed an urgent interrupt.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod supervisor_decision_wake_tests;
 
 /// cas-913c: notification 3539008. The supervisor's message reached
@@ -371,18 +371,18 @@ mod supervisor_decision_wake_tests;
 /// declined, Claude Code's file watcher drained the inbox copy, the busy pane
 /// kept printing, and the row was consumed 0.86s after the write. The worker
 /// then finished its turn and idled for 22 minutes without the message.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod declined_wake_retry_tests_cas_913c;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod wake_recipient_regressions_gh1101;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod stalled_recipient_episode_tests_gh1119;
 
 /// cas-ac97 (GH #1153): the delivered-unsurfaced watchdog end to end, over a
 /// real PTY recipient that never takes a turn and a real Codex rollout.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod gh_1153_idle_pty_delivery_tests;
 
 /// cas-366b: the `supervisor_injected` storms, replayed against today's
@@ -397,27 +397,27 @@ mod gh_1153_idle_pty_delivery_tests;
 /// (`nudge_not_attempted`) and `wake_gate_declines` stayed 0. So the cadence
 /// granted a re-offer every 30 s, each re-offer was an inbox-dedup no-op, and
 /// it was still recorded as `ok`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod injection_storm_regressions_cas_366b;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod stall_nudge_rework_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod supervisor_notice_wake_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "queue_control_tests.rs"]
 mod queue_control_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "delivery_probe_tests.rs"]
 mod delivery_probe_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "reminder_dispatch_tests.rs"]
 pub mod reminder_dispatch_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "relay_retry_exhaustion_tests.rs"]
 mod relay_retry_exhaustion_tests;

@@ -377,7 +377,7 @@ impl FactoryDaemon {
 
     /// The selecting job's operator-reply step and its forwarding, in one
     /// call on `queue` (tests; the daemon runs the read in `QueueSelect`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in super::super) fn process_operator_replies(
         &mut self,
         queue: &dyn cas_store::PromptQueueStore,

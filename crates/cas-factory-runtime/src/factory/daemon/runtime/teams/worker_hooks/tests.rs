@@ -89,8 +89,8 @@ fn make_parked_delivery_push_fixture() -> (
 
 /// `WORKER_PRE_COMMIT_HOOK` must contain the guard marker so the idempotent
 /// install check recognises an already-installed hook.
-#[test]
-fn worker_pre_commit_hook_content_has_marker() {
+// app-test #[test]
+pub fn worker_pre_commit_hook_content_has_marker() {
     assert!(
         TeamsManager::WORKER_PRE_COMMIT_HOOK.contains("Cassy factory worker guard"),
         "hook content must contain the guard marker for idempotent install"
@@ -99,16 +99,16 @@ fn worker_pre_commit_hook_content_has_marker() {
 
 /// `WORKER_PRE_COMMIT_HOOK` must start with `#!/bin/sh` (shell-form).
 /// Exec-form hooks (`#!/usr/bin/env cas`) trip /doctor on every CC version.
-#[test]
-fn worker_pre_commit_hook_is_shell_form() {
+// app-test #[test]
+pub fn worker_pre_commit_hook_is_shell_form() {
     assert!(
         TeamsManager::WORKER_PRE_COMMIT_HOOK.starts_with("#!/bin/sh"),
         "pre-commit hook must use shell-form (#!/bin/sh)"
     );
 }
 
-#[test]
-fn worker_pre_push_hook_records_refused_pushes_for_worker_activity() {
+// app-test #[test]
+pub fn worker_pre_push_hook_records_refused_pushes_for_worker_activity() {
     assert!(
         TeamsManager::WORKER_PRE_PUSH_HOOK.contains("cas hook WorkerPushRejected"),
         "pre-push refusals must emit a worker-activity incident"
@@ -116,8 +116,8 @@ fn worker_pre_push_hook_records_refused_pushes_for_worker_activity() {
 }
 
 /// After installation, the pre-commit hook file must exist and be executable.
-#[test]
-fn install_worker_pre_commit_hook_creates_executable_hook() {
+// app-test #[test]
+pub fn install_worker_pre_commit_hook_creates_executable_hook() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
@@ -146,8 +146,8 @@ fn install_worker_pre_commit_hook_creates_executable_hook() {
     );
 }
 
-#[test]
-fn installed_hook_blocks_commit_on_non_factory_branch() {
+// app-test #[test]
+pub fn installed_hook_blocks_commit_on_non_factory_branch() {
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
 
@@ -176,8 +176,8 @@ fn installed_hook_blocks_commit_on_non_factory_branch() {
 }
 
 /// Running `git commit` on a factory branch must succeed (hook allows it).
-#[test]
-fn installed_hook_allows_commit_on_worker_branch() {
+// app-test #[test]
+pub fn installed_hook_allows_commit_on_worker_branch() {
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
 
@@ -214,8 +214,8 @@ fn installed_hook_allows_commit_on_worker_branch() {
 
 /// Running `git commit` on an epic branch must exit non-zero (regression guard:
 /// epic/* used to bypass the denylist; the allowlist must close that gap).
-#[test]
-fn installed_hook_blocks_commit_on_epic_branch() {
+// app-test #[test]
+pub fn installed_hook_blocks_commit_on_epic_branch() {
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
 
@@ -251,8 +251,8 @@ fn installed_hook_blocks_commit_on_epic_branch() {
 }
 
 /// Installing the hook twice must be idempotent (second install is a no-op).
-#[test]
-fn install_worker_pre_commit_hook_is_idempotent() {
+// app-test #[test]
+pub fn install_worker_pre_commit_hook_is_idempotent() {
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
 
@@ -287,8 +287,8 @@ fn install_worker_pre_commit_hook_is_idempotent() {
 /// *after* install to find where the merged hook actually landed. The
 /// original file at its original path is left untouched (that's the
 /// point — it's a separate project hook, not overwritten in place).
-#[test]
-fn install_worker_pre_commit_hook_appends_to_existing_hook() {
+// app-test #[test]
+pub fn install_worker_pre_commit_hook_appends_to_existing_hook() {
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
 
@@ -360,8 +360,8 @@ fn install_worker_pre_commit_hook_appends_to_existing_hook() {
 ///        that no longer matters because it's scoped, not torn down).
 ///   AC2: the guard still blocks a worker committing off its
 ///        `factory/<name>` branch inside that same worker worktree.
-#[test]
-fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
+// app-test #[test]
+pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
 
@@ -447,8 +447,8 @@ fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
 /// cas-eac2 (operator D2): a worker push runs the repository's fast-rows
 /// gate with git's ref lines, and its refusal stops the push. A guard
 /// installed by a cas-38e7 build (no delegation) is refreshed in place.
-#[test]
-fn worker_push_runs_the_repository_fast_rows_gate_cas_eac2() {
+// app-test #[test]
+pub fn worker_push_runs_the_repository_fast_rows_gate_cas_eac2() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
@@ -508,8 +508,8 @@ fn worker_push_runs_the_repository_fast_rows_gate_cas_eac2() {
 /// cas-fee3 (gabber CI audit): a worker push runs the project's declared
 /// cheap local gate (`factory.worker_local_gate`), so lint and test
 /// failures stop at the worker instead of costing a CI run.
-#[test]
-fn worker_push_runs_the_projects_declared_local_gate_cas_fee3() {
+// app-test #[test]
+pub fn worker_push_runs_the_projects_declared_local_gate_cas_fee3() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
@@ -574,8 +574,8 @@ fn worker_push_runs_the_projects_declared_local_gate_cas_fee3() {
 /// GH #339: even an explicit refspec must not let a foreign checkout HEAD
 /// advance this worker's remote branch. The pre-push hook is the
 /// after-compound-command hard floor beneath the PreToolUse refusal.
-#[test]
-fn worker_pre_push_hook_refuses_foreign_head_graft_cas_0efb() {
+// app-test #[test]
+pub fn worker_pre_push_hook_refuses_foreign_head_graft_cas_0efb() {
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
     // cas-1829: the pre-push hook runs `cas hook WorkerPushRejected`, which
@@ -764,8 +764,8 @@ fn worker_pre_push_hook_refuses_foreign_head_graft_cas_0efb() {
         .output();
 }
 
-#[test]
-fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication() {
+// app-test #[test]
+pub fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication() {
     use cas_store::{EventStore, SqliteEventStore};
     use cas_types::{Agent, AgentRole, EventType};
 
@@ -846,8 +846,8 @@ fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication() {
 /// cas-ddde / GH #1894: ef33's checkpoint existed on origin before the
 /// supervisor requested a rebase. Exercise Git, the installed hook and
 /// the compiled CLI handler; a pushed commit-time anchor alone is not a park.
-#[test]
-fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
+// app-test #[test]
+pub fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
     if std::env::var_os("CAS_TEST_CHECKPOINT_HOOK_CHILD").is_some() {
         let result = subdir_hooks().execute_worker_hook("WorkerCheckpointPush");
         if let Err(error) = &result { eprintln!("{error:#}"); }
@@ -957,8 +957,8 @@ fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
 /// pushing its release/v<version> branch. Through Git, the installed H-39/H-40 hooks and
 /// the compiled CLI handler: only the worker assigned the release cut may
 /// use the one release branch release.sh recorded.
-#[test]
-fn worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d() {
+// app-test #[test]
+pub fn worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d() {
     if std::env::var_os("CAS_TEST_RELEASE_CUT_HOOK_CHILD").is_some() {
         let result = subdir_hooks().execute_worker_hook("WorkerReleaseCut");
         if let Err(error) = &result { eprintln!("{error:#}"); }
@@ -1039,8 +1039,8 @@ fn worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d() {
     assert!(!git("w", &["push", "-q", "origin", "HEAD:refs/heads/main"]).status.success());
 }
 
-#[test]
-fn worker_pre_push_hook_allows_a_merge_in_that_preserves_the_parked_anchor() {
+// app-test #[test]
+pub fn worker_pre_push_hook_allows_a_merge_in_that_preserves_the_parked_anchor() {
     let (_repo_tmp, worker_tmp, remote_tmp, cas_root) = make_parked_delivery_push_fixture();
     let repo = worker_tmp.path().join("worker");
     let remote = remote_tmp.path().join("origin.git");
@@ -1082,8 +1082,8 @@ fn worker_pre_push_hook_allows_a_merge_in_that_preserves_the_parked_anchor() {
 /// The hooks allow exactly that branch, pushed to its own name, and still
 /// refuse advancing the frozen branch, another worker's task branch, or a
 /// suffix that is not a task id.
-#[test]
-fn worker_hooks_allow_the_own_per_task_branch_cas_73b8() {
+// app-test #[test]
+pub fn worker_hooks_allow_the_own_per_task_branch_cas_73b8() {
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
     // cas-1829: the pre-push hook runs `cas hook WorkerPushRejected`, which
@@ -1194,8 +1194,8 @@ fn worker_hooks_allow_the_own_per_task_branch_cas_73b8() {
 /// then asserts that installing the guard into a (separate) worker
 /// worktree also cleans up the shared leftover, and a commit on `main`
 /// in the primary checkout succeeds.
-#[test]
-fn install_worker_pre_commit_hook_cleans_up_legacy_guard_only_hook_in_shared_dir() {
+// app-test #[test]
+pub fn install_worker_pre_commit_hook_cleans_up_legacy_guard_only_hook_in_shared_dir() {
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
 
@@ -1281,8 +1281,8 @@ fn install_worker_pre_commit_hook_cleans_up_legacy_guard_only_hook_in_shared_dir
 /// sourcing block, plus a sibling `pre-commit-cas-guard` file. Cleanup
 /// must strip only the Cassy-appended portion and remove the sibling,
 /// leaving the project's own hook content intact.
-#[test]
-fn install_worker_pre_commit_hook_cleans_up_legacy_guard_chained_onto_project_hook() {
+// app-test #[test]
+pub fn install_worker_pre_commit_hook_cleans_up_legacy_guard_chained_onto_project_hook() {
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
 

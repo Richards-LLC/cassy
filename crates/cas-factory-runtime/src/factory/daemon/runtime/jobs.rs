@@ -1136,7 +1136,7 @@ fn run_lane<T: Send + 'static>(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use std::sync::Barrier;
@@ -1155,8 +1155,8 @@ mod tests {
 
     /// A QueueSelect that always takes ~200 ms of its 100 ms budget, polled
     /// every second, logs once a minute with the count it held back.
-    #[test]
-    fn over_budget_log_admits_a_kind_once_per_interval() {
+    // app-test #[test]
+    pub fn over_budget_log_admits_a_kind_once_per_interval() {
         let mut log = OverBudgetLog::default();
         let start = Instant::now();
         let admitted: Vec<_> = (0..=120)
@@ -1180,8 +1180,8 @@ mod tests {
     /// coalesced into one rerun with the newest closure; a critical submit
     /// queues behind the key and is never dropped; the runtime can deliver a
     /// stale generation, and the gate drops it.
-    #[test]
-    fn flv2_job_single_flight_and_generations() {
+    // app-test #[test]
+    pub fn flv2_job_single_flight_and_generations() {
         let runtime: JobRuntime<u64> = JobRuntime::start(8);
         let release = Arc::new(Barrier::new(2));
         let runs = Arc::new(AtomicUsize::new(0));
@@ -1275,8 +1275,8 @@ mod tests {
     /// spec-4c5b §7 gate test (C0): with its lane blocked, submits return at
     /// once; the oldest refresh job is dropped to make room; critical jobs are
     /// never dropped, and the lane reports the oldest queued age.
-    #[test]
-    fn flv2_job_queue_never_blocks_submitter() {
+    // app-test #[test]
+    pub fn flv2_job_queue_never_blocks_submitter() {
         let runtime: JobRuntime<&'static str> = JobRuntime::start(2);
         let started = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -1355,8 +1355,8 @@ mod tests {
     /// Review round 1, items 6 and 8: a wedged running job is visible in the
     /// lane stats and reported while still over budget; the gate can advance
     /// without a job and forget keys.
-    #[test]
-    fn flv2_job_running_job_visible_and_gate_bounded() {
+    // app-test #[test]
+    pub fn flv2_job_running_job_visible_and_gate_bounded() {
         let runtime: JobRuntime<()> = JobRuntime::start(4);
         let started = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -1401,8 +1401,8 @@ mod tests {
 
     /// spec §4.2 / review round 1, item 11: a failing key backs off
     /// exponentially up to the cap; a success clears it. Fake clock.
-    #[test]
-    fn flv2_job_backoff_is_exponential_and_capped() {
+    // app-test #[test]
+    pub fn flv2_job_backoff_is_exponential_and_capped() {
         let mut backoff = Backoff::new(Duration::from_secs(5), Duration::from_secs(60));
         let t0 = Instant::now();
         assert!(backoff.ready("fetch", t0));
@@ -1419,8 +1419,8 @@ mod tests {
 
     /// Review round 1, item 5: a slow external call never stalls local
     /// blocking work.
-    #[test]
-    fn flv2_job_external_lane_does_not_block_local_probes() {
+    // app-test #[test]
+    pub fn flv2_job_external_lane_does_not_block_local_probes() {
         let runtime: JobRuntime<&'static str> = JobRuntime::start(4);
         let release = Arc::new(Barrier::new(2));
         let r = Arc::clone(&release);
@@ -1447,8 +1447,8 @@ mod tests {
     /// Review round 1, item 3: write-lane jobs run on the single store
     /// writer's thread, not a second writer; read jobs share one dedicated
     /// context, opened once on the read thread.
-    #[test]
-    fn flv2_job_writes_on_store_worker_and_reads_share_one_context() {
+    // app-test #[test]
+    pub fn flv2_job_writes_on_store_worker_and_reads_share_one_context() {
         let opens = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&opens);
         let reader: ReadContextFactory = Box::new(move || {
@@ -1490,8 +1490,8 @@ mod tests {
     }
 
     /// Review round 1, item 4: a panicking job posts a result and frees its key.
-    #[test]
-    fn flv2_job_panic_posts_result() {
+    // app-test #[test]
+    pub fn flv2_job_panic_posts_result() {
         let runtime: JobRuntime<u8> = JobRuntime::start(4);
         assert_eq!(
             runtime.submit(
@@ -1518,8 +1518,8 @@ mod tests {
 
     /// Review round 1, item 2: dropping or draining the runtime still runs
     /// every queued and waiting critical job; queued refresh work is skipped.
-    #[test]
-    fn flv2_job_shutdown_runs_queued_critical_work() {
+    // app-test #[test]
+    pub fn flv2_job_shutdown_runs_queued_critical_work() {
         let runtime: JobRuntime<()> = JobRuntime::start(4);
         let started = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -1564,8 +1564,8 @@ mod tests {
     /// Review round 1, items 2 and 10: dropping the runtime (no drain) still
     /// runs the queued critical backlog, including critical work waiting on a
     /// busy key; queued refresh work is skipped.
-    #[test]
-    fn flv2_job_drop_runs_queued_critical_work() {
+    // app-test #[test]
+    pub fn flv2_job_drop_runs_queued_critical_work() {
         let runtime: JobRuntime<()> = JobRuntime::start(4);
         let started = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -1610,8 +1610,8 @@ mod tests {
 
     /// Review round 1, items 7 and 11: a closed runtime refuses work with
     /// `Closed` instead of queuing it where nothing will run it.
-    #[test]
-    fn flv2_job_closed_runtime_refuses_work() {
+    // app-test #[test]
+    pub fn flv2_job_closed_runtime_refuses_work() {
         let runtime: JobRuntime<u8> = JobRuntime::start(4);
         runtime.close();
         for lane in Lane::ALL {
@@ -1626,8 +1626,8 @@ mod tests {
 
     /// Review round 2, M1: a read-context factory that panics fails that job,
     /// frees its key and leaves the Read lane running (without a context).
-    #[test]
-    fn flv2_job_read_context_panic_does_not_wedge_the_lane() {
+    // app-test #[test]
+    pub fn flv2_job_read_context_panic_does_not_wedge_the_lane() {
         let reader: ReadContextFactory = Box::new(|| panic!("connection exploded"));
         let runtime: JobRuntime<String> = JobRuntime::start_with(
             4,
@@ -1664,8 +1664,8 @@ mod tests {
 
     /// Review round 2, M2: critical work waiting behind a busy key counts in
     /// the lane's queued total and critical backlog age.
-    #[test]
-    fn flv2_job_critical_behind_busy_key_is_counted() {
+    // app-test #[test]
+    pub fn flv2_job_critical_behind_busy_key_is_counted() {
         let runtime: JobRuntime<()> = JobRuntime::start(4);
         let started = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -1721,8 +1721,8 @@ mod tests {
 
     /// Review round 2, M3: time a write job waits for the StoreWorker is
     /// reported apart from the job's own run time and budget.
-    #[test]
-    fn flv2_job_writer_wait_is_not_charged_to_the_job() {
+    // app-test #[test]
+    pub fn flv2_job_writer_wait_is_not_charged_to_the_job() {
         let gate = Arc::new(Barrier::new(2));
         let runtime: JobRuntime<()> = JobRuntime::start_with(
             4,
@@ -1766,8 +1766,8 @@ mod tests {
 
     /// Review round 2, L2: a key busy on one lane refuses a submit on another
     /// lane in every build, instead of running it off the single writer.
-    #[test]
-    fn flv2_job_mixed_lanes_for_a_key_are_refused() {
+    // app-test #[test]
+    pub fn flv2_job_mixed_lanes_for_a_key_are_refused() {
         let runtime: JobRuntime<u8> = JobRuntime::start(4);
         let started = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -1800,8 +1800,8 @@ mod tests {
 
     /// Review round 2: a panic inside a write-lane job posts a result, frees
     /// the key and leaves the StoreWorker serving later writes.
-    #[test]
-    fn flv2_job_write_lane_panic_posts_result() {
+    // app-test #[test]
+    pub fn flv2_job_write_lane_panic_posts_result() {
         let runtime: JobRuntime<String> = JobRuntime::start_with(
             4,
             LaneWiring {

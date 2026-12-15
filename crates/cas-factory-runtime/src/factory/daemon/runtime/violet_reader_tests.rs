@@ -196,8 +196,8 @@ fn tick_with(reader: &mut VioletReader, cloud: &FixtureCloud, registration: &str
 
 /// Reader order is ack admitted → dispatch_uncertain → type → consumed, and a
 /// delivery Cloud hands out again is typed once by this process.
-#[test]
-fn reader_walks_cloud_order_and_types_a_redelivered_id_once() {
+// app-test #[test]
+pub fn reader_walks_cloud_order_and_types_a_redelivered_id_once() {
     let mut cloud = FixtureCloud::new("leases this reader's deliveries");
     let mut reader = VioletReader::new("factory-session");
     for registration in [REGISTRATION, "successor-registration"] {
@@ -222,8 +222,8 @@ fn reader_walks_cloud_order_and_types_a_redelivered_id_once() {
 /// GH #1365: a claimed mention's occurrence identity survives the managed
 /// wake and the selected reply intent, including the durable client request.
 /// GH #2242: the wake's own resource and claim ref reach the reply intent.
-#[test]
-fn claimed_mention_occurrence_links_the_managed_reply_intent() {
+// app-test #[test]
+pub fn claimed_mention_occurrence_links_the_managed_reply_intent() {
     use crate::coordination::external_work::{
         ExternalWorkCommand, ExternalWorkService, OperationContext, SqliteRequestJournal,
         VioletThreadResolver,
@@ -358,8 +358,8 @@ fn claimed_mention_occurrence_links_the_managed_reply_intent() {
 
 /// Cloud PR #204 puts optional source metadata on the delivery, not its target.
 /// Old journal entries without it keep their existing non-interrupting policy.
-#[test]
-fn managed_event_kind_classifies_mentions_without_escalating_other_activity_cas_c28b() {
+// app-test #[test]
+pub fn managed_event_kind_classifies_mentions_without_escalating_other_activity_cas_c28b() {
     for (case, event_kind, root, mention) in [
         ("legacy", None, false, false),
         ("mention-root", Some(json!("app_mention")), true, true),
@@ -421,8 +421,8 @@ fn managed_event_kind_classifies_mentions_without_escalating_other_activity_cas_
 }
 
 /// A refused write-ahead receipt fences the reader: nothing is typed.
-#[test]
-fn refused_dispatch_uncertain_types_nothing() {
+// app-test #[test]
+pub fn refused_dispatch_uncertain_types_nothing() {
     for ack_stale in [false, true] {
         let mut cloud = FixtureCloud::new("leases this reader's deliveries");
         cloud.refuse_dispatch = !ack_stale;
@@ -452,8 +452,8 @@ fn refused_dispatch_uncertain_types_nothing() {
     }
 }
 
-#[test]
-fn managed_delivery_routes_to_its_owner_session() {
+// app-test #[test]
+pub fn managed_delivery_routes_to_its_owner_session() {
     for session in ["factory-session", "another-owner-session"] {
         let temp = tempfile::tempdir().unwrap();
         let queue = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -470,8 +470,8 @@ fn managed_delivery_routes_to_its_owner_session() {
     }
 }
 
-#[test]
-fn unknown_registration_stops_consumption_until_successor_cas_c186() {
+// app-test #[test]
+pub fn unknown_registration_stops_consumption_until_successor_cas_c186() {
     for at_ack in [false, true] {
         let mut cloud = FixtureCloud::new("leases this reader's deliveries");
         let refusal = json!({"schema": CONTRACT_SCHEMA, "code": "not_found", "reason": "unknown_registration"});
@@ -506,8 +506,8 @@ fn unknown_registration_stops_consumption_until_successor_cas_c186() {
 /// to the predecessor is rebound and resumed; a dispatch-uncertain one gets
 /// one recovery notice, then `consumed`, and its ask is never typed again.
 /// cas-b94d: the fresh claim is walked before the recovery listing.
-#[test]
-fn successor_recovers_each_admission_once_and_never_retypes_an_uncertain_ask() {
+// app-test #[test]
+pub fn successor_recovers_each_admission_once_and_never_retypes_an_uncertain_ask() {
     const SUCCESSOR: &str = "reg-supervisor-beta-08";
     let (resumed, uncertain) = ("0000de1b-1111-4111-8111-00000000de1b", "0000de1c-1111-4111-8111-00000000de1c");
     let mut cloud = FixtureCloud::new("leases this reader's deliveries");
@@ -612,8 +612,8 @@ impl BodySource for AnyTarget {
 
 /// `409 strict_activation_required` is a named refusal on a managed binding;
 /// only `binding_unmanaged` leaves the legacy path on.
-#[test]
-fn strict_activation_refusal_is_named_and_unmanaged_keeps_legacy() {
+// app-test #[test]
+pub fn strict_activation_refusal_is_named_and_unmanaged_keeps_legacy() {
     let cloud = FixtureCloud::new("without strict activation evidence");
     let mut reader = VioletReader::new("factory-session");
     assert_eq!(
@@ -677,8 +677,8 @@ fn claim_with_fresh(cloud: &mut FixtureCloud, fresh_ts: &str) {
 /// (metadata only): never fetched, never typed, no receipt, acked admitted
 /// only after the quarantine record. The fresh ask in the same claim is
 /// fetched and typed. A redelivery quarantines nothing twice.
-#[test]
-fn history_before_activation_is_quarantined_never_fetched_or_receipted_cas_b94d() {
+// app-test #[test]
+pub fn history_before_activation_is_quarantined_never_fetched_or_receipted_cas_b94d() {
     let mut cloud = FixtureCloud::new("leases this reader's deliveries");
     // DELIVERY is 2025-10-16T12:00:42Z; activation follows it, the fresh ask follows activation.
     cloud.activation = Some(activation("C08COORD01", Some("2025-10-16T12:30:00.000Z")));
@@ -707,8 +707,8 @@ fn history_before_activation_is_quarantined_never_fetched_or_receipted_cas_b94d(
 
 /// cas-b94d: an unreadable message time or an unactivated binding is unknown
 /// and held like history; an unreadable activation admits nothing at all.
-#[test]
-fn unknown_time_is_held_and_unreadable_activation_releases_the_claim_cas_b94d() {
+// app-test #[test]
+pub fn unknown_time_is_held_and_unreadable_activation_releases_the_claim_cas_b94d() {
     for (activated_at, message_ts) in [(None, Some("1760616042.000200")), (Some("2025-01-01T00:00:00.000Z"), None), (Some("2025-01-01T00:00:00.000Z"), Some("-5.0"))] {
         let mut cloud = FixtureCloud::new("leases this reader's deliveries");
         cloud.activation = Some(activation("C08COORD01", activated_at));
@@ -741,8 +741,8 @@ fn unknown_time_is_held_and_unreadable_activation_releases_the_claim_cas_b94d() 
 /// cas-b94d: recovery's direct resume is guarded too. A historical unread
 /// admission is quarantined with no rebind and no receipt; the fresh claim is
 /// still walked first; Cloud's dispatch-uncertain notice path is unchanged.
-#[test]
-fn recovery_resume_of_history_is_quarantined_without_rebind_cas_b94d() {
+// app-test #[test]
+pub fn recovery_resume_of_history_is_quarantined_without_rebind_cas_b94d() {
     const SUCCESSOR: &str = "reg-supervisor-beta-08";
     let (resumed, uncertain) = ("0000de1b-1111-4111-8111-00000000de1b", "0000de1c-1111-4111-8111-00000000de1c");
     let mut cloud = FixtureCloud::new("leases this reader's deliveries");
@@ -772,8 +772,8 @@ fn recovery_resume_of_history_is_quarantined_without_rebind_cas_b94d() {
 /// cas-b94d through the real handlers: a historical delivery leaves no
 /// supervisor prompt row and one durable, idempotent, text-free quarantine
 /// record; entries past retention are pruned on the next write.
-#[test]
-fn real_queue_gets_no_prompt_and_file_quarantine_is_durable_and_idempotent_cas_b94d() {
+// app-test #[test]
+pub fn real_queue_gets_no_prompt_and_file_quarantine_is_durable_and_idempotent_cas_b94d() {
     let temp = tempfile::tempdir().unwrap();
     let queue = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();
     queue.init().unwrap();
@@ -803,8 +803,8 @@ fn real_queue_gets_no_prompt_and_file_quarantine_is_durable_and_idempotent_cas_b
 }
 
 /// Re-observing the source does not make an old delivery or recovery fresh.
-#[test]
-fn managed_wake_reports_source_age_and_preserves_dedupe_cas_8875() {
+// app-test #[test]
+pub fn managed_wake_reports_source_age_and_preserves_dedupe_cas_8875() {
     let now = DateTime::parse_from_rfc3339("2026-10-17T12:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -858,8 +858,8 @@ fn managed_wake_reports_source_age_and_preserves_dedupe_cas_8875() {
     }
 }
 
-#[test]
-fn managed_wake_invalid_future_and_fresh_age_policy_cas_8875() {
+// app-test #[test]
+pub fn managed_wake_invalid_future_and_fresh_age_policy_cas_8875() {
     let now = DateTime::parse_from_rfc3339("2026-10-17T12:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -916,8 +916,8 @@ fn managed_wake_invalid_future_and_fresh_age_policy_cas_8875() {
 /// cas-6ace: every claim the managed reader makes leaves a bounded receipt —
 /// an empty claim and a refusal alike — readable through `cas doctor`'s line,
 /// with counts and codes but no message text, guidance or token.
-#[test]
-fn managed_claims_leave_bounded_receipts_without_bodies() {
+// app-test #[test]
+pub fn managed_claims_leave_bounded_receipts_without_bodies() {
     let temp = tempfile::tempdir().unwrap();
     let queue = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();
     queue.init().unwrap();
@@ -959,8 +959,8 @@ fn managed_claims_leave_bounded_receipts_without_bodies() {
     assert!(claim_receipts_summary(blocked.path(), at(200)).is_none());
 }
 
-#[test]
-fn owner_routed_mention_wakes_only_its_registration_cas_0288() {
+// app-test #[test]
+pub fn owner_routed_mention_wakes_only_its_registration_cas_0288() {
     for route in ["owner", "unclaimed_fanout"] {
         let temp = tempfile::tempdir().unwrap();
         let queue = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap(); queue.init().unwrap();

@@ -135,7 +135,7 @@ impl FactoryApp {
     }
 
     /// Set the epic focus the latest snapshot read (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_session_focus_for_test(&mut self, epic_id: &str, source: EpicFocusSource) {
         self.session_focus = Some(SessionEpicFocus {
             epic_id: Some(epic_id.to_string()),
@@ -149,7 +149,7 @@ impl FactoryApp {
         self.pending_epic_focus_write.take()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn apply_session_metadata_focus(&mut self) {
         let focus = preferred_epic_focus_from_session_metadata();
         self.apply_epic_focus(focus);
@@ -300,7 +300,7 @@ pub fn inferred_epic_is_displayable(data: &DirectorData, epic_id: &str) -> bool 
         })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn preferred_epic_id_from_session_metadata_named(session_name: &str) -> Option<String> {
     preferred_epic_focus_from_session_metadata_named(session_name).epic_id
 }
@@ -321,7 +321,7 @@ pub fn preferred_epic_focus_from_session_metadata_named(
     preferred_epic_focus_from_metadata(&metadata)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn preferred_epic_id_from_metadata(metadata: &SessionMetadata) -> Option<String> {
     preferred_epic_focus_from_metadata(metadata).epic_id
 }

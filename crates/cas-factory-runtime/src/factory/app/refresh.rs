@@ -709,7 +709,7 @@ impl FactoryApp {
 
     /// Get the director data
     /// Replace the cached director snapshot (tests: a stale cache).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_director_data_for_test(&mut self, data: DirectorData) {
         self.director_data = data.clone();
         self.unfiltered_director_data = data;

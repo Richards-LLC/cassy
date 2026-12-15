@@ -606,7 +606,7 @@ impl FactoryApp {
     /// Construct a minimal `FactoryApp` for unit testing.
     ///
     /// This does **not** spawn any PTYs, open any stores, or read any files.
-    /// It is only compiled under `#[cfg(test)]` and must not be used in
+    /// It is only compiled under `#[cfg(any(test, feature = "test-support"))]` and must not be used in
     /// production paths.
     ///
     /// # Field-handling notes
@@ -665,7 +665,7 @@ impl FactoryApp {
     /// If you add a field to `FactoryApp`, you must also add it here —
     /// the test constructor will fail to compile otherwise, which is the
     /// intended canary.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_test_at(cas_dir: PathBuf) -> Self {
         let mut app = Self::for_test();
         app.project_dir = cas_dir.parent().unwrap().to_path_buf();
@@ -677,23 +677,23 @@ impl FactoryApp {
     /// drive shutdown against a real PTY process (cas-00d5).
     /// Name a roster worker without a pane, for daemon sweeps that read
     /// only the roster (cas-1f0c).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn add_worker_name_for_test(&mut self, name: &str) {
         self.worker_names.push(name.to_string());
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_worktree_manager_for_test(&mut self, manager: WorktreeManager) {
         self.worktree_manager = Some(manager);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn adopt_worker_pane_for_test(&mut self, pane: cas_mux::Pane) {
         self.worker_names.push(pane.id().to_string());
         self.mux.add_pane(pane);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_test() -> Self {
         use cas_factory::EpicState;
         use cas_mux::SupervisorCli;
@@ -866,7 +866,7 @@ pub fn initial_mux_cas_root(_enable_worktrees: bool, cas_dir: &std::path::Path) 
     Some(cas_dir.to_path_buf())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use cas_mux::SupervisorCli;
@@ -875,8 +875,8 @@ mod tests {
     /// initialized project builds its initial Claude worker with a rooted,
     /// strict MCP config instead of refusing; a pane with no root still
     /// refuses.
-    #[test]
-    fn cas_10c8_no_worktree_initial_claude_worker_gets_rooted_strict_mcp_config() {
+    // app-test #[test]
+    pub fn cas_10c8_no_worktree_initial_claude_worker_gets_rooted_strict_mcp_config() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--mcp-config --strict-mcp-config");
         let repo = env.home().join("scratch-project");
@@ -924,8 +924,8 @@ mod tests {
     /// cas-dc08 (N1): the daemon's fallback names skip a candidate that would
     /// own another worker's `factory/` branch by syntax, and an unreadable
     /// registry stops the launch instead of generating unchecked names.
-    #[test]
-    fn daemon_fallback_names_keep_clear_of_factory_branches_cas_dc08() {
+    // app-test #[test]
+    pub fn daemon_fallback_names_keep_clear_of_factory_branches_cas_dc08() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let repo = project.path();
@@ -967,8 +967,8 @@ mod tests {
             .map(|(_, value)| value.as_str())
     }
 
-    #[test]
-    fn legacy_daemon_session_reaches_factory_app_mux_config_before_spawn() {
+    // app-test #[test]
+    pub fn legacy_daemon_session_reaches_factory_app_mux_config_before_spawn() {
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "legacy-codex\"session\nwith-newline",

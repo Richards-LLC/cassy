@@ -128,8 +128,8 @@ fn idle_event(worker: &str, task_status: TaskStatus) -> DirectorEvent {
 /// target, not the session's unrelated focused epic. `TaskSummary`
 /// projects WorkTarget into `branch`, the same target branch close_ops
 /// resolves before its merge gate runs.
-#[test]
-fn merge_required_relay_prefers_declared_work_target_over_parent_epic() {
+// app-test #[test]
+pub fn merge_required_relay_prefers_declared_work_target_over_parent_epic() {
     let mut data = awaiting_merge_data("recipe-be");
     data.in_progress_tasks[0].branch = Some("main".to_string());
     data.epic_tasks[0].branch = Some("epic/pinned-focus".to_string());
@@ -165,8 +165,8 @@ fn merge_required_relay_prefers_declared_work_target_over_parent_epic() {
     );
 }
 
-#[test]
-fn ac1_drops_when_branch_already_fully_merged() {
+// app-test #[test]
+pub fn ac1_drops_when_branch_already_fully_merged() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     merge_worker_into_epic(repo.path(), "recipe-be");
@@ -181,8 +181,8 @@ fn ac1_drops_when_branch_already_fully_merged() {
     );
 }
 
-#[test]
-fn ac1_fetches_and_drops_after_merge_pushed_with_stale_local_epic_ref() {
+// app-test #[test]
+pub fn ac1_fetches_and_drops_after_merge_pushed_with_stale_local_epic_ref() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     let remote = init_bare_remote();
@@ -239,8 +239,8 @@ fn ac1_fetches_and_drops_after_merge_pushed_with_stale_local_epic_ref() {
     );
 }
 
-#[test]
-fn ac1_drops_when_task_no_longer_awaiting_merge() {
+// app-test #[test]
+pub fn ac1_drops_when_task_no_longer_awaiting_merge() {
     // Branch genuinely has unmerged commits, but the task's live
     // status has already moved off AwaitingMerge — must not be
     // treated as an actionable merge-required signal.
@@ -266,8 +266,8 @@ fn ac1_drops_when_task_no_longer_awaiting_merge() {
 /// performs merges), then injects. Before this fix `retract_task` was
 /// the only state-bearing tag with no last-mile check, so this alert
 /// was delivered quoting a tip the epic had already moved past.
-#[test]
-fn merge_alert_generated_before_the_merge_is_dropped_at_injection() {
+// app-test #[test]
+pub fn merge_alert_generated_before_the_merge_is_dropped_at_injection() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
 
@@ -311,8 +311,8 @@ fn merge_alert_generated_before_the_merge_is_dropped_at_injection() {
 /// The same last-mile check must not eat a legitimate alert: a task
 /// that is still parked with unmerged commits survives, and so does
 /// an unverifiable one (no assignee → nothing to diff).
-#[test]
-fn last_mile_check_preserves_live_and_unverifiable_merge_alerts() {
+// app-test #[test]
+pub fn last_mile_check_preserves_live_and_unverifiable_merge_alerts() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     let data = awaiting_merge_data("recipe-be");
@@ -343,8 +343,8 @@ fn last_mile_check_preserves_live_and_unverifiable_merge_alerts() {
 /// GH #74's third occurrence, at the same last mile: the task left
 /// `AwaitingMerge` (closed by the merge verdict) while the
 /// alert was queued behind other prompts in the injection loop.
-#[test]
-fn merge_alert_is_dropped_when_the_task_reopens_for_changes() {
+// app-test #[test]
+pub fn merge_alert_is_dropped_when_the_task_reopens_for_changes() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     let mut data = awaiting_merge_data("recipe-be");
@@ -373,8 +373,8 @@ fn merge_alert_is_dropped_when_the_task_reopens_for_changes() {
     );
 }
 
-#[test]
-fn ac2_fresh_evidence_carries_unmerged_count_and_epic_sha() {
+// app-test #[test]
+pub fn ac2_fresh_evidence_carries_unmerged_count_and_epic_sha() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     commit_file(repo.path(), "b.rs");
@@ -416,8 +416,8 @@ fn ac2_fresh_evidence_carries_unmerged_count_and_epic_sha() {
     );
 }
 
-#[test]
-fn ac2_genuine_unmerged_alert_discloses_local_origin_ref_split() {
+// app-test #[test]
+pub fn ac2_genuine_unmerged_alert_discloses_local_origin_ref_split() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     commit_file(repo.path(), "b.rs");
@@ -457,8 +457,8 @@ fn ac2_genuine_unmerged_alert_discloses_local_origin_ref_split() {
     assert!(prompt.text.contains("origin/epic/test-epic"));
 }
 
-#[test]
-fn origin_positive_overrides_local_zero_and_keeps_alert_actionable() {
+// app-test #[test]
+pub fn origin_positive_overrides_local_zero_and_keeps_alert_actionable() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     let remote = init_bare_remote();
@@ -525,8 +525,8 @@ fn observation(
     }
 }
 
-#[test]
-fn unknown_observation_matrix_is_conservative() {
+// app-test #[test]
+pub fn unknown_observation_matrix_is_conservative() {
     let unknown_local = observation("epic/test-epic", None, KnownUnmergedCount::Unknown);
     let unknown_origin =
         observation("origin/epic/test-epic", None, KnownUnmergedCount::Unknown);
@@ -578,8 +578,8 @@ fn unknown_observation_matrix_is_conservative() {
     }
 }
 
-#[test]
-fn not_applicable_when_epic_branch_unresolvable() {
+// app-test #[test]
+pub fn not_applicable_when_epic_branch_unresolvable() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
 
@@ -594,8 +594,8 @@ fn not_applicable_when_epic_branch_unresolvable() {
     );
 }
 
-#[test]
-fn ac3_dedup_suppresses_identical_repeat_but_allows_changed_evidence() {
+// app-test #[test]
+pub fn ac3_dedup_suppresses_identical_repeat_but_allows_changed_evidence() {
     let mut detector = crate::factory::director::events::DirectorEventDetector::new(
         vec!["recipe-be".to_string()],
         "supervisor".to_string(),
@@ -628,8 +628,8 @@ fn ac3_dedup_suppresses_identical_repeat_but_allows_changed_evidence() {
 // at sweep time rather than an event snapshot from generation time.
 
 /// AC1: the alert's merge has since landed — retract.
-#[test]
-fn task_sweep_stale_when_branch_already_fully_merged() {
+// app-test #[test]
+pub fn task_sweep_stale_when_branch_already_fully_merged() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     merge_worker_into_epic(repo.path(), "recipe-be");
@@ -642,8 +642,8 @@ fn task_sweep_stale_when_branch_already_fully_merged() {
     );
 }
 
-#[test]
-fn task_sweep_fetches_and_retracts_after_pushed_merge_with_stale_local_epic_ref() {
+// app-test #[test]
+pub fn task_sweep_fetches_and_retracts_after_pushed_merge_with_stale_local_epic_ref() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     let remote = init_bare_remote();
@@ -681,8 +681,8 @@ fn task_sweep_fetches_and_retracts_after_pushed_merge_with_stale_local_epic_ref(
 /// AC1 (task no longer tracked): if the task has fallen out of the
 /// current in_progress snapshot entirely (closed, reset elsewhere),
 /// the alert's premise no longer holds — retract.
-#[test]
-fn task_sweep_stale_when_task_no_longer_in_progress() {
+// app-test #[test]
+pub fn task_sweep_stale_when_task_no_longer_in_progress() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
 
@@ -697,8 +697,8 @@ fn task_sweep_stale_when_task_no_longer_in_progress() {
 }
 
 /// Reopened for changes since the alert was written — retract.
-#[test]
-fn task_sweep_stale_when_task_reopened_for_changes() {
+// app-test #[test]
+pub fn task_sweep_stale_when_task_reopened_for_changes() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
 
@@ -713,8 +713,8 @@ fn task_sweep_stale_when_task_reopened_for_changes() {
 }
 
 /// AC2: merge is still genuinely outstanding — preserve (Fresh).
-#[test]
-fn task_sweep_preserves_when_still_genuinely_outstanding() {
+// app-test #[test]
+pub fn task_sweep_preserves_when_still_genuinely_outstanding() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
     commit_file(repo.path(), "b.rs");
@@ -735,8 +735,8 @@ fn task_sweep_preserves_when_still_genuinely_outstanding() {
 /// own commits are still unmerged — must NOT be retracted. Proves
 /// the sweep re-diffs against the live tip rather than trusting any
 /// snapshot captured when the row was written.
-#[test]
-fn task_sweep_preserves_when_epic_tip_moved_for_unrelated_reason() {
+// app-test #[test]
+pub fn task_sweep_preserves_when_epic_tip_moved_for_unrelated_reason() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
 
@@ -771,8 +771,8 @@ fn task_sweep_preserves_when_epic_tip_moved_for_unrelated_reason() {
 /// `NotApplicable` when the epic branch can't be resolved from this
 /// snapshot — mirrors `check_merge_alert_freshness`'s stance: don't
 /// silently drop a possibly-valid alert over a data-linking gap.
-#[test]
-fn task_sweep_not_applicable_when_epic_branch_unresolvable() {
+// app-test #[test]
+pub fn task_sweep_not_applicable_when_epic_branch_unresolvable() {
     let repo = init_repo("recipe-be");
     commit_file(repo.path(), "a.rs");
 

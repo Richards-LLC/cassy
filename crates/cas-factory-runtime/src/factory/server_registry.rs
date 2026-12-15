@@ -409,7 +409,7 @@ pub fn start(cas_root: &Path, spec: &ServerSpec) -> io::Result<RegisteredServer>
 /// Production uses [`SystemScopeOps`]. Tests inject an in-memory implementation
 /// so child-process assertions can remain focused on process-group behavior
 /// without writing the test runner's cgroup or reaping unrelated processes.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn start_with_scope_ops(
     cas_root: &Path,
     spec: &ServerSpec,
@@ -418,7 +418,7 @@ pub(super) fn start_with_scope_ops(
     start_inner(cas_root, spec, scope_ops)
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn start_with_scope_ops(
     cas_root: &Path,
     spec: &ServerSpec,
@@ -723,7 +723,7 @@ pub fn stop(cas_root: &Path, record: &RegisteredServer) -> io::Result<StopOutcom
     stop_with_scope_ops(cas_root, record, &scope_ops)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn stop_with_scope_ops(
     cas_root: &Path,
     record: &RegisteredServer,
@@ -732,7 +732,7 @@ pub(super) fn stop_with_scope_ops(
     stop_inner(cas_root, record, scope_ops)
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn stop_with_scope_ops(
     cas_root: &Path,
     record: &RegisteredServer,
@@ -1360,6 +1360,6 @@ pub fn forget(cas_root: &Path, id: &str) -> io::Result<()> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "server_registry_tests.rs"]
 mod tests;

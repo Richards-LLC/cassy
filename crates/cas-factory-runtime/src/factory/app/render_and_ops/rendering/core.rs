@@ -1259,7 +1259,7 @@ impl FactoryApp {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod hyperlink_tests {
     use super::FactoryApp;
     use crate::factory::buffer_backend::BufferBackend;
@@ -1271,8 +1271,8 @@ mod hyperlink_tests {
 
     /// cas-77f39 (GH #1210): the render scheduler draws output frames only
     /// for panes the last layout put on screen.
-    #[test]
-    fn flv2_pane_on_screen_follows_the_drawn_layout() {
+    // app-test #[test]
+    pub fn flv2_pane_on_screen_follows_the_drawn_layout() {
         use crate::factory::renderer::FactoryViewMode;
         let mut app = FactoryApp::for_test();
         let supervisor = app.supervisor_name.clone();
@@ -1309,8 +1309,8 @@ mod hyperlink_tests {
     /// cas-77f39 review: spawn completion, error banners and other state
     /// the TUI draws used to ride on pane output; they now change the
     /// render fingerprint, which the loop turns into a layout frame.
-    #[test]
-    fn flv2_render_fingerprint_tracks_state_drawn_besides_pane_output() {
+    // app-test #[test]
+    pub fn flv2_render_fingerprint_tracks_state_drawn_besides_pane_output() {
         let mut app = FactoryApp::for_test();
         let mut last = app.render_fingerprint();
         assert_eq!(app.render_fingerprint(), last, "stable without changes");
@@ -1331,8 +1331,8 @@ mod hyperlink_tests {
         changed(&app, "a dialog");
     }
 
-    #[test]
-    fn pane_hyperlinks_are_recorded_at_final_screen_offsets_for_two_panes() {
+    // app-test #[test]
+    pub fn pane_hyperlinks_are_recorded_at_final_screen_offsets_for_two_panes() {
         let app = FactoryApp::for_test();
         let mut left = Pane::director("left", 1, 20).unwrap();
         let mut right = Pane::director("right", 1, 20).unwrap();
@@ -1377,8 +1377,8 @@ mod hyperlink_tests {
         assert_eq!(hyperlinks.get(&(0, 0)), None);
     }
 
-    #[test]
-    fn pane_hyperlinks_record_row_offsets_and_clip_to_area_width() {
+    // app-test #[test]
+    pub fn pane_hyperlinks_record_row_offsets_and_clip_to_area_width() {
         let app = FactoryApp::for_test();
         let mut pane = Pane::director("pane", 3, 20).unwrap();
         pane.feed(b"plain\r\n\x1b]8;;https://row.example\x1b\\linked\x1b]8;;\x1b\\")
@@ -1410,8 +1410,8 @@ mod hyperlink_tests {
         assert_eq!(hyperlinks.get(&(5, 7)), None);
     }
 
-    #[test]
-    fn overlay_pruning_removes_links_from_covered_cells_before_backend_emit() {
+    // app-test #[test]
+    pub fn overlay_pruning_removes_links_from_covered_cells_before_backend_emit() {
         let app = FactoryApp::for_test();
         let map = app.full_pane_hyperlink_map();
         {
@@ -1438,8 +1438,8 @@ mod hyperlink_tests {
         assert!(output.contains("https://visible.example"));
     }
 
-    #[test]
-    fn full_and_compact_hyperlink_maps_are_independent() {
+    // app-test #[test]
+    pub fn full_and_compact_hyperlink_maps_are_independent() {
         let app = FactoryApp::for_test();
         let full = app.full_pane_hyperlink_map();
         let compact = app.compact_pane_hyperlink_map();
@@ -1497,7 +1497,7 @@ fn format_elapsed(created_at: chrono::DateTime<chrono::Utc>) -> String {
     format!("{hours:02}:{minutes:02}")
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use cas_factory::TaskSummary;
@@ -1531,8 +1531,8 @@ mod tests {
             .join("")
     }
 
-    #[test]
-    fn identity_header_renders_session_epic_branch_elapsed_and_worker_count() {
+    // app-test #[test]
+    pub fn identity_header_renders_session_epic_branch_elapsed_and_worker_count() {
         let mut app = FactoryApp::for_test();
         app.factory_session = Some("session-alpha".to_string());
         app.session_created_at = Some(chrono::Utc::now() - chrono::TimeDelta::minutes(125));
@@ -1562,8 +1562,8 @@ mod tests {
         assert!(text.contains("2 workers"));
     }
 
-    #[test]
-    fn identity_header_hides_below_height_threshold() {
+    // app-test #[test]
+    pub fn identity_header_hides_below_height_threshold() {
         let mut app = FactoryApp::for_test();
         app.factory_session = Some("session-alpha".to_string());
         app.worker_names = vec!["worker-one".to_string()];
@@ -1576,8 +1576,8 @@ mod tests {
         assert!(!text.contains("session-alpha"));
     }
 
-    #[test]
-    fn identity_header_degrades_without_focused_epic() {
+    // app-test #[test]
+    pub fn identity_header_degrades_without_focused_epic() {
         let mut app = FactoryApp::for_test();
         app.factory_session = Some("session-beta".to_string());
         app.worker_names = vec!["worker-one".to_string(), "worker-two".to_string()];
@@ -1599,8 +1599,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn focused_pane_cursor_is_forwarded_to_the_host_terminal() {
+    // app-test #[test]
+    pub fn focused_pane_cursor_is_forwarded_to_the_host_terminal() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1636,8 +1636,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn hosted_cursor_matches_raw_ghostty_position_after_pane_resize() {
+    // app-test #[test]
+    pub fn hosted_cursor_matches_raw_ghostty_position_after_pane_resize() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1683,8 +1683,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn hidden_child_cursor_stays_hidden_on_the_host() {
+    // app-test #[test]
+    pub fn hidden_child_cursor_stays_hidden_on_the_host() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1705,8 +1705,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn modal_overlay_suppresses_host_cursor() {
+    // app-test #[test]
+    pub fn modal_overlay_suppresses_host_cursor() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1727,8 +1727,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sidecar_focus_suppresses_host_cursor() {
+    // app-test #[test]
+    pub fn sidecar_focus_suppresses_host_cursor() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1749,8 +1749,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sidecar_focus_hides_host_cursor_after_focus_transition() {
+    // app-test #[test]
+    pub fn sidecar_focus_hides_host_cursor_after_focus_transition() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1805,8 +1805,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn compact_supervisor_cursor_uses_borderless_content_origin() {
+    // app-test #[test]
+    pub fn compact_supervisor_cursor_uses_borderless_content_origin() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1833,8 +1833,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn focused_cursor_survives_pane_and_host_resize() {
+    // app-test #[test]
+    pub fn focused_cursor_survives_pane_and_host_resize() {
         use crate::factory::buffer_backend::BufferBackend;
         use cas_mux::Pane;
 
@@ -1881,8 +1881,8 @@ mod tests {
     /// shipped a hotfix for a char-boundary panic in a sibling truncation
     /// helper (1ba84f1), an untested truncation function that runs on
     /// arbitrary (including multi-byte) task titles is a real gap.
-    #[test]
-    fn truncate_chars_below_and_at_threshold_returns_unchanged() {
+    // app-test #[test]
+    pub fn truncate_chars_below_and_at_threshold_returns_unchanged() {
         assert_eq!(truncate_chars("short", 28), "short");
         let exact = "exactly28characterslong!!!!!";
         assert_eq!(
@@ -1893,8 +1893,8 @@ mod tests {
         assert_eq!(truncate_chars(exact, 28), exact);
     }
 
-    #[test]
-    fn truncate_chars_over_threshold_truncates_with_unified_ellipsis() {
+    // app-test #[test]
+    pub fn truncate_chars_over_threshold_truncates_with_unified_ellipsis() {
         // max_chars=28, kept prefix is (max_chars - 3) chars + "..."
         // (cas-eb7f: unified with crate::widgets::utils::truncate's
         // "..." convention, not the old single "…" glyph).
@@ -1910,16 +1910,16 @@ mod tests {
     /// Multi-byte content must truncate on a char boundary, not a byte
     /// index — the exact failure mode of the sibling hotfix (1ba84f1) this
     /// finding referenced.
-    #[test]
-    fn truncate_chars_multibyte_content_does_not_panic_or_split_a_char() {
+    // app-test #[test]
+    pub fn truncate_chars_multibyte_content_does_not_panic_or_split_a_char() {
         let title = "日本語のタイトルがとても長い場合のテスト"; // multi-byte, > 10 chars
         let truncated = truncate_chars(title, 10);
         assert_eq!(truncated.chars().count(), 10);
         assert!(truncated.ends_with("..."));
     }
 
-    #[test]
-    fn truncate_chars_max_chars_at_ellipsis_width_returns_bare_ellipsis() {
+    // app-test #[test]
+    pub fn truncate_chars_max_chars_at_ellipsis_width_returns_bare_ellipsis() {
         assert_eq!(truncate_chars("a much longer title than this", 3), "...");
     }
 
@@ -1927,8 +1927,8 @@ mod tests {
     /// never exceed `max_chars` — a bare "..." (3 chars) used to be
     /// returned unconditionally, silently overflowing the caller's budget
     /// by up to 3 characters.
-    #[test]
-    fn truncate_chars_below_ellipsis_width_never_exceeds_max_chars() {
+    // app-test #[test]
+    pub fn truncate_chars_below_ellipsis_width_never_exceeds_max_chars() {
         let long = "a much longer title than this";
 
         let t2 = truncate_chars(long, 2);
@@ -1944,8 +1944,8 @@ mod tests {
         assert_eq!(t0, "");
     }
 
-    #[test]
-    fn role_tags_identify_every_supported_backend() {
+    // app-test #[test]
+    pub fn role_tags_identify_every_supported_backend() {
         for (cli, backend) in [
             (cas_mux::SupervisorCli::Claude, "cc"),
             (cas_mux::SupervisorCli::Codex, "codex"),

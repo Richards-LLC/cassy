@@ -511,13 +511,13 @@ pub fn evidence_merged_close_blocked(
         .filter(|merged| merged.target_branch == target_branch)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use crate::factory::director::SupervisorStallDetector;
 
-    #[test]
-    fn cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips() {
+    // app-test #[test]
+    pub fn cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips() {
         let cache = DeliveryContainmentCache::default();
         let computations = std::cell::Cell::new(0);
         let compute = |result| {
@@ -566,8 +566,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cas_7809_stall_only_names_this_factorys_deliveries() {
+    // app-test #[test]
+    pub fn cas_7809_stall_only_names_this_factorys_deliveries() {
         use crate::factory::director::{
             SupervisorActionableState, supervisor_actionable_state_with_classifiers,
         };
@@ -737,8 +737,8 @@ mod tests {
     /// Review round 1, M1: the stall check joins store facts (read lane) with
     /// git evidence (external lane) in memory. Missing or mismatched git
     /// evidence is pending, never "merge now"; a store hold decides alone.
-    #[test]
-    fn c2_evidence_joins_store_facts_with_git_evidence() {
+    // app-test #[test]
+    pub fn c2_evidence_joins_store_facts_with_git_evidence() {
         let mut facts = ParkedFactsMap::new();
         facts.insert("cas-a".into(), parked("cas-a", "wa", None));
         facts.insert("cas-b".into(), parked("cas-b", "wb", None));

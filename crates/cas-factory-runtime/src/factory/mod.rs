@@ -64,7 +64,7 @@ pub use app::provisioning::run_internal_provisioner;
 #[doc(hidden)]
 pub use app::provisioning::launch_provisioner_for_test;
 pub use app::render_and_ops::epic_workers::{enqueue_context_resume_brief, preflight_spawn_base, spawn_worktree_repo_root};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use app::render_and_ops::epic_workers::{
     WorkerRetirement, assign_task_to_new_worker_with_review, settle_retired_worker_bindings,
 };
@@ -73,11 +73,11 @@ mod buffer_backend;
 mod client;
 pub mod daemon;
 pub mod director;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use director::{run_worker_health_probe, WorkerHealthRequest};
 pub use director::{effective_stall_threshold_secs, notes_await_decision, SUPERVISOR_STALL_REFIRE_SECS};
 pub use director::DirectorData;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use director::delivery_marked_ready;
 pub use director::{enqueue_external_message, enqueue_external_message_for_session, external_response_hint};
 pub mod cgroup;
@@ -129,7 +129,7 @@ pub fn session_metadata_path_named(session: &str) -> std::path::PathBuf {
 }
 // cas-bd9d: the parity conformance gate drives these launch intro-prompt paths.
 pub use app::{FactoryApp, FactoryConfig};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use app::{queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt};
 pub use boot::{BootConfig, run_boot_screen_client};
 pub use client::{
@@ -160,7 +160,7 @@ pub use protocol::{
     WorkChangedFile, WorkChangedFiles, WorkLineCounts, daemon_capabilities, valid_secret_name,
 };
 pub use renderer::{FactoryViewMode, MissionControlFocus};
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
 pub use session::session_fixtures;
 pub use session::{
     SessionInfo, SessionManager, SessionEndOutcome, create_metadata, daemon_log_path, daemon_trace_log_path,

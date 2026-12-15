@@ -76,8 +76,8 @@ fn fixture(
     (temp, daemon, queue, row)
 }
 
-#[tokio::test]
-async fn cas_031e_normal_probe_runs_under_enforced_daemon_step() {
+// app-test #[tokio::test]
+pub async fn cas_031e_normal_probe_runs_under_enforced_daemon_step() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(true);
     let root = daemon.app.cas_dir().to_path_buf();
@@ -107,8 +107,8 @@ async fn cas_031e_normal_probe_runs_under_enforced_daemon_step() {
     );
 }
 
-#[tokio::test]
-async fn cas_031e_poison_idle_probe_runs_under_enforced_daemon_step() {
+// app-test #[tokio::test]
+pub async fn cas_031e_poison_idle_probe_runs_under_enforced_daemon_step() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(false);
     let root = daemon.app.cas_dir().to_path_buf();
@@ -158,9 +158,9 @@ async fn cas_031e_poison_idle_probe_runs_under_enforced_daemon_step() {
     );
 }
 
-#[test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-fn cas_031e_old_probe_read_panics_under_enforcement_control() {
+// app-test #[test]
+// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+pub fn cas_031e_old_probe_read_panics_under_enforcement_control() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, daemon, _queue, _row) = fixture(true);
     let progress = loop_watchdog::LoopProgress::new();
@@ -175,8 +175,8 @@ fn cas_031e_old_probe_read_panics_under_enforcement_control() {
     );
 }
 
-#[tokio::test]
-async fn cas_031e_superseded_message_discards_its_held_probe_result() {
+// app-test #[tokio::test]
+pub async fn cas_031e_superseded_message_discards_its_held_probe_result() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(true);
     let root = daemon.app.cas_dir().to_path_buf();
@@ -251,8 +251,8 @@ async fn cas_031e_superseded_message_discards_its_held_probe_result() {
     );
 }
 
-#[tokio::test]
-async fn cas_cc89_whole_poison_sweep_runs_under_enforced_daemon_step() {
+// app-test #[tokio::test]
+pub async fn cas_cc89_whole_poison_sweep_runs_under_enforced_daemon_step() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);
     let inbox = setup_pointer(&mut daemon, queue.as_ref(), row, temp.path(), &mut env).await;
@@ -346,9 +346,9 @@ async fn cas_cc89_whole_poison_sweep_runs_under_enforced_daemon_step() {
     );
 }
 
-#[test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-fn cas_cc89_old_completion_read_panics_under_enforcement_control() {
+// app-test #[test]
+// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+pub fn cas_cc89_old_completion_read_panics_under_enforcement_control() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, daemon, _queue, _row) = fixture(false);
     let progress = loop_watchdog::LoopProgress::new();
@@ -434,8 +434,8 @@ async fn setup_pointer(
         .join("inboxes/worker-a.json")
 }
 
-#[tokio::test]
-async fn cas_cc89_pointer_failure_releases_claim_and_retry_delivers_once() {
+// app-test #[tokio::test]
+pub async fn cas_cc89_pointer_failure_releases_claim_and_retry_delivers_once() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);
     let inbox = setup_pointer(&mut daemon, queue.as_ref(), row, temp.path(), &mut env).await;
@@ -511,8 +511,8 @@ async fn cas_cc89_pointer_failure_releases_claim_and_retry_delivers_once() {
     );
 }
 
-#[tokio::test]
-async fn cas_cc89_idle_validation_discards_acked_replaced_and_dead_rows() {
+// app-test #[tokio::test]
+pub async fn cas_cc89_idle_validation_discards_acked_replaced_and_dead_rows() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for change in ["ack", "replace", "death"] {
         let (_temp, mut daemon, queue, row) = fixture(false);
@@ -595,8 +595,8 @@ async fn cas_cc89_idle_validation_discards_acked_replaced_and_dead_rows() {
     }
 }
 
-#[tokio::test]
-async fn cas_cc89_slow_flag_revalidation_does_not_hold_the_store_writer() {
+// app-test #[tokio::test]
+pub async fn cas_cc89_slow_flag_revalidation_does_not_hold_the_store_writer() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(false);
     let root = daemon.app.cas_dir().to_path_buf();
@@ -665,8 +665,8 @@ async fn cas_cc89_slow_flag_revalidation_does_not_hold_the_store_writer() {
     );
 }
 
-#[tokio::test]
-async fn cas_cc89_reset_cancels_a_claimed_pointer_before_file_delivery() {
+// app-test #[tokio::test]
+pub async fn cas_cc89_reset_cancels_a_claimed_pointer_before_file_delivery() {
     for acknowledged in [false, true] {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, mut daemon, queue, row) = fixture(false);
@@ -735,8 +735,8 @@ async fn cas_cc89_reset_cancels_a_claimed_pointer_before_file_delivery() {
     }
 }
 
-#[tokio::test]
-async fn cas_cc89_shutdown_releases_a_pointer_claim_waiting_on_the_writer() {
+// app-test #[tokio::test]
+pub async fn cas_cc89_shutdown_releases_a_pointer_claim_waiting_on_the_writer() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);
     let _inbox = setup_pointer(&mut daemon, queue.as_ref(), row, temp.path(), &mut env).await;
@@ -767,9 +767,9 @@ async fn cas_cc89_shutdown_releases_a_pointer_claim_waiting_on_the_writer() {
     assert!(daemon.queue_jobs.poison_jobs.pointers.is_empty());
 }
 
-#[test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-fn cas_cc89_old_sweep_shape_panics_under_enforcement_control() {
+// app-test #[test]
+// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+pub fn cas_cc89_old_sweep_shape_panics_under_enforcement_control() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, daemon, queue, _row) = fixture(false);
     let progress = loop_watchdog::LoopProgress::new();
@@ -780,8 +780,8 @@ fn cas_cc89_old_sweep_shape_panics_under_enforcement_control() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn cas_cc89_stopped_worker_does_not_starve_pointer_or_bounce() {
+// app-test #[tokio::test]
+pub async fn cas_cc89_stopped_worker_does_not_starve_pointer_or_bounce() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);
     let inbox = setup_pointer(&mut daemon, queue.as_ref(), row, temp.path(), &mut env).await;

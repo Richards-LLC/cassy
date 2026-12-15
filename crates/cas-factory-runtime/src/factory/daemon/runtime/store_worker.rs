@@ -382,12 +382,12 @@ pub fn spawn_task_sync_reconcile(
         .ok()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn jobs_run_in_order_off_the_caller_thread() {
+    // app-test #[test]
+    pub fn jobs_run_in_order_off_the_caller_thread() {
         let worker = StoreWorker::start();
         let caller = std::thread::current().id();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -406,8 +406,8 @@ mod tests {
     /// real prompt-queue delivery ack and a `supervisor_injected` event row
     /// hit a held SQLite write lock under a spent budget, are deferred, and
     /// land once the lock is released.
-    #[test]
-    fn writes_past_the_budget_are_deferred_and_land_after_the_lock_clears() {
+    // app-test #[test]
+    pub fn writes_past_the_budget_are_deferred_and_land_after_the_lock_clears() {
         use cas_store::{EventStore, PromptQueueStore};
         let dir = tempfile::tempdir().unwrap();
         let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -474,8 +474,8 @@ mod tests {
     /// cas-7678: gabber write jobs waited minutes for the store writer, and
     /// the trace named only the waiter. A job that holds the writer past 1 s
     /// is logged with its label; a quick one is not.
-    #[test]
-    fn a_job_that_holds_the_writer_past_a_second_logs_its_label() {
+    // app-test #[test]
+    pub fn a_job_that_holds_the_writer_past_a_second_logs_its_label() {
         use std::io::{Read, Seek};
         let mut log = tempfile::tempfile().unwrap();
         let capture = log.try_clone().unwrap();
@@ -503,8 +503,8 @@ mod tests {
 
     /// cas-1da2: a hold spent waiting for a foreign `BEGIN IMMEDIATE` lock is
     /// logged as acquire wait, apart from the job's own work.
-    #[test]
-    fn a_hold_spent_waiting_for_the_write_lock_logs_the_acquire_wait() {
+    // app-test #[test]
+    pub fn a_hold_spent_waiting_for_the_write_lock_logs_the_acquire_wait() {
         use std::io::{Read, Seek};
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("lock.db");
@@ -548,8 +548,8 @@ mod tests {
         assert!(field("work_ms") < 1000, "{text}");
     }
 
-    #[test]
-    fn unique_jobs_do_not_pile_up() {
+    // app-test #[test]
+    pub fn unique_jobs_do_not_pile_up() {
         let worker = StoreWorker::start();
         let (release, gate) = channel::<()>();
         assert!(worker.submit_unique("drain", move || {

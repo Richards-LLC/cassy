@@ -60,12 +60,12 @@ pub struct WorkerSpawnResult {
 #[error("{0}")]
 struct SpawnAdmissionError(String);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SPAWN_AVAILABLE_BYTES_FOR_TEST: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::factory) fn with_spawn_available_bytes_for_test<T>(available: u64, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<u64>);
     impl Drop for Restore {
@@ -110,7 +110,7 @@ fn admit_spawn_filesystem(worktree_path: &Path, min_free_gib: u32) -> anyhow::Re
             ))
         })?
         .available_bytes;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let available = SPAWN_AVAILABLE_BYTES_FOR_TEST.get().unwrap_or(available);
     let floor = u64::from(min_free_gib) * 1024 * 1024 * 1024;
     if available < floor {

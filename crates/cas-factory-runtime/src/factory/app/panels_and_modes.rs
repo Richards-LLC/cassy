@@ -1059,7 +1059,7 @@ impl FactoryApp {
     // Render/operation methods are split into app_render_and_ops.rs
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use cas_factory::TaskSummary;
@@ -1086,8 +1086,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn get_epic_at_display_index_uses_current_epic_scoped_mapping() {
+    // app-test #[test]
+    pub fn get_epic_at_display_index_uses_current_epic_scoped_mapping() {
         let mut app = FactoryApp::for_test();
         app.current_epic_id = Some("cas-focused".to_string());
         app.director_data = DirectorData {

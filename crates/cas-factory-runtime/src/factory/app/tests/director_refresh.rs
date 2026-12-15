@@ -87,8 +87,8 @@ fn epic_summary(id: &str, title: &str, status: TaskStatus) -> TaskSummary {
 /// `epic_tasks` itself rather than trusting it's already non-closed, or
 /// a task blocked by an already-closed epic stays gated forever (over-
 /// excluding a task `TaskStore::list_ready()` would correctly show ready).
-#[test]
-fn test_a91b_non_closed_task_ids_excludes_closed_epics() {
+// app-test #[test]
+pub fn test_a91b_non_closed_task_ids_excludes_closed_epics() {
     let data = DirectorData {
         ready_tasks: vec![],
         in_progress_tasks: vec![],
@@ -177,8 +177,8 @@ mod task_belongs_to_current_session_tests {
     /// EITHER lookup set (e.g. a worker that just crashed/reconnected).
     /// Epic membership alone must be sufficient — assignee format must
     /// never exclude an epic-tagged in-progress task.
-    #[test]
-    fn epic_tagged_task_is_visible_regardless_of_assignee_shape() {
+    // app-test #[test]
+    pub fn epic_tagged_task_is_visible_regardless_of_assignee_shape() {
         let t = task(Some("cas-ff98"), Some("sess-id-abc123"));
         assert!(task_belongs_to_current_session(
             &t,
@@ -194,8 +194,8 @@ mod task_belongs_to_current_session_tests {
     /// the root cause of the false "has closed task" broadcast in
     /// cas-9eae: the task disappeared from the director's tracked set
     /// while still genuinely `InProgress`.
-    #[test]
-    fn epic_less_task_visible_via_session_id_assignee() {
+    // app-test #[test]
+    pub fn epic_less_task_visible_via_session_id_assignee() {
         let t = task(None, Some("sess-id-abc123"));
         assert!(task_belongs_to_current_session(
             &t,
@@ -208,8 +208,8 @@ mod task_belongs_to_current_session_tests {
     /// Same read-race case, but assignee is display-name keyed (legacy
     /// manual assignment path) — must still be visible via
     /// `allowed_names`.
-    #[test]
-    fn epic_less_task_visible_via_display_name_assignee() {
+    // app-test #[test]
+    pub fn epic_less_task_visible_via_display_name_assignee() {
         let t = task(None, Some("swift-fox"));
         assert!(task_belongs_to_current_session(
             &t,
@@ -222,8 +222,8 @@ mod task_belongs_to_current_session_tests {
     /// Negative control: no epic link and an assignee absent from both
     /// lookup sets (cross-project leakage / a worker from a different
     /// session) must stay excluded.
-    #[test]
-    fn epic_less_task_with_unknown_assignee_is_excluded() {
+    // app-test #[test]
+    pub fn epic_less_task_with_unknown_assignee_is_excluded() {
         let t = task(None, Some("sess-id-other-session"));
         assert!(!task_belongs_to_current_session(
             &t,
@@ -236,8 +236,8 @@ mod task_belongs_to_current_session_tests {
     /// Negative control: task belongs to a DIFFERENT epic than the one
     /// currently tracked — must stay excluded even if the assignee is a
     /// current-session worker (prevents cross-epic task leakage).
-    #[test]
-    fn task_tagged_to_a_different_epic_is_excluded() {
+    // app-test #[test]
+    pub fn task_tagged_to_a_different_epic_is_excluded() {
         let t = task(Some("cas-other-epic"), Some("sess-id-abc123"));
         assert!(!task_belongs_to_current_session(
             &t,
@@ -249,8 +249,8 @@ mod task_belongs_to_current_session_tests {
 
     /// Negative control: no epic link and no assignee at all — nothing
     /// to match against, must stay excluded.
-    #[test]
-    fn epic_less_unassigned_task_is_excluded() {
+    // app-test #[test]
+    pub fn epic_less_unassigned_task_is_excluded() {
         let t = task(None, None);
         assert!(!task_belongs_to_current_session(
             &t,
@@ -261,8 +261,8 @@ mod task_belongs_to_current_session_tests {
     }
 }
 
-#[test]
-fn epic_state_update_before_filter_retains_new_epic_tasks() {
+// app-test #[test]
+pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
     use cas_factory::{EpicState, TaskSummary};
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -413,8 +413,8 @@ fn epic_state_update_before_filter_retains_new_epic_tasks() {
 /// other-epic task. Second half proves the fix: feeding it the
 /// preserved unfiltered snapshot (what `FactoryApp.unfiltered_director_data`
 /// now holds) does not.
-#[test]
-fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
+// app-test #[test]
+pub fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
     use super::{DirectorEvent, DirectorEventDetector};
 
     let tracked_epic = "epic-604d";
@@ -497,8 +497,8 @@ fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
 /// `unfiltered_director_data` — the canonical snapshot that change
 /// detection and the `TaskCompleted` safety net rely on to see tasks
 /// belonging to a second epic worked concurrently in the same session.
-#[test]
-fn cas_dbbe_filter_leaves_unfiltered_snapshot_untouched() {
+// app-test #[test]
+pub fn cas_dbbe_filter_leaves_unfiltered_snapshot_untouched() {
     use cas_factory::EpicState;
 
     let tracked_epic = "epic-604d";
@@ -558,8 +558,8 @@ fn cas_dbbe_filter_leaves_unfiltered_snapshot_untouched() {
 /// ready/in-progress tasks are also included; an epic with no branch is
 /// silently dropped; an epic_tasks entry not referenced by anything
 /// (current epic, ready, or in-progress) is excluded.
-#[test]
-fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epics_with_branches() {
+// app-test #[test]
+pub fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epics_with_branches() {
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -640,8 +640,8 @@ fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epics_wi
 /// Duplicate references (current_epic_id also referenced by a ready
 /// task's `epic` field) must not produce a duplicate entry — the
 /// underlying HashSet dedupes before the epic_tasks filter runs.
-#[test]
-fn branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_a_task() {
+// app-test #[test]
+pub fn branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_a_task() {
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -706,8 +706,8 @@ fn branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_a_ta
 ///
 /// Uses the canonical `TestEnvGuard` to override `HOME`, so parallel tests
 /// cannot interleave process-global environment writes.
-#[test]
-fn set_factory_session_handles_missing_malformed_and_valid_created_at() {
+// app-test #[test]
+pub fn set_factory_session_handles_missing_malformed_and_valid_created_at() {
     use crate::factory::protocol::{AgentInfo, SessionMetadata};
 
     fn sample_metadata(name: &str, created_at: &str) -> SessionMetadata {
@@ -803,8 +803,8 @@ fn set_factory_session_handles_missing_malformed_and_valid_created_at() {
 /// cas-60dd: exercise the production bridge between the supervisor's
 /// persisted control state and the detector's live hold gate. Direct
 /// detector tests alone cannot prove the MCP-written state is consumed.
-#[test]
-fn session_worker_holds_reconcile_into_detector_and_clear_on_removal() {
+// app-test #[test]
+pub fn session_worker_holds_reconcile_into_detector_and_clear_on_removal() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let session = "worker-hold-reconcile";
@@ -870,8 +870,8 @@ fn session_worker_holds_reconcile_into_detector_and_clear_on_removal() {
 /// A normal worker shutdown deletes the agent row before its final
 /// director refresh and reminder cleanup. The pre-shutdown ID must survive
 /// that order so its held reminder is cancelled.
-#[test]
-fn normal_worker_shutdown_cancels_held_reminder_after_agent_deletion() {
+// app-test #[test]
+pub fn normal_worker_shutdown_cancels_held_reminder_after_agent_deletion() {
     use crate::store::{ReminderStore, ReminderTriggerType};
     use crate::types::{Agent, AgentRole};
 
@@ -980,8 +980,8 @@ fn normal_worker_shutdown_cancels_held_reminder_after_agent_deletion() {
 
 /// Same-name cache entries from another factory session must not release
 /// that session's held reminders.
-#[test]
-fn worker_removal_does_not_cancel_same_named_foreign_session_reminder() {
+// app-test #[test]
+pub fn worker_removal_does_not_cancel_same_named_foreign_session_reminder() {
     use crate::store::{ReminderStore, ReminderTriggerType};
     use crate::types::{Agent, AgentRole};
 
@@ -1052,8 +1052,8 @@ fn worker_removal_does_not_cancel_same_named_foreign_session_reminder() {
 }
 
 /// A session shutdown cancels every held worker's reminders.
-#[test]
-fn session_shutdown_cancels_held_workers_reminders_cas_5f4b() {
+// app-test #[test]
+pub fn session_shutdown_cancels_held_workers_reminders_cas_5f4b() {
     use crate::types::{Agent, AgentRole};
 
     let project = tempfile::tempdir().unwrap();
@@ -1085,8 +1085,8 @@ fn session_shutdown_cancels_held_workers_reminders_cas_5f4b() {
 /// A hold update touches session metadata, not cas.db. The ordinary
 /// unchanged-DB refresh must still synchronize it before the detector can
 /// produce its next idle event.
-#[test]
-fn unchanged_db_refresh_reconciles_worker_holds_before_idle_detection() {
+// app-test #[test]
+pub fn unchanged_db_refresh_reconciles_worker_holds_before_idle_detection() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
@@ -1129,8 +1129,8 @@ fn unchanged_db_refresh_reconciles_worker_holds_before_idle_detection() {
 /// cas-3b16 (C2 review round 2, L1): the session metadata the hold gate
 /// and the supervisor-stall check use is read by the snapshot job. The
 /// loop applies that read; it never reads the file itself.
-#[test]
-fn c3b16_snapshot_applies_the_session_metadata_its_job_read() {
+// app-test #[test]
+pub fn c3b16_snapshot_applies_the_session_metadata_its_job_read() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
@@ -1181,13 +1181,13 @@ fn c3b16_snapshot_applies_the_session_metadata_its_job_read() {
 /// The next snapshot read re-resolves it off the loop, the loop adopts it
 /// as the project scope, and the pinned epic of the corrected project
 /// replaces the old project's in-progress epic, without a restart.
-#[test]
-fn df315_corrected_identity_rescopes_the_live_factory_to_its_pinned_epic() {
+// app-test #[test]
+pub fn df315_corrected_identity_rescopes_the_live_factory_to_its_pinned_epic() {
     assert_corrected_identity_rescopes_the_live_factory(true);
 }
 
-#[test]
-fn df315_corrected_identity_rescopes_the_unattended_factory_to_its_pinned_epic() {
+// app-test #[test]
+pub fn df315_corrected_identity_rescopes_the_unattended_factory_to_its_pinned_epic() {
     assert_corrected_identity_rescopes_the_live_factory(false);
 }
 
@@ -1252,8 +1252,8 @@ fn assert_corrected_identity_rescopes_the_live_factory(viewers_attached: bool) {
 /// registered agents (session mappings, phantom panes) and the session's
 /// epic focus arrive with the snapshot job, and a phantom pane's teardown
 /// request waits to be queued off the loop.
-#[test]
-fn c4491f_applying_a_snapshot_reads_no_store_on_the_loop() {
+// app-test #[test]
+pub fn c4491f_applying_a_snapshot_reads_no_store_on_the_loop() {
     use cas_store::{lane_guard, wait_budget};
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
@@ -1346,8 +1346,8 @@ fn spawn_cat_worker_pane(pty_id: &str, pane_id: &str) -> Option<cas_mux::Pane> {
 /// sync, and asserts the Worker pane's title changed while the Director
 /// pane's did not — proving the wiring (not just that *a* title update
 /// happened somewhere).
-#[test]
-fn sync_worker_pane_branch_titles_only_touches_worker_panes() {
+// app-test #[test]
+pub fn sync_worker_pane_branch_titles_only_touches_worker_panes() {
     let Some(mut worker_pane) = spawn_cat_worker_pane("test-worker-1", "worker-1") else {
         eprintln!("skipping: `cat`/PTY-backed pane unavailable in this environment");
         return;
@@ -1403,8 +1403,8 @@ fn sync_worker_pane_branch_titles_only_touches_worker_panes() {
 /// real `FactoryApp`/focused pane to prove the wiring itself. Placed
 /// here (not in status_bar.rs) because `FactoryApp`'s `project_dir` and
 /// `branch_visibility` fields are private to this module.
-#[test]
-fn render_status_bar_surfaces_focused_worker_pane_branch_label() {
+// app-test #[test]
+pub fn render_status_bar_surfaces_focused_worker_pane_branch_label() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -1447,8 +1447,8 @@ fn render_status_bar_surfaces_focused_worker_pane_branch_label() {
 /// the operator's call, not a stall; only the focused epic's exit steps
 /// (merge, then assembly) wake a silent supervisor, and a covering
 /// reminder or open operator ask still quiets them.
-#[test]
-fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
+// app-test #[test]
+pub fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     use cas_store::{AgentStore, ReminderStore, TaskStore};
     use cas_types::{Agent, AgentRole, Dependency, DependencyType};
     use crate::factory::director::{DirectorStores, SupervisorActionableState, SupervisorStallTracker};
@@ -1596,8 +1596,8 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
 /// waited on the operator's answer and stop. Ready work still wakes a
 /// supervisor alone in its factory (cas-47d4), but not while the operator
 /// holds the next move.
-#[test]
-fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
+// app-test #[test]
+pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     use cas_store::TaskStore;
     use crate::factory::director::{DirectorStores, SupervisorActionableState, SupervisorStallTracker};
 
@@ -1710,8 +1710,8 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     ));
 }
 
-#[test]
-fn preserves_previous_changes_when_git_refresh_not_due() {
+// app-test #[test]
+pub fn preserves_previous_changes_when_git_refresh_not_due() {
     let previous = data_with_changes(
         true,
         vec![SourceChangesInfo {
@@ -1738,8 +1738,8 @@ fn preserves_previous_changes_when_git_refresh_not_due() {
     assert_eq!(merged.changes[0].source_name, "main");
 }
 
-#[test]
-fn keeps_loaded_changes_when_git_refresh_is_due() {
+// app-test #[test]
+pub fn keeps_loaded_changes_when_git_refresh_is_due() {
     let previous = data_with_changes(true, Vec::new());
     let loaded_with_git = data_with_changes(
         true,

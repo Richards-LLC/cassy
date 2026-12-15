@@ -1,5 +1,5 @@
-#[test]
-fn gh1119_one_stall_notice_per_recipient_episode() {
+// app-test #[test]
+pub fn gh1119_one_stall_notice_per_recipient_episode() {
     let temp = tempfile::TempDir::new().unwrap();
     let dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut sender = cas_types::Agent::new_with_role(

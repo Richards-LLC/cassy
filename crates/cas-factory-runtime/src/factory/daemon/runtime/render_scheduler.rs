@@ -248,7 +248,7 @@ impl RenderScheduler {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
@@ -276,8 +276,8 @@ mod tests {
     /// 200 writes/s (the acceptance criterion's fake panes).
     const PASS_200_PER_SEC: Duration = Duration::from_millis(5);
 
-    #[test]
-    fn flv2_output_frames_capped() {
+    // app-test #[test]
+    pub fn flv2_output_frames_capped() {
         let caps = RenderCaps::default();
         let mut scheduler = RenderScheduler::new(caps);
         let start = Instant::now();
@@ -325,8 +325,8 @@ mod tests {
         assert!(frames.len() <= 9, "{} frames at max_fps 8", frames.len());
     }
 
-    #[test]
-    fn flv2_unfocused_frames_capped() {
+    // app-test #[test]
+    pub fn flv2_unfocused_frames_capped() {
         let caps = RenderCaps::default();
         let mut scheduler = RenderScheduler::new(caps);
         let start = Instant::now();
@@ -348,8 +348,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn flv2_invisible_pane_output_sends_no_frame() {
+    // app-test #[test]
+    pub fn flv2_invisible_pane_output_sends_no_frame() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
         let frames = run_second(&mut scheduler, start, PASS_236_PER_SEC, |s, now| {
@@ -368,8 +368,8 @@ mod tests {
         assert_eq!(scheduler.take_frame(start), None);
     }
 
-    #[test]
-    fn flv2_input_frame_precedes_output_frame() {
+    // app-test #[test]
+    pub fn flv2_input_frame_precedes_output_frame() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
         // An output frame was just drawn, so the next one is 66 ms away.
@@ -467,8 +467,8 @@ mod tests {
     /// Three time-shifted copies reproduce the issue's three codex workers:
     /// the old rule gives ~33 frames/s while streaming, as the issue
     /// measured (30.4). The same numbers come from the artifact's replay.
-    #[test]
-    fn flv2_codex_trace_frames_before_after() {
+    // app-test #[test]
+    pub fn flv2_codex_trace_frames_before_after() {
         use PaneView::{Focused, Hidden, Unfocused};
         assert_eq!(replay_codex_trace(&[(Focused, 0)]), (478, 356));
         assert_eq!(replay_codex_trace(&[(Unfocused, 0)]), (478, 201));
@@ -481,8 +481,8 @@ mod tests {
 
     /// cas-77f39 review: output that stops still gets its frame once the
     /// cap window passes, with no new output to prompt it.
-    #[test]
-    fn flv2_trailing_output_frame_is_drawn_without_new_output() {
+    // app-test #[test]
+    pub fn flv2_trailing_output_frame_is_drawn_without_new_output() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
         scheduler.note_output("worker", PaneView::Focused, start);
@@ -527,8 +527,8 @@ mod tests {
     /// cas-77f39 review: switching focus to a pane that was off screen is
     /// input, so its frame is drawn in the same pass, and its output is then
     /// its echo.
-    #[test]
-    fn flv2_focus_switch_to_off_screen_pane_draws_at_once() {
+    // app-test #[test]
+    pub fn flv2_focus_switch_to_off_screen_pane_draws_at_once() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
         for i in 0..10 {
@@ -553,8 +553,8 @@ mod tests {
 
     /// cas-77f39 review: the spawn spinner animates at most 10 frames/s, not
     /// on every pass.
-    #[test]
-    fn flv2_spawning_animation_stays_under_10_fps() {
+    // app-test #[test]
+    pub fn flv2_spawning_animation_stays_under_10_fps() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
         let frames = run_second(&mut scheduler, start, Duration::from_millis(4), |s, now| {
@@ -588,8 +588,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn layout_changes_coalesce_within_16_ms() {
+    // app-test #[test]
+    pub fn layout_changes_coalesce_within_16_ms() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
         let frames = run_second(&mut scheduler, start, Duration::from_millis(4), |s, _| {

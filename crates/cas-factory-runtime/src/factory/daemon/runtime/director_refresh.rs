@@ -33,7 +33,7 @@
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Arc;
 
 use super::factory_jobs::{self, DeliverabilityBatch, FactoryJobOutput};
@@ -57,14 +57,14 @@ const MAX_DELIVERY_READ_RETRIES: u32 = 3;
 /// A gate a test holds every background read on, so a "slow" read finishes
 /// exactly when the test opens it instead of after a sleep (cas-3b16, review
 /// round 3, L-d).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 pub struct ReadGate {
     open: std::sync::Mutex<bool>,
     opened: std::sync::Condvar,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ReadGate {
     pub fn open(&self) {
         *self.open.lock().unwrap() = true;
@@ -85,16 +85,16 @@ impl ReadGate {
 #[derive(Clone, Default)]
 struct ReadHook {
     delay: Duration,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     gate: Option<Arc<ReadGate>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     delivery_entered: Option<std::sync::mpsc::SyncSender<()>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     panics: bool,
     /// Only the idle-worker liveness job dies (cas-4491f).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     liveness_panics: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     process_table: Option<fn() -> Box<dyn cas_runtime::agent_liveness::ProcessTable>>,
 }
 
@@ -106,7 +106,7 @@ impl ReadHook {
         if !self.delay.is_zero() {
             std::thread::sleep(self.delay);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             if what == "delivery read"
                 && let Some(entered) = &self.delivery_entered
@@ -260,16 +260,16 @@ pub struct DirectorRefresh {
     refresh_requested: bool,
     /// Test hook: give up in-flight jobs after this instead of
     /// [`factory_jobs::in_flight_timeout`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     timeout_override: Option<Duration>,
     /// Test hook run inside every background read.
     hook: ReadHook,
     /// Test hook: every delivery read comes back without fresh data; counts
     /// the reads.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     stale_delivery_reads: Option<Arc<std::sync::atomic::AtomicUsize>>,
     /// Late results ignored because their job was already given up (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub late_results_ignored: usize,
 }
 
@@ -344,37 +344,37 @@ impl DirectorRefresh {
             blocked_reconciled: HashMap::new(),
             idle_wake_relay_dropped: Default::default(),
             refresh_requested: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             timeout_override: None,
             hook: ReadHook::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             stale_delivery_reads: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             late_results_ignored: 0,
         }
     }
 
     /// Model a read job that dies without a result.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_panicking_reads(mut self) -> Self {
         self.hook.panics = true;
         self
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_panicking_reads(&mut self, panics: bool) {
         self.hook.panics = panics;
     }
 
     /// Model an idle-worker liveness job that dies without a result.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_failing_liveness(mut self) -> Self {
         self.hook.liveness_panics = true;
         self
     }
 
     /// Supply the OS process table on the real background snapshot lane.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_process_table(
         mut self,
         table: fn() -> Box<dyn cas_runtime::agent_liveness::ProcessTable>,
@@ -384,21 +384,21 @@ impl DirectorRefresh {
     }
 
     /// Model a slow store: every read sleeps `delay` first.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_read_delay(mut self, delay: Duration) -> Self {
         self.hook.delay = delay;
         self
     }
 
     /// Model a slow store deterministically: every read waits for `gate`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_read_gate(mut self, gate: Arc<ReadGate>) -> Self {
         self.hook.gate = Some(gate);
         self
     }
 
     /// Model a store whose delivery reads keep failing; counts them.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_stale_delivery_reads(
         mut self,
         reads: Arc<std::sync::atomic::AtomicUsize>,
@@ -409,7 +409,7 @@ impl DirectorRefresh {
 
     /// A late result for a job already given up was ignored.
     fn ignored_late(&mut self) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.late_results_ignored += 1;
         }
@@ -562,19 +562,19 @@ impl DirectorRefresh {
         self.delivery_backlog = events;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn timeout(&self, budget: Duration) -> Duration {
         self.timeout_override
             .unwrap_or_else(|| factory_jobs::in_flight_timeout(budget))
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn timeout(&self, budget: Duration) -> Duration {
         factory_jobs::in_flight_timeout(budget)
     }
 
     /// Model a short in-flight timeout.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout_override = Some(timeout);
         self
@@ -699,7 +699,7 @@ impl DirectorRefresh {
             factory_jobs::director_snapshot_spec(generation),
             move |stores: Option<&DirectorStores>| {
                 hook.run("snapshot read");
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(table) = hook.process_table {
                     return Box::new(FactoryJobOutput::DirectorSnapshot(
                         request.read_with_process_table(stores, table().as_ref()),
@@ -778,7 +778,7 @@ impl DirectorRefresh {
         // runs beside the read on the blocking lane, not on the read lane.
         let liveness = request.take_idle_liveness();
         let hook = self.hook.clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let stale_reads = self.stale_delivery_reads.clone();
         let generation = self.next_generation();
         self.delivery_events = events.clone();
@@ -786,7 +786,7 @@ impl DirectorRefresh {
         self.delivery.start(generation);
         let work = move |stores: Option<&DirectorStores>| -> Box<dyn std::any::Any + Send> {
                 hook.run("delivery read");
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(reads) = stale_reads {
                     reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     return Box::new(FactoryJobOutput::Delivery(
@@ -1062,14 +1062,14 @@ impl DirectorRefresh {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod slot_tests {
     use super::*;
 
     /// Review round 1, M2: a job given up after its timeout frees the slot,
     /// and its late result is ignored rather than applied over a newer one.
-    #[test]
-    fn c2_timed_out_job_frees_its_slot_and_its_late_result_is_ignored() {
+    // app-test #[test]
+    pub fn c2_timed_out_job_frees_its_slot_and_its_late_result_is_ignored() {
         let mut slot: Slot<&'static str> = Slot::default();
         slot.start(1);
         assert!(slot.busy());
@@ -1086,6 +1086,6 @@ mod slot_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "director_refresh_tests.rs"]
 mod tests;

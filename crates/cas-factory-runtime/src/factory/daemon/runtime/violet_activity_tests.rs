@@ -233,8 +233,8 @@ fn read(messages: &[(i64, i64, Option<&str>)]) -> Result<SweepRead, String> {
     })
 }
 
-#[test]
-fn mention_is_claimed_admitted_acked_and_wakes_the_supervisor_once() {
+// app-test #[test]
+pub fn mention_is_claimed_admitted_acked_and_wakes_the_supervisor_once() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -265,8 +265,8 @@ fn mention_is_claimed_admitted_acked_and_wakes_the_supervisor_once() {
     assert_eq!(fx.wakes().len(), 1);
 }
 
-#[test]
-fn cas_639c_peer_start_and_interleaved_ticks_preserve_both_sessions_watches() {
+// app-test #[test]
+pub fn cas_639c_peer_start_and_interleaved_ticks_preserve_both_sessions_watches() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut first = fx.wake("first", t0());
@@ -306,8 +306,8 @@ fn cas_639c_peer_start_and_interleaved_ticks_preserve_both_sessions_watches() {
     assert!(saved.active().any(|w| w.factory_session == "second"));
 }
 
-#[test]
-fn cas_639c_claimed_reply_routes_to_existing_thread_watch_owner_before_ack() {
+// app-test #[test]
+pub fn cas_639c_claimed_reply_routes_to_existing_thread_watch_owner_before_ack() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut owner = fx.wake("owner", t0());
@@ -352,8 +352,8 @@ fn cas_639c_claimed_reply_routes_to_existing_thread_watch_owner_before_ack() {
     );
 }
 
-#[test]
-fn cas_639c_wake_started_before_login_claims_after_credentials_are_saved() {
+// app-test #[test]
+pub fn cas_639c_wake_started_before_login_claims_after_credentials_are_saved() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     env.set("CAS_ROOT", &root);
@@ -399,8 +399,8 @@ fn cas_639c_wake_started_before_login_claims_after_credentials_are_saved() {
     );
 }
 
-#[test]
-fn cas_639c_concurrent_session_saves_keep_both_watch_sets() {
+// app-test #[test]
+pub fn cas_639c_concurrent_session_saves_keep_both_watch_sets() {
     let fx = Fixture::new();
     let first = fx.wake("first", t0());
     let second = fx.wake("second", t0());
@@ -434,8 +434,8 @@ fn cas_639c_concurrent_session_saves_keep_both_watch_sets() {
     assert_eq!(fx.wakes().len(), 2);
 }
 
-#[test]
-fn cas_639c_same_channel_sweeps_route_owned_threads_without_dedupe_collision() {
+// app-test #[test]
+pub fn cas_639c_same_channel_sweeps_route_owned_threads_without_dedupe_collision() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut first = fx.wake("first", t0());
@@ -480,8 +480,8 @@ fn cas_639c_same_channel_sweeps_route_owned_threads_without_dedupe_collision() {
     );
 }
 
-#[test]
-fn cas_639c_review_missing_metadata_prunes_old_owner_before_routing() {
+// app-test #[test]
+pub fn cas_639c_review_missing_metadata_prunes_old_owner_before_routing() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut old = fx.wake("old", t0());
@@ -504,8 +504,8 @@ fn cas_639c_review_missing_metadata_prunes_old_owner_before_routing() {
     );
 }
 
-#[test]
-fn cas_639c_review_logged_out_ticks_do_not_write_or_warn() {
+// app-test #[test]
+pub fn cas_639c_review_logged_out_ticks_do_not_write_or_warn() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     env.set("CAS_ROOT", &root);
@@ -522,8 +522,8 @@ fn cas_639c_review_logged_out_ticks_do_not_write_or_warn() {
     assert!(watch_status(&root, t0()).is_none());
 }
 
-#[test]
-fn cas_639c_review_corrupt_book_is_quarantined_and_recovered_with_doctor_finding() {
+// app-test #[test]
+pub fn cas_639c_review_corrupt_book_is_quarantined_and_recovered_with_doctor_finding() {
     let fx = Fixture::new();
     std::fs::create_dir_all(fx.watch_path.parent().unwrap()).unwrap();
     let corrupt = b"{broken watch book";
@@ -543,8 +543,8 @@ fn cas_639c_review_corrupt_book_is_quarantined_and_recovered_with_doctor_finding
     assert!(message.contains("corrupt"), "{message}");
 }
 
-#[test]
-fn cas_639c_review_interrupted_quarantine_retry_does_not_remigrate_legacy() {
+// app-test #[test]
+pub fn cas_639c_review_interrupted_quarantine_retry_does_not_remigrate_legacy() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut old = fx.wake("old", t0());
@@ -569,8 +569,8 @@ fn cas_639c_review_interrupted_quarantine_retry_does_not_remigrate_legacy() {
     assert_eq!(std::fs::read(&legacy_path).unwrap(), legacy);
 }
 
-#[test]
-fn cas_639c_review_foreign_hot_thread_cannot_evict_cold_thread_dedupe() {
+// app-test #[test]
+pub fn cas_639c_review_foreign_hot_thread_cannot_evict_cold_thread_dedupe() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let cold = envelope(PROJECT, "C1", "thread_reply", 2, 1, "U1");
@@ -598,8 +598,8 @@ fn cas_639c_review_foreign_hot_thread_cannot_evict_cold_thread_dedupe() {
     assert_eq!((report.wakes, report.admitted), (0, 1), "{report:?}");
 }
 
-#[test]
-fn cas_639c_review_versioned_book_migrates_legacy_once_without_writing_it() {
+// app-test #[test]
+pub fn cas_639c_review_versioned_book_migrates_legacy_once_without_writing_it() {
     let fx = Fixture::new();
     // pin: pre-3.59 binaries write only watches.json; v2 must use another file.
     assert!(fx.watch_path.ends_with("watches.v2.json"));
@@ -636,8 +636,8 @@ fn cas_639c_review_versioned_book_migrates_legacy_once_without_writing_it() {
     );
 }
 
-#[test]
-fn cas_639c_review_future_book_version_is_refused_without_overwrite() {
+// app-test #[test]
+pub fn cas_639c_review_future_book_version_is_refused_without_overwrite() {
     let fx = Fixture::new();
     std::fs::create_dir_all(fx.watch_path.parent().unwrap()).unwrap();
     let future = br#"{"format_version":999,"watches":[]}"#;
@@ -652,8 +652,8 @@ fn cas_639c_review_future_book_version_is_refused_without_overwrite() {
     assert!(!fx.watch_path.with_extension("json.corrupt").exists());
 }
 
-#[test]
-fn cas_639c_review_clean_end_stops_only_own_watches_and_blocks_later_ticks() {
+// app-test #[test]
+pub fn cas_639c_review_clean_end_stops_only_own_watches_and_blocks_later_ticks() {
     let fx = Fixture::new();
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     crate::cloud::CloudConfig {
@@ -700,8 +700,8 @@ fn cas_639c_review_clean_end_stops_only_own_watches_and_blocks_later_ticks() {
     assert_eq!(std::fs::read(&fx.watch_path).unwrap(), before);
 }
 
-#[test]
-fn cas_639c_round3_truncated_peer_receipt_preserves_live_watch() {
+// app-test #[test]
+pub fn cas_639c_round3_truncated_peer_receipt_preserves_live_watch() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut peer = fx.wake("peer", t0());
@@ -733,8 +733,8 @@ fn cas_639c_round3_truncated_peer_receipt_preserves_live_watch() {
     );
 }
 
-#[test]
-fn cas_639c_round3_listing_error_preserves_peer_watch() {
+// app-test #[test]
+pub fn cas_639c_round3_listing_error_preserves_peer_watch() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut peer = fx.wake("peer", t0());
@@ -768,8 +768,8 @@ fn cas_639c_round3_listing_error_preserves_peer_watch() {
     );
 }
 
-#[test]
-fn cas_639c_round3_shutdown_is_bounded_and_next_tick_finishes_stop() {
+// app-test #[test]
+pub fn cas_639c_round3_shutdown_is_bounded_and_next_tick_finishes_stop() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut wake = fx.wake("first", t0());
@@ -803,8 +803,8 @@ fn cas_639c_round3_shutdown_is_bounded_and_next_tick_finishes_stop() {
     );
 }
 
-#[test]
-fn cas_639c_round3_inflight_http_tick_finishes_deferred_stop() {
+// app-test #[test]
+pub fn cas_639c_round3_inflight_http_tick_finishes_deferred_stop() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut wake = fx.wake("first", t0());
@@ -861,8 +861,8 @@ fn cas_639c_round3_inflight_http_tick_finishes_deferred_stop() {
     );
 }
 
-#[test]
-fn cas_639c_round3_lifecycle_scope_drop_ends_own_watches() {
+// app-test #[test]
+pub fn cas_639c_round3_lifecycle_scope_drop_ends_own_watches() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut wake = fx.wake("first", t0());
@@ -886,8 +886,8 @@ fn cas_639c_round3_lifecycle_scope_drop_ends_own_watches() {
     );
 }
 
-#[test]
-fn cas_639c_round3_busy_foreign_thread_does_not_wake_owner_twice() {
+// app-test #[test]
+pub fn cas_639c_round3_busy_foreign_thread_does_not_wake_owner_twice() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut owner = fx.wake("owner", t0());
@@ -913,8 +913,8 @@ fn cas_639c_round3_busy_foreign_thread_does_not_wake_owner_twice() {
     );
 }
 
-#[test]
-fn cas_639c_round3_thread_state_is_bounded_and_reopen_is_fresh() {
+// app-test #[test]
+pub fn cas_639c_round3_thread_state_is_bounded_and_reopen_is_fresh() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut owner = fx.wake("owner", t0());
@@ -961,9 +961,9 @@ fn race_wait_for(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-#[ignore = "subprocess role; invoked only by the two-process race test"]
-fn cas_639c_review_process_race_child() {
+// app-test #[test]
+// app-test #[ignore = "subprocess role; invoked only by the two-process race test"]
+pub fn cas_639c_review_process_race_child() {
     let root = PathBuf::from(std::env::var_os("CAS_639C_RACE_ROOT").expect("child root"));
     let session = std::env::var("CAS_639C_RACE_SESSION").expect("child session");
     let home = std::env::var_os("HOME").unwrap();
@@ -1003,12 +1003,12 @@ fn cas_639c_review_process_race_child() {
     race_wait_for(&root.join("release")).unwrap();
 }
 
-#[test]
-fn cas_639c_review_two_process_race_preserves_both_live_watch_sets() {
+// app-test #[test]
+pub fn cas_639c_review_two_process_race_preserves_both_live_watch_sets() {
     let fx = Fixture::new();
     let mut children: Vec<_> = ["first", "second"].into_iter().map(|session| {
         crate::bounded_process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "factory::daemon::runtime::violet_activity::tests::cas_639c_review_process_race_child", "--nocapture"])
+            .args(["--ignored", "--exact", "ui::factory::daemon::runtime::violet_activity::tests::cas_639c_review_process_race_child", "--nocapture"])
             .env("CAS_639C_RACE_ROOT", fx._temp.path())
             .env("CAS_639C_RACE_SESSION", session)
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
@@ -1050,8 +1050,8 @@ fn cas_639c_review_two_process_race_preserves_both_live_watch_sets() {
     assert_eq!(fx.wakes().len(), 2);
 }
 
-#[test]
-fn cas_639c_foreign_reply_near_idle_boundary_keeps_owners_watch_active() {
+// app-test #[test]
+pub fn cas_639c_foreign_reply_near_idle_boundary_keeps_owners_watch_active() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut owner = fx.wake("owner", t0());
@@ -1067,8 +1067,8 @@ fn cas_639c_foreign_reply_near_idle_boundary_keeps_owners_watch_active() {
     assert_eq!(watch.last_human_at, at(3595));
 }
 
-#[test]
-fn cas_639c_foreign_admission_updates_only_known_thread_activity() {
+// app-test #[test]
+pub fn cas_639c_foreign_admission_updates_only_known_thread_activity() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut owner = fx.wake("owner", t0());
@@ -1103,8 +1103,8 @@ fn cas_639c_foreign_admission_updates_only_known_thread_activity() {
     }
 }
 
-#[test]
-fn cas_639c_failed_durable_enqueue_does_not_update_or_ack_owner_activity() {
+// app-test #[test]
+pub fn cas_639c_failed_durable_enqueue_does_not_update_or_ack_owner_activity() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut owner = fx.wake("owner", t0());
@@ -1142,8 +1142,8 @@ fn cas_639c_failed_durable_enqueue_does_not_update_or_ack_owner_activity() {
 /// AC: claim/ack is idempotent across daemon restarts. The ack is lost, the
 /// daemon restarts, the lease expires and Cloud redelivers: the event is
 /// acknowledged again with no second wake.
-#[test]
-fn redelivery_after_restart_and_lost_ack_does_not_wake_twice() {
+// app-test #[test]
+pub fn redelivery_after_restart_and_lost_ack_does_not_wake_twice() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1168,8 +1168,8 @@ fn redelivery_after_restart_and_lost_ack_does_not_wake_twice() {
 
 /// The crash window between enqueue and the saved watch: the wake row exists,
 /// the key was never saved. Redelivery re-enqueues idempotently.
-#[test]
-fn redelivery_before_the_watch_was_saved_reuses_the_wake_row() {
+// app-test #[test]
+pub fn redelivery_before_the_watch_was_saved_reuses_the_wake_row() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1188,8 +1188,8 @@ fn redelivery_before_the_watch_was_saved_reuses_the_wake_row() {
 }
 
 /// AC: wakes only the mapped project's supervisor.
-#[test]
-fn another_projects_event_is_rejected_without_a_wake() {
+// app-test #[test]
+pub fn another_projects_event_is_rejected_without_a_wake() {
     let fx = Fixture::new();
     let foreign = envelope("github.com/richards-llc/gabber-studio", "C2", "mention", 0, 0, "U0HUMAN");
     let mut wake = fx.wake(SESSION, t0());
@@ -1215,8 +1215,8 @@ fn another_projects_event_is_rejected_without_a_wake() {
 }
 
 /// A future `kind` is acknowledged and ignored, never rejected.
-#[test]
-fn unknown_kind_is_acknowledged_without_a_wake() {
+// app-test #[test]
+pub fn unknown_kind_is_acknowledged_without_a_wake() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(envelope(PROJECT, "C1", "reaction", 0, 0, "U0HUMAN"));
@@ -1228,8 +1228,8 @@ fn unknown_kind_is_acknowledged_without_a_wake() {
 
 /// Several events for one channel become one wake; a burst inside the
 /// 60-second window waits, still leased, and is listed in the next wake.
-#[test]
-fn events_coalesce_per_channel_and_respect_the_wake_gap() {
+// app-test #[test]
+pub fn events_coalesce_per_channel_and_respect_the_wake_gap() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1265,8 +1265,8 @@ fn events_coalesce_per_channel_and_respect_the_wake_gap() {
 
 /// No live supervisor: the event stays leased (renewed by re-claiming) and is
 /// acknowledged `no_supervisor` only after ten minutes.
-#[test]
-fn without_a_supervisor_events_wait_then_ack_no_supervisor() {
+// app-test #[test]
+pub fn without_a_supervisor_events_wait_then_ack_no_supervisor() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1284,8 +1284,8 @@ fn without_a_supervisor_events_wait_then_ack_no_supervisor() {
 }
 
 /// A supervisor that comes back inside the hold window still gets the wake.
-#[test]
-fn a_returning_supervisor_receives_held_events() {
+// app-test #[test]
+pub fn a_returning_supervisor_receives_held_events() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1298,8 +1298,8 @@ fn a_returning_supervisor_receives_held_events() {
 /// AC: the five-minute watch, with a fake clock. Sweeps fall due every 300 s,
 /// read from the cursor with a 60 s overlap, wake only for new human
 /// messages, and never re-wake for a message the push already delivered.
-#[test]
-fn watch_sweeps_every_five_minutes_and_wakes_only_for_new_human_messages() {
+// app-test #[test]
+pub fn watch_sweeps_every_five_minutes_and_wakes_only_for_new_human_messages() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1347,8 +1347,8 @@ fn watch_sweeps_every_five_minutes_and_wakes_only_for_new_human_messages() {
 /// AC: the one-hour idle stop, with a fake clock. Human activity resets the
 /// hour; with none, the watch stops, posts nothing, and leaves one inbox-only
 /// note that does not wake.
-#[test]
-fn watch_stops_after_one_idle_hour_and_human_activity_resets_it() {
+// app-test #[test]
+pub fn watch_stops_after_one_idle_hour_and_human_activity_resets_it() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1387,8 +1387,8 @@ fn watch_stops_after_one_idle_hour_and_human_activity_resets_it() {
     assert!(wake.stop_idle(&fx.queue, at(9000 + 3599)).is_empty());
 }
 
-#[test]
-fn three_read_failures_stop_the_watch() {
+// app-test #[test]
+pub fn three_read_failures_stop_the_watch() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1406,8 +1406,8 @@ fn three_read_failures_stop_the_watch() {
 /// cas-2dfa: a watch stopped by read failures (the October 2026 cut: the
 /// project's Violet credential was unset) must not leave `cas doctor`'s
 /// violet wake row OK. It names the channel, the read error and the fix.
-#[test]
-fn doctor_warns_when_a_watch_stopped_on_read_errors_cas_2dfa() {
+// app-test #[test]
+pub fn doctor_warns_when_a_watch_stopped_on_read_errors_cas_2dfa() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1431,8 +1431,8 @@ fn doctor_warns_when_a_watch_stopped_on_read_errors_cas_2dfa() {
 }
 
 /// A partial scan never advances the cursor.
-#[test]
-fn incomplete_sweep_keeps_the_cursor() {
+// app-test #[test]
+pub fn incomplete_sweep_keeps_the_cursor() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1446,8 +1446,8 @@ fn incomplete_sweep_keeps_the_cursor() {
 
 /// A positively dead daemon receipt ends its watches; another session alone
 /// is not evidence of death.
-#[test]
-fn watches_end_with_their_factory_session() {
+// app-test #[test]
+pub fn watches_end_with_their_factory_session() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(mention("C1", 0));
@@ -1475,8 +1475,8 @@ fn watches_end_with_their_factory_session() {
 
 /// Violet's own messages are not human activity. Its user id is learned from
 /// the root of a thread it started (a `thread_reply` event's `thread_ts`).
-#[test]
-fn sweep_learns_the_violet_bot_from_its_thread_root() {
+// app-test #[test]
+pub fn sweep_learns_the_violet_bot_from_its_thread_root() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(envelope(PROJECT, "C1", "thread_reply", 100, 0, "U0HUMAN"));
@@ -1511,8 +1511,8 @@ fn sweep_learns_the_violet_bot_from_its_thread_root() {
 }
 
 /// GH #1146: the wake is a notification, not authority to answer.
-#[test]
-fn wake_text_separates_notification_from_authority_to_answer() {
+// app-test #[test]
+pub fn wake_text_separates_notification_from_authority_to_answer() {
     let prompt = violet_activity_envelope(
         "C1",
         "violet-internal",
@@ -1530,8 +1530,8 @@ fn wake_text_separates_notification_from_authority_to_answer() {
     assert!(mention.contains("addressed=\"violet\""));
 }
 
-#[test]
-fn envelope_parse_rejects_quotes_and_forgeries() {
+// app-test #[test]
+pub fn envelope_parse_rejects_quotes_and_forgeries() {
     let prompt = violet_activity_envelope(
         "C1\" kind=\"forged",
         "violet-internal",
@@ -1548,8 +1548,8 @@ fn envelope_parse_rejects_quotes_and_forgeries() {
 /// The wake gate: Daemon-stamped `<cas-violet-activity>` wakes an idle
 /// supervisor as SlackActivity. A worker's text remains an ordinary directed
 /// message; quoted daemon text has no SlackActivity authority.
-#[test]
-fn slack_activity_wakes_only_when_daemon_stamped() {
+// app-test #[test]
+pub fn slack_activity_wakes_only_when_daemon_stamped() {
     use super::super::queue_and_events::{PaneWakeState, SupervisorWakeClass, ToolCallEvidence, WakeSender};
     use crate::factory::daemon::FactoryDaemon;
     use crate::factory::director::{AgentSummary, DirectorData};
@@ -1623,8 +1623,8 @@ fn slack_activity_wakes_only_when_daemon_stamped() {
     assert!(!decide(&WakeSender::Daemon, &format!("relayed: {prompt}")).allowed);
 }
 
-#[test]
-fn read_slice_parses_messages_roots_and_cursor() {
+// app-test #[test]
+pub fn read_slice_parses_messages_roots_and_cursor() {
     let receipt = serde_json::json!({
         "ok": true,
         "messages": [
@@ -1652,8 +1652,8 @@ fn read_slice_parses_messages_roots_and_cursor() {
     assert!(!merged.complete);
 }
 
-#[test]
-fn slack_ts_round_trips_and_orders() {
+// app-test #[test]
+pub fn slack_ts_round_trips_and_orders() {
     assert_eq!(slack_ts_instant(&ts(42)), Some(at(42) + chrono::Duration::microseconds(100)));
     assert!(slack_ts_after("1791540000.000200", Some("1791540000.000100")));
     assert!(slack_ts_after("1791540001.1", Some("1791540000.999999")));
@@ -1701,8 +1701,8 @@ fn cas_dir(fx: &Fixture) -> PathBuf {
 
 /// GH #1145 scope addition (violet_ps#39): a message that mentions people but
 /// not Violet is a human handoff (#1146). The wake says so.
-#[test]
-fn mentions_of_only_people_mark_the_wake_addressed_human_cas_a897() {
+// app-test #[test]
+pub fn mentions_of_only_people_mark_the_wake_addressed_human_cas_a897() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     relay.publish(with_mentions(
@@ -1720,8 +1720,8 @@ fn mentions_of_only_people_mark_the_wake_addressed_human_cas_a897() {
 }
 
 /// Absent, or including Violet, the mention keeps today's addressing.
-#[test]
-fn mentions_including_violet_or_absent_keep_existing_addressing_cas_a897() {
+// app-test #[test]
+pub fn mentions_including_violet_or_absent_keep_existing_addressing_cas_a897() {
     for mentions in [
         None,
         Some(serde_json::json!({"user_ids": ["U0ALICE"], "violet": true, "broadcast": null})),
@@ -1744,8 +1744,8 @@ fn mentions_including_violet_or_absent_keep_existing_addressing_cas_a897() {
 
 /// `cas doctor` and `cas factory status` read relay health from the watch
 /// book, so every claim tick records its result there.
-#[test]
-fn relay_health_is_recorded_for_ok_and_failed_claims_cas_a897() {
+// app-test #[test]
+pub fn relay_health_is_recorded_for_ok_and_failed_claims_cas_a897() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut wake = fx.wake(SESSION, t0());
@@ -1772,8 +1772,8 @@ fn relay_health_is_recorded_for_ok_and_failed_claims_cas_a897() {
 
 /// The status view: active watches with age, last human message and next
 /// sweep; recent stops with their reason; relay health.
-#[test]
-fn watch_status_reports_active_watches_stops_and_relay_cas_a897() {
+// app-test #[test]
+pub fn watch_status_reports_active_watches_stops_and_relay_cas_a897() {
     let fx = Fixture::new();
     assert!(watch_status(&cas_dir(&fx), at(0)).is_none(), "no book, no status");
     let relay = FakeRelay::new();
@@ -1803,8 +1803,8 @@ fn watch_status_reports_active_watches_stops_and_relay_cas_a897() {
 
 /// Doctor: repeated claim failures, or no claim while watches are active,
 /// are warnings; a healthy relay is OK.
-#[test]
-fn doctor_verdict_warns_on_failing_or_stalled_relay_cas_a897() {
+// app-test #[test]
+pub fn doctor_verdict_warns_on_failing_or_stalled_relay_cas_a897() {
     let mut status = VioletWatchStatus::default();
     status.relay.last_claim_at = Some(at(0));
     status.relay.last_ok_at = Some(at(0));
@@ -1833,8 +1833,8 @@ fn doctor_verdict_warns_on_failing_or_stalled_relay_cas_a897() {
 
 /// Framed local control drains an owned HTTP tick and an external sweep read
 /// through real SQLite/watch-book apply before returning positive evidence.
-#[tokio::test]
-async fn cas_9021_drain_waits_for_tick_and_nested_sweep_apply_without_resuming() {
+// app-test #[tokio::test]
+pub async fn cas_9021_drain_waits_for_tick_and_nested_sweep_apply_without_resuming() {
     use std::io::{Read, Write};
     use crate::coordination::binding_intake::{IntakeJournal, IntakeScope};
     use crate::factory::daemon::runtime::violet_intake::{CurrentRuntimeIdentity, PauseRequest, RuntimeIdentity};
@@ -1916,8 +1916,8 @@ async fn cas_9021_drain_waits_for_tick_and_nested_sweep_apply_without_resuming()
     assert!(!IntakeJournal::new(root).legacy_allowed().unwrap(), "disconnect/drop must never resume intake");
 }
 
-#[test]
-fn cas_9021_mixed_legacy_batches_and_held_replays_never_ack_managed_channels() {
+// app-test #[test]
+pub fn cas_9021_mixed_legacy_batches_and_held_replays_never_ack_managed_channels() {
     let fx = Fixture::new();
     let relay = FakeRelay::new();
     let mut wake = fx.wake(SESSION, t0());

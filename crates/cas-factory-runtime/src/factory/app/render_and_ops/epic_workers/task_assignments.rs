@@ -15,7 +15,7 @@ use super::*;
 ///
 /// Returns `true` when the task is assigned to `worker_name` after this call
 /// (including already-ours), `false` on any miss/skip/error.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn assign_task_to_new_worker(
     cas_dir: &std::path::Path,
     task_id: &str,
@@ -246,7 +246,7 @@ pub enum WorkerRetirement {
 
 /// Settle the task bindings of a worker whose process has just been retired.
 /// Returns how many bindings were released.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn settle_retired_worker_bindings(
     cas_dir: &std::path::Path,
     agent_store: &dyn cas_store::AgentStore,

@@ -365,7 +365,7 @@ pub(super) struct Retries {
     idle_signals: HashMap<String, IdleSignal>,
     /// Workers whose persisted episode this daemon has already read.
     idle_loaded: std::collections::HashSet<String>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub now: Option<DateTime<Utc>>,
 }
 
@@ -432,7 +432,7 @@ impl Retries {
     }
 
     pub fn clock(&self) -> DateTime<Utc> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(now) = self.now {
             return now;
         }
@@ -771,14 +771,14 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
     Some(Ready { evidence, tip, ci, ci_source: String::new(), worker: Some(worker.to_string()) })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
     /// cas-43d2: a staged delivery is cached as "merged" until its read
     /// fingerprint changes, so unstaging it must change the fingerprint.
-    #[test]
-    fn batch_staging_changes_the_delivery_read_fingerprint_cas_43d2() {
+    // app-test #[test]
+    pub fn batch_staging_changes_the_delivery_read_fingerprint_cas_43d2() {
         let f = super::super::merge_alert_tests::Fixture::new();
         let cas_dir = f.app.cas_dir.clone();
         let repo = cas_dir.parent().unwrap();

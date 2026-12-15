@@ -1,7 +1,7 @@
 use super::*;
 
-#[test]
-fn assignment_acceptance_and_wake_policy_use_receiving_harness_tools() {
+// app-test #[test]
+pub fn assignment_acceptance_and_wake_policy_use_receiving_harness_tools() {
     let worker = "worker-a";
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-contract".into(), task_title: "Accept the assignment".into(), worker: worker.into(),
@@ -18,8 +18,8 @@ fn assignment_acceptance_and_wake_policy_use_receiving_harness_tools() {
 /// strands a worker — the detector announces each (task, assignee) pair
 /// exactly once — so it must be tagged for durable delivery. Every
 /// informational prompt keeps its historical one-shot behavior.
-#[test]
-fn task_assignment_prompt_is_marked_durable() {
+// app-test #[test]
+pub fn task_assignment_prompt_is_marked_durable() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-ae6d".to_string(),
         task_title: "Wake the codex worker".to_string(),
@@ -67,8 +67,8 @@ fn task_assignment_prompt_is_marked_durable() {
 
 /// cas-ae6d (GH #100): "no dispatchable tasks" is an absence claim whose
 /// truth decays, so it must name the snapshot it was read from.
-#[test]
-fn idle_notice_carries_its_snapshot_timestamp() {
+// app-test #[test]
+pub fn idle_notice_carries_its_snapshot_timestamp() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
         active_task: None,
@@ -102,8 +102,8 @@ fn idle_notice_carries_its_snapshot_timestamp() {
 
 /// cas-ae6d: same stamp on the registration notice, which makes the
 /// identical absence claim.
-#[test]
-fn registration_notice_carries_its_snapshot_timestamp() {
+// app-test #[test]
+pub fn registration_notice_carries_its_snapshot_timestamp() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "sess-id-abc123".to_string(),
         agent_name: "swift-fox".to_string(),
@@ -140,8 +140,8 @@ fn registration_notice_carries_its_snapshot_timestamp() {
 /// epics, abandoned earlier sessions — so counting from it would make the
 /// notice advertise out-of-scope work and would make the stand-down
 /// wording unreachable in any repo with a backlog.
-#[test]
-fn idle_notice_keeps_dispatchable_counting_session_scoped() {
+// app-test #[test]
+pub fn idle_notice_keeps_dispatchable_counting_session_scoped() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
         active_task: None,
@@ -171,8 +171,8 @@ fn idle_notice_keeps_dispatchable_counting_session_scoped() {
 /// so an assignment outside the tracked epic still suppresses the notice.
 /// (The primary guard is the earlier delivery revalidation, which this
 /// direct call deliberately bypasses to exercise the fallback arm.)
-#[test]
-fn idle_notice_is_suppressed_by_an_assignment_only_the_fresh_snapshot_sees() {
+// app-test #[test]
+pub fn idle_notice_is_suppressed_by_an_assignment_only_the_fresh_snapshot_sees() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
         active_task: None,
@@ -199,8 +199,8 @@ fn idle_notice_is_suppressed_by_an_assignment_only_the_fresh_snapshot_sees() {
     );
 }
 
-#[test]
-fn gh1124_terminal_notice_uses_real_actor_without_assignee_echo() {
+// app-test #[test]
+pub fn gh1124_terminal_notice_uses_real_actor_without_assignee_echo() {
     use crate::factory::director::integration::host;
 
     host().for_each_terminal_notice(&|data, task, actor, shutdown| {
@@ -228,8 +228,8 @@ fn gh1124_terminal_notice_uses_real_actor_without_assignee_echo() {
     });
 }
 
-#[test]
-fn test_task_assigned_prompt() {
+// app-test #[test]
+pub fn test_task_assigned_prompt() {
     let task_title = "Implement feature X";
     let event = DirectorEvent::TaskAssigned {
         task_id: "task-123".to_string(),
@@ -263,8 +263,8 @@ fn test_task_assigned_prompt() {
 /// A supervisor may close a gate task they own, but that transition must
 /// never be rendered as a worker assignment or worker completion for the
 /// same supervisor (GH #302).
-#[test]
-fn cas_9d40_supervisor_owned_gate_never_gets_worker_lifecycle_templates() {
+// app-test #[test]
+pub fn cas_9d40_supervisor_owned_gate_never_gets_worker_lifecycle_templates() {
     let data = make_data(0);
     let config = default_config();
     let assignment = DirectorEvent::TaskAssigned {
@@ -299,8 +299,8 @@ fn cas_9d40_supervisor_owned_gate_never_gets_worker_lifecycle_templates() {
 
 /// Every injected template must take its tool namespace from the receiving
 /// harness, rather than retaining a literal from a previous CLI flavor.
-#[test]
-fn cas_9d40_injected_templates_only_render_the_live_tool_prefix() {
+// app-test #[test]
+pub fn cas_9d40_injected_templates_only_render_the_live_tool_prefix() {
     // GH #1124: only the lease-expired Open path renders a completion
     // template. Terminal tasks leave close notices to the lifecycle relay.
     let closed_data = make_data(0);
@@ -375,8 +375,8 @@ fn cas_9d40_injected_templates_only_render_the_live_tool_prefix() {
 /// GH #1124: an inferred terminal completion must not duplicate lifecycle delivery.
 /// The prompt must NOT instruct the supervisor to ask the worker to close
 /// the task — it was already closed when the event fired.
-#[test]
-fn test_task_completed_prompt_already_closed() {
+// app-test #[test]
+pub fn test_task_completed_prompt_already_closed() {
     let event = DirectorEvent::TaskCompleted {
         task_id: "task-123".to_string(),
         task_title: "Implement feature X".to_string(),
@@ -407,8 +407,8 @@ fn test_task_completed_prompt_already_closed() {
 /// cas-6aaf: TaskCompleted when task regressed to Open (lease expired).
 /// The supervisor SHOULD be asked to have the worker close it — the task
 /// is still open and needs attention.
-#[test]
-fn test_task_completed_prompt_lease_expired_still_open() {
+// app-test #[test]
+pub fn test_task_completed_prompt_lease_expired_still_open() {
     let event = DirectorEvent::TaskCompleted {
         task_id: "task-123".to_string(),
         task_title: "Implement feature X".to_string(),
@@ -466,8 +466,8 @@ fn test_task_completed_prompt_lease_expired_still_open() {
 
 /// cas-6aaf: TaskCompleted when task is still InProgress returns None
 /// (stale event, nothing actionable).
-#[test]
-fn test_task_completed_prompt_still_in_progress_suppressed() {
+// app-test #[test]
+pub fn test_task_completed_prompt_still_in_progress_suppressed() {
     let event = DirectorEvent::TaskCompleted {
         task_id: "task-123".to_string(),
         task_title: "Implement feature X".to_string(),
@@ -519,8 +519,8 @@ fn test_task_completed_prompt_still_in_progress_suppressed() {
     );
 }
 
-#[test]
-fn test_worker_idle_with_ready_tasks() {
+// app-test #[test]
+pub fn test_worker_idle_with_ready_tasks() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
         active_task: None,
@@ -560,8 +560,8 @@ fn test_worker_idle_with_ready_tasks() {
     );
 }
 
-#[test]
-fn worker_idle_text_distinguishes_never_started_from_finished_and_free() {
+// app-test #[test]
+pub fn worker_idle_text_distinguishes_never_started_from_finished_and_free() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
         active_task: None,
@@ -602,8 +602,8 @@ fn worker_idle_text_distinguishes_never_started_from_finished_and_free() {
     assert_ne!(never_prompt.text, finished_prompt.text);
 }
 
-#[test]
-fn test_worker_idle_no_ready_tasks() {
+// app-test #[test]
+pub fn test_worker_idle_no_ready_tasks() {
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
         active_task: None,
@@ -633,8 +633,8 @@ fn test_worker_idle_no_ready_tasks() {
     );
 }
 
-#[test]
-fn test_worker_idle_with_close_rejected_task_is_not_completion_worded() {
+// app-test #[test]
+pub fn test_worker_idle_with_close_rejected_task_is_not_completion_worded() {
     // cas-6883: `task_status: InProgress` with a `close_rejected_reason`
     // that still names MERGE REQUIRED is exactly the stale-echo shape
     // from BUG-stale-merge-required-alerts-refire-after-merge.md — a
@@ -705,8 +705,8 @@ fn test_worker_idle_with_close_rejected_task_is_not_completion_worded() {
 /// pull-request + merge-queue path, never "merge and push main locally".
 /// An epic target keeps the local merge steps.
 
-#[test]
-fn test_worker_ready_prompt() {
+// app-test #[test]
+pub fn test_worker_ready_prompt() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "agent-123".to_string(),
         agent_name: "calm-owl".to_string(),
@@ -731,8 +731,8 @@ fn test_worker_ready_prompt() {
     assert!(prompt.text.contains("calm-owl"));
 }
 
-#[test]
-fn test_worker_ready_no_tasks() {
+// app-test #[test]
+pub fn test_worker_ready_no_tasks() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "agent-123".to_string(),
         agent_name: "calm-owl".to_string(),
@@ -757,8 +757,8 @@ fn test_worker_ready_no_tasks() {
     assert!(prompt.text.contains("calm-owl"));
 }
 
-#[test]
-fn test_worker_ready_disabled() {
+// app-test #[test]
+pub fn test_worker_ready_disabled() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "agent-123".to_string(),
         agent_name: "calm-owl".to_string(),
@@ -783,8 +783,8 @@ fn test_worker_ready_disabled() {
     assert!(prompt.is_none());
 }
 
-#[test]
-fn test_supervisor_registered_no_prompt() {
+// app-test #[test]
+pub fn test_supervisor_registered_no_prompt() {
     // Supervisor registering should not notify itself
     let event = DirectorEvent::AgentRegistered {
         agent_id: "agent-sup".to_string(),
@@ -807,8 +807,8 @@ fn test_supervisor_registered_no_prompt() {
     assert!(prompt.is_none());
 }
 
-#[test]
-fn test_config_disabled_globally() {
+// app-test #[test]
+pub fn test_config_disabled_globally() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "task-123".to_string(),
         task_title: "Implement feature X".to_string(),
@@ -834,8 +834,8 @@ fn test_config_disabled_globally() {
     assert!(prompt.is_none());
 }
 
-#[test]
-fn test_config_task_assigned_disabled() {
+// app-test #[test]
+pub fn test_config_task_assigned_disabled() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "task-123".to_string(),
         task_title: "Implement feature X".to_string(),
@@ -864,8 +864,8 @@ fn test_config_task_assigned_disabled() {
 /// cas-dc1b (M01): a Claude worker in a Codex-default session must be
 /// told Claude tool names in its assignment, stall nudge and reply footer,
 /// and a Codex worker in the same session keeps the Codex names.
-#[test]
-fn claude_worker_in_codex_default_session_gets_its_own_tool_prefix() {
+// app-test #[test]
+pub fn claude_worker_in_codex_default_session_gets_its_own_tool_prefix() {
     let resolver = |name: &str| {
         if name == "swift-fox" {
             SupervisorCli::Claude
@@ -936,8 +936,8 @@ fn claude_worker_in_codex_default_session_gets_its_own_tool_prefix() {
     );
 }
 
-#[test]
-fn test_with_response_instructions() {
+// app-test #[test]
+pub fn test_with_response_instructions() {
     let message = "Hello worker, please do X";
     let wrapped = with_response_instructions(message, "supervisor", codex());
 
@@ -951,8 +951,8 @@ fn test_with_response_instructions() {
 /// cas-978b (GH #1264): an external notifier's reply line names a route
 /// that resolves: a registered sender, the OpenClaw owner inbox, or, for
 /// an unregistered label such as `watchdog`, no reply plus the operator.
-#[test]
-fn external_response_hint_never_names_an_unregistered_target_cas_978b() {
+// app-test #[test]
+pub fn external_response_hint_never_names_an_unregistered_target_cas_978b() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
     let agents = crate::store::open_agent_store(&cas_root).unwrap();
@@ -969,8 +969,8 @@ fn external_response_hint_never_names_an_unregistered_target_cas_978b() {
 /// `retract_worker` — that tag is specific to WorkerIdle-class alerts,
 /// and accidentally tagging other prompt kinds would let
 /// `prune_stale_idle_alerts` retract the wrong thing.
-#[test]
-fn test_task_assigned_prompt_has_no_retract_worker() {
+// app-test #[test]
+pub fn test_task_assigned_prompt_has_no_retract_worker() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-1234".to_string(),
         task_title: "Some task".to_string(),
@@ -1000,8 +1000,8 @@ fn test_task_assigned_prompt_has_no_retract_worker() {
     );
 }
 
-#[test]
-fn test_efc4_task_assigned_codex_worker_claude_supervisor_uses_worker_prefix() {
+// app-test #[test]
+pub fn test_efc4_task_assigned_codex_worker_claude_supervisor_uses_worker_prefix() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-efc4-t1".to_string(),
         task_title: "Smoke test task".to_string(),
@@ -1035,8 +1035,8 @@ fn test_efc4_task_assigned_codex_worker_claude_supervisor_uses_worker_prefix() {
 
 /// cas-efc4 AC3 (other direction): TaskAssigned to a Claude worker from a
 /// Codex supervisor.  Worker tools must be `mcp__cas__`, NOT `mcp__cs__`.
-#[test]
-fn test_efc4_task_assigned_claude_worker_codex_supervisor_uses_cas_prefix() {
+// app-test #[test]
+pub fn test_efc4_task_assigned_claude_worker_codex_supervisor_uses_cas_prefix() {
     let event = DirectorEvent::TaskAssigned {
         task_id: "cas-efc4-t2".to_string(),
         task_title: "Another smoke task".to_string(),
@@ -1083,8 +1083,8 @@ fn test_efc4_task_assigned_claude_worker_codex_supervisor_uses_cas_prefix() {
 
 /// GH #1124: heterogeneous sessions also leave terminal close notices to
 /// the actor-aware lifecycle relay, with no stale worker-close instruction.
-#[test]
-fn test_efc4_task_completed_already_closed_no_stale_close_instruction() {
+// app-test #[test]
+pub fn test_efc4_task_completed_already_closed_no_stale_close_instruction() {
     let event = DirectorEvent::TaskCompleted {
         task_id: "cas-efc4-t3".to_string(),
         task_title: "Done task".to_string(),
@@ -1116,8 +1116,8 @@ fn test_efc4_task_completed_already_closed_no_stale_close_instruction() {
 /// to Open (lease expired) must emit a close instruction using the WORKER's
 /// prefix (mcp__cs__task for a Codex worker). Verifies heterogeneous prefix
 /// routing for the recovery branch.
-#[test]
-fn test_efc4_task_completed_regressed_open_close_uses_worker_prefix() {
+// app-test #[test]
+pub fn test_efc4_task_completed_regressed_open_close_uses_worker_prefix() {
     let event = DirectorEvent::TaskCompleted {
         task_id: "cas-efc4-t3".to_string(),
         task_title: "Done task".to_string(),
@@ -1171,8 +1171,8 @@ fn test_efc4_task_completed_regressed_open_close_uses_worker_prefix() {
 ///   = Claude → `mcp__cas__coordination`.
 /// - assignee= uses the worker's display name (cas-dbbb); the live session
 ///   ID lookup still gates whether the prompt fires at all.
-#[test]
-fn test_efc4_worker_idle_codex_worker_claude_supervisor_prefixes() {
+// app-test #[test]
+pub fn test_efc4_worker_idle_codex_worker_claude_supervisor_prefixes() {
     let event = DirectorEvent::WorkerIdle {
         worker: "codex-worker".to_string(),
         active_task: None,
@@ -1236,8 +1236,8 @@ fn test_efc4_worker_idle_codex_worker_claude_supervisor_prefixes() {
 
 /// First-detection (`escalate = false`) must nudge the worker directly,
 /// not the supervisor — a single re-poke often unsticks a stalled agent.
-#[test]
-fn test_9829_worker_stalled_nudge_targets_worker() {
+// app-test #[test]
+pub fn test_9829_worker_stalled_nudge_targets_worker() {
     let event = DirectorEvent::WorkerStalled {
         worker: "swift-fox".to_string(),
         task_id: "cas-0b7d".to_string(),
@@ -1272,8 +1272,8 @@ fn test_9829_worker_stalled_nudge_targets_worker() {
 
 /// Once escalated, the prompt must go to the supervisor and name the
 /// stalled worker/task so they can act (check status, respawn, etc.).
-#[test]
-fn test_9829_worker_stalled_escalation_targets_supervisor() {
+// app-test #[test]
+pub fn test_9829_worker_stalled_escalation_targets_supervisor() {
     let event = DirectorEvent::WorkerStalled {
         worker: "swift-fox".to_string(),
         task_id: "cas-0b7d".to_string(),
@@ -1301,8 +1301,8 @@ fn test_9829_worker_stalled_escalation_targets_supervisor() {
     assert!(prompt.text.contains("cas-0b7d"));
 }
 
-#[test]
-fn test_78bf_assigned_unstarted_escalation_names_state_and_start_action() {
+// app-test #[test]
+pub fn test_78bf_assigned_unstarted_escalation_names_state_and_start_action() {
     let event = DirectorEvent::WorkerStalled {
         worker: "swift-fox".to_string(),
         task_id: "cas-unstarted".to_string(),
@@ -1339,8 +1339,8 @@ fn test_78bf_assigned_unstarted_escalation_names_state_and_start_action() {
 
 /// `on_worker_stalled = false` must suppress both the nudge and the
 /// escalation — the master per-event kill switch other event types get.
-#[test]
-fn test_9829_worker_stalled_respects_config_toggle() {
+// app-test #[test]
+pub fn test_9829_worker_stalled_respects_config_toggle() {
     let mut config = default_config();
     config.on_worker_stalled = false;
     let data = make_data(0);
@@ -1373,8 +1373,8 @@ fn test_9829_worker_stalled_respects_config_toggle() {
 /// A stale queued WorkerStalled event for a worker no longer in the live
 /// snapshot (shutdown/crashed/reassigned) must not fire — same
 /// defense-in-depth guard WorkerIdle uses.
-#[test]
-fn test_9829_worker_stalled_suppressed_for_unknown_worker() {
+// app-test #[test]
+pub fn test_9829_worker_stalled_suppressed_for_unknown_worker() {
     let event = DirectorEvent::WorkerStalled {
         worker: "ghost-worker".to_string(),
         task_id: "cas-0b7d".to_string(),
@@ -1419,16 +1419,16 @@ fn dep(
     }
 }
 
-#[test]
-fn test_09d0_compute_gated_task_ids_flags_task_with_open_blocker() {
+// app-test #[test]
+pub fn test_09d0_compute_gated_task_ids_flags_task_with_open_blocker() {
     let non_closed: HashSet<&str> = ["cas-1", "cas-2"].into_iter().collect();
     let deps = vec![dep("cas-1", "cas-2", cas_types::DependencyType::Blocks)];
     let gated = compute_gated_task_ids(&non_closed, &deps);
     assert!(gated.contains("cas-1"), "cas-1 is blocked by open cas-2");
 }
 
-#[test]
-fn test_09d0_compute_gated_task_ids_ignores_closed_blocker() {
+// app-test #[test]
+pub fn test_09d0_compute_gated_task_ids_ignores_closed_blocker() {
     // "cas-2" (the blocker) is NOT in non_closed_task_ids, meaning it's
     // closed — matches list_ready()'s `blocker.status != 'closed'` check.
     let non_closed: HashSet<&str> = ["cas-1"].into_iter().collect();
@@ -1440,8 +1440,8 @@ fn test_09d0_compute_gated_task_ids_ignores_closed_blocker() {
     );
 }
 
-#[test]
-fn test_09d0_compute_gated_task_ids_ignores_non_blocks_dep_types() {
+// app-test #[test]
+pub fn test_09d0_compute_gated_task_ids_ignores_non_blocks_dep_types() {
     let non_closed: HashSet<&str> = ["cas-1", "cas-2"].into_iter().collect();
     let deps = vec![dep("cas-1", "cas-2", cas_types::DependencyType::Related)];
     let gated = compute_gated_task_ids(&non_closed, &deps);
@@ -1451,8 +1451,8 @@ fn test_09d0_compute_gated_task_ids_ignores_non_blocks_dep_types() {
     );
 }
 
-#[test]
-fn test_09d0_worker_idle_no_ready_tasks_when_only_task_is_gated() {
+// app-test #[test]
+pub fn test_09d0_worker_idle_no_ready_tasks_when_only_task_is_gated() {
     // Regression for the exact bug report point 3: a single Open task
     // exists in the snapshot, but it has an unmet Blocks dependency — the
     // "ready tasks exist — assign" message must NOT fire.
@@ -1496,8 +1496,8 @@ fn test_09d0_worker_idle_no_ready_tasks_when_only_task_is_gated() {
     assert_eq!(text(&refused, &HashSet::new()), text(&data, &gated));
 }
 
-#[test]
-fn test_09d0_agent_registered_no_ready_tasks_when_only_task_is_gated() {
+// app-test #[test]
+pub fn test_09d0_agent_registered_no_ready_tasks_when_only_task_is_gated() {
     let event = DirectorEvent::AgentRegistered {
         agent_id: "sess-id-abc123".to_string(),
         agent_name: "swift-fox".to_string(),

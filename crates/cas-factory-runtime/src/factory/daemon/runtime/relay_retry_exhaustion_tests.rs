@@ -149,8 +149,8 @@ fn af23_case(index: usize) -> (String, &'static str, &'static [&'static str]) {
 // in parallel instead of serially inside one table.
 macro_rules! af23_exhausted {
     ($($name:ident => $index:expr),* $(,)?) => {$(
-        #[tokio::test(flavor = "current_thread")]
-        async fn $name() {
+        // app-test #[tokio::test(flavor = "current_thread")]
+        pub async fn $name() {
             if child(stringify!($name)) {
                 let (body, summary, context) = af23_case($index);
                 exhausted_message(body, summary, context).await;
@@ -167,8 +167,8 @@ af23_exhausted! {
     cas_af23_exhausted_unknown_task_blocker_fails_open => 4,
 }
 
-#[tokio::test]
-async fn cas_af23_missing_lifecycle_task_has_no_positive_stale_evidence() {
+// app-test #[tokio::test]
+pub async fn cas_af23_missing_lifecycle_task_has_no_positive_stale_evidence() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
     let cas = crate::store::init_cas_dir(root.path()).unwrap();
@@ -271,8 +271,8 @@ async fn daemon_relay(
     report
 }
 
-#[tokio::test]
-async fn cas_af23_exhausted_lifecycle_abandons_only_on_positive_stale_evidence() {
+// app-test #[tokio::test]
+pub async fn cas_af23_exhausted_lifecycle_abandons_only_on_positive_stale_evidence() {
     // (case, worker death relay, task status, abandoned, detail must contain)
     for (case, death, status, abandoned) in [
         ("current lifecycle", false, cas_types::TaskStatus::AwaitingMerge, false),

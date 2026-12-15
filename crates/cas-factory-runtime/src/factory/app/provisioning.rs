@@ -47,24 +47,22 @@ pub fn strip_deleted_suffix(path: PathBuf) -> PathBuf {
 static PINNED_PROVISIONER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 pub fn provisioner_executable() -> anyhow::Result<PathBuf> {
-    #[cfg(test)]
-    {
-        Ok(crate::test_paths::cas_binary())
+    // Unit tests provision the workspace's cas binary. A cas binary built with
+    // the test-support feature (the unified test build) still provisions itself.
+    if cas_runtime::in_unit_test_process() {
+        return Ok(crate::test_paths::cas_binary());
     }
-    #[cfg(not(test))]
-    {
-        // Linux keeps the old executable inode here after an atomic update.
-        #[cfg(target_os = "linux")]
-        if Path::new("/proc/self/exe").exists() {
-            return Ok(PathBuf::from("/proc/self/exe"));
-        }
-        // cas-cef2: elsewhere (macOS) the path now names the replacement, so
-        // the daemon's pin is the only file still holding its own build.
-        if let Some(pin) = PINNED_PROVISIONER.get().filter(|pin| pin.is_file()) {
-            return Ok(pin.clone());
-        }
-        Ok(strip_deleted_suffix(std::env::current_exe()?))
+    // Linux keeps the old executable inode here after an atomic update.
+    #[cfg(target_os = "linux")]
+    if Path::new("/proc/self/exe").exists() {
+        return Ok(PathBuf::from("/proc/self/exe"));
     }
+    // cas-cef2: elsewhere (macOS) the path now names the replacement, so
+    // the daemon's pin is the only file still holding its own build.
+    if let Some(pin) = PINNED_PROVISIONER.get().filter(|pin| pin.is_file()) {
+        return Ok(pin.clone());
+    }
+    Ok(strip_deleted_suffix(std::env::current_exe()?))
 }
 
 /// cas-cef2: places a hard link to `source` at `pin` (a copy when a link is
@@ -163,14 +161,10 @@ fn probe_build_hash_from_executable(executable: &Path) -> anyhow::Result<String>
 }
 
 pub fn installed_provisioner_build_hash() -> anyhow::Result<String> {
-    #[cfg(test)]
-    {
-        Ok(build_hash().to_string())
+    if cas_runtime::in_unit_test_process() {
+        return Ok(build_hash().to_string());
     }
-    #[cfg(not(test))]
-    {
-        probe_build_hash_from_executable(&provisioner_executable()?)
-    }
+    probe_build_hash_from_executable(&provisioner_executable()?)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -694,7 +688,7 @@ pub fn run_command(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn launch_stalled_for_test(
     command: Command,
     timeout: Duration,
@@ -711,13 +705,13 @@ pub fn launch_stalled_for_test(
     (task, cancellation)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
     #[cfg(unix)]
-    #[test]
-    fn build_id_probe_reads_the_internal_factory_build_flag() {
+    // app-test #[test]
+    pub fn build_id_probe_reads_the_internal_factory_build_flag() {
         let dir = tempfile::tempdir().unwrap();
         let executable = dir.path().join("cas-probe");
         std::fs::write(
@@ -736,8 +730,8 @@ mod tests {
 
     /// cas-cef2 (GH #1242): `cas update` swaps the installed binary by
     /// rename. The daemon's pin must still hold the build it started from.
-    #[test]
-    fn pinned_provisioner_survives_an_atomic_binary_update_cas_cef2() {
+    // app-test #[test]
+    pub fn pinned_provisioner_survives_an_atomic_binary_update_cas_cef2() {
         let dir = tempfile::tempdir().unwrap();
         let installed = dir.path().join("bin/cas");
         std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
@@ -757,8 +751,8 @@ mod tests {
     /// cas-cef2 (Linux): the pin is a link to this process's own image, not
     /// a copy of it, so a daemon start never copies the binary.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_pin_links_the_running_image_without_copying_cas_cef2() {
+    // app-test #[test]
+    pub fn linux_pin_links_the_running_image_without_copying_cas_cef2() {
         use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
         let pin = dir.path().join("pin/cas");
@@ -772,8 +766,8 @@ mod tests {
         assert_eq!(std::fs::read_dir(pin.parent().unwrap()).unwrap().count(), 1);
     }
 
-    #[test]
-    fn provisioner_build_mismatch_precedes_context_decode() {
+    // app-test #[test]
+    pub fn provisioner_build_mismatch_precedes_context_decode() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("input.json");
         let output = dir.path().join("output.json");
@@ -791,8 +785,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stderr_tail_is_bounded_and_keeps_failure_reason() {
+    // app-test #[test]
+    pub fn stderr_tail_is_bounded_and_keeps_failure_reason() {
         let dir = tempfile::tempdir().unwrap();
         let stderr = dir.path().join("stderr.log");
         std::fs::write(
@@ -806,8 +800,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn cancelled_completed_and_partial_checkouts_remove_only_owned_git_artifacts() {
+    // app-test #[test]
+    pub fn cancelled_completed_and_partial_checkouts_remove_only_owned_git_artifacts() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");
@@ -906,16 +900,16 @@ mod tests {
         assert!(unrelated_lock.exists());
     }
 
-    #[test]
-    fn stalled_child_reap_has_a_bounded_wait() {
+    // app-test #[test]
+    pub fn stalled_child_reap_has_a_bounded_wait() {
         let started = Instant::now();
         assert!(!wait_for_exit(Duration::from_millis(30), || Ok(None)));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[cfg(unix)]
-    #[tokio::test(flavor = "current_thread")]
-    async fn stalled_provisioner_times_out_without_blocking_runtime() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn stalled_provisioner_times_out_without_blocking_runtime() {
         let dir = tempfile::tempdir().unwrap();
         let entered = dir.path().join("entered");
         let mut command = Command::new("sh");
@@ -949,8 +943,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn cancellation_before_launch_prevents_provisioner_writes() {
+    // app-test #[test]
+    pub fn cancellation_before_launch_prevents_provisioner_writes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("should-not-exist");
         let stop = ProvisioningCancellation::default();

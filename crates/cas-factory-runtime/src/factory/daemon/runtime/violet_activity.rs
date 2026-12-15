@@ -787,7 +787,7 @@ impl VioletWake {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn book(&self) -> &WatchBook {
         &self.book
     }
@@ -818,7 +818,7 @@ impl VioletWake {
     }
 
     /// Claim this project's events, admit them, and acknowledge them.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn poll_once(
         &mut self,
         relay: &dyn ActivityRelay,
@@ -2386,6 +2386,6 @@ impl VioletWakeRuntime {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "violet_activity_tests.rs"]
 mod tests;

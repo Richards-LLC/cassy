@@ -295,7 +295,7 @@ impl DeliveryInputs {
     /// The fresh unfiltered snapshot alone (cas-d2a2: inbox retraction's
     /// `RevalidateFresh` read).
     /// A delivery read whose fresh read failed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn failed_for_test() -> Self {
         Self {
             qa_progress: None,
@@ -312,7 +312,7 @@ impl DeliveryInputs {
     }
 
     /// The idle-worker liveness joined with this read (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn idle_liveness_for_test(&self) -> &IdleLivenessMap {
         &self.idle_liveness
     }
@@ -333,12 +333,12 @@ impl DeliveryInputs {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod qa_walk_tests {
     use super::*;
 
-    #[test]
-    fn qa_advisory_prompt_uses_fresh_progress_and_retracts_after_the_walk_moves_on() {
+    // app-test #[test]
+    pub fn qa_advisory_prompt_uses_fresh_progress_and_retracts_after_the_walk_moves_on() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = FactoryApp::for_test();
         app.cas_dir = crate::store::init_cas_dir(tmp.path()).unwrap();

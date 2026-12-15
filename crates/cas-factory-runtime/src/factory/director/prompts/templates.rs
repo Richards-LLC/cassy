@@ -45,7 +45,7 @@ use super::{
 /// Test-only: every production caller has a real snapshot instant to pass, so
 /// keeping this out of non-test builds means no prompt can quietly stamp a
 /// notice with render time instead of read time.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::too_many_arguments)]
 pub fn generate_prompt(
     event: &DirectorEvent,

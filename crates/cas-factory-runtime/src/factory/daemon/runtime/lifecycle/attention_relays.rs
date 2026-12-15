@@ -250,7 +250,7 @@ pub(in super::super) fn enqueue_worker_mcp_disconnect_relay(
 /// cas-2ffe (GH #915): several workers' harnesses exited within the
 /// correlation window. One wake names every worker and its exit status, keyed
 /// on the first exit so a retry or daemon restart cannot repeat it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn enqueue_correlated_worker_deaths_relay(
     cas_dir: &std::path::Path,
     group: &[queue_and_events::ObservedWorkerExit],

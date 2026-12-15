@@ -4,8 +4,8 @@ use super::provisioning_tests::daemon;
 use cas_mux::{Pane, PaneKind, Pty, PtyConfig, SupervisorCli};
 use std::os::fd::AsRawFd;
 
-#[tokio::test(flavor = "current_thread")]
-async fn refused_reexec_preflight_leaves_live_session_untouched() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn refused_reexec_preflight_leaves_live_session_untouched() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -62,8 +62,8 @@ async fn refused_reexec_preflight_leaves_live_session_untouched() {
     pane.kill_tree_force();
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     use crate::factory::app::render_and_ops::epic_workers::{
         CrashCleanupOutcome, WorkerCleanupJob, WORKER_CLEANUP_WARN_AFTER, crash_cleanup_io,
     };
@@ -195,10 +195,10 @@ async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     assert!(!daemon.app.crash_cleanup_pending("leaked-worker"));
 }
 
-const EXEC_TEST: &str = "factory::daemon::runtime::reexec_tests::reexec_adopts_two_panes_and_rolls_back_failed_candidate";
+const EXEC_TEST: &str = "ui::factory::daemon::runtime::reexec_tests::reexec_adopts_two_panes_and_rolls_back_failed_candidate";
 
-#[test]
-fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
+// app-test #[test]
+pub fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
     if let Some(root) = std::env::var_os("CAS_REEXEC_TEST_ROOT") {
         // TestEnvGuard deliberately scrubs CAS_*; retain only this isolated
         // subprocess's explicit protocol inputs across that scrub.

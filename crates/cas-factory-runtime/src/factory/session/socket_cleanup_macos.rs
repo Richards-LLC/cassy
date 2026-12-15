@@ -230,7 +230,7 @@ fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
@@ -249,8 +249,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn uncertain_inventory_and_replaced_inode_retain_owned_socket_cas_f2c7() {
+    // app-test #[test]
+    pub fn uncertain_inventory_and_replaced_inode_retain_owned_socket_cas_f2c7() {
         let home = tempfile::tempdir_in("/tmp").unwrap();
         let sessions = home.path().join("sessions");
         fs::create_dir(&sessions).unwrap();

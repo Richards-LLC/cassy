@@ -107,8 +107,8 @@ fn merge_lock(root: &Path) -> crate::worktree::target_lock::DeliveryTargetLock {
     crate::worktree::target_lock::lock_delivery_target(root, Path::new("/repo/.git"), "main").unwrap()
 }
 
-#[test]
-fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
+// app-test #[test]
+pub fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (window, cap, threshold, hard_limit) in [
         (200_000, Some(300_000), 160_000, false),
@@ -155,8 +155,8 @@ fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
     }
 }
 
-#[test]
-fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
+// app-test #[test]
+pub fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
     lane.turn(1_300_000, true);
@@ -174,8 +174,8 @@ fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
 /// declared 512K window at the default 80% is a 409,600 budget, so with no
 /// explicit cap 368,639 does not clear. A switch to an undeclared model drops
 /// that window and clears at the unknown-window 300,000 budget's floor.
-#[test]
-fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
+// app-test #[test]
+pub fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
     std::fs::write(lane.root.join("config.toml"), "[factory]\ncommander_mirror_enabled=false\n").unwrap();
@@ -200,8 +200,8 @@ fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
     assert!(!lane.restart_path().exists());
 }
 
-#[test]
-fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
+// app-test #[test]
+pub fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
     lane.agents[0].metadata.insert("supervisor_cli".into(), "grok".into());
@@ -235,8 +235,8 @@ fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
     assert!(!lane.restart_path().exists());
 }
 
-#[test]
-fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
+// app-test #[test]
+pub fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
     let lock = merge_lock(&lane.root);
@@ -259,8 +259,8 @@ fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
 }
 
 /// GH #1665: repeated cache reads measure billing, not live context pressure.
-#[test]
-fn cached_wake_replay_uses_latest_call_and_reported_window() {
+// app-test #[test]
+pub fn cached_wake_replay_uses_latest_call_and_reported_window() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
     lane.turn(0, false);
@@ -312,8 +312,8 @@ fn cached_wake_replay_uses_latest_call_and_reported_window() {
 /// handoff starts at 90% of that budget, below Claude's own compaction point
 /// (about the window less 33k) at either size. cas-9fc7: a supervisor that
 /// stopped at 596K of a 600K budget slept there for 11 hours.
-#[test]
-fn claude_statusline_window_starts_handoff_near_budget_before_compaction() {
+// app-test #[test]
+pub fn claude_statusline_window_starts_handoff_near_budget_before_compaction() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (window, below, above) in [(200_000, 143_999, 144_000), (1_000_000, 719_999, 720_000)] {
         let mut lane = Lane::new();
@@ -332,8 +332,8 @@ fn claude_statusline_window_starts_handoff_near_budget_before_compaction() {
     }
 }
 
-#[test]
-fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_rows() {
+// app-test #[test]
+pub fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_rows() {
     use cas_store::{SqliteSupervisorQueueStore, SupervisorQueueStore};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();

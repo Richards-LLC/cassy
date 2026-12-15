@@ -739,7 +739,7 @@ pub fn create_metadata(
     }
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "linux", target_os = "macos")))]
 pub mod session_fixtures {
     use super::*;
 
@@ -765,14 +765,14 @@ pub mod session_fixtures {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     use super::session_fixtures::*;
     use crate::factory::session::*;
 
-    #[test]
-    fn stale_removal_retains_end_evidence() {
+    // app-test #[test]
+    pub fn stale_removal_retains_end_evidence() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         let old = create_metadata("crashed", i32::MAX as u32, "supervisor", &[], None, None, None);
@@ -801,8 +801,8 @@ mod tests {
 
     }
 
-    #[test]
-    fn session_names_reread_only_on_change_and_retry_a_torn_record() {
+    // app-test #[test]
+    pub fn session_names_reread_only_on_change_and_retry_a_torn_record() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         let mut seen = None;
@@ -827,8 +827,8 @@ mod tests {
         assert_eq!(names(&mut seen), None);
     }
 
-    #[test]
-    fn end_receipts_reread_only_when_the_ended_directory_changes() {
+    // app-test #[test]
+    pub fn end_receipts_reread_only_when_the_ended_directory_changes() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         let ended = manager.sessions_dir.join("ended");
@@ -854,8 +854,8 @@ mod tests {
         assert_eq!(reasons(), ["again"], "a torn receipt leaves nothing cached");
     }
 
-    #[test]
-    fn failed_end_receipt_keeps_stale_metadata_for_retry() {
+    // app-test #[test]
+    pub fn failed_end_receipt_keeps_stale_metadata_for_retry() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.save_metadata(&create_metadata("crashed", i32::MAX as u32, "supervisor", &[], None, None, None)).unwrap();
@@ -873,8 +873,8 @@ mod tests {
     /// launches take, saved metadata without one, so a CAS_ROOT daemon's
     /// workers were never found. Daemon start paths save through
     /// `save_daemon_metadata`, which always records the store.
-    #[test]
-    fn daemon_metadata_names_the_daemons_store() {
+    // app-test #[test]
+    pub fn daemon_metadata_names_the_daemons_store() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let store = tempfile::tempdir().unwrap();
         let manager = SessionManager::new();
@@ -889,8 +889,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn dead_cleanup_removes_both_sockets_cas_c636() {
+    // app-test #[test]
+    pub fn dead_cleanup_removes_both_sockets_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("dead", i32::MAX as u32);
         stale_socket(&socket_path("dead"));
@@ -902,8 +902,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn orphan_cleanup_preserves_live_listener_cas_c636() {
+    // app-test #[test]
+    pub fn orphan_cleanup_preserves_live_listener_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.ensure_dir().unwrap();
@@ -919,8 +919,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn dead_record_cannot_unlink_live_listener_cas_c636() {
+    // app-test #[test]
+    pub fn dead_record_cannot_unlink_live_listener_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("replaced", i32::MAX as u32);
         let main = std::os::unix::net::UnixListener::bind(socket_path("replaced")).unwrap();
@@ -932,8 +932,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn live_pid_preserves_even_unheld_sockets_cas_c636() {
+    // app-test #[test]
+    pub fn live_pid_preserves_even_unheld_sockets_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("alive", std::process::id());
         stale_socket(&socket_path("alive"));
@@ -945,8 +945,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn cleanup_refuses_symlinks_regular_files_and_bad_receipts_cas_c636() {
+    // app-test #[test]
+    pub fn cleanup_refuses_symlinks_regular_files_and_bad_receipts_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.ensure_dir().unwrap();
@@ -969,8 +969,8 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn readonly_discovery_retains_stale_sockets_cas_c636() {
+    // app-test #[test]
+    pub fn readonly_discovery_retains_stale_sockets_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("inspect", i32::MAX as u32);
         stale_socket(&socket_path("inspect"));
@@ -983,8 +983,8 @@ mod tests {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn bind_and_cleanup_preserve_held_sockets_with_spaces_cas_c636() {
+    // app-test #[test]
+    pub fn bind_and_cleanup_preserve_held_sockets_with_spaces_cas_c636() {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         use std::os::unix::ffi::OsStrExt;
 
@@ -1062,15 +1062,15 @@ mod tests {
         assert!(!nonlistener_path.exists());
     }
 
-    #[test]
-    fn remove_absent_metadata_is_idempotent_cas_c636() {
+    // app-test #[test]
+    pub fn remove_absent_metadata_is_idempotent_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         SessionManager::new().remove_metadata("absent").unwrap();
         assert!(!sessions_dir().exists());
     }
 
-    #[test]
-    fn create_metadata_preserves_only_same_session_roster_holds_cas_60dd() {
+    // app-test #[test]
+    pub fn create_metadata_preserves_only_same_session_roster_holds_cas_60dd() {
         let home = tempfile::tempdir().unwrap();
         let _guard = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "HOME",
@@ -1125,8 +1125,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_generate_session_name_without_project() {
+    // app-test #[test]
+    pub fn test_generate_session_name_without_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(None);
         // Should be adjective-noun-number format (e.g., "swift-falcon-42")
@@ -1134,8 +1134,8 @@ mod tests {
         assert_eq!(parts.len(), 3, "Name should have 3 parts: {name}");
     }
 
-    #[test]
-    fn test_generate_session_name_with_project() {
+    // app-test #[test]
+    pub fn test_generate_session_name_with_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(Some("/home/user/my-project"));
         // Should be project-adjective-noun-number (e.g., "my-project-swift-falcon-42")
@@ -1145,8 +1145,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_session_paths() {
+    // app-test #[test]
+    pub fn test_session_paths() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = "test-session";
         let sock = socket_path(name);
@@ -1156,8 +1156,8 @@ mod tests {
         assert!(meta.to_string_lossy().contains("test-session.json"));
     }
 
-    #[test]
-    fn test_create_metadata() {
+    // app-test #[test]
+    pub fn test_create_metadata() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let meta = create_metadata(
             "test-session",
@@ -1179,8 +1179,8 @@ mod tests {
         assert_eq!(meta.ws_port, Some(8080));
     }
 
-    #[test]
-    fn test_find_session_for_project() {
+    // app-test #[test]
+    pub fn test_find_session_for_project() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
 
@@ -1194,8 +1194,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn worker_count_uses_live_factory_registry_workers() {
+    // app-test #[test]
+    pub fn worker_count_uses_live_factory_registry_workers() {
         use crate::store::{AgentStore, SqliteAgentStore, init_cas_dir};
         use cas_types::{AgentRole, AgentStatus, AgentType};
 
@@ -1296,8 +1296,8 @@ mod tests {
     }
 
     /// cas-cef2: a session's pinned provisioner is removed with its metadata.
-    #[test]
-    fn removing_session_metadata_removes_its_pinned_provisioner_cas_cef2() {
+    // app-test #[test]
+    pub fn removing_session_metadata_removes_its_pinned_provisioner_cas_cef2() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.ensure_dir().unwrap();

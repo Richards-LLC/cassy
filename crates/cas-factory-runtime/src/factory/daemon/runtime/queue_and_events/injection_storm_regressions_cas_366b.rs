@@ -64,8 +64,8 @@ fn replay_busy_claude_recipient(poll_ms: i64, window_s: i64, ack_at_s: i64) -> R
 /// Oct 5 shape (100 ms polls, 11 minutes, recipient busy throughout) the
 /// recipient receives one inbox copy and no PTY bytes, re-offers are
 /// spaced by the 30 s cadence, and the acknowledgement ends them.
-#[test]
-fn a_busy_claude_recipient_gets_one_copy_and_no_pty_reinjection_cas_366b() {
+// app-test #[test]
+pub fn a_busy_claude_recipient_gets_one_copy_and_no_pty_reinjection_cas_366b() {
     let replay = replay_busy_claude_recipient(100, 12 * 60, 11 * 60 + 13);
     assert_eq!(replay.copies, 1, "{replay:?}");
     assert_eq!(replay.pty_nudges, 0, "{replay:?}");
@@ -81,8 +81,8 @@ fn a_busy_claude_recipient_gets_one_copy_and_no_pty_reinjection_cas_366b() {
 /// Only the pass that delivered something records `ok`; a re-offer that
 /// appended nothing and typed nothing records `reoffered`, so the event
 /// log no longer reports 23 deliveries of one message.
-#[test]
-fn only_the_delivering_pass_records_ok_cas_366b() {
+// app-test #[test]
+pub fn only_the_delivering_pass_records_ok_cas_366b() {
     let replay = replay_busy_claude_recipient(100, 12 * 60, 11 * 60 + 13);
     assert_eq!(replay.statuses.first(), Some(&"ok"));
     assert_eq!(
@@ -105,8 +105,8 @@ fn only_the_delivering_pass_records_ok_cas_366b() {
 /// Communication contract v2, P1.2 (cas-f7b0): a first inbox write whose
 /// wake the gate deferred is logged `deferred`, not `ok`. A pass that fired
 /// the wake is still `ok`, and ack waiters accept both.
-#[test]
-fn ct2_p1_supervisor_injected_logs_deferred() {
+// app-test #[test]
+pub fn ct2_p1_supervisor_injected_logs_deferred() {
     assert_eq!(
         injection_event_status(false, false, true, WakeAttempt::NotAttempted),
         "deferred"
@@ -126,8 +126,8 @@ fn ct2_p1_supervisor_injected_logs_deferred() {
     assert!(!super::injection_status_reached_transport("failed"));
 }
 
-#[test]
-fn injection_event_status_names_what_the_pass_did_cas_366b() {
+// app-test #[test]
+pub fn injection_event_status_names_what_the_pass_did_cas_366b() {
     // A first write, or a re-append after the harness took the copy.
     assert_eq!(
         injection_event_status(false, false, false, WakeAttempt::NotAttempted),

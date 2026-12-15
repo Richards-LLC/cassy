@@ -1,8 +1,8 @@
 use super::enqueue_stall_nudge_prompt;
 use crate::factory::daemon::imports::*;
 
-#[tokio::test]
-async fn director_supervisor_wakes_are_queued_attributed_and_draft_gated() {
+// app-test #[tokio::test]
+pub async fn director_supervisor_wakes_are_queued_attributed_and_draft_gated() {
     use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for, typed_once};
     if !fixture_child(concat!(module_path!(), "::director_supervisor_wakes_are_queued_attributed_and_draft_gated").split_once("::").unwrap().1) {
         return;
@@ -64,8 +64,8 @@ async fn director_supervisor_wakes_are_queued_attributed_and_draft_gated() {
     }
 }
 
-#[test]
-fn stalled_nudge_lifecycle_routes_missing_episode_durably_and_ignores_other_prompts() {
+// app-test #[test]
+pub fn stalled_nudge_lifecycle_routes_missing_episode_durably_and_ignores_other_prompts() {
     let root = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(root.path()).unwrap();
     let mut prompt = crate::factory::director::Prompt {

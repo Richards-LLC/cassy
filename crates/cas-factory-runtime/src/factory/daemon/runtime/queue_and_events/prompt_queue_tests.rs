@@ -5,8 +5,8 @@ use crate::factory::daemon::FactoryDaemon;
 use cas_store::DeliveryStage;
 use std::time::{Duration, Instant};
 
-#[test]
-fn deferred_recipient_is_not_counted_as_broadcast_delivery_cas_0b64() {
+// app-test #[test]
+pub fn deferred_recipient_is_not_counted_as_broadcast_delivery_cas_0b64() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -35,8 +35,8 @@ fn deferred_recipient_is_not_counted_as_broadcast_delivery_cas_0b64() {
     assert_eq!(queue.pending_count().unwrap(), 1);
 }
 
-#[test]
-fn first_prompt_queue_tick_with_empty_roster_does_not_abandon_pending_rows() {
+// app-test #[test]
+pub fn first_prompt_queue_tick_with_empty_roster_does_not_abandon_pending_rows() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -66,8 +66,8 @@ fn first_prompt_queue_tick_with_empty_roster_does_not_abandon_pending_rows() {
     );
 }
 
-#[test]
-fn registered_but_not_paneled_agent_is_eligible_for_poison_sweep() {
+// app-test #[test]
+pub fn registered_but_not_paneled_agent_is_eligible_for_poison_sweep() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let agent_store = crate::store::open_agent_store(&cas_dir).unwrap();
@@ -111,8 +111,8 @@ fn registered_but_not_paneled_agent_is_eligible_for_poison_sweep() {
     );
 }
 
-#[test]
-fn genuinely_orphaned_prompt_is_reclaimed_after_sweep_interval() {
+// app-test #[test]
+pub fn genuinely_orphaned_prompt_is_reclaimed_after_sweep_interval() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -144,8 +144,8 @@ fn genuinely_orphaned_prompt_is_reclaimed_after_sweep_interval() {
 /// composition: an untagged row addressed to a worker name that a LATER
 /// session reuses is in-roster (so the roster sweep leaves it alone) but
 /// must still never be injected into that worker's pane.
-#[test]
-fn stale_untagged_row_for_a_reused_worker_name_is_swept_not_injected() {
+// app-test #[test]
+pub fn stale_untagged_row_for_a_reused_worker_name_is_swept_not_injected() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -241,8 +241,8 @@ fn stale_untagged_row_for_a_reused_worker_name_is_swept_not_injected() {
 /// drained through its inbox poll must not appear in the daemon's next
 /// selection — that re-selection is what re-wrote the message to the inbox
 /// and re-typed it into an idle pane.
-#[test]
-fn message_drained_by_worker_is_not_reselected_for_injection() {
+// app-test #[test]
+pub fn message_drained_by_worker_is_not_reselected_for_injection() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -280,8 +280,8 @@ fn message_drained_by_worker_is_not_reselected_for_injection() {
 /// messages. Keying the drop on the name alone silently discarded every
 /// message from the live Codex worker (marked processed, never delivered),
 /// which is what made Codex workers appear to "not communicate".
-#[test]
-fn test_source_is_dead_respects_live_name_reuse() {
+// app-test #[test]
+pub fn test_source_is_dead_respects_live_name_reuse() {
     use std::collections::HashSet;
 
     let mut dead: HashSet<String> = HashSet::new();
@@ -305,8 +305,8 @@ fn test_source_is_dead_respects_live_name_reuse() {
     assert!(!FactoryDaemon::source_is_dead(&dead, &[], "supervisor"));
 }
 
-#[test]
-fn test_is_idle_message_matches_stock_heartbeats() {
+// app-test #[test]
+pub fn test_is_idle_message_matches_stock_heartbeats() {
     // Bare stock phrases.
     assert!(FactoryDaemon::is_idle_message("Standing by."));
     assert!(FactoryDaemon::is_idle_message("Ready for task."));
@@ -326,8 +326,8 @@ fn test_is_idle_message_matches_stock_heartbeats() {
 /// dropped any message containing the literal word "idle" or an idle
 /// phrase buried mid-message. These are real status/debug messages that
 /// must flow through to the supervisor.
-#[test]
-fn test_is_idle_message_does_not_match_status_reports_containing_idle_words() {
+// app-test #[test]
+pub fn test_is_idle_message_does_not_match_status_reports_containing_idle_words() {
     // "idle" as a bare substring — the old filter would have dropped this.
     assert!(!FactoryDaemon::is_idle_message(
         "Fix 1 for the WorkerIdle debounce race is in HEAD."
@@ -362,8 +362,8 @@ fn test_is_idle_message_does_not_match_status_reports_containing_idle_words() {
 /// Regression for cas-f9e8: very long messages that happen to mention an
 /// idle phrase must never be classified as idle heartbeats, because the
 /// daemon silently drops rate-limited matches without delivering them.
-#[test]
-fn test_is_idle_message_rejects_long_messages_even_when_starting_with_idle_phrase() {
+// app-test #[test]
+pub fn test_is_idle_message_rejects_long_messages_even_when_starting_with_idle_phrase() {
     let long_report = format!(
         "Standing by. {}",
         "x".repeat(320) // pushes total length past MAX_IDLE_LEN

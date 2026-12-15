@@ -136,15 +136,15 @@ impl IntakeController {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::super::lifecycle::lifecycle_test_hooks;
     use super::*;
     use crate::coordination::binding_intake::IntakeScope;
     use crate::factory::{ClientMessage, DaemonMessage};
     use futures_util::{SinkExt, StreamExt};
-    #[tokio::test]
-    async fn cas_9021_ws_and_trusted_relay_refuse_local_intake_control() {
+    // app-test #[tokio::test]
+    pub async fn cas_9021_ws_and_trusted_relay_refuse_local_intake_control() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let mut daemon = super::super::provisioning_tests::daemon(temp.path());

@@ -790,9 +790,9 @@ impl FactoryDaemon {
                 },
             );
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let record = self.relay_jobs.death_record_override.unwrap_or(record_worker_death_io);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let record = record_worker_death_io;
         let record_key = key.clone();
         let submitted = self.relay_jobs.submit_write(&mut self.queue_jobs, &key, None, move || {
@@ -904,12 +904,12 @@ impl FactoryDaemon {
             }
             pending.attempts += 1;
             let cleanup = pending.cleanup.clone();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let clean = self
                 .relay_jobs
                 .crash_cleanup_override
                 .unwrap_or(crate::factory::app::render_and_ops::epic_workers::crash_cleanup_io);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let clean = crate::factory::app::render_and_ops::epic_workers::crash_cleanup_io;
             let cleanup_key = key.clone();
             if !self.relay_jobs.submit_blocking_write(&mut self.queue_jobs, &key, move || {
@@ -1044,9 +1044,9 @@ impl FactoryDaemon {
             let cas_dir = self.app.cas_dir().to_path_buf();
             let session = self.session_name.clone();
             let age = now - group[0].at;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let relay = self.relay_jobs.death_group_override.unwrap_or(relay_death_group_io);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let relay = relay_death_group_io;
             self.relay_jobs.submit_write(&mut self.queue_jobs, &key, None, move || {
                 let done = relay(&cas_dir, &session, &group, age);

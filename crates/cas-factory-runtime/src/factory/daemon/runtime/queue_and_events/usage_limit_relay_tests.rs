@@ -1,5 +1,5 @@
-#[test]
-fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
+// app-test #[test]
+pub fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
     use crate::factory::daemon::mcp_hooks::{mcp, UsageLimitEvidence};
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "provision-test");

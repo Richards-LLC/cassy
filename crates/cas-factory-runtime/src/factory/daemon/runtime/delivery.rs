@@ -406,7 +406,7 @@ pub fn needs_durable_followup(delivered: bool, durable: bool) -> bool {
 /// write or a durable queue wake-time flush. Missing or unreadable state is
 /// uncertainty and deliberately delivers; only positive terminal evidence
 /// suppresses the stale `task start` imperative.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn assignment_terminal_status(
     cas_dir: &Path,
     prompt: &str,
@@ -938,14 +938,14 @@ pub trait DeliveryHost: Send + Sync {
     fn is_reply_queued_ask_unconfirmed(&self, error: &anyhow::Error) -> bool;
 
     /// `cause` with the reply-queued marker taken from `marked` as its context.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn with_reply_queued_marker(
         &self,
         marked: anyhow::Error,
         cause: anyhow::Error,
     ) -> Option<anyhow::Error>;
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn build_bridge_status(
         &self,
         session: &crate::factory::SessionInfo,
@@ -954,7 +954,7 @@ pub trait DeliveryHost: Send + Sync {
     ) -> anyhow::Result<serde_json::Value>;
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn enqueue_commander_message(
     cas_dir: &Path,
@@ -2174,12 +2174,12 @@ fn log_director_delivery_metrics(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;
 
-#[cfg(test)]
-#[test]
-fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
+#[cfg(any(test, feature = "test-support"))]
+// app-test #[test]
+pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
     let project = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(project.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();

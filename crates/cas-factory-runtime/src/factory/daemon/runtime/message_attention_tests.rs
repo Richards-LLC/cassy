@@ -204,8 +204,8 @@ impl Fixture {
     }
 }
 
-#[test]
-fn cas_07ee_terminated_recipient_never_raises_unread_or_stalled() {
+// app-test #[test]
+pub fn cas_07ee_terminated_recipient_never_raises_unread_or_stalled() {
     let _env = env();
     for state in ["shutdown", "dead-pane"] {
         let mut f = Fixture::new();
@@ -229,8 +229,8 @@ fn cas_07ee_terminated_recipient_never_raises_unread_or_stalled() {
     }
 }
 
-#[test]
-fn cas_07ee_closed_task_no_longer_needs_attention() {
+// app-test #[test]
+pub fn cas_07ee_closed_task_no_longer_needs_attention() {
     let _env = env();
     let mut f = Fixture::new();
     let mut task = Task::new("cas-07ee".into(), "delivery".into());
@@ -249,8 +249,8 @@ fn cas_07ee_closed_task_no_longer_needs_attention() {
     );
 }
 
-#[test]
-fn cas_07ee_merged_delivery_no_longer_needs_attention() {
+// app-test #[test]
+pub fn cas_07ee_merged_delivery_no_longer_needs_attention() {
     let _env = env();
     let mut f = Fixture::new();
     let git = |args: &[&str]| {
@@ -316,8 +316,8 @@ fn cas_07ee_merged_delivery_no_longer_needs_attention() {
     );
 }
 
-#[test]
-fn cas_521d_merge_request_stops_alerting_after_its_task_changes_state() {
+// app-test #[test]
+pub fn cas_521d_merge_request_stops_alerting_after_its_task_changes_state() {
     let _env = env();
     // Each case starts with its own queue and notification history.
     for handled in [false, true] {
@@ -370,8 +370,8 @@ fn cas_521d_merge_request_stops_alerting_after_its_task_changes_state() {
     }
 }
 
-#[test]
-fn cas_07ee_same_recipient_unbound_reply_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_same_recipient_unbound_reply_still_alarms() {
     let _env = env();
     for (sender, recipient) in [("supervisor", "worker"), ("worker", "supervisor")] {
         let mut f = Fixture::new();
@@ -395,8 +395,8 @@ fn cas_07ee_same_recipient_unbound_reply_still_alarms() {
     }
 }
 
-#[test]
-fn cas_07ee_same_recipient_unrelated_note_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_same_recipient_unrelated_note_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged(
@@ -422,8 +422,8 @@ fn cas_07ee_same_recipient_unrelated_note_still_alarms() {
     );
 }
 
-#[test]
-fn cas_07ee_same_recipient_unrelated_codex_turn_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_same_recipient_unrelated_codex_turn_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("supervisor", "worker", "Please apply the scope boundary");
@@ -454,8 +454,8 @@ fn cas_07ee_same_recipient_unrelated_codex_turn_still_alarms() {
     );
 }
 
-#[test]
-fn cas_07ee_unsurfaced_merge_envelope_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_unsurfaced_merge_envelope_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
     let envelope = crate::prompt_revalidation::MergeRequestEnvelope {
@@ -480,8 +480,8 @@ fn cas_07ee_unsurfaced_merge_envelope_still_alarms() {
     );
 }
 
-#[test]
-fn cas_07ee_untyped_approvals_still_raise_idle_unread() {
+// app-test #[test]
+pub fn cas_07ee_untyped_approvals_still_raise_idle_unread() {
     let _env = env();
     for body in [
         "Review PASS. Holding the approved branch until CI is green.",
@@ -504,8 +504,8 @@ fn cas_07ee_untyped_approvals_still_raise_idle_unread() {
     }
 }
 
-#[test]
-fn cas_07ee_teammate_surface_confirms_supervisor_and_never_alerts() {
+// app-test #[test]
+pub fn cas_07ee_teammate_surface_confirms_supervisor_and_never_alerts() {
     let _env = env();
     let mut f = Fixture::new();
     let body = "ready: request 2574 complete";
@@ -529,8 +529,8 @@ fn cas_07ee_teammate_surface_confirms_supervisor_and_never_alerts() {
     assert!(f.scan().is_empty());
 }
 
-#[test]
-fn cas_07ee_never_surfaced_supervisor_message_still_alerts_once() {
+// app-test #[test]
+pub fn cas_07ee_never_surfaced_supervisor_message_still_alerts_once() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged(
@@ -557,8 +557,8 @@ fn cas_07ee_never_surfaced_supervisor_message_still_alerts_once() {
     assert_eq!(again.len(), first.len(), "one durable alarm per unread row");
 }
 
-#[test]
-fn cas_07ee_guard_approval_with_a_new_instruction_still_alerts() {
+// app-test #[test]
+pub fn cas_07ee_guard_approval_with_a_new_instruction_still_alerts() {
     let _env = env();
     let mut f = Fixture::new();
     f.aged(
@@ -572,8 +572,8 @@ fn cas_07ee_guard_approval_with_a_new_instruction_still_alerts() {
     );
 }
 
-#[test]
-fn cas_07ee_guard_unrelated_author_activity_does_not_hide_unread() {
+// app-test #[test]
+pub fn cas_07ee_guard_unrelated_author_activity_does_not_hide_unread() {
     let _env = env();
     let mut f = Fixture::new();
     f.aged("supervisor", "worker", "Please run the targeted checks");
@@ -602,8 +602,8 @@ fn cas_07ee_guard_unrelated_author_activity_does_not_hide_unread() {
     );
 }
 
-#[test]
-fn cas_07ee_guard_closed_task_mention_is_not_a_satisfied_instruction() {
+// app-test #[test]
+pub fn cas_07ee_guard_closed_task_mention_is_not_a_satisfied_instruction() {
     let _env = env();
     let mut f = Fixture::new();
     let mut task = Task::new("cas-07ee".into(), "closed".into());
@@ -623,8 +623,8 @@ fn cas_07ee_guard_closed_task_mention_is_not_a_satisfied_instruction() {
     );
 }
 
-#[test]
-fn cas_07ee_missing_recipient_evidence_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_missing_recipient_evidence_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("supervisor", "worker", "Please fix the red CI");
@@ -638,8 +638,8 @@ fn cas_07ee_missing_recipient_evidence_still_alarms() {
     );
 }
 
-#[test]
-fn cas_07ee_unreadable_recipient_registry_still_needs_attention() {
+// app-test #[test]
+pub fn cas_07ee_unreadable_recipient_registry_still_needs_attention() {
     let _env = env();
     let f = Fixture::new();
     let id = f.aged("supervisor", "worker", "Please fix the red CI");
@@ -656,8 +656,8 @@ fn cas_07ee_unreadable_recipient_registry_still_needs_attention() {
     );
 }
 
-#[test]
-fn registered_recycle_retries_lost_state_before_later_shutdown_cas_f501() {
+// app-test #[test]
+pub fn registered_recycle_retries_lost_state_before_later_shutdown_cas_f501() {
     let _env = env();
     let mut f = Fixture::new();
     let spawns = open_spawn_queue_store(&f.cas_dir).unwrap();
@@ -692,8 +692,8 @@ fn registered_recycle_retries_lost_state_before_later_shutdown_cas_f501() {
     assert!(!spawns.has_pending_spawn("worker", Some(SESSION)).unwrap());
 }
 
-#[test]
-fn cas_07ee_respawned_worker_name_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_respawned_worker_name_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged(
@@ -745,8 +745,8 @@ fn cas_07ee_respawned_worker_name_still_alarms() {
     );
 }
 
-#[test]
-fn cas_07ee_closed_before_a_new_instruction_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_closed_before_a_new_instruction_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
     let mut task = Task::new("cas-07ee".into(), "delivery".into());
@@ -768,8 +768,8 @@ fn cas_07ee_closed_before_a_new_instruction_still_alarms() {
     );
 }
 
-#[test]
-fn cas_07ee_exact_body_in_codex_turn_satisfies_only_that_row() {
+// app-test #[test]
+pub fn cas_07ee_exact_body_in_codex_turn_satisfies_only_that_row() {
     let _env = env();
     let mut f = Fixture::new();
     let body = "Please apply the scope boundary";
@@ -795,8 +795,8 @@ fn cas_07ee_exact_body_in_codex_turn_satisfies_only_that_row() {
     );
 }
 
-#[tokio::test]
-async fn cas_07ee_explicit_reply_confirms_the_referenced_row() {
+// app-test #[tokio::test]
+pub async fn cas_07ee_explicit_reply_confirms_the_referenced_row() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("supervisor", "worker", "Please perform request 2574");
@@ -820,8 +820,8 @@ async fn cas_07ee_explicit_reply_confirms_the_referenced_row() {
     assert!(f.scan().is_empty());
 }
 
-#[tokio::test]
-async fn cas_07ee_note_reference_is_row_bound_even_after_summary_truncation() {
+// app-test #[tokio::test]
+pub async fn cas_07ee_note_reference_is_row_bound_even_after_summary_truncation() {
     let _env = env();
     for spelling in ["#", "notification_id="] {
         let mut f = Fixture::new();
@@ -866,8 +866,8 @@ async fn cas_07ee_note_reference_is_row_bound_even_after_summary_truncation() {
     }
 }
 
-#[test]
-fn cas_07ee_note_reference_prefix_does_not_satisfy_another_row() {
+// app-test #[test]
+pub fn cas_07ee_note_reference_prefix_does_not_satisfy_another_row() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("supervisor", "worker", "Please fix the red CI");
@@ -888,8 +888,8 @@ fn cas_07ee_note_reference_prefix_does_not_satisfy_another_row() {
     );
 }
 
-#[test]
-fn cas_07ee_closure_without_merge_evidence_still_alarms() {
+// app-test #[test]
+pub fn cas_07ee_closure_without_merge_evidence_still_alarms() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("supervisor", "worker", "cas-07ee merged; re-close now");
@@ -908,8 +908,8 @@ fn cas_07ee_closure_without_merge_evidence_still_alarms() {
 
 /// GH #1196: a message about a task that was cancelled after it was sent
 /// asks nothing more of anyone, so it raises no unread or stalled notice.
-#[test]
-fn gh_1196_cancelled_task_no_longer_needs_attention() {
+// app-test #[test]
+pub fn gh_1196_cancelled_task_no_longer_needs_attention() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("supervisor", "worker", "cas-1be0 merged; re-close now");
@@ -991,8 +991,8 @@ fn task_note(f: &Fixture, session: &str) {
     crate::store::open_event_store(&f.cas_dir).unwrap().record(&event).unwrap();
 }
 
-#[test]
-fn cas_0cdaa_only_the_recipients_later_authored_action_retires_watchdog_alarms() {
+// app-test #[test]
+pub fn cas_0cdaa_only_the_recipients_later_authored_action_retires_watchdog_alarms() {
     let _env = env();
     // (case, row source, row target, later activity, alarm still raised)
     let cases: [(&str, &str, &str, fn(&Fixture), bool); 9] = [
@@ -1057,8 +1057,8 @@ fn cas_0cdaa_only_the_recipients_later_authored_action_retires_watchdog_alarms()
     }
 }
 
-#[test]
-fn cas_0cdaa_action_after_scan_cancels_durable_sender_bounce() {
+// app-test #[test]
+pub fn cas_0cdaa_action_after_scan_cancels_durable_sender_bounce() {
     let _env = env();
     let mut f = Fixture::new();
     let id = handed_off_row(&f, "supervisor", "worker");
@@ -1081,8 +1081,8 @@ fn cas_0cdaa_action_after_scan_cancels_durable_sender_bounce() {
     assert!(f.scan().is_empty());
 }
 
-#[tokio::test]
-async fn gh_2568_supervisor_scope_answer_retires_unconfirmed_request_alarm() {
+// app-test #[tokio::test]
+pub async fn gh_2568_supervisor_scope_answer_retires_unconfirmed_request_alarm() {
     let _env = env();
     for (case, kind, alarms_expected) in [
         ("legacy answer", None, false),
@@ -1154,8 +1154,8 @@ async fn gh_2568_supervisor_scope_answer_retires_unconfirmed_request_alarm() {
     }
 }
 
-#[tokio::test]
-async fn supervisor_answer_retires_only_the_request_it_answers() {
+// app-test #[tokio::test]
+pub async fn supervisor_answer_retires_only_the_request_it_answers() {
     let _env = env();
     let f = Fixture::new();
     let [oldest, middle, newest] = [0; 3].map(|_| handed_off_row(&f, "worker", SUPERVISOR));
@@ -1175,8 +1175,8 @@ async fn supervisor_answer_retires_only_the_request_it_answers() {
     }
 }
 
-#[test]
-fn cas_0cdaa_forged_outbound_source_is_not_recipient_action() {
+// app-test #[test]
+pub fn cas_0cdaa_forged_outbound_source_is_not_recipient_action() {
     let _env = env();
     let mut f = Fixture::new();
     handed_off_row(&f, "supervisor", "worker");
@@ -1192,8 +1192,8 @@ fn cas_0cdaa_forged_outbound_source_is_not_recipient_action() {
     );
 }
 
-#[test]
-fn cas_0cdaa_real_task_claim_and_release_retire_watchdog_alarms() {
+// app-test #[test]
+pub fn cas_0cdaa_real_task_claim_and_release_retire_watchdog_alarms() {
     let _env = env();
     for release in [false, true] {
         let mut f = Fixture::new();
@@ -1227,8 +1227,8 @@ fn cas_0cdaa_real_task_claim_and_release_retire_watchdog_alarms() {
     }
 }
 
-#[test]
-fn cas_6d5c_task_lifecycle_retires_only_the_related_workers_alarms() {
+// app-test #[test]
+pub fn cas_6d5c_task_lifecycle_retires_only_the_related_workers_alarms() {
     let _env = env();
     for (transition, status, case, actor) in [
         (
@@ -1357,8 +1357,8 @@ fn cas_6d5c_task_lifecycle_retires_only_the_related_workers_alarms() {
 /// cas-badb (GH #1302): an unread message, even one typed into the pane with no
 /// turn observed afterwards, reaches its sender and the operator, and the
 /// operator is paged once per episode.
-#[test]
-fn cas_badb_unread_message_escalates_to_sender_and_operator_once() {
+// app-test #[test]
+pub fn cas_badb_unread_message_escalates_to_sender_and_operator_once() {
     let _env = env();
     let mut f = Fixture::new();
     let id = handed_off_row(&f, "supervisor", "worker");
@@ -1399,8 +1399,8 @@ fn age_all(f: &Fixture) {
 /// cas-9c34: the supervisor's worktree_merge naming the parked task (even
 /// one refused while CI is pending) reads that task's merge request; another
 /// task's request still alarms.
-#[test]
-fn cas_9c34_acting_on_a_merge_request_retires_both_alarms_for_that_task_only() {
+// app-test #[test]
+pub fn cas_9c34_acting_on_a_merge_request_retires_both_alarms_for_that_task_only() {
     let _env = env();
     let mut f = Fixture::new();
     let request = |task: &str| {
@@ -1438,8 +1438,8 @@ fn cas_9c34_acting_on_a_merge_request_retires_both_alarms_for_that_task_only() {
 
 /// cas-37b8: a store-stamped peer copy and a daemon non-waking lifecycle
 /// relay ask nothing; left unread they raise no alarm and stay unacked.
-#[test]
-fn cas_37b8_fyi_rows_left_unread_raise_no_alarm_and_stay_unacked() {
+// app-test #[test]
+pub fn cas_37b8_fyi_rows_left_unread_raise_no_alarm_and_stay_unacked() {
     let _env = env();
     let mut f = Fixture::new();
     let lifecycle = f
@@ -1494,8 +1494,8 @@ fn cas_37b8_fyi_rows_left_unread_raise_no_alarm_and_stay_unacked() {
     }
 }
 
-#[test]
-fn cas_afe0_reference_wire_never_becomes_a_body_receipt() {
+// app-test #[test]
+pub fn cas_afe0_reference_wire_never_becomes_a_body_receipt() {
     let _env = env();
     for cli in ["codex", "claude"] {
         for terminal in [false, true] {
@@ -1530,8 +1530,8 @@ fn cas_afe0_reference_wire_never_becomes_a_body_receipt() {
     }
 }
 
-#[test]
-fn cas_ad3d_consumed_injection_is_durable_and_transport_only_stays_unread() {
+// app-test #[test]
+pub fn cas_ad3d_consumed_injection_is_durable_and_transport_only_stays_unread() {
     let _env = env();
     for (cli, claimed, pasted) in [
         ("codex", false, false),
@@ -1636,8 +1636,8 @@ fn cas_ad3d_consumed_injection_is_durable_and_transport_only_stays_unread() {
 /// synthetic `codex-` id consumed and answered a worker message natively.
 /// Its rollout is found the way the Commander mirror finds it, so the
 /// consumed message gets its receipt and raises no unread alarm or bounce.
-#[test]
-fn cas_c1598_unbound_codex_supervisor_turn_consumes_the_message() {
+// app-test #[test]
+pub fn cas_c1598_unbound_codex_supervisor_turn_consumes_the_message() {
     let _env = env();
     let mut f = Fixture::new();
     let id = f.aged("worker", "supervisor", "status: QA green on the fixture");

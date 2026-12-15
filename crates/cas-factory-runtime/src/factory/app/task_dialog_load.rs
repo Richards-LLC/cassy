@@ -90,12 +90,12 @@ impl TaskDialogLoad {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn loads_the_task_off_thread_and_reports_a_missing_one() {
+    // app-test #[test]
+    pub fn loads_the_task_off_thread_and_reports_a_missing_one() {
         let dir = tempfile::tempdir().unwrap();
         let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
         crate::store::open_task_store_cached(&cas_dir)

@@ -1,7 +1,7 @@
 use super::*;
 use cas_types::Task;
-#[test]
-fn gh1101_in_flight_wakes_preserve_budget_until_tool_result() {
+// app-test #[test]
+pub fn gh1101_in_flight_wakes_preserve_budget_until_tool_result() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -30,8 +30,8 @@ fn gh1101_in_flight_wakes_preserve_budget_until_tool_result() {
     assert_eq!(decline(&mut daemon, ToolCallEvidence::Idle), Some(3));
 }
 
-#[test]
-fn gh1101_shutdown_recipient_is_skipped_and_name_reuse_is_live() {
+// app-test #[test]
+pub fn gh1101_shutdown_recipient_is_skipped_and_name_reuse_is_live() {
     let dead = std::collections::HashSet::from(["old-worker".to_string()]);
     assert!(worker_recipient_shut_down("old-worker", &dead, &[], &[], &Default::default()));
     let live = vec!["old-worker".to_string()];
@@ -80,8 +80,8 @@ fn gh1101_shutdown_recipient_is_skipped_and_name_reuse_is_live() {
     assert_eq!(report.wake_gate_declines, 0);
 }
 
-#[test]
-fn gh1101_qa_wake_uses_current_assignee_before_roster_selection() {
+// app-test #[test]
+pub fn gh1101_qa_wake_uses_current_assignee_before_roster_selection() {
     use cas_store::{EnqueueIdempotentResult, PromptQueueStore};
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();

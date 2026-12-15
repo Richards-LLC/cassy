@@ -21,8 +21,8 @@ const PASS_LATENCY_LIMIT: Duration = Duration::from_millis(100);
 /// The injected store delay.
 const SLOW_READ: Duration = Duration::from_millis(500);
 
-#[tokio::test]
-async fn resumed_blocker_replay_does_not_claim_its_delivered_notice_was_lost_cas_25e1() {
+// app-test #[tokio::test]
+pub async fn resumed_blocker_replay_does_not_claim_its_delivered_notice_was_lost_cas_25e1() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for case in ["same", "unseen", "claimed", "handoff", "occurrence", "actor", "status", "recipient", "session", "deadline"] {
         resumed_blocker_replay(&mut env, case).await;
@@ -145,13 +145,13 @@ async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, c
     assert_eq!(queue.peek_all(10).unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn r1_approved_verdict_leaves_close_recovery_with_supervisor() {
+// app-test #[tokio::test]
+pub async fn r1_approved_verdict_leaves_close_recovery_with_supervisor() {
     r1_verification_wait_wakes("verdict").await;
 }
 
-#[test]
-fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
+// app-test #[test]
+pub fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
     use cas_types::{Agent, AgentRole, Dependency, DependencyType, Task, TaskStatus};
     // One state-transition table: only a recorded wait from this hold owns the
     // deadline; all its blockers must finish, including when an answer exists.
@@ -225,8 +225,8 @@ fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
     }
 }
 
-#[tokio::test]
-async fn r1_expired_dispatch_wakes_supervisor_once() {
+// app-test #[tokio::test]
+pub async fn r1_expired_dispatch_wakes_supervisor_once() {
     for release in ["deadline", "close-timeout", "sweep-before-close-timeout"] {
         r1_verification_wait_wakes(release).await;
     }
@@ -408,8 +408,8 @@ async fn r1_verification_wait_wakes(release: &str) {
     }
 }
 
-#[tokio::test]
-async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
+// app-test #[tokio::test]
+pub async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
     use cas_types::{Agent, AgentRole, TaskStatus};
     for cause in ["owned", "foreign", "expired", "timed-out", "independent", "successor", "reminded"] {
         let mut fixture = crate::factory::app::merge_alert_tests::Fixture::new();
@@ -537,8 +537,8 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
     }
 }
 
-#[tokio::test]
-async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
+// app-test #[tokio::test]
+pub async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
     use cas_types::{Agent, AgentRole, Task, TaskStatus};
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -626,8 +626,8 @@ async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e() {
     }
 }
 
-#[tokio::test]
-async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8e() {
+// app-test #[tokio::test]
+pub async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8e() {
     use cas_types::{Agent, AgentRole, TaskStatus, Verification, VerificationStatus};
     use rmcp::handler::server::wrapper::Parameters;
     let mut fixture = crate::factory::app::merge_alert_tests::Fixture::new();
@@ -821,10 +821,10 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
 // a6be40dba / 1ecb22e52 deliberately replace direct green Teams/PTY
 // fallbacks with one durable readiness episode. Reproduce the original race
 // after the real batch check, then drive that queue through its final live read.
-#[tokio::test]
-async fn cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox() {
+// app-test #[tokio::test]
+pub async fn cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox() {
     use super::super::supervisor_single_turn_tests::{attach_supervisor_pty, fixture_child, teams_messages};
-    if !fixture_child("factory::daemon::runtime::director_refresh::tests::cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox") {
+    if !fixture_child("ui::factory::daemon::runtime::director_refresh::tests::cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox") {
         return;
     }
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
@@ -917,11 +917,11 @@ async fn cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox() {
 // cas-1586: non-green batch handoffs, including refused/unfinished external
 // reads and shutdown, must survive as attributed queue rows and reach the real
 // supervisor PTY. Native transport is exercised separately below.
-#[tokio::test]
-async fn cas_91bab_non_green_direct_delivery_fallbacks() {
+// app-test #[tokio::test]
+pub async fn cas_91bab_non_green_direct_delivery_fallbacks() {
     use super::super::supervisor_single_turn_tests::{attach_supervisor_pty, fixture_child};
     if !fixture_child(
-        "factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_direct_delivery_fallbacks",
+        "ui::factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_direct_delivery_fallbacks",
     ) {
         return;
     }
@@ -1134,11 +1134,11 @@ async fn cas_91bab_non_green_direct_delivery_fallbacks() {
 
 // Keep the native transport contract at its own seam. Supervisor director
 // wakes now use the durable queue, so batch injection does not submit this job.
-#[tokio::test]
-async fn cas_91bab_non_green_native_transport_fallbacks() {
+// app-test #[tokio::test]
+pub async fn cas_91bab_non_green_native_transport_fallbacks() {
     use super::super::supervisor_single_turn_tests::fixture_child;
     if !fixture_child(
-        "factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_native_transport_fallbacks",
+        "ui::factory::daemon::runtime::director_refresh::tests::cas_91bab_non_green_native_transport_fallbacks",
     ) {
         return;
     }
@@ -1333,8 +1333,8 @@ async fn cas_91bab_non_green_native_transport_fallbacks() {
     );
 }
 
-#[tokio::test]
-async fn cas_9efb_merge_ci_probe_runs_on_external_lane_without_blocking_control() {
+// app-test #[tokio::test]
+pub async fn cas_9efb_merge_ci_probe_runs_on_external_lane_without_blocking_control() {
     use std::sync::mpsc;
 
     let mut fixture = crate::factory::app::merge_alert_tests::Fixture::new();
@@ -1385,8 +1385,8 @@ async fn cas_9efb_merge_ci_probe_runs_on_external_lane_without_blocking_control(
         "control must reuse the external evidence without calling GitHub again");
 }
 
-#[tokio::test]
-async fn a_slow_director_read_never_extends_a_loop_pass_cas_ee9ab() {
+// app-test #[tokio::test]
+pub async fn a_slow_director_read_never_extends_a_loop_pass_cas_ee9ab() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1442,8 +1442,8 @@ async fn a_slow_director_read_never_extends_a_loop_pass_cas_ee9ab() {
 /// every control pass under 100 ms. The snapshot runs as a job on the jobs
 /// runtime's read lane, where the watchdog sees it, and the panels pick it up
 /// on a later pass.
-#[tokio::test]
-async fn flv2_director_snapshot_off_lane() {
+// app-test #[tokio::test]
+pub async fn flv2_director_snapshot_off_lane() {
     const SNAPSHOT: Duration = Duration::from_secs(2);
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1513,8 +1513,8 @@ async fn flv2_director_snapshot_off_lane() {
 /// snapshot and never on the loop. The cached snapshot here is stale both
 /// ways: it still shows `worker-a` assigned (which would retract a
 /// legitimate idle alert) and does not yet show `worker-b` assigned.
-#[tokio::test]
-async fn flv2_retraction_reads_fresh() {
+// app-test #[tokio::test]
+pub async fn flv2_retraction_reads_fresh() {
     use cas_store::wait_budget;
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1593,8 +1593,8 @@ async fn flv2_retraction_reads_fresh() {
 
 /// Review round 1, M2: a snapshot job that dies without a result frees its
 /// slot, so the next pass starts a new one instead of waiting forever.
-#[tokio::test]
-async fn c2_failed_snapshot_frees_its_slot() {
+// app-test #[tokio::test]
+pub async fn c2_failed_snapshot_frees_its_slot() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1613,8 +1613,8 @@ async fn c2_failed_snapshot_frees_its_slot() {
 
 /// Review round 1, M2: a delivery read that dies keeps its events: they
 /// wait for the next read instead of being lost.
-#[tokio::test]
-async fn c2_failed_delivery_read_requeues_its_events() {
+// app-test #[tokio::test]
+pub async fn c2_failed_delivery_read_requeues_its_events() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1642,8 +1642,8 @@ async fn c2_failed_delivery_read_requeues_its_events() {
 /// Review round 1, M4: shutdown never drops prompts waiting for their
 /// re-check. A re-check still running past the drain is handed back for the
 /// caller to re-check itself.
-#[tokio::test]
-async fn c2_shutdown_hands_back_pending_rechecks() {
+// app-test #[tokio::test]
+pub async fn c2_shutdown_hands_back_pending_rechecks() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1696,8 +1696,8 @@ async fn c2_shutdown_hands_back_pending_rechecks() {
 
 /// Review round 1, M1: the git half of the stall evidence is its own job on
 /// the external lane, never part of a read-lane job.
-#[test]
-fn c2_ci_status_runs_on_the_external_lane() {
+// app-test #[test]
+pub fn c2_ci_status_runs_on_the_external_lane() {
     let spec = super::super::factory_jobs::ci_status_spec(1);
     assert_eq!(spec.lane, super::super::jobs::Lane::External);
     assert_eq!(spec.kind, super::super::factory_jobs::CI_STATUS);
@@ -1713,8 +1713,8 @@ fn c2_ci_status_runs_on_the_external_lane() {
 /// C3 round-3 review: a lane can drop a queued snapshot and then still run
 /// the key's coalesced rerun. C2 frees its slot on Dropped and applies a
 /// later Done only when its generation is the one in flight.
-#[test]
-fn c2_dropped_then_done_applies_only_the_current_generation() {
+// app-test #[test]
+pub fn c2_dropped_then_done_applies_only_the_current_generation() {
     use super::super::jobs::JobResult;
     use super::super::prompt_queue_jobs::ExternalOutcome;
     let result = |generation, outcome| JobResult {
@@ -1750,8 +1750,8 @@ fn c2_dropped_then_done_applies_only_the_current_generation() {
 /// Review round 2, M2: events re-queued after a failed delivery read start
 /// their next read on the next pass, even when nothing else happens (no
 /// refresh due, no other read finished).
-#[tokio::test]
-async fn c2_requeued_events_start_on_a_quiet_pass() {
+// app-test #[tokio::test]
+pub async fn c2_requeued_events_start_on_a_quiet_pass() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1785,8 +1785,8 @@ async fn c2_requeued_events_start_on_a_quiet_pass() {
 /// Review round 2, M3: a delivery read without fresh data is retried three
 /// times (four reads in all), and only then are its events delivered as
 /// detected.
-#[test]
-fn c2_stale_delivery_read_retries_before_delivering() {
+// app-test #[test]
+pub fn c2_stale_delivery_read_retries_before_delivering() {
     let mut refresh = DirectorRefresh::new();
     let event = || crate::factory::director::DirectorEvent::WorkerIdle {
         worker: "w".into(),
@@ -1803,8 +1803,8 @@ fn c2_stale_delivery_read_retries_before_delivering() {
 
 /// Review round 2, M3: when the fresh read fails, revalidation never
 /// filters an event against the cache; every event is delivered as detected.
-#[tokio::test]
-async fn c2_failed_fresh_read_never_revalidates_from_the_cache() {
+// app-test #[tokio::test]
+pub async fn c2_failed_fresh_read_never_revalidates_from_the_cache() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1828,8 +1828,8 @@ async fn c2_failed_fresh_read_never_revalidates_from_the_cache() {
 
 /// Review round 2, L3: a delivery read that outlives its timeout gives its
 /// events to the next read, and its late result is ignored.
-#[tokio::test]
-async fn c2_expired_delivery_read_requeues_and_ignores_the_late_result() {
+// app-test #[tokio::test]
+pub async fn c2_expired_delivery_read_requeues_and_ignores_the_late_result() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1887,8 +1887,8 @@ async fn wait_for_late_results(refresh: &mut DirectorRefresh, daemon: &mut Facto
 
 /// Review round 2, L3: a prompt re-check that outlives its timeout delivers
 /// its prompts (uncertainty delivers), and its late verdicts are ignored.
-#[tokio::test]
-async fn c2_expired_recheck_delivers_and_ignores_the_late_result() {
+// app-test #[tokio::test]
+pub async fn c2_expired_recheck_delivers_and_ignores_the_late_result() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1925,8 +1925,8 @@ async fn c2_expired_recheck_delivers_and_ignores_the_late_result() {
 /// Review round 2, L3: a real lane drop. With the blocking lane busy and
 /// full, the oldest queued health probe is dropped and handed back to the
 /// detector to ask again, once.
-#[tokio::test]
-async fn c2_lane_drop_hands_the_probe_back_once() {
+// app-test #[tokio::test]
+pub async fn c2_lane_drop_hands_the_probe_back_once() {
     use std::sync::{Arc, Barrier};
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1985,8 +1985,8 @@ async fn c2_lane_drop_hands_the_probe_back_once() {
 /// submit stays in flight and its result applies; the timed-out job's result
 /// is ignored. Before the fix, every later snapshot was dropped as refused
 /// and the panels froze while reads stayed slow.
-#[tokio::test]
-async fn c2_coalesced_snapshot_after_timeout_still_applies() {
+// app-test #[tokio::test]
+pub async fn c2_coalesced_snapshot_after_timeout_still_applies() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -2022,8 +2022,8 @@ async fn c2_coalesced_snapshot_after_timeout_still_applies() {
 /// retry. A batch whose delivery reads keep coming back without fresh data
 /// gets one read plus three retries, each started by a refresh pass, and is
 /// then delivered as detected; no fifth read is started.
-#[tokio::test]
-async fn c3b16_lifecycle_retries_a_stale_delivery_read_three_times_then_delivers() {
+// app-test #[tokio::test]
+pub async fn c3b16_lifecycle_retries_a_stale_delivery_read_three_times_then_delivers() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -2055,8 +2055,8 @@ async fn c3b16_lifecycle_retries_a_stale_delivery_read_three_times_then_delivers
 /// cas-3b16 (C2 review round 2, L2): the idle-worker liveness scan (agent
 /// store, transcripts, `/proc`) runs on the blocking lane beside the delivery
 /// read, never on the read lane, and the read is applied with its result.
-#[tokio::test]
-async fn c3b16_idle_liveness_runs_on_the_blocking_lane() {
+// app-test #[tokio::test]
+pub async fn c3b16_idle_liveness_runs_on_the_blocking_lane() {
     use super::super::jobs::Lane;
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -2112,8 +2112,8 @@ async fn c3b16_idle_liveness_runs_on_the_blocking_lane() {
 /// cas-3b16 (C2 review round 1, L7): a prompt batch with nothing to re-check
 /// waits behind an earlier batch whose re-check is still running, so prompts
 /// are injected in the order they were generated.
-#[tokio::test]
-async fn c3b16_later_prompt_batch_waits_behind_a_pending_recheck() {
+// app-test #[tokio::test]
+pub async fn c3b16_later_prompt_batch_waits_behind_a_pending_recheck() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -2170,8 +2170,8 @@ async fn c3b16_later_prompt_batch_waits_behind_a_pending_recheck() {
 /// cas-3b16 (C2 review round 2, L2): a reminder pass carrying edges (this
 /// tick's director events) still fires their reminders when the job runtime
 /// refuses the scan; edges are consumed once and must not be lost.
-#[tokio::test]
-async fn c3b16_refused_reminder_scan_keeps_its_edges() {
+// app-test #[tokio::test]
+pub async fn c3b16_refused_reminder_scan_keeps_its_edges() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     // A retired supervisor's reminder can fall back to its successor;
@@ -2255,8 +2255,8 @@ fn idle_worker_with_task(
 /// cas-4491f (C2b review L3): an idle-worker liveness job that dies leaves
 /// the worker unobserved. The delivery read still applies, and the worker's
 /// prompt is delivered (uncertainty delivers).
-#[tokio::test]
-async fn c4491f_failed_liveness_job_still_delivers_the_prompt() {
+// app-test #[tokio::test]
+pub async fn c4491f_failed_liveness_job_still_delivers_the_prompt() {
     use std::sync::atomic::AtomicUsize;
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -2281,8 +2281,8 @@ async fn c4491f_failed_liveness_job_still_delivers_the_prompt() {
 
 /// cas-4491f (C2b review L3): the same for a liveness job that never reports
 /// and is given up at its timeout.
-#[test]
-fn c4491f_expired_liveness_job_still_delivers_the_prompt() {
+// app-test #[test]
+pub fn c4491f_expired_liveness_job_still_delivers_the_prompt() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -2308,8 +2308,8 @@ fn c4491f_expired_liveness_job_still_delivers_the_prompt() {
 /// cas-4491f (C2b review L4): a refresh due while a delivery read's liveness
 /// job runs is not dropped. It starts once the job reports, without waiting
 /// for the next due tick.
-#[tokio::test]
-async fn c4491f_refresh_requested_during_liveness_runs_after_it() {
+// app-test #[tokio::test]
+pub async fn c4491f_refresh_requested_during_liveness_runs_after_it() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);

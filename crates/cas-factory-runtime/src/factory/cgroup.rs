@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
 
 /// A process reaped by containment teardown, described for the operator.
@@ -116,14 +116,14 @@ impl ScopeOps for SystemScopeOps {
 /// It records scope membership and reaps synthetic process entries, but never
 /// writes `/sys/fs/cgroup`, reads the host process table, sends a signal, or
 /// changes the current process's session.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug)]
 pub struct FakeScopeOps {
     root: tempfile::TempDir,
     scopes: Mutex<HashMap<PathBuf, Vec<ReapedProcess>>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Default for FakeScopeOps {
     fn default() -> Self {
         Self {
@@ -133,7 +133,7 @@ impl Default for FakeScopeOps {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl FakeScopeOps {
     fn new_scope(&self, kind: &str, factory_session: &str, name: &str) -> Option<PathBuf> {
         let dir = self
@@ -154,7 +154,7 @@ impl FakeScopeOps {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ScopeOps for FakeScopeOps {
     fn cgroup_kill_is_authoritative(&self) -> bool {
         false
@@ -741,12 +741,12 @@ fn remove_empty_descendant_scopes(dir: &Path) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn own_cgroup_path_reads_the_v2_line_only() {
+    // app-test #[test]
+    pub fn own_cgroup_path_reads_the_v2_line_only() {
         let v2_only = "0::/user.slice/user-1000.slice/session-3.scope\n";
         assert_eq!(
             parse_own_cgroup_path(v2_only).as_deref(),
@@ -769,15 +769,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn procs_parsing_tolerates_blank_and_partial_reads() {
+    // app-test #[test]
+    pub fn procs_parsing_tolerates_blank_and_partial_reads() {
         assert_eq!(parse_procs("123\n456\n"), vec![123, 456]);
         assert_eq!(parse_procs(""), Vec::<u32>::new());
         assert_eq!(parse_procs("123\n\nnot-a-pid\n789\n"), vec![123, 789]);
     }
 
-    #[test]
-    fn listening_ports_are_read_from_proc_net_tcp() {
+    // app-test #[test]
+    pub fn listening_ports_are_read_from_proc_net_tcp() {
         // Real shape: sl, local_address, rem_address, st, tx/rx, tr/when,
         // retrnsmt, uid, timeout, inode.
         let net_tcp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
@@ -796,15 +796,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn socket_inode_is_extracted_from_the_fd_link() {
+    // app-test #[test]
+    pub fn socket_inode_is_extracted_from_the_fd_link() {
         assert_eq!(socket_inode("socket:[987654]"), Some(987654));
         assert_eq!(socket_inode("/dev/pts/3"), None);
         assert_eq!(socket_inode("socket:[]"), None);
     }
 
-    #[test]
-    fn scope_names_cannot_escape_the_parent_directory() {
+    // app-test #[test]
+    pub fn scope_names_cannot_escape_the_parent_directory() {
         let name = scope_name("../../evil", "worker/../..");
         assert!(!name.contains('/'), "{name}");
         assert!(!name.contains(".."), "{name}");
@@ -814,8 +814,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn shared_scope_root_ascends_out_of_cassy_worker_and_server_scopes() {
+    // app-test #[test]
+    pub fn shared_scope_root_ascends_out_of_cassy_worker_and_server_scopes() {
         let worker = Path::new("/delegated/session/cas-worker-factory-worker-a");
         assert_eq!(
             containment_root(worker),
@@ -832,8 +832,8 @@ mod tests {
         assert_eq!(containment_root(lookalike), lookalike);
     }
 
-    #[test]
-    fn kill_scope_decision_table_rejects_inherited_and_unknown_scopes() {
+    // app-test #[test]
+    pub fn kill_scope_decision_table_rejects_inherited_and_unknown_scopes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
         let own = root.join("cas-worker-session-own");
@@ -901,8 +901,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn private_server_scope_remains_owned_when_nested_under_plain_caller() {
+    // app-test #[test]
+    pub fn private_server_scope_remains_owned_when_nested_under_plain_caller() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
         let own = root.join("terminal.scope");
@@ -913,8 +913,8 @@ mod tests {
         assert!(!scope_is_safe(&own, &own));
     }
 
-    #[test]
-    fn private_server_scope_remains_owned_when_nested_under_worker() {
+    // app-test #[test]
+    pub fn private_server_scope_remains_owned_when_nested_under_worker() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("delegated");
         let own = root.join("cas-worker-session-own");
@@ -925,8 +925,8 @@ mod tests {
         assert!(!scope_is_safe(&own, &own));
     }
 
-    #[test]
-    fn reap_summary_names_pids_comms_and_ports() {
+    // app-test #[test]
+    pub fn reap_summary_names_pids_comms_and_ports() {
         let summary = describe_reaped(&[
             ReapedProcess {
                 pid: 4242,
@@ -951,8 +951,8 @@ mod tests {
     /// the worker's process group, but remains a member of its cgroup. Keep
     /// this unit test hermetic by exercising the in-memory scope model rather
     /// than moving or killing a real process in the test runner's cgroup.
-    #[test]
-    fn fake_cgroup_reaps_a_descendant_that_escaped_the_process_group() {
+    // app-test #[test]
+    pub fn fake_cgroup_reaps_a_descendant_that_escaped_the_process_group() {
         let fake = FakeScopeOps::default();
         let dir = fake
             .create_scope("containment-test", "escapee-host")
@@ -971,8 +971,8 @@ mod tests {
 
     /// Teardown of a scope that is already empty (or was never created) is a
     /// no-op, not an error — every teardown path calls it unconditionally.
-    #[test]
-    fn killing_a_missing_scope_is_a_no_op() {
+    // app-test #[test]
+    pub fn killing_a_missing_scope_is_a_no_op() {
         let fake = FakeScopeOps::default();
         let missing = fake.root.path().join("never-created");
         assert_eq!(fake.kill_scope(&missing).unwrap(), Vec::new());

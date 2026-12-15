@@ -225,8 +225,8 @@ impl Fixture {
     }
 }
 
-#[test]
-fn cas_adbb_merge_readiness_requires_work_after_the_current_task_start() {
+// app-test #[test]
+pub fn cas_adbb_merge_readiness_requires_work_after_the_current_task_start() {
     for (binding, new_work) in [
         ("current", false), ("current", true),
         ("legacy", false), ("legacy", true),
@@ -312,8 +312,8 @@ fn cas_adbb_merge_readiness_requires_work_after_the_current_task_start() {
     }
 }
 
-#[test]
-fn cas_65e8_settled_lanes_stop_probing_and_ready_survives_restart() {
+// app-test #[test]
+pub fn cas_65e8_settled_lanes_stop_probing_and_ready_survives_restart() {
     let mut f = Fixture::new();
     f.in_progress();
     let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
@@ -417,8 +417,8 @@ fn cas_65e8_settled_lanes_stop_probing_and_ready_survives_restart() {
 /// distinct task with no delivery, no ready declaration and no pushed work. The
 /// consumer must keep the relay on the parked delivery (GH #1731 §3) and emit
 /// nothing that names or claims a delivery for the new task.
-#[test]
-fn cas_97dc_new_assignment_after_task_complete_gets_no_pending_delivery_relay() {
+// app-test #[test]
+pub fn cas_97dc_new_assignment_after_task_complete_gets_no_pending_delivery_relay() {
     let mut f = Fixture::new();
     let parked_relay = f.event.clone();
     let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
@@ -467,8 +467,8 @@ fn cas_97dc_new_assignment_after_task_complete_gets_no_pending_delivery_relay() 
         "a task with nothing delivered has no delivery to report");
 }
 
-#[test]
-fn cas_619c_in_progress_pushed_green_tip_without_worker_ready_is_not_merge_ready() {
+// app-test #[test]
+pub fn cas_619c_in_progress_pushed_green_tip_without_worker_ready_is_not_merge_ready() {
     let mut f = Fixture::new();
     f.in_progress();
     let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
@@ -499,8 +499,8 @@ fn cas_619c_in_progress_pushed_green_tip_without_worker_ready_is_not_merge_ready
 
 /// Green lane CI can omit the newly failing test; only the worker can mark
 /// this test-first checkpoint complete. Exercise producer, cache and release.
-#[test]
-fn cas_229a_red_checkpoint_never_becomes_a_merge_ready_delivery() {
+// app-test #[test]
+pub fn cas_229a_red_checkpoint_never_becomes_a_merge_ready_delivery() {
     let mut f = Fixture::new();
     f.in_progress();
     let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
@@ -599,8 +599,8 @@ fn cas_229a_red_checkpoint_never_becomes_a_merge_ready_delivery() {
     assert!(parked.relay().iter().all(|prompt| !prompt.is_merge_ready()));
 }
 
-#[test]
-fn cas_20d3_green_pushed_tip_signals_once_when_park_was_refused() {
+// app-test #[test]
+pub fn cas_20d3_green_pushed_tip_signals_once_when_park_was_refused() {
     for status in [TaskStatus::InProgress, TaskStatus::Blocked] {
         let mut f = Fixture::new();
         f.in_progress();
@@ -738,8 +738,8 @@ fn cas_20d3_green_pushed_tip_signals_once_when_park_was_refused() {
     }
 }
 
-#[test]
-fn cas_9efb_pending_ci_suppresses_worker_idle_merge_relay() {
+// app-test #[test]
+pub fn cas_9efb_pending_ci_suppresses_worker_idle_merge_relay() {
     let mut f = Fixture::new();
     let now = Utc::now();
     f.ci(None);
@@ -762,8 +762,8 @@ fn cas_9efb_pending_ci_suppresses_worker_idle_merge_relay() {
 /// capacity wait with a 120 s retry and its detached job exits 1. Each exit
 /// re-armed the idle relay, paging the supervisor five times in fifteen
 /// minutes for one worker. Replays that episode on controlled timestamps.
-#[test]
-fn cas_f767_recorded_capacity_wait_keeps_the_idle_relay_quiet() {
+// app-test #[test]
+pub fn cas_f767_recorded_capacity_wait_keeps_the_idle_relay_quiet() {
     use cas_store::SupervisorQueueStore;
     let mut f = Fixture::new();
     f.in_progress();
@@ -812,8 +812,8 @@ fn cas_f767_recorded_capacity_wait_keeps_the_idle_relay_quiet() {
 
 /// A worker waiting on its own pushed CI is not stalled, even if repeated
 /// idle episodes arrive while the task is still in progress.
-#[test]
-fn cas_74b8_in_progress_worker_waits_on_self_reminder_build_or_ci_cas_e390() {
+// app-test #[test]
+pub fn cas_74b8_in_progress_worker_waits_on_self_reminder_build_or_ci_cas_e390() {
     let mut f = Fixture::new();
     f.in_progress();
     // Exercise idle/wait recovery, rather than the independent green merge signal.
@@ -914,8 +914,8 @@ fn cas_74b8_in_progress_worker_waits_on_self_reminder_build_or_ci_cas_e390() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn background_child_suppresses_idle_until_it_finishes() {
+// app-test #[test]
+pub fn background_child_suppresses_idle_until_it_finishes() {
     use std::io::{BufRead, BufReader, Write};
     use crate::bounded_process::Command;
     use std::process::{Child, Stdio};
@@ -958,8 +958,8 @@ fn background_child_suppresses_idle_until_it_finishes() {
 }
 
 /// Same task/tip liveness relays may arrive from retry jobs rather than the detector.
-#[test]
-fn cas_74b8_idle_delivery_coalesces_repeats_until_state_changes_cas_e390() {
+// app-test #[test]
+pub fn cas_74b8_idle_delivery_coalesces_repeats_until_state_changes_cas_e390() {
     let mut f = Fixture::new();
     f.in_progress();
     // Green delivery tips have a one-shot merge signal, not an idle backoff.
@@ -1006,8 +1006,8 @@ fn cas_74b8_idle_delivery_coalesces_repeats_until_state_changes_cas_e390() {
 
 }
 
-#[test]
-fn cas_9efb_live_target_suppresses_relay_with_origin_prefixed_target() {
+// app-test #[test]
+pub fn cas_9efb_live_target_suppresses_relay_with_origin_prefixed_target() {
     let mut f = Fixture::new();
     let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
     let mut task = store.get("cas-9efb-test").unwrap();
@@ -1027,8 +1027,8 @@ fn cas_9efb_live_target_suppresses_relay_with_origin_prefixed_target() {
 /// cas-e48d: CI can finish after the integration target has moved, while
 /// the worker tip remains unchanged. Exercise the real delivery-read path;
 /// only the GitHub response is replaced, using a real bare Git remote.
-#[test]
-fn cas_3f728_release_uses_original_delivery_and_labels_request_changes() {
+// app-test #[test]
+pub fn cas_3f728_release_uses_original_delivery_and_labels_request_changes() {
     for outcome in [
         "pending",
         "merged",
@@ -1148,8 +1148,8 @@ fn cas_3f728_release_uses_original_delivery_and_labels_request_changes() {
     }
 }
 
-#[test]
-fn cas_e48d_target_merged_during_ci_probe_suppresses_relay() {
+// app-test #[test]
+pub fn cas_e48d_target_merged_during_ci_probe_suppresses_relay() {
     let mut f = Fixture::new();
     let tip = git(f.repo.path(), &["rev-parse", "factory/merge-w"]);
     crate::test_paths::warm_stub(
@@ -1173,8 +1173,8 @@ fn cas_e48d_target_merged_during_ci_probe_suppresses_relay() {
     );
 }
 
-#[test]
-fn cas_9efb_relay_dedupes_task_tip_ci_despite_unrelated_target_move() {
+// app-test #[test]
+pub fn cas_9efb_relay_dedupes_task_tip_ci_despite_unrelated_target_move() {
     let mut f = Fixture::new();
     assert_eq!(f.relay().len(), 1);
     assert!(f.relay().is_empty());
@@ -1209,8 +1209,8 @@ fn cas_9efb_relay_dedupes_task_tip_ci_despite_unrelated_target_move() {
     assert!(f.relay().is_empty());
 }
 
-#[test]
-fn cas_9efb_missing_ci_has_one_bounded_unknown_decision() {
+// app-test #[test]
+pub fn cas_9efb_missing_ci_has_one_bounded_unknown_decision() {
     let mut f = Fixture::new();
     let now = Utc::now();
     std::fs::write(f.app.cas_dir.join("ci.json"), "{\"check_runs\":[]}").unwrap();
@@ -1259,8 +1259,8 @@ fn cas_9efb_missing_ci_has_one_bounded_unknown_decision() {
     assert!(no_code.relay().is_empty(), "declared no-code work has no missing-CI decision");
 }
 
-#[test]
-fn cas_33fb_throttled_ci_lookup_is_distinct_from_missing_ci() {
+// app-test #[test]
+pub fn cas_33fb_throttled_ci_lookup_is_distinct_from_missing_ci() {
     let f = Fixture::new();
     crate::test_paths::warm_stub(
         &f.app.cas_dir.join("gh-fixture"),
@@ -1285,8 +1285,8 @@ fn cas_33fb_throttled_ci_lookup_is_distinct_from_missing_ci() {
 /// cas-2421 (GH #2051): replay of gabber-studio tip 498b2dae at its alert
 /// time. Every test job had been skipped beside a green Vercel preview, so CI
 /// was unknown. The decision must name the query it read and what it saw.
-#[test]
-fn cas_2421_unknown_ci_decision_names_its_query_and_observed_checks() {
+// app-test #[test]
+pub fn cas_2421_unknown_ci_decision_names_its_query_and_observed_checks() {
     let mut f = Fixture::new();
     let now = Utc::now();
     std::fs::write(f.app.cas_dir.join("ci.json"), r#"{"check_runs":[
@@ -1307,8 +1307,8 @@ fn cas_2421_unknown_ci_decision_names_its_query_and_observed_checks() {
 /// cas-0c47 (GH #2273): a repo whose workflows run only on pull_request can
 /// never post CI for a factory push, so that unknown is not a decision. A push
 /// trigger that covers the branch keeps the bounded alert and its recovery.
-#[test]
-fn cas_0c47_unknown_ci_alerts_only_when_a_workflow_covers_the_push() {
+// app-test #[test]
+pub fn cas_0c47_unknown_ci_alerts_only_when_a_workflow_covers_the_push() {
     let now = Utc::now();
     for (on, covered) in [
         ("pull_request:\n    branches: [develop, staging, main]\n  workflow_dispatch:", false),
@@ -1338,8 +1338,8 @@ fn cas_0c47_unknown_ci_alerts_only_when_a_workflow_covers_the_push() {
     }
 }
 
-#[test]
-fn cas_9efb_missing_ci_retries_without_a_new_worker_idle_event() {
+// app-test #[test]
+pub fn cas_9efb_missing_ci_retries_without_a_new_worker_idle_event() {
     let mut f = Fixture::new();
     let now = Utc::now();
     f.ci(None);
@@ -1363,8 +1363,8 @@ fn cas_9efb_missing_ci_retries_without_a_new_worker_idle_event() {
     assert_eq!(prompts.len(), 1);
 }
 
-#[test]
-fn cas_9efb_missing_ci_retry_survives_an_unchanged_director_snapshot() {
+// app-test #[test]
+pub fn cas_9efb_missing_ci_retry_survives_an_unchanged_director_snapshot() {
     let mut f = Fixture::new();
     let load = f.app.director_refresh_request().read(None);
     f.app.apply_director_refresh(load).unwrap();
@@ -1385,8 +1385,8 @@ fn cas_9efb_missing_ci_retry_survives_an_unchanged_director_snapshot() {
     assert_eq!(prompts.len(), 1);
 }
 
-#[test]
-fn cas_9efb_docs_only_and_cancelled_ci_have_terminal_decisions() {
+// app-test #[test]
+pub fn cas_9efb_docs_only_and_cancelled_ci_have_terminal_decisions() {
     let mut f = Fixture::new();
     git(f.repo.path(), &["reset", "--hard", "epic/test"]);
     std::fs::write(f.repo.path().join("README.md"), "Documentation delivery\n").unwrap();
@@ -1436,8 +1436,8 @@ fn cas_9efb_docs_only_and_cancelled_ci_have_terminal_decisions() {
     assert!(f.relay().is_empty());
 }
 
-#[test]
-fn cas_9efb_unknown_or_partly_pending_ci_defers_without_consuming_decision() {
+// app-test #[test]
+pub fn cas_9efb_unknown_or_partly_pending_ci_defers_without_consuming_decision() {
     let mut f = Fixture::new();
     let ci_file = f.app.cas_dir.join("ci.json");
     std::fs::write(&ci_file, "{\"check_runs\":[]}").unwrap();
@@ -1460,8 +1460,8 @@ fn cas_9efb_unknown_or_partly_pending_ci_defers_without_consuming_decision() {
     assert_eq!(f.relay().len(), 1);
 }
 
-#[test]
-fn cas_65e8_active_target_fetch_failure_retries_without_ci_backoff() {
+// app-test #[test]
+pub fn cas_65e8_active_target_fetch_failure_retries_without_ci_backoff() {
     let mut f = Fixture::new();
     f.in_progress();
     // Hide only the target ref: the source fetch and green CI still succeed.
@@ -1476,8 +1476,8 @@ fn cas_65e8_active_target_fetch_failure_retries_without_ci_backoff() {
     assert!(f.relay().is_empty());
 }
 
-#[test]
-fn cas_9efb_failed_target_fetch_defers_cached_positive_evidence() {
+// app-test #[test]
+pub fn cas_9efb_failed_target_fetch_defers_cached_positive_evidence() {
     let mut f = Fixture::new();
     let remote = f.remote.path().to_path_buf();
     let missing = f.repo.path().join("missing-remote");
@@ -1500,8 +1500,8 @@ fn cas_9efb_failed_target_fetch_defers_cached_positive_evidence() {
     );
 }
 
-#[test]
-fn cas_9efb_parked_branch_and_new_delivery_tip_use_their_own_ci() {
+// app-test #[test]
+pub fn cas_9efb_parked_branch_and_new_delivery_tip_use_their_own_ci() {
     let mut f = Fixture::new();
     let branch = "factory/merge-w-cas-9efb-test";
     git(f.repo.path(), &["branch", branch]);
@@ -1532,8 +1532,8 @@ fn cas_9efb_parked_branch_and_new_delivery_tip_use_their_own_ci() {
 /// cas-c926: the merge-alert retry re-emits a remembered WorkerIdle every
 /// minute without passing the detector's hold gate, so a held worker with a
 /// parked delivery kept producing idle/liveness relays until release.
-#[test]
-fn cas_c926_held_worker_gets_no_merge_retry_relay_until_release() {
+// app-test #[test]
+pub fn cas_c926_held_worker_gets_no_merge_retry_relay_until_release() {
     let mut f = Fixture::new();
     let now = Utc::now();
     f.ci(None);
@@ -1558,8 +1558,8 @@ fn cas_c926_held_worker_gets_no_merge_retry_relay_until_release() {
 /// cas-fcd5b (GH #1693): the supervisor ran clear_context on a worker with a
 /// parked delivery, and every retry minute re-sent its idle relay until the
 /// replacement registered. A recycle in flight is not an idle worker.
-#[test]
-fn cas_fcd5b_recycling_worker_gets_no_idle_relay_until_it_registers() {
+// app-test #[test]
+pub fn cas_fcd5b_recycling_worker_gets_no_idle_relay_until_it_registers() {
     let mut f = Fixture::new();
     let now = Utc::now();
     f.ci(None);
@@ -1580,8 +1580,8 @@ fn cas_fcd5b_recycling_worker_gets_no_idle_relay_until_it_registers() {
 
 /// cas-43d2: a lane parked at a declined tip settles instead of costing a
 /// fetch and a GitHub lookup on every retry until the worker commits.
-#[test]
-fn cas_43d2_declined_tip_settles_until_the_worker_commits() {
+// app-test #[test]
+pub fn cas_43d2_declined_tip_settles_until_the_worker_commits() {
     let mut f = Fixture::new();
     f.in_progress();
     let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
@@ -1610,8 +1610,8 @@ fn cas_43d2_declined_tip_settles_until_the_worker_commits() {
 
 /// cas-16e1: a refused pushed-tip check is re-read on the slow retry timer,
 /// because the refusal can rest on state the read fingerprint does not watch.
-#[test]
-fn cas_16e1_not_ready_lane_is_reread_after_the_settled_retry() {
+// app-test #[test]
+pub fn cas_16e1_not_ready_lane_is_reread_after_the_settled_retry() {
     let mut f = Fixture::new();
     f.in_progress();
     // Only origin carries the lane, so the worker's own branch lacks the tip.
@@ -1637,8 +1637,8 @@ fn cas_16e1_not_ready_lane_is_reread_after_the_settled_retry() {
     assert!(probes(&f) > settled);
 }
 
-#[test]
-fn unmet_phase_suppresses_cached_and_queued_merge_prompts() {
+// app-test #[test]
+pub fn unmet_phase_suppresses_cached_and_queued_merge_prompts() {
     let mut f = Fixture::new();
     let mut ready = f.relay().pop().expect("green parked delivery is actionable");
     let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
@@ -1674,8 +1674,8 @@ fn unmet_phase_suppresses_cached_and_queued_merge_prompts() {
         &mut ready, &f.app.director_data, &f.app.cas_dir, f.repo.path()));
 }
 
-#[test]
-fn project_hold_generates_no_ready_backlog_and_next_event_alerts_once() {
+// app-test #[test]
+pub fn project_hold_generates_no_ready_backlog_and_next_event_alerts_once() {
     let mut f = Fixture::new();
     let hold = f.app.cas_dir.join(cas_store::project_hold::STATE_FILE);
     std::fs::create_dir_all(hold.parent().unwrap()).unwrap();
@@ -1695,8 +1695,8 @@ fn project_hold_generates_no_ready_backlog_and_next_event_alerts_once() {
     assert!(f.relay().is_empty(), "the decision is delivered only once");
 }
 
-#[test]
-fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
+// app-test #[test]
+pub fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
     let mut f = Fixture::new();
     git(f.repo.path(), &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/epic/test"]);
     let root = f.app.cas_dir.clone();
@@ -1729,8 +1729,8 @@ fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
 /// cas-d49a: a merged delivery whose detached job exited woke the supervisor
 /// about every 15 s. Reads that lost the worker row alternated with complete
 /// ones, each looked new, and the relay quoted the park's stale MERGE REQUIRED.
-#[test]
-fn cas_d49a_merged_delivery_with_exited_job_wakes_once_across_lost_reads_and_restart() {
+// app-test #[test]
+pub fn cas_d49a_merged_delivery_with_exited_job_wakes_once_across_lost_reads_and_restart() {
     use cas_store::EventStore;
     let mut f = Fixture::new();
     f.in_progress();

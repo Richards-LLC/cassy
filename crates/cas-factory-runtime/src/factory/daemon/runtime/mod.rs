@@ -2,7 +2,7 @@ pub mod ci_watch;
 mod violet_reactions;
 pub mod external_wake;
 pub mod merge_queue_ejection;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod busy_claude_delivery_tests;
 mod client_input;
 mod cloud;
@@ -15,36 +15,36 @@ pub mod director_refresh;
 pub mod external_work_reconcile_jobs;
 pub mod factory_jobs;
 pub mod relay_jobs;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod relay_jobs_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod delivery_matrix_tests;
 mod gui_client;
 pub mod inject_commands;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod inject_command_tests;
 mod injection_events;
 pub mod lifecycle;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod loop_latency_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod peer_mailbox_wake_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod worker_reply_wake_tests;
 pub mod loop_watchdog;
 mod output;
 pub(super) mod pane_size;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod provisioning_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod reminder_wake_tests;
 pub mod queue_and_events;
 pub(super) mod relay;
 pub mod render_scheduler;
 pub mod send_dedupe;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod shutdown_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod supervisor_auto_clear_tests;
 pub(super) mod session_summarizer;
 pub mod store_worker;
@@ -66,7 +66,7 @@ pub use queue_and_events::{
     InboxDeferredWrite, NormalDeliveryProbe, ObservedWorkerExit, UrgentWakeProbe,
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod supervisor_notice_tests;
 
 pub mod queue_control_jobs;
@@ -76,16 +76,16 @@ pub mod delivery_probe_jobs;
 pub mod poison_sweep_jobs;
 pub mod progress_watchdog;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod supervisor_single_turn_tests;
 
 pub mod supervisor_commands;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) mod reexec_tests;
 
 /// Application fixtures shared by the daemon's integration-style unit tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_mcp_hooks {
     use std::future::Future;
     use std::path::{Path, PathBuf};

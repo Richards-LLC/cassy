@@ -39,8 +39,8 @@ fn owned_team_in(home: &std::path::Path, name: &str, pid: u32) -> TeamsManager {
     manager
 }
 
-#[test]
-fn foreign_home_cleanup_never_deletes_shared_claude_teams() {
+// app-test #[test]
+pub fn foreign_home_cleanup_never_deletes_shared_claude_teams() {
     let owner = tempfile::tempdir().unwrap();
     let rig_home = tempfile::tempdir().unwrap();
     let manager = owned_team_in(owner.path(), "live-session", std::process::id());
@@ -55,8 +55,8 @@ fn foreign_home_cleanup_never_deletes_shared_claude_teams() {
     assert!(manager.inboxes_dir.join("supervisor.json").is_file());
 }
 
-#[test]
-fn orphan_cleanup_requires_owner_dead_pid_and_old_tree() {
+// app-test #[test]
+pub fn orphan_cleanup_requires_owner_dead_pid_and_old_tree() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join(".claude/teams");
     let live = owned_team_in(home.path(), "live", std::process::id());
@@ -102,8 +102,8 @@ fn orphan_cleanup_requires_owner_dead_pid_and_old_tree() {
     assert!(legacy.teams_dir.exists());
 }
 
-#[test]
-fn deleted_team_tree_repairs_from_current_roster_on_next_merge_relay() {
+// app-test #[test]
+pub fn deleted_team_tree_repairs_from_current_roster_on_next_merge_relay() {
     let home = tempfile::tempdir().unwrap();
     let manager = owned_team_in(home.path(), "relay-session", std::process::id());
     manager.add_member("parked-worker", home.path(), 1).unwrap();
@@ -155,8 +155,8 @@ fn deleted_team_tree_repairs_from_current_roster_on_next_merge_relay() {
     assert_eq!(rows[0]["retract_task"], "cas-5569");
 }
 
-#[test]
-fn repair_preserves_unread_inboxes_and_existing_harness_config() {
+// app-test #[test]
+pub fn repair_preserves_unread_inboxes_and_existing_harness_config() {
     let home = tempfile::tempdir().unwrap();
     let manager = owned_team_in(home.path(), "partial-loss", std::process::id());
     manager
@@ -180,8 +180,8 @@ fn repair_preserves_unread_inboxes_and_existing_harness_config() {
     assert!(manager.inboxes_dir.join("supervisor.json").is_file());
 }
 
-#[test]
-fn teammate_spawn_restores_deleted_team_before_join_flags() {
+// app-test #[test]
+pub fn teammate_spawn_restores_deleted_team_before_join_flags() {
     let home = tempfile::tempdir().unwrap();
     let manager = owned_team_in(home.path(), "spawn-session", std::process::id());
     std::fs::remove_dir_all(&manager.teams_dir).unwrap();
@@ -240,8 +240,8 @@ fn native_row(from: &str, text: &str, read: bool) -> serde_json::Value {
     })
 }
 
-#[test]
-fn stranded_native_copies_in_a_non_factory_tree_are_made_inert_cas_7aa2() {
+// app-test #[test]
+pub fn stranded_native_copies_in_a_non_factory_tree_are_made_inert_cas_7aa2() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let team_dir = stranded_tree(tmp.path(), "cas-src-zealous-finch-10");
     write_native_rows(
@@ -280,8 +280,8 @@ fn stranded_native_copies_in_a_non_factory_tree_are_made_inert_cas_7aa2() {
 /// THE REGRESSION GUARD. In the factory's own tree the daemon's delivery
 /// copy lives in these same files; marking it read would silently destroy
 /// real delivery. `config.json` is the discriminator.
-#[test]
-fn the_factory_owned_tree_is_never_swept_cas_7aa2() {
+// app-test #[test]
+pub fn the_factory_owned_tree_is_never_swept_cas_7aa2() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let team_dir = stranded_tree(tmp.path(), "cas-src-zealous-finch-10");
     std::fs::write(team_dir.join("config.json"), "{}").expect("config.json");
@@ -302,8 +302,8 @@ fn the_factory_owned_tree_is_never_swept_cas_7aa2() {
     );
 }
 
-#[test]
-fn the_callers_own_inboxes_are_left_exactly_as_found_cas_7aa2() {
+// app-test #[test]
+pub fn the_callers_own_inboxes_are_left_exactly_as_found_cas_7aa2() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let team_dir = stranded_tree(tmp.path(), "cas-src-zealous-finch-10");
     write_native_rows(
@@ -336,8 +336,8 @@ fn the_callers_own_inboxes_are_left_exactly_as_found_cas_7aa2() {
     );
 }
 
-#[test]
-fn already_read_rows_are_not_recounted_and_a_missing_tree_is_a_noop_cas_7aa2() {
+// app-test #[test]
+pub fn already_read_rows_are_not_recounted_and_a_missing_tree_is_a_noop_cas_7aa2() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let team_dir = stranded_tree(tmp.path(), "cas-src-zealous-finch-10");
     write_native_rows(
@@ -360,8 +360,8 @@ fn already_read_rows_are_not_recounted_and_a_missing_tree_is_a_noop_cas_7aa2() {
 
 // ---- cas-3585: team dir must follow the active CLAUDE_CONFIG_DIR ----
 
-#[test]
-fn config_dir_defaults_to_dot_claude_when_env_unset() {
+// app-test #[test]
+pub fn config_dir_defaults_to_dot_claude_when_env_unset() {
     let home = std::path::Path::new("/home/tester");
     assert_eq!(
         claude_config_dir_from(home, None),
@@ -375,8 +375,8 @@ fn config_dir_defaults_to_dot_claude_when_env_unset() {
     );
 }
 
-#[test]
-fn config_dir_expands_tilde_and_relative_overrides_against_home() {
+// app-test #[test]
+pub fn config_dir_expands_tilde_and_relative_overrides_against_home() {
     let home = std::path::Path::new("/home/tester");
     assert_eq!(
         claude_config_dir_from(home, Some("~/.claude-alt")),
@@ -395,8 +395,8 @@ fn config_dir_expands_tilde_and_relative_overrides_against_home() {
 /// AC1 + AC3: with `CLAUDE_CONFIG_DIR=~/.claude-alt` the team dir, inbox
 /// dir and every `--settings` path handed to `claude` live under the alt
 /// config dir — and nothing is written under the default `~/.claude`.
-#[test]
-fn team_paths_follow_non_default_config_dir() {
+// app-test #[test]
+pub fn team_paths_follow_non_default_config_dir() {
     let mut guard = TestEnvGuard::temp_home();
     let home = guard.home().to_path_buf();
     guard.set("CLAUDE_CONFIG_DIR", home.join(".claude-alt"));
@@ -462,8 +462,8 @@ fn team_paths_follow_non_default_config_dir() {
 
 /// AC3: with no override the historical `~/.claude/teams/...` layout is
 /// byte-for-byte unchanged.
-#[test]
-fn team_paths_default_to_dot_claude_without_override() {
+// app-test #[test]
+pub fn team_paths_default_to_dot_claude_without_override() {
     let mut guard = TestEnvGuard::temp_home();
     let home = guard.home().to_path_buf();
     guard.remove("CLAUDE_CONFIG_DIR");
@@ -508,8 +508,8 @@ fn cross_config_dir_session(label: &str) -> (TestEnvGuard, TeamsManager, String)
     (guard, daemon, session)
 }
 
-#[test]
-fn view_for_config_dir_is_none_for_the_daemons_own_tree_cas_c73d() {
+// app-test #[test]
+pub fn view_for_config_dir_is_none_for_the_daemons_own_tree_cas_c73d() {
     let (guard, daemon, _session) = cross_config_dir_session("same-tree");
     let home = guard.home().to_path_buf();
 
@@ -535,8 +535,8 @@ fn view_for_config_dir_is_none_for_the_daemons_own_tree_cas_c73d() {
 
 /// The core fix: a normal (non-urgent) inbox write for a `config_dir`
 /// worker lands in the file that worker's harness polls, not the daemon's.
-#[test]
-fn normal_delivery_reaches_a_config_dir_workers_own_inbox_cas_c73d() {
+// app-test #[test]
+pub fn normal_delivery_reaches_a_config_dir_workers_own_inbox_cas_c73d() {
     let (guard, daemon, session) = cross_config_dir_session("delivery");
     let home = guard.home().to_path_buf();
     let worker = "zen-merlin-47";
@@ -586,8 +586,8 @@ fn normal_delivery_reaches_a_config_dir_workers_own_inbox_cas_c73d() {
 /// delivers into. `config.json` is that sweep's discriminator, so the
 /// mirror has to carry it — otherwise another agent running in the
 /// recipient's config dir would mark real, undelivered rows read.
-#[test]
-fn mirrored_tree_is_off_limits_to_the_dead_letter_sweep_cas_c73d() {
+// app-test #[test]
+pub fn mirrored_tree_is_off_limits_to_the_dead_letter_sweep_cas_c73d() {
     let (guard, daemon, session) = cross_config_dir_session("sweep");
     let home = guard.home().to_path_buf();
     let worker = "zen-merlin-47";
@@ -622,8 +622,8 @@ fn mirrored_tree_is_off_limits_to_the_dead_letter_sweep_cas_c73d() {
 /// config dir (`inboxes/supervisor.json` — the supervisor never runs
 /// there) are made inert when the mirror is provisioned, because mirroring
 /// `config.json` permanently exempts this tree from the cas-7aa2 sweep.
-#[test]
-fn provisioning_the_mirror_neutralises_native_strays_cas_c73d() {
+// app-test #[test]
+pub fn provisioning_the_mirror_neutralises_native_strays_cas_c73d() {
     let (_guard, daemon, _session) = cross_config_dir_session("strays");
     let worker = "zen-merlin-47";
 
@@ -705,8 +705,8 @@ fn fork_while_lock_is_held() -> ForkedDescriptorHolder {
 }
 
 #[cfg(unix)]
-#[test]
-fn inbox_lock_releases_after_post_lock_write_error_with_forked_child() {
+// app-test #[test]
+pub fn inbox_lock_releases_after_post_lock_write_error_with_forked_child() {
     let tmp = tempfile::tempdir().unwrap();
     let inbox_path = tmp.path().join("supervisor.json");
     std::fs::write(&inbox_path, "[]").unwrap();
@@ -752,8 +752,8 @@ fn c312_manager(root: &std::path::Path) -> TeamsManager {
 /// was writing it and parsed an empty file ("EOF while parsing"). Readers
 /// take no lock (the harness, `inbox_has_unread_copy`, `unread_alerts`),
 /// so a write must replace the file whole, never truncate it first.
-#[test]
-fn concurrent_inbox_reader_never_sees_an_empty_or_partial_file_cas_c312() {
+// app-test #[test]
+pub fn concurrent_inbox_reader_never_sees_an_empty_or_partial_file_cas_c312() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let tmp = tempfile::tempdir().unwrap();
     let teams = c312_manager(tmp.path());
@@ -793,8 +793,8 @@ fn concurrent_inbox_reader_never_sees_an_empty_or_partial_file_cas_c312() {
 /// cas-c312: replacing the file swaps its inode, so writers serialize on
 /// a stable sibling lock file instead. Every contended writer waits its
 /// turn and lands its row: none gives up, none overwrites another.
-#[test]
-fn concurrent_inbox_writers_keep_every_row_across_file_replacement_cas_c312() {
+// app-test #[test]
+pub fn concurrent_inbox_writers_keep_every_row_across_file_replacement_cas_c312() {
     let tmp = tempfile::tempdir().unwrap();
     c312_manager(tmp.path())
         .write_to_inbox("worker", "supervisor", "seed", None, None)
@@ -836,8 +836,8 @@ fn concurrent_inbox_writers_keep_every_row_across_file_replacement_cas_c312() {
 /// must report "no unread copy" so the queue row is consumed instead of
 /// re-appended, and `write_to_inbox` must indeed re-append once drained
 /// (which is the bug, and why the queue row has to be consumed first).
-#[test]
-fn drained_inbox_copy_is_reported_gone_so_the_row_can_be_consumed_cas_ceae() {
+// app-test #[test]
+pub fn drained_inbox_copy_is_reported_gone_so_the_row_can_be_consumed_cas_ceae() {
     let tmp = tempfile::tempdir().unwrap();
     let inboxes_dir = tmp.path().join("inboxes");
     std::fs::create_dir_all(&inboxes_dir).unwrap();
@@ -900,8 +900,8 @@ fn drained_inbox_copy_is_reported_gone_so_the_row_can_be_consumed_cas_ceae() {
 
 /// A row the harness marked read (rather than removing) is equally received:
 /// treating it as "still pending" would keep the row alive forever.
-#[test]
-fn a_read_inbox_copy_is_not_pending_cas_ceae() {
+// app-test #[test]
+pub fn a_read_inbox_copy_is_not_pending_cas_ceae() {
     let tmp = tempfile::tempdir().unwrap();
     let inboxes_dir = tmp.path().join("inboxes");
     std::fs::create_dir_all(&inboxes_dir).unwrap();
@@ -931,8 +931,8 @@ fn a_read_inbox_copy_is_not_pending_cas_ceae() {
 /// Workers learned the same lesson (Read/Glob/Grep were the original
 /// screenshot's blockers), and the supervisor hits the same ops while
 /// auditing its own `.claude/settings.json`.
-#[test]
-fn supervisor_settings_contents_covers_expected_tools() {
+// app-test #[test]
+pub fn supervisor_settings_contents_covers_expected_tools() {
     let body = TeamsManager::supervisor_settings_contents();
     let allow = body
         .get("permissions")
@@ -951,8 +951,8 @@ fn supervisor_settings_contents_covers_expected_tools() {
 /// Worker allowlist must cover the same filesystem tool families so
 /// every Write/Edit/Read/Glob/Grep/Bash op auto-approves instead of
 /// escalating to the phantom `team-lead`.
-#[test]
-fn worker_settings_contents_covers_expected_tools() {
+// app-test #[test]
+pub fn worker_settings_contents_covers_expected_tools() {
     let body = TeamsManager::worker_settings_contents();
     let allow = body
         .get("permissions")
@@ -986,8 +986,8 @@ fn worker_settings_contents_covers_expected_tools() {
 /// /doctor accepts the entry on every CC version. The earlier exec-form
 /// shape (cas-9a60) put `"cas"` inside `args` with no `command` field,
 /// which is malformed regardless of #58441 state.
-#[test]
-fn settings_contents_wire_factory_auto_approve_hooks() {
+// app-test #[test]
+pub fn settings_contents_wire_factory_auto_approve_hooks() {
     for (role, body) in [
         ("supervisor", TeamsManager::supervisor_settings_contents()),
         ("worker", TeamsManager::worker_settings_contents()),
@@ -1071,8 +1071,8 @@ fn settings_contents_wire_factory_auto_approve_hooks() {
 /// entry (not just the supervisor). Before this fix workers got `None` and
 /// every filesystem tool call escalated to `team-lead`, a mailbox that
 /// doesn't exist, and hung forever.
-#[test]
-fn build_configs_for_mux_sets_settings_path_on_every_worker() {
+// app-test #[test]
+pub fn build_configs_for_mux_sets_settings_path_on_every_worker() {
     let _env = TestEnvGuard::new();
     // Use unique session name so parallel test runs don't race.
     let uniq = format!(
@@ -1116,8 +1116,8 @@ fn build_configs_for_mux_sets_settings_path_on_every_worker() {
 /// `build_configs_for_mux` returns — before any worker PTY is spawned.
 /// A missing file at spawn time means `claude --settings <path>` silently
 /// falls back to the stock allowlist, recreating the hang.
-#[test]
-fn build_configs_for_mux_writes_worker_settings_files_eagerly() {
+// app-test #[test]
+pub fn build_configs_for_mux_writes_worker_settings_files_eagerly() {
     let _env = TestEnvGuard::new();
     let uniq = format!(
         "worker-eager-{}-{}",
@@ -1153,8 +1153,8 @@ fn build_configs_for_mux_writes_worker_settings_files_eagerly() {
     }
 }
 
-#[test]
-fn worker_settings_enable_the_projects_language_server_plugin_cas_c8ed5() {
+// app-test #[test]
+pub fn worker_settings_enable_the_projects_language_server_plugin_cas_c8ed5() {
     let mut env = TestEnvGuard::new();
     let tmp = tempfile::tempdir().expect("tempdir");
     let mut settings_for = |marker: &str| {
@@ -1188,8 +1188,8 @@ fn worker_settings_enable_the_projects_language_server_plugin_cas_c8ed5() {
 /// Dynamically-spawned workers go through `spawn_config_for` instead of
 /// `build_configs_for_mux`; that path must also write + populate
 /// `settings_path` or the deadlock recurs for runtime-added workers.
-#[test]
-fn spawn_config_for_writes_worker_settings_and_populates_path() {
+// app-test #[test]
+pub fn spawn_config_for_writes_worker_settings_and_populates_path() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let uniq = "dynamic-worker-test";
     let tm = manager_in(tmp.path(), uniq);
@@ -1210,8 +1210,8 @@ fn spawn_config_for_writes_worker_settings_and_populates_path() {
     );
 }
 
-#[test]
-fn init_team_config_writes_supervisor_settings_file() {
+// app-test #[test]
+pub fn init_team_config_writes_supervisor_settings_file() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let tm = manager_in(tmp.path(), "deadlock-test-team");
     let (_configs, lead_session_id) =
@@ -1247,8 +1247,8 @@ fn init_team_config_writes_supervisor_settings_file() {
     }
 }
 
-#[test]
-fn build_configs_for_mux_sets_supervisor_settings_path() {
+// app-test #[test]
+pub fn build_configs_for_mux_sets_supervisor_settings_path() {
     let _env = TestEnvGuard::new();
     let uniq = format!(
         "routing-supervisor-{}-{}",
@@ -1291,8 +1291,8 @@ fn build_configs_for_mux_sets_supervisor_settings_path() {
 /// the supervisor PTY with `--settings <path>`. A missing file at spawn
 /// time means `claude` silently falls back to the stock allowlist and the
 /// deadlock recurs.
-#[test]
-fn build_configs_for_mux_writes_settings_file_eagerly() {
+// app-test #[test]
+pub fn build_configs_for_mux_writes_settings_file_eagerly() {
     let _env = TestEnvGuard::new();
     // Use a unique session name so parallel test runs don't race each
     // other on the same path in $HOME/.claude/teams/. The test cleans
@@ -1331,8 +1331,8 @@ fn build_configs_for_mux_writes_settings_file_eagerly() {
 /// the original remains in the inbox. Core regression guard for
 /// cas-7f57 / cas-73c8 — workers observed "You have been assigned cas-X"
 /// messages replayed for tasks that were already Closed.
-#[test]
-fn write_to_inbox_dedups_identical_messages_within_window() {
+// app-test #[test]
+pub fn write_to_inbox_dedups_identical_messages_within_window() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t1");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1394,8 +1394,8 @@ fn write_to_inbox_dedups_identical_messages_within_window() {
 /// Writes from different senders with the same text are independent —
 /// dedup keys on (from, text). Guards against overly aggressive
 /// collapse that would swallow legitimate cross-sender broadcasts.
-#[test]
-fn write_to_inbox_dedup_is_per_sender() {
+// app-test #[test]
+pub fn write_to_inbox_dedup_is_per_sender() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t2");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1421,8 +1421,8 @@ fn write_to_inbox_dedup_is_per_sender() {
 
 /// A tagged write carries `retract_worker` in the persisted row so a
 /// later sweep can find it.
-#[test]
-fn write_to_inbox_for_worker_idle_tags_the_row() {
+// app-test #[test]
+pub fn write_to_inbox_for_worker_idle_tags_the_row() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_tag");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1447,8 +1447,8 @@ fn write_to_inbox_for_worker_idle_tags_the_row() {
 
 /// A plain (untagged) `write_to_inbox` write leaves `retract_worker`
 /// `None` — the tag is opt-in, not a default every message gets.
-#[test]
-fn write_to_inbox_plain_write_has_no_retract_worker_tag() {
+// app-test #[test]
+pub fn write_to_inbox_plain_write_has_no_retract_worker_tag() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_notag");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1468,8 +1468,8 @@ fn write_to_inbox_plain_write_has_no_retract_worker_tag() {
 /// `prune_stale_idle_alerts` — this is the exact live-incident shape
 /// (three workers announced idle/ready ~7 minutes after each had a
 /// genuine InProgress assignment) reproduced at the inbox layer.
-#[test]
-fn prune_stale_idle_alerts_retracts_row_for_now_assigned_worker() {
+// app-test #[test]
+pub fn prune_stale_idle_alerts_retracts_row_for_now_assigned_worker() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_prune");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1502,8 +1502,8 @@ fn prune_stale_idle_alerts_retracts_row_for_now_assigned_worker() {
 /// Negative control: a tagged alert for a worker who is STILL idle
 /// (predicate returns false) must survive the sweep — this must not
 /// trade false positives for silence (AC#3).
-#[test]
-fn prune_stale_idle_alerts_preserves_row_for_still_idle_worker() {
+// app-test #[test]
+pub fn prune_stale_idle_alerts_preserves_row_for_still_idle_worker() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_prune_keep");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1533,8 +1533,8 @@ fn prune_stale_idle_alerts_preserves_row_for_still_idle_worker() {
 /// Untagged messages (no `retract_worker`) and messages tagged for a
 /// DIFFERENT worker must never be touched by the sweep — it only ever
 /// retracts the specific kind of row it was built for.
-#[test]
-fn prune_stale_idle_alerts_ignores_untagged_and_other_worker_rows() {
+// app-test #[test]
+pub fn prune_stale_idle_alerts_ignores_untagged_and_other_worker_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_prune_selective");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1580,8 +1580,8 @@ fn prune_stale_idle_alerts_ignores_untagged_and_other_worker_rows() {
 /// stale predicate — once (hypothetically) marked read, a human may
 /// already have seen it; retracting it after the fact would be a
 /// different, worse bug than the one this fixes.
-#[test]
-fn prune_stale_idle_alerts_never_touches_read_rows() {
+// app-test #[test]
+pub fn prune_stale_idle_alerts_never_touches_read_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_prune_read");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1611,8 +1611,8 @@ fn prune_stale_idle_alerts_never_touches_read_rows() {
 /// A tagged merge-alert write carries `retract_task` in the persisted
 /// row, and deliberately does NOT set `retract_worker` — the two tags
 /// are mutually exclusive (see `InboxMessage::retract_task` doc).
-#[test]
-fn write_to_inbox_for_merge_alert_tags_the_row_with_task_id() {
+// app-test #[test]
+pub fn write_to_inbox_for_merge_alert_tags_the_row_with_task_id() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_merge_tag");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1642,8 +1642,8 @@ fn write_to_inbox_for_merge_alert_tags_the_row_with_task_id() {
 /// The core cas-e48f fix: a queued, unread MERGE REQUIRED alert whose
 /// task the caller's predicate now reports stale (merge landed, or task
 /// left AwaitingMerge) is retracted by `prune_stale_merge_alerts`.
-#[test]
-fn prune_stale_merge_alerts_retracts_row_for_stale_task() {
+// app-test #[test]
+pub fn prune_stale_merge_alerts_retracts_row_for_stale_task() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_merge_prune");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1675,8 +1675,8 @@ fn prune_stale_merge_alerts_retracts_row_for_stale_task() {
 
 /// Negative control: a merge alert whose task is STILL genuinely
 /// AwaitingMerge (predicate returns false) must survive the sweep.
-#[test]
-fn prune_stale_merge_alerts_preserves_row_for_still_outstanding_task() {
+// app-test #[test]
+pub fn prune_stale_merge_alerts_preserves_row_for_still_outstanding_task() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_merge_prune_keep");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1707,8 +1707,8 @@ fn prune_stale_merge_alerts_preserves_row_for_still_outstanding_task() {
 /// must never be touched by `prune_stale_merge_alerts` — it only keys on
 /// `retract_task`, and a plain WorkerIdle row about the SAME worker name
 /// as a stale task id must not be collaterally removed.
-#[test]
-fn prune_stale_merge_alerts_ignores_untagged_and_worker_idle_rows() {
+// app-test #[test]
+pub fn prune_stale_merge_alerts_ignores_untagged_and_worker_idle_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_merge_prune_selective");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1756,8 +1756,8 @@ fn prune_stale_merge_alerts_ignores_untagged_and_worker_idle_rows() {
 
 /// A `read: true` merge-alert row must never be retracted — same
 /// AC#3 guarantee as the WorkerIdle sweep.
-#[test]
-fn prune_stale_merge_alerts_never_touches_read_rows() {
+// app-test #[test]
+pub fn prune_stale_merge_alerts_never_touches_read_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_merge_prune_read");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1782,8 +1782,8 @@ fn prune_stale_merge_alerts_never_touches_read_rows() {
     assert_eq!(removed, 0, "a read row must never be retracted");
 }
 
-#[test]
-fn cas06ca_epic_completion_row_carries_identity_and_retracts_only_on_positive_staleness() {
+// app-test #[test]
+pub fn cas06ca_epic_completion_row_carries_identity_and_retracts_only_on_positive_staleness() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_epic_completion_prune");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1825,8 +1825,8 @@ fn cas06ca_epic_completion_row_carries_identity_and_retracts_only_on_positive_st
 }
 
 /// Missing inbox file: `prune_stale_merge_alerts` returns `Ok(0)`.
-#[test]
-fn prune_stale_merge_alerts_missing_inbox_is_a_noop() {
+// app-test #[test]
+pub fn prune_stale_merge_alerts_missing_inbox_is_a_noop() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_merge_prune_missing");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1839,8 +1839,8 @@ fn prune_stale_merge_alerts_missing_inbox_is_a_noop() {
 
 /// Missing inbox file: `prune_stale_idle_alerts` returns `Ok(0)`, not an
 /// error — "no inbox yet" is not a failure.
-#[test]
-fn prune_stale_idle_alerts_missing_inbox_is_a_noop() {
+// app-test #[test]
+pub fn prune_stale_idle_alerts_missing_inbox_is_a_noop() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_prune_missing");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1854,8 +1854,8 @@ fn prune_stale_idle_alerts_missing_inbox_is_a_noop() {
 /// cas-73c8: identical (from, text) still present in the inbox is
 /// suppressed regardless of age. A time-bounded window re-delivered
 /// handled messages after 10+ minutes with no redelivery marker.
-#[test]
-fn write_to_inbox_dedups_identical_messages_regardless_of_age() {
+// app-test #[test]
+pub fn write_to_inbox_dedups_identical_messages_regardless_of_age() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_expire");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1899,8 +1899,8 @@ fn write_to_inbox_dedups_identical_messages_regardless_of_age() {
 /// when older than `INBOX_RETENTION`. Guards the cas-7f57 adversarial
 /// P1 finding: a supervisor recovery prompt to a wedged worker must
 /// not silently evaporate after 2h.
-#[test]
-fn write_to_inbox_retention_preserves_unread_messages() {
+// app-test #[test]
+pub fn write_to_inbox_retention_preserves_unread_messages() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t_unread");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -1963,8 +1963,8 @@ fn write_to_inbox_retention_preserves_unread_messages() {
 /// on every write so the inbox file cannot grow unbounded across
 /// sessions. Simulated by seeding a message with an old timestamp and
 /// then writing a fresh one.
-#[test]
-fn write_to_inbox_prunes_messages_older_than_retention() {
+// app-test #[test]
+pub fn write_to_inbox_prunes_messages_older_than_retention() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = manager_in(tmp.path(), "t3");
     std::fs::create_dir_all(&mgr.inboxes_dir).unwrap();
@@ -2007,8 +2007,8 @@ fn write_to_inbox_prunes_messages_older_than_retention() {
 /// A handler that never fires is not a fix. Factory settings used to omit
 /// both SessionStart (ambient context, cas-bd5c / GH #239) and the
 /// turn-start seam before cas-7a01. Each must be emitted for both roles.
-#[test]
-fn factory_settings_wire_session_and_turn_start_hooks_for_both_roles() {
+// app-test #[test]
+pub fn factory_settings_wire_session_and_turn_start_hooks_for_both_roles() {
     for (role, body) in [
         ("worker", TeamsManager::worker_settings_contents()),
         ("supervisor", TeamsManager::supervisor_settings_contents()),
@@ -2042,8 +2042,8 @@ fn factory_settings_wire_session_and_turn_start_hooks_for_both_roles() {
 /// ownership evidence for worker SendMessage). `cli/hook/config_gen.rs` installs many more;
 /// auditing that difference is separate work, and silently widening this
 /// block would change factory behaviour beyond the named seams.
-#[test]
-fn factory_hooks_block_is_limited_to_factory_critical_events() {
+// app-test #[test]
+pub fn factory_hooks_block_is_limited_to_factory_critical_events() {
     let body = TeamsManager::worker_settings_contents();
     let mut events: Vec<&str> = body["hooks"]
         .as_object()

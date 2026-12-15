@@ -170,12 +170,12 @@ fn container_removed(inspected: &std::process::Output) -> bool {
         && (stderr.contains("no such object:") || stderr.contains("no such container:"))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn cas_9723_docker_command_preserves_shell_arguments() {
+    // app-test #[test]
+    pub fn cas_9723_docker_command_preserves_shell_arguments() {
         let temp = tempfile::tempdir().unwrap();
         let original = "exec docker run --rm --name 'quoted name' -e KEY=$VALUE image";
         let (command, docker) = prepare(original, temp.path(), temp.path()).unwrap();
@@ -201,8 +201,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn cas_9723_docker_stop_failure_never_claims_success() {
+    // app-test #[test]
+    pub fn cas_9723_docker_stop_failure_never_claims_success() {
         let temp = tempfile::tempdir().unwrap();
         let executable = temp.path().join("docker");
         crate::test_paths::warm_stub(
@@ -219,8 +219,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn cas_9723_docker_rm_and_already_stopped_are_idempotent() {
+    // app-test #[test]
+    pub fn cas_9723_docker_rm_and_already_stopped_are_idempotent() {
         let temp = tempfile::tempdir().unwrap();
         let executable = temp.path().join("docker");
         crate::test_paths::warm_stub(

@@ -152,12 +152,12 @@ fn truncate_message(message: &str, max_msg_len: usize) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::truncate_message;
 
-    #[test]
-    fn truncation_never_splits_multibyte_char() {
+    // app-test #[test]
+    pub fn truncation_never_splits_multibyte_char() {
         // Exact reminder message that panicked boot: byte 65 falls inside
         // the '—' (bytes 64..67) when truncated to width 82 (65 + 3 + 14).
         let message = "cas-7c03 (fork-first CAS_FACTORY_SESSION fix) reported complete — review fair-wolf-45's branch, run cas-code-review, merge to main, close task, post Slack release notes.";
@@ -168,13 +168,13 @@ mod tests {
         assert!(truncate_message(message, 68).ends_with("..."));
     }
 
-    #[test]
-    fn narrow_width_yields_empty() {
+    // app-test #[test]
+    pub fn narrow_width_yields_empty() {
         assert_eq!(truncate_message("anything", 3), "");
     }
 
-    #[test]
-    fn short_message_untruncated() {
+    // app-test #[test]
+    pub fn short_message_untruncated() {
         assert_eq!(truncate_message("check CI", 40), "check CI");
     }
 }

@@ -880,12 +880,12 @@ impl FactoryDaemon {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod verifier_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
+    // app-test #[tokio::test]
+    pub async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
         use super::super::lifecycle::lifecycle_test_hooks;
         use crate::factory::daemon::mcp_hooks::mcp;
         assert!(mcp().verifier_factory_store_budget() < lifecycle_test_hooks().verifier_factory_request_timeout());

@@ -57,8 +57,8 @@ async fn wake_attempt(daemon: &mut FactoryDaemon, id: i64) -> cas_store::WakeAtt
         .message_delivery_report(id).unwrap().unwrap().wake_attempt
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn a_ready_naming_a_new_tip_wakes_the_idle_supervisor_cas_2961() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn a_ready_naming_a_new_tip_wakes_the_idle_supervisor_cas_2961() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = super::peer_mailbox_wake_tests::peer_fixture().await;
     worker_with_landed_park(&daemon);
@@ -69,8 +69,8 @@ async fn a_ready_naming_a_new_tip_wakes_the_idle_supervisor_cas_2961() {
         "a new delivery's ready must wake the idle supervisor with the whole message");
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn a_landed_worker_ready_stays_state_after_the_alarm_threshold_cas_2961() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn a_landed_worker_ready_stays_state_after_the_alarm_threshold_cas_2961() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = super::peer_mailbox_wake_tests::peer_fixture().await;
     worker_with_landed_park(&daemon);
@@ -92,8 +92,8 @@ async fn a_landed_worker_ready_stays_state_after_the_alarm_threshold_cas_2961() 
 /// cas-922d: a worker's ask is the conversation. Its seventh in an hour must
 /// not wait for the sender-pair cap, and it skips the 20 s burst debounce, so
 /// an idle supervisor wakes on the first pass.
-#[tokio::test(flavor = "current_thread")]
-async fn a_capped_worker_ask_wakes_the_idle_supervisor_at_once_cas_922d() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn a_capped_worker_ask_wakes_the_idle_supervisor_at_once_cas_922d() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = super::peer_mailbox_wake_tests::peer_fixture().await;
     let cas_dir = daemon.app.cas_dir().to_path_buf();
@@ -121,8 +121,8 @@ async fn a_capped_worker_ask_wakes_the_idle_supervisor_at_once_cas_922d() {
 
 /// GH #1780 part 1: answering a supervisor's ask must not require the worker
 /// to repeat kind=answer. Unsolicited status from that same worker stays capped.
-#[tokio::test(flavor = "current_thread")]
-async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for kind in [None, Some("status")] {
         let (_root, mut daemon) = super::peer_mailbox_wake_tests::peer_fixture().await;

@@ -155,8 +155,8 @@ fn import(
     )
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn peer_reply_real_queue_wakes_idle_supervisor_once_per_pass_cas_1f25() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn peer_reply_real_queue_wakes_idle_supervisor_once_per_pass_cas_1f25() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = peer_fixture().await;
     let replies = [None, Some("answer")].into_iter().enumerate().map(|(i, kind)| {
@@ -202,8 +202,8 @@ async fn peer_reply_real_queue_wakes_idle_supervisor_once_per_pass_cas_1f25() {
 /// it comes from a same-repo peer on another machine, another project on
 /// another machine, or another project on this machine; a legacy body with
 /// no intent line still wakes too.
-#[tokio::test(flavor = "current_thread")]
-async fn untyped_peer_mail_wakes_idle_supervisor_prowl_rows_cas_7dd1d() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn untyped_peer_mail_wakes_idle_supervisor_prowl_rows_cas_7dd1d() {
     use crate::cloud::peer_mailbox::{PeerScope, attach_message_intent};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let stamp = |body: &str| attach_message_intent(body, None, false).unwrap();
@@ -304,8 +304,8 @@ async fn action_wakes(kind: &str, wakes: bool) {
 /// but the idle Claude pane kept repainting (a background task), so the 2 s
 /// silence bar never cleared and the ask sat 76 s until an unrelated turn.
 /// The decline must come back within 30 s and wake on the ended turn.
-#[tokio::test(flavor = "current_thread")]
-async fn declined_peer_ask_wakes_after_the_turn_ends_on_a_repainting_pane_cas_73f7() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn declined_peer_ask_wakes_after_the_turn_ends_on_a_repainting_pane_cas_73f7() {
     use std::time::{Duration, Instant};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (root, mut daemon) = peer_fixture().await;
@@ -350,20 +350,20 @@ async fn declined_peer_ask_wakes_after_the_turn_ends_on_a_repainting_pane_cas_73
     assert_eq!(woke.wake_attempt, cas_store::WakeAttempt::Fired, "{woke:?}");
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn peer_ask_real_queue_wakes_cas_1f25() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn peer_ask_real_queue_wakes_cas_1f25() {
     action_wakes("ask", true).await;
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn peer_blocker_real_queue_wakes_cas_1f25() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn peer_blocker_real_queue_wakes_cas_1f25() {
     for (kind, wakes) in [("blocker", true), ("ready", true), ("secret", true), ("status", false)] {
         action_wakes(kind, wakes).await;
     }
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn peer_outside_project_or_session_cannot_reach_wake_path_cas_1f25() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn peer_outside_project_or_session_cannot_reach_wake_path_cas_1f25() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = peer_fixture().await;
     let agents = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
@@ -405,8 +405,8 @@ async fn peer_outside_project_or_session_cannot_reach_wake_path_cas_1f25() {
 /// A Daemon-stamped `<cas-peer-message>` row wakes an idle supervisor as a
 /// cloud peer; the same text from any other sender, or quoted inside another
 /// message, does not.
-#[test]
-fn cloud_peer_messages_wake_only_when_daemon_stamped() {
+// app-test #[test]
+pub fn cloud_peer_messages_wake_only_when_daemon_stamped() {
     let now = Utc::now();
     let data = DirectorData {
         ready_tasks: vec![],

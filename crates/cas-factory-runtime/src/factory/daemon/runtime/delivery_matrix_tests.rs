@@ -192,8 +192,8 @@ fn assert_cell(shape: FactoryShape, dir: Direction) {
 /// Exhaustive 3×3 × bidirectional matrix: 9 pairings × 2 directions = 18
 /// direction-specific contracts. Proves the two previously STATIC Grok-
 /// supervisor mixed-worker rows from cas-474b are automated first-class shapes.
-#[test]
-fn delivery_matrix_all_combos_both_directions() {
+// app-test #[test]
+pub fn delivery_matrix_all_combos_both_directions() {
     assert_eq!(
         SHAPES.len(),
         9,
@@ -260,8 +260,8 @@ fn delivery_matrix_all_combos_both_directions() {
 
 /// Named focus on the cas-474b STATIC gap: Grok supervisor with Codex or Claude
 /// workers — both directions, non-teams, recipient-aware channel/gate/framing.
-#[test]
-fn grok_supervisor_mixed_workers_both_directions_are_automated() {
+// app-test #[test]
+pub fn grok_supervisor_mixed_workers_both_directions_are_automated() {
     // Downward: grok → codex worker = framed PTY + gate.
     let gc = SHAPES[7];
     assert_eq!(gc.supervisor, Grok);
@@ -302,8 +302,8 @@ fn grok_supervisor_mixed_workers_both_directions_are_automated() {
 
 /// Teams-active vs PTY-fallback for Claude recipients: only a Claude supervisor
 /// turns on teams; under Codex/Grok supervisors Claude must fall back to PTY.
-#[test]
-fn claude_recipient_teams_active_versus_pty_fallback() {
+// app-test #[test]
+pub fn claude_recipient_teams_active_versus_pty_fallback() {
     // Teams path: claude-sup / claude-worker, both directions → inbox.
     let teams_shape = SHAPES[3];
     assert!(teams_shape.teams_active());
@@ -339,8 +339,8 @@ fn claude_recipient_teams_active_versus_pty_fallback() {
 /// The load-bearing fix: a Codex worker under a Claude (teams) supervisor is
 /// PTY-delivered, gated, and framed — never written to a team inbox it cannot
 /// read. (EPIC cas-ca04 AC1 / cas-b68a root cause, downward leg.)
-#[test]
-fn claude_sup_to_codex_worker_is_pty_gated_framed() {
+// app-test #[test]
+pub fn claude_sup_to_codex_worker_is_pty_gated_framed() {
     let shape = SHAPES[0];
     assert!(
         shape.teams_active(),
@@ -360,8 +360,8 @@ fn claude_sup_to_codex_worker_is_pty_gated_framed() {
 /// over the PTY (teams=None), framed so its prompt recognizes the injected
 /// turn. This is the leg that lets a codex supervisor triage worker
 /// status/blocker/ready messages. (EPIC cas-ca04 note (a), upward leg.)
-#[test]
-fn worker_to_codex_supervisor_is_pty_gated_framed() {
+// app-test #[test]
+pub fn worker_to_codex_supervisor_is_pty_gated_framed() {
     let shape = SHAPES[2]; // codex-sup / codex-worker (codex-only factory)
     assert!(!shape.teams_active(), "codex supervisor implies no teams");
     let recipient = shape.recipient(Direction::Upward);
@@ -387,8 +387,8 @@ fn worker_to_codex_supervisor_is_pty_gated_framed() {
 /// Regression: the all-Claude factory is byte-for-byte unchanged — both
 /// directions go through the team inbox with no gate and no framing. (EPIC
 /// cas-ca04 AC "claude-sup→claude-worker shown unchanged".)
-#[test]
-fn all_claude_factory_uses_inbox_both_directions_unchanged() {
+// app-test #[test]
+pub fn all_claude_factory_uses_inbox_both_directions_unchanged() {
     let shape = SHAPES[3];
     assert!(shape.teams_active());
     for dir in [Direction::Downward, Direction::Upward] {
@@ -415,8 +415,8 @@ fn all_claude_factory_uses_inbox_both_directions_unchanged() {
 /// grok worker gets PTY (unframed), a claude worker gets the inbox — within the
 /// *same* (teams-active) broadcast. This models the per-worker loop in
 /// `queue_and_events.rs` (cas-b68a) without needing a live mux.
-#[test]
-fn all_workers_broadcast_routes_per_recipient_in_mixed_factory() {
+// app-test #[test]
+pub fn all_workers_broadcast_routes_per_recipient_in_mixed_factory() {
     // A claude-supervised (teams active) factory broadcasting to a mixed pool.
     let teams_active = true;
     // Codex member of the pool → PTY + framed.
@@ -440,8 +440,8 @@ fn all_workers_broadcast_routes_per_recipient_in_mixed_factory() {
 /// Valid harness spelling for Codex is exactly `"codex"` (`crates/cas-mux/src/harness.rs`).
 /// `"codexx"` appears below only as an intentional near-miss typo sentinel — it is
 /// never an accepted alias or production identifier.
-#[test]
-fn unknown_harness_cannot_silently_inherit_channel() {
+// app-test #[test]
+pub fn unknown_harness_cannot_silently_inherit_channel() {
     // Positive: the sole valid Codex harness spelling.
     assert_eq!(
         SupervisorCli::from_str("codex"),
@@ -510,7 +510,7 @@ fn unknown_harness_cannot_silently_inherit_channel() {
 /// current `peek_for_targets` (delivers) against a faithful raw-SQL reproduction
 /// of the historical single-lane query (starves), so a regression back to
 /// single-lane selection trips this test.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod supervisor_claude_delivery {
     use super::super::super::mcp_hooks::mcp;
     use std::path::Path;
@@ -688,8 +688,8 @@ mod supervisor_claude_delivery {
         marked
     }
 
-    #[test]
-    fn deleted_team_tree_does_not_stall_the_next_queued_supervisor_merge_relay() {
+    // app-test #[test]
+    pub fn deleted_team_tree_does_not_stall_the_next_queued_supervisor_merge_relay() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
         with_team_session("team-tree-repair", true, |teams, inboxes, session| {
@@ -741,8 +741,8 @@ mod supervisor_claude_delivery {
     /// - fail-before: the historical single-lane query starves that same row out
     ///   of the `LIMIT 10` window (it never would have been peeked, so never
     ///   delivered) — the concrete transport-starvation failure from `cas-e76b`.
-    #[test]
-    fn hol_buried_supervisor_message_still_reaches_claude_inbox() {
+    // app-test #[test]
+    pub fn hol_buried_supervisor_message_still_reaches_claude_inbox() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 
@@ -806,8 +806,8 @@ mod supervisor_claude_delivery {
     /// without calling `message_ack`, so a pending queue row must be retried
     /// with bounded exponential spacing and never flood the next turn. The
     /// transcript reaction is the message-specific consumption evidence.
-    #[test]
-    fn gh_751_non_acking_claude_harness_has_bounded_redelivery() {
+    // app-test #[test]
+    pub fn gh_751_non_acking_claude_harness_has_bounded_redelivery() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 
@@ -895,8 +895,8 @@ mod supervisor_claude_delivery {
 
     /// Happy path: a normal supervisor→Claude message lands in the worker's inbox
     /// and its queue row is marked processed exactly once.
-    #[test]
-    fn supervisor_message_reaches_claude_worker_inbox_and_is_marked_processed() {
+    // app-test #[test]
+    pub fn supervisor_message_reaches_claude_worker_inbox_and_is_marked_processed() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 
@@ -926,8 +926,8 @@ mod supervisor_claude_delivery {
 
     /// FIFO: a serial burst of 10 supervisor messages surfaces in the worker
     /// inbox in enqueue order.
-    #[test]
-    fn supervisor_message_burst_preserves_fifo_order_into_claude_inbox() {
+    // app-test #[test]
+    pub fn supervisor_message_burst_preserves_fifo_order_into_claude_inbox() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 
@@ -954,8 +954,8 @@ mod supervisor_claude_delivery {
 
     /// Reverse path: 10 Claude worker→supervisor messages reach the supervisor's
     /// inbox surface in order.
-    #[test]
-    fn claude_worker_replies_reach_supervisor_inbox_in_order() {
+    // app-test #[test]
+    pub fn claude_worker_replies_reach_supervisor_inbox_in_order() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 
@@ -985,8 +985,8 @@ mod supervisor_claude_delivery {
     /// row **retryable** — `processed_at` is never advanced, so the next drain
     /// re-peeks it. This is the "record transport delivery only after the inbox
     /// handoff succeeds" invariant.
-    #[test]
-    fn failed_inbox_handoff_leaves_row_retryable() {
+    // app-test #[test]
+    pub fn failed_inbox_handoff_leaves_row_retryable() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 
@@ -1030,8 +1030,8 @@ mod supervisor_claude_delivery {
     /// Positive control: a director-sourced message rides the identical inbox
     /// lane, confirming the supervisor path reuses the demonstrably-working
     /// director-events delivery surface (synthesis R4).
-    #[test]
-    fn director_sourced_message_uses_identical_inbox_lane() {
+    // app-test #[test]
+    pub fn director_sourced_message_uses_identical_inbox_lane() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 
@@ -1067,8 +1067,8 @@ mod supervisor_claude_delivery {
     ///    so this suite's result no longer depends on the invoking environment.
     ///    Before the fix, running the module with `CLAUDE_CONFIG_DIR` set (this
     ///    host's standing `~/.claude-alt`) failed 6/14 with an empty inbox.
-    #[test]
-    fn supervisor_message_reaches_claude_inbox_under_non_default_config_dir() {
+    // app-test #[test]
+    pub fn supervisor_message_reaches_claude_inbox_under_non_default_config_dir() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());
 

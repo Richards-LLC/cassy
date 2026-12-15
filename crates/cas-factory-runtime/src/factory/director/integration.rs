@@ -84,16 +84,16 @@ pub trait DirectorHost: Send + Sync {
         stall_secs: i64,
     ) -> Option<StallEvidence>;
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn codex_transcript_fresh_window(&self) -> Duration;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn grok_transcript_fresh_window(&self) -> Duration;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn assert_codex_rollout(&self, root: &tempfile::TempDir, worker: &Agent, rollout: &Path);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn route_qa_rejection(&self, root: &Path, rejected: &cas_types::QaPass, reviewer: &str)
     -> String;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn for_each_terminal_notice(&self, check: &dyn Fn(super::DirectorData, Task, &str, bool));
 }
 

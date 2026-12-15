@@ -1,8 +1,8 @@
 use super::*;
 use cas_store::wait_budget;
 
-#[test]
-fn codex_supervisor_rollout_releases_idle_wake_and_keeps_tool_calls_busy() {
+// app-test #[test]
+pub fn codex_supervisor_rollout_releases_idle_wake_and_keeps_tool_calls_busy() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -254,16 +254,16 @@ async fn assert_replacement_gets_fresh_grace(action: Option<PendingSpawn>, expec
     );
 }
 
-#[tokio::test]
-async fn cas_7b6b_round4_forget_pane_restarts_expired_grace_under_c6() {
+// app-test #[tokio::test]
+pub async fn cas_7b6b_round4_forget_pane_restarts_expired_grace_under_c6() {
     assert_replacement_gets_fresh_grace(None, true).await;
 }
-#[tokio::test]
-async fn cas_7b6b_round4_respawn_forgets_expired_pane_grace() {
+// app-test #[tokio::test]
+pub async fn cas_7b6b_round4_respawn_forgets_expired_pane_grace() {
     assert_replacement_gets_fresh_grace(Some(PendingSpawn::Respawn("worker-a".into())), true).await;
 }
-#[tokio::test]
-async fn cas_08e6_refused_recycle_preserves_existing_pane_grace() {
+// app-test #[tokio::test]
+pub async fn cas_08e6_refused_recycle_preserves_existing_pane_grace() {
     assert_replacement_gets_fresh_grace(Some(PendingSpawn::Recycle {
         request_id: 1,
         name: "worker-a".into(),
@@ -294,21 +294,21 @@ fn assert_unknown_sender_unresolvable(
     );
 }
 
-#[test]
-fn cas_7b6b_round3_missing_inputs_grace_expires_and_escalates_under_c6() {
+// app-test #[test]
+pub fn cas_7b6b_round3_missing_inputs_grace_expires_and_escalates_under_c6() {
     assert_unknown_grace_expires("missing");
 }
-#[test]
-fn cas_7b6b_round3_unregistered_grace_expires_across_reads_and_escalates_under_c6() {
+// app-test #[test]
+pub fn cas_7b6b_round3_unregistered_grace_expires_across_reads_and_escalates_under_c6() {
     assert_unknown_grace_expires("unregistered");
 }
-#[test]
-fn cas_7b6b_round3_failed_read_grace_expires_across_reads_and_escalates_under_c6() {
+// app-test #[test]
+pub fn cas_7b6b_round3_failed_read_grace_expires_across_reads_and_escalates_under_c6() {
     assert_unknown_grace_expires("failed");
 }
 
-#[test]
-fn cas_7b6b_round3_timed_out_wake_reads_release_batch_under_c6() {
+// app-test #[test]
+pub fn cas_7b6b_round3_timed_out_wake_reads_release_batch_under_c6() {
     use super::super::jobs::{Criticality, JobSpec, Lane};
     let (_temp, root, batch) = unusable_read_fixture();
     let mut jobs = super::super::prompt_queue_jobs::QueueJobs::start(root.clone(), None);
@@ -359,8 +359,8 @@ fn cas_7b6b_round3_timed_out_wake_reads_release_batch_under_c6() {
     assert!(jobs.drain_for_shutdown(&root, Duration::from_secs(3)));
 }
 
-#[test]
-fn cas_7b6b_round2_spawn_request_is_built_only_when_submission_is_possible() {
+// app-test #[test]
+pub fn cas_7b6b_round2_spawn_request_is_built_only_when_submission_is_possible() {
     use super::super::queue_control_jobs::{SpawnIngress, SpawnPollRequest};
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -393,8 +393,8 @@ fn cas_7b6b_round2_spawn_request_is_built_only_when_submission_is_possible() {
     assert!(jobs.drain_for_shutdown(&root, Duration::from_secs(5)));
 }
 
-#[test]
-fn cas_7b6b_round2_spawn_poll_failure_keeps_cas2702_error_diagnostic() {
+// app-test #[test]
+pub fn cas_7b6b_round2_spawn_poll_failure_keeps_cas2702_error_diagnostic() {
     #[derive(Clone)]
     struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
     impl std::io::Write for Capture {
@@ -459,8 +459,8 @@ fn unusable_read_fixture() -> (
     (temp, root, batch)
 }
 
-#[test]
-fn cas_7b6b_round2_failed_reads_eventually_release_batch_with_unknown_evidence() {
+// app-test #[test]
+pub fn cas_7b6b_round2_failed_reads_eventually_release_batch_with_unknown_evidence() {
     let (_temp, root, batch) = unusable_read_fixture();
     let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     conn.execute("UPDATE agents SET name=x'00' WHERE id='worker-id'", [])
@@ -498,8 +498,8 @@ fn cas_7b6b_round2_failed_reads_eventually_release_batch_with_unknown_evidence()
     assert_unknown_sender_unresolvable(&root, preparation);
 }
 
-#[test]
-fn cas_7b6b_round2_slow_reads_eventually_release_batch_off_the_loop() {
+// app-test #[test]
+pub fn cas_7b6b_round2_slow_reads_eventually_release_batch_off_the_loop() {
     let (_temp, root, batch) = unusable_read_fixture();
     let mut jobs = super::super::prompt_queue_jobs::QueueJobs::start(root.clone(), None);
     let mut preparation = super::super::queue_control_jobs::PromptPreparation::default();
@@ -543,8 +543,8 @@ fn cas_7b6b_round2_slow_reads_eventually_release_batch_off_the_loop() {
     assert_unknown_sender_unresolvable(&root, preparation);
 }
 
-#[tokio::test]
-async fn cas_7b6b_round2_deliver_and_park_use_prepared_inputs_under_c6() {
+// app-test #[tokio::test]
+pub async fn cas_7b6b_round2_deliver_and_park_use_prepared_inputs_under_c6() {
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("claude-config");
     std::fs::create_dir_all(config.join("teams/provision-test/inboxes")).unwrap();
@@ -672,8 +672,8 @@ fn dequeued_fixture() -> (tempfile::TempDir, FactoryDaemon, i64) {
     (temp, daemon, id)
 }
 
-#[test]
-fn cas_7b6b_reset_accounts_for_dequeued_completion_before_control_applies_it() {
+// app-test #[test]
+pub fn cas_7b6b_reset_accounts_for_dequeued_completion_before_control_applies_it() {
     let (_temp, mut daemon, id) = dequeued_fixture();
     crate::factory_daemon_health::request_reset(
         daemon.app.cas_dir(),
@@ -712,8 +712,8 @@ fn cas_7b6b_reset_accounts_for_dequeued_completion_before_control_applies_it() {
     });
 }
 
-#[test]
-fn cas_7b6b_shutdown_accounts_for_dequeued_completion_before_draining_results() {
+// app-test #[test]
+pub fn cas_7b6b_shutdown_accounts_for_dequeued_completion_before_draining_results() {
     let (_temp, mut daemon, id) = dequeued_fixture();
     assert!(
         daemon
@@ -731,8 +731,8 @@ fn cas_7b6b_shutdown_accounts_for_dequeued_completion_before_draining_results() 
     );
 }
 
-#[test]
-fn cas_7b6b_spawn_poll_touches_no_store_on_control() {
+// app-test #[test]
+pub fn cas_7b6b_spawn_poll_touches_no_store_on_control() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);
@@ -759,8 +759,8 @@ fn cas_7b6b_spawn_poll_touches_no_store_on_control() {
     );
 }
 
-#[test]
-fn cas_7b6b_prompt_wake_gate_touches_no_store_on_control() {
+// app-test #[test]
+pub fn cas_7b6b_prompt_wake_gate_touches_no_store_on_control() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let tasks = crate::store::open_task_store_cached(&root).unwrap();
@@ -788,8 +788,8 @@ fn cas_7b6b_prompt_wake_gate_touches_no_store_on_control() {
     );
 }
 
-#[test]
-fn cas_7b6b_held_writer_does_not_block_control_or_duplicate_spawn_requests() {
+// app-test #[test]
+pub fn cas_7b6b_held_writer_does_not_block_control_or_duplicate_spawn_requests() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);
@@ -852,8 +852,8 @@ fn cas_7b6b_held_writer_does_not_block_control_or_duplicate_spawn_requests() {
 /// up to 3.0 s on every 100 ms poll. With 500 stalled rows for another session
 /// a poll reads, and reports a stalled row, while the writer is held, and no
 /// poll holds the writer for 1 s.
-#[test]
-fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
+// app-test #[test]
+pub fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);
@@ -900,8 +900,8 @@ fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
 /// session cas-src-agile-jaguar-54, was reported as stalled by every daemon
 /// start. A row whose session has ended is dropped once, not re-reported, even
 /// when it was already reported at 60 s, long before it turned orphan at 24 h.
-#[test]
-fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
+// app-test #[test]
+pub fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
     let _home = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -924,8 +924,8 @@ fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
     assert_eq!(pending, [live], "ended sessions' rows, reported or not, are processed; a live session's row stays");
 }
 
-#[test]
-fn cas_7b6b_carried_batch_gets_fresh_authority_and_wait_inputs_off_control() {
+// app-test #[test]
+pub fn cas_7b6b_carried_batch_gets_fresh_authority_and_wait_inputs_off_control() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
     let temp = tempfile::tempdir().unwrap();
@@ -1025,8 +1025,8 @@ fn cas_7b6b_carried_batch_gets_fresh_authority_and_wait_inputs_off_control() {
     assert_eq!(wait_budget::store_access_violations(), before);
 }
 
-#[test]
-fn cas_7b6b_wake_snapshot_reuses_fresh_inputs_and_refreshes_after_cadence() {
+// app-test #[test]
+pub fn cas_7b6b_wake_snapshot_reuses_fresh_inputs_and_refreshes_after_cadence() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
     let temp = tempfile::tempdir().unwrap();
@@ -1127,8 +1127,8 @@ fn cas_7b6b_wake_snapshot_reuses_fresh_inputs_and_refreshes_after_cadence() {
     assert!(!preparation.recipient("worker-a").unwrap().wait.task_blocked);
 }
 
-#[test]
-fn cas_7b6b_wake_completion_remains_ready_after_another_owner_applies_results() {
+// app-test #[test]
+pub fn cas_7b6b_wake_completion_remains_ready_after_another_owner_applies_results() {
     use super::super::jobs::{Criticality, JobSpec, Lane};
     use super::super::prompt_queue_jobs::QueueJobs;
     let temp = tempfile::tempdir().unwrap();
@@ -1166,8 +1166,8 @@ fn cas_7b6b_wake_completion_remains_ready_after_another_owner_applies_results() 
     assert!(!jobs.has_ready());
 }
 
-#[test]
-fn cas_7b6b_failed_wake_read_retains_raw_batch_until_recovery() {
+// app-test #[test]
+pub fn cas_7b6b_failed_wake_read_retains_raw_batch_until_recovery() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
     let temp = tempfile::tempdir().unwrap();
@@ -1232,8 +1232,8 @@ fn cas_7b6b_failed_wake_read_retains_raw_batch_until_recovery() {
     assert!(!preparation.has_pending());
 }
 
-#[test]
-fn cas_7b6b_wake_inputs_prefer_active_registration_over_newer_stale_namesake() {
+// app-test #[test]
+pub fn cas_7b6b_wake_inputs_prefer_active_registration_over_newer_stale_namesake() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
     let temp = tempfile::tempdir().unwrap();
@@ -1295,8 +1295,8 @@ fn cas_7b6b_wake_inputs_prefer_active_registration_over_newer_stale_namesake() {
 /// shutdown and relaunch abandoned the brief, although a successor was
 /// coming. Mail stays pending for the successor; with no successor queued
 /// the unknown target is still abandoned.
-#[tokio::test]
-async fn failed_inject_during_recycle_keeps_mail_for_the_successor_gh_1731() {
+// app-test #[tokio::test]
+pub async fn failed_inject_during_recycle_keeps_mail_for_the_successor_gh_1731() {
     for successor_queued in [true, false] {
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();

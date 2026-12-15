@@ -43,7 +43,7 @@ pub struct BufferBackend {
 
 impl BufferBackend {
     /// Create a new buffer backend with the given size
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(width: u16, height: u16) -> Self {
         Self {
             buffer: Vec::with_capacity(16384),
@@ -282,7 +282,7 @@ impl Backend for BufferBackend {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::{BufferBackend, new_hyperlink_map};
     use ghostty_vt::{CursorShape, CursorState};
@@ -294,8 +294,8 @@ mod tests {
         Cell::new(symbol)
     }
 
-    #[test]
-    fn linked_cells_emit_osc8_around_contiguous_runs() {
+    // app-test #[test]
+    pub fn linked_cells_emit_osc8_around_contiguous_runs() {
         let links = new_hyperlink_map();
         {
             let mut map = links.lock().unwrap();
@@ -313,8 +313,8 @@ mod tests {
         assert!(output.contains("\x1b]8;;https://example.com\x1b\\cl\x1b]8;;\x1b\\i"));
     }
 
-    #[test]
-    fn different_links_close_and_reopen_at_run_boundaries() {
+    // app-test #[test]
+    pub fn different_links_close_and_reopen_at_run_boundaries() {
         let links = new_hyperlink_map();
         {
             let mut map = links.lock().unwrap();
@@ -334,8 +334,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn unlinked_cells_emit_no_osc8() {
+    // app-test #[test]
+    pub fn unlinked_cells_emit_no_osc8() {
         let mut backend = BufferBackend::new(10, 2);
         let cells = [cell("x"), cell("y")];
 
@@ -347,8 +347,8 @@ mod tests {
         assert!(!output.contains("\x1b]8;;"));
     }
 
-    #[test]
-    fn cursor_jumps_close_active_link() {
+    // app-test #[test]
+    pub fn cursor_jumps_close_active_link() {
         let links = new_hyperlink_map();
         {
             let mut map = links.lock().unwrap();
@@ -370,8 +370,8 @@ mod tests {
         assert_eq!(output.matches("\x1b]8;;\x1b\\").count(), 2);
     }
 
-    #[test]
-    fn osc8_uri_sanitization_strips_esc_and_bel() {
+    // app-test #[test]
+    pub fn osc8_uri_sanitization_strips_esc_and_bel() {
         let links = new_hyperlink_map();
         {
             let mut map = links.lock().unwrap();
@@ -400,8 +400,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn cursor_style_sequences_forward_shape_and_blink() {
+    // app-test #[test]
+    pub fn cursor_style_sequences_forward_shape_and_blink() {
         let cases = [
             (CursorShape::Block, false, b"\x1b[2 q".as_slice()),
             (CursorShape::Block, true, b"\x1b[1 q".as_slice()),

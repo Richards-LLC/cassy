@@ -15,8 +15,8 @@ fn fixture(id_assignee: bool) -> (tempfile::TempDir, std::path::PathBuf, cas_typ
     (root, cas_dir, worker, id)
 }
 
-#[tokio::test]
-async fn stalled_nudge_busy_closed_or_reassigned_task_withdraws_before_hold() {
+// app-test #[tokio::test]
+pub async fn stalled_nudge_busy_closed_or_reassigned_task_withdraws_before_hold() {
     for update in ["status='closed'", "assignee='another-worker'"] {
         let (_root, cas_dir, _worker, id) = fixture(false);
         let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -30,8 +30,8 @@ async fn stalled_nudge_busy_closed_or_reassigned_task_withdraws_before_hold() {
     }
 }
 
-#[tokio::test]
-async fn stalled_nudge_process_queue_holds_agent_id_assignee_instead_of_dropping() {
+// app-test #[tokio::test]
+pub async fn stalled_nudge_process_queue_holds_agent_id_assignee_instead_of_dropping() {
     let (_root, cas_dir, _worker, id) = fixture(true);
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     daemon.process_prompt_queue().await.unwrap();
@@ -74,8 +74,8 @@ async fn make_worker_ready_with(daemon: &mut FactoryDaemon, harness: cas_mux::Su
 
 /// GH #2128: a Codex worker's assignment wake must not go out while its Cassy MCP
 /// server has not listed its tools; it goes out once the server reports it did.
-#[tokio::test]
-async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
+// app-test #[tokio::test]
+pub async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
     let (root, cas_dir, _worker, _nudge) = fixture(false);
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     let typed = root.path().join("worker-input");
@@ -165,8 +165,8 @@ async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
 
 /// GH #2128: the other ways an actionable prompt reaches a Codex worker (its spawn
 /// handoff and the respawn resume brief) wait for its tools like a wake.
-#[tokio::test]
-async fn a_codex_workers_spawn_handoff_and_resume_brief_wait_for_its_cassy_tools_gh_2128() {
+// app-test #[tokio::test]
+pub async fn a_codex_workers_spawn_handoff_and_resume_brief_wait_for_its_cassy_tools_gh_2128() {
     let (_root, cas_dir, _worker, _nudge) = fixture(false);
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     make_worker_ready(&mut daemon).await;
@@ -205,8 +205,8 @@ async fn a_codex_workers_spawn_handoff_and_resume_brief_wait_for_its_cassy_tools
     }
 }
 
-#[tokio::test]
-async fn stalled_nudge_holds_back_off_and_spend_existing_decline_budget() {
+// app-test #[tokio::test]
+pub async fn stalled_nudge_holds_back_off_and_spend_existing_decline_budget() {
     let (_root, cas_dir, _worker, id) = fixture(false);
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     let queue = open_prompt_queue_store(&cas_dir).unwrap();
@@ -224,8 +224,8 @@ async fn stalled_nudge_holds_back_off_and_spend_existing_decline_budget() {
     assert!(next.is_some(), "exhausted hold budget must park the row");
 }
 
-#[tokio::test]
-async fn stalled_nudge_successful_recheck_keeps_cadence_after_transport_retry() {
+// app-test #[tokio::test]
+pub async fn stalled_nudge_successful_recheck_keeps_cadence_after_transport_retry() {
     let (root, cas_dir, _worker, id) = fixture(false);
     let blocked_config = root.path().join("blocked-claude-config");
     std::fs::write(&blocked_config, "a file cannot contain a team inbox").unwrap();
@@ -253,8 +253,8 @@ async fn stalled_nudge_successful_recheck_keeps_cadence_after_transport_retry() 
         "after the cadence expires, the premise is revalidated");
 }
 
-#[tokio::test]
-async fn stalled_nudge_store_errors_back_off_and_bound_warning_incident() {
+// app-test #[tokio::test]
+pub async fn stalled_nudge_store_errors_back_off_and_bound_warning_incident() {
     use tracing::instrument::WithSubscriber;
     #[derive(Clone)]
     struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
@@ -296,8 +296,8 @@ async fn stalled_nudge_store_errors_back_off_and_bound_warning_incident() {
     assert_eq!(daemon.stall_nudge_gate_checks[&id].2, 0, "recovery resets the warning incident");
 }
 
-#[tokio::test]
-async fn stalled_nudge_store_error_skips_row_and_continues_prompt_queue() {
+// app-test #[tokio::test]
+pub async fn stalled_nudge_store_error_skips_row_and_continues_prompt_queue() {
     let (_root, cas_dir, _worker, id) = fixture(false);
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     make_worker_ready(&mut daemon).await;
@@ -313,8 +313,8 @@ async fn stalled_nudge_store_error_skips_row_and_continues_prompt_queue() {
     assert!(row.processed_at.is_some(), "one unreadable nudge task must not abandon later rows");
 }
 
-#[tokio::test]
-async fn stalled_nudge_busy_hold_rechecks_real_worker_activity_before_release() {
+// app-test #[tokio::test]
+pub async fn stalled_nudge_busy_hold_rechecks_real_worker_activity_before_release() {
     let (_root, cas_dir, worker, id) = fixture(false);
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     daemon.process_prompt_queue().await.unwrap();

@@ -36,7 +36,7 @@ pub(super) struct Handoff {
 pub use cas_delivery::factory_wire::protocol::ReexecReceipt;
 
 fn running_version() -> String {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Ok(version) = std::env::var("CAS_REEXEC_TEST_VERSION") {
         return version;
     }
@@ -298,12 +298,12 @@ pub(super) fn pin_startup_image(session: &str) -> Result<()> {
     preserve_startup_image(&source, &crate::factory::provisioner_pin_path(session))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod startup_pin_tests {
     use super::*;
 
-    #[test]
-    fn rollback_fixture_requires_the_test_process_and_root() {
+    // app-test #[test]
+    pub fn rollback_fixture_requires_the_test_process_and_root() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let unit_test_process = cas_runtime::in_unit_test_process();
         assert!(!use_rollback_fixture(unit_test_process));
@@ -314,8 +314,8 @@ mod startup_pin_tests {
         assert!(use_rollback_fixture(unit_test_process));
     }
 
-    #[test]
-    fn startup_creates_missing_rollback_pin_before_installed_image_changes() {
+    // app-test #[test]
+    pub fn startup_creates_missing_rollback_pin_before_installed_image_changes() {
         let root = tempfile::tempdir().unwrap();
         let installed = root.path().join("installed-cas");
         let pin = root.path().join("session.provisioner/cas");
@@ -521,7 +521,7 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
             "Unsupported inherited daemon schema {}",
             manifest.schema
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if !fallback && std::env::var_os("CAS_REEXEC_TEST_PANIC").is_some() {
             panic!("injected adopt failure");
         }
@@ -640,7 +640,7 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
             libc::close(inherited);
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_REEXEC_TEST_ROOT").is_some() {
         return runtime.block_on(runtime::reexec_tests::finish_exec_probe(
             &mut daemon,

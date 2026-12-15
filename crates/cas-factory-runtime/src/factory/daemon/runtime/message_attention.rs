@@ -307,7 +307,7 @@ impl AttentionInputs {
 }
 
 impl FactoryDaemon {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn message_attention_decisions(
         &self,
         queue: &dyn cas_store::PromptQueueStore,

@@ -109,7 +109,7 @@ impl SendReceipts {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -219,7 +219,7 @@ pub fn dedupe_send(
     Ok(SendOutcome::Enqueued(receipt))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
@@ -227,8 +227,8 @@ mod tests {
         SendKey::new(Some(device), Some(client_ref)).unwrap()
     }
 
-    #[test]
-    fn a_repeat_returns_the_first_receipt_and_enqueues_nothing() {
+    // app-test #[test]
+    pub fn a_repeat_returns_the_first_receipt_and_enqueues_nothing() {
         let mut receipts = SendReceipts::default();
         let now = Instant::now();
         let fingerprint = send_fingerprint("supervisor", "Do the burn down", None, false);
@@ -273,8 +273,8 @@ mod tests {
         assert_eq!(calls, 1);
     }
 
-    #[test]
-    fn no_client_ref_other_device_or_other_content_is_a_new_send() {
+    // app-test #[test]
+    pub fn no_client_ref_other_device_or_other_content_is_a_new_send() {
         assert_eq!(SendKey::new(Some("phone"), None), None);
         assert_eq!(SendKey::new(Some("phone"), Some("  ")), None);
         let mut receipts = SendReceipts::default();
@@ -357,8 +357,8 @@ mod tests {
     /// End to end on the real prompt queue: the daemon's enqueue behind the
     /// dedupe stores one row for a send and its resend, and both answers name
     /// that row.
-    #[test]
-    fn a_resend_through_the_real_queue_is_stored_once() {
+    // app-test #[test]
+    pub fn a_resend_through_the_real_queue_is_stored_once() {
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let attribution = crate::factory::protocol::MessageAttribution {
@@ -435,8 +435,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_failed_send_is_not_remembered() {
+    // app-test #[test]
+    pub fn a_failed_send_is_not_remembered() {
         let mut receipts = SendReceipts::default();
         let now = Instant::now();
         let fingerprint = send_fingerprint("supervisor", "Hi", Some(99), false);
@@ -471,8 +471,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn receipts_expire_after_the_window_and_the_oldest_go_past_capacity() {
+    // app-test #[test]
+    pub fn receipts_expire_after_the_window_and_the_oldest_go_past_capacity() {
         let mut receipts = SendReceipts::new(Duration::from_secs(60), 3);
         let start = Instant::now();
         let fingerprint = send_fingerprint("supervisor", "m", None, false);

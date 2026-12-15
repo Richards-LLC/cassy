@@ -139,7 +139,7 @@ impl FactoryDaemon {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use cas_mux::Mux;
@@ -252,8 +252,8 @@ mod tests {
         flush(terminals).await;
     }
 
-    #[tokio::test]
-    async fn delivered_keyframe_precedes_pending_bytes_and_reconstructs_terminal() {
+    // app-test #[tokio::test]
+    pub async fn delivered_keyframe_precedes_pending_bytes_and_reconstructs_terminal() {
         for alternate_screen in [false, true] {
             let (connection, mut client) = local_client().await;
             let (watcher_connection, mut watcher) = local_client().await;
@@ -353,8 +353,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn missing_pane_or_disconnected_request_does_not_suppress_live_output() {
+    // app-test #[tokio::test]
+    pub async fn missing_pane_or_disconnected_request_does_not_suppress_live_output() {
         let (connection, mut client) = local_client().await;
         let mut mux = Mux::new(4, 40);
         mux.add_pane(Pane::director("pane", 4, 40).unwrap());

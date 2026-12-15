@@ -1093,12 +1093,12 @@ impl fmt::Debug for CloudClientConfig {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod credential_redaction_tests {
     use super::*;
 
-    #[test]
-    fn the_cloud_client_config_debug_never_prints_the_bearer() {
+    // app-test #[test]
+    pub fn the_cloud_client_config_debug_never_prints_the_bearer() {
         let config = CloudClientConfig {
             endpoint: "https://cloud.example".to_string(),
             token: "SECRET-tok-9f3a1c".to_string(),

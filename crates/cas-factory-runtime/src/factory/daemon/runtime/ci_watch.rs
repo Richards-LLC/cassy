@@ -16,7 +16,7 @@ use crate::bounded_process::{Command, Deadline, run_command};
 
 mod delivery_wake;
 mod git_wake;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;
 
 pub use delivery_wake::{
@@ -30,7 +30,7 @@ pub use git_wake::{
     ExternalWakeProbe, external_filter_string, normalize_external_target_branch,
     parse_external_wake_condition, run_external_git_command,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use git_wake::{external_wake_condition_observation, external_wake_condition_satisfied};
 
 /// The GitHub Actions polling cadence.  A factory uses at most 60 list calls
@@ -1233,7 +1233,7 @@ fn merge_group_pr_number(branch: &str) -> Option<u64> {
 /// the existing completed-runs listing per minute. A delivery is ejected when
 /// its open PR leaves a previously-observed queue, or when a failed
 /// `merge_group` run proves that ejection after a daemon restart.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn collect_merge_queue_ejections(
     transport: &dyn CiTransport,
     deliveries: &[AwaitingMergeDelivery],
@@ -1247,7 +1247,7 @@ pub fn collect_merge_queue_ejections(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn collect_merge_queue_ejections_with_arm_state(
     transport: &dyn CiTransport,
     deliveries: &[AwaitingMergeDelivery],

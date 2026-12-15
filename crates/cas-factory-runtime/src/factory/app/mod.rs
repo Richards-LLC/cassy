@@ -46,7 +46,7 @@ pub use startup_prompts::{
 };
 pub use worker_spawn::{WorkerSpawnPrep, WorkerSpawnResult, WorktreePrep};
 pub use worker_spawn::verify_isolated_worker_branch;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use worker_spawn::with_spawn_available_bytes_for_test;
 pub use target_seed::{
     TargetSeedStats, seed_review_target_from_worker, seed_worker_target_from_baseline,
@@ -61,7 +61,7 @@ pub use epic_focus::{
     preferred_epic_focus_from_session_metadata_named, resolve_epic_state_for_focus,
     task_belongs_to_current_session,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use epic_focus::{
     preferred_epic_id_from_metadata, preferred_epic_id_from_session_metadata_named,
 };
@@ -78,20 +78,20 @@ use session_metadata::{session_metadata_named, stall_session_progress_named};
 use startup_prompts::stamp_trusted_factory_supervisor;
 use target_seed::target_seed_staleness_warning;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use refresh::non_closed_task_ids;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use session_metadata::{atomic_write_session_metadata, atomic_write_session_metadata_via_temp_path};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use target_seed::{
     DEFAULT_TARGET_SEED_MAX_AGE_SECS, TARGET_SEED_METADATA_FILE, git_head, hardlink_seed_tree,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use worker_spawn::admit_worker_spawn;
 
 mod branch_visibility;
 pub mod delivery_evidence;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod pending_delivery_tests;
 mod director_refresh;
 mod imports;
@@ -100,7 +100,7 @@ pub mod services;
 pub mod handoff;
 mod init;
 mod merge_alert;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod merge_alert_tests;
 mod panels_and_modes;
 pub mod render_and_ops;
@@ -548,7 +548,7 @@ impl FactoryApp {
 
     /// Name the factory session without its registration side effects
     /// (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_factory_session_name_for_test(&mut self, session: &str) {
         self.factory_session = Some(session.to_string());
     }
@@ -1046,7 +1046,7 @@ impl FactoryApp {
     }
 
     /// Launch the supervisor under `cli` (tests: a Codex supervisor).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_supervisor_cli_for_test(&mut self, cli: cas_mux::SupervisorCli) {
         self.supervisor_cli = cli;
     }
@@ -1217,7 +1217,7 @@ impl FactoryApp {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use std::collections::HashMap;
 
@@ -1231,8 +1231,8 @@ mod tests {
         stamp_trusted_factory_supervisor,
     };
 
-    #[test]
-    fn trusted_factory_spawn_stamps_existing_standard_session_as_supervisor() {
+    // app-test #[test]
+    pub fn trusted_factory_spawn_stamps_existing_standard_session_as_supervisor() {
         use crate::store::open_agent_store;
         use crate::types::{Agent, AgentRole};
 
@@ -1270,8 +1270,8 @@ mod tests {
     /// path and proves the queued prompt carries the full canonical role
     /// contract — the Claude supervisor previously got nothing here, the worker
     /// only a skill pointer.
-    #[test]
-    fn test_claude_intro_prompts_carry_full_role_contract() {
+    // app-test #[test]
+    pub fn test_claude_intro_prompts_carry_full_role_contract() {
         use crate::store::detect::open_prompt_queue_store;
 
         let tmp = tempfile::tempdir().unwrap();
@@ -1302,8 +1302,8 @@ mod tests {
         assert_eq!(wrk[0].prompt, cas_mux::claude_worker_contract("worker-a"));
     }
 
-    #[test]
-    fn supervisor_intro_is_idempotent_for_a_factory_session() {
+    // app-test #[test]
+    pub fn supervisor_intro_is_idempotent_for_a_factory_session() {
         use crate::store::{detect::open_prompt_queue_store, init_cas_dir};
 
         let project = tempfile::tempdir().unwrap();
@@ -1330,8 +1330,8 @@ mod tests {
     /// live factory supervisor even though its custom config dir and per-team
     /// `--settings` file both contained the hook. The guaranteed launch-time
     /// intro prompt must therefore carry the context bundle as a fallback.
-    #[test]
-    fn claude_custom_config_supervisor_intro_carries_context_fallback() {
+    // app-test #[test]
+    pub fn claude_custom_config_supervisor_intro_carries_context_fallback() {
         use crate::store::{detect::open_prompt_queue_store, init_cas_dir, open_store};
 
         let project = tempfile::tempdir().unwrap();
@@ -1397,8 +1397,8 @@ mod tests {
     }
 
     /// Native Codex hooks own context; the queued intro is a readable trigger.
-    #[test]
-    fn codex_supervisor_intro_uses_native_context_and_compact_trigger() {
+    // app-test #[test]
+    pub fn codex_supervisor_intro_uses_native_context_and_compact_trigger() {
         use crate::store::{
             detect::open_prompt_queue_store, init_cas_dir, open_store, open_task_store_local,
         };
@@ -1479,8 +1479,8 @@ mod tests {
     /// Grok discards SessionStart hook stdout. Its queued startup intro is the
     /// harness-specific delivery path, so it must carry both the explicit
     /// supervisor skills and the saved session handoff.
-    #[test]
-    fn grok_supervisor_intro_carries_handoff_and_supervisor_skills() {
+    // app-test #[test]
+    pub fn grok_supervisor_intro_carries_handoff_and_supervisor_skills() {
         use crate::store::{
             detect::open_prompt_queue_store, init_cas_dir, open_store, open_task_store_local,
         };
@@ -1534,8 +1534,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn agy_supervisor_queued_context_names_the_agy_tool_prefix() {
+    // app-test #[test]
+    pub fn agy_supervisor_queued_context_names_the_agy_tool_prefix() {
         use crate::store::{detect::open_prompt_queue_store, init_cas_dir};
 
         let project = tempfile::tempdir().unwrap();
@@ -1576,15 +1576,15 @@ mod tests {
 ///   - `reuse_branch_rejects_stale_non_worktree_directory`
 ///   - `post_spawn_assertion_fails_for_main_checkout`
 /// Both failed until the corresponding implementation was added.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod pane_geometry_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod spawn_isolation_tests {
     include!("spawn_isolation_tests.rs");
 
-    #[test]
-    fn target_seed_staleness_warning_names_refresh_command() {
+    // app-test #[test]
+    pub fn target_seed_staleness_warning_names_refresh_command() {
         let stats = TargetSeedStats {
             snapshot: "target-old".to_string(),
             source_commit: "abc123".to_string(),

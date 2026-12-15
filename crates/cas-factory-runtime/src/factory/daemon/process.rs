@@ -609,7 +609,7 @@ pub(super) fn install_panic_hook(path: std::path::PathBuf) {
     }));
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
 
     fn relaunch_config() -> DaemonConfig {
@@ -671,8 +671,8 @@ mod tests {
     /// (cli, model, effort, account dir) is not silently lost on re-exec. The
     /// arguments parse as `cas factory daemon`, and resolving them again
     /// yields the specs the parent resolved.
-    #[test]
-    fn subprocess_relaunch_carries_resolved_specs_cas_a5c0() {
+    // app-test #[test]
+    pub fn subprocess_relaunch_carries_resolved_specs_cas_a5c0() {
         use super::super::runtime::lifecycle::lifecycle_test_hooks;
         let config = relaunch_config();
         let args = daemon_relaunch_args(&config);
@@ -716,8 +716,8 @@ mod tests {
     }
 
     /// A factory with no resolved specs relaunches exactly as before.
-    #[test]
-    fn subprocess_relaunch_without_specs_adds_no_spec_flags_cas_a5c0() {
+    // app-test #[test]
+    pub fn subprocess_relaunch_without_specs_adds_no_spec_flags_cas_a5c0() {
         let mut config = relaunch_config();
         config.factory_config.resolved_worker_specs.clear();
         config.factory_config.resolved_supervisor_spec = None;
@@ -729,14 +729,14 @@ mod tests {
 
     /// cas-65cce: both daemon fork paths close idle shared_db connections
     /// immediately before fork(), so no child inherits a pooled SQLite handle.
-    #[test]
-    fn daemon_fork_paths_close_idle_db_connections_before_fork_cas_65cce() {
+    // app-test #[test]
+    pub fn daemon_fork_paths_close_idle_db_connections_before_fork_cas_65cce() {
         // pin: fork() cannot be exercised safely inside the test process, so the close-before-fork ordering is pinned at source level.
         for (name, source) in [
             ("process.rs (daemonize)", include_str!("process.rs")),
             ("fork_first.rs (fork_first_daemon)", include_str!("fork_first.rs")),
         ] {
-            let production = source.split("#[cfg(test)]").next().unwrap();
+            let production = source.split("#[cfg(test)]").next().unwrap_or("").split(r#"#[cfg(any(test, feature = "test-support"))]"#).next().unwrap();
             let forks: Vec<usize> = production.match_indices("match unsafe { fork() }").map(|(at, _)| at).collect();
             assert_eq!(forks.len(), 1, "{name}: one fork() call");
             let before = &production[..forks[0]];
@@ -759,8 +759,8 @@ mod tests {
     /// This function is the first statement of every daemon-entry path, so when
     /// it fails the daemon dies before serving its socket and the client hangs
     /// on the splash screen forever (cas-7fd9).
-    #[test]
-    fn open_log_file_truncate_succeeds_and_truncates_existing_content() {
+    // app-test #[test]
+    pub fn open_log_file_truncate_succeeds_and_truncates_existing_content() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("trace.log");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -781,8 +781,8 @@ mod tests {
     /// The returned descriptor must carry O_APPEND: the spawn lifecycle audit
     /// holds an independent append descriptor to the same file, and a plain
     /// write descriptor would seek to 0 and overwrite those records.
-    #[test]
-    fn open_log_file_truncate_returns_an_appending_descriptor() {
+    // app-test #[test]
+    pub fn open_log_file_truncate_returns_an_appending_descriptor() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("trace.log");
 
@@ -804,8 +804,8 @@ mod tests {
 
     /// The truncate happens once, at open. It must create a missing parent dir
     /// rather than failing, since daemon log dirs are session-scoped.
-    #[test]
-    fn open_log_file_truncate_creates_missing_parent_directories() {
+    // app-test #[test]
+    pub fn open_log_file_truncate_creates_missing_parent_directories() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a").join("b").join("trace.log");
 

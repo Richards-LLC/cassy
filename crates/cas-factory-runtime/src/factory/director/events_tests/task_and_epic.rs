@@ -1,7 +1,7 @@
 use super::*;
 
-#[test]
-fn test_detect_task_assigned() {
+// app-test #[test]
+pub fn test_detect_task_assigned() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -54,8 +54,8 @@ fn test_detect_task_assigned() {
     )));
 }
 
-#[test]
-fn test_detect_task_completed() {
+// app-test #[test]
+pub fn test_detect_task_completed() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -108,8 +108,8 @@ fn test_detect_task_completed() {
     )));
 }
 
-#[test]
-fn test_ignore_non_factory_agents() {
+// app-test #[test]
+pub fn test_ignore_non_factory_agents() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -159,8 +159,8 @@ fn test_ignore_non_factory_agents() {
     );
 }
 
-#[test]
-fn test_debouncing() {
+// app-test #[test]
+pub fn test_debouncing() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -220,8 +220,8 @@ fn test_debouncing() {
     );
 }
 
-#[test]
-fn test_debounce_key_uniqueness() {
+// app-test #[test]
+pub fn test_debounce_key_uniqueness() {
     // Different event types should have different keys
     let assigned = DirectorEvent::TaskAssigned {
         task_id: "task-1".to_string(),
@@ -255,8 +255,8 @@ fn test_debounce_key_uniqueness() {
     assert_ne!(assigned.debounce_key(), assigned3.debounce_key());
 }
 
-#[test]
-fn test_detect_epic_started() {
+// app-test #[test]
+pub fn test_detect_epic_started() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -300,8 +300,8 @@ fn test_detect_epic_started() {
     )));
 }
 
-#[test]
-fn test_detect_epic_completed() {
+// app-test #[test]
+pub fn test_detect_epic_completed() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -344,8 +344,8 @@ fn test_detect_epic_completed() {
     )));
 }
 
-#[test]
-fn test_no_epic_event_when_unchanged() {
+// app-test #[test]
+pub fn test_no_epic_event_when_unchanged() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -389,8 +389,8 @@ fn test_no_epic_event_when_unchanged() {
     )));
 }
 
-#[test]
-fn test_detect_epic_started_open_with_branch() {
+// app-test #[test]
+pub fn test_detect_epic_started_open_with_branch() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -442,8 +442,8 @@ fn test_detect_epic_started_open_with_branch() {
     );
 }
 
-#[test]
-fn test_no_duplicate_epic_started_for_existing_open_with_branch() {
+// app-test #[test]
+pub fn test_no_duplicate_epic_started_for_existing_open_with_branch() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -498,8 +498,8 @@ fn test_no_duplicate_epic_started_for_existing_open_with_branch() {
     );
 }
 
-#[test]
-fn test_in_progress_epic_takes_priority_over_open_with_branch() {
+// app-test #[test]
+pub fn test_in_progress_epic_takes_priority_over_open_with_branch() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -557,8 +557,8 @@ fn test_in_progress_epic_takes_priority_over_open_with_branch() {
 /// when an idle worker happens to appear on the same refresh tick. This is
 /// the exact shape of the cas-177f repro — solid-jay-17 closed cas-953d and
 /// kept getting re-dispatched.
-#[test]
-fn test_closed_task_not_redispatched_to_idle_worker() {
+// app-test #[test]
+pub fn test_closed_task_not_redispatched_to_idle_worker() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -626,8 +626,8 @@ fn test_closed_task_not_redispatched_to_idle_worker() {
 /// `crates/cas-factory/src/director.rs`), `detect_changes` must still refuse
 /// to fire TaskAssigned for it. This is the "belt-and-suspenders" scenario
 /// the cas-177f acceptance criteria asks for.
-#[test]
-fn test_closed_task_leaked_into_ready_tasks_not_dispatched() {
+// app-test #[test]
+pub fn test_closed_task_leaked_into_ready_tasks_not_dispatched() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -688,8 +688,8 @@ fn test_closed_task_leaked_into_ready_tasks_not_dispatched() {
 /// per `crates/cas-factory/src/director.rs:228`) must not be dispatched to a
 /// worker. This extends the older `bugfix_director_dispatches_blocked_tasks`
 /// memory by pinning the behavior in the events module.
-#[test]
-fn test_blocked_task_not_dispatched() {
+// app-test #[test]
+pub fn test_blocked_task_not_dispatched() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -747,8 +747,8 @@ fn test_blocked_task_not_dispatched() {
     );
 }
 
-#[test]
-fn cas_521d_open_gate_blocking_epic_suppresses_epic_close_prompt() {
+// app-test #[test]
+pub fn cas_521d_open_gate_blocking_epic_suppresses_epic_close_prompt() {
     use crate::test_env_guard::TestEnvGuard;
 
     let _env = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SESSION", None)]);
@@ -836,8 +836,8 @@ fn cas_521d_open_gate_blocking_epic_suppresses_epic_close_prompt() {
 /// the ready_tasks filter, a stale cache, or a cross-session data race —
 /// the terminal-status guard must fire BEFORE the lingering assignee is
 /// reinterpreted as an active assignment. Explicitly pin that behavior.
-#[test]
-fn test_closed_task_with_stale_assignee_not_redispatched() {
+// app-test #[test]
+pub fn test_closed_task_with_stale_assignee_not_redispatched() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -908,8 +908,8 @@ fn test_closed_task_with_stale_assignee_not_redispatched() {
 ///   1. Task is InProgress → disappears → TaskCompleted emitted.
 ///   2. Task reappears (lease oscillation / active-set churn).
 ///   3. Task disappears again → TaskCompleted must NOT re-fire.
-#[test]
-fn test_task_completed_no_refire_on_oscillation() {
+// app-test #[test]
+pub fn test_task_completed_no_refire_on_oscillation() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
@@ -955,8 +955,8 @@ fn test_task_completed_no_refire_on_oscillation() {
 /// Calls `detect_changes_at` with a synthetic `now` that is 31 s ahead of the
 /// first emission, bypassing the debounce window. Without the state-guard the
 /// second emission would sneak through; with the guard it must not.
-#[test]
-fn test_task_completed_state_guard_independent_of_debounce() {
+// app-test #[test]
+pub fn test_task_completed_state_guard_independent_of_debounce() {
     use std::time::{Duration, Instant};
 
     let mut detector =
@@ -1012,8 +1012,8 @@ fn test_task_completed_state_guard_independent_of_debounce() {
 /// cas-8563b (audit L3 P3): a pre-assigned spawn is told its task by the
 /// spawn brief, so the director must not send a second `TaskAssigned` for the
 /// same (task, worker) — while a different task for that worker still fires.
-#[test]
-fn test_spawn_brief_suppresses_duplicate_task_assigned() {
+// app-test #[test]
+pub fn test_spawn_brief_suppresses_duplicate_task_assigned() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
     detector.initialize(&idle_data_for("agent-1", "swift-fox"));
@@ -1046,8 +1046,8 @@ fn test_spawn_brief_suppresses_duplicate_task_assigned() {
 /// Regression for cas-55dc: TaskAssigned must also carry an oscillation guard —
 /// once announced for (task_id, worker), do not re-announce when the same
 /// assignment reappears after transient active-set churn.
-#[test]
-fn test_task_assigned_no_refire_on_oscillation() {
+// app-test #[test]
+pub fn test_task_assigned_no_refire_on_oscillation() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 

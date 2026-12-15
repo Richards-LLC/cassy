@@ -176,18 +176,18 @@ impl FeedbackCategory {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use crate::factory::input::*;
 
-    #[test]
-    fn test_input_mode_default() {
+    // app-test #[test]
+    pub fn test_input_mode_default() {
         let mode = InputMode::default();
         assert!(matches!(mode, InputMode::Normal));
     }
 
-    #[test]
-    fn test_input_mode_is_pane_select() {
+    // app-test #[test]
+    pub fn test_input_mode_is_pane_select() {
         assert!(!InputMode::Normal.is_pane_select());
         assert!(!InputMode::Inject.is_pane_select());
         assert!(InputMode::PaneSelect.is_pane_select());
@@ -195,8 +195,8 @@ mod tests {
         assert!(!InputMode::Resize.is_pane_select());
     }
 
-    #[test]
-    fn test_input_mode_is_feedback() {
+    // app-test #[test]
+    pub fn test_input_mode_is_feedback() {
         assert!(!InputMode::Normal.is_feedback());
         assert!(!InputMode::Inject.is_feedback());
         assert!(!InputMode::PaneSelect.is_feedback());
@@ -204,8 +204,8 @@ mod tests {
         assert!(!InputMode::Resize.is_feedback());
     }
 
-    #[test]
-    fn test_input_mode_is_resize() {
+    // app-test #[test]
+    pub fn test_input_mode_is_resize() {
         assert!(!InputMode::Normal.is_resize());
         assert!(!InputMode::Inject.is_resize());
         assert!(!InputMode::PaneSelect.is_resize());
@@ -213,8 +213,8 @@ mod tests {
         assert!(InputMode::Resize.is_resize());
     }
 
-    #[test]
-    fn test_input_mode_is_terminal() {
+    // app-test #[test]
+    pub fn test_input_mode_is_terminal() {
         assert!(!InputMode::Normal.is_terminal());
         assert!(!InputMode::Inject.is_terminal());
         assert!(!InputMode::PaneSelect.is_terminal());
@@ -223,16 +223,16 @@ mod tests {
         assert!(InputMode::Terminal.is_terminal());
     }
 
-    #[test]
-    fn test_layout_sizes_default() {
+    // app-test #[test]
+    pub fn test_layout_sizes_default() {
         let sizes = LayoutSizes::default();
         assert_eq!(sizes.workers, 50);
         assert_eq!(sizes.supervisor, 30);
         assert_eq!(sizes.sidecar, 20);
     }
 
-    #[test]
-    fn test_feedback_category_all() {
+    // app-test #[test]
+    pub fn test_feedback_category_all() {
         let all = FeedbackCategory::all();
         assert_eq!(all.len(), 4);
         assert!(all.contains(&FeedbackCategory::Bug));
@@ -241,8 +241,8 @@ mod tests {
         assert!(all.contains(&FeedbackCategory::Other));
     }
 
-    #[test]
-    fn test_feedback_category_next() {
+    // app-test #[test]
+    pub fn test_feedback_category_next() {
         assert_eq!(FeedbackCategory::Bug.next(), FeedbackCategory::Suggestion);
         assert_eq!(
             FeedbackCategory::Suggestion.next(),
@@ -252,8 +252,8 @@ mod tests {
         assert_eq!(FeedbackCategory::Other.next(), FeedbackCategory::Bug);
     }
 
-    #[test]
-    fn test_feedback_category_prev() {
+    // app-test #[test]
+    pub fn test_feedback_category_prev() {
         assert_eq!(FeedbackCategory::Bug.prev(), FeedbackCategory::Other);
         assert_eq!(FeedbackCategory::Suggestion.prev(), FeedbackCategory::Bug);
         assert_eq!(

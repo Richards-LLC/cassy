@@ -46,7 +46,7 @@ pub(super) fn validate_live_spawn_repo_root(
 /// In production code the equivalent logic lives inside
 /// `FactoryApp::sync_worker_config_from_live_settings`, which also
 /// re-reads model and effort in the same config load.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::factory::app::render_and_ops) fn resolve_live_worker_harness(cas_dir: &std::path::Path) -> cas_mux::SupervisorCli {
     use std::str::FromStr;
     Config::load(cas_dir)
@@ -119,7 +119,7 @@ pub fn load_spawn_name_registry(
         .map_err(|error| format!("spawn refused: {error}. No worker was started."))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn cleanup_cancelled_spawn_worktree_with_manager(
     manager: Option<&mut WorktreeManager>,
     result: &mut WorkerSpawnResult,

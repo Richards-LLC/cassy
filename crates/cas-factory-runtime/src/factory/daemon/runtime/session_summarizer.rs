@@ -51,7 +51,7 @@ impl SessionSummarizer {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn with_provider(config: AiEnrichmentConfig, provider: Arc<dyn AiEnrichmentProvider>) -> Self {
         let mut summarizer = Self::new(config);
         summarizer.provider = provider;
@@ -253,7 +253,7 @@ fn parse_summary(value: &Value) -> anyhow::Result<SessionCardSummary> {
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -272,16 +272,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn defaults_are_private_and_explicitly_low_effort() {
+    // app-test #[test]
+    pub fn defaults_are_private_and_explicitly_low_effort() {
         let config = AiEnrichmentConfig::default();
         assert!(!config.enabled);
         assert_eq!(config.model, "gpt-5.6-luna");
         assert_eq!(config.effort, "low");
     }
 
-    #[test]
-    fn transcript_is_redacted_compact_and_bounded() {
+    // app-test #[test]
+    pub fn transcript_is_redacted_compact_and_bounded() {
         let text = format!(
             "ok\n\n\nAPI_KEY=hunter2\nAuthorization: Bearer abc.def\n-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----\n{}",
             "x".repeat(7000)
@@ -295,8 +295,8 @@ mod tests {
         assert!(!redacted.contains("\n\n\n"));
     }
 
-    #[tokio::test]
-    async fn idle_sessions_make_zero_provider_calls() {
+    // app-test #[tokio::test]
+    pub async fn idle_sessions_make_zero_provider_calls() {
         let calls = Arc::new(AtomicUsize::new(0));
         let config = AiEnrichmentConfig {
             enabled: true,
@@ -323,8 +323,8 @@ mod tests {
         assert!(summarizer.in_flight.is_none());
     }
 
-    #[tokio::test]
-    async fn meaningful_output_is_summarized_once_server_side() {
+    // app-test #[tokio::test]
+    pub async fn meaningful_output_is_summarized_once_server_side() {
         let calls = Arc::new(AtomicUsize::new(0));
         let config = AiEnrichmentConfig {
             enabled: true,

@@ -210,7 +210,7 @@ pub struct RelayOperatorAlert {
 /// are durable and deduped by relay id, so a restart cannot repeat one. A
 /// relay whose task has already moved on is left alone. Returns only alerts
 /// created by this call.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn escalate_undelivered_supervisor_relays(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,

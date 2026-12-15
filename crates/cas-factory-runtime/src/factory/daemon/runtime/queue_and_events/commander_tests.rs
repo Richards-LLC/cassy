@@ -3,8 +3,8 @@ use cas_types::Task;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[tokio::test]
-async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9() {
+// app-test #[tokio::test]
+pub async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -158,8 +158,8 @@ async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9(
     }
 }
 
-#[tokio::test]
-async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
+// app-test #[tokio::test]
+pub async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
     use crate::factory::daemon::WsConnection;
     use futures_util::{FutureExt, StreamExt};
     use std::{
@@ -411,8 +411,8 @@ async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
     assert!(delivered.retry.delivery_attempts > 0);
 }
 
-#[tokio::test]
-async fn cas_5c2c_review_operator_fallback_is_consumed_and_acknowledged() {
+// app-test #[tokio::test]
+pub async fn cas_5c2c_review_operator_fallback_is_consumed_and_acknowledged() {
     use crate::factory::daemon::WsConnection;
     use futures_util::StreamExt;
     use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
@@ -579,8 +579,8 @@ async fn cas_5c2c_review_operator_fallback_is_consumed_and_acknowledged() {
     sq.ack(broken).unwrap();
 }
 
-#[tokio::test]
-async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect() {
+// app-test #[tokio::test]
+pub async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect() {
     use cas_store::QueueOrigin;
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -608,8 +608,8 @@ async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect() {
 /// cas-e829: a relay-watchdog alert reaches Commander as a notice that
 /// names the relay it is about and whether that relay has since been
 /// seen; a supervisor turn carries no notice.
-#[test]
-fn operator_notices_mark_daemon_alerts_and_follow_their_relay() {
+// app-test #[test]
+pub fn operator_notices_mark_daemon_alerts_and_follow_their_relay() {
     let temp = tempfile::TempDir::new().unwrap();
     let store = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();
     cas_store::PromptQueueStore::init(&store).unwrap();
@@ -660,8 +660,8 @@ fn operator_notices_mark_daemon_alerts_and_follow_their_relay() {
 /// cas-948d7: a secret request identical to one an earlier answer settled
 /// never reaches the live rail, however long the session has run; a new
 /// reason still does.
-#[test]
-fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
+// app-test #[test]
+pub fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
@@ -705,8 +705,8 @@ fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
 
 /// cas-55a4: an earlier-session row keeps the session it was written in,
 /// and a row with no session never borrows the session asking for history.
-#[test]
-fn commander_history_turns_keep_each_rows_own_session() {
+// app-test #[test]
+pub fn commander_history_turns_keep_each_rows_own_session() {
     let temp = tempfile::TempDir::new().unwrap();
     let store = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();
     cas_store::PromptQueueStore::init(&store).unwrap();
@@ -750,8 +750,8 @@ fn commander_history_turns_keep_each_rows_own_session() {
     assert_eq!(messages[0].operator_label.as_deref(), Some("Terminal"));
 }
 
-#[test]
-fn commander_tail_includes_open_attention_without_loading_older_pages() {
+// app-test #[test]
+pub fn commander_tail_includes_open_attention_without_loading_older_pages() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();

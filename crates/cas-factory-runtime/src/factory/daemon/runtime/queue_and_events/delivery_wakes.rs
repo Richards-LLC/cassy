@@ -120,7 +120,7 @@ impl PaneWakeState {
     /// and is a deliberate tightening of cas-893c: an idle-looking worker
     /// blocked on an approval dialog is silent too, and the injected payload
     /// ends in a submit CR that would answer it.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn is_safe_to_type_into(self) -> bool {
         self.veto_for_idle_recipient().is_none()
     }
@@ -283,7 +283,7 @@ impl WakeDecision {
         format!("{}: {}", self.kind.as_str(), self.reason)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn deny_for_test(reason: &'static str) -> Self {
         Self::deny(reason)
     }
@@ -544,7 +544,7 @@ fn claude_redelivery_delay(attempts: u32) -> std::time::Duration {
 /// Unlike [`lifecycle_redelivery_decision`], this consumes the durable
 /// `wake_gate_declines` and `wake_attempt_at` values. A daemon restart therefore
 /// cannot reset the budget and append the same supervisor dispatch again.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn claude_redelivery_decision(
     acked: bool,
     attempts: u32,
@@ -1342,7 +1342,7 @@ impl FactoryDaemon {
     /// One seam so the two rules cannot drift: a worker target keeps the
     /// original cas-893c behavior byte-for-byte, and a supervisor target is
     /// eligible only under [`Self::supervisor_wake_is_eligible`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn delivery_should_nudge_pane(
         data: &crate::factory::director::DirectorData,
         pane_target: &str,

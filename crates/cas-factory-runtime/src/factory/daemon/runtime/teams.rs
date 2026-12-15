@@ -289,7 +289,7 @@ pub struct InboxPruner {
 }
 
 impl InboxPruner {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_dir(inboxes_dir: PathBuf) -> Self {
         Self { inboxes_dir }
     }
@@ -376,7 +376,7 @@ impl InboxPruner {
 }
 
 /// The lock/read/retain/write body shared by every stale-row prune.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn prune_stale_rows_in(
     inboxes_dir: &std::path::Path,
     target: &str,
@@ -1622,7 +1622,7 @@ impl TeamsManager {
     /// Returns the number of rows retracted (0 if the inbox doesn't exist,
     /// can't be parsed, or nothing matched — never an error for a missing
     /// file, since "no inbox yet" is not a failure here).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prune_stale_idle_alerts(
         &self,
         target: &str,
@@ -1652,7 +1652,7 @@ impl TeamsManager {
     ///
     /// Returns the number of rows retracted (0 if the inbox doesn't exist,
     /// can't be parsed, or nothing matched).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prune_stale_merge_alerts(
         &self,
         target: &str,
@@ -1670,7 +1670,7 @@ impl TeamsManager {
     /// Best-effort retraction for unread epic-completion rows. The caller's
     /// predicate must return true only for positively-proven stale state;
     /// uncertainty returns false and preserves the row.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prune_stale_epic_completion_alerts(
         &self,
         target: &str,
@@ -1694,7 +1694,7 @@ impl TeamsManager {
     /// any); `is_stale(key) == true` removes the row. Already-`read` rows
     /// are NEVER touched by either caller (AC#3: a human who has seen a
     /// message must never have it retroactively vanish).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn prune_stale_rows_by_key(
         &self,
         target: &str,
@@ -1714,7 +1714,7 @@ impl TeamsManager {
     }
 
     /// A manager rooted at `teams_dir` (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn rooted_at(teams_dir: PathBuf, name: &str) -> Self {
         Self {
             team_name: name.to_string(),
@@ -1940,5 +1940,5 @@ impl TeamsManager {
 
 mod worker_hooks;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;

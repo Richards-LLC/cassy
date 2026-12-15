@@ -258,12 +258,12 @@ impl Notifier {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use crate::factory::notification::*;
 
-    #[test]
-    fn test_notify_backend_detection() {
+    // app-test #[test]
+    pub fn test_notify_backend_detection() {
         let backend = NotifyBackend::detect();
         // Should detect a valid backend
         assert!(matches!(
@@ -272,14 +272,14 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_notifier_disabled_by_default() {
+    // app-test #[test]
+    pub fn test_notifier_disabled_by_default() {
         let notifier = Notifier::new(NotifyConfig::default());
         assert!(!notifier.is_enabled());
     }
 
-    #[test]
-    fn test_event_notification_metadata() {
+    // app-test #[test]
+    pub fn test_event_notification_metadata() {
         let completed = DirectorEvent::TaskCompleted {
             task_id: "cas-123".to_string(),
             task_title: "Test".to_string(),
@@ -298,8 +298,8 @@ mod tests {
         assert!(Notifier::event_meta(&assigned).is_none());
     }
 
-    #[test]
-    fn test_event_notification_content() {
+    // app-test #[test]
+    pub fn test_event_notification_content() {
         let event = DirectorEvent::TaskCompleted {
             task_id: "cas-123".to_string(),
             task_title: "Test Task".to_string(),
@@ -314,8 +314,8 @@ mod tests {
     /// notification (would be alert fatigue for something the director is
     /// already handling automatically). The escalation (escalate=true) DOES
     /// need a desktop notification since the supervisor must act.
-    #[test]
-    fn test_9829_worker_stalled_notification_only_on_escalation() {
+    // app-test #[test]
+    pub fn test_9829_worker_stalled_notification_only_on_escalation() {
         let nudge = DirectorEvent::WorkerStalled {
             worker: "swift-fox".to_string(),
             task_id: "cas-0b7d".to_string(),

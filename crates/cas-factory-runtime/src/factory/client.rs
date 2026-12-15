@@ -618,14 +618,14 @@ fn ctrl_char_to_byte(c: char) -> Option<u8> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
     use crossterm::event::KeyEventKind;
     use crossterm::event::KeyEventState;
 
-    #[test]
-    fn ignored_client_signal_disposition_survives_handler_setup() {
+    // app-test #[test]
+    pub fn ignored_client_signal_disposition_survives_handler_setup() {
         const CHILD: &str = "CAS_IGNORED_CLIENT_SIGNAL_TEST_CHILD";
         if std::env::var_os(CHILD).is_some() {
             let mut ignored: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -661,20 +661,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn detects_dropped_images_from_plain_path_and_file_uri() {
+    // app-test #[test]
+    pub fn detects_dropped_images_from_plain_path_and_file_uri() {
         assert!(contains_dropped_image_path(
             "/tmp/screenshot.png\nfile:///Users/test/Pictures/image%201.jpeg\n/tmp/not-image.txt"
         ));
     }
 
-    #[test]
-    fn ignores_non_image_paste_content() {
+    // app-test #[test]
+    pub fn ignores_non_image_paste_content() {
         assert!(!contains_dropped_image_path("hello world\n/tmp/readme.md"));
     }
 
-    #[test]
-    fn key_to_bytes_encodes_ctrl_bracket_as_group_separator() {
+    // app-test #[test]
+    pub fn key_to_bytes_encodes_ctrl_bracket_as_group_separator() {
         let key = KeyEvent {
             code: KeyCode::Char(']'),
             modifiers: KeyModifiers::CONTROL,
@@ -684,8 +684,8 @@ mod tests {
         assert_eq!(key_to_bytes(&key), vec![0x1d]);
     }
 
-    #[test]
-    fn key_to_bytes_encodes_ctrl_digit_five_as_group_separator() {
+    // app-test #[test]
+    pub fn key_to_bytes_encodes_ctrl_digit_five_as_group_separator() {
         let key = KeyEvent {
             code: KeyCode::Char('5'),
             modifiers: KeyModifiers::CONTROL,
@@ -695,8 +695,8 @@ mod tests {
         assert_eq!(key_to_bytes(&key), vec![0x1d]);
     }
 
-    #[test]
-    fn key_to_bytes_encodes_ctrl_alpha() {
+    // app-test #[test]
+    pub fn key_to_bytes_encodes_ctrl_alpha() {
         let key = KeyEvent {
             code: KeyCode::Char('d'),
             modifiers: KeyModifiers::CONTROL,
@@ -710,8 +710,8 @@ mod tests {
     // the daemon can re-wrap it as a single bracketed paste. The wire bytes must
     // NOT contain a bare newline/carriage-return (which the inner CLI would treat
     // as Enter and submit the prompt mid-paste), and must round-trip exactly.
-    #[test]
-    fn encode_paste_control_frames_multiline_without_bare_newlines() {
+    // app-test #[test]
+    pub fn encode_paste_control_frames_multiline_without_bare_newlines() {
         let text = "\nfirst line\nsecond line\r\nthird; with semicolon";
         let frame = encode_paste_control(text);
 

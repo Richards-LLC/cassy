@@ -1,5 +1,5 @@
-#[test]
-fn detect_epic_prefers_epic_with_active_subtasks_over_stale() {
+// app-test #[test]
+pub fn detect_epic_prefers_epic_with_active_subtasks_over_stale() {
     use cas_factory::{EpicState, TaskSummary};
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -79,8 +79,8 @@ fn detect_epic_prefers_epic_with_active_subtasks_over_stale() {
     }
 }
 
-#[test]
-fn detect_epic_falls_back_to_ready_subtasks_when_no_in_progress() {
+// app-test #[test]
+pub fn detect_epic_falls_back_to_ready_subtasks_when_no_in_progress() {
     use cas_factory::{EpicState, TaskSummary};
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -149,8 +149,8 @@ fn detect_epic_falls_back_to_ready_subtasks_when_no_in_progress() {
     }
 }
 
-#[test]
-fn detect_epic_preferred_id_takes_priority_over_heuristic() {
+// app-test #[test]
+pub fn detect_epic_preferred_id_takes_priority_over_heuristic() {
     use cas_factory::{EpicState, TaskSummary};
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -209,8 +209,8 @@ fn detect_epic_preferred_id_takes_priority_over_heuristic() {
     }
 }
 
-#[test]
-fn detect_epic_preferred_id_takes_priority_over_open_branch_subtask_heuristic() {
+// app-test #[test]
+pub fn detect_epic_preferred_id_takes_priority_over_open_branch_subtask_heuristic() {
     let preferred_id = "cas-preferred";
     let heuristic_id = "cas-heuristic";
 
@@ -255,8 +255,8 @@ fn detect_epic_preferred_id_takes_priority_over_open_branch_subtask_heuristic() 
     }
 }
 
-#[test]
-fn persist_session_metadata_epic_id_roundtrips_existing_metadata() {
+// app-test #[test]
+pub fn persist_session_metadata_epic_id_roundtrips_existing_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");
     let mut metadata = crate::factory::session::create_metadata(
@@ -282,8 +282,8 @@ fn persist_session_metadata_epic_id_roundtrips_existing_metadata() {
     assert_eq!(updated.project_dir, Some("/tmp/project".to_string()));
 }
 
-#[test]
-fn preferred_epic_id_from_metadata_uses_pin_before_session_default() {
+// app-test #[test]
+pub fn preferred_epic_id_from_metadata_uses_pin_before_session_default() {
     let mut metadata = crate::factory::session::create_metadata(
         "test-session",
         12345,
@@ -306,8 +306,8 @@ fn preferred_epic_id_from_metadata_uses_pin_before_session_default() {
     );
 }
 
-#[test]
-fn preferred_epic_focus_from_metadata_tags_sources() {
+// app-test #[test]
+pub fn preferred_epic_focus_from_metadata_tags_sources() {
     let mut metadata = crate::factory::session::create_metadata(
         "test-session",
         12345,
@@ -338,8 +338,8 @@ fn preferred_epic_focus_from_metadata_tags_sources() {
     );
 }
 
-#[test]
-fn preferred_epic_id_from_session_metadata_named_filters_empty_missing_and_malformed() {
+// app-test #[test]
+pub fn preferred_epic_id_from_session_metadata_named_filters_empty_missing_and_malformed() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
 
@@ -378,8 +378,8 @@ fn preferred_epic_id_from_session_metadata_named_filters_empty_missing_and_malfo
     );
 }
 
-#[test]
-fn explicit_focus_sources_render_unassigned_window_but_inference_zero_subtask_is_gated() {
+// app-test #[test]
+pub fn explicit_focus_sources_render_unassigned_window_but_inference_zero_subtask_is_gated() {
     let focused_id = "cas-focused";
     let zero_id = "cas-zero";
     let data = DirectorData {
@@ -447,8 +447,8 @@ fn explicit_focus_sources_render_unassigned_window_but_inference_zero_subtask_is
     );
 }
 
-#[test]
-fn inferred_epic_displayability_requires_session_agent_subtask() {
+// app-test #[test]
+pub fn inferred_epic_displayability_requires_session_agent_subtask() {
     let epic_id = "cas-focused";
     let mut data = DirectorData {
         ready_tasks: vec![task_summary(
@@ -490,8 +490,8 @@ fn inferred_epic_displayability_requires_session_agent_subtask() {
     );
 }
 
-#[test]
-fn epic_completed_clears_current_and_session_default_without_clearing_pin() {
+// app-test #[test]
+pub fn epic_completed_clears_current_and_session_default_without_clearing_pin() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
         ("HOME", home.path().to_str().unwrap()),
@@ -542,8 +542,8 @@ fn epic_completed_clears_current_and_session_default_without_clearing_pin() {
     );
 }
 
-#[test]
-fn reset_epic_state_clears_current_and_session_default_without_clearing_pin() {
+// app-test #[test]
+pub fn reset_epic_state_clears_current_and_session_default_without_clearing_pin() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
         ("HOME", home.path().to_str().unwrap()),
@@ -588,8 +588,8 @@ fn reset_epic_state_clears_current_and_session_default_without_clearing_pin() {
     assert_eq!(updated.pinned_epic_id, Some("cas-pin".to_string()));
 }
 
-#[test]
-fn persist_session_metadata_pinned_epic_id_roundtrips_and_clears() {
+// app-test #[test]
+pub fn persist_session_metadata_pinned_epic_id_roundtrips_and_clears() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");
     let metadata = crate::factory::session::create_metadata(
@@ -620,8 +620,8 @@ fn persist_session_metadata_pinned_epic_id_roundtrips_and_clears() {
     );
 }
 
-#[test]
-fn locked_session_metadata_updates_preserve_concurrent_epic_and_pin_writes() {
+// app-test #[test]
+pub fn locked_session_metadata_updates_preserve_concurrent_epic_and_pin_writes() {
     use std::sync::{Arc, Barrier};
     use std::thread;
 
@@ -677,8 +677,8 @@ fn locked_session_metadata_updates_preserve_concurrent_epic_and_pin_writes() {
     );
 }
 
-#[test]
-fn session_metadata_collision_never_removes_unowned_tempfile() {
+// app-test #[test]
+pub fn session_metadata_collision_never_removes_unowned_tempfile() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("session.json");
     let occupied = dir.path().join(".session.json.cas-session.forced.tmp");
@@ -694,8 +694,8 @@ fn session_metadata_collision_never_removes_unowned_tempfile() {
     );
 }
 
-#[test]
-fn session_metadata_atomic_write_supports_concurrent_writers() {
+// app-test #[test]
+pub fn session_metadata_atomic_write_supports_concurrent_writers() {
     use std::thread;
 
     let dir = tempfile::tempdir().unwrap();
@@ -735,8 +735,8 @@ fn session_metadata_atomic_write_supports_concurrent_writers() {
     assert!(stragglers.is_empty(), "leftover tempfiles: {stragglers:?}");
 }
 
-#[test]
-fn apply_session_metadata_focus_updates_current_id_and_epic_state() {
+// app-test #[test]
+pub fn apply_session_metadata_focus_updates_current_id_and_epic_state() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
         ("HOME", home.path().to_str().unwrap()),
@@ -799,8 +799,8 @@ fn apply_session_metadata_focus_updates_current_id_and_epic_state() {
     }
 }
 
-#[test]
-fn apply_session_metadata_focus_short_circuits_when_metadata_matches_current() {
+// app-test #[test]
+pub fn apply_session_metadata_focus_short_circuits_when_metadata_matches_current() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
         ("HOME", home.path().to_str().unwrap()),
@@ -867,8 +867,8 @@ fn apply_session_metadata_focus_short_circuits_when_metadata_matches_current() {
 /// creation predates the first subtask start — the normal sequence.
 /// This test drives `apply_session_metadata_focus` through exactly
 /// that two-tick sequence and asserts the later tick still adopts.
-#[test]
-fn apply_session_metadata_focus_retries_inference_once_assignee_lands_on_a_later_tick() {
+// app-test #[test]
+pub fn apply_session_metadata_focus_retries_inference_once_assignee_lands_on_a_later_tick() {
     let _guard = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SESSION", None)]);
     let epic_id = "cas-late-assignee";
     let mut app = super::FactoryApp::for_test();
@@ -916,8 +916,8 @@ fn apply_session_metadata_focus_retries_inference_once_assignee_lands_on_a_later
     );
 }
 
-#[test]
-fn detector_driven_adoption_without_metadata_keeps_inference_source() {
+// app-test #[test]
+pub fn detector_driven_adoption_without_metadata_keeps_inference_source() {
     let home = tempfile::tempdir().unwrap();
     let _guard = TestEnvGuard::with_vars(&[
         ("HOME", home.path().to_str().unwrap()),
@@ -961,8 +961,8 @@ fn detector_driven_adoption_without_metadata_keeps_inference_source() {
     );
 }
 
-#[test]
-fn refresh_then_handle_same_foreign_epic_started_event_does_not_adopt_focus() {
+// app-test #[test]
+pub fn refresh_then_handle_same_foreign_epic_started_event_does_not_adopt_focus() {
     let _guard = TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SESSION", None)]);
     let epic_id = "cas-foreign";
     let mut app = super::FactoryApp::for_test();
@@ -1000,8 +1000,8 @@ fn refresh_then_handle_same_foreign_epic_started_event_does_not_adopt_focus() {
     assert!(matches!(app.epic_state, EpicState::Idle));
 }
 
-#[test]
-fn session_metadata_without_pinned_epic_id_still_parses() {
+// app-test #[test]
+pub fn session_metadata_without_pinned_epic_id_still_parses() {
     let old_json = r#"{
             "name": "test-session",
             "created_at": "2026-07-06T12:00:00Z",
@@ -1035,8 +1035,8 @@ fn session_metadata_without_pinned_epic_id_still_parses() {
 /// `pick_best_open_branch_epic` and the active `epic-aaa` wins init;
 /// the strict-improvement gate then blocks `epic-zzz` from firing
 /// `EpicStarted` at all while `epic-aaa` is already the tracked epic.
-#[test]
-fn runtime_detector_does_not_hijack_active_epic_with_stray_open_branch_epic() {
+// app-test #[test]
+pub fn runtime_detector_does_not_hijack_active_epic_with_stray_open_branch_epic() {
     use cas_factory::{EpicState, TaskSummary};
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -1171,8 +1171,8 @@ fn runtime_detector_does_not_hijack_active_epic_with_stray_open_branch_epic() {
 /// gate must treat the slot as vacant so a legitimate new Open-with-branch
 /// epic can take over. Regression guard for the cas-4181 adversarial
 /// "ghost current_epic_id freezes TUI" concern.
-#[test]
-fn runtime_detector_recovers_when_tracked_epic_disappears() {
+// app-test #[test]
+pub fn runtime_detector_recovers_when_tracked_epic_disappears() {
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};
 
@@ -1251,8 +1251,8 @@ fn runtime_detector_recovers_when_tracked_epic_disappears() {
 /// Sibling sanity test: when no epic is currently tracked (init-time
 /// detect_changes), the runtime detector must pick the *same* best
 /// Open-with-branch epic as `detect_epic_state` — not the lex-greatest.
-#[test]
-fn runtime_detector_picks_same_epic_as_init_when_no_current_epic() {
+// app-test #[test]
+pub fn runtime_detector_picks_same_epic_as_init_when_no_current_epic() {
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};
 

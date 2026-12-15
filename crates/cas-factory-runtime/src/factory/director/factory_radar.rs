@@ -674,7 +674,7 @@ fn render_summary_bar(
     frame.render_widget(Paragraph::new(line), area);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use std::collections::HashMap;
 
@@ -766,8 +766,8 @@ mod tests {
             .join("")
     }
 
-    #[test]
-    fn factory_radar_renders_unfocused_placeholder_instead_of_foreign_epic() {
+    // app-test #[test]
+    pub fn factory_radar_renders_unfocused_placeholder_instead_of_foreign_epic() {
         let data = data_with_unrelated_epic();
         let backend = TestBackend::new(90, 12);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -796,8 +796,8 @@ mod tests {
         assert!(!text.contains("EPIC: cas-foreign"));
     }
 
-    #[test]
-    fn factory_radar_renders_session_owned_focused_epic_source_blind() {
+    // app-test #[test]
+    pub fn factory_radar_renders_session_owned_focused_epic_source_blind() {
         let mut data = data_with_unrelated_epic();
         data.ready_tasks[0].assignee = Some("session-agent".to_string());
         let backend = TestBackend::new(90, 12);
@@ -826,8 +826,8 @@ mod tests {
         assert!(!text.contains("No focused epic"));
     }
 
-    #[test]
-    fn factory_radar_renders_unassigned_focused_epic_source_blind() {
+    // app-test #[test]
+    pub fn factory_radar_renders_unassigned_focused_epic_source_blind() {
         let mut data = data_with_unrelated_epic();
         data.ready_tasks[0].assignee = None;
         let backend = TestBackend::new(90, 12);
@@ -856,8 +856,8 @@ mod tests {
         assert!(!text.contains("No focused epic"));
     }
 
-    #[test]
-    fn factory_radar_renders_epic_branch_ahead_behind() {
+    // app-test #[test]
+    pub fn factory_radar_renders_epic_branch_ahead_behind() {
         let mut data = data_with_unrelated_epic();
         data.ready_tasks[0].assignee = Some("session-agent".to_string());
         let backend = TestBackend::new(110, 12);
@@ -891,8 +891,8 @@ mod tests {
         assert!(text.contains("↑3 ↓1"));
     }
 
-    #[test]
-    fn factory_radar_worker_rows_show_task_chips_for_id_and_display_name_assignees() {
+    // app-test #[test]
+    pub fn factory_radar_worker_rows_show_task_chips_for_id_and_display_name_assignees() {
         let mut data = data_with_unrelated_epic();
         data.agents = vec![
             agent("agent-id-1", "worker-one"),
@@ -1013,8 +1013,8 @@ mod tests {
     /// cas-582d AC1/AC3: unfocused with multiple live epics must list them
     /// (not the bare "No focused epic" dead-zone), with basic progress
     /// counts and the pin hint demoted to a single footer line.
-    #[test]
-    fn factory_radar_unfocused_overview_lists_multiple_live_epics() {
+    // app-test #[test]
+    pub fn factory_radar_unfocused_overview_lists_multiple_live_epics() {
         let data = data_with_two_live_epics();
         let backend = TestBackend::new(90, 14);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -1062,8 +1062,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn factory_radar_ignores_closed_epic_residue_and_counts_only_live_queue_tasks() {
+    // app-test #[test]
+    pub fn factory_radar_ignores_closed_epic_residue_and_counts_only_live_queue_tasks() {
         let mut data = data_with_two_live_epics();
         data.ready_tasks.push(subtask("cas-closed-child", "Stale queued child", TaskStatus::Open, "cas-closed", None));
         data.epic_tasks.push(task("cas-closed", "Closed epic with residual queue row", TaskStatus::Closed, TaskType::Epic));
@@ -1087,8 +1087,8 @@ mod tests {
     /// falls back to the original single-line placeholder — including the
     /// case where the only epic present is foreign (source-blind gate),
     /// proving the overview never leaks a cross-project epic id/title.
-    #[test]
-    fn factory_radar_unfocused_overview_falls_back_when_no_live_epics() {
+    // app-test #[test]
+    pub fn factory_radar_unfocused_overview_falls_back_when_no_live_epics() {
         let data = data_with_unrelated_epic();
         let backend = TestBackend::new(90, 12);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -1128,8 +1128,8 @@ mod tests {
     /// alongside the new live-epics overview when unfocused — proving the
     /// dynamic epic-progress sizing doesn't starve or corrupt the worker
     /// list.
-    #[test]
-    fn factory_radar_unfocused_overview_worker_row_shows_current_task() {
+    // app-test #[test]
+    pub fn factory_radar_unfocused_overview_worker_row_shows_current_task() {
         let mut data = data_with_two_live_epics();
         data.agents = vec![agent("agent-1", "worker-one")];
         // `find_agent_in_progress_task` only matches `in_progress_tasks`
@@ -1173,8 +1173,8 @@ mod tests {
     /// cas-6185c AC4: exhaustive coverage of the shared row-planning
     /// predicate, including the exact boundary that used to make sizing
     /// and rendering disagree (a live-epic count over the display cap).
-    #[test]
-    fn plan_unfocused_epic_rows_covers_boundaries() {
+    // app-test #[test]
+    pub fn plan_unfocused_epic_rows_covers_boundaries() {
         // Nothing to show.
         assert_eq!(super::plan_unfocused_epic_rows(0, 10), (0, false));
 
@@ -1231,8 +1231,8 @@ mod tests {
     /// exists to fix silently dropped the hint in exactly this case,
     /// because the old sizing function never budgeted a line for the
     /// overflow indicator it then unconditionally rendered.
-    #[test]
-    fn factory_radar_unfocused_overview_keeps_pin_hint_with_overflow() {
+    // app-test #[test]
+    pub fn factory_radar_unfocused_overview_keeps_pin_hint_with_overflow() {
         let data = data_with_six_live_epics();
         let backend = TestBackend::new(90, 20);
         let mut terminal = Terminal::new(backend).unwrap();

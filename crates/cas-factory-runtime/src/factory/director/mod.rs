@@ -18,7 +18,7 @@ pub mod panel;
 mod prompts;
 pub use prompts::{refresh_ci_merge_signal, fresh_merge_alert_tip_evidence, resolve_merge_target_for_task, target_is_protected_default, pr_publication_guidance};
 mod reminders;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod supervisor_stall_tests;
 pub mod tasks;
 
@@ -395,7 +395,7 @@ pub fn render_with_state(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use std::collections::{HashMap, HashSet};
 
@@ -473,8 +473,8 @@ mod tests {
             .join("")
     }
 
-    #[test]
-    fn render_with_state_prefers_state_focused_epic_id_over_parameter() {
+    // app-test #[test]
+    pub fn render_with_state_prefers_state_focused_epic_id_over_parameter() {
         let data = data_with_two_epics();
         let backend = TestBackend::new(90, 24);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -527,8 +527,8 @@ mod tests {
         assert!(!text.contains("EPIC: cas-param"));
     }
 
-    #[test]
-    fn empty_sidecar_sections_collapse_to_headers_and_activity_gains_space() {
+    // app-test #[test]
+    pub fn empty_sidecar_sections_collapse_to_headers_and_activity_gains_space() {
         let data = empty_data();
         let backend = TestBackend::new(90, 24);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -595,8 +595,8 @@ mod tests {
     /// cas-6945 was filed to fix. A live epic with no session-owned
     /// standalone task (so `visible_task_rows` is genuinely 0) must still
     /// leave the panel expanded so the hint renders.
-    #[test]
-    fn render_with_state_does_not_auto_collapse_tasks_when_unfocused_hint_has_content() {
+    // app-test #[test]
+    pub fn render_with_state_does_not_auto_collapse_tasks_when_unfocused_hint_has_content() {
         let data = DirectorData {
             ready_tasks: vec![TaskSummary {
                 id: "cas-live-child".to_string(),
@@ -689,8 +689,8 @@ mod tests {
         assert!(text.contains("focus_epic"));
     }
 
-    #[test]
-    fn manual_sidecar_collapse_still_overrides_non_empty_sections() {
+    // app-test #[test]
+    pub fn manual_sidecar_collapse_still_overrides_non_empty_sections() {
         let data = data_with_two_epics();
         let backend = TestBackend::new(90, 24);
         let mut terminal = Terminal::new(backend).unwrap();

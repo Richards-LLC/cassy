@@ -195,8 +195,8 @@ async fn deliver_to_idle_worker_from(source: &str, origin: Option<&cas_store::Qu
     }
 }
 
-#[tokio::test]
-async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
+// app-test #[tokio::test]
+pub async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (source, origin) in [
         ("worker-check", Some(cas_store::QueueOrigin::Daemon)),
@@ -228,8 +228,8 @@ async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
     }
 }
 
-#[tokio::test]
-async fn gh_1163_executing_long_turn_waits_without_a_nudge_or_relay() {
+// app-test #[tokio::test]
+pub async fn gh_1163_executing_long_turn_waits_without_a_nudge_or_relay() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
         _tmp,
@@ -312,8 +312,8 @@ async fn gh_1163_executing_long_turn_waits_without_a_nudge_or_relay() {
 /// GH #1687: the original message has already left the recipient's
 /// unread inbox, but no authored reply or new harness turn exists. The
 /// pending watchdog must retire instead of typing another empty-inbox wake.
-#[tokio::test]
-async fn empty_inbox_stops_delivery_watchdog_but_new_mail_wakes_cas_40ed() {
+// app-test #[tokio::test]
+pub async fn empty_inbox_stops_delivery_watchdog_but_new_mail_wakes_cas_40ed() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for target in [WORKER, "supervisor"] {
         for receipt in ["ack", "poll", "hook"] {
@@ -358,8 +358,8 @@ async fn empty_inbox_stops_delivery_watchdog_but_new_mail_wakes_cas_40ed() {
     }
 }
 
-#[tokio::test]
-async fn gh_1163_outbound_reply_after_delivery_retires_the_watchdog() {
+// app-test #[tokio::test]
+pub async fn gh_1163_outbound_reply_after_delivery_retires_the_watchdog() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
         _tmp,
@@ -411,8 +411,8 @@ fn record_note(cas_dir: &Path, author: &str, at: chrono::DateTime<chrono::Utc>) 
         .unwrap();
 }
 
-#[tokio::test]
-async fn gh_1163_recipient_note_after_delivery_retires_the_watchdog() {
+// app-test #[tokio::test]
+pub async fn gh_1163_recipient_note_after_delivery_retires_the_watchdog() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let Fixture {
         _tmp,
@@ -442,8 +442,8 @@ async fn gh_1163_recipient_note_after_delivery_retires_the_watchdog() {
     );
 }
 
-#[tokio::test]
-async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered() {
+// app-test #[tokio::test]
+pub async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
         "CAS_FACTORY_SESSION",
         "provision-test",
@@ -534,8 +534,8 @@ async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered
     );
 }
 
-#[tokio::test]
-async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silently() {
+// app-test #[tokio::test]
+pub async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silently() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
         "CAS_FACTORY_SESSION",
         "provision-test",

@@ -85,8 +85,8 @@ fn data() -> DirectorData {
     }
 }
 
-#[test]
-fn awaiting_merge_names_task_branch_and_live_tip() {
+// app-test #[test]
+pub fn awaiting_merge_names_task_branch_and_live_tip() {
     let mut snapshot = data();
     snapshot.in_progress_tasks.push(task(
         "cas-merge",
@@ -115,8 +115,8 @@ fn awaiting_merge_names_task_branch_and_live_tip() {
     );
 }
 
-#[test]
-fn merged_delivery_is_classified_as_close_blocked_with_rejection_and_reclose() {
+// app-test #[test]
+pub fn merged_delivery_is_classified_as_close_blocked_with_rejection_and_reclose() {
     let mut snapshot = data();
     snapshot.in_progress_tasks.push(task(
         "cas-merged",
@@ -167,8 +167,8 @@ fn merged_delivery_is_classified_as_close_blocked_with_rejection_and_reclose() {
 /// tracker keeps asking, so a page whose event was dropped before delivery
 /// is asked again on the next wake; the durable operator turn is deduped on
 /// the episode. Fresh supervisor activity names a new episode.
-#[test]
-fn an_unanswered_idle_page_keeps_asking_for_the_operator_until_delivered_gh1302() {
+// app-test #[test]
+pub fn an_unanswered_idle_page_keeps_asking_for_the_operator_until_delivered_gh1302() {
     let start = Utc.with_ymd_and_hms(2026, 10, 20, 1, 5, 0).unwrap();
     let actionable = Some(SupervisorActionableState::AssembleGatePipeline {
         epic_id: "cas-epic".into(),
@@ -204,8 +204,8 @@ fn an_unanswered_idle_page_keeps_asking_for_the_operator_until_delivered_gh1302(
     );
 }
 
-#[test]
-fn all_terminal_children_choose_assembly_exit_step() {
+// app-test #[test]
+pub fn all_terminal_children_choose_assembly_exit_step() {
     let mut snapshot = data();
     snapshot.epic_closed_counts.insert("cas-epic".into(), 3);
 
@@ -223,8 +223,8 @@ fn all_terminal_children_choose_assembly_exit_step() {
     );
 }
 
-#[test]
-fn stall_gate_suppresses_recent_supervisor_action_and_covering_reminder() {
+// app-test #[test]
+pub fn stall_gate_suppresses_recent_supervisor_action_and_covering_reminder() {
     let now = Utc.with_ymd_and_hms(2026, 9, 5, 12, 0, 0).unwrap();
     let actionable = SupervisorActionableState::AssembleGatePipeline {
         epic_id: "cas-epic".into(),
@@ -257,8 +257,8 @@ fn stall_gate_suppresses_recent_supervisor_action_and_covering_reminder() {
     );
 }
 
-#[test]
-fn stall_gate_fires_once_per_ten_minutes_and_accumulates_actionable_idle_time() {
+// app-test #[test]
+pub fn stall_gate_fires_once_per_ten_minutes_and_accumulates_actionable_idle_time() {
     let start = Utc.with_ymd_and_hms(2026, 9, 5, 12, 0, 0).unwrap();
     let actionable = SupervisorActionableState::AssembleGatePipeline {
         epic_id: "cas-epic".into(),
@@ -305,8 +305,8 @@ fn stall_gate_fires_once_per_ten_minutes_and_accumulates_actionable_idle_time() 
     assert!(cleared.wake.is_none());
 }
 
-#[test]
-fn supervisor_tool_activity_resets_actionable_idle_clock() {
+// app-test #[test]
+pub fn supervisor_tool_activity_resets_actionable_idle_clock() {
     let start = Utc.with_ymd_and_hms(2026, 9, 5, 12, 0, 0).unwrap();
     let actionable = SupervisorActionableState::AssembleGatePipeline {
         epic_id: "cas-epic".into(),
@@ -350,8 +350,8 @@ fn supervisor_tool_activity_resets_actionable_idle_clock() {
     assert!(after_silence.wake.is_some());
 }
 
-#[test]
-fn merged_close_blocked_stall_wakes_for_changed_delivery_without_refiring_same_state() {
+// app-test #[test]
+pub fn merged_close_blocked_stall_wakes_for_changed_delivery_without_refiring_same_state() {
     let start = Utc.with_ymd_and_hms(2026, 9, 5, 12, 0, 0).unwrap();
     let merged = |anchor: &str| SupervisorActionableState::MergeCloseBlocked {
         tasks: vec![MergedCloseBlockedTask {
@@ -432,8 +432,8 @@ fn wake_for(state: Option<SupervisorActionableState>, now: chrono::DateTime<Utc>
     first.wake.is_some() || again.wake.is_some()
 }
 
-#[test]
-fn held_worker_delivery_produces_no_stall_wake_gh896() {
+// app-test #[test]
+pub fn held_worker_delivery_produces_no_stall_wake_gh896() {
     let now = Utc.with_ymd_and_hms(2026, 9, 24, 20, 0, 0).unwrap();
     let snapshot = held_delivery_snapshot();
     let held = HashSet::from(["gold-fox".to_string()]);
@@ -460,8 +460,8 @@ fn held_worker_delivery_produces_no_stall_wake_gh896() {
     assert!(wake_for(unheld, now));
 }
 
-#[test]
-fn blocker_note_holds_a_delivery_but_not_its_siblings_gh896() {
+// app-test #[test]
+pub fn blocker_note_holds_a_delivery_but_not_its_siblings_gh896() {
     let now = Utc.with_ymd_and_hms(2026, 9, 24, 20, 0, 0).unwrap();
     let mut snapshot = held_delivery_snapshot();
     snapshot.in_progress_tasks.push(task(
@@ -509,8 +509,8 @@ fn blocker_note_holds_a_delivery_but_not_its_siblings_gh896() {
     assert!(!wake_for(all_held, now));
 }
 
-#[test]
-fn held_delivery_is_not_reclassified_as_merged_close_blocked_gh896() {
+// app-test #[test]
+pub fn held_delivery_is_not_reclassified_as_merged_close_blocked_gh896() {
     // The hold wins before the merged/close-blocked classifier runs, so a
     // held delivery cannot resurface as a close demand either.
     let snapshot = held_delivery_snapshot();
@@ -526,8 +526,8 @@ fn held_delivery_is_not_reclassified_as_merged_close_blocked_gh896() {
     assert_eq!(state, None);
 }
 
-#[test]
-fn blocker_note_counts_only_after_the_latest_park_gh896() {
+// app-test #[test]
+pub fn blocker_note_counts_only_after_the_latest_park_gh896() {
     let park = "[2026-09-24 19:00] Close rejected: MERGE REQUIRED. Task parked as awaiting_merge; worker lease released until supervisor merge completes.";
     let blocker = "[2026-09-24 19:05] 🚫 BLOCKER waiting on the operator to pick the rollout window";
     let progress = "[2026-09-24 19:06] 📝 PROGRESS noted";
@@ -541,8 +541,8 @@ fn blocker_note_counts_only_after_the_latest_park_gh896() {
     assert!(blocker_note_after_park(blocker));
 }
 
-#[test]
-fn legacy_merge_classifier_entry_point_still_names_unheld_deliveries() {
+// app-test #[test]
+pub fn legacy_merge_classifier_entry_point_still_names_unheld_deliveries() {
     let snapshot = held_delivery_snapshot();
     let state = supervisor_actionable_state_with_merge_classifier(
         &snapshot,
@@ -561,8 +561,8 @@ fn legacy_merge_classifier_entry_point_still_names_unheld_deliveries() {
 const CAS_247A_PARK: &str = "[2026-10-02 15:02] Close rejected: MERGE REQUIRED. Task parked as awaiting_merge; worker lease released until supervisor merge completes.";
 const CAS_247A_HOLD: &str = "[2026-10-02 15:02] ✅ DECISION Supervisor decision 2026-10-02 at about 15:03Z: the merge of 942a65e1 is held until after the release cut. The delivery touches scripts/release-gate.sh.";
 
-#[test]
-fn supervisor_hold_decision_counts_only_after_the_latest_park_cas_58d3() {
+// app-test #[test]
+pub fn supervisor_hold_decision_counts_only_after_the_latest_park_cas_58d3() {
     let progress = "[2026-10-02 15:01] 📝 PROGRESS PASS clean pushed, ready to park";
     let other_decision = "[2026-10-02 15:04] ✅ DECISION merge order: cas-a before cas-b";
     let lift = "[2026-10-02 19:00] ✅ DECISION hold lifted: the cut is published, merge now";
@@ -592,8 +592,8 @@ fn supervisor_hold_decision_counts_only_after_the_latest_park_cas_58d3() {
     )));
 }
 
-#[test]
-fn supervisor_decision_hold_silences_merge_now_cas_58d3() {
+// app-test #[test]
+pub fn supervisor_decision_hold_silences_merge_now_cas_58d3() {
     let now = Utc.with_ymd_and_hms(2026, 10, 2, 15, 50, 0).unwrap();
     let mut snapshot = held_delivery_snapshot();
     snapshot.in_progress_tasks.push(task(
@@ -648,8 +648,8 @@ fn supervisor_decision_hold_silences_merge_now_cas_58d3() {
     assert!(!wake_for(all_held, now));
 }
 
-#[test]
-fn merge_alert_names_the_per_task_branch_and_anchor_not_the_worker_base_cas_58d3() {
+// app-test #[test]
+pub fn merge_alert_names_the_per_task_branch_and_anchor_not_the_worker_base_cas_58d3() {
     // cas-247a parked on factory/loyal-owl-66-cas-247a @ 942a65e1 while
     // factory/loyal-owl-66 had moved on to cas-9069's commit 4a74016c.
     let tips: HashMap<&str, &str> = HashMap::from([
@@ -739,8 +739,8 @@ fn merge_alert_names_the_per_task_branch_and_anchor_not_the_worker_base_cas_58d3
 /// cas-207e (after cas-6c13): a parked delivery whose lane CI is still running
 /// is not a ready merge. Only green-CI deliveries are named, and pending ones
 /// alone wake nobody.
-#[test]
-fn lane_ci_pending_delivery_is_not_a_ready_merge_cas_207e() {
+// app-test #[test]
+pub fn lane_ci_pending_delivery_is_not_a_ready_merge_cas_207e() {
     let now = Utc.with_ymd_and_hms(2026, 10, 15, 14, 52, 0).unwrap();
     let mut snapshot = held_delivery_snapshot();
     snapshot.in_progress_tasks.push(task(
@@ -824,8 +824,8 @@ fn sha_tip(task: &TaskSummary, worker: &str) -> (String, Option<String>) {
 /// waiting, not stalled. A reminder for one delivery leaves a sibling's
 /// merge alarm alone, and a reminder that names neither the tip nor the
 /// branch holds nothing.
-#[test]
-fn pending_ci_or_merge_reminder_quiets_the_stall_for_its_delivery_cas_03ff() {
+// app-test #[test]
+pub fn pending_ci_or_merge_reminder_quiets_the_stall_for_its_delivery_cas_03ff() {
     let now = Utc.with_ymd_and_hms(2026, 10, 16, 0, 40, 0).unwrap();
     let mut snapshot = data();
     snapshot.agents.push(AgentSummary {
@@ -928,8 +928,8 @@ fn pending_ci_or_merge_reminder_quiets_the_stall_for_its_delivery_cas_03ff() {
 
 /// cas-47d4: a supervisor sat silent for 11.5 hours with no workers and ready
 /// work under two long reminders of its own, and nothing woke it.
-#[test]
-fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
+// app-test #[test]
+pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     let now = Utc.with_ymd_and_hms(2026, 12, 4, 7, 0, 0).unwrap();
     let idle_state = |snapshot: &DirectorData, focus| {
         supervisor_actionable_state(snapshot, focus, "supervisor", &HashSet::new(), |_| None)
@@ -1010,8 +1010,8 @@ fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
 /// waits when its notes hold a blocker or a hold decision nobody has lifted
 /// (progress notes do not answer it), or its container is blocked or labelled
 /// backlog. Never its title.
-#[test]
-fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() {
+// app-test #[test]
+pub fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let cas = crate::store::init_cas_dir(project.path()).unwrap();

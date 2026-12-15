@@ -31,7 +31,7 @@ impl FactoryDaemon {
 impl FactoryDaemon {
     /// One loop pass's share of the two-second director refresh (cas-ee9ab).
     /// Returns true when a director read was applied.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in super::super) async fn director_refresh_pass(
         &mut self,
         refresh: &mut runtime::director_refresh::DirectorRefresh,

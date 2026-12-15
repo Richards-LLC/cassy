@@ -177,8 +177,8 @@ fn due_external_work_service(
     (service, journal, cloud, request_id)
 }
 
-#[tokio::test]
-async fn external_work_reconcile_job_runs_due_row_without_turn_or_hook() {
+// app-test #[tokio::test]
+pub async fn external_work_reconcile_job_runs_due_row_without_turn_or_hook() {
     let (_dir, cas_dir) = project_with_worker();
     let request_id = "00000081-2222-4222-8222-000000000081";
     let (service, journal, cloud, request_id) = due_external_work_service(&cas_dir, Ok(serde_json::json!({
@@ -199,8 +199,8 @@ async fn external_work_reconcile_job_runs_due_row_without_turn_or_hook() {
     assert_eq!(journal.get(&request_id).unwrap().unwrap().stage, "terminal");
 }
 
-#[tokio::test]
-async fn external_work_reconcile_job_reschedules_cloud_outage() {
+// app-test #[tokio::test]
+pub async fn external_work_reconcile_job_reschedules_cloud_outage() {
     use crate::coordination::external_work::RemoteError;
     let (_dir, cas_dir) = project_with_worker();
     let (service, journal, cloud, request_id) = due_external_work_service(&cas_dir, Err(RemoteError::unavailable("Cloud is offline")));
@@ -220,8 +220,8 @@ async fn external_work_reconcile_job_reschedules_cloud_outage() {
     assert_eq!(cloud.lookups.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-async fn c4491f_usage_limit_relay_reads_nothing_on_the_loop() {
+// app-test #[tokio::test]
+pub async fn c4491f_usage_limit_relay_reads_nothing_on_the_loop() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.app.add_worker_name_for_test(relay_worker());
@@ -234,8 +234,8 @@ async fn c4491f_usage_limit_relay_reads_nothing_on_the_loop() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn disconnected_worker_mcp_relays_once_per_lost_channel_cas_3c8a1() {
+// app-test #[tokio::test]
+pub async fn disconnected_worker_mcp_relays_once_per_lost_channel_cas_3c8a1() {
     use crate::factory_tools_ready::{FRONT_PID_ENV, await_launch_listing, note_tools_listed};
     use std::process::Stdio;
 
@@ -314,8 +314,8 @@ async fn disconnected_worker_mcp_relays_once_per_lost_channel_cas_3c8a1() {
     assert_eq!(count_notices(), 2, "a new transport can have a new outage");
 }
 
-#[tokio::test]
-async fn c4491f_auth_failure_relay_reads_nothing_on_the_loop() {
+// app-test #[tokio::test]
+pub async fn c4491f_auth_failure_relay_reads_nothing_on_the_loop() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.app.add_worker_name_for_test(relay_worker());
@@ -327,8 +327,8 @@ async fn c4491f_auth_failure_relay_reads_nothing_on_the_loop() {
     settle_relays(&mut daemon).await;
 }
 
-#[tokio::test]
-async fn c4491f_permission_relay_reads_nothing_on_the_loop() {
+// app-test #[tokio::test]
+pub async fn c4491f_permission_relay_reads_nothing_on_the_loop() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.app.add_worker_name_for_test(relay_worker());
@@ -342,8 +342,8 @@ async fn c4491f_permission_relay_reads_nothing_on_the_loop() {
 
 /// The correlated-deaths relay writes on the store worker, and the group
 /// leaves the window once its write reports.
-#[tokio::test]
-async fn c4491f_correlated_deaths_relay_writes_nothing_on_the_loop() {
+// app-test #[tokio::test]
+pub async fn c4491f_correlated_deaths_relay_writes_nothing_on_the_loop() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     // Older than the ten-minute retry limit, so the group settles whether or
@@ -369,8 +369,8 @@ async fn c4491f_correlated_deaths_relay_writes_nothing_on_the_loop() {
     assert!(daemon.recent_worker_exits.is_empty(), "the group settled");
 }
 
-#[tokio::test]
-async fn c4491f_relay_escalation_reads_nothing_on_the_loop() {
+// app-test #[tokio::test]
+pub async fn c4491f_relay_escalation_reads_nothing_on_the_loop() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     {
@@ -384,8 +384,8 @@ async fn c4491f_relay_escalation_reads_nothing_on_the_loop() {
 /// An assignment wake's task is read with its `RevalidateFresh` re-check,
 /// and the assignment row is written on the store worker: neither the
 /// delivery step nor the inject reads the task store on the loop.
-#[tokio::test]
-async fn c4491f_assignment_wake_reads_its_task_off_the_loop() {
+// app-test #[tokio::test]
+pub async fn c4491f_assignment_wake_reads_its_task_off_the_loop() {
     let (_dir, cas_dir) = project_with_worker();
     let mut task = cas_types::Task::new("cas-a551".into(), "assigned work".into());
     task.assignee = Some(relay_worker().into());
@@ -445,8 +445,8 @@ async fn c4491f_assignment_wake_reads_its_task_off_the_loop() {
 
 /// A transport-boundary read of a task that moved on suppresses the wake;
 /// one it cannot read is uncertainty (delivered directly).
-#[test]
-fn c4491f_assignment_read_names_a_stale_task() {
+// app-test #[test]
+pub fn c4491f_assignment_read_names_a_stale_task() {
     use crate::factory::app::AssignmentRead;
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -477,8 +477,8 @@ fn c4491f_assignment_read_names_a_stale_task() {
 /// cas-4491f review M1: an escalation read answers only for the notices it
 /// asked about. A notice opened while the read was in flight is not
 /// announced resolved.
-#[test]
-fn c4491f_notice_opened_during_the_read_is_not_resolved() {
+// app-test #[test]
+pub fn c4491f_notice_opened_during_the_read_is_not_resolved() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
@@ -497,8 +497,8 @@ fn c4491f_notice_opened_during_the_read_is_not_resolved() {
 /// cas-4491f review M2: a read given up at its timeout is read again; the
 /// key's rerun reports under the new generation and the late result of the
 /// first is ignored, so one read is applied, not two.
-#[tokio::test]
-async fn c4491f_late_relay_read_is_ignored_and_its_rerun_reports() {
+// app-test #[tokio::test]
+pub async fn c4491f_late_relay_read_is_ignored_and_its_rerun_reports() {
     use super::relay_jobs::{Relay, RelayJobs, RelayOutput};
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -543,8 +543,8 @@ async fn c4491f_late_relay_read_is_ignored_and_its_rerun_reports() {
 /// cas-4491f review M2: a write is never given up at a timeout, so it cannot
 /// be submitted twice (a second correlated-deaths write would drain a newer
 /// group).
-#[tokio::test]
-async fn c4491f_relay_write_is_never_given_up() {
+// app-test #[tokio::test]
+pub async fn c4491f_relay_write_is_never_given_up() {
     use super::relay_jobs::{RelayJobs, RelayOutput};
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -579,8 +579,8 @@ async fn c4491f_relay_write_is_never_given_up() {
 /// cas-e37f: soundwave gabber's writer waits came from the progress-watchdog
 /// sweep holding the store writer up to 8 s with task scans and git. Its reads
 /// now finish while the writer is busy; only its writes queue behind it.
-#[tokio::test]
-async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
+// app-test #[tokio::test]
+pub async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
     use super::relay_jobs::{Relay, RelayOutput};
     let (_dir, cas_dir) = project_with_worker();
     // A parked delivery held for a later train: its completion edges need a
@@ -634,8 +634,8 @@ async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
 /// cas-4491f review M3: a batch's writes are applied before its reads, and a
 /// read submitted before a write of the same key landed cannot ask for that
 /// write again (no duplicate notice, no second permission answer).
-#[test]
-fn c4491f_writes_apply_before_reads_and_stale_reads_do_not_rewrite() {
+// app-test #[test]
+pub fn c4491f_writes_apply_before_reads_and_stale_reads_do_not_rewrite() {
     use super::relay_jobs::{Relay, RelayJobs, RelayOutput};
     let mut jobs = super::prompt_queue_jobs::QueueJobs::inline();
     let mut relays = RelayJobs::default();
@@ -679,8 +679,8 @@ fn c4491f_writes_apply_before_reads_and_stale_reads_do_not_rewrite() {
 /// cas-4491f review M4: an assignment wake whose re-check never reported is
 /// marked unread, not "unavailable": it is never delivered without its stale
 /// check.
-#[tokio::test]
-async fn c4491f_expired_recheck_leaves_the_assignment_unread() {
+// app-test #[tokio::test]
+pub async fn c4491f_expired_recheck_leaves_the_assignment_unread() {
     use std::sync::Arc;
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -715,8 +715,8 @@ async fn c4491f_expired_recheck_leaves_the_assignment_unread() {
 /// cas-4491f review M4 (GH #682): an unread assignment wake is read on the
 /// store worker before anything carries it, and a task that moved on
 /// suppresses it there.
-#[test]
-fn c4491f_unread_assignment_is_checked_before_it_is_delivered() {
+// app-test #[test]
+pub fn c4491f_unread_assignment_is_checked_before_it_is_delivered() {
     use crate::factory::app::{UnreadAssignmentOutcome, resolve_unread_assignment};
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -742,8 +742,8 @@ fn c4491f_unread_assignment_is_checked_before_it_is_delivered() {
 
 /// A watchdog recovery is historical evidence even when its original body
 /// quotes an assignment whose task is now closed.
-#[test]
-fn cas_b2da7_recovered_assignment_surfaces_at_turn_start() {
+// app-test #[test]
+pub fn cas_b2da7_recovered_assignment_surfaces_at_turn_start() {
     use cas_store::QueueOrigin;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "provision-test");
@@ -880,8 +880,8 @@ fn unread_batch(text: &str) -> super::factory_jobs::DeliverabilityBatch {
 /// cas-4491f review round 2 (M4 routing): an assignment wake whose
 /// re-check never reported is not injected unchecked. Its task moved on, so
 /// the store worker suppresses it: nothing reaches the recipient's queue.
-#[tokio::test]
-async fn c4491f_unread_assignment_wake_is_never_injected_unchecked() {
+// app-test #[tokio::test]
+pub async fn c4491f_unread_assignment_wake_is_never_injected_unchecked() {
     let (_dir, cas_dir) = project_with_worker();
     let mut task = cas_types::Task::new("cas-c105".into(), "done".into());
     task.status = cas_types::TaskStatus::Closed;
@@ -908,8 +908,8 @@ async fn c4491f_unread_assignment_wake_is_never_injected_unchecked() {
 
 /// cas-4491f review round 2: a live unread assignment is carried by its
 /// durable assignment row.
-#[test]
-fn c4491f_unread_live_assignment_writes_its_assignment_row() {
+// app-test #[test]
+pub fn c4491f_unread_live_assignment_writes_its_assignment_row() {
     use crate::factory::app::{UnreadAssignmentOutcome, resolve_unread_assignment};
     let (_dir, cas_dir) = project_with_worker();
     let mut task = cas_types::Task::new("cas-1a55".into(), "live".into());
@@ -933,8 +933,8 @@ fn c4491f_unread_live_assignment_writes_its_assignment_row() {
 
 /// cas-4491f review L1: a finished snapshot is applied before a due one
 /// starts, so the due tick does not defer into a second, redundant read.
-#[tokio::test]
-async fn c4491f_due_tick_with_a_finished_snapshot_reads_once() {
+// app-test #[tokio::test]
+pub async fn c4491f_due_tick_with_a_finished_snapshot_reads_once() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -962,8 +962,8 @@ async fn c4491f_due_tick_with_a_finished_snapshot_reads_once() {
 /// cas-4491f review L3: a relay scan the runtime refused is not stamped, so
 /// the next pass scans again (and the first permission scan keeps its
 /// prune).
-#[tokio::test]
-async fn c4491f_refused_relay_scans_are_retried() {
+// app-test #[tokio::test]
+pub async fn c4491f_refused_relay_scans_are_retried() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.queue_jobs.close_lanes_for_test();
@@ -980,8 +980,8 @@ async fn c4491f_refused_relay_scans_are_retried() {
 
 /// cas-4491f review L5: the escalation write re-checks each candidate: a
 /// relay acknowledged since the read is not escalated.
-#[test]
-fn c4491f_escalation_rechecks_each_candidate_under_its_write() {
+// app-test #[test]
+pub fn c4491f_escalation_rechecks_each_candidate_under_its_write() {
     use cas_store::PromptQueueStore;
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1013,8 +1013,8 @@ fn c4491f_escalation_rechecks_each_candidate_under_its_write() {
 
 /// cas-4491f review round 2: write records are kept only while a read that
 /// predates them is in flight.
-#[test]
-fn c4491f_write_records_do_not_accumulate() {
+// app-test #[test]
+pub fn c4491f_write_records_do_not_accumulate() {
     use super::relay_jobs::{Relay, RelayJobs, RelayOutput};
     let mut jobs = super::prompt_queue_jobs::QueueJobs::inline();
     let mut relays = RelayJobs::default();
@@ -1055,8 +1055,8 @@ fn persisted_epic(path: &std::path::Path) -> Option<String> {
 
 /// cas-5e72: an epic-focus change on the loop writes nothing there; the
 /// session metadata write waits for the store worker.
-#[test]
-fn c5e72_epic_focus_change_writes_nothing_on_the_loop() {
+// app-test #[test]
+pub fn c5e72_epic_focus_change_writes_nothing_on_the_loop() {
     let home = tempfile::tempdir().unwrap();
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let dir = tempfile::tempdir().unwrap();
@@ -1085,8 +1085,8 @@ fn c5e72_epic_focus_change_writes_nothing_on_the_loop() {
 
 /// cas-5e72: rapid focus changes persist the last one, whether or not the
 /// loop handed off the writes in between.
-#[test]
-fn c5e72_rapid_focus_changes_persist_the_last() {
+// app-test #[test]
+pub fn c5e72_rapid_focus_changes_persist_the_last() {
     use crate::factory::director::DirectorEvent;
     let home = tempfile::tempdir().unwrap();
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
@@ -1124,8 +1124,8 @@ fn c5e72_rapid_focus_changes_persist_the_last() {
 /// cas-5e72: a worker exit is handled inside the daemon's enforced PTY
 /// exchange. Removing the worker from the detector clears its durable hold
 /// on the store worker, never on the lane.
-#[test]
-fn c5e72_removed_worker_hold_clears_off_the_loop() {
+// app-test #[test]
+pub fn c5e72_removed_worker_hold_clears_off_the_loop() {
     let home = tempfile::tempdir().unwrap();
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let dir = tempfile::tempdir().unwrap();
@@ -1153,8 +1153,8 @@ fn c5e72_removed_worker_hold_clears_off_the_loop() {
 /// cas-26c8 review L1 (wiring): a death group whose folded relay keeps
 /// asking for a retry stays held under its own key, while a later lone death
 /// is written and settles on the same pass instead of waiting behind it.
-#[tokio::test]
-async fn cas_26c8_a_retrying_group_does_not_hold_back_a_later_death() {
+// app-test #[tokio::test]
+pub async fn cas_26c8_a_retrying_group_does_not_hold_back_a_later_death() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     // The stuck group's relay never gets its prompt queued; a lone death relays.
@@ -1183,8 +1183,8 @@ async fn cas_26c8_a_retrying_group_does_not_hold_back_a_later_death() {
 
 /// cas-54a2: a focus change made just before shutdown (outside the refresh
 /// pass that hands writes off) is persisted by the shutdown path.
-#[test]
-fn c54a2_focus_change_just_before_shutdown_persists() {
+// app-test #[test]
+pub fn c54a2_focus_change_just_before_shutdown_persists() {
     let home = tempfile::tempdir().unwrap();
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let dir = tempfile::tempdir().unwrap();
@@ -1204,8 +1204,8 @@ fn c54a2_focus_change_just_before_shutdown_persists() {
 
 /// cas-54a2: the shutdown drain is bounded; a wedged store write cannot
 /// hang shutdown.
-#[test]
-fn c54a2_shutdown_drain_is_bounded() {
+// app-test #[test]
+pub fn c54a2_shutdown_drain_is_bounded() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
@@ -1224,8 +1224,8 @@ fn c54a2_shutdown_drain_is_bounded() {
 /// step. The crash-time stale mark and death record are written on the store
 /// worker, so the step stays clean; the exit waits, recording, until they
 /// report.
-#[tokio::test]
-async fn cas_ff42_crash_stale_mark_writes_nothing_inside_the_enforced_step() {
+// app-test #[tokio::test]
+pub async fn cas_ff42_crash_stale_mark_writes_nothing_inside_the_enforced_step() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.queue_jobs.store(&cas_dir).unwrap();
@@ -1273,9 +1273,9 @@ async fn cas_ff42_crash_stale_mark_writes_nothing_inside_the_enforced_step() {
 /// cas-ff42 C6 control: the old shape, writing the death record inline in
 /// the enforced step, trips the lane guard. This is what makes the test above
 /// a real proof rather than a guard that never fires.
-#[tokio::test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-async fn cas_ff42_inline_death_record_trips_the_enforced_step() {
+// app-test #[tokio::test]
+// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+pub async fn cas_ff42_inline_death_record_trips_the_enforced_step() {
     let (_dir, cas_dir) = project_with_worker();
     let progress = super::loop_watchdog::LoopProgress::new();
     let _lane = super::loop_watchdog::enforced_daemon_step(
@@ -1298,8 +1298,8 @@ async fn cas_ff42_inline_death_record_trips_the_enforced_step() {
 /// cas-ff42 review M: a death record job that panics reports nothing. Its
 /// exit is settled without a death instead of staying `recording`, so its
 /// group and the sweep's hold on that worker are released.
-#[tokio::test]
-async fn cas_ff42_a_panicked_death_record_does_not_hold_its_exit_forever() {
+// app-test #[tokio::test]
+pub async fn cas_ff42_a_panicked_death_record_does_not_hold_its_exit_forever() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.relay_jobs.death_record_override = Some(|_, _, _, _, _, _, _, _| panic!("record job panicked"));
@@ -1332,8 +1332,8 @@ async fn cas_ff42_a_panicked_death_record_does_not_hold_its_exit_forever() {
 /// enforced PTY exchange (C6): the stale mark and death record, the reap and
 /// worktree check, and the boot-time spawn notice all run as jobs. The exit is
 /// then recorded, cleaned and relayed in that order.
-#[tokio::test]
-async fn cas_58a3_worker_exit_writes_nothing_inside_the_enforced_step() {
+// app-test #[tokio::test]
+pub async fn cas_58a3_worker_exit_writes_nothing_inside_the_enforced_step() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.queue_jobs.store(&cas_dir).unwrap();
@@ -1421,8 +1421,8 @@ async fn cas_58a3_worker_exit_writes_nothing_inside_the_enforced_step() {
 
 /// cas-58a3: recorded, then crashed, then relayed. While the crashed
 /// worker's cleanup still runs, its exit stays recording and is not relayed.
-#[tokio::test]
-async fn cas_58a3_an_exit_waits_for_its_crash_cleanup_before_it_is_relayed() {
+// app-test #[tokio::test]
+pub async fn cas_58a3_an_exit_waits_for_its_crash_cleanup_before_it_is_relayed() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.relay_jobs.crash_cleanup_override = Some(|_| {
@@ -1476,8 +1476,8 @@ async fn cas_58a3_an_exit_waits_for_its_crash_cleanup_before_it_is_relayed() {
 /// cas-58a3 N1: a death group's result handled before a death record's
 /// result in the same drained batch must not settle that record's exit as
 /// vanished (take() frees the whole batch's keys before applying them).
-#[tokio::test]
-async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
+// app-test #[tokio::test]
+pub async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
     use super::relay_jobs::RelayOutput;
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1529,8 +1529,8 @@ async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
 /// cas-58a3 review H1: a respawn or named spawn of a crashed worker's name
 /// waits until that worker's late reap and worktree check are applied;
 /// otherwise the old worker's cleanup would act on the new one.
-#[tokio::test]
-async fn cas_58a3_a_respawn_waits_for_the_crashed_workers_cleanup() {
+// app-test #[tokio::test]
+pub async fn cas_58a3_a_respawn_waits_for_the_crashed_workers_cleanup() {
     static RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1605,8 +1605,8 @@ async fn cas_58a3_a_respawn_waits_for_the_crashed_workers_cleanup() {
 /// cas-58a3 review L-a: two crash cleanups of the same worker (the boot
 /// failure path and the PTY exit both mark it) each hold the name; the first
 /// to finish does not release it while the second is still pending.
-#[test]
-fn cas_58a3_a_name_stays_reserved_while_another_cleanup_of_it_is_pending() {
+// app-test #[test]
+pub fn cas_58a3_a_name_stays_reserved_while_another_cleanup_of_it_is_pending() {
     use crate::factory::app::render_and_ops::epic_workers::CrashCleanupOutcome;
     let (_dir, cas_dir) = project_with_worker();
     let mut app = crate::factory::app::FactoryApp::for_test_at(cas_dir);
@@ -1621,8 +1621,8 @@ fn cas_58a3_a_name_stays_reserved_while_another_cleanup_of_it_is_pending() {
 
 /// cas-58a3 review M1: a death record job that panics still lets the crashed
 /// worker's reap run, and the exit is released by the cleanup, not lost.
-#[tokio::test]
-async fn cas_58a3_a_panicked_death_record_still_runs_the_crash_cleanup() {
+// app-test #[tokio::test]
+pub async fn cas_58a3_a_panicked_death_record_still_runs_the_crash_cleanup() {
     static CLEANED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1648,8 +1648,8 @@ async fn cas_58a3_a_panicked_death_record_still_runs_the_crash_cleanup() {
 
 /// cas-58a3 review M1: a cleanup job that keeps panicking is retried, then
 /// given up loudly; the name and exit are released instead of held forever.
-#[tokio::test]
-async fn cas_58a3_a_cleanup_that_keeps_failing_is_given_up_and_releases_the_name() {
+// app-test #[tokio::test]
+pub async fn cas_58a3_a_cleanup_that_keeps_failing_is_given_up_and_releases_the_name() {
     static TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1710,9 +1710,9 @@ fn worktree_fixture(worker: &str) -> (tempfile::TempDir, crate::worktree::Worktr
 /// cas-58a3 review M2 control: the old shape, reaping and checking the
 /// worktree inline in the enforced step, trips the guard. With a tracked
 /// worktree the inline path reaches the store, so the proof below is real.
-#[tokio::test]
-#[should_panic(expected = "enforce mode: move it to the jobs lane")]
-async fn cas_58a3_inline_crash_cleanup_trips_the_enforced_step() {
+// app-test #[tokio::test]
+// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+pub async fn cas_58a3_inline_crash_cleanup_trips_the_enforced_step() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     let (_repo, manager) = worktree_fixture(relay_worker());
@@ -1731,8 +1731,8 @@ async fn cas_58a3_inline_crash_cleanup_trips_the_enforced_step() {
 /// worktree, the exit path still does nothing inside the enforced step; the
 /// group is then reaped and the clean worktree reclaimed off the loop.
 #[cfg(target_os = "linux")]
-#[tokio::test]
-async fn cas_58a3_exit_reaps_the_group_and_worktree_off_the_enforced_step() {
+// app-test #[tokio::test]
+pub async fn cas_58a3_exit_reaps_the_group_and_worktree_off_the_enforced_step() {
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.queue_jobs.store(&cas_dir).unwrap();
@@ -1810,8 +1810,8 @@ async fn cas_58a3_exit_reaps_the_group_and_worktree_off_the_enforced_step() {
 /// cas-e1d3: a finished work-event answer whose client is gone is dropped on
 /// the next loop pass, even when no Commander client is connected. It used to
 /// wait in the job runtime until some client reconnected.
-#[tokio::test]
-async fn e1d3_finished_work_event_answer_without_a_client_is_dropped() {
+// app-test #[tokio::test]
+pub async fn e1d3_finished_work_event_answer_without_a_client_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
@@ -1836,8 +1836,8 @@ async fn e1d3_finished_work_event_answer_without_a_client_is_dropped() {
 
 /// cas-5f88: kill the real launch retry owner after observing its second
 /// request. Only the daemon's scheduled pass can then start the verifier.
-#[tokio::test]
-async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
+// app-test #[tokio::test]
+pub async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     use cas_store::AgentStore;
     use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -2044,8 +2044,8 @@ esac
 /// (gabber: 492 of 919 slow relay holds came on ticks with no event). An
 /// unchanged blocked task is now reconciled once, again when its row
 /// changes, and on the recheck interval.
-#[tokio::test]
-async fn cas_1be6_unchanged_blocked_task_is_not_reconciled_every_tick() {
+// app-test #[tokio::test]
+pub async fn cas_1be6_unchanged_blocked_task_is_not_reconciled_every_tick() {
     let (_dir, cas_dir) = project_with_worker();
     let tasks = crate::store::open_task_store_local(&cas_dir).unwrap();
     let mut blocked = cas_types::Task::new("cas-b10c".into(), "blocked work".into());

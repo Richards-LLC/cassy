@@ -4,8 +4,8 @@ use super::lifecycle::{WorkerAttentionRelayOutcome, enqueue_merge_queue_ejection
 use crate::store::{open_agent_store, open_prompt_queue_store, open_task_store};
 use cas_types::{Agent, AgentRole, AgentStatus, Task};
 
-#[test]
-fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
+// app-test #[test]
+pub fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
     let home = tempfile::TempDir::new().unwrap();
     let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
         ("HOME", Some(home.path().to_str().unwrap())),
@@ -72,8 +72,8 @@ fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
     );
 }
 
-#[test]
-fn ct2_p3_dead_owner_notice_rerouted() {
+// app-test #[test]
+pub fn ct2_p3_dead_owner_notice_rerouted() {
     let _env =
         crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "ended-session")]);
     let temp = tempfile::TempDir::new().unwrap();
@@ -176,8 +176,8 @@ fn ct2_p3_dead_owner_notice_rerouted() {
     assert!(alerts.iter().all(|r| r.factory_session.as_deref() == Some("connected-observer-session")));
 }
 
-#[test]
-fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
+// app-test #[test]
+pub fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
     let _env =
         crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "old-session")]);
     let temp = tempfile::TempDir::new().unwrap();

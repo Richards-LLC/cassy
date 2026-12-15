@@ -671,7 +671,7 @@ pub fn task_delivery_ref(
 ///
 /// Branch tips are resolved by the caller so tests stay pure and production
 /// can consult the live repository immediately before constructing the wake.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn supervisor_actionable_state(
     data: &DirectorData,
     focused_epic_id: Option<&str>,
@@ -1319,7 +1319,7 @@ pub struct DirectorEventDetector {
     observed_transcript_fingerprints: HashMap<std::path::PathBuf, TranscriptFingerprint>,
     /// Requests the daemon has not collected yet.
     health_probe_requests: Vec<WorkerHealthRequest>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) stall_probe_count: usize,
     /// Transcript/tool evidence remains activity after a call closes.
     observed_worker_activity: HashMap<String, DateTime<chrono::Utc>>,
@@ -1441,7 +1441,7 @@ impl DirectorEventDetector {
             health_probes_in_flight: HashSet::new(),
             observed_transcript_fingerprints: HashMap::new(),
             health_probe_requests: Vec::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             stall_probe_count: 0,
             observed_worker_activity: HashMap::new(),
             stall_threshold_secs: cas_factory::DEFAULT_STALL_THRESHOLD_SECS,
@@ -1532,7 +1532,7 @@ impl DirectorEventDetector {
     /// (cas-09d0) Test-only seam: inject synthetic transcript ages instead of
     /// resolving them via real `/proc` + filesystem I/O. See
     /// `transcript_age_override` field doc.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_transcript_age_override(&mut self, ages: HashMap<String, Option<Duration>>) {
         self.transcript_age_override = Some(ages);
     }
@@ -1540,7 +1540,7 @@ impl DirectorEventDetector {
     /// (cas-ab80) Test-only seam: inject harness-specific transcript fresh
     /// windows alongside `set_transcript_age_override`. Production uses
     /// `activity_fresh_window(cli)` from the resolved worker.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_transcript_window_override(&mut self, windows: HashMap<String, Duration>) {
         self.transcript_window_override = Some(windows);
     }
@@ -1550,14 +1550,14 @@ impl DirectorEventDetector {
     /// an outstanding call suppresses the stall alert regardless of how
     /// stale the (overridden) transcript age is — without needing a real
     /// JSONL fixture file.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_transcript_in_flight_override(&mut self, in_flight: HashMap<String, bool>) {
         self.transcript_in_flight_override = Some(in_flight);
     }
 
     /// (cas-9bf6) Test-only seam: inject the `worker_status` execution
     /// evidence (executing, HEAD commit age) the stall probe consults.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_worker_evidence_override(
         &mut self,
         evidence: HashMap<String, (bool, Option<Duration>)>,
@@ -1650,7 +1650,7 @@ impl DirectorEventDetector {
             }
             return cached_verdict;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         { self.stall_probe_count += 1; }
         let report = run_worker_health_probe(self.cas_root.as_deref(), &request);
         Some(self.apply_worker_health_report(report))
@@ -1730,7 +1730,7 @@ impl DirectorEventDetector {
         now: DateTime<chrono::Utc>,
         threshold_secs: u64,
     ) -> (bool, Option<std::path::PathBuf>) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         { self.stall_probe_count += 1; }
         let Some(overrides) = &self.transcript_age_override else {
             let report = run_worker_health_probe(
@@ -2843,7 +2843,7 @@ fn transcript_confirms_stall_for_path_with_background(
 /// `fresh_window` must come from
 /// [`activity_fresh_window`](integration::DirectorHost::activity_fresh_window)
 /// (or the same constants) so director and is-wedged agree.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn transcript_confirms_stall_for_age(
     age: Option<Duration>,
     fresh_window: Duration,
@@ -2961,6 +2961,6 @@ pub fn worker_has_pending_reminder(
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "events_tests/tests.rs"]
 mod tests;

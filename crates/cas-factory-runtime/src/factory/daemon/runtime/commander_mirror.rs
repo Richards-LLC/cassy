@@ -145,15 +145,15 @@ pub struct MirrorScanState {
     pub(super) operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
     pub(super) pending_operator_receipts: HashSet<i64>,
     pub(super) finished_operator_receipts: Vec<i64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     transcript_reads: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resolution_scans: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     unresolved_warnings: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     receipt_reads: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     poll_clock: Option<std::time::Instant>,
 }
 
@@ -170,7 +170,7 @@ pub(super) struct RolloutOwnership {
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
     ids: HashSet<i64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     bytes_read: u64,
 }
 
@@ -207,7 +207,7 @@ pub(super) fn codex_rollout_owns_recipient(
         let Ok(bytes) = reader.read_line(&mut line) else { break };
         if bytes == 0 || !line.ends_with('\n') { break; }
         cursor.offset += bytes as u64;
-        #[cfg(test)] { cursor.bytes_read += bytes as u64; }
+        #[cfg(any(test, feature = "test-support"))] { cursor.bytes_read += bytes as u64; }
         if !line.contains("[cas #") { continue; }
         let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
         if value.get("type").and_then(Value::as_str) != Some("response_item")
@@ -268,7 +268,7 @@ pub(super) fn scan_supervisor_replies(
 ) {
     state.turns.scan(root, project_path, session, queue, agents);
     let now = Instant::now();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let now = state.poll_clock.unwrap_or(now);
     // Inbox reads and explicit answers can settle a message in another
     // process. Publish those durable changes to connected devices as well as
@@ -279,7 +279,7 @@ pub(super) fn scan_supervisor_replies(
             continue;
         }
         state.receipt_next_poll.remove(&id);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         { state.receipt_reads += 1; }
         let row = match queue.queued_prompt(id) {
             Ok(row) => row,
@@ -392,7 +392,7 @@ pub(super) fn scan_supervisor_replies(
             .map(|cursor| cursor.path.clone())
             .or_else(|| {
                 if miss_held { return None; }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 { state.resolution_scans += 1; }
                 // cas-4735: eagerly registered factory Codex ids are synthetic.
                 // Never cache a same-cwd guess before this pane's rollout exists.
@@ -424,7 +424,7 @@ pub(super) fn scan_supervisor_replies(
                     "commander mirror: supervisor transcript not found; its pane answers cannot reach Commander"
                 );
                 state.unresolved_warned.insert(agent.id.clone(), source.clone());
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     state.unresolved_warnings += 1;
                 }
@@ -458,7 +458,7 @@ pub(super) fn scan_supervisor_replies(
         }) {
             continue;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             state.transcript_reads += 1;
         }
@@ -618,7 +618,7 @@ pub(super) fn scan_supervisor_replies(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn mirror_supervisor_replies(
     root: &Path,
     project_path: &Path,
@@ -639,5 +639,5 @@ fn mirror_supervisor_replies(
     );
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;

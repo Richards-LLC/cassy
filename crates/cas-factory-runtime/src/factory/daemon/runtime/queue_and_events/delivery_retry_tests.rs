@@ -11,8 +11,8 @@ use super::{
 // -----------------------------------------------------------------------
 
 
-#[test]
-fn gh_751_non_acking_claude_dispatch_has_bounded_exponential_redelivery() {
+// app-test #[test]
+pub fn gh_751_non_acking_claude_dispatch_has_bounded_exponential_redelivery() {
     let start = chrono::DateTime::parse_from_rfc3339("2026-09-08T14:00:00Z")
         .unwrap()
         .with_timezone(&chrono::Utc);
@@ -58,8 +58,8 @@ fn gh_751_non_acking_claude_dispatch_has_bounded_exponential_redelivery() {
     );
 }
 
-#[test]
-fn a_completed_turn_bypasses_redelivery_cooldown_but_not_terminal_guards() {
+// app-test #[test]
+pub fn a_completed_turn_bypasses_redelivery_cooldown_but_not_terminal_guards() {
     let start = chrono::DateTime::parse_from_rfc3339("2026-09-08T14:00:00Z")
         .unwrap()
         .with_timezone(&chrono::Utc);
@@ -96,8 +96,8 @@ fn a_completed_turn_bypasses_redelivery_cooldown_but_not_terminal_guards() {
 /// pending, so `process_prompt_queue` re-selects it on EVERY 100ms poll.
 /// Before this fix each of those passes re-delivered — ~50 byte-identical
 /// blocks in one supervisor turn, and 9+ waves across the session.
-#[test]
-fn repeated_nudge_ticks_deliver_one_unanswered_transition_once_per_interval() {
+// app-test #[test]
+pub fn repeated_nudge_ticks_deliver_one_unanswered_transition_once_per_interval() {
     let interval = LIFECYCLE_RENUDGE_INTERVAL;
     let poll = std::time::Duration::from_millis(100);
     let start = std::time::Instant::now();
@@ -141,8 +141,8 @@ fn repeated_nudge_ticks_deliver_one_unanswered_transition_once_per_interval() {
 /// who never comes back had no terminal state at all. Drives the real
 /// cadence across a simulated 60-minute absence and asserts the row stops
 /// retrying at a bounded budget and lands on the failure arm.
-#[test]
-fn a_relay_whose_supervisor_never_returns_ends_as_a_failure_not_a_zombie() {
+// app-test #[test]
+pub fn a_relay_whose_supervisor_never_returns_ends_as_a_failure_not_a_zombie() {
     let start = std::time::Instant::now();
     let poll = std::time::Duration::from_millis(100);
     let ticks = (LIFECYCLE_RENUDGE_INTERVAL.as_millis() as u64 * 60) / poll.as_millis() as u64;
@@ -282,8 +282,8 @@ fn replay_drain_unsurfaced_announcements(
     announcements
 }
 
-#[test]
-fn a_never_surfaced_row_logs_once_per_retry_not_once_per_poll() {
+// app-test #[test]
+pub fn a_never_surfaced_row_logs_once_per_retry_not_once_per_poll() {
     // The measured incident window: 30 minutes at the production 100ms poll.
     let before = replay_drain_unsurfaced_announcements(30, 100, false);
     let after = replay_drain_unsurfaced_announcements(30, 100, true);
@@ -310,8 +310,8 @@ fn a_never_surfaced_row_logs_once_per_retry_not_once_per_poll() {
 /// the logs proportionally worse. Post-fix it is a function of the RETRY
 /// BUDGET, which is a deliberate policy number. Halving the poll interval
 /// doubles the pre-fix count and leaves the post-fix count untouched.
-#[test]
-fn the_log_volume_stops_being_a_function_of_the_poll_interval() {
+// app-test #[test]
+pub fn the_log_volume_stops_being_a_function_of_the_poll_interval() {
     let slow_before = replay_drain_unsurfaced_announcements(30, 200, false);
     let fast_before = replay_drain_unsurfaced_announcements(30, 100, false);
     let slow_after = replay_drain_unsurfaced_announcements(30, 200, true);
@@ -332,8 +332,8 @@ fn the_log_volume_stops_being_a_function_of_the_poll_interval() {
 /// The bound is not merely small — it is a CONSTANT. Doubling how long the
 /// recipient stays stuck must not buy a single extra log line, which is
 /// what makes the 464MB log day impossible rather than merely unlikely.
-#[test]
-fn the_log_bound_does_not_grow_with_how_long_a_row_stays_stuck() {
+// app-test #[test]
+pub fn the_log_bound_does_not_grow_with_how_long_a_row_stays_stuck() {
     let half_hour = replay_drain_unsurfaced_announcements(30, 100, true);
     let all_day = replay_drain_unsurfaced_announcements(24 * 60, 100, true);
     assert_eq!(
@@ -348,8 +348,8 @@ fn the_log_bound_does_not_grow_with_how_long_a_row_stays_stuck() {
 /// The bound must never pre-empt a real delivery: an acknowledged relay
 /// stops as acknowledged, and a relay inside its budget keeps its normal
 /// deliver/cooldown behaviour.
-#[test]
-fn the_retry_bound_does_not_pre_empt_delivery_or_acknowledgement() {
+// app-test #[test]
+pub fn the_retry_bound_does_not_pre_empt_delivery_or_acknowledgement() {
     let now = std::time::Instant::now();
     assert_eq!(
         lifecycle_redelivery_decision(true, None, now, LIFECYCLE_RENUDGE_INTERVAL, 999),
@@ -371,8 +371,8 @@ fn the_retry_bound_does_not_pre_empt_delivery_or_acknowledgement() {
 
 /// The first pass always delivers: the fix throttles RETRIES, it must not
 /// add latency to the push cas-f02b exists to provide.
-#[test]
-fn a_transitions_first_delivery_is_never_delayed() {
+// app-test #[test]
+pub fn a_transitions_first_delivery_is_never_delayed() {
     assert_eq!(
         lifecycle_redelivery_decision(
             false,
@@ -389,8 +389,8 @@ fn a_transitions_first_delivery_is_never_delayed() {
 /// Acknowledgement is terminal, not another cooldown: the live storm
 /// continued through an explicit `message_ack` of the exact notification
 /// ids, then through the triggering task being closed.
-#[test]
-fn acknowledged_transitions_stop_being_redelivered_forever() {
+// app-test #[test]
+pub fn acknowledged_transitions_stop_being_redelivered_forever() {
     let start = std::time::Instant::now();
     for elapsed in [
         std::time::Duration::ZERO,
@@ -414,8 +414,8 @@ fn acknowledged_transitions_stop_being_redelivered_forever() {
 /// The throttle is keyed per row, so two genuinely distinct transitions
 /// parked in the same tick both reach the supervisor. Batching them into
 /// one would trade a storm for a silent drop.
-#[test]
-fn distinct_transitions_do_not_share_a_cooldown() {
+// app-test #[test]
+pub fn distinct_transitions_do_not_share_a_cooldown() {
     let now = std::time::Instant::now();
     let mut attempts: std::collections::HashMap<i64, std::time::Instant> =
         std::collections::HashMap::new();
@@ -454,8 +454,8 @@ fn distinct_transitions_do_not_share_a_cooldown() {
 // -----------------------------------------------------------------------
 
 
-#[test]
-fn claude_reaction_consumes_without_explicit_message_ack() {
+// app-test #[test]
+pub fn claude_reaction_consumes_without_explicit_message_ack() {
     assert!(deferred_inbox_reaction_consumes(true, true));
     assert!(
         !deferred_inbox_reaction_consumes(true, false),
@@ -596,8 +596,8 @@ fn replay_pending_inbox_row(
 /// supervisor wake rows), so a row pending for 13 minutes was re-appended
 /// once per harness drain — the file was observed rewritten with fresh
 /// timestamps every ~2s.
-#[test]
-fn a_pending_worker_inbox_row_is_injected_exactly_once_cas_ceae() {
+// app-test #[test]
+pub fn a_pending_worker_inbox_row_is_injected_exactly_once_cas_ceae() {
     let thirteen_minutes_ms = 13 * 60 * 1000;
     let before = replay_pending_inbox_row(100, thirteen_minutes_ms, 2_000, false, false, true);
     assert!(
@@ -630,8 +630,8 @@ fn a_pending_worker_inbox_row_is_injected_exactly_once_cas_ceae() {
 /// 11.3 minutes and was re-appended after each inbox drain, so one
 /// notification id landed twice in a single injected batch — and kept being
 /// redelivered after the task it referred to had closed.
-#[test]
-fn a_pending_supervisor_lifecycle_row_stops_duplicating_per_batch_cas_ceae() {
+// app-test #[test]
+pub fn a_pending_supervisor_lifecycle_row_stops_duplicating_per_batch_cas_ceae() {
     let eleven_minutes_ms = 11 * 60 * 1000 + 18_000;
     let before = replay_pending_inbox_row(100, eleven_minutes_ms, 2_000, true, false, true);
     assert!(
@@ -654,8 +654,8 @@ fn a_pending_supervisor_lifecycle_row_stops_duplicating_per_batch_cas_ceae() {
 /// The fix throttles REPEATS. A row nobody has written yet must go out on
 /// the very next poll — cas-f02b/cas-45c4 exist to remove exactly that
 /// latency, and the AC forbids trading a storm for a silent stall.
-#[test]
-fn the_first_delivery_of_a_worker_row_is_never_delayed_cas_ceae() {
+// app-test #[test]
+pub fn the_first_delivery_of_a_worker_row_is_never_delayed_cas_ceae() {
     assert_eq!(
         deferred_inbox_outcome(false, false, UrgentWakeOutcome::Unobserved),
         DeferredInboxOutcome::Deliver,
@@ -675,8 +675,8 @@ fn the_first_delivery_of_a_worker_row_is_never_delayed_cas_ceae() {
 /// An unread copy still in the file means the recipient has NOT seen the
 /// message: the row must stay pending (so the pane wake can still fire)
 /// rather than being consumed as delivered.
-#[test]
-fn an_unread_inbox_copy_keeps_its_row_pending_cas_ceae() {
+// app-test #[test]
+pub fn an_unread_inbox_copy_keeps_its_row_pending_cas_ceae() {
     assert_eq!(
         deferred_inbox_outcome(true, true, UrgentWakeOutcome::Unobserved),
         DeferredInboxOutcome::StillPending,
@@ -703,8 +703,8 @@ fn an_unread_inbox_copy_keeps_its_row_pending_cas_ceae() {
 /// own pending-message store) and consumed the row on that alone. The
 /// recipient stayed parked and the message was never surfaced — worst case
 /// 2.5 hours, cleared only by an urgent interrupt.
-#[test]
-fn a_drained_but_unsurfaced_copy_must_not_consume_its_row_cas_ef14() {
+// app-test #[test]
+pub fn a_drained_but_unsurfaced_copy_must_not_consume_its_row_cas_ef14() {
     assert_eq!(
         deferred_inbox_outcome(true, false, UrgentWakeOutcome::Unobserved),
         DeferredInboxOutcome::DrainedAwaitingWake,
@@ -728,8 +728,8 @@ fn a_drained_but_unsurfaced_copy_must_not_consume_its_row_cas_ef14() {
 /// ONE inbox copy (GH #124 stays fixed) while refusing to terminalize the
 /// row (GH #139 is fixed). Silent limbo is what the pane nudge, retried on
 /// the cadence, then resolves.
-#[test]
-fn a_silent_recipient_gets_one_copy_and_keeps_its_row_pending_cas_ef14() {
+// app-test #[test]
+pub fn a_silent_recipient_gets_one_copy_and_keeps_its_row_pending_cas_ef14() {
     let ten_minutes_ms = 10 * 60 * 1_000;
     let stalled = replay_pending_inbox_row(100, ten_minutes_ms, 2_000, false, true, false);
     assert_eq!(

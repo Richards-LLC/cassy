@@ -79,12 +79,12 @@ pub fn decide_pane_size(
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn phone_viewer_cannot_shrink_the_operators_dashboard_pane() {
+    // app-test #[test]
+    pub fn phone_viewer_cannot_shrink_the_operators_dashboard_pane() {
         let decision = decide_pane_size(Some((203, 44)), [(46, 33)]).expect("a decision");
 
         assert_eq!((decision.cols, decision.rows), (203, 44));
@@ -92,8 +92,8 @@ mod tests {
         assert!(decision.refused_viewer_shrink);
     }
 
-    #[test]
-    fn remote_only_session_is_driven_by_its_viewers() {
+    // app-test #[test]
+    pub fn remote_only_session_is_driven_by_its_viewers() {
         let decision = decide_pane_size(None, [(120, 40), (46, 33)]).expect("a decision");
 
         assert_eq!((decision.cols, decision.rows), (46, 33));
@@ -101,16 +101,16 @@ mod tests {
         assert!(!decision.refused_viewer_shrink);
     }
 
-    #[test]
-    fn a_viewer_at_or_above_the_local_size_is_not_a_refusal() {
+    // app-test #[test]
+    pub fn a_viewer_at_or_above_the_local_size_is_not_a_refusal() {
         let decision = decide_pane_size(Some((203, 44)), [(203, 44), (400, 90)]).expect("decision");
 
         assert_eq!((decision.cols, decision.rows), (203, 44));
         assert!(!decision.refused_viewer_shrink);
     }
 
-    #[test]
-    fn a_viewer_narrower_in_only_one_axis_is_still_refused() {
+    // app-test #[test]
+    pub fn a_viewer_narrower_in_only_one_axis_is_still_refused() {
         let wide_but_short = decide_pane_size(Some((203, 44)), [(400, 20)]).expect("a decision");
         assert!(wide_but_short.refused_viewer_shrink);
         assert_eq!((wide_but_short.cols, wide_but_short.rows), (203, 44));
@@ -119,8 +119,8 @@ mod tests {
         assert!(narrow_but_tall.refused_viewer_shrink);
     }
 
-    #[test]
-    fn the_smallest_viewer_takes_over_when_the_dashboard_detaches() {
+    // app-test #[test]
+    pub fn the_smallest_viewer_takes_over_when_the_dashboard_detaches() {
         let attached = decide_pane_size(Some((203, 44)), [(46, 33)]).expect("a decision");
         let detached = decide_pane_size(None, [(46, 33)]).expect("a decision");
 
@@ -128,8 +128,8 @@ mod tests {
         assert_eq!((detached.cols, detached.rows), (46, 33));
     }
 
-    #[test]
-    fn zero_sized_reports_are_ignored_rather_than_collapsing_the_pane() {
+    // app-test #[test]
+    pub fn zero_sized_reports_are_ignored_rather_than_collapsing_the_pane() {
         let local_zero = decide_pane_size(Some((0, 0)), [(120, 40)]).expect("a decision");
         assert_eq!((local_zero.cols, local_zero.rows), (120, 40));
         assert_eq!(local_zero.authority, PaneSizeAuthority::Viewer);
@@ -138,8 +138,8 @@ mod tests {
         assert_eq!((viewer_zero.cols, viewer_zero.rows), (120, 40));
     }
 
-    #[test]
-    fn nothing_attached_leaves_the_pane_alone() {
+    // app-test #[test]
+    pub fn nothing_attached_leaves_the_pane_alone() {
         assert!(decide_pane_size(None, []).is_none());
         assert!(decide_pane_size(None, [(0, 10), (10, 0)]).is_none());
     }

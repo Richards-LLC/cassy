@@ -1,8 +1,8 @@
 use crate::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use super::*;
 
-#[test]
-fn ct2_p1_director_nudge_is_measurable() {
+// app-test #[test]
+pub fn ct2_p1_director_nudge_is_measurable() {
     let temp = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let start = chrono::Utc::now();
@@ -30,8 +30,8 @@ fn ct2_p1_director_nudge_is_measurable() {
     assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
 }
 
-#[test]
-fn missing_team_path_triggers_fallback_but_other_errors_do_not() {
+// app-test #[test]
+pub fn missing_team_path_triggers_fallback_but_other_errors_do_not() {
     let missing = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound))
         .context("write supervisor inbox");
     assert!(teams_path_missing(&missing));
@@ -40,8 +40,8 @@ fn missing_team_path_triggers_fallback_but_other_errors_do_not() {
     )));
 }
 
-#[test]
-fn missing_team_tree_incident_is_durable_deduped_and_names_the_path() {
+// app-test #[test]
+pub fn missing_team_tree_incident_is_durable_deduped_and_names_the_path() {
     let temp = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let team_dir = temp.path().join(".claude/teams/live-session");
@@ -71,8 +71,8 @@ fn commander_attribution() -> crate::factory::protocol::MessageAttribution {
 /// cas-f65d: exercise the exact transport adapters called by each daemon
 /// client handler. Both must produce the same shared control value for both
 /// additive verbs, while legacy Interrupt remains outside this dispatcher.
-#[test]
-fn gui_and_websocket_route_commander_controls_through_one_dispatch_contract() {
+// app-test #[test]
+pub fn gui_and_websocket_route_commander_controls_through_one_dispatch_contract() {
     use crate::factory::protocol::ClientMessage;
 
     let controls = [
@@ -118,8 +118,8 @@ fn gui_and_websocket_route_commander_controls_through_one_dispatch_contract() {
 /// `operator_verified`. Any other client (the GUI socket, or a WebSocket
 /// without the relay token) asserting it with invented device and
 /// credential ids is stored unverified and Unattributed.
-#[test]
-fn cas_ca22_forged_operator_verified_frame_is_stored_unverified() {
+// app-test #[test]
+pub fn cas_ca22_forged_operator_verified_frame_is_stored_unverified() {
     use crate::factory::protocol::ClientMessage;
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -194,8 +194,8 @@ fn cas_ca22_forged_operator_verified_frame_is_stored_unverified() {
 /// cas-2109: a refused Commander send used to leave no daemon log line,
 /// only the phone's "Not sent". It now warns with client_ref, target and
 /// the error.
-#[tokio::test(flavor = "current_thread")]
-async fn refused_commander_send_is_logged_with_client_ref_target_and_error_cas_2109() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn refused_commander_send_is_logged_with_client_ref_target_and_error_cas_2109() {
     struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
     impl std::io::Write for Capture {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -241,8 +241,8 @@ async fn refused_commander_send_is_logged_with_client_ref_target_and_error_cas_2
     assert!(line.contains("999999"), "names the error ({error:#}): {line}");
 }
 
-#[test]
-fn codex_recipient_always_pty_even_under_teams() {
+// app-test #[test]
+pub fn codex_recipient_always_pty_even_under_teams() {
     // AC1: a Codex recipient is PTY-delivered even when the supervisor runs
     // native Agent Teams (teams_active = true). This is the core bug fix.
     assert_eq!(
@@ -255,8 +255,8 @@ fn codex_recipient_always_pty_even_under_teams() {
     );
 }
 
-#[test]
-fn claude_recipient_uses_inbox_when_teams_active_else_pty() {
+// app-test #[test]
+pub fn claude_recipient_uses_inbox_when_teams_active_else_pty() {
     // AC3: Claude teammates still go through the team inbox under teams...
     assert_eq!(
         choose_channel(SupervisorCli::Claude, true),
@@ -269,8 +269,8 @@ fn claude_recipient_uses_inbox_when_teams_active_else_pty() {
     );
 }
 
-#[test]
-fn readiness_gate_required_exactly_for_pty_delivery() {
+// app-test #[test]
+pub fn readiness_gate_required_exactly_for_pty_delivery() {
     // Codex always PTY → always gated (note b: first message was dropped
     // during codex startup because the gate was skipped under teams).
     assert!(requires_pty_readiness_gate(SupervisorCli::Codex, true));
@@ -286,8 +286,8 @@ fn readiness_gate_required_exactly_for_pty_delivery() {
 /// a PTY that will swallow it. The Claude-under-teams recipient keeps
 /// direct delivery (inbox file write — durable by construction), which is
 /// why the same assignment woke a claude worker and lost 2/2 codex ones.
-#[test]
-fn durable_director_prompt_queues_when_pty_pane_is_not_ready() {
+// app-test #[test]
+pub fn durable_director_prompt_queues_when_pty_pane_is_not_ready() {
     assert_eq!(
         route_director_prompt(DeliveryChannel::Pty, false, true),
         DirectorPromptRoute::DurableQueue
@@ -313,8 +313,8 @@ fn durable_director_prompt_queues_when_pty_pane_is_not_ready() {
 /// durable queue as a real, pending, retryable row addressed to that
 /// worker — not dropped. `process_prompt_queue` then delivers it over the
 /// Codex PTY (with framing) once the pane is ready.
-#[test]
-fn assignment_wakeup_for_an_unready_codex_worker_lands_on_the_durable_queue() {
+// app-test #[test]
+pub fn assignment_wakeup_for_an_unready_codex_worker_lands_on_the_durable_queue() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
 
@@ -370,8 +370,8 @@ fn assignment_wakeup_for_an_unready_codex_worker_lands_on_the_durable_queue() {
 /// GH #682: a direct director delivery and a durable wake-time flush share
 /// the same fresh task-state lookup. A task can close after event
 /// revalidation but before either transport writes the assignment.
-#[test]
-fn terminal_assignment_is_suppressed_at_the_final_transport_boundary() {
+// app-test #[test]
+pub fn terminal_assignment_is_suppressed_at_the_final_transport_boundary() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let task_store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -391,8 +391,8 @@ fn terminal_assignment_is_suppressed_at_the_final_transport_boundary() {
     );
 }
 
-#[test]
-fn started_assignment_is_suppressed_for_the_current_worker_at_transport() {
+// app-test #[test]
+pub fn started_assignment_is_suppressed_for_the_current_worker_at_transport() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let task_store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -452,8 +452,8 @@ fn director_data_fixture() -> crate::factory::director::DirectorData {
 /// cas-ae6d: a durable prompt whose direct attempt failed or was deferred
 /// (composer dirty) must be re-queued — the director lane has no retry of
 /// its own and the event detector will never re-emit the assignment.
-#[test]
-fn failed_durable_director_prompt_falls_back_to_the_queue() {
+// app-test #[test]
+pub fn failed_durable_director_prompt_falls_back_to_the_queue() {
     assert!(needs_durable_followup(false, true));
     assert!(!needs_durable_followup(true, true));
     assert!(!needs_durable_followup(false, false));
@@ -463,8 +463,8 @@ fn failed_durable_director_prompt_falls_back_to_the_queue() {
 /// cas-ae6d: the enqueue-failure path must not launder a delivered-looking
 /// PTY write into an unready pane as a real delivery — `Mux::inject`
 /// returns Delivered on write success, not on the harness reading it.
-#[test]
-fn write_into_a_known_unready_pane_is_not_a_landed_delivery() {
+// app-test #[test]
+pub fn write_into_a_known_unready_pane_is_not_a_landed_delivery() {
     assert!(!durable_delivery_landed(true, true));
     assert!(durable_delivery_landed(true, false));
     assert!(!durable_delivery_landed(false, false));
@@ -474,8 +474,8 @@ fn write_into_a_known_unready_pane_is_not_a_landed_delivery() {
     ));
 }
 
-#[test]
-fn pty_framing_keys_on_codex_recipient_not_teams_mode() {
+// app-test #[test]
+pub fn pty_framing_keys_on_codex_recipient_not_teams_mode() {
     // Codex recipient → framed in EVERY factory (incl. codex-only / teams=None),
     // because the codex prompt (cas-83c8) keys on the literal prefix.
     assert!(pty_payload_needs_framing(SupervisorCli::Codex));
@@ -491,16 +491,16 @@ fn pty_framing_keys_on_codex_recipient_not_teams_mode() {
 /// real TUI textbox). See the doc comment on `pty_payload_needs_framing`
 /// for the full reasoning trail (this was revised once already after
 /// checking the actual mechanism — don't re-flip without re-checking).
-#[test]
-fn pty_framing_does_not_apply_to_grok() {
+// app-test #[test]
+pub fn pty_framing_does_not_apply_to_grok() {
     assert!(!pty_payload_needs_framing(SupervisorCli::Grok));
 }
 
 /// cas-6257: the queue-bookkeeping contract. A successful handoff marks the
 /// row processed; a FAILED handoff never does — it is retryable while the
 /// target is live, or abandoned only when the target is gone.
-#[test]
-fn queued_delivery_marks_processed_only_after_successful_handoff() {
+// app-test #[test]
+pub fn queued_delivery_marks_processed_only_after_successful_handoff() {
     // Success → always MarkProcessed regardless of pane/current flags.
     for pane_known in [true, false] {
         for is_current in [true, false] {
@@ -513,8 +513,8 @@ fn queued_delivery_marks_processed_only_after_successful_handoff() {
     }
 }
 
-#[test]
-fn queued_delivery_failure_to_known_pane_is_retryable() {
+// app-test #[test]
+pub fn queued_delivery_failure_to_known_pane_is_retryable() {
     // Inbox write / PTY inject failed but the pane exists → retry, never
     // mark processed (the core "don't falsely advance processed_at" rule).
     assert_eq!(
@@ -527,8 +527,8 @@ fn queued_delivery_failure_to_known_pane_is_retryable() {
     );
 }
 
-#[test]
-fn queued_delivery_failure_to_unknown_pane_retries_only_while_current() {
+// app-test #[test]
+pub fn queued_delivery_failure_to_unknown_pane_retries_only_while_current() {
     // Pane gone but target is still a current session member (mid-spawn) →
     // retry so its first message isn't lost.
     assert_eq!(
@@ -543,8 +543,8 @@ fn queued_delivery_failure_to_unknown_pane_retries_only_while_current() {
     );
 }
 
-#[test]
-fn attribution_uses_literal_sender_prefix() {
+// app-test #[test]
+pub fn attribution_uses_literal_sender_prefix() {
     // Exactly `Message from <sender>: <text>` — the string the codex prompt
     // matches on. No summary interpolation before the colon.
     assert_eq!(
@@ -605,8 +605,8 @@ fn lifecycle_body(transition: &str, new: &str) -> String {
 /// cas-8cbe: the screenshot's two floods — a task_started relay and a
 /// peer copy — reach a pane-typed supervisor as two-line cards that keep
 /// the id and the command that reads the row whole.
-#[test]
-fn routine_supervisor_rows_become_cards_with_their_read_command() {
+// app-test #[test]
+pub fn routine_supervisor_rows_become_cards_with_their_read_command() {
     let worker = cas_store::QueueOrigin::RegisteredAgent { agent_id: "a-1".into() };
     let started = supervisor_row(
         4196665,
@@ -654,8 +654,8 @@ fn routine_supervisor_rows_become_cards_with_their_read_command() {
 
 /// cas-8cbe: decisions, operator turns and anything CAS cannot prove
 /// routine keep their whole body.
-#[test]
-fn decisions_operator_and_unproven_rows_stay_whole() {
+// app-test #[test]
+pub fn decisions_operator_and_unproven_rows_stay_whole() {
     let worker = cas_store::QueueOrigin::RegisteredAgent { agent_id: "a-1".into() };
     let copy = subdir_hooks().peer_copy_text(
         "tender-phoenix-59",
@@ -709,8 +709,8 @@ fn decisions_operator_and_unproven_rows_stay_whole() {
 
 /// cas-ab80: urgent Codex delivery must use the same framing contract as
 /// normal PTY delivery. The shared helper is what both paths call.
-#[test]
-fn frame_pty_payload_frames_codex_with_sender_prefix() {
+// app-test #[test]
+pub fn frame_pty_payload_frames_codex_with_sender_prefix() {
     assert_eq!(
         frame_pty_payload(SupervisorCli::Codex, "supervisor", "stop and re-close"),
         "Message from supervisor: stop and re-close"
@@ -724,8 +724,8 @@ fn frame_pty_payload_frames_codex_with_sender_prefix() {
 /// cas-893c: the idle-nudge fast path only applies to the TeamsInbox
 /// channel — Pty-delivered recipients already got the message the one
 /// way they can read it.
-#[test]
-fn idle_nudge_applies_only_to_teams_inbox_channel() {
+// app-test #[test]
+pub fn idle_nudge_applies_only_to_teams_inbox_channel() {
     assert!(idle_nudge_applies(DeliveryChannel::TeamsInbox));
     assert!(!idle_nudge_applies(DeliveryChannel::Pty));
 }
@@ -766,8 +766,8 @@ fn idle_nudge_applies_only_to_teams_inbox_channel() {
 /// and false of the real binary, and it steered three months of
 /// investigation away from the actual line. A harness-behavior claim is
 /// only as good as the harness it was measured against.
-#[test]
-fn idle_nudge_fires_only_for_claude_teams_recipients() {
+// app-test #[test]
+pub fn idle_nudge_fires_only_for_claude_teams_recipients() {
     for harness in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Grok] {
         for teams_active in [true, false] {
             let channel = choose_channel(harness, teams_active);
@@ -786,8 +786,8 @@ fn idle_nudge_fires_only_for_claude_teams_recipients() {
 /// PTY exactly ONCE per message. Double-typing an idle Codex pane is not a
 /// harmless retry — before the `inject_prompt` framing fix it compounded
 /// the stuck-draft wedge, and after it, it would submit the message twice.
-#[test]
-fn codex_recipient_is_never_double_typed_by_the_idle_nudge() {
+// app-test #[test]
+pub fn codex_recipient_is_never_double_typed_by_the_idle_nudge() {
     for teams_active in [true, false] {
         let channel = choose_channel(SupervisorCli::Codex, teams_active);
         assert_eq!(channel, DeliveryChannel::Pty);
@@ -813,8 +813,8 @@ fn codex_recipient_is_never_double_typed_by_the_idle_nudge() {
 /// cannot surface a delivered row at all.
 ///
 /// The wake payload must therefore contain no part of the body.
-#[test]
-fn claude_teams_recipient_is_never_double_typed_by_the_idle_nudge() {
+// app-test #[test]
+pub fn claude_teams_recipient_is_never_double_typed_by_the_idle_nudge() {
     let channel = choose_channel(SupervisorCli::Claude, true);
     assert!(
         idle_nudge_applies(channel),
@@ -841,8 +841,8 @@ fn claude_teams_recipient_is_never_double_typed_by_the_idle_nudge() {
     );
 }
 
-#[test]
-fn pointer_wake_is_skipped_only_for_a_row_already_shown() {
+// app-test #[test]
+pub fn pointer_wake_is_skipped_only_for_a_row_already_shown() {
     let temp = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -857,8 +857,8 @@ fn pointer_wake_is_skipped_only_for_a_row_already_shown() {
 /// The wake names the id so it degrades safely: a recipient woken without
 /// a rendered body can still `inbox_poll` the exact message. cas-1f0c: it
 /// says where the body is shown and no longer claims it is not repeated.
-#[test]
-fn pointer_wake_names_the_notification_id_and_the_inbox() {
+// app-test #[test]
+pub fn pointer_wake_names_the_notification_id_and_the_inbox() {
     let wake = pointer_wake_payload("supervisor", Some(24535));
     assert!(wake.starts_with("CAS wake: message 24535 from supervisor."), "{wake}");
     assert!(wake.contains("[incoming messages]"), "{wake}");
@@ -877,8 +877,8 @@ fn pointer_wake_names_the_notification_id_and_the_inbox() {
 /// cas-1f0c (contract v2 P1.4): the Claude Teams inbox copy of a queued
 /// row is a pointer. It keeps the `[cas #N …]` provenance line and names
 /// the id the hook expands, and carries no part of the body.
-#[test]
-fn claude_teams_inbox_text_is_a_pointer_not_the_body() {
+// app-test #[test]
+pub fn claude_teams_inbox_text_is_a_pointer_not_the_body() {
     let body = "Take (B), but make verification.enabled operator-only.";
     let text = format!("[cas #24508 supervisor-authored 0s first]\n\n{body}");
     let inbox = claude_teams_inbox_text(&text, body, "supervisor", 24508);
@@ -893,8 +893,8 @@ fn claude_teams_inbox_text_is_a_pointer_not_the_body() {
 /// cas-1f0c review item 1: a body no hook can show whole (Claude Code caps
 /// hook context near 10,000 characters) keeps its full text in the Teams
 /// copy, and the size test is the hook's own, on the row's prompt.
-#[test]
-fn claude_teams_inbox_text_keeps_a_body_too_long_for_any_hook() {
+// app-test #[test]
+pub fn claude_teams_inbox_text_keeps_a_body_too_long_for_any_hook() {
     let long = "x".repeat(cas_store::HOOK_SURFACE_BUDGET_CHARS);
     assert!(!cas_store::fits_hook_surface(&long));
     let text = format!("[cas #9 supervisor-authored 0s first]\n\n{long}");
@@ -914,8 +914,8 @@ fn claude_teams_inbox_text_keeps_a_body_too_long_for_any_hook() {
 /// pointer's row within the window, the sweep writes the full body once,
 /// durably; a row a hook already showed, and a row whose copy already
 /// carried the body, get none.
-#[tokio::test]
-async fn claude_teams_queued_write_is_a_pointer_and_the_fallback_writes_the_body_once() {
+// app-test #[tokio::test]
+pub async fn claude_teams_queued_write_is_a_pointer_and_the_fallback_writes_the_body_once() {
     let mut guard = crate::test_env_guard::TestEnvGuard::temp_home();
     let config_dir = guard.home().join(".claude");
     guard.set("CLAUDE_CONFIG_DIR", &config_dir);
@@ -1051,8 +1051,8 @@ async fn claude_teams_queued_write_is_a_pointer_and_the_fallback_writes_the_body
 /// It used to pass `None`, so `delivery_provenance::register` synthesised a
 /// timestamp id and nothing downstream could tie the typed turn back to the
 /// row it came from.
-#[test]
-fn pty_wake_provenance_carries_the_real_notification_id() {
+// app-test #[test]
+pub fn pty_wake_provenance_carries_the_real_notification_id() {
     let temp = tempfile::TempDir::new().expect("temp cas root");
     let payload = prepare_pty_machine_delivery(
         temp.path(),
@@ -1080,8 +1080,8 @@ fn pty_wake_provenance_carries_the_real_notification_id() {
 /// nothing reads. Precedence is pinned against `Mux::add_worker` here
 /// (explicit wins over the requesting supervisor's) AND exercised through
 /// the real `build_add_worker_config` env below, so the two cannot drift.
-#[test]
-fn recipient_config_dir_matches_the_spawn_env_precedence_cas_c73d() {
+// app-test #[test]
+pub fn recipient_config_dir_matches_the_spawn_env_precedence_cas_c73d() {
     let spec = |explicit: Option<&str>, requester: Option<&str>| cas_mux::WorkerSpec {
         config_dir: explicit.map(str::to_string),
         requester_config_dir: requester.map(str::to_string),
@@ -1142,8 +1142,8 @@ fn recipient_config_dir_matches_the_spawn_env_precedence_cas_c73d() {
 }
 
 /// cas-ab80: Claude and Grok stay bare under urgent and normal paths alike.
-#[test]
-fn frame_pty_payload_leaves_claude_and_grok_unframed() {
+// app-test #[test]
+pub fn frame_pty_payload_leaves_claude_and_grok_unframed() {
     let text = "urgent: drop what you are doing";
     assert_eq!(
         frame_pty_payload(SupervisorCli::Claude, "supervisor", text),

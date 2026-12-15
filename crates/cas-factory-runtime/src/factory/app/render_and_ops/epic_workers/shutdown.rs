@@ -247,7 +247,7 @@ fn shutdown_scope(count: Option<usize>, names: &[String]) -> &'static str {
 }
 
 impl FactoryApp {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn stage_dead_worker_cleanup(root: &std::path::Path, agents: &[cas_types::Agent]) -> std::io::Result<()> {
         crate::factory_isolation::stage_dead_worker_cleanup(root, agents)
     }
@@ -741,7 +741,7 @@ impl FactoryApp {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn worker_worktree_cleanups_pending(&self) -> bool {
         !self.worktree_cleanup_jobs.is_empty()
     }

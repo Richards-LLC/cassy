@@ -586,7 +586,7 @@ impl MissionControlLayout {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use crate::factory::layout::*;
 
@@ -604,8 +604,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_no_workers_grid() {
+    // app-test #[test]
+    pub fn test_no_workers_grid() {
         let layout = mock_layout(false);
         let grid = PaneGrid::from_layout(&layout, &[], "supervisor");
 
@@ -633,8 +633,8 @@ mod tests {
         assert_eq!(grid.neighbor(PANE_SIDECAR, Direction::Right), None);
     }
 
-    #[test]
-    fn test_tabbed_mode_grid() {
+    // app-test #[test]
+    pub fn test_tabbed_mode_grid() {
         let layout = mock_layout(true);
         let workers = vec!["w1".to_string(), "w2".to_string()];
         let grid = PaneGrid::from_layout(&layout, &workers, "supervisor");
@@ -657,8 +657,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_side_by_side_single_row() {
+    // app-test #[test]
+    pub fn test_side_by_side_single_row() {
         let layout = mock_layout(false);
         let workers = vec!["w1".to_string(), "w2".to_string(), "w3".to_string()];
         let grid = PaneGrid::from_layout(&layout, &workers, "supervisor");
@@ -695,8 +695,8 @@ mod tests {
         assert_eq!(grid.neighbor("w1", Direction::Down), None);
     }
 
-    #[test]
-    fn test_side_by_side_multiple_rows() {
+    // app-test #[test]
+    pub fn test_side_by_side_multiple_rows() {
         let layout = mock_layout(false);
         let workers = vec![
             "w1".to_string(),
@@ -747,8 +747,8 @@ mod tests {
         assert_eq!(grid.neighbor("w5", Direction::Right), Some("supervisor"));
     }
 
-    #[test]
-    fn test_pane_ids_iteration() {
+    // app-test #[test]
+    pub fn test_pane_ids_iteration() {
         let layout = mock_layout(false);
         let workers = vec!["w1".to_string(), "w2".to_string()];
         let grid = PaneGrid::from_layout(&layout, &workers, "supervisor");
@@ -759,8 +759,8 @@ mod tests {
         assert_eq!(ids, vec![PANE_SIDECAR, "supervisor", "w1", "w2"]);
     }
 
-    #[test]
-    fn test_unknown_pane() {
+    // app-test #[test]
+    pub fn test_unknown_pane() {
         let layout = mock_layout(false);
         let grid = PaneGrid::from_layout(&layout, &[], "supervisor");
 
@@ -768,8 +768,8 @@ mod tests {
         assert_eq!(grid.neighbor("unknown", Direction::Right), None);
     }
 
-    #[test]
-    fn test_mission_control_layout_areas() {
+    // app-test #[test]
+    pub fn test_mission_control_layout_areas() {
         let area = Rect::new(0, 0, 120, 40);
         let mc = MissionControlLayout::calculate(area, 3);
 
@@ -803,8 +803,8 @@ mod tests {
         assert!(mc.activity_area.width >= 40 && mc.activity_area.width <= 44);
     }
 
-    #[test]
-    fn test_mission_control_layout_many_workers_clamped() {
+    // app-test #[test]
+    pub fn test_mission_control_layout_many_workers_clamped() {
         let area = Rect::new(0, 0, 100, 30);
         let mc = MissionControlLayout::calculate(area, 50);
 
@@ -820,8 +820,8 @@ mod tests {
         assert_eq!(mc.status_bar.height, 1);
     }
 
-    #[test]
-    fn test_mission_control_layout_zero_workers() {
+    // app-test #[test]
+    pub fn test_mission_control_layout_zero_workers() {
         let area = Rect::new(0, 0, 80, 24);
         let mc = MissionControlLayout::calculate(area, 0);
 

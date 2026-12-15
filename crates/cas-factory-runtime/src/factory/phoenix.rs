@@ -33,12 +33,12 @@ pub fn ws_url(endpoint: &str, token: &str) -> String {
     format!("{base}/socket/websocket?token={token}&vsn=2.0.0")
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_ws_url_https() {
+    // app-test #[test]
+    pub fn test_ws_url_https() {
         let url = ws_url("https://cas.dev", "test_token");
         assert_eq!(
             url,
@@ -46,8 +46,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_ws_url_http() {
+    // app-test #[test]
+    pub fn test_ws_url_http() {
         let url = ws_url("http://localhost:4000", "tok123");
         assert_eq!(
             url,
@@ -55,8 +55,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_encode_msg_join() {
+    // app-test #[test]
+    pub fn test_encode_msg_join() {
         let payload = serde_json::json!({"role": "daemon"});
         let msg = encode_msg(Some("1"), "factory:abc", "phx_join", &payload);
         let parsed: Vec<Value> = serde_json::from_str(&msg).unwrap();
@@ -68,8 +68,8 @@ mod tests {
         assert_eq!(parsed[4]["role"], "daemon");
     }
 
-    #[test]
-    fn test_encode_msg_no_join_ref() {
+    // app-test #[test]
+    pub fn test_encode_msg_no_join_ref() {
         let payload = serde_json::json!({"key": "value"});
         let msg = encode_msg(None, "factory:abc", "factory.state", &payload);
         let parsed: Vec<Value> = serde_json::from_str(&msg).unwrap();
@@ -77,8 +77,8 @@ mod tests {
         assert_eq!(parsed[3], "factory.state");
     }
 
-    #[test]
-    fn test_refs_increment() {
+    // app-test #[test]
+    pub fn test_refs_increment() {
         let r1 = next_ref();
         let r2 = next_ref();
         let n1: u64 = r1.parse().unwrap();

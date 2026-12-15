@@ -25,7 +25,7 @@ pub use merge_alerts::{
     MergeAlertEvidence, MergeAlertFreshness, check_merge_alert_freshness,
     check_merge_alert_freshness_for_task,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use templates::generate_prompt;
 pub use templates::generate_prompt_at;
 
@@ -902,5 +902,5 @@ pub fn recipient_worker_cli(
 }
 
 /// cas-5597: the built supervisor merge relay, read by the instruction parity test.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;

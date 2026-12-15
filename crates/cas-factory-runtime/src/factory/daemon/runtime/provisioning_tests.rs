@@ -180,8 +180,8 @@ fn setup() -> (tempfile::TempDir, FactoryDaemon) {
 /// worker and branch registry before anything is bound or launched. A supplied
 /// name inside a registered worker's namespace is refused; a generated one is
 /// redrawn past registered workers and factory branches.
-#[tokio::test(flavor = "current_thread")]
-async fn dynamic_spawn_names_keep_clear_of_other_namespaces_cas_dc08() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn dynamic_spawn_names_keep_clear_of_other_namespaces_cas_dc08() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, mut daemon) = setup();
     let git = |args: &[&str]| {
@@ -249,8 +249,8 @@ async fn drain_failure(daemon: &mut FactoryDaemon) {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn stalled_provisioner_keeps_loop_passes_and_reports_timeout() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn stalled_provisioner_keeps_loop_passes_and_reports_timeout() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
     stall(&mut daemon, Duration::from_secs(1)).await;
@@ -272,8 +272,8 @@ async fn stalled_provisioner_keeps_loop_passes_and_reports_timeout() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
     stall(&mut daemon, Duration::from_secs(30)).await;
@@ -324,8 +324,8 @@ async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn targeted_shutdown_kills_stalled_provisioner_without_retiring_other_names() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn targeted_shutdown_kills_stalled_provisioner_without_retiring_other_names() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
     stall(&mut daemon, Duration::from_secs(30)).await;
@@ -379,8 +379,8 @@ async fn targeted_shutdown_kills_stalled_provisioner_without_retiring_other_name
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn daemon_drop_cancels_stalled_provisioner() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn daemon_drop_cancels_stalled_provisioner() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
     stall(&mut daemon, Duration::from_secs(30)).await;
@@ -396,8 +396,8 @@ async fn daemon_drop_cancels_stalled_provisioner() {
     assert!(error.to_string().contains("provision_cancelled"));
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn daemon_provisioning_deadline_retires_only_stalled_generation() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn daemon_provisioning_deadline_retires_only_stalled_generation() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
     stall(&mut daemon, Duration::from_secs(30)).await;
@@ -424,8 +424,8 @@ async fn daemon_provisioning_deadline_retires_only_stalled_generation() {
 /// `failed` with the reason, so worker_status's "Recent spawn requests" says
 /// FAILED and why, rather than "queued — UNCONFIRMED" with the cause only in
 /// the session log. The supervisor is still told.
-#[test]
-fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741() {
+// app-test #[test]
+pub fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -515,8 +515,8 @@ fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741(
 /// used to be dropped by the consumer with no terminal state and no notice
 /// (request 3368 vanished among five concurrent requests). It must end FAILED,
 /// tell the supervisor which request failed, and not stop the next request.
-#[tokio::test(flavor = "current_thread")]
-async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, mut daemon) = setup();
     let queue = crate::store::open_spawn_queue_store(daemon.app.cas_dir()).unwrap();

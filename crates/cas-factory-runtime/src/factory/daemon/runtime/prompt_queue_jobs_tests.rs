@@ -107,8 +107,8 @@ fn enqueue(cas_dir: &Path, target: &str, text: &str) -> i64 {
         .unwrap()
 }
 
-#[test]
-fn stale_blocked_relay_escalates_once_cas_f66d() {
+// app-test #[test]
+pub fn stale_blocked_relay_escalates_once_cas_f66d() {
     use crate::prompt_revalidation::{LifecyclePromptDecision, LifecycleStaleOutcome};
     let (_root, cas_dir) = project();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -142,8 +142,8 @@ fn stale_blocked_relay_escalates_once_cas_f66d() {
     assert!(queue.queued_prompt(row).unwrap().unwrap().processed_at.is_some());
 }
 
-#[test]
-fn failed_relay_escalation_keeps_original_pending_cas_f66d() {
+// app-test #[test]
+pub fn failed_relay_escalation_keeps_original_pending_cas_f66d() {
     let (_root, cas_dir) = project();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
     let row = queue.enqueue_with_session("lifecycle-wake:43", "lead", "blocked relay", "s").unwrap();
@@ -173,8 +173,8 @@ fn request(cas_dir: &Path) -> QueueSelectRequest {
     }
 }
 
-#[test]
-fn codex_snapshot_renders_only_for_rows_that_become_wakes_cas_7a05() {
+// app-test #[test]
+pub fn codex_snapshot_renders_only_for_rows_that_become_wakes_cas_7a05() {
     let (_root, cas_dir) = project();
     let codex = QueueSelectRequest { supervisor_cli: cas_mux::SupervisorCli::Codex, ..request(&cas_dir) };
     enqueue(&cas_dir, "lead", "unattributed mail stays whole");
@@ -189,8 +189,8 @@ fn codex_snapshot_renders_only_for_rows_that_become_wakes_cas_7a05() {
     assert!(wake.supervisor_state.is_some());
 }
 
-#[test]
-fn recycle_queued_after_selection_snapshot_preserves_mail_until_failure_cas_c71e() {
+// app-test #[test]
+pub fn recycle_queued_after_selection_snapshot_preserves_mail_until_failure_cas_c71e() {
     let (_root, cas_dir) = project();
     let agents = crate::store::open_agent_store(&cas_dir).unwrap();
     let mut old = cas_types::Agent::new("old-id".into(), "worker-a".into());
@@ -245,8 +245,8 @@ fn receipts(cas_dir: &Path) -> i64 {
         .unwrap()
 }
 
-#[test]
-fn flv2_queue_stamps_on_writer() {
+// app-test #[test]
+pub fn flv2_queue_stamps_on_writer() {
     let (_root, cas_dir) = project();
     let delivered = enqueue(&cas_dir, "worker-a", "first");
     let released = enqueue(&cas_dir, "worker-a", "second");
@@ -323,8 +323,8 @@ fn flv2_queue_stamps_on_writer() {
     assert!(pending.processed_at.is_none(), "the gated row stays pending");
 }
 
-#[test]
-fn flv2_no_double_inject() {
+// app-test #[test]
+pub fn flv2_no_double_inject() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "only once");
     // Stamps are held at the writer, so they have not landed while the row
@@ -413,8 +413,8 @@ fn flv2_no_double_inject() {
 /// Review round 1, H1: a selection that is never delivered (the daemon
 /// stopped with it queued or unread, or crashed) leaves no claim, so the row
 /// is still delivered, once, after restart.
-#[test]
-fn an_undelivered_selection_leaves_its_rows_deliverable() {
+// app-test #[test]
+pub fn an_undelivered_selection_leaves_its_rows_deliverable() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "survive a restart");
 
@@ -447,8 +447,8 @@ fn an_undelivered_selection_leaves_its_rows_deliverable() {
 }
 
 /// Review round 1, M5: a settle that never completes stops holding its row.
-#[test]
-fn an_unsettled_inject_stops_holding_its_row() {
+// app-test #[test]
+pub fn an_unsettled_inject_stops_holding_its_row() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "settle lost");
     let writer = TestWriter::start(true);
@@ -473,8 +473,8 @@ fn an_unsettled_inject_stops_holding_its_row() {
 
 /// C2 shares this runtime; its RevalidateFresh jobs that panic must come
 /// back to it, or its in-flight slot never clears.
-#[test]
-fn a_panicked_non_inbox_revalidation_is_handed_back() {
+// app-test #[test]
+pub fn a_panicked_non_inbox_revalidation_is_handed_back() {
     let writer = TestWriter::start(false);
     let mut jobs = jobs_on(&writer);
     jobs.submit_external_read(
@@ -547,8 +547,8 @@ fn unread_rows(inboxes: &Path) -> usize {
     rows.len()
 }
 
-#[test]
-fn flv2_retraction_reads_fresh() {
+// app-test #[test]
+pub fn flv2_retraction_reads_fresh() {
     let inboxes = tempfile::tempdir().unwrap();
     write_idle_alert(inboxes.path(), "worker-a");
     let pruner = InboxPruner::for_dir(inboxes.path().to_path_buf());
@@ -608,8 +608,8 @@ fn flv2_retraction_reads_fresh() {
 }
 
 
-#[test]
-fn another_childs_jobs_share_the_runtime_and_come_back_typed() {
+// app-test #[test]
+pub fn another_childs_jobs_share_the_runtime_and_come_back_typed() {
     let writer = TestWriter::start(false);
     let mut jobs = jobs_on(&writer);
     let spec = |kind: &'static str, lane| super::super::jobs::JobSpec {
@@ -644,8 +644,8 @@ fn another_childs_jobs_share_the_runtime_and_come_back_typed() {
 
 /// Review round 1, M6: a retraction removes only the rows it judged. An
 /// alert written after the decision stays, even for the same worker.
-#[test]
-fn retraction_removes_only_the_rows_it_judged() {
+// app-test #[test]
+pub fn retraction_removes_only_the_rows_it_judged() {
     let root = tempfile::tempdir().unwrap();
     let teams = super::super::teams::TeamsManager::rooted_at(root.path().join("t"), "t");
     std::fs::create_dir_all(root.path().join("t").join("inboxes")).unwrap();
@@ -672,8 +672,8 @@ fn retraction_removes_only_the_rows_it_judged() {
 /// flv2_retraction_reads_fresh through the production wiring: the daemon's
 /// own retraction call (lifecycle.rs), its fresh read of the real store and
 /// the supervisor's real Teams inbox.
-#[test]
-fn flv2_retraction_reads_fresh_through_the_daemon() {
+// app-test #[test]
+pub fn flv2_retraction_reads_fresh_through_the_daemon() {
     let (_root, cas_dir) = project();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     let teams_root = tempfile::tempdir().unwrap();
@@ -713,8 +713,8 @@ fn flv2_retraction_reads_fresh_through_the_daemon() {
 /// cas-3b16 (C2 review round 1, L8): the refresh's delivery step is what
 /// starts the retraction. One delivered batch, with no prompts at all, runs
 /// it as a job against a fresh read; the stale cache never retracts.
-#[tokio::test]
-async fn c3b16_refresh_delivery_runs_the_inbox_retraction() {
+// app-test #[tokio::test]
+pub async fn c3b16_refresh_delivery_runs_the_inbox_retraction() {
     let (_root, cas_dir) = project();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
     let teams_root = tempfile::tempdir().unwrap();
@@ -755,8 +755,8 @@ async fn c3b16_refresh_delivery_runs_the_inbox_retraction() {
 
 /// Review round 2: a stamp the lane refuses (closed at shutdown) is handed
 /// to the StoreWorker, never dropped and never written on the caller.
-#[test]
-fn a_refused_stamp_is_handed_to_the_store_worker() {
+// app-test #[test]
+pub fn a_refused_stamp_is_handed_to_the_store_worker() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "handed off");
     let writer = TestWriter::start(false);
@@ -774,8 +774,8 @@ fn a_refused_stamp_is_handed_to_the_store_worker() {
 
 /// Review round 2: a stamp that failed every retry is deferred, as
 /// `persist_or_defer` did before C3.
-#[test]
-fn an_exhausted_stamp_is_deferred_not_dropped() {
+// app-test #[test]
+pub fn an_exhausted_stamp_is_deferred_not_dropped() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "deferred");
     let token = store_claim(&cas_dir, row_id, "worker-a").unwrap().unwrap();
@@ -817,8 +817,8 @@ fn refresh_spec(kind: &'static str, key: &str, lane: Lane, generation: u64) -> s
 /// C2 review: a full lane that drops a queued refresh job tells that job's
 /// owner, not only the submitter that displaced it, so its in-flight slot
 /// clears.
-#[test]
-fn a_dropped_job_is_reported_to_its_owner() {
+// app-test #[test]
+pub fn a_dropped_job_is_reported_to_its_owner() {
     let writer = TestWriter::start(false);
     let mut jobs = QueueJobs::start_with_capacity(
         LaneWiring {
@@ -900,8 +900,8 @@ fn a_dropped_job_is_reported_to_its_owner() {
 /// cas-4272: a dropped key whose coalesced rerun is requeued is not
 /// reported Dropped; the rerun reports Done with its own generation, and the
 /// owner map forgets keys with nothing outstanding.
-#[test]
-fn a_dropped_key_with_a_requeued_rerun_reports_only_its_rerun() {
+// app-test #[test]
+pub fn a_dropped_key_with_a_requeued_rerun_reports_only_its_rerun() {
     let writer = TestWriter::start(false);
     let mut jobs = QueueJobs::start_with_capacity(
         LaneWiring {
@@ -954,8 +954,8 @@ fn a_dropped_key_with_a_requeued_rerun_reports_only_its_rerun() {
 
 /// cas-4272: a stale mirror result (its drop already reported, a newer scan
 /// in flight) never overwrites the newer scan's slot.
-#[test]
-fn a_stale_mirror_result_is_ignored() {
+// app-test #[test]
+pub fn a_stale_mirror_result_is_ignored() {
     // A gated writer holds the scans, so a stale result can arrive while a
     // newer scan is in flight.
     let writer = TestWriter::start(true);
@@ -1003,8 +1003,8 @@ fn a_stale_mirror_result_is_ignored() {
 /// cas-4272: a terminal stamp now lands on the writer, so until it does the
 /// row is held out of delivery; a re-read that still shows it pending must
 /// not deliver it.
-#[test]
-fn a_row_with_a_terminal_stamp_in_flight_is_held_out_of_delivery() {
+// app-test #[test]
+pub fn a_row_with_a_terminal_stamp_in_flight_is_held_out_of_delivery() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "superseded");
     let writer = TestWriter::start(true);
@@ -1037,8 +1037,8 @@ fn a_row_with_a_terminal_stamp_in_flight_is_held_out_of_delivery() {
 /// cas-4272 review M1: a job that finished but whose result is not collected
 /// yet stays outstanding; when its requeued rerun is then dropped, the drop
 /// is attributed to the rerun's own generation, and nothing is lost.
-#[test]
-fn a_drop_after_a_finished_uncollected_job_is_attributed_by_generation() {
+// app-test #[test]
+pub fn a_drop_after_a_finished_uncollected_job_is_attributed_by_generation() {
     let writer = TestWriter::start(false);
     let mut jobs = QueueJobs::start_with_capacity(
         LaneWiring {
@@ -1126,8 +1126,8 @@ fn a_drop_after_a_finished_uncollected_job_is_attributed_by_generation() {
 /// to 4.1 s while it read its rows' facts. With a 500-row queue and a facts
 /// read stuck (git, held at its trace FIFO), the writer stays free and no
 /// QueueSelect write holds it for 1 s.
-#[test]
-fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
+// app-test #[test]
+pub fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
     let (root, cas_dir) = project();
     assert!(crate::bounded_process::Command::new("git").args(["init", "--quiet"]).current_dir(root.path())
         .status().unwrap().success());
@@ -1177,8 +1177,8 @@ fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
 /// selection took a second QueueSelect writer hop to read operator replies and
 /// adopt notices (two uncached store opens), whether or not any existed. An
 /// idle selection takes one hop; a pending notice brings the second back.
-#[test]
-fn an_idle_selection_with_commander_connected_skips_the_operator_writer_hop_cas_1d2a() {
+// app-test #[test]
+pub fn an_idle_selection_with_commander_connected_skips_the_operator_writer_hop_cas_1d2a() {
     let (_root, cas_dir) = project();
     let writer = TestWriter::start(false);
     let mut jobs = jobs_on(&writer);
@@ -1217,8 +1217,8 @@ fn an_idle_selection_with_commander_connected_skips_the_operator_writer_hop_cas_
 /// cas-4272 review L3, cas-9594c: a queued Retry stamp holds its row out of
 /// delivery without holding QueueSelect; a selection submitted before the
 /// stamp landed skips the row.
-#[test]
-fn a_retry_stamp_holds_its_row_without_holding_selection() {
+// app-test #[test]
+pub fn a_retry_stamp_holds_its_row_without_holding_selection() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "retry later");
     let writer = TestWriter::start(true);
@@ -1243,8 +1243,8 @@ fn a_retry_stamp_holds_its_row_without_holding_selection() {
 /// cas-4272 review L2: a stamp job that panics holds its row only for the
 /// deferral window; a panicked settle never
 /// lowers a hold it did not raise.
-#[test]
-fn a_panicked_stamp_job_holds_its_row_briefly() {
+// app-test #[test]
+pub fn a_panicked_stamp_job_holds_its_row_briefly() {
     let (_root, cas_dir) = project();
     let row_id = enqueue(&cas_dir, "worker-a", "panics");
     let writer = TestWriter::start(false);
@@ -1275,8 +1275,8 @@ fn a_panicked_stamp_job_holds_its_row_briefly() {
 
 /// cas-786a6 review L4: a claim that came back but whose row was never
 /// delivered is released after the claim TTL.
-#[test]
-fn an_untaken_claim_is_released_after_its_ttl() {
+// app-test #[test]
+pub fn an_untaken_claim_is_released_after_its_ttl() {
     let (_root, cas_dir) = project();
     let row = enqueue(&cas_dir, "worker-a", "claimed, never delivered");
     let writer = TestWriter::start(false);
@@ -1296,8 +1296,8 @@ fn an_untaken_claim_is_released_after_its_ttl() {
 /// of queued claims, re-reads that passenger as an unclaimed lone row. The
 /// fresh copy must not take the passenger's claim and submit it as its own
 /// turn; the carried leader delivers the whole batch once.
-#[test]
-fn a_carried_batch_keeps_its_passenger_out_of_a_fresh_selection() {
+// app-test #[test]
+pub fn a_carried_batch_keeps_its_passenger_out_of_a_fresh_selection() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, cas_dir) = project();
     let mut sender = cas_types::Agent::new_with_role(
@@ -1356,8 +1356,8 @@ fn a_carried_batch_keeps_its_passenger_out_of_a_fresh_selection() {
 }
 
 
-#[test]
-fn cas_afe0_settled_broadcast_member_retires_without_fabricating_a_handoff() {
+// app-test #[test]
+pub fn cas_afe0_settled_broadcast_member_retires_without_fabricating_a_handoff() {
     let (_root, cas_dir) = project();
     let row = enqueue(&cas_dir, "all_workers", "Shared work");
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -1374,8 +1374,8 @@ fn cas_afe0_settled_broadcast_member_retires_without_fabricating_a_handoff() {
 /// cas-062b: an operator turn parked behind the operator's own pane draft is
 /// published as held, so Commander says so instead of a silent queue; its
 /// later delivery is published too. Other parks publish nothing.
-#[test]
-fn cas_062b_a_turn_parked_behind_the_pane_draft_publishes_its_hold() {
+// app-test #[test]
+pub fn cas_062b_a_turn_parked_behind_the_pane_draft_publishes_its_hold() {
     let (_root, cas_dir) = project();
     let stamp = cas_store::OperatorStamp {
         operator: "Daniel".into(),
@@ -1409,8 +1409,8 @@ fn cas_062b_a_turn_parked_behind_the_pane_draft_publishes_its_hold() {
 /// GH #2227: stamps the store writer has not reached at the flush deadline
 /// refuse reexec, and the refusal names every one of them, past any short
 /// list. Once the writer drains, the same runtime flushes.
-#[tokio::test(flavor = "current_thread")]
-async fn reexec_flush_refusal_names_writes_stuck_behind_the_store_writer_gh2227() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn reexec_flush_refusal_names_writes_stuck_behind_the_store_writer_gh2227() {
     let (_root, cas_dir) = project();
     let rows: Vec<i64> = (0..10).map(|n| enqueue(&cas_dir, "kind-spider-76", &format!("row {n}"))).collect();
     let writer = TestWriter::start(true);

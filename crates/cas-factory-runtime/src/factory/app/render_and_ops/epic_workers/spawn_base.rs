@@ -836,7 +836,7 @@ fn spawn_base_divergence_refusal(
 /// worktree records as its parent must stay a *local* branch (it is the
 /// merge-back target), and cutting from a commit id avoids silently setting the
 /// worker branch's upstream to someone else's branch.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn prefer_fresher_base_ref(
     repo_root: &std::path::Path,
     base: &str,
@@ -1020,7 +1020,7 @@ pub(super) fn ensure_local_spawn_parent(
 /// fetched before selection: configured-origin fetch failures and divergence
 /// refuse before worker creation. Managed epics retain a local-only tip when
 /// an epic-base refresh could not be published (GH #450).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn checkout_ref_for_spawn_base(
     repo_root: &std::path::Path,
     parent_branch: &str,

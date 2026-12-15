@@ -1404,14 +1404,14 @@ impl FactoryDaemon {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::super::lifecycle::lifecycle_test_hooks;
     use super::super::supervisor_single_turn_tests::known_build_hash;
     use super::*;
 
-    #[test]
-    fn opencode_supervisor_idle_boundary_uses_its_projected_session() {
+    // app-test #[test]
+    pub fn opencode_supervisor_idle_boundary_uses_its_projected_session() {
         use cas_mux::{OpenCodeLiveness, OpenCodeSessionState, SupervisorCli};
 
         let dir = tempfile::tempdir().unwrap();
@@ -1436,8 +1436,8 @@ mod tests {
         assert_eq!(idle("factory-b"), None);
     }
 
-    #[test]
-    fn a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle() {
+    // app-test #[test]
+    pub fn a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle() {
         let dir = tempfile::tempdir().unwrap();
         let (updates, events) = (dir.path().join("updates.jsonl"), dir.path().join("events.jsonl"));
         let row = |kind: &str, time: &str| format!("{{\"type\":\"{kind}\",\"timestamp\":\"2026-12-10T{time}:00Z\"}}\n");
@@ -1473,10 +1473,10 @@ mod tests {
         daemon.last_pane_output_bytes.insert(name.into(), bytes);
         daemon.pane_silent_since.insert(name.into(), Instant::now() - quiet);
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn queued_command_survives_daemon_restart_and_is_typed_once_cas_7d2d() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn queued_command_survives_daemon_restart_and_is_typed_once_cas_7d2d() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::queued_command_survives_daemon_restart_and_is_typed_once_cas_7d2d") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::queued_command_survives_daemon_restart_and_is_typed_once_cas_7d2d") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         fn restart(mut daemon: FactoryDaemon) -> FactoryDaemon {
             let root = daemon.app.cas_dir().to_path_buf();
@@ -1559,11 +1559,11 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&input).matches("/compact").count(), 1);
         assert!(!input.windows(b"/finish".len()).any(|bytes| bytes == b"/finish"));
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
         use cas_store::HistoryStore;
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::reload_cassy_requires_a_replacement_live_registry_pid_and_version") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::reload_cassy_requires_a_replacement_live_registry_pid_and_version") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         // cas-8c4f: proof is the installed build, so the fixture names one.
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
@@ -1755,10 +1755,10 @@ mod tests {
     }
     /// Grok prints plan usage only in its `/usage` panel: Commander types it, reads the panel,
     /// records the snapshot, and closes the panel itself.
-    #[tokio::test(flavor = "current_thread")]
-    async fn grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
@@ -1789,10 +1789,10 @@ mod tests {
             else { panic!("status returns a receipt") };
         assert!(receipt.phase == Phase::Observed && !receipt.interactive, "{receipt:?}");
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -1824,10 +1824,10 @@ mod tests {
     /// cas-cc14: an install leaves a supervisor that is always mid-turn on its old Cassy MCP, and
     /// the front cannot swap it (the tool schemas changed). The daemon reconnects it once per
     /// installed build, at the turn boundary and never into an open turn.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
         *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
@@ -1882,10 +1882,10 @@ mod tests {
         for _ in 0..60 { pass(&mut daemon).await; }
         assert_eq!(String::from_utf8_lossy(&typed()).matches("/mcp reconnect cas").count(), 1, "one reconnect per installed build");
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn finish_accepts_an_idle_supervisor_with_a_repainting_background_shell_cas_88ca() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn finish_accepts_an_idle_supervisor_with_a_repainting_background_shell_cas_88ca() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::finish_accepts_an_idle_supervisor_with_a_repainting_background_shell_cas_88ca") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::finish_accepts_an_idle_supervisor_with_a_repainting_background_shell_cas_88ca") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         for mode in ["idle", "busy", "unknown"] {
             let mid_turn = mode == "busy";
@@ -1962,10 +1962,10 @@ mod tests {
             assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("finish-input")).unwrap()).matches("/finish").count(), 1);
         }
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn command_immediately_after_real_reply_waits_for_silence_then_sends() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn command_immediately_after_real_reply_waits_for_silence_then_sends() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::command_immediately_after_real_reply_waits_for_silence_then_sends") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::command_immediately_after_real_reply_waits_for_silence_then_sends") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2004,10 +2004,10 @@ mod tests {
         let input = std::fs::read(root.path().join("command-input")).unwrap();
         assert_eq!(String::from_utf8_lossy(&input).matches("/exit").count(), 1);
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn queued_finish_can_be_cancelled_without_typing_then_exit_is_accepted_cas_f1a2() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn queued_finish_can_be_cancelled_without_typing_then_exit_is_accepted_cas_f1a2() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::queued_finish_can_be_cancelled_without_typing_then_exit_is_accepted_cas_f1a2") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::queued_finish_can_be_cancelled_without_typing_then_exit_is_accepted_cas_f1a2") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2053,10 +2053,10 @@ mod tests {
         let exit_input = std::fs::read(root.path().join("input")).unwrap();
         assert_eq!(String::from_utf8_lossy(&exit_input[input.len()..]).matches("/exit").count(), 1);
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_closed_chooser() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_closed_chooser() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_closed_chooser") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_closed_chooser") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2169,10 +2169,10 @@ mod tests {
     }
     /// cas-7629: receipts past the replay window are evicted, so command 257
     /// still runs, while a replay inside the window returns its stored receipt.
-    #[tokio::test(flavor = "current_thread")]
-    async fn command_receipts_expire_after_the_replay_window_but_replays_inside_it_do_not_rerun() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn command_receipts_expire_after_the_replay_window_but_replays_inside_it_do_not_rerun() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::command_receipts_expire_after_the_replay_window_but_replays_inside_it_do_not_rerun") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::command_receipts_expire_after_the_replay_window_but_replays_inside_it_do_not_rerun") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2206,10 +2206,10 @@ mod tests {
     /// cas-4039: Commander's `!` line is typed once, exactly as the operator would type it.
     /// Claude's own transcript brings the unescaped output back; Codex's screen does the same
     /// for its history cell.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture, fixture_for};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
         // The line from the live Claude Code 2.1.332 probe: stdout, stderr and a failing status.
@@ -2282,10 +2282,10 @@ mod tests {
         assert_eq!(receipt.detail, shell_detail(&receipt.output, true));
         assert_ne!(shell_detail(&receipt.output, true), shell_detail(&receipt.output, false));
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2332,8 +2332,8 @@ mod tests {
         assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed));
         assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/finish").count(), 1);
     }
-    #[test]
-    fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
+    // app-test #[test]
+    pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
         use cas_mux::SupervisorCli::{Claude, Codex};
         use serde_json::json;
         let at = Utc::now();
@@ -2351,8 +2351,8 @@ mod tests {
             assert!(!finish_turn_handled(&[prompt, done], cli, at + chrono::Duration::seconds(1), "finish"));
         }
     }
-    #[test]
-    fn codex_rollout_is_busy_from_turn_start_until_its_end_even_past_one_tail_window() {
+    // app-test #[test]
+    pub fn codex_rollout_is_busy_from_turn_start_until_its_end_even_past_one_tail_window() {
         use std::io::Write;
         use serde_json::json;
         let dir = tempfile::tempdir().unwrap();
@@ -2370,8 +2370,8 @@ mod tests {
         write!(file, "{}", event("task_complete", "t2")).unwrap();
         assert_eq!(codex_turn_open(&path), Some(false));
     }
-    #[test]
-    fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell() {
+    // app-test #[test]
+    pub fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell() {
         let reload: Command = serde_json::from_str("\"mcp\"").expect("Commander must accept its semantic Reload Cassy command");
         assert_eq!(reload.mapping(cas_mux::SupervisorCli::Claude), Some("/mcp reconnect cas"));
         assert_eq!((reload.mapping(cas_mux::SupervisorCli::Grok), reload.mapping(cas_mux::SupervisorCli::Agy)), (Some("/mcps"), Some("/mcp")));
@@ -2419,10 +2419,10 @@ mod tests {
             codex_model_selection("• Model changed to gpt-6-sol high for this session only\n• Model changed to gpt-6-luna medium for this session only\n›"),
             Some(("gpt-6-luna".to_owned(), Some("medium".to_owned()))), "the newest confirmation on screen is this pick");
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_rewind_picker_can_be_observed_and_closed_even_after_timeout() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn a_rewind_picker_can_be_observed_and_closed_even_after_timeout() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::a_rewind_picker_can_be_observed_and_closed_even_after_timeout") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_rewind_picker_can_be_observed_and_closed_even_after_timeout") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2469,10 +2469,10 @@ mod tests {
         }
         daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "rewind-next".into(), owner).await.unwrap();
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn native_clear_and_a_repeat_codex_compact_are_observed() {
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn native_clear_and_a_repeat_codex_compact_are_observed() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::native_clear_and_a_repeat_codex_compact_are_observed") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::native_clear_and_a_repeat_codex_compact_are_observed") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2512,8 +2512,8 @@ mod tests {
         daemon.buffer_pane_output(&name, status.as_bytes());
         assert_eq!(daemon_status(&mut daemon, "cmd-status", &owner).await, Phase::Observed);
     }
-    #[test]
-    fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
+    // app-test #[test]
+    pub fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
         let model = |id: &str, efforts: &[&str], speeds: &[&str]| ModelOption {
             id: id.into(), label: id.into(), group: String::new(),
@@ -2551,8 +2551,8 @@ mod tests {
         }
         assert!(model_line(Codex, &pick(Some("alpha"), None, None), &[]).is_err(), "an unreadable list types nothing");
     }
-    #[test]
-    fn each_harness_settles_a_typed_model_line_on_its_own_captured_reply() {
+    // app-test #[test]
+    pub fn each_harness_settles_a_typed_model_line_on_its_own_captured_reply() {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
         macro_rules! capture { ($file:literal) => { include_str!(concat!("fixtures/native-models/", $file, ".txt")) }; }
         // The pane's output since the line was typed is the screen's new lines.
@@ -2582,8 +2582,8 @@ mod tests {
         assert!(model_outcome(Claude, echoed, echoed, "").is_none(), "an unchanged screen and no new output prove nothing");
         assert!(model_outcome(Claude, echoed, &format!("{echoed}\n❯ /model sonnet"), "❯ /model sonnet").is_none(), "the typed echo is not a reply");
     }
-    #[test]
-    fn prompt_readiness_refuses_busy_and_modal_screens() {
+    // app-test #[test]
+    pub fn prompt_readiness_refuses_busy_and_modal_screens() {
         assert!(idle_prompt("Switched to Grok 4.5 (low effort)\n╭──╮\n│ ❯                │\n╰──╯\nShift+Tab:mode"), "Grok boxes its prompt");
         assert!(!idle_prompt("╭──╮\n│ ❯ draft          │\n╰──╯"));
         assert!(idle_prompt("──\n>\n──\n? for shortcuts"), "agy's prompt is a bare >");

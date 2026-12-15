@@ -42,8 +42,8 @@ impl CiTransport for FakeTransport {
     }
 }
 
-#[test]
-fn cas_cd42_reuses_actual_poll_records_without_inventing_missing_pr_urls() {
+// app-test #[test]
+pub fn cas_cd42_reuses_actual_poll_records_without_inventing_missing_pr_urls() {
     let mut unknown_url = pull(42, "epic/release", true, "2026-10-16T12:00:00Z");
     unknown_url.url = None;
     let transport = FakeTransport {
@@ -87,8 +87,8 @@ fn ci_completed(workflow: Option<&str>) -> CiCompleted {
     parse_ci_completed(&serde_json::json!({"sha": FIXTURE_SHA, "workflow": workflow})).unwrap()
 }
 
-#[test]
-fn ci_completed_is_pending_until_every_run_completes() {
+// app-test #[test]
+pub fn ci_completed_is_pending_until_every_run_completes() {
     let running = recorded_runs("in_progress", None);
     assert!(ci_completed_runs(&running, &ci_completed(None)).unwrap().is_none());
     assert!(ci_completed_runs(&running, &ci_completed(Some("CI"))).unwrap().is_none());
@@ -104,8 +104,8 @@ fn ci_completed_is_pending_until_every_run_completes() {
     assert!(runs.iter().any(|run| run.event == "merge_group"));
 }
 
-#[test]
-fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
+// app-test #[test]
+pub fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     use super::super::queue_and_events::{self, ReminderTriggerContext};
     let env = TestEnvGuard::temp_home();
     let project = env.home().join("project");
@@ -177,8 +177,8 @@ fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     assert_eq!(prompts.peek_all(20).unwrap().len(), 3);
 }
 
-#[test]
-fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
+// app-test #[test]
+pub fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
     use super::super::queue_and_events;
     let env = TestEnvGuard::temp_home();
     let project = env.home().join("project");
@@ -221,8 +221,8 @@ fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
 /// cas-be96: domdms has no workflow named CI and its parked deliveries
 /// were already on staging; each armed a CI watch that polled GitHub every
 /// 30 s forever, re-armed by the watchdog after a manual cancel.
-#[test]
-fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
+// app-test #[test]
+pub fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
     use super::super::queue_and_events;
     let env = TestEnvGuard::temp_home();
     let project = env.home().join("downstream");
@@ -297,8 +297,8 @@ fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
 /// commits over ten polls cost one run list a poll; a commit the list cuts
 /// off costs one read of its own per cache lifetime, counted across the
 /// expiry; a finished commit's check-runs are read once until its runs change.
-#[test]
-fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
+// app-test #[test]
+pub fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     use super::super::queue_and_events;
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
@@ -413,8 +413,8 @@ fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
 /// selected runs is still running. A check cancelled with no rerun at the
 /// SHA, or any failed check, settles the wake. Driven through the real
 /// gh transport (runs + check-runs) with check_suite ids in the fixtures.
-#[test]
-fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
+// app-test #[test]
+pub fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
     let sha = "39612776866aaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let check = |id: u64, name: &str, suite: u64, status: &str, conclusion: Option<&str>| {
         serde_json::json!({"id": id, "name": name, "status": status,
@@ -516,15 +516,15 @@ fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
     }
 }
 
-#[test]
-fn ci_completed_carries_a_failure_conclusion() {
+// app-test #[test]
+pub fn ci_completed_carries_a_failure_conclusion() {
     let failed = recorded_runs("completed", Some("failure"));
     let runs = ci_completed_runs(&failed, &ci_completed(Some("CI"))).unwrap().unwrap();
     assert!(runs.iter().any(|run| run.conclusion.as_deref() == Some("failure")));
 }
 
-#[test]
-fn ci_completed_filter_needs_the_full_sha() {
+// app-test #[test]
+pub fn ci_completed_filter_needs_the_full_sha() {
     assert!(parse_ci_completed(&serde_json::json!({"sha": "fba7a3365"})).is_err());
     assert!(parse_ci_completed(&serde_json::json!({"workflow": "CI"})).is_err());
 }
@@ -532,8 +532,8 @@ fn ci_completed_filter_needs_the_full_sha() {
 /// One watcher interval plus one daemon refresh tick plus the bounded
 /// origin, run-list and (cas-e845) check-runs `gh` calls stay inside the
 /// 60 s contract.
-#[test]
-fn ci_completed_wakes_within_a_minute() {
+// app-test #[test]
+pub fn ci_completed_wakes_within_a_minute() {
     let tick = super::super::lifecycle::DAEMON_REFRESH_INTERVAL;
     let worst = CI_WAKE_INTERVAL + tick + 3 * GH_CALL_TIMEOUT;
     assert!(worst <= Duration::from_secs(60), "{worst:?}");
@@ -620,8 +620,8 @@ fn delivery_pull(
     }
 }
 
-#[test]
-fn merged_delivery_pr_observation_carries_pr_and_merge_commit() {
+// app-test #[test]
+pub fn merged_delivery_pr_observation_carries_pr_and_merge_commit() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-7ea6".to_string(),
         worker: "calm-octopus-51".to_string(),
@@ -652,8 +652,8 @@ fn merged_delivery_pr_observation_carries_pr_and_merge_commit() {
 }
 
 #[cfg(unix)]
-#[test]
-fn ci_watch_moved_origin_ignores_upstream_cas_28c8() {
+// app-test #[test]
+pub fn ci_watch_moved_origin_ignores_upstream_cas_28c8() {
     let mut env = TestEnvGuard::new();
     let temp = tempfile::TempDir::new().unwrap();
     for args in [
@@ -690,8 +690,8 @@ fn ci_watch_moved_origin_ignores_upstream_cas_28c8() {
 /// acted on 55 min later. A status-filtered listing that still shows only
 /// the green run before it must not hide the red one.
 #[cfg(unix)]
-#[test]
-fn main_red_is_seen_on_the_first_poll_cas_5a84() {
+// app-test #[test]
+pub fn main_red_is_seen_on_the_first_poll_cas_5a84() {
     let temp = tempfile::TempDir::new().unwrap();
     let run = |id: u64, sha: &str, conclusion: &str| serde_json::json!({"id": id, "name": "CI",
         "head_branch": "main", "head_sha": sha, "html_url": format!("https://github.test/runs/{id}"),
@@ -717,8 +717,8 @@ fn main_red_is_seen_on_the_first_poll_cas_5a84() {
     assert_eq!(failures.iter().map(|failure| failure.run_id).collect::<Vec<_>>(), [46933146451]);
 }
 
-#[test]
-fn gh_delivery_pull_request_query_parses_stubbed_gh_output() {
+// app-test #[test]
+pub fn gh_delivery_pull_request_query_parses_stubbed_gh_output() {
     let temp = tempfile::TempDir::new().unwrap();
     let gh = temp.path().join("gh");
     crate::test_paths::warm_stub(
@@ -745,8 +745,8 @@ fn gh_delivery_pull_request_query_parses_stubbed_gh_output() {
 /// `timeout-minutes` stopped; only the timeout's annotation is an infra
 /// cause. A red test is a known flake when its open `flaky` issue saw it
 /// fail in a run other than this PR's own queue runs.
-#[test]
-fn gh_reads_job_timeouts_and_known_flakes_cas_e722() {
+// app-test #[test]
+pub fn gh_reads_job_timeouts_and_known_flakes_cas_e722() {
     let temp = tempfile::TempDir::new().unwrap();
     let gh = temp.path().join("gh");
     crate::test_paths::warm_stub(&gh, &format!(
@@ -789,8 +789,8 @@ fn gh_reads_job_timeouts_and_known_flakes_cas_e722() {
 /// cas-503b: a test that failed, then passed on its one queue retry gets
 /// one P0 deletion task, whichever runs saw it. Each run is read once;
 /// a closed task is refiled only by a run newer than it.
-#[test]
-fn retry_passed_test_files_one_deletion_task_cas_503b() {
+// app-test #[test]
+pub fn retry_passed_test_files_one_deletion_task_cas_503b() {
     use std::io::Write;
     const TEST: &str = "cas::integration_cli hub_clean_home_test::healthy_current_hub_with_unresolvable_public_url_keeps_its_pid";
     let temp = tempfile::TempDir::new().unwrap();
@@ -849,8 +849,8 @@ fn retry_passed_test_files_one_deletion_task_cas_503b() {
 /// limit. A poll now asks GitHub once for all of them, however many there
 /// are and whatever a cache holds; a PR opening between polls is seen on the
 /// next poll, and its merge on the one after.
-#[test]
-fn parked_deliveries_cost_one_pr_read_a_poll_however_many_cas_a9eb() {
+// app-test #[test]
+pub fn parked_deliveries_cost_one_pr_read_a_poll_however_many_cas_a9eb() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
     let dir = env.home().join("gh");
@@ -910,8 +910,8 @@ esac
     assert!(a.max(b) <= OUTSIDE_LISTING_RUNS_TTL && a.min(b) >= OUTSIDE_LISTING_RUNS_TTL.mul_f64(0.9));
 }
 
-#[test]
-fn two_daemons_share_one_merge_queue_listing_per_repo_per_minute_cas_c24e() {
+// app-test #[test]
+pub fn two_daemons_share_one_merge_queue_listing_per_repo_per_minute_cas_c24e() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
     let temp = tempfile::TempDir::new().unwrap();
@@ -942,8 +942,8 @@ fn two_daemons_share_one_merge_queue_listing_per_repo_per_minute_cas_c24e() {
 /// read by every daemon on every poll its top spender. Two daemons with a
 /// subscriber each on one commit read GitHub once between them, and the
 /// next poll of unchanged runs is a 304, which GitHub does not count.
-#[test]
-fn two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c0b8() {
+// app-test #[test]
+pub fn two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c0b8() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
     let dir = env.home().join("gh");
@@ -991,8 +991,8 @@ Etag: %s
     assert_eq!((usage.total, usage.not_modified), (2, 2), "the 304s cost no quota");
 }
 
-#[test]
-fn a_held_exit_confirms_against_github_not_the_shared_snapshot_cas_c24e() {
+// app-test #[test]
+pub fn a_held_exit_confirms_against_github_not_the_shared_snapshot_cas_c24e() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
     let temp = tempfile::TempDir::new().unwrap();
@@ -1038,8 +1038,8 @@ fn a_held_exit_confirms_against_github_not_the_shared_snapshot_cas_c24e() {
     assert!(confirmed.ejections.is_empty(), "a merged PR is never ejected: {:?}", confirmed.ejections);
 }
 
-#[test]
-fn delivery_pr_observation_ignores_stale_head_from_a_reused_branch() {
+// app-test #[test]
+pub fn delivery_pr_observation_ignores_stale_head_from_a_reused_branch() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-7ea6".to_string(),
         worker: "calm-octopus-51".to_string(),
@@ -1068,8 +1068,8 @@ fn delivery_pr_observation_ignores_stale_head_from_a_reused_branch() {
     );
 }
 
-#[test]
-fn failed_completed_live_lane_emits_a_relay_with_job_and_test() {
+// app-test #[test]
+pub fn failed_completed_live_lane_emits_a_relay_with_job_and_test() {
     let transport = FakeTransport {
         runs: vec![run("factory/bright-otter", Some("failure"))],
         pulls: Vec::new(),
@@ -1123,8 +1123,8 @@ impl CiTransport for TipTransport {
     }
 }
 
-#[test]
-fn cas_233e_watchdog_failure_is_not_main_ci_and_enqueues_no_relay() {
+// app-test #[test]
+pub fn cas_233e_watchdog_failure_is_not_main_ci_and_enqueues_no_relay() {
     let mut watchdog = run("main", Some("failure"));
     watchdog.name = "Stale queued-run watchdog".to_string();
     watchdog.event = "schedule".to_string();
@@ -1141,8 +1141,8 @@ fn cas_233e_watchdog_failure_is_not_main_ci_and_enqueues_no_relay() {
     assert_eq!(transport.job_lookups.get(), 0);
 }
 
-#[test]
-fn cas_233e_housekeeping_cannot_hide_ci_failure_or_pollute_suppressed_history() {
+// app-test #[test]
+pub fn cas_233e_housekeeping_cannot_hide_ci_failure_or_pollute_suppressed_history() {
     let mut old_watchdog = run_with("main", "deadbeef", 40, Some("failure"));
     old_watchdog.name = "Stale queued-run watchdog".to_string();
     old_watchdog.event = "schedule".to_string();
@@ -1160,8 +1160,8 @@ fn cas_233e_housekeeping_cannot_hide_ci_failure_or_pollute_suppressed_history() 
     assert_eq!(transport.job_lookups.get(), 1);
 }
 
-#[test]
-fn cas_233e_only_ci_push_and_merge_group_define_branch_verdict() {
+// app-test #[test]
+pub fn cas_233e_only_ci_push_and_merge_group_define_branch_verdict() {
     for (name, event, eligible) in [
         ("CI", "push", true), ("CI", "merge_group", true),
         ("CI", "schedule", false), ("CI", "workflow_dispatch", false),
@@ -1183,8 +1183,8 @@ fn cas_233e_only_ci_push_and_merge_group_define_branch_verdict() {
 /// cas-c188: main's latest completed run was seven weeks old, for commit
 /// 5cf566c4, while main stood at fb1fb4da. A red run for a commit that is
 /// not the branch tip is history and must not wake the supervisor.
-#[test]
-fn a_red_run_for_a_commit_that_is_not_the_branch_tip_is_silent_cas_c188() {
+// app-test #[test]
+pub fn a_red_run_for_a_commit_that_is_not_the_branch_tip_is_silent_cas_c188() {
     let transport = TipTransport {
         runs: vec![run_with(
             "main",
@@ -1208,8 +1208,8 @@ fn a_red_run_for_a_commit_that_is_not_the_branch_tip_is_silent_cas_c188() {
 
 /// cas-c188: a run whose jobs were cancelled (and the rest passed) failed
 /// nothing; it is not a red run and there is no failing job to name.
-#[test]
-fn a_run_with_only_cancelled_jobs_is_not_red_cas_c188() {
+// app-test #[test]
+pub fn a_run_with_only_cancelled_jobs_is_not_red_cas_c188() {
     let transport = TipTransport {
         runs: vec![run_with("main", "fb1fb4da", 43, Some("failure"))],
         tip: Some("fb1fb4da"),
@@ -1228,8 +1228,8 @@ fn a_run_with_only_cancelled_jobs_is_not_red_cas_c188() {
 
 /// cas-c188: a red run at the branch tip with a failed job still wakes the
 /// supervisor, naming that job.
-#[test]
-fn a_red_run_at_the_tip_names_its_failed_job_cas_c188() {
+// app-test #[test]
+pub fn a_red_run_at_the_tip_names_its_failed_job_cas_c188() {
     let transport = TipTransport {
         runs: vec![run_with("main", "fb1fb4da", 44, Some("failure"))],
         tip: Some("fb1fb4da"),
@@ -1243,8 +1243,8 @@ fn a_red_run_at_the_tip_names_its_failed_job_cas_c188() {
     assert!(relay_body(&failures[0]).contains("Failing job: Fast Validation"));
 }
 
-#[test]
-fn red_run_followed_by_green_is_silent_without_failed_run_lookups() {
+// app-test #[test]
+pub fn red_run_followed_by_green_is_silent_without_failed_run_lookups() {
     let transport = FakeTransport {
         runs: vec![
             run_with("main", "stale-red", 41, Some("failure")),
@@ -1264,8 +1264,8 @@ fn red_run_followed_by_green_is_silent_without_failed_run_lookups() {
     assert_eq!(transport.calls.get(), 0);
 }
 
-#[test]
-fn newest_red_run_is_the_only_alert_and_names_suppressed_range() {
+// app-test #[test]
+pub fn newest_red_run_is_the_only_alert_and_names_suppressed_range() {
     let transport = FakeTransport {
         runs: vec![
             run_with("main", "oldest-red", 40, Some("failure")),
@@ -1290,8 +1290,8 @@ fn newest_red_run_is_the_only_alert_and_names_suppressed_range() {
     assert!(body.contains("oldest-red through middle-red"));
 }
 
-#[test]
-fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
+// app-test #[test]
+pub fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
     let failure = CiFailure {
         branch: "main".to_string(),
         head_sha: "abc123".to_string(),
@@ -1309,8 +1309,8 @@ fn repeat_failure_has_one_stable_branch_sha_dedupe_key() {
 
 /// cas-6c13: a red run on a lane already merged into an integration
 /// branch is a critical blocker wake that names that branch.
-#[test]
-fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
+// app-test #[test]
+pub fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
     let temp = tempfile::TempDir::new().unwrap();
     let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
     queue.init().unwrap();
@@ -1342,8 +1342,8 @@ fn red_run_on_a_merged_lane_is_a_blocker_naming_the_integration_branch() {
     ));
 }
 
-#[test]
-fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
+// app-test #[test]
+pub fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
     let temp = tempfile::TempDir::new().unwrap();
     let repo = temp.path();
     let git = |args: &[&str]| {
@@ -1404,8 +1404,8 @@ fn mark_merged_failures_names_the_branch_that_contains_the_red_commit() {
     );
 }
 
-#[test]
-fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
+// app-test #[test]
+pub fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
     let temp = tempfile::TempDir::new().unwrap();
     let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
     queue.init().unwrap();
@@ -1430,8 +1430,8 @@ fn red_run_receipt_survives_delivery_cleanup_and_reopened_watch_cycle() {
     assert!(!emit_failure(&reopened, "factory-session", &failure).unwrap());
 }
 
-#[test]
-fn green_runs_are_silent_without_expensive_job_lookup() {
+// app-test #[test]
+pub fn green_runs_are_silent_without_expensive_job_lookup() {
     let transport = FakeTransport {
         runs: vec![run("main", Some("success"))],
         pulls: Vec::new(),
@@ -1445,8 +1445,8 @@ fn green_runs_are_silent_without_expensive_job_lookup() {
     assert_eq!(transport.calls.get(), 0);
 }
 
-#[test]
-fn failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue() {
+// app-test #[test]
+pub fn failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-fc35".to_string(),
         worker: "fast-jaguar-59".to_string(),
@@ -1592,8 +1592,8 @@ fn failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue() {
 /// cas-73fa: one queue exit is one notice. A dequeue seen before its
 /// failed run is listed waits one poll and then reports once, with the
 /// run. A PR that merges between the two polls is never reported.
-#[test]
-fn a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa() {
+// app-test #[test]
+pub fn a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-db9d".to_string(), worker: "happy-shark-29".to_string(),
         branch: "factory/happy-shark-29".to_string(), branch_tip: None, pr_number: None,
@@ -1638,8 +1638,8 @@ fn a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa() {
     assert_eq!(judged.ejections[0].failed_run_id, Some(41904635270));
 }
 
-#[test]
-fn failed_required_pr_lane_run_matches_current_head_and_delivery() {
+// app-test #[test]
+pub fn failed_required_pr_lane_run_matches_current_head_and_delivery() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-pr-lane".to_string(),
         worker: "bright-otter".to_string(),
@@ -1685,8 +1685,8 @@ fn failed_required_pr_lane_run_matches_current_head_and_delivery() {
     assert_eq!(failure.check_name, REQUIRED_PR_LANE_CHECK);
 }
 
-#[test]
-fn stale_head_and_other_checks_do_not_create_pr_lane_failure() {
+// app-test #[test]
+pub fn stale_head_and_other_checks_do_not_create_pr_lane_failure() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-pr-lane".to_string(),
         worker: "bright-otter".to_string(),
@@ -1732,8 +1732,8 @@ fn stale_head_and_other_checks_do_not_create_pr_lane_failure() {
     assert_eq!(transport.calls.get(), 1);
 }
 
-#[test]
-fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
+// app-test #[test]
+pub fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
     let delivery = AwaitingMergeDelivery {
         task_id: "cas-pr-arm".to_string(),
         worker: "bright-otter".to_string(),
@@ -1801,8 +1801,8 @@ fn auto_merge_arm_loss_after_green_checks_is_one_episode() {
     assert!(replay.ejections.is_empty());
 }
 
-#[test]
-fn pr_lane_failure_dedupe_is_pr_head_scoped() {
+// app-test #[test]
+pub fn pr_lane_failure_dedupe_is_pr_head_scoped() {
     let failure = PrLaneFailure {
         task_id: "cas-pr-lane".to_string(),
         worker: "bright-otter".to_string(),
@@ -1822,8 +1822,8 @@ fn pr_lane_failure_dedupe_is_pr_head_scoped() {
     assert_ne!(rerun.dedupe_key(), corrective.dedupe_key());
 }
 
-#[test]
-fn unavailable_auth_or_transport_is_a_nonfatal_result() {
+// app-test #[test]
+pub fn unavailable_auth_or_transport_is_a_nonfatal_result() {
     struct NoAuth;
     impl CiTransport for NoAuth {
         fn completed_runs(&self) -> Result<Vec<CiRun>, CiWatchError> {
@@ -1855,8 +1855,8 @@ fn unavailable_auth_or_transport_is_a_nonfatal_result() {
     ));
 }
 
-#[test]
-fn external_wake_filters_have_durable_branch_and_tag_shapes() {
+// app-test #[test]
+pub fn external_wake_filters_have_durable_branch_and_tag_shapes() {
     let branch = parse_external_wake_condition(
         EXTERNAL_BRANCH_CONTAINED_EVENT,
         &serde_json::json!({
@@ -1889,8 +1889,8 @@ fn external_wake_filters_have_durable_branch_and_tag_shapes() {
 
 /// GH #1208: `origin/staging` used to fetch `refs/heads/origin/staging`,
 /// which never exists, so the reminder could never fire.
-#[test]
-fn external_target_branch_drops_remote_tracking_prefix() {
+// app-test #[test]
+pub fn external_target_branch_drops_remote_tracking_prefix() {
     for (raw, bare) in [
         ("staging", "staging"),
         ("origin/staging", "staging"),
@@ -1920,8 +1920,8 @@ fn external_target_branch_drops_remote_tracking_prefix() {
     .is_err());
 }
 
-#[test]
-fn external_wake_git_probe_uses_fresh_origin_and_reports_observation() {
+// app-test #[test]
+pub fn external_wake_git_probe_uses_fresh_origin_and_reports_observation() {
     let temp = tempfile::TempDir::new().unwrap();
     git(temp.path(), &["init", "--bare", "-q", "origin.git"]);
     let origin = temp.path().join("origin.git");

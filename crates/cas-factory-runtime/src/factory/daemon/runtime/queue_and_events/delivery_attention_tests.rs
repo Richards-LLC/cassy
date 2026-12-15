@@ -1,8 +1,8 @@
 use super::recipient_wake_tests::awaiting_merge_payload;
 use cas_types::{Task, TaskStatus};
 
-#[test]
-fn operator_stall_notice_never_claims_a_worker_harness_cas_8422() {
+// app-test #[test]
+pub fn operator_stall_notice_never_claims_a_worker_harness_cas_8422() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
     let store = cas_store::SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -34,8 +34,8 @@ fn operator_stall_notice_never_claims_a_worker_harness_cas_8422() {
     }
 }
 
-#[test]
-fn casb123_delivery_stalled_threshold_clamps_before_i64_store_boundary() {
+// app-test #[test]
+pub fn casb123_delivery_stalled_threshold_clamps_before_i64_store_boundary() {
     assert_eq!(
         super::delivery_stalled_threshold_i64(10_u64.pow(12)),
         10_i64.pow(12)
@@ -49,8 +49,8 @@ fn casb123_delivery_stalled_threshold_clamps_before_i64_store_boundary() {
 
 /// cas-b5ad: whatever the configuration, a stalled message's sender is
 /// told before the queue abandons the message, with time to act.
-#[test]
-fn stall_notice_always_precedes_abandonment_cas_b5ad() {
+// app-test #[test]
+pub fn stall_notice_always_precedes_abandonment_cas_b5ad() {
     let deadline = cas_store::PROMPT_RETRY_MAX_AGE_SECS;
     for configured in [30 * 60, 15 * 60, u64::MAX] {
         let threshold = super::delivery_stalled_threshold_before_abandonment(configured);
@@ -64,8 +64,8 @@ fn stall_notice_always_precedes_abandonment_cas_b5ad() {
 /// one Commander blocker for the operator within the 10-minute window.
 /// A relay whose task moved on, or one still inside the window, stays
 /// quiet, and a later sweep never repeats an alert.
-#[test]
-fn an_undelivered_supervisor_relay_alerts_the_operator_once_within_ten_minutes() {
+// app-test #[test]
+pub fn an_undelivered_supervisor_relay_alerts_the_operator_once_within_ten_minutes() {
     use cas_store::{EnqueueIdempotentResult, PromptQueueStore, TaskStore};
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();

@@ -257,7 +257,7 @@ fn delivery_is_contained(repo: &Path, task: &cas_types::Task, target: &str) -> b
 }
 
 /// One watchdog sample for `session` at `now`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn sweep(cas_dir: &Path, session: &str, now: DateTime<Utc>) {
     if let Some(observation) = observe(cas_dir, session, now) {
         apply(cas_dir, session, now, observation);
@@ -395,14 +395,14 @@ fn report_unwatched(cas_dir: &Path, unwatched: &[(String, String, cas_types::Age
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::super::lifecycle::lifecycle_test_hooks;
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
 
-    #[test]
-    fn unreadable_refusal_does_not_hide_other_work_cas_6583() {
+    // app-test #[test]
+    pub fn unreadable_refusal_does_not_hide_other_work_cas_6583() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -426,8 +426,8 @@ mod tests {
         assert!(waiting[0].contains("cas-actionable"));
     }
 
-    #[tokio::test]
-    async fn missing_delivery_wake_is_a_one_cycle_defect_cas_f16b() {
+    // app-test #[tokio::test]
+    pub async fn missing_delivery_wake_is_a_one_cycle_defect_cas_f16b() {
         const SESSION: &str = "unarmed-delivery-f16b";
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
@@ -541,8 +541,8 @@ mod tests {
             .filter(|row| row.message.starts_with(super::CHECK_MARKER)).collect()
     }
 
-    #[test]
-    fn configured_active_work_check_is_armed_then_retired_cas_4ba5() {
+    // app-test #[test]
+    pub fn configured_active_work_check_is_armed_then_retired_cas_4ba5() {
         const SESSION: &str = "active-check-4ba5";
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
@@ -577,8 +577,8 @@ mod tests {
         assert!(pending_checks(&root).is_empty());
     }
 
-    #[test]
-    fn dependency_wait_does_not_stall_cas_74d3() {
+    // app-test #[test]
+    pub fn dependency_wait_does_not_stall_cas_74d3() {
         const SESSION: &str = "dependency-wait-74d3";
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
@@ -617,8 +617,8 @@ mod tests {
         assert_eq!(rows.iter().filter(|row| row.target == "operator").count(), 1, "{rows:?}");
     }
 
-    #[test]
-    fn held_worker_does_not_stall_cas_74d3() {
+    // app-test #[test]
+    pub fn held_worker_does_not_stall_cas_74d3() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         for by_id in [false, true] {
             let session = format!("held-worker-74d3-{by_id}");
@@ -663,8 +663,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn operator_blocked_epic_does_not_stall_cas_e239() {
+    // app-test #[test]
+    pub fn operator_blocked_epic_does_not_stall_cas_e239() {
         const SESSION: &str = "operator-blocked-epic-e239";
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
@@ -732,8 +732,8 @@ mod tests {
             "the wake must name the held task once ownership returns to the worker: {rows:?}");
     }
 
-    #[test]
-    fn held_deliveries_and_release_commits_are_not_stalls_cas_e239() {
+    // app-test #[test]
+    pub fn held_deliveries_and_release_commits_are_not_stalls_cas_e239() {
         const SESSION: &str = "held-release-e239";
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
@@ -779,8 +779,8 @@ mod tests {
     /// GH #2278: a parked delivery the supervisor holds for an external
     /// review wakes and pages no one until the hold's deadline. After it, the
     /// delivery is chased again from a fresh quiet period.
-    #[test]
-    fn external_review_hold_quiets_a_parked_delivery_until_its_deadline_gh2278() {
+    // app-test #[test]
+    pub fn external_review_hold_quiets_a_parked_delivery_until_its_deadline_gh2278() {
         const SESSION: &str = "external-review-2278";
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
@@ -821,8 +821,8 @@ mod tests {
         assert_eq!((wakes, pages), (2, 1), "a lapsed hold is chased again: {rows:?}");
     }
 
-    #[test]
-    fn only_locally_actionable_work_pages_cas_c1fb() {
+    // app-test #[test]
+    pub fn only_locally_actionable_work_pages_cas_c1fb() {
         use cas_store::{EpicSplit, SplitDirection, SplitState};
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = env.home().join("project");
@@ -925,8 +925,8 @@ mod tests {
             .filter(|row| row.target == "operator" && row.prompt.contains("cas-c1fb-peer-handoff")).count(), 1);
     }
 
-    #[tokio::test]
-    async fn plain_close_parameter_error_does_not_hold_stall_escalation_cas_098dd() {
+    // app-test #[tokio::test]
+    pub async fn plain_close_parameter_error_does_not_hold_stall_escalation_cas_098dd() {
         const SESSION: &str = "bad-close-parameter-098dd";
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
@@ -953,8 +953,8 @@ mod tests {
         assert_eq!(rows.iter().filter(|row| row.target == "operator").count(), 1, "{rows:?}");
     }
 
-    #[tokio::test]
-    async fn gate_refused_close_is_reported_without_a_stall_page_cas_098dd() {
+    // app-test #[tokio::test]
+    pub async fn gate_refused_close_is_reported_without_a_stall_page_cas_098dd() {
         const SESSION: &str = "gate-refused-098dd";
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
@@ -1046,8 +1046,8 @@ mod tests {
     /// supervisor is woken every 45 min, the operator is paged once at
     /// 90, heartbeats never reset the clock, and real movement starts a new
     /// episode.
-    #[test]
-    fn an_overnight_silent_live_peer_wakes_the_supervisor_at_n_and_pages_the_operator_at_2n_gh1500() {
+    // app-test #[test]
+    pub fn an_overnight_silent_live_peer_wakes_the_supervisor_at_n_and_pages_the_operator_at_2n_gh1500() {
         const SESSION: &str = "overnight-silent-peer";
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();

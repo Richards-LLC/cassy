@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 /// Trust is a possible diagnosis only with a missing project entry in the
 /// launched profile. Existing entries and malformed config never imply it.
-#[test]
-fn registration_timeout_names_the_codex_trust_cause() {
+// app-test #[test]
+pub fn registration_timeout_names_the_codex_trust_cause() {
     let fixture = tempfile::tempdir().unwrap();
     let config = fixture.path().join("config.toml");
     let cwd = fixture.path().join("worker");
@@ -44,8 +44,8 @@ fn registration_timeout_names_the_codex_trust_cause() {
     }
 }
 
-#[test]
-fn registration_timeout_includes_bounded_pane_tail() {
+// app-test #[test]
+pub fn registration_timeout_includes_bounded_pane_tail() {
     let detail = registration_timeout_detail(
         Duration::from_secs(60),
         cas_mux::SupervisorCli::Claude,
@@ -56,8 +56,8 @@ fn registration_timeout_includes_bounded_pane_tail() {
     assert!(detail.contains("failed to load settings.json"), "{detail}");
 }
 
-#[test]
-fn registration_timeout_extracts_a_plain_bounded_pane_tail() {
+// app-test #[test]
+pub fn registration_timeout_extracts_a_plain_bounded_pane_tail() {
     let mut pane = super::super::relay::PaneBuffer::default();
     let output = format!("\x1b[31m{}tail from Claude\x1b[0m", "x".repeat(2_100));
     pane.append(output.as_bytes());
@@ -73,8 +73,8 @@ fn registration_timeout_extracts_a_plain_bounded_pane_tail() {
 /// in the same enqueue transaction boundary as an MCP message. A queued
 /// row without this signal is only picked up by the fallback timer and,
 /// once written to a Teams inbox, may wait for an unrelated turn boundary.
-#[tokio::test]
-async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
+// app-test #[tokio::test]
+pub async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut notifier = cas_factory::DaemonNotifier::bind(&cas_dir).unwrap();
@@ -106,8 +106,8 @@ async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
 /// Communication contract v2, P3.7 (cas-ee68): the worker's spawn message
 /// quotes the newest supervisor spawn brief stored on its task, and only
 /// that brief, so the worker has it before it can start the task.
-#[tokio::test]
-async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
+// app-test #[tokio::test]
+pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     use crate::factory::daemon::mcp_hooks::mcp;
     use super::super::lifecycle::worker_attention_tests::record_bound_rejection;
 
@@ -244,8 +244,8 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
 /// cas-ea9c (GH #1005): the spawn brief points the worker at the issues
 /// its task cites, after the assignment header so the header still
 /// names the assigned task.
-#[test]
-fn spawn_brief_points_at_cited_issue_attachments_cas_ea9c() {
+// app-test #[test]
+pub fn spawn_brief_points_at_cited_issue_attachments_cas_ea9c() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set(crate::github_issue_attach::GH_BIN_ENV, "/nonexistent/gh");
     let temp = tempfile::TempDir::new().unwrap();
@@ -309,8 +309,8 @@ fn spawn_brief_points_at_cited_issue_attachments_cas_ea9c() {
     assert!(stated.is_file(), "a failed fetch leaves a stated boundary");
 }
 
-#[test]
-fn shutdown_bypasses_an_in_flight_spawn_without_reordering_other_actions() {
+// app-test #[test]
+pub fn shutdown_bypasses_an_in_flight_spawn_without_reordering_other_actions() {
     let mut pending = VecDeque::from([
         PendingSpawn::Shell {
             name: "later-shell".into(),
@@ -350,8 +350,8 @@ fn shutdown_bypasses_an_in_flight_spawn_without_reordering_other_actions() {
 /// cas-421c live repro: once worker N's first generation has completed,
 /// shutdown-all must not leave a cancellation token that kills a later
 /// independent spawn reusing N.
-#[test]
-fn spawn_shutdown_all_then_same_name_spawn_is_not_cancelled() {
+// app-test #[test]
+pub fn spawn_shutdown_all_then_same_name_spawn_is_not_cancelled() {
     let worker = "clock-fixer";
     let mut cancelled = HashSet::new();
 
@@ -368,8 +368,8 @@ fn spawn_shutdown_all_then_same_name_spawn_is_not_cancelled() {
     );
 }
 
-#[test]
-fn spawn_after_shutdown_all_remains_dequeueable() {
+// app-test #[test]
+pub fn spawn_after_shutdown_all_remains_dequeueable() {
     let mut pending = VecDeque::from([PendingSpawn::Shutdown {
         request_id: Some(407),
         count: Some(0),
@@ -411,8 +411,8 @@ fn spawn_after_shutdown_all_remains_dequeueable() {
 /// Preserve cas-7a94: shutdown that lands during worker N's current build
 /// cancels exactly that generation, and consuming the token makes it
 /// impossible for the cancellation to bleed into a later spawn.
-#[test]
-fn shutdown_during_build_cancels_only_that_spawn_generation() {
+// app-test #[test]
+pub fn shutdown_during_build_cancels_only_that_spawn_generation() {
     let worker = "booting-worker";
     let task_id = "cas-preassigned";
     let temp = tempfile::TempDir::new().unwrap();
@@ -442,8 +442,8 @@ fn shutdown_during_build_cancels_only_that_spawn_generation() {
     );
 }
 
-#[test]
-fn cancelled_spawn_enqueues_supervisor_visible_notice() {
+// app-test #[test]
+pub fn cancelled_spawn_enqueues_supervisor_visible_notice() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     enqueue_spawn_cancelled_notice(
@@ -470,8 +470,8 @@ fn cancelled_spawn_enqueues_supervisor_visible_notice() {
 /// queue row, so `worker_status` can answer "what became of request N?".
 /// Hooked inside `append_spawn_audit` precisely so no call site can report
 /// a stage to the log and forget the store — this test pins that coupling.
-#[test]
-fn spawn_audit_persists_queryable_lifecycle_state() {
+// app-test #[test]
+pub fn spawn_audit_persists_queryable_lifecycle_state() {
     use cas_store::SpawnLifecycleState;
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -525,8 +525,8 @@ fn spawn_audit_persists_queryable_lifecycle_state() {
 
 /// A `preassign` failure reports a task-binding problem, not a spawn
 /// failure — it must not mark a live, registered worker as FAILED.
-#[test]
-fn preassign_failure_does_not_fail_a_registered_spawn() {
+// app-test #[test]
+pub fn preassign_failure_does_not_fail_a_registered_spawn() {
     use cas_store::SpawnLifecycleState;
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -573,8 +573,8 @@ fn preassign_failure_does_not_fail_a_registered_spawn() {
     );
 }
 
-#[test]
-fn child_exits_immediately_before_registration_notifies_supervisor() {
+// app-test #[test]
+pub fn child_exits_immediately_before_registration_notifies_supervisor() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut verifications = HashMap::from([(
@@ -630,8 +630,8 @@ fn child_exits_immediately_before_registration_notifies_supervisor() {
 /// informational spawn base stay in the spawn audit; failures and
 /// unpublished, unverified, local-only or diverged bases still reach the
 /// supervisor.
-#[test]
-fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
+// app-test #[test]
+pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
@@ -679,8 +679,8 @@ fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
 /// refuses to pop while a spawn is in flight, every later spawn request
 /// silently accumulates for the rest of the session. Provisioning must
 /// therefore be bounded.
-#[test]
-fn provisioning_that_never_returns_is_declared_timed_out() {
+// app-test #[test]
+pub fn provisioning_that_never_returns_is_declared_timed_out() {
     let started = Instant::now();
     let timeout = Duration::from_secs(300);
 
@@ -697,8 +697,8 @@ fn provisioning_that_never_returns_is_declared_timed_out() {
 /// GH #59: once the wedged generation is cleared, the queued requests that
 /// piled up behind it must drain — including one enqueued after a
 /// `shutdown_workers count=0`.
-#[test]
-fn queue_drains_again_once_a_wedged_spawn_is_cleared() {
+// app-test #[test]
+pub fn queue_drains_again_once_a_wedged_spawn_is_cleared() {
     let mut pending = VecDeque::from([PendingSpawn::Named {
         request_id: Some(368),
         name: "strong-bear-16".into(),
@@ -726,8 +726,8 @@ fn queue_drains_again_once_a_wedged_spawn_is_cleared() {
 /// cas-73b5 (GH #970): a spawn-queue restart names every dequeued action
 /// it drops, with its originating request, and releases exactly the
 /// spawn slots those actions held.
-#[test]
-fn spawn_queue_restart_names_what_it_drops() {
+// app-test #[test]
+pub fn spawn_queue_restart_names_what_it_drops() {
     use crate::factory::daemon::PendingSpawn;
     let dropped = [
         PendingSpawn::Anonymous {
@@ -792,8 +792,8 @@ fn spawn_queue_restart_names_what_it_drops() {
     );
 }
 
-#[test]
-fn only_rows_past_the_stall_budget_are_stalled() {
+// app-test #[test]
+pub fn only_rows_past_the_stall_budget_are_stalled() {
     let now = chrono::Utc::now();
     let row = |id: i64, session: Option<&str>, age_secs: i64| cas_store::SpawnRequest {
         id,
@@ -830,8 +830,8 @@ fn only_rows_past_the_stall_budget_are_stalled() {
 /// Adjacent defect observed alongside GH #59: `task_id` pre-assignment can
 /// silently fail to land (task already assigned), leaving a worker booted
 /// with no task and the supervisor none the wiser.
-#[test]
-fn preassign_that_did_not_stick_is_reported_with_a_reason() {
+// app-test #[test]
+pub fn preassign_that_did_not_stick_is_reported_with_a_reason() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -872,8 +872,8 @@ fn preassign_that_did_not_stick_is_reported_with_a_reason() {
 
 /// Registration-time pre-assignment binds a free task and reports the
 /// title, so the worker can be briefed with real context.
-#[test]
-fn registration_preassignment_binds_a_free_task() {
+// app-test #[test]
+pub fn registration_preassignment_binds_a_free_task() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -897,8 +897,8 @@ fn registration_preassignment_binds_a_free_task() {
 
 /// The spawn path attempts the bind twice (once optimistically at prepare
 /// time, once at registration). The second attempt must confirm, not fail.
-#[test]
-fn registration_preassignment_is_idempotent() {
+// app-test #[test]
+pub fn registration_preassignment_is_idempotent() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -914,8 +914,8 @@ fn registration_preassignment_is_idempotent() {
 
 /// Never steal another agent's work — but never stay silent about it
 /// either: the reason is what reaches the supervisor.
-#[test]
-fn registration_preassignment_reports_a_conflicting_holder() {
+// app-test #[test]
+pub fn registration_preassignment_reports_a_conflicting_holder() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let agents = crate::store::open_agent_store(&cas_dir).unwrap();
@@ -945,8 +945,8 @@ fn registration_preassignment_reports_a_conflicting_holder() {
 /// cas-8aee (GH #336): registration can race a completed/cancelled task.
 /// Do not treat a terminal same-assignee row as a successful preassignment
 /// and queue the worker a stale spawn intro with `task action=start`.
-#[test]
-fn registration_preassignment_refuses_terminal_task_without_briefing_worker() {
+// app-test #[test]
+pub fn registration_preassignment_refuses_terminal_task_without_briefing_worker() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -971,8 +971,8 @@ fn registration_preassignment_refuses_terminal_task_without_briefing_worker() {
 /// GH #170: a dead display-name assignee is not live ownership. Reset it
 /// in-place so its pushed-work provenance and notes survive, then bind the
 /// newly registered worker exactly as the spawn receipt promised.
-#[test]
-fn registration_preassignment_resets_stale_holder_and_preserves_audit_history() {
+// app-test #[test]
+pub fn registration_preassignment_resets_stale_holder_and_preserves_audit_history() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -997,8 +997,8 @@ fn registration_preassignment_resets_stale_holder_and_preserves_audit_history() 
     assert!(updated.notes.contains("dead-session-worker"));
 }
 
-#[test]
-fn lifecycle_recovery_preassign_failure_uses_registered_recipient_harness() {
+// app-test #[test]
+pub fn lifecycle_recovery_preassign_failure_uses_registered_recipient_harness() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("CAS_FACTORY_SUPERVISOR_CLI", "opencode"),
         ("CAS_FACTORY_WORKER_CLI", "codex"),
@@ -1062,8 +1062,8 @@ fn lifecycle_recovery_preassign_failure_uses_registered_recipient_harness() {
     }
 }
 
-#[test]
-fn residual_preassign_failure_uses_wake_eligible_lifecycle_relay() {
+// app-test #[test]
+pub fn residual_preassign_failure_uses_wake_eligible_lifecycle_relay() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
 
@@ -1097,8 +1097,8 @@ fn residual_preassign_failure_uses_wake_eligible_lifecycle_relay() {
 
 /// GH #84's other half: workers "booted with zero context". A confirmed
 /// pre-assignment must also deliver the task brief to that worker.
-#[test]
-fn registration_preassignment_delivers_the_task_brief() {
+// app-test #[test]
+pub fn registration_preassignment_delivers_the_task_brief() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
 
@@ -1128,8 +1128,8 @@ fn registration_preassignment_delivers_the_task_brief() {
     );
 }
 
-#[test]
-fn spawn_assignment_brief_authorizes_targeted_tests_for_every_harness() {
+// app-test #[test]
+pub fn spawn_assignment_brief_authorizes_targeted_tests_for_every_harness() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let harnesses = [
@@ -1166,8 +1166,8 @@ fn spawn_assignment_brief_authorizes_targeted_tests_for_every_harness() {
     }
 }
 
-#[test]
-fn registration_preassignment_brief_includes_demo_statement() {
+// app-test #[test]
+pub fn registration_preassignment_brief_includes_demo_statement() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -1199,8 +1199,8 @@ fn registration_preassignment_brief_includes_demo_statement() {
 /// GH #682: a Codex worker reads the `cs` MCP server namespace. Spawn-time
 /// assignment boilerplate must follow the registered worker harness rather
 /// than the supervisor's default Claude namespace.
-#[test]
-fn registration_preassignment_brief_uses_codex_worker_namespace() {
+// app-test #[test]
+pub fn registration_preassignment_brief_uses_codex_worker_namespace() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
 
@@ -1223,8 +1223,8 @@ fn registration_preassignment_brief_uses_codex_worker_namespace() {
 
 /// cas-4a4f: task prose is checked before a worker acts on a stale output
 /// location, while an in-worktree location remains quiet.
-#[test]
-fn registration_brief_warns_only_for_out_of_contract_artifact_paths() {
+// app-test #[test]
+pub fn registration_brief_warns_only_for_out_of_contract_artifact_paths() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let artifacts_root = temp.path().join("artifacts");
@@ -1326,8 +1326,8 @@ fn registration_brief_warns_only_for_out_of_contract_artifact_paths() {
 /// GH #286: an isolated Node worktree has no gitignored `node_modules`.
 /// The worker must see the branch-local install command in its spawn-time
 /// task brief, before it starts its task and attempts its first JS command.
-#[test]
-fn registration_preassignment_brief_names_node_modules_setup_command() {
+// app-test #[test]
+pub fn registration_preassignment_brief_names_node_modules_setup_command() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let worktree = temp.path().join("node-worker-worktree");
@@ -1373,8 +1373,8 @@ fn registration_preassignment_brief_names_node_modules_setup_command() {
 
 /// The verification record is what carries `task_id` from launch to
 /// registration — without it the daemon has nothing to re-confirm.
-#[test]
-fn spawn_verification_carries_the_task_id_to_registration() {
+// app-test #[test]
+pub fn spawn_verification_carries_the_task_id_to_registration() {
     let mut verifications = HashMap::from([(
         "cosmic-crow-41".to_string(),
         SpawnVerification {
@@ -1397,8 +1397,8 @@ fn spawn_verification_carries_the_task_id_to_registration() {
 }
 
 /// GH #1420: canary refusal preserves boot evidence even without an Agent.
-#[tokio::test]
-async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
+// app-test #[tokio::test]
+pub async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
     if let Ok(root) = std::env::var("CAS_4CDD_DIAG_ROOT") {
         subdir_hooks().execute_is_wedged(
             Some(std::path::Path::new(&root)),
@@ -1407,7 +1407,7 @@ async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
         unreachable!();
     }
     if !super::super::supervisor_single_turn_tests::fixture_child(
-        "factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd",
+        "ui::factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd",
     ) { return; }
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1464,7 +1464,7 @@ async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
         assert!(subdir_hooks().execute_debug(Some(&cas_dir), &request.to_string(), 20).is_ok());
         for selector in [worker.to_string(), request.to_string()] {
             let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd", "--nocapture"])
+                .args(["--exact", "ui::factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd", "--nocapture"])
                 .env("CAS_4CDD_DIAG_ROOT", &cas_dir)
                 .env("CAS_4CDD_DIAG_SELECTOR", selector)
                 .output().unwrap();
@@ -1485,8 +1485,8 @@ async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
 }
 
 /// GH #2234: registration is not proof that the launch took its first prompt.
-#[tokio::test]
-async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_3b23() {
+// app-test #[tokio::test]
+pub async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_3b23() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     // The last case is GH #2338: a long first turn still running, whose
     // turn-start record has scrolled out of the transcript's tail window.
@@ -1588,8 +1588,8 @@ async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_3b23
 }
 
 /// GH #1173: a registered worker may still be waiting for its CAS server.
-#[tokio::test]
-async fn post_registration_verification_tolerates_cas_server_wait_gh_1173() {
+// app-test #[tokio::test]
+pub async fn post_registration_verification_tolerates_cas_server_wait_gh_1173() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1665,8 +1665,8 @@ async fn post_registration_verification_tolerates_cas_server_wait_gh_1173() {
 /// GH #1592/#1666 and cas-c74f8: a worker shut down on purpose, after
 /// registering and working or while still booting, is never a failed boot
 /// and gets no death record or relay.
-#[tokio::test]
-async fn intentional_shutdown_retires_the_boot_watch_gh_1592() {
+// app-test #[tokio::test]
+pub async fn intentional_shutdown_retires_the_boot_watch_gh_1592() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1727,8 +1727,8 @@ async fn intentional_shutdown_retires_the_boot_watch_gh_1592() {
     assert!(daemon.relay_jobs.crash_cleanups.is_empty(), "no death record or relay");
 }
 
-#[test]
-fn spawn_stage_audit_writes_both_daemon_logs() {
+// app-test #[test]
+pub fn spawn_stage_audit_writes_both_daemon_logs() {
     let temp = tempfile::TempDir::new().unwrap();
     let daemon = temp.path().join("daemon.log");
     let trace = temp.path().join("daemon-trace.log");
@@ -1740,8 +1740,8 @@ fn spawn_stage_audit_writes_both_daemon_logs() {
     assert_eq!(std::fs::read_to_string(trace).unwrap(), line);
 }
 
-#[test]
-fn claude_boot_model_error_detail_preserves_stub_output() {
+// app-test #[test]
+pub fn claude_boot_model_error_detail_preserves_stub_output() {
     let tail = "There's an issue with the selected model: opus-5 is not a model this version of Claude Code recognizes.";
     let detail = boot_model_error_detail(cas_mux::SupervisorCli::Claude, Some(tail))
         .expect("Claude's rejected-model output must fail boot verification");
@@ -1750,8 +1750,8 @@ fn claude_boot_model_error_detail_preserves_stub_output() {
     assert!(boot_model_error_detail(cas_mux::SupervisorCli::Codex, Some(tail)).is_none());
 }
 
-#[test]
-fn codex_hook_review_prompt_fails_boot_with_named_reason() {
+// app-test #[test]
+pub fn codex_hook_review_prompt_fails_boot_with_named_reason() {
     // Pane text as captured: Codex moves the cursor over blank cells.
     let tail = "Hooksneed review: 2 hooks are new or changed\n1. Review hooks\n2. Trust all";
     let detail = boot_hook_review_detail(cas_mux::SupervisorCli::Codex, false, Some(tail))

@@ -31,7 +31,7 @@ pub(super) struct Scanner {
     cursors: HashMap<String, Cursor>,
     misses: HashMap<String, (SupervisorSource, Instant)>,
     ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) before_read: Option<Box<dyn FnOnce(&Path) + Send>>,
 }
 
@@ -62,9 +62,9 @@ struct Cursor {
     context_exhausted: bool,
     clear_boundary: Option<DateTime<Utc>>,
     caught_up: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     before_read: Option<Box<dyn FnOnce(&Path) + Send>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     bytes_read: u64,
 }
 
@@ -598,9 +598,9 @@ impl Cursor {
             context_exhausted: false,
             clear_boundary: None,
             caught_up: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             before_read: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             bytes_read: 0,
         }
     }
@@ -1081,7 +1081,7 @@ impl Cursor {
             self.clear_boundary = None;
             self.applied_settings = None;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.before_read.take() {
             hook(&self.path);
         }
@@ -1099,7 +1099,7 @@ impl Cursor {
             if let Ok(value) = serde_json::from_str::<Value>(&line) {
                 self.line(&value, root, agent, session, queue, agents);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 self.bytes_read += count as u64;
             }
@@ -1162,7 +1162,7 @@ fn source_key(source: &SupervisorSource) -> String {
 }
 
 impl Scanner {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn bytes_read(&self) -> u64 {
         self.cursors.values().map(|cursor| cursor.bytes_read).sum()
     }
@@ -1298,7 +1298,7 @@ impl Scanner {
             if let Some(cursor) = self.cursors.get_mut(&key) {
                 cursor.source = source;
                 cursor.since = self.since;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     cursor.before_read = self.before_read.take();
                 }

@@ -500,9 +500,9 @@ pub struct PromptPreparation {
     fallback: Option<WakeInputs>,
     // Retained across reads and batches: unavailable registration is not a new boot.
     unknown_first_seen: std::cell::RefCell<HashMap<String, chrono::DateTime<chrono::Utc>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub read_delay: Duration,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub wake_clock: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -531,7 +531,7 @@ impl PromptPreparation {
     }
 
     pub fn wake_now(&self) -> chrono::DateTime<chrono::Utc> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(now) = self.wake_clock {
             return now;
         }
@@ -727,7 +727,7 @@ impl PromptPreparation {
             .any(super::queue_and_events::self_addressed_reminder);
         self.generation += 1;
         let generation = self.generation;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let read_delay = self.read_delay;
         let job_supervisor = supervisor.clone();
         let wake_now = self.wake_now();
@@ -742,7 +742,7 @@ impl PromptPreparation {
             },
             move || {
                 let captured_at = Instant::now();
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 std::thread::sleep(read_delay);
                 let inputs = read_wake_inputs(
                     &cas_dir,

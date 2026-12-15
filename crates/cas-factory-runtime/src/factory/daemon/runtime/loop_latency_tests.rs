@@ -90,8 +90,8 @@ fn seed(cas_dir: &Path) -> cas_types::Task {
     task
 }
 
-#[test]
-fn without_a_budget_the_same_task_write_queues_behind_the_flock() {
+// app-test #[test]
+pub fn without_a_budget_the_same_task_write_queues_behind_the_flock() {
     // Control: with no budget the daemon's task write still waits for the
     // foreign flock holder.
     let (_dir, cas_dir) = logged_in_project();
@@ -112,8 +112,8 @@ fn without_a_budget_the_same_task_write_queues_behind_the_flock() {
     writer.join().unwrap();
 }
 
-#[tokio::test]
-async fn input_forwarding_exchange_and_draw_touch_no_store() {
+// app-test #[tokio::test]
+pub async fn input_forwarding_exchange_and_draw_touch_no_store() {
     let (_dir, cas_dir) = logged_in_project();
     let task = seed(&cas_dir);
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
@@ -166,8 +166,8 @@ async fn input_forwarding_exchange_and_draw_touch_no_store() {
 /// Keys typed on the client socket reach a real PTY and its echo is drained,
 /// with the lane held exactly as `run` holds it and enforced violations set
 /// to panic: no blocking call, no store access.
-#[tokio::test]
-async fn flv2_input_and_pty_exchange_run_enforced() {
+// app-test #[tokio::test]
+pub async fn flv2_input_and_pty_exchange_run_enforced() {
     let (_dir, cas_dir) = logged_in_project();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
     daemon.listener.set_nonblocking(true).unwrap();
@@ -224,8 +224,8 @@ async fn flv2_input_and_pty_exchange_run_enforced() {
 /// timeout with `busy_timeout(SQLITE_BUSY_TIMEOUT)`. That replaces the
 /// budget-aware handler and lets a budgeted thread wait the full 5 s again.
 /// Use `cas_store::shared_db::install_busy_handler` instead.
-#[test]
-fn no_production_code_installs_sqlites_builtin_busy_timeout() {
+// app-test #[test]
+pub fn no_production_code_installs_sqlites_builtin_busy_timeout() {
     // Source scan: the archived test binary on a merge-queue shard has no
     // checkout, so this guard runs only where the sources exist.
     let root = crate::test_paths::workspace_root();
@@ -254,7 +254,7 @@ fn no_production_code_installs_sqlites_builtin_busy_timeout() {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             // Production code ends at the first test module.
-            let production = text.split("#[cfg(test)]").next().unwrap_or("");
+            let production = text.split("#[cfg(test)]").next().unwrap_or("").split(r#"#[cfg(any(test, feature = "test-support"))]"#).next().unwrap_or("");
             for (index, line) in production.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");
                 if code.contains("busy_timeout(") && code.contains("SQLITE_BUSY_TIMEOUT") {
@@ -275,8 +275,8 @@ fn no_production_code_installs_sqlites_builtin_busy_timeout() {
 /// was doing on that connection, budget or not. Measured under the cas-98b24
 /// load: 5 s waits in "session mappings" and the relays. Both stores now
 /// honour the pass budget like the others.
-#[test]
-fn agent_and_event_reads_stay_in_budget_while_the_connection_is_held_cas_ee9ab() {
+// app-test #[test]
+pub fn agent_and_event_reads_stay_in_budget_while_the_connection_is_held_cas_ee9ab() {
     let (_dir, cas_dir) = logged_in_project();
     let agents = crate::store::open_agent_store(&cas_dir).unwrap();
     let events = crate::store::open_event_store(&cas_dir).unwrap();
@@ -324,8 +324,8 @@ fn agent_and_event_reads_stay_in_budget_while_the_connection_is_held_cas_ee9ab()
 /// spec-4c5b §7 gate test (C2, cas-223f): the pass touches no store at all.
 /// Reminder expiry, the due read and firing run as a `ReminderScan` job on
 /// the write lane, and a due time reminder still fires.
-#[tokio::test]
-async fn flv2_external_reminders_never_on_lane() {
+// app-test #[tokio::test]
+pub async fn flv2_external_reminders_never_on_lane() {
     const EXTERNAL_REMINDERS: usize = 5;
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -469,8 +469,8 @@ async fn flv2_external_reminders_never_on_lane() {
 /// own lane (`LoopProgress::attach`) stays in report mode until C2c
 /// (cas-4491f): there the same calls are reported per site with their step
 /// and run as before.
-#[test]
-fn flv2_no_blocking_call_on_lanes() {
+// app-test #[test]
+pub fn flv2_no_blocking_call_on_lanes() {
     use cas_runtime::agent_liveness::{ProcessTable as _, RealProcessTable};
     use cas_store::lane_guard::{self, BlockingKind, GuardMode, Lane};
 
@@ -599,8 +599,8 @@ fn flv2_no_blocking_call_on_lanes() {
 /// after earlier work in the pass has spent [`super::store_worker::PASS_STORE_WAIT_BUDGET`].
 /// Under brief write contention it must still enqueue and answer
 /// `MessageQueued`, not "semantic message enqueue failed" ("Not sent").
-#[tokio::test(flavor = "current_thread")]
-async fn commander_send_queues_under_a_spent_pass_budget_and_brief_write_contention_cas_cd73() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn commander_send_queues_under_a_spent_pass_budget_and_brief_write_contention_cas_cd73() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
@@ -655,8 +655,8 @@ async fn commander_send_queues_under_a_spent_pass_budget_and_brief_write_content
 /// connection past the send's 2 s grant, and the operator saw "Not sent". The
 /// send now waits, with the client's next send behind it, and both are queued
 /// in order on the first pass after the store frees up.
-#[tokio::test(flavor = "current_thread")]
-async fn commander_send_outlasting_its_store_grant_is_retried_not_refused_cas_bcf50() {
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn commander_send_outlasting_its_store_grant_is_retried_not_refused_cas_bcf50() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);

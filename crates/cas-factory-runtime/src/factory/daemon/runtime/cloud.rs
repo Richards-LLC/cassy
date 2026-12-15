@@ -237,7 +237,7 @@ fn upload_single_recording(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
@@ -248,14 +248,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn default_config_does_not_spawn() {
+    // app-test #[test]
+    pub fn default_config_does_not_spawn() {
         // Fresh install: not logged in AND flag off. Don't spawn.
         assert!(!should_spawn_cloud_client(&CloudConfig::default()));
     }
 
-    #[test]
-    fn logged_in_but_flag_off_does_not_spawn() {
+    // app-test #[test]
+    pub fn logged_in_but_flag_off_does_not_spawn() {
         // cas-4244: even authenticated users must not spawn the WS client
         // while the endpoint returns 404. This is the common case today.
         let cfg = logged_in_config();
@@ -263,8 +263,8 @@ mod tests {
         assert!(!should_spawn_cloud_client(&cfg));
     }
 
-    #[test]
-    fn logged_in_and_flag_on_spawns() {
+    // app-test #[test]
+    pub fn logged_in_and_flag_on_spawns() {
         let cfg = CloudConfig {
             factory_cloud_client_enabled: true,
             ..logged_in_config()
@@ -272,8 +272,8 @@ mod tests {
         assert!(should_spawn_cloud_client(&cfg));
     }
 
-    #[test]
-    fn flag_on_but_not_logged_in_does_not_spawn() {
+    // app-test #[test]
+    pub fn flag_on_but_not_logged_in_does_not_spawn() {
         // Anonymous users must never spawn, even if the flag is flipped on —
         // the WS client needs a token. Cover both the missing-token case
         // (`None`) and the empty-string case — `is_logged_in()` treats both
@@ -294,8 +294,8 @@ mod tests {
         assert!(!should_spawn_cloud_client(&empty));
     }
 
-    #[test]
-    fn flag_persists_through_serde() {
+    // app-test #[test]
+    pub fn flag_persists_through_serde() {
         // Roundtripping through JSON (the on-disk form) must preserve the
         // flag, and a cloud.json written before this field existed must
         // deserialize cleanly with the flag defaulted off.

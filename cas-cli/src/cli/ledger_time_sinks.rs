@@ -1160,7 +1160,7 @@ mod tests {
 
     #[test]
     fn time_sinks_replay_producer_contracts_with_censoring_and_unknown_inputs() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         env.set("CAS_ROOT", &root);
         let agents = crate::store::open_agent_store(&root).unwrap();

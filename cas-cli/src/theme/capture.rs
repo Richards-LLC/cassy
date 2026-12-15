@@ -547,7 +547,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn stub_assets(name: &str) -> Option<(&'static [u8], &'static str)> {
         (name == SPECIMEN).then_some((b"<!doctype html>".as_slice(), "text/html; charset=utf-8"))

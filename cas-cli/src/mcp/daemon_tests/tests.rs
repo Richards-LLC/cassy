@@ -9,7 +9,7 @@ use cas_types::{Agent, AgentRole, Session, Task};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 
 #[cfg(unix)]
 #[tokio::test]

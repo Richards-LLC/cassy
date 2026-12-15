@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn execute_preserves_malformed_host_config() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let host_dir = host_cas_dir();
         std::fs::create_dir_all(&host_dir).unwrap();
         let config_path = host_dir.join("config.toml");

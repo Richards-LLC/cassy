@@ -1,0 +1,132 @@
+//! Bind build routing and durable retries to live factory sessions and MCP admission.
+use std::path::Path;
+
+use crate::factory_build_routing::{Application, BuildRoutingHooks, Recipe, RoutingSession};
+use crate::factory_ci_retry::{
+    CI_PENDING_RETRY_ARMED, CiRetryHooks, CiStatus, MergeOutcome, PR_MERGE_QUEUED, Retry,
+};
+use crate::mcp::tools::core::workflow::{self, gate_hold};
+use crate::mcp::tools::service::factory_ops;
+use crate::mcp::{AgentIdentitySource, CasCore};
+use crate::ui::factory::SessionManager;
+use rmcp::model::ContentBlock;
+
+impl BuildRoutingHooks for Application {
+    fn sessions(&self) -> Result<Vec<RoutingSession>, String> {
+        let sessions = SessionManager::new()
+            .list_sessions_read_only()
+            .map_err(|error| error.to_string())?;
+        Ok(sessions
+            .into_iter()
+            .map(|session| RoutingSession {
+                name: session.name,
+                project_dir: session.metadata.project_dir,
+                workers: session
+                    .metadata
+                    .workers
+                    .into_iter()
+                    .map(|worker| (worker.name, worker.pid))
+                    .collect(),
+            })
+            .collect())
+    }
+
+    fn worker_spec(&self, root: &Path, recipe: &Recipe) -> Result<String, String> {
+        if let Some(lane) = recipe.lane.as_deref() {
+            let snapshot = crate::factory_preflight::collect_live_capability_snapshot();
+            let mut specs = factory_ops::build_lane_spawn_specs(1, lane, None, None, &snapshot)?.0;
+            return serde_json::to_string(&specs.remove(0)).map_err(|error| error.to_string());
+        }
+        factory_ops::build_spawn_spec_json_with_project_config(
+            recipe.cli.as_deref(),
+            recipe.model.as_deref(),
+            recipe.effort.as_deref(),
+            Some(root.join("config.toml")),
+        )
+    }
+
+    fn worker_tool_prefix(&self, worker: &cas_types::Agent) -> &'static str {
+        factory_ops::worker_cli_from_agent(worker)
+            .backend()
+            .capabilities()
+            .tool_prefix
+    }
+}
+
+impl CiRetryHooks for Application {
+    fn gate_released(&self, root: &Path, request: &Retry) -> bool {
+        gate_hold::in_flight(root, &request.repo, &request.target).is_none()
+    }
+
+    fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus {
+        let lane = request
+            .fast_lane
+            .then(|| crate::fast_lane::configured(root))
+            .flatten();
+        workflow::retry_ci_status(
+            lane.as_ref(),
+            &request.sha,
+            &request.target,
+            &request.repo,
+            &request.ci_sha,
+        )
+    }
+
+    fn rerun(&self, cwd: &Path, repo: &str, run: &str) -> bool {
+        workflow::rerun_workflow_run(cwd, repo, run)
+    }
+
+    async fn merge_checked(
+        &self,
+        root: &Path,
+        request: &Retry,
+        supervisor: &cas_types::Agent,
+        gate_released: bool,
+    ) -> anyhow::Result<MergeOutcome> {
+        let core = CasCore::with_daemon(root.to_path_buf(), None, None);
+        core.bind_agent_identity(supervisor.id.clone(), AgentIdentitySource::ServerInternal)
+            .map_err(|e| anyhow::anyhow!("retry identity binding failed: {e}"))?;
+        let result = core
+            .worktree_merge_checked(
+                &request.worktree,
+                request.force,
+                request.task_id(),
+                request.allow_trunk,
+                request.cleanup,
+                Some(request),
+                None,
+                gate_released,
+            )
+            .await;
+        Ok(match result {
+            Err(error) => match error.data.as_ref().and_then(|data| data["reason"].as_str()) {
+                Some(CI_PENDING_RETRY_ARMED) => MergeOutcome::Pending,
+                Some(gate_hold::GATE_HOLD_QUEUED) => MergeOutcome::Held(error.message.into_owned()),
+                _ => MergeOutcome::Refused(format!("merge admission refused: {}", error.message)),
+            },
+            Ok(result) if result.is_error == Some(true) => {
+                let detail = result
+                    .content
+                    .iter()
+                    .filter_map(|content| match content {
+                        ContentBlock::Text(text) => Some(text.text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                MergeOutcome::Refused(format!("merge handler refused: {detail}"))
+            }
+            Ok(result) => MergeOutcome::Accepted {
+                queued: result
+                    .structured_content
+                    .as_ref()
+                    .and_then(|data| data["reason"].as_str())
+                    == Some(PR_MERGE_QUEUED),
+                close_held: result.content.iter().any(|content| {
+                    matches!(content,
+                    ContentBlock::Text(text) if text.text.contains("Merge landed; close held"))
+                }),
+            },
+        })
+    }
+}

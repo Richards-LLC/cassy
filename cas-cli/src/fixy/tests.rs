@@ -885,7 +885,7 @@ async fn fixy_mcp_creates_and_links_a_ticket_and_refuses_an_edit_at_a_stale_vers
     use crate::mcp::{CasCore, CasService};
     use rmcp::{ServiceExt, model::CallToolRequestParams};
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let board = Arc::new(Mutex::new(Board { status: "todo".into(), version: 1, ..Board::default() }));
     let fake = board_fake(&board);
     let root = env.home().join("work");
@@ -965,7 +965,7 @@ async fn closing_through_the_core_close_path_writes_the_ticket_back() {
     use cas_types::{Agent, AgentRole};
     use rmcp::handler::server::wrapper::Parameters;
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let board = Arc::new(Mutex::new(Board { status: "todo".into(), version: 1, ..Board::default() }));
     let fake = board_fake(&board);
     let root = env.home().join("work");
@@ -1022,7 +1022,7 @@ fn a_worker_reaches_its_tickets_attachments_by_task_id_and_a_delete_asks_first()
         #[command(subcommand)]
         command: crate::cli::fixy_cmd::FixyCommands,
     }
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let board = Arc::new(Mutex::new(Board { status: "todo".into(), version: 1, ..Board::default() }));
     let fake = board_fake(&board);
     let root = env.home().join("work");

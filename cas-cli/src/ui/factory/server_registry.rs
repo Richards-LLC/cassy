@@ -30,6 +30,7 @@
 //! [`ServerState::Dead`] and stays that way; the registry reports history, it
 //! does not restart servers.
 
+use cas_runtime::process_liveness;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -343,13 +344,13 @@ pub(crate) fn find(cas_root: &Path, handle: &str) -> io::Result<Option<Registere
 /// Is the recorded process still the process we started?
 pub(crate) fn liveness(record: &RegisteredServer) -> ServerLiveness {
     let Some(expected) = record.pid_starttime else {
-        return if crate::mcp::daemon::pid_alive(record.pid) {
+        return if process_liveness::pid_alive(record.pid) {
             ServerLiveness::Unverifiable
         } else {
             ServerLiveness::Gone
         };
     };
-    match crate::mcp::daemon::read_pid_starttime(record.pid) {
+    match process_liveness::read_pid_starttime(record.pid) {
         // A zombie still has a `/proc` entry and the original start time, but
         // it is not a running server — the launcher shell is gone, so nothing
         // will reap it promptly.
@@ -618,7 +619,7 @@ fn start_inner(
         pgid,
         // The launcher called setsid, so its pid names the group it created.
         process_group_scope: cfg!(unix).then_some(launcher_pid),
-        pid_starttime: crate::mcp::daemon::read_pid_starttime(pid),
+        pid_starttime: process_liveness::read_pid_starttime(pid),
         expected_port: spec.expected_port,
         owner_task: spec.owner_task.clone(),
         owner_worker: spec.owner_worker.clone(),
@@ -977,7 +978,7 @@ fn process_snapshot() -> Vec<ProcessDetails> {
                 pid,
                 ppid,
                 pgid: Some(pgid),
-                starttime: crate::mcp::daemon::read_pid_starttime(pid),
+                starttime: process_liveness::read_pid_starttime(pid),
                 command,
                 zombie: false,
             })
@@ -1064,7 +1065,7 @@ fn remaining_processes(
             add(process);
         }
     }
-    if crate::mcp::daemon::read_pid_starttime(record.pid) == record.pid_starttime {
+    if process_liveness::read_pid_starttime(record.pid) == record.pid_starttime {
         for process in descendants_from_snapshot(record.pid, &snapshot) {
             add(process);
         }
@@ -1117,7 +1118,7 @@ fn verify_no_survivors(
 
 #[cfg(unix)]
 fn process_identity_live(process: ProcessIdentity) -> bool {
-    crate::mcp::daemon::read_pid_starttime(process.pid) == Some(process.starttime)
+    process_liveness::read_pid_starttime(process.pid) == Some(process.starttime)
         && !process_is_zombie(process.pid)
 }
 

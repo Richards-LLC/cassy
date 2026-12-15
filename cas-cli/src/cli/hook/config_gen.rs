@@ -55,49 +55,7 @@ pub(crate) fn config_dir_has_cas_hooks(config_dir: &Path) -> bool {
     has_cas_hook_entries(&settings)
 }
 
-/// Expand a leading `~` in a raw config-dir string against `home`.
-fn expand_tilde(raw: &str, home: Option<&Path>) -> PathBuf {
-    match (raw.strip_prefix('~'), home) {
-        (Some(suffix), Some(home)) => {
-            let suffix = suffix.trim_start_matches(['/', '\\']);
-            if suffix.is_empty() {
-                home.to_path_buf()
-            } else {
-                home.join(suffix)
-            }
-        }
-        _ => PathBuf::from(raw),
-    }
-}
-
-/// Every Claude config dir a Cassy install has to keep hooked.
-///
-/// At minimum the default `<home>/.claude`, plus the active `CLAUDE_CONFIG_DIR`
-/// when one is set (two-subscription factory setups run workers under e.g.
-/// `~/.claude-alt`). Duplicates are collapsed; a relative or `~`-prefixed env
-/// value is expanded against `home`.
-pub(crate) fn known_claude_config_dirs_from(
-    home: Option<&Path>,
-    env_config_dir: Option<&str>,
-) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-
-    if let Some(home) = home {
-        dirs.push(home.join(".claude"));
-    }
-
-    if let Some(raw) = env_config_dir {
-        let raw = raw.trim();
-        if !raw.is_empty() {
-            let candidate = expand_tilde(raw, home);
-            if !dirs.iter().any(|d| d == &candidate) {
-                dirs.push(candidate);
-            }
-        }
-    }
-
-    dirs
-}
+pub(crate) use cas_runtime::config::known_claude_config_dirs_from;
 
 /// Production wrapper over [`known_claude_config_dirs_from`] using the real home
 /// directory and the process `CLAUDE_CONFIG_DIR`.

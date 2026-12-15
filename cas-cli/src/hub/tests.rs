@@ -1579,7 +1579,7 @@ mod retained_command_receipts {
     async fn orderly_exit_shows_refused_while_the_daemon_pid_is_alive() {
         let f = fixture();
         let pid = std::process::id();
-        let birth = birth(&f, "orderly", pid, crate::mcp::daemon::read_pid_starttime(pid), true);
+        let birth = birth(&f, "orderly", pid, cas_runtime::server_signals::read_pid_starttime(pid), true);
         command(&f, "orderly", "cmd-abandoned", "refused", birth);
         let before = std::fs::read(f.root.join("cas.db")).unwrap();
         let (status, receipt) = get(&f, 0, "/v1/sessions/orderly/commands/cmd-abandoned").await;
@@ -1603,7 +1603,7 @@ mod retained_command_receipts {
     async fn other_device_gets_not_found_and_a_live_queued_command_is_a_conflict() {
         let f = fixture();
         let pid = std::process::id();
-        let birth = birth(&f, "live", pid, crate::mcp::daemon::read_pid_starttime(pid), false);
+        let birth = birth(&f, "live", pid, cas_runtime::server_signals::read_pid_starttime(pid), false);
         command(&f, "live", "cmd-queued", "queued", birth);
         let path = "/v1/sessions/live/commands/cmd-queued";
         assert_eq!(get(&f, 1, path).await, (StatusCode::NOT_FOUND, serde_json::json!({"error":"not_found"})));
@@ -1616,7 +1616,7 @@ mod retained_command_receipts {
     async fn terminal_rows_return_as_stored_and_every_miss_is_not_found() {
         let f = fixture();
         let pid = std::process::id();
-        let birth = birth(&f, "live", pid, crate::mcp::daemon::read_pid_starttime(pid), false);
+        let birth = birth(&f, "live", pid, cas_runtime::server_signals::read_pid_starttime(pid), false);
         command_as(&f, "live", "lead", "cmd-observed", "observed", true, birth.clone());
         command(&f, "live", "cmd-unreadable", "refused", birth);
         rusqlite::Connection::open(f.root.join("cas.db")).unwrap().execute(
@@ -1650,7 +1650,7 @@ mod retained_command_receipts {
         command(&f, "reused", "cmd-earlier", "refused", earlier);
         let pid = std::process::id();
         let mut replacement = crate::ui::factory::create_metadata("reused", pid, "lead-2", &[], None, f.project.to_str(), None);
-        replacement.daemon_pid_starttime = crate::mcp::daemon::read_pid_starttime(pid);
+        replacement.daemon_pid_starttime = cas_runtime::server_signals::read_pid_starttime(pid);
         SessionManager::new().save_daemon_metadata(replacement, &f.root).unwrap();
         assert_eq!(get(&f, 0, "/v1/sessions/reused/commands/cmd-earlier").await.0, StatusCode::NOT_FOUND);
     }

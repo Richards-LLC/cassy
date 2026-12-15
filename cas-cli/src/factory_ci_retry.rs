@@ -11,7 +11,27 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
 use crate::bounded_process::{Deadline, run_command};
-use crate::mcp::CasCore;
+use crate::factory_build_routing::Application;
+
+pub(crate) trait CiRetryHooks {
+    fn gate_released(&self, root: &Path, request: &Retry) -> bool;
+    fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus;
+    fn rerun(&self, cwd: &Path, repo: &str, run: &str) -> bool;
+    async fn merge_checked(
+        &self,
+        root: &Path,
+        request: &Retry,
+        supervisor: &cas_types::Agent,
+        gate_released: bool,
+    ) -> Result<MergeOutcome>;
+}
+
+pub(crate) enum MergeOutcome {
+    Pending,
+    Held(String),
+    Refused(String),
+    Accepted { queued: bool, close_held: bool },
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Retry {
@@ -54,7 +74,7 @@ pub(crate) struct Unparked {
 }
 
 impl Retry {
-    fn task_id(&self) -> Option<&str> {
+    pub(crate) fn task_id(&self) -> Option<&str> {
         match &self.unparked {
             Some(unparked) => unparked.task_id.as_deref(),
             None => Some(self.task.as_str()),
@@ -391,7 +411,7 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
     for (_, request, _) in &requests {
         if request.gate_hold.is_some() {
             released.entry((request.repo.clone(), request.target.clone())).or_insert_with(|| {
-                crate::mcp::tools::core::workflow::gate_hold::in_flight(root, &request.repo, &request.target).is_none()
+                Application.gate_released(root, request)
             });
         }
     }
@@ -494,7 +514,7 @@ fn successor_supervisor(
     request: &Retry,
     session: &str,
 ) -> Result<Option<cas_types::Agent>> {
-    use crate::mcp::daemon::{LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint};
+    use cas_runtime::process_liveness::{LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint};
     use cas_types::{Agent, AgentRole, AgentStatus};
 
     let agents = crate::store::open_agent_store(root)?;
@@ -638,9 +658,7 @@ async fn attempt(
         )?;
         return Ok(true);
     }
-    use crate::mcp::tools::core::workflow::retry_ci_status;
-    let lane = request.fast_lane.then(|| crate::fast_lane::configured(root)).flatten();
-    match retry_ci_status(lane.as_ref(), &request.sha, &request.target, &request.repo, &request.ci_sha) {
+    match Application.ci_status(root, request) {
         CiStatus::Pending => return Ok(false),
         CiStatus::Cancelled { sha, repo, runs, checks } => {
             if request.ci_rerun.is_empty() {
@@ -680,9 +698,7 @@ async fn attempt(
                 if !mark_rerun(root, request, &checks)? {
                     return Ok(false);
                 }
-                if runs.iter().all(|run| {
-                    crate::mcp::tools::core::workflow::rerun_workflow_run(&request.repo, &repo, run)
-                }) {
+                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run)) {
                     return Ok(false);
                 }
             } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {
@@ -713,65 +729,19 @@ async fn attempt(
         ), false)?;
         return Ok(true);
     }
-    let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-    core.bind_agent_identity(
-        supervisor.id.clone(),
-        crate::mcp::AgentIdentitySource::ServerInternal,
-    )
-    .map_err(|e| anyhow::anyhow!("retry identity binding failed: {e}"))?;
-    let result = core
-        .worktree_merge_checked(
-            &request.worktree,
-            request.force,
-            request.task_id(),
-            request.allow_trunk,
-            request.cleanup,
-            Some(request),
-            None,
-            gate_released,
-        )
-        .await;
-    let refused = result.as_ref().err().and_then(|error| error.data.as_ref())
-        .and_then(|data| data["reason"].as_str()).map(str::to_owned);
-    match result {
-        // CI may change again between the poll and admission. Leave that
-        // refused request queued, preserving the fresh exact-SHA check.
-        Err(_) if refused.as_deref() == Some(CI_PENDING_RETRY_ARMED) => Ok(false),
-        Err(error) if refused.as_deref() == Some(crate::mcp::tools::core::workflow::gate_hold::GATE_HOLD_QUEUED) => {
-            hold_notice(root, request, session, &error.message)?;
+    match Application.merge_checked(root, request, &supervisor, gate_released).await? {
+        // CI can change between the poll and admission. Keep the exact-SHA retry queued.
+        MergeOutcome::Pending => Ok(false),
+        MergeOutcome::Held(message) => {
+            hold_notice(root, request, session, &message)?;
             Ok(false)
         }
-        Err(error) => {
-            notice(
-                &format!("merge admission refused: {}", error.message),
-                false,
-            )?;
+        MergeOutcome::Refused(message) => {
+            notice(&message, false)?;
             Ok(true)
         }
-        Ok(result) if result.is_error == Some(true) => {
-            notice(
-                &format!(
-                    "merge handler refused: {}",
-                    result
-                        .content
-                        .iter()
-                        .filter_map(|content| {
-                            match content {
-                                rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
-                                _ => None,
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                ),
-                false,
-            )?;
-            Ok(true)
-        }
-        Ok(result) => {
+        MergeOutcome::Accepted { queued, close_held } => {
             landing_notice(root, request, &supervisor)?;
-            let queued = result.structured_content.as_ref().and_then(|data| data["reason"].as_str())
-                == Some(PR_MERGE_QUEUED);
             let target_ref = if task.as_ref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge) {
                 format!("refs/heads/{}", request.target)
             } else {
@@ -785,8 +755,6 @@ async fn attempt(
                 ), false)?;
                 return Ok(true);
             }
-            let close_held = result.content.iter().any(|content| matches!(content,
-                rmcp::model::ContentBlock::Text(text) if text.text.contains("Merge landed; close held")));
             let Some(task_id) = request.task_id() else { return Ok(true) };
             tasks
                 .append_note(
@@ -811,7 +779,7 @@ async fn attempt(
 #[cfg(test)]
 #[tokio::test]
 async fn reopened_merge_intent_retires_without_worker_blocker_cas_ae2c() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut supervisor = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
@@ -832,7 +800,7 @@ async fn reopened_merge_intent_retires_without_worker_blocker_cas_ae2c() {
 #[cfg(test)]
 #[tokio::test]
 async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let sha = "a".repeat(40);

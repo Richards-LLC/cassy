@@ -1,5 +1,13 @@
 //! Worker status, activity, peer and my-context MCP operations.
 
+use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
+use cas_runtime::process_liveness::pid_alive;
+use cas_runtime::worker_process::{
+    BackgroundProcessState, background_processes_for, has_active_work, is_leader_approval_hang,
+    pending_permission_for_worker,
+};
+
+use super::transcript_evidence::transcript_has_in_flight_tool_call;
 use super::*;
 
 impl CasService {
@@ -957,7 +965,7 @@ impl CasService {
                 // cases observed in the factory.
                 let pending_permission = (worker_cli == cas_mux::SupervisorCli::Claude)
                     .then(|| {
-                        crate::cli::factory::wedged::pending_permission_for_worker(
+                        pending_permission_for_worker(
                             &agent.name,
                             agent.factory_session.as_deref().or(factory_session.as_deref()),
                             agent.metadata.get("worker_account_dir").map(String::as_str),
@@ -1266,37 +1274,28 @@ impl CasService {
                         .as_ref()
                         .is_some_and(crate::mcp::tools::service::opencode_liveness::active_tool)
                 } else {
-                    transcript_path_for_worker.as_deref().is_some_and(|p| {
-                        crate::cli::factory::wedged::transcript_has_in_flight_tool_call(
-                            p, worker_cli,
-                        )
-                    })
+                    transcript_path_for_worker
+                        .as_deref()
+                        .is_some_and(|path| transcript_has_in_flight_tool_call(path, worker_cli))
                 };
                 // cas-058e: a completed tool call may have left a real cargo
                 // build running under the worker pane. Resolve the harness PID
                 // exactly as `is-wedged` does; an unreadable process tree is
                 // deliberately not positive evidence and therefore cannot
                 // suppress a real stall.
-                let worker_pid = crate::cli::factory::wedged::find_worker_pid(
-                    &crate::cli::factory::wedged::RealProcessTable,
-                    &agent.name,
-                )
-                .or(agent.pid);
-                let worker_pid_alive = worker_pid.is_some_and(crate::mcp::daemon::pid_alive);
+                let worker_pid = find_worker_pid(&RealProcessTable, &agent.name).or(agent.pid);
+                let worker_pid_alive = worker_pid.is_some_and(pid_alive);
                 let background_processes = worker_pid
-                    .map(crate::cli::factory::wedged::background_processes_for)
-                    .unwrap_or(crate::cli::factory::wedged::BackgroundProcessState::Unavailable);
+                    .map(background_processes_for)
+                    .unwrap_or(BackgroundProcessState::Unavailable);
                 // cas-4143: the parked call is itself the in-flight one;
                 // see wedged::classify_worker_with_pending.
-                let approval_hang = crate::cli::factory::wedged::is_leader_approval_hang(
+                let approval_hang = is_leader_approval_hang(
                     worker_pid_alive,
                     pending_permission.as_ref(),
                     &background_processes,
                 );
-                let mut has_active_work = crate::cli::factory::wedged::has_active_work(
-                    in_flight_tool_call,
-                    &background_processes,
-                );
+                let mut has_active_work = has_active_work(in_flight_tool_call, &background_processes);
                 if let Some(observation) = opencode_observation.as_ref() {
                     has_active_work |=
                         crate::mcp::tools::service::opencode_liveness::has_active_work(observation);
@@ -1728,10 +1727,7 @@ impl CasService {
                 if event_activity.is_some_and(|(event_age, _)| event_age <= effective_activity.0) {
                     return None;
                 }
-                let in_flight = crate::cli::factory::wedged::transcript_has_in_flight_tool_call(
-                    &transcript_path,
-                    cli,
-                );
+                let in_flight = transcript_has_in_flight_tool_call(&transcript_path, cli);
                 Some((agent.name.clone(), effective_activity.0, in_flight))
             })
             .collect();

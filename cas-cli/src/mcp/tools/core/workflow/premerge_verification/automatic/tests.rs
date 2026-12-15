@@ -1375,7 +1375,8 @@ if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
         transcripts="$CLAUDE_CONFIG_DIR/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
         mkdir -p "$transcripts" && printf '%s\n' "$CAS_TEST_CLAUDE_RECORD" > "$transcripts/$2.jsonl"
     fi
-    echo "${CAS_TEST_CLAUDE_STDOUT-You've hit your limit}"
+    default_limit_message="You've hit your limit"
+    echo "${CAS_TEST_CLAUDE_STDOUT-$default_limit_message}"
     exit 1
 fi
 echo '{"loggedIn":true}'

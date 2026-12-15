@@ -1139,12 +1139,20 @@ mod front;
 #[cfg(unix)]
 mod backend;
 #[cfg(unix)]
-pub(crate) use backend::run as run_backend;
+pub(super) use backend::run as run_backend;
 pub(crate) use front::serving_state;
+
+pub(super) struct ServerHooks {
+    pub classify_parent: fn(u32) -> parent_watchdog::ParentState,
+    #[cfg(unix)]
+    pub format_error: fn(&anyhow::Error) -> String,
+    #[cfg(feature = "mcp-proxy")]
+    pub load_proxy_credentials: fn(&[String]) -> anyhow::Result<usize>,
+}
 
 #[cfg(feature = "mcp-proxy")]
 pub(crate) use runtime::{install_proxy_policy, load_proxy_config_for_process, worker_proxy_policy};
-pub use runtime::run_server;
+pub(super) use runtime::run_server;
 pub(crate) use runtime::{QA_SANDBOX_ENV, enforce_qa_sandbox, qa_sandbox};
 #[cfg(feature = "mcp-proxy")]
 pub use runtime::{
@@ -1159,7 +1167,7 @@ pub use runtime::{
 mod role_registration_tests {
     use super::*;
     use crate::store::{init_cas_dir, open_agent_store, open_task_store};
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::types::{Agent, AgentRole, AgentType, Task};
 
     #[test]

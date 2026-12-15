@@ -396,7 +396,7 @@ mod reset_render_tests {
 
     #[test]
     fn account_list_shows_both_resets_and_keeps_json_instants() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let reset: chrono::DateTime<chrono::Utc> = "2099-01-02T14:00:00Z".parse().unwrap();
         let mut rows = Vec::new();
         for provider in accounts::Provider::ALL {

@@ -1,17 +1,22 @@
 //! Explicit recovery of a dead worker's exact committed work. Publishing uses
 //! the authenticated successor's own ref and the normal private Git guard.
-use crate::bounded_process::Command;
-use std::{path::Path, time::Duration};
+use std::{path::{Path, PathBuf}, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use cas_types::{Agent, AgentRole, AgentStatus, ClaimResult, TaskLease};
 use serde::{Deserialize, Serialize};
 
-use crate::ui::factory::daemon::runtime::teams::TeamsManager;
-use crate::{
-    bounded_process::{Deadline, run_command},
-    mcp::CasCore,
-};
+use cas_runtime::{agent_liveness, process_liveness::PPID_STARTTIME_KEY};
+use crate::bounded_process::{Command, Deadline, run_command};
+use crate::worker_lifecycle::Application;
+use crate::worker_task_queue::{QueueHooks, WorkflowContext};
+
+type Core = <Application as QueueHooks>::Core;
+
+pub(crate) trait RecoveryHooks {
+    fn repo_root(&self, root: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;
+    fn install_worker_pre_commit_hook(&self, path: &Path) -> Result<()>;
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,9 +115,8 @@ impl Git<'_> {
     }
 }
 
-fn ensure_dead(core: &CasCore, prior: &str) -> Result<()> {
-    let agents = core
-        .open_agent_store()
+fn ensure_dead(core: &Core, prior: &str) -> Result<()> {
+    let agents = core.agents()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let rows = agents.list(None)?;
     let matching: Vec<_> = rows
@@ -123,13 +127,11 @@ fn ensure_dead(core: &CasCore, prior: &str) -> Result<()> {
         if agent.role != AgentRole::Worker {
             bail!("source owner is not a worker");
         }
-        if crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent)
-            .is_live()
-        {
+        if agent_liveness::evaluate_supervision_liveness(agent).is_live() {
             bail!("source worker {prior} is still live; leave its checkout and lease alone");
         }
     }
-    let store = cas_store::SqliteAgentStore::open(&core.cas_root)?;
+    let store = cas_store::SqliteAgentStore::open(core.root())?;
     let retired = store.retired_workers_named(prior)?;
     for source in &retired {
         let mut worker = Agent::new_with_role(
@@ -142,12 +144,9 @@ fn ensure_dead(core: &CasCore, prior: &str) -> Result<()> {
         worker.ppid = source.ppid;
         worker.pid_starttime = source.pid_starttime;
         if let Some(starttime) = source.parent_starttime {
-            worker.metadata.insert(
-                crate::mcp::daemon::PPID_STARTTIME_KEY.into(),
-                starttime.to_string(),
-            );
+            worker.metadata.insert(PPID_STARTTIME_KEY.into(), starttime.to_string());
         }
-        if crate::mcp::tools::service::agent_liveness::agent_process_is_alive(&worker) {
+        if agent_liveness::agent_process_is_alive(&worker) {
             bail!(
                 "source worker {prior} is still live after retirement; wait for its harness to end"
             );
@@ -178,10 +177,9 @@ impl Drop for RecoveryLease {
     }
 }
 
-pub(crate) fn recover(core: &CasCore, task_id: &str, payload: &str) -> Result<Receipt> {
-    let actor = core
-        .resolve_live_supervisor_authority()
-        .map_err(|_| anyhow::anyhow!("recover_branch requires a live registered supervisor"))?;
+pub(crate) fn recover(core: &Core, task_id: &str, payload: &str) -> Result<Receipt> {
+    let actor = core.supervisor()
+        .ok_or_else(|| anyhow::anyhow!("recover_branch requires a live registered supervisor"))?;
     if payload.len() > 16 * 1024 {
         bail!("recover_branch payload exceeds 16 KiB");
     }
@@ -193,19 +191,16 @@ pub(crate) fn recover(core: &CasCore, task_id: &str, payload: &str) -> Result<Re
     {
         bail!("head and nonempty expected_remote must be full 40-character commit SHAs");
     }
-    let tasks = core
-        .open_task_store()
+    let tasks = core.tasks()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let task = tasks.get(task_id)?;
     if task.is_terminal() {
         bail!("cannot recover a terminal task");
     }
     let root = if let Some(target) = &task.deliverables.work_target {
-        crate::mcp::tools::core::task::repo_context::resolve_repo_context(&core.cas_root, target)
-            .map_err(anyhow::Error::msg)?
-            .repo_root
+        Application.repo_root(core.root(), target)?
     } else {
-        core.cas_root
+        core.root()
             .parent()
             .context("project repository missing")?
             .to_path_buf()
@@ -289,8 +284,7 @@ pub(crate) fn recover(core: &CasCore, task_id: &str, payload: &str) -> Result<Re
     );
     tasks.append_trusted_note(task_id, &audit)?;
     let before = tasks.get(task_id)?;
-    let agents = core
-        .open_agent_store()
+    let agents = core.agents()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     if let Some(held) = agents.get_lease(task_id)? {
         let holder = agents.get(&held.agent_id)
@@ -303,9 +297,9 @@ pub(crate) fn recover(core: &CasCore, task_id: &str, payload: &str) -> Result<Re
             || holder.machine_id.as_deref() != Some(Agent::get_or_generate_machine_id().as_str())
             || holder.pid.is_none()
             || (holder.ppid.is_some_and(|pid| pid > 1)
-                && holder.metadata.get(crate::mcp::daemon::PPID_STARTTIME_KEY)
+                && holder.metadata.get(PPID_STARTTIME_KEY)
                     .and_then(|value| value.parse::<u64>().ok()).is_none())
-            || crate::mcp::tools::service::agent_liveness::agent_process_is_alive(&holder)
+            || agent_liveness::agent_process_is_alive(&holder)
         {
             bail!("task lease holder is live or unverifiable; leave its lease and source alone");
         }
@@ -359,7 +353,7 @@ pub(crate) fn recover(core: &CasCore, task_id: &str, payload: &str) -> Result<Re
         Some(1) => {}
         _ => bail!("cannot inspect successor branch"),
     }
-    let base = core.cas_root.join("worktrees");
+    let base = core.root().join("worktrees");
     std::fs::create_dir_all(&base)?;
     let worktree = tempfile::Builder::new()
         .prefix("recover-")
@@ -383,7 +377,7 @@ pub(crate) fn recover(core: &CasCore, task_id: &str, payload: &str) -> Result<Re
         } else {
             destination.run(&["switch", "-c", &branch])?;
         }
-        TeamsManager::install_worker_pre_commit_hook(&path)?;
+        Application.install_worker_pre_commit_hook(&path)?;
         // The normal private guard admits the actor's own ref. No source
         // worker environment, --no-verify or foreign-ref capability exists.
         let pushed = destination.output(

@@ -130,7 +130,7 @@ async fn exercise_close_receipts_cas_69b4(receipts: &[(&str, &str)], missing: Op
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
     };
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_types::{Agent, AgentRole};
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -320,7 +320,7 @@ fn no_typed_note_remains_missing_loaded_proof() {
 async fn mcp_typed_note_persistence_preserves_issue_receipt_for_close_and_audit() {
     use crate::mcp::tools::TaskNotesRequest;
     use crate::store::{open_agent_store, open_task_store};
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_types::{Agent, AgentRole};
     use rmcp::handler::server::wrapper::Parameters;
 

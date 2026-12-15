@@ -4,13 +4,13 @@ use cas_types::{Agent, AgentRole, Priority, Task, TaskStatus, TaskType};
 const SESSION: &str = "autostaff-fixture";
 
 struct Fixture {
-    _env: crate::test_support::TestEnvGuard,
+    _env: crate::test_env_guard::TestEnvGuard,
     _project: tempfile::TempDir,
     root: PathBuf,
 }
 
 fn fixture() -> Fixture {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_BUILD_GUARD", "off");
     crate::store::known_repos::ensure_host_schema().unwrap();
     let project = tempfile::TempDir::new().unwrap();

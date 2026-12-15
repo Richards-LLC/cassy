@@ -4,6 +4,20 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub(crate) struct Application;
+
+pub(crate) struct RoutingSession {
+    pub name: String,
+    pub project_dir: Option<String>,
+    pub workers: Vec<(String, Option<u32>)>,
+}
+
+pub(crate) trait BuildRoutingHooks {
+    fn sessions(&self) -> Result<Vec<RoutingSession>, String>;
+    fn worker_spec(&self, root: &Path, recipe: &Recipe) -> Result<String, String>;
+    fn worker_tool_prefix(&self, worker: &cas_types::Agent) -> &'static str;
+}
+
 pub(crate) const CAPACITY_META: &str = "build_capacity_v1";
 const ROUTE_MARKER: &str = "BUILD_ROUTE: ";
 const FRESH_SECS: i64 = 90;
@@ -129,13 +143,12 @@ fn live_worker_count(root: &Path) -> Result<usize, String> {
 
 pub(crate) fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
     use std::collections::{HashMap, HashSet};
-    let sessions = crate::ui::factory::SessionManager::new()
-        .list_sessions_read_only().map_err(|error| error.to_string())?;
+    let sessions = Application.sessions()?;
     let project_root = root.canonicalize().map_err(|error| error.to_string())?;
     let mut roots = HashSet::from([project_root.clone()]);
     let mut session_projects = HashMap::new();
     for session in &sessions {
-        if let Some(project) = session.metadata.project_dir.as_deref()
+        if let Some(project) = session.project_dir.as_deref()
             && let Ok(root) = crate::store::find_cas_root_ignoring_env(Path::new(project))
         {
             let root = root.canonicalize().map_err(|error| error.to_string())?;
@@ -150,7 +163,7 @@ pub(crate) fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
         let tasks = crate::store::open_task_store_local(&root).ok();
         for agent in agents.list(None).map_err(|error| error.to_string())? {
             if agent.machine_id.as_deref().is_none_or(|id| id == machine)
-                && crate::mcp::tools::service::agent_liveness::is_live_factory_worker(&agent)
+                && cas_runtime::agent_liveness::is_live_factory_worker(&agent)
             {
                 let parked = tasks.as_deref().is_some_and(|tasks| is_parked(tasks, &agent));
                 workers.insert(
@@ -164,9 +177,9 @@ pub(crate) fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
     for session in sessions {
         let (label, local) = session_projects.get(&session.name).cloned()
             .unwrap_or_else(|| (session.name.clone(), false));
-        for worker in session.metadata.workers {
-            if worker.pid.is_some_and(crate::mcp::daemon::pid_alive) {
-                workers.entry((session.name.clone(), worker.name)).or_insert_with(|| (label.clone(), local, false));
+        for (name, pid) in session.workers {
+            if pid.is_some_and(cas_runtime::process_liveness::pid_alive) {
+                workers.entry((session.name.clone(), name)).or_insert_with(|| (label.clone(), local, false));
             }
         }
     }
@@ -206,19 +219,8 @@ impl Recipe {
     /// The queued `WorkerSpec` for staffing this recipe locally; `None` for an
     /// empty recipe, which the session default already serves.
     fn worker_spec(&self, root: &Path) -> Result<Option<String>, String> {
-        use crate::mcp::tools::service::factory_ops;
         if self.is_empty() { return Ok(None); }
-        let spec = match self.lane.as_deref() {
-            Some(lane) => {
-                let snapshot = crate::factory_preflight::collect_live_capability_snapshot();
-                let mut specs = factory_ops::build_lane_spawn_specs(1, lane, None, None, &snapshot)?.0;
-                serde_json::to_string(&specs.remove(0)).map_err(|error| error.to_string())?
-            }
-            None => factory_ops::build_spawn_spec_json_with_project_config(
-                self.cli.as_deref(), self.model.as_deref(), self.effort.as_deref(), Some(root.join("config.toml")),
-            )?,
-        };
-        Ok(Some(spec))
+        Application.worker_spec(root, self).map(Some)
     }
 
     fn render(&self) -> String {
@@ -990,7 +992,7 @@ pub(crate) fn route(
                     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
                     agents.get_lease(task_id).map_err(|error| error.to_string())?.is_none_or(|lease| !lease.is_valid())
                         && task.assignee.as_deref().map_or(Ok(true), |assignee| agents.list(None).map(|rows|
-                            !crate::mcp::tools::service::agent_liveness::has_live_agent_named(&rows, assignee)))
+                            !cas_runtime::agent_liveness::has_live_agent_named(&rows, assignee)))
                             .map_err(|error| error.to_string())?
                 } else {
                     false
@@ -1185,7 +1187,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
         let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_BUILD_GUARD", "off");
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -1236,7 +1238,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn recovered_local_slot_cancels_unsent_route_cas_a92f() {
         let server = MockServer::start().await;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, sender) = failed_route_fixture(&server, env.home()).await;
         let agents = crate::store::open_agent_store(&root).unwrap();
         for index in 0..8 {
@@ -1265,7 +1267,7 @@ mod tests {
     #[test]
     fn workers_parked_awaiting_merge_free_their_slot_until_the_task_bounces_cas_d4c8() {
         use cas_types::TaskStatus::{AwaitingMerge, InProgress, Open};
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();
@@ -1302,7 +1304,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn delivered_task_route_is_reused_without_peer_lookup_or_send_cas_a92f() {
         let server = MockServer::start().await;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, sender) = failed_route_fixture(&server, env.home()).await;
         server.reset().await;
         Mock::given(method("GET")).and(path("/api/agents"))
@@ -1330,7 +1332,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn stale_unstaffed_delivery_is_replaced_without_rededuping_cas_8731() {
         let server = MockServer::start().await;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, sender) = failed_route_fixture(&server, env.home()).await;
         server.reset().await;
         Mock::given(method("GET")).and(path("/api/agents"))
@@ -1408,7 +1410,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn daemon_reroutes_then_staffs_an_unstaffed_route_at_its_lifetime() {
         let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_BUILD_GUARD", "off");
         let (root, sender) = failed_route_fixture(&server, env.home()).await;
         let original = accept_route(&server, &root, &sender, "original-42950a15", Recipe::default()).await;
@@ -1458,94 +1460,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn receiver_that_cannot_staff_refuses_and_sender_staffs_the_routed_recipe_locally() {
-        use crate::cloud::peer_mailbox::{PeerAckOutcome, PeerSend, PeerScope, ClaimedPeerMessage, build_routes};
-        for case in ["unsynced", "spawn_refused", "provision_failed"] {
-            let server = MockServer::start().await;
-            let mut env = crate::test_support::TestEnvGuard::temp_home();
-            env.set("CAS_FACTORY_BUILD_GUARD", "off");
-            let project = env.home().join("sender");
-            std::fs::create_dir_all(&project).unwrap();
-            let (root, mut sender) = failed_route_fixture(&server, &project).await;
-            sender.machine_id = Some("sender-machine".into());
-            let ask = accept_route(&server, &root, &sender, "original-42950a15", sonnet_high()).await;
-
-            let receiver_project = env.home().join("receiver");
-            std::fs::create_dir_all(&receiver_project).unwrap();
-            let receiver_root = crate::store::init_cas_dir(&receiver_project).unwrap();
-            let mut receiver = cas_types::Agent::new("best".into(), "best".into());
-            receiver.role = cas_types::AgentRole::Supervisor;
-            crate::store::open_agent_store(&receiver_root).unwrap().register(&receiver).unwrap();
-            let claimed = |body: String, sender: &str, in_reply_to: Option<&str>| ClaimedPeerMessage {
-                id: "original-42950a15".into(), project_id: REPO.into(), recipient_agent_id: String::new(),
-                sender_agent_id: sender.into(), sender_name: sender.into(), sender_machine_id: None, sender_session: None,
-                body, summary: None, in_reply_to: in_reply_to.map(Into::into), created_at: Utc::now().to_rfc3339(),
-                attempts: 0, sender_label: None, sender_user: None, sender_own: None, scope: PeerScope::Project,
-            };
-            if case != "unsynced" {
-                // The receiver holds the task, but staffing it fails here.
-                let task = crate::store::open_task_store(&root).unwrap().get("cas-retry").unwrap();
-                crate::store::open_task_store(&receiver_root).unwrap().add(&task).unwrap();
-                crate::store::open_prompt_queue_store(&receiver_root).unwrap().enqueue_idempotent(
-                    "peer:local-sup@sender-machine", "best",
-                    &crate::cloud::peer_mailbox::render_prompt(&claimed(ask.body.clone(), &sender.id, None)),
-                    Some("receiver-factory"), None, None, "peer:original-42950a15",
-                    Some(&cas_store::QueueOrigin::Daemon),
-                ).unwrap();
-            }
-            if case == "provision_failed" {
-                // The daemon accepted the spawn, then provisioning failed.
-                let request = crate::store::open_spawn_queue_store(&receiver_root).unwrap()
-                    .enqueue_spawn(1, &[], true, None, Some("receiver-factory"), Some("cas-retry")).unwrap();
-                crate::ui::factory::daemon::runtime::queue_and_events::report_provision_failure(
-                    &receiver_root, "receiver-factory", "best", Some(request), "quiet-otter-7", None, "worktree base missing",
-                );
-            } else if case == "spawn_refused" {
-                // The spawn itself fails on the routed recipe.
-                let core = crate::mcp::CasCore::with_daemon(receiver_root.clone(), None, None);
-                #[cfg(feature = "mcp-proxy")]
-                let service = crate::mcp::CasService::new(core, None);
-                #[cfg(not(feature = "mcp-proxy"))]
-                let service = crate::mcp::CasService::new(core);
-                let request = serde_json::json!({"action":"spawn_workers", "task_id":"cas-retry", "model":"claude-opus-4-8"});
-                let error = service.factory_spawn_workers_in(
-                    &crate::ops::fleet::FleetContext::operator("receiver-factory"),
-                    serde_json::from_value(request).unwrap(),
-                ).await.unwrap_err();
-                assert_eq!(error.data.unwrap()["code"], RecipeMismatch::CODE);
-            } else {
-                // The receiver has not synced the task: it refuses at ingest.
-                let outcome = build_routes::ingest(&receiver_root, "receiver", &receiver, &claimed(ask.body.clone(), &sender.id, None)).unwrap();
-                assert_eq!(outcome, Some(PeerAckOutcome::Rejected));
-            }
-            let refusal: String = rusqlite::Connection::open(receiver_root.join("cas.db")).unwrap()
-                .query_row("SELECT payload FROM peer_message_outbox", [], |row| row.get(0)).unwrap();
-            let refusal: PeerSend = serde_json::from_str(&refusal).unwrap();
-            assert_eq!(
-                (refusal.recipient_agent_id.as_str(), refusal.in_reply_to.as_deref()),
-                (sender.id.as_str(), Some("original-42950a15")),
-                "{case}",
-            );
-
-            // A refusal from anyone but the routed peer is ignored.
-            let ingest = |from: &str| build_routes::ingest(
-                &root, "local", &sender, &claimed(refusal.body.clone(), from, refusal.in_reply_to.as_deref())).unwrap();
-            assert_eq!(ingest("impostor"), Some(PeerAckOutcome::Delivered));
-            assert_eq!(spawn_session(&root, "cas-retry"), None);
-            assert!(crate::cloud::peer_mailbox::build_route_ownership(&root, &ask.dedupe_key).unwrap().is_some());
-            // The sender settles the routed peer's refusal mechanically, with
-            // the routed recipe rather than the session default.
-            assert_eq!(ingest("best"), Some(PeerAckOutcome::Delivered));
-            assert!(crate::cloud::peer_mailbox::build_route_ownership(&root, &ask.dedupe_key).unwrap().is_none());
-            assert_eq!(spawn_session(&root, "cas-retry").as_deref(), Some("local"));
-            let spec: String = rusqlite::Connection::open(root.join("cas.db")).unwrap()
-                .query_row("SELECT worker_spec FROM spawn_queue WHERE task_id='cas-retry'", [], |row| row.get(0)).unwrap();
-            let spec: cas_mux::WorkerSpec = serde_json::from_str(&spec).unwrap();
-            assert_eq!((spec.model.as_deref(), spec.effort), (Some("claude-sonnet-5-5"), Some(cas_mux::Effort::High)));
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
     async fn accepted_route_releases_local_dispatch_when_peer_departs() {
         for (peers, in_flight, retained, assignee) in [
             (vec![], false, false, None),
@@ -1555,7 +1469,7 @@ mod tests {
             (vec![], false, false, Some("clever-eagle-88")),
         ] {
             let server = MockServer::start().await;
-            let env = crate::test_support::TestEnvGuard::temp_home();
+            let env = crate::test_env_guard::TestEnvGuard::temp_home();
             let (root, sender) = failed_route_fixture(&server, env.home()).await;
             server.reset().await;
             Mock::given(method("GET")).and(path("/api/agents"))
@@ -1587,7 +1501,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn spawn_on_parked_task_refuses_a_route_whose_receiver_is_gone_cas_db5c() {
         let server = MockServer::start().await;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, sender) = failed_route_fixture(&server, env.home()).await;
         server.reset().await;
         let receiver = peer("best", 1, 4.0, 0);
@@ -1633,7 +1547,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn cas_656d_persistent_send_failure_expires_and_restores_local_fallback() {
         let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
         let (root, sender) = failed_route_fixture(&server, env.home()).await;
         let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
@@ -1656,7 +1570,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
         let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
         for case in ["revalidation-error", "due-revalidation-error", "disabled", "assigned", "batch", "interrupted-cancel", "platform-pinned"] {
             server.reset().await;
@@ -1731,7 +1645,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks() {
         let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         crate::cloud::set_canonical_id_in_config_toml(&root, REPO).unwrap();
@@ -1932,271 +1846,9 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn cas_d1fe_only_spawn_routes_and_receiver_preserves_spawn_recipe_gh_2419() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-        if std::env::var_os("ROUTED_RECIPE_CHILD").is_none() {
-            let bin = tempfile::tempdir().unwrap();
-            let claude = bin.path().join("claude");
-            std::fs::write(&claude, "#!/bin/sh\nprintf '%s\\n' '{\"loggedIn\":true}'\n").unwrap();
-            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let paths = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
-                std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
-            let name = "factory_build_routing::tests::cas_d1fe_only_spawn_routes_and_receiver_preserves_spawn_recipe_gh_2419";
-            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", name, "--nocapture"])
-                .env("PATH", paths).env("ROUTED_RECIPE_CHILD", "1").output().unwrap();
-            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr));
-            crate::test_child::assert_passed(&String::from_utf8_lossy(&output.stdout), name);
-            return;
-        }
-        use crate::mcp::tools::{TaskCreateRequest, TaskUpdateRequest};
-        use crate::mcp::{CasCore, CasService};
-        use cas_mcp::FactoryRequest;
-        use rmcp::handler::server::wrapper::Parameters;
-        use rmcp::model::ErrorCode;
-        let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
-        env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
-        env.set("CAS_FACTORY_BUILD_GUARD", "on");
-        env.set("CAS_FACTORY_MODE", "1");
-        let repo = env.home().join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        let git = |args: &[&str]| {
-            let output = crate::bounded_process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        };
-        git(&["init", "--initial-branch=main"]);
-        git(&["config", "user.name", "Routing fixture"]);
-        git(&["config", "user.email", "routing@example.test"]);
-        std::fs::write(repo.join("tracked.txt"), "base\n").unwrap();
-        git(&["add", "tracked.txt"]);
-        git(&["commit", "-m", "base"]);
-        git(&["branch", "factory/idle"]);
-        std::fs::write(repo.join("tracked.txt"), "new main\n").unwrap();
-        git(&["commit", "-am", "advance target"]);
-        git(&["checkout", "factory/idle"]);
-        let root = crate::store::init_cas_dir(&repo).unwrap();
-        crate::cloud::set_canonical_id_in_config_toml(&root, REPO).unwrap();
-        let mut config = crate::config::Config::load(&root).unwrap();
-        config.set("factory.max_concurrent_builders", "1").unwrap();
-        config.set("factory.stale_threshold_commits", "1").unwrap();
-        config.save(&root).unwrap();
-        let slots = root.join("worker-check-slots");
-        std::fs::create_dir_all(&slots).unwrap();
-        let occupied = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(slots.join("slot-0.lock"))
-            .unwrap();
-        fs2::FileExt::lock_exclusive(&occupied).unwrap();
-        crate::cloud::CloudConfig {
-            endpoint: server.uri(),
-            token: Some("synthetic-test-token".into()),
-            ..Default::default()
-        }
-        .save_to_cas_dir(&root)
-        .unwrap();
-        let linux = peer_on_platform("best", 3, 4.0, 0, Some("linux"));
-        let unknown = peer("unknown", 2, 3.0, 0);
-        let mac_available = Arc::new(AtomicBool::new(false));
-        let directory_has_mac = mac_available.clone();
-        Mock::given(method("GET"))
-            .and(path("/api/agents"))
-            .respond_with(move |_: &wiremock::Request| {
-                let mut peers = vec![linux.clone(), unknown.clone()];
-                if directory_has_mac.load(Ordering::Relaxed) {
-                    peers.push(peer_on_platform("mac", 1, 6.0, 0, Some("macos")));
-                }
-                ResponseTemplate::new(200).set_body_json(directory(peers))
-            })
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/api/peer-messages"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({"id":"route-receipt", "status":"queued"})),
-            )
-            .mount(&server)
-            .await;
-        let mut sender = cas_types::Agent::new("local-sup".into(), "local-sup".into());
-        sender.role = cas_types::AgentRole::Supervisor;
-        sender.factory_session = Some("local-factory".into());
-        sender.machine_id = Some("sender-machine".into());
-        let mut worker = cas_types::Agent::new("idle-worker".into(), "idle".into());
-        worker.role = cas_types::AgentRole::Worker;
-        worker.status = cas_types::AgentStatus::Idle;
-        worker.factory_session = sender.factory_session.clone();
-        worker
-            .metadata
-            .insert("clone_path".into(), repo.to_string_lossy().into_owned());
-        let agents = crate::store::open_agent_store(&root).unwrap();
-        agents.register(&sender).unwrap();
-        agents.register(&worker).unwrap();
-        let core = CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing(sender.id.clone());
-        let tasks = core.open_task_store().unwrap();
-        for action in ["update", "create", "mac-unavailable", "wrong-local", "mac-peer", "spawn"] {
-            mac_available.store(action == "mac-peer", Ordering::Relaxed);
-            let id = format!("cas-{action}");
-            let title = match action {
-                "mac-unavailable" | "mac-peer" => "macOS: peer mailbox test fails (/var vs /private/var)".to_string(),
-                "wrong-local" if cfg!(target_os = "macos") => "Linux-only: worker spawn".to_string(),
-                "wrong-local" => "macOS-only: worker spawn".to_string(),
-                _ => format!("Overflow {action}"),
-            };
-            if action != "create" {
-                let mut task = cas_types::Task::new(id.clone(), title.clone());
-                task.risk = vec![cas_types::TaskRisk::Platform];
-                task.deliverables.work_target = Some(cas_types::WorkTarget {
-                    repo_selector: format!("project:{REPO}"),
-                    target_branch: "main".into(),
-                });
-                tasks.add(&task).unwrap();
-                synced(&root, &id);
-            }
-            let result = match action {
-                "update" => {
-                    let req: TaskUpdateRequest =
-                        serde_json::from_value(serde_json::json!({"id":id, "assignee":"idle"}))
-                            .unwrap();
-                    core.cas_task_update(Parameters(req)).await
-                }
-                "create" => {
-                    // Public create has no explicit target; use a current
-                    // checkout. The update row exercises the stale idle
-                    // worker with its declared main target unchanged.
-                    git(&["checkout", "main"]);
-                    let req: TaskCreateRequest = serde_json::from_value(serde_json::json!({"title":"Overflow create", "assignee":"idle", "risk":"none"})).unwrap();
-                    core.cas_task_create(Parameters(req)).await
-                }
-                _ => {
-                    #[cfg(feature = "mcp-proxy")]
-                    let service = CasService::new(core.clone(), None);
-                    #[cfg(not(feature = "mcp-proxy"))]
-                    let service = CasService::new(core.clone());
-                    let ctx = crate::ops::fleet::FleetContext {
-                        factory_session: sender.factory_session.clone(),
-                        owned_workers: None,
-                        supervisor_authorized: true,
-                        requester_from_env: true,
-                    };
-                    let req: FactoryRequest = serde_json::from_value(
-                        serde_json::json!({"action":"spawn_workers", "task_id":id,
-                            "force":action == "wrong-local",
-                            "cli":"claude", "model":"claude-sonnet-5-5", "effort":"high"}),
-                    )
-                    .unwrap();
-                    service.factory_spawn_workers_in(&ctx, req).await
-                }
-            };
-            if matches!(action, "mac-unavailable" | "wrong-local") {
-                assert_eq!(result.unwrap_err().code, ErrorCode::INVALID_REQUEST, "{action}");
-                let refused = tasks.get(&id).unwrap();
-                assert!(refused.assignee.is_none() && !has_route(&refused), "{action}");
-                tasks.delete(&id).unwrap();
-                continue;
-            }
-            if action == "mac-peer" {
-                result.unwrap();
-                assert!(tasks.get(&id).unwrap().assignee.is_none());
-                tasks.delete(&id).unwrap();
-                continue;
-            }
-            result.unwrap();
-            let routed = tasks
-                .list(None)
-                .unwrap()
-                .into_iter()
-                .find(|task| task.title == title)
-                .unwrap();
-            assert_eq!(
-                routed.assignee.as_deref(),
-                if action == "spawn" {
-                    None
-                } else {
-                    Some("idle")
-                },
-                "{action}"
-            );
-            assert_eq!(has_route(&routed), action == "spawn");
-            if action == "spawn" {
-                let plan = routed.notes.lines().find_map(|line| {
-                    serde_json::from_str::<RoutePlan>(line.strip_prefix(ROUTE_MARKER)?).ok()
-                }).unwrap();
-                assert_eq!(plan.recipe, sonnet_high());
-                env.set("CAS_FACTORY_BUILD_GUARD", "off");
-                let receiver_repo = env.home().join("receiver");
-                std::fs::create_dir_all(&receiver_repo).unwrap();
-                let receiver_root = crate::store::init_cas_dir(&receiver_repo).unwrap();
-                let mut config = crate::config::Config::load(&receiver_root).unwrap();
-                config.set("llm.worker.harness", "claude").unwrap();
-                config.set("llm.worker.model", "claude-opus-4-8").unwrap();
-                config.save(&receiver_root).unwrap();
-                crate::store::open_task_store(&receiver_root).unwrap().add(&routed).unwrap();
-                let receiver = CasCore::with_daemon(receiver_root.clone(), None, None);
-                #[cfg(feature = "mcp-proxy")]
-                let service = CasService::new(receiver, None);
-                #[cfg(not(feature = "mcp-proxy"))]
-                let service = CasService::new(receiver);
-                let ctx = crate::ops::fleet::FleetContext::operator("receiver-factory");
-                let queue = crate::store::open_spawn_queue_store(&receiver_root).unwrap();
-                for overrides in [serde_json::json!({"model":"claude-opus-4-8"}),
-                    serde_json::json!({"workers":r#"[{"effort":"low"}]"#})] {
-                    let mut request = serde_json::json!({"action":"spawn_workers", "task_id":id});
-                    request.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
-                    let error = service.factory_spawn_workers_in(&ctx,
-                        serde_json::from_value(request).unwrap()).await.unwrap_err();
-                    assert_eq!(error.data.unwrap()["code"], RecipeMismatch::CODE);
-                    assert_eq!(queue.pending_count().unwrap(), 0);
-                }
-                service.factory_spawn_workers_in(&ctx, serde_json::from_value(
-                    serde_json::json!({"action":"spawn_workers", "task_id":id})).unwrap()).await.unwrap();
-                let rows = queue.peek(10).unwrap();
-                assert_eq!(rows.len(), 1);
-                let spec: cas_mux::WorkerSpec = serde_json::from_str(
-                    rows[0].worker_spec.as_deref().unwrap()).unwrap();
-                assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-                assert_eq!(spec.model.as_deref(), Some("claude-sonnet-5-5"));
-                assert_eq!(spec.effort, Some(cas_mux::Effort::High));
-                assert_eq!(rows[0].task_id.as_deref(), Some(id.as_str()));
-            }
-            tasks.delete(&routed.id).unwrap();
-        }
-        assert_eq!(
-            crate::store::open_spawn_queue_store(&root)
-                .unwrap()
-                .pending_count()
-                .unwrap(),
-            0
-        );
-        let sends = server
-            .received_requests()
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|r| r.method == "POST" && r.url.path() == "/api/peer-messages")
-            .map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap()["recipient_agent_id"].clone())
-            .collect::<Vec<_>>();
-        assert_eq!(sends, ["mac", "best"]);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
     async fn cas_d1fe_expired_and_disabled_routes_release_local_admission() {
         let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
         for case in [
             "absent",
@@ -2318,7 +1970,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn cas_d1fe_bursts_route_to_each_peer_at_most_once_per_window() {
         let server = MockServer::start().await;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         crate::cloud::set_canonical_id_in_config_toml(&root, REPO).unwrap();
@@ -2413,4 +2065,7 @@ mod tests {
             "{error}"
         );
     }
+
+    // Keep the subprocess test's exact name and access to the private routing fixtures.
+    include!("../tests/factory_build_routing/cross_layer.rs");
 }

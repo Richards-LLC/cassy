@@ -55,7 +55,7 @@
 //!    parent exited. It is also immune to pid reuse: a recycled pid cannot
 //!    become our parent.
 //! 2. **The current parent is init-like** — [`ParentState::Reaped`] or
-//!    [`ParentState::Gone`] per `orphan_gc`'s classifier, which deliberately
+//!    [`ParentState::Gone`] per the host's classifier, which deliberately
 //!    treats "adopted by `systemd --user`" as reaped because `ppid == 1` is
 //!    wrong on any host with a `child_subreaper` (this one included).
 //!
@@ -83,7 +83,12 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use crate::ui::factory::orphan_gc::{ParentState, parent_state};
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParentState {
+    Alive,
+    Reaped,
+    Gone,
+}
 
 /// How often the parent is checked. Small enough that an orphan never spans a
 /// meaningful fraction of a session, large enough that the cost (two `/proc`
@@ -198,7 +203,7 @@ fn poll_interval() -> Duration {
 ///
 /// Called as early as possible in `cas serve` so a startup that wedges before
 /// the transport exists is covered too.
-pub(crate) fn spawn() -> ParentWatchdog {
+pub(crate) fn spawn(parent_state: fn(u32) -> ParentState) -> ParentWatchdog {
     if !enabled_by_env() {
         eprintln!("[Cassy] Parent watchdog disabled via {ENV_ENABLED}");
         return ParentWatchdog::inert();

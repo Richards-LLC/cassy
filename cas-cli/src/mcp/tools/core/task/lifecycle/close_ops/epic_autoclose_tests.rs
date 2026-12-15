@@ -220,7 +220,7 @@ fn cas_7f60_idle_owner_with_live_process_is_not_adopted() {
 #[test]
 fn a_restarted_supervisor_keeps_the_epics_its_predecessor_owned_cas_fe25() {
     use cas_store::AgentStore as _;
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let agents = cas_store::SqliteAgentStore::open(dir.path()).unwrap();
     agents.init().unwrap();
@@ -295,7 +295,7 @@ async fn close_finished_epic_with_spec(
     use crate::store::{open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store};
     use cas_types::{Agent, AgentRole, Dependency, DependencyType};
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let bare = tempfile::tempdir().unwrap();
     git(bare.path(), &["init", "-q", "--bare"]);
     let dir = tempfile::tempdir().unwrap();

@@ -42,180 +42,20 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 pub(crate) use crate::agent_id::process_commandline;
 use crate::mcp::tools::service::factory_ops::{
-    resolve_worker_transcript_path_for_account, worker_cli_from_agent, worker_scope_paths,
+    resolve_worker_transcript_path_for_account, worker_cli_from_agent, worktree_recent_edit_age,
 };
 use crate::mcp::tools::service::opencode_liveness;
 
-mod process;
 mod recovery;
-mod transcript;
 
-pub(crate) use process::*;
+pub(crate) use cas_runtime::agent_liveness::{ProcessTable, RealProcessTable, find_worker_pid};
+pub(crate) use cas_runtime::worker_process::*;
 pub(crate) use recovery::*;
-pub(crate) use transcript::*;
-
-use transcript::{effective_crash_signature, read_last_lines};
-
-/// How long an unread Claude Code team permission request must remain pending
-/// before it is an operator-visible approval hang rather than a transient
-/// routing delay. The inbox is the authoritative signal because Claude can
-/// suspend before writing the corresponding `tool_use` to its transcript.
-pub(crate) const LEADER_APPROVAL_PENDING_THRESHOLD_SECS: u64 = 5 * 60;
-
-const PENDING_COMMAND_EXCERPT_CHARS: usize = 240;
-
-/// A Claude Code team permission request that is still waiting in the lead's
-/// inbox. This deliberately carries a bounded command excerpt: it is enough
-/// to identify the blocked operation without copying a potentially large or
-/// secret-bearing tool payload into every status poll.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PendingPermission {
-    pub request_id: Option<String>,
-    pub tool_name: String,
-    pub command_excerpt: String,
-    pub age_secs: u64,
-}
-
-fn command_excerpt(command: &str) -> String {
-    let collapsed = command.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut excerpt: String = collapsed
-        .chars()
-        .take(PENDING_COMMAND_EXCERPT_CHARS)
-        .collect();
-    if collapsed.chars().count() > PENDING_COMMAND_EXCERPT_CHARS {
-        excerpt.push('…');
-    }
-    excerpt
-}
-
-fn claude_config_root(account_dir: Option<&str>) -> Option<PathBuf> {
-    let expand_home = |value: &str| {
-        value.strip_prefix("~/").map_or_else(
-            || PathBuf::from(value),
-            |suffix| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|home| home.join(suffix))
-                    .unwrap_or_else(|| PathBuf::from(value))
-            },
-        )
-    };
-    let configured = account_dir
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(expand_home)
-        .or_else(|| {
-            std::env::var_os("CLAUDE_CONFIG_DIR")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        });
-    configured.or_else(|| {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join(".claude"))
-    })
-}
-
-fn pending_permission_from_inbox(
-    inbox: &serde_json::Value,
-    worker_name: &str,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<PendingPermission> {
-    let mut newest: Option<(chrono::DateTime<chrono::Utc>, PendingPermission)> = None;
-    for entry in inbox.as_array()? {
-        if entry.get("from").and_then(serde_json::Value::as_str) != Some(worker_name)
-            || entry.get("read").and_then(serde_json::Value::as_bool) != Some(false)
-        {
-            continue;
-        }
-        let Some(text) = entry.get("text").and_then(serde_json::Value::as_str) else {
-            continue;
-        };
-        let Ok(request) = serde_json::from_str::<serde_json::Value>(text) else {
-            continue;
-        };
-        if request.get("type").and_then(serde_json::Value::as_str) != Some("permission_request") {
-            continue;
-        }
-        let timestamp = entry
-            .get("timestamp")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&chrono::Utc));
-        let Some(timestamp) = timestamp else {
-            continue;
-        };
-        let tool_name = request
-            .get("tool_name")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("unknown")
-            .to_string();
-        let command = request
-            .get("input")
-            .and_then(|input| input.get("command"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
-        let pending = PendingPermission {
-            request_id: request
-                .get("request_id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-            tool_name,
-            command_excerpt: command_excerpt(command),
-            age_secs: (now - timestamp).num_seconds().max(0) as u64,
-        };
-        if newest
-            .as_ref()
-            .is_none_or(|(newest_timestamp, _)| timestamp > *newest_timestamp)
-        {
-            newest = Some((timestamp, pending));
-        }
-    }
-    newest.map(|(_, pending)| pending)
-}
-
-/// Read Claude Code's durable team-lead inbox. This is intentionally
-/// best-effort: missing/unreadable state means the caller must fall back to
-/// transcript and process evidence, never that a permission wait is present.
-pub(crate) fn pending_permission_for_worker(
-    worker_name: &str,
-    factory_session: Option<&str>,
-    account_dir: Option<&str>,
-) -> Option<PendingPermission> {
-    let session = factory_session?.trim();
-    if session.is_empty() {
-        return None;
-    }
-    let path = claude_config_root(account_dir)?
-        .join("teams")
-        .join(session)
-        .join("inboxes")
-        .join("team-lead.json");
-    let body = std::fs::read_to_string(path).ok()?;
-    let inbox = serde_json::from_str(&body).ok()?;
-    pending_permission_from_inbox(&inbox, worker_name, chrono::Utc::now())
-}
-
-/// A pending team permission request is a hang only when the worker process
-/// remains alive and the process table proves there is no child doing the
-/// requested work. `Unavailable` is not treated as an empty process list.
-pub(crate) fn is_leader_approval_hang(
-    pid_alive: bool,
-    pending_permission: Option<&PendingPermission>,
-    background_processes: &BackgroundProcessState,
-) -> bool {
-    pid_alive
-        && pending_permission
-            .is_some_and(|pending| pending.age_secs >= LEADER_APPROVAL_PENDING_THRESHOLD_SECS)
-        && matches!(
-            background_processes,
-            BackgroundProcessState::Available(processes) if processes.is_empty()
-        )
-}
+pub(crate) use crate::mcp::tools::service::factory_ops::transcript_evidence::*;
 
 /// Evidence collected by [`classify_worker`], surfaced verbatim in
 /// `cas factory is-wedged` output so a supervisor can audit the decision.
@@ -247,16 +87,6 @@ pub(crate) struct WorkerEvidence {
     /// Unread Claude team-lead permission request, if one was found for this
     /// worker. This signal is independent of transcript `tool_use` records.
     pub pending_permission: Option<PendingPermission>,
-}
-
-/// Shared positive-work predicate for every liveness surface. A transcript
-/// can say that no tool call is in flight while a background `cargo`/`rustc`
-/// descendant is still running, so neither signal alone is authoritative.
-pub(crate) fn has_active_work(
-    in_flight_tool_call: bool,
-    background_processes: &BackgroundProcessState,
-) -> bool {
-    in_flight_tool_call || background_processes.is_active()
 }
 
 /// Liveness classification produced by [`classify_worker`]. The variants are
@@ -415,66 +245,6 @@ pub(crate) fn classify_from_evidence_with_background(
         (false, _) if !transcript_resolved => WorkerLivenessState::Unverified,
         (false, _) => WorkerLivenessState::Starved,
     }
-}
-
-/// Age since the most recently modified path in the worker's scope — the "is
-/// this worktree actively being edited" signal (cas-f781 AC c, third
-/// corroborating signal alongside pid liveness and transcript mtime). Normal
-/// worktrees use `git status --porcelain`; while `MERGE_HEAD` exists the shared
-/// probe uses the branch's merge-base..HEAD contribution paths, so staged
-/// incoming merge files cannot masquerade as this worker's activity/drift.
-/// `.git/objects` and `target/` churn constantly regardless of real edits and
-/// are never considered.
-///
-/// cas-c655: also considers the current branch tip (`git log -1 --format=%ct`)
-/// so a worker that just committed/pushed (clean tree, fresh HEAD) still
-/// counts as active. Takes the freshest (minimum age) of dirty-file mtime
-/// and HEAD commit age.
-///
-/// `None` when `clone_path` isn't a git worktree, git isn't on `PATH`, and
-/// neither dirty files nor HEAD resolve — callers must treat `None` as
-/// "no signal", never as "confirmed clean".
-pub(crate) fn worktree_recent_edit_age(clone_path: &Path) -> Option<Duration> {
-    let dirty = worktree_dirty_file_age(clone_path);
-    let tip = worktree_branch_tip_age(clone_path);
-    match (dirty, tip) {
-        (Some(d), Some(t)) => Some(d.min(t)),
-        (Some(d), None) => Some(d),
-        (None, Some(t)) => Some(t),
-        (None, None) => None,
-    }
-}
-
-fn worktree_dirty_file_age(clone_path: &Path) -> Option<Duration> {
-    let mut newest: Option<Duration> = None;
-    for rel in worker_scope_paths(clone_path).ok()? {
-        if let Some(age) = transcript_mtime_age(&clone_path.join(rel)) {
-            newest = Some(newest.map_or(age, |cur: Duration| cur.min(age)));
-        }
-    }
-    newest
-}
-
-/// Age of `HEAD` on the worktree's current branch (`git log -1 --format=%ct`).
-/// Used so a just-committed clean tree still counts as active (cas-c655).
-pub(crate) fn worktree_branch_tip_age(clone_path: &Path) -> Option<Duration> {
-    let output = crate::bounded_process::Command::new("git")
-        .arg("-C")
-        .arg(clone_path)
-        .arg("log")
-        .arg("-1")
-        .arg("--format=%ct")
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let ts: u64 = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse()
-        .ok()?;
-    let commit_time = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(ts))?;
-    SystemTime::now().duration_since(commit_time).ok()
 }
 
 /// Orchestrator that combines PID liveness, transcript mtime, and signature
@@ -1555,63 +1325,6 @@ mod tests {
         assert_eq!(WorkerLivenessState::Starved.exit_code(), 2);
         assert_eq!(WorkerLivenessState::Dead.exit_code(), 3);
         assert_eq!(WorkerLivenessState::Unverified.exit_code(), 4);
-    }
-
-    #[test]
-    fn pending_permission_parser_uses_newest_unread_request_and_excerpt() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-09-06T18:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-        let inbox = serde_json::json!([
-            {
-                "from": "worker",
-                "read": false,
-                "timestamp": "2026-09-06T17:50:00Z",
-                "text": serde_json::json!({
-                    "type": "permission_request",
-                    "request_id": "old",
-                    "tool_name": "Bash",
-                    "input": {"command": "echo old"}
-                }).to_string()
-            },
-            {
-                "from": "worker",
-                "read": false,
-                "timestamp": "2026-09-06T17:54:00Z",
-                "text": serde_json::json!({
-                    "type": "permission_request",
-                    "request_id": "new",
-                    "tool_name": "Bash",
-                    "input": {"command": "python3 - <<'PY'\nrewrite target\nPY"}
-                }).to_string()
-            },
-            {
-                "from": "other-worker",
-                "read": false,
-                "timestamp": "2026-09-06T17:59:00Z",
-                "text": serde_json::json!({
-                    "type": "permission_request",
-                    "request_id": "other",
-                    "tool_name": "Bash",
-                    "input": {"command": "echo other"}
-                }).to_string()
-            },
-            {
-                "from": "worker",
-                "read": true,
-                "timestamp": "2026-09-06T17:59:30Z",
-                "text": serde_json::json!({"type": "permission_request"}).to_string()
-            }
-        ]);
-        let pending = pending_permission_from_inbox(&inbox, "worker", now)
-            .expect("unread worker permission request");
-        assert_eq!(pending.request_id.as_deref(), Some("new"));
-        assert_eq!(pending.tool_name, "Bash");
-        assert_eq!(pending.age_secs, 360);
-        assert_eq!(
-            pending.command_excerpt,
-            "python3 - <<'PY' rewrite target PY"
-        );
     }
 
     #[test]

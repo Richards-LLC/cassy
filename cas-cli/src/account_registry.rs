@@ -6,6 +6,7 @@
 
 mod login;
 mod resolve;
+pub(crate) mod usage;
 pub(crate) use resolve::resolve_worker_accounts;
 pub use resolve::{resolve_config_dir, resolve_existing};
 
@@ -387,7 +388,7 @@ fn probe(accounts: &mut [Account], read_usage: bool) {
             let usage_sender = sender.clone();
             let usage_account = a.clone();
             std::thread::spawn(move || {
-                let usage = crate::cli::limits::account_usage(usage_account.provider, &usage_account.folder);
+                let usage = usage::account_usage(usage_account.provider, &usage_account.folder);
                 let _ = usage_sender.send((i, None, Some(usage)));
             });
         }
@@ -407,7 +408,7 @@ fn probe(accounts: &mut [Account], read_usage: bool) {
 type ProbeUpdate = (
     usize,
     Option<login::LoginObservation>,
-    Option<crate::cli::limits::AccountUsage>,
+    Option<usage::AccountUsage>,
 );
 
 fn receive_updates(
@@ -515,7 +516,7 @@ mod tests {
             .send((
                 0,
                 Some(login::LoginObservation { state: LoginState::Unknown, at: Utc::now() }),
-                Some(crate::cli::limits::AccountUsage {
+                Some(usage::AccountUsage {
                     plan: Some("pro".into()),
                     observed_at: None,
                     rejected: false,

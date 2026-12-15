@@ -858,9 +858,9 @@ mod tests {
     use cas_factory::CAPABILITY_UNKNOWN_TTL_MS;
 
     #[cfg(unix)]
-    fn claude_probe_fixture() -> crate::test_support::TestEnvGuard {
+    fn claude_probe_fixture() -> crate::test_env_guard::TestEnvGuard {
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let bin = env.home().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         for (name, body) in [
@@ -892,7 +892,7 @@ mod tests {
 
     #[cfg(unix)]
     fn fixture_claude_probe(
-        env: &crate::test_support::TestEnvGuard,
+        env: &crate::test_env_guard::TestEnvGuard,
         account: Option<&str>,
         now_ms: u64,
         macos_ssh: bool,
@@ -1098,7 +1098,7 @@ mod tests {
     #[test]
     fn codex_registered_accounts_enable_standard_lane_cas_cba9() {
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let bin = env.home().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let codex = bin.join("codex");

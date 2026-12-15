@@ -1324,6 +1324,10 @@ mod tests {
         cas_root: &Path,
         catalog: std::collections::BTreeMap<String, Vec<String>>,
     ) {
+        use crate::hooks::integration::{
+            ProxySnapshotCache, ProxySnapshotState, proxy_config_fingerprint,
+        };
+
         let mut config = cmcp_core::config::Config::default();
         for name in catalog.keys() {
             config.add_server(
@@ -1340,19 +1344,19 @@ mod tests {
         let merged =
             cmcp_core::config::Config::load_merged(Some(&cas_root.join("proxy.toml"))).unwrap();
         let state = if merged.servers.is_empty() {
-            crate::mcp::ProxySnapshotState::Empty
+            ProxySnapshotState::Empty
         } else {
-            crate::mcp::ProxySnapshotState::Ready
+            ProxySnapshotState::Ready
         };
         let generated_at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis() as u64;
-        let snapshot = crate::mcp::ProxySnapshotCache {
+        let snapshot = ProxySnapshotCache {
             schema_version: 1,
             generation: "snapshot-test-1".to_string(),
             generated_at_ms,
-            config_fingerprint: Some(crate::mcp::proxy_config_fingerprint(&merged)),
+            config_fingerprint: Some(proxy_config_fingerprint(&merged)),
             state,
             failure: None,
             catalog,

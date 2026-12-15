@@ -2,9 +2,20 @@ use crate::mcp::tools::service::imports::*;
 
 const EXTERNAL_BRANCH_CONTAINED_EVENT: &str = "branch_contained_in";
 const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
-use crate::ui::factory::daemon::runtime::ci_watch::{
-    EXTERNAL_CI_COMPLETED_EVENT, external_filter_string,
-};
+const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
+
+pub(in crate::mcp) enum WorkflowSelection {
+    Resolved(u64),
+    Unknown,
+    Ambiguous(Vec<(u64, String)>),
+}
+
+pub(in crate::mcp) struct ReminderHooks {
+    pub filter_string: fn(&serde_json::Value, &[&str]) -> Option<String>,
+    pub normalize_target: fn(&str) -> &str,
+    pub valid_ci_filter: fn(&serde_json::Value) -> bool,
+    pub resolve_workflow: fn(&std::path::Path, &str, &str) -> Result<WorkflowSelection, String>,
+}
 
 /// GH #1208: default lifetime of an external (`branch_contained_in`,
 /// `tag_exists`, `ci_completed`) reminder when `remind_ttl_secs` is omitted.
@@ -32,7 +43,11 @@ fn default_reminder_ttl_secs(remind_event: Option<&str>, filter: Option<&str>) -
 
 /// GH #1208: store a `branch_contained_in` target as the bare origin branch,
 /// so `origin/staging` cannot become a reminder that never fires.
-fn normalize_external_filter(event_type: &str, filter: &mut serde_json::Value) {
+fn normalize_external_filter(
+    event_type: &str,
+    filter: &mut serde_json::Value,
+    normalize_target: fn(&str) -> &str,
+) {
     if event_type != EXTERNAL_BRANCH_CONTAINED_EVENT {
         return;
     }
@@ -41,8 +56,7 @@ fn normalize_external_filter(event_type: &str, filter: &mut serde_json::Value) {
     };
     for key in ["target_branch", "target"] {
         if let Some(serde_json::Value::String(value)) = object.get_mut(key) {
-            *value = crate::ui::factory::daemon::runtime::ci_watch::normalize_external_target_branch(value)
-                .to_string();
+            *value = normalize_target(value).to_string();
         }
     }
 }
@@ -95,6 +109,7 @@ fn validate_external_reminder(
     filter: Option<&serde_json::Value>,
     cross_session: bool,
     ttl_secs: i64,
+    hooks: &ReminderHooks,
 ) -> std::result::Result<(), String> {
     let Some(spec) = external_filter_spec(event_type) else {
         return Ok(());
@@ -147,14 +162,14 @@ fn validate_external_reminder(
             }
             let filter = filter.expect("object implies a filter");
             for (_, keys) in spec.required {
-                if external_filter_string(filter, keys).is_none() {
+                if (hooks.filter_string)(filter, keys).is_none() {
                     problems.push(format!(
                         "remind_filter requires string field {}",
                         describe(keys)
                     ));
                 }
             }
-            problems.extend(external_filter_value_problems(event_type, filter));
+            problems.extend(external_filter_value_problems(event_type, filter, hooks));
         }
     }
     if problems.is_empty() {
@@ -175,16 +190,18 @@ fn validate_external_reminder(
 
 /// Value checks for the fields that are present; missing fields are reported
 /// by the caller.
-fn external_filter_value_problems(event_type: &str, filter: &serde_json::Value) -> Vec<String> {
+fn external_filter_value_problems(
+    event_type: &str,
+    filter: &serde_json::Value,
+    hooks: &ReminderHooks,
+) -> Vec<String> {
     let mut problems = Vec::new();
+    let external_filter_string = hooks.filter_string;
     match event_type {
         EXTERNAL_BRANCH_CONTAINED_EVENT => {
             let commit = external_filter_string(filter, &["commit", "branch_tip", "branch", "sha"]);
             if let Some(target) = external_filter_string(filter, &["target_branch", "target"]) {
-                let target =
-                    crate::ui::factory::daemon::runtime::ci_watch::normalize_external_target_branch(
-                        &target,
-                    );
+                let target = (hooks.normalize_target)(&target);
                 if target.is_empty() {
                     problems.push(
                         "target_branch must name a branch on origin, e.g. \"main\"".to_string(),
@@ -206,8 +223,7 @@ fn external_filter_value_problems(event_type: &str, filter: &serde_json::Value) 
         }
         EXTERNAL_CI_COMPLETED_EVENT => {
             if external_filter_string(filter, &["sha"]).is_some()
-                && crate::ui::factory::daemon::runtime::ci_watch::parse_ci_completed(filter)
-                    .is_err()
+                && !(hooks.valid_ci_filter)(filter)
             {
                 problems.push("`sha` must be the full 40-character commit SHA".to_string());
             }
@@ -301,9 +317,10 @@ impl CasService {
     }
 
     /// Create a time-based or event-based reminder
-    pub(super) async fn factory_remind(
+    pub(super) async fn factory_remind_with(
         &self,
         req: FactoryRequest,
+        hooks: &ReminderHooks,
     ) -> Result<CallToolResult, McpError> {
         use crate::store::open_reminder_store;
         use cas_store::ReminderTriggerType;
@@ -550,6 +567,7 @@ impl CasService {
                 filter.as_ref(),
                 cross_session,
                 ttl_secs,
+                hooks,
             ) {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, error));
             }
@@ -562,7 +580,7 @@ impl CasService {
                     "epic_split_decided requires remind_filter={\"split_id\":\"<split>\"}"));
             }
             if let Some(filter) = filter.as_mut() {
-                normalize_external_filter(event_type, filter);
+                normalize_external_filter(event_type, filter, hooks.normalize_target);
             }
             if event_type == EXTERNAL_CI_COMPLETED_EVENT
                 && let Some(filter) = filter.as_mut()
@@ -572,13 +590,12 @@ impl CasService {
                 let project = self.inner.cas_root.parent().unwrap_or(&self.inner.cas_root).to_path_buf();
                 let lookup = selector.clone();
                 let sha = filter["sha"].as_str().unwrap_or_default().to_string();
+                let resolve_workflow = hooks.resolve_workflow;
                 let selection = tokio::task::spawn_blocking(move || {
-                    let transport = crate::ui::factory::daemon::runtime::ci_watch::GhCiTransport::from_project(&project)?;
-                    transport.resolve_workflow(&lookup, &sha)
+                    resolve_workflow(&project, &lookup, &sha)
                 }).await.map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR,
                         format!("Cannot resolve CI workflow: {error}")))?;
-                use crate::ui::factory::daemon::runtime::ci_watch::WorkflowSelection;
                 let workflow = match selection {
                     WorkflowSelection::Resolved(id) => id,
                     WorkflowSelection::Unknown => return Err(McpError {
@@ -945,7 +962,20 @@ fn ended_reminder_desc(reminder: &cas_store::Reminder) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_external_reminder;
+    fn validate_external_reminder(
+        event_type: &str,
+        filter: Option<&serde_json::Value>,
+        cross_session: bool,
+        ttl_secs: i64,
+    ) -> Result<(), String> {
+        super::validate_external_reminder(
+            event_type,
+            filter,
+            cross_session,
+            ttl_secs,
+            &crate::mcp::host::REMINDER_HOOKS,
+        )
+    }
 
     #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
@@ -953,7 +983,7 @@ mod tests {
         use crate::ui::factory::daemon::runtime::ci_watch::{
             GhCiTransport, ci_completed_runs, parse_ci_completed,
         };
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         for args in [
             vec!["init", "-q"],
@@ -1046,7 +1076,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn worker_remind_supervisor_target_uses_owning_factory_session() {
-        use crate::test_support::TestEnvGuard;
+        use crate::test_env_guard::TestEnvGuard;
         use cas_types::{Agent, AgentRole};
 
         let env = TestEnvGuard::temp_home();

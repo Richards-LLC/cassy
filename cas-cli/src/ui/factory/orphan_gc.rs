@@ -41,6 +41,7 @@
 //! editor or `cargo test` running inside a worktree is classified `Alive` and
 //! is never a candidate.
 
+use cas_runtime::process_liveness;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -532,7 +533,7 @@ fn scan_worktree_processes(
             continue;
         }
         let parent = parent_state(stat.ppid);
-        let starttime = crate::mcp::daemon::read_pid_starttime(pid);
+        let starttime = process_liveness::read_pid_starttime(pid);
         let build_tool = looks_like_build_tool(&stat.comm);
         let survivor = deregistered_worker_worktrees.iter().any(|worktree| cwd.starts_with(worktree));
         let (class, disposition, process_group) = if parent.is_adopted() {
@@ -729,7 +730,7 @@ pub(crate) fn cleanup(cas_root: &Path, report: &OrphanReport, authorized: bool) 
 
 fn kill_process_group_fingerprinted(pgid: u32, expected_starttime: Option<u64>) -> io::Result<bool> {
     let Some(expected) = expected_starttime else { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to signal a process group with no start-time fingerprint")); };
-    if crate::mcp::daemon::read_pid_starttime(pgid) != Some(expected) { return Ok(false); }
+    if process_liveness::read_pid_starttime(pgid) != Some(expected) { return Ok(false); }
     #[cfg(unix)] {
         let rc = unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
         if rc != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) { return Err(std::io::Error::last_os_error()); }
@@ -1098,12 +1099,12 @@ mod tests {
         assert_eq!(preview.killed, Vec::<u32>::new());
         assert_eq!(preview.would_kill, 1);
         assert!(
-            crate::mcp::daemon::pid_alive(pid),
+            process_liveness::pid_alive(pid),
             "a preview must never kill: pid {pid} should still be alive"
         );
 
         assert!(
-            crate::mcp::daemon::pid_alive(child),
+            process_liveness::pid_alive(child),
             "preview killed the child"
         );
 
@@ -1148,7 +1149,7 @@ mod tests {
 
         let done = cleanup(&cas_root, &report, true);
         assert!(done.killed.is_empty(), "a live-owned process must survive");
-        assert!(crate::mcp::daemon::pid_alive(pid));
+        assert!(process_liveness::pid_alive(pid));
         kill_if_alive(pid);
     }
 
@@ -1275,7 +1276,7 @@ mod tests {
                 // this test exists to catch. Absent because it exited during
                 // the scan is not.
                 assert!(
-                    !crate::mcp::daemon::pid_alive(pid),
+                    !process_liveness::pid_alive(pid),
                     "planted rustc orphan {pid} is alive but missing from the report; \
                      got {:?}",
                     report.processes
@@ -1305,7 +1306,7 @@ mod tests {
                 // killed — for a pid that exited between scan and cleanup. A
                 // still-live pid means the GC genuinely refused to reap it.
                 assert!(
-                    !crate::mcp::daemon::pid_alive(pid),
+                    !process_liveness::pid_alive(pid),
                     "the orphaned rustc should actually be reaped (summary: {done:?})"
                 );
                 continue;
@@ -1387,7 +1388,7 @@ mod tests {
         // spare it.
         let self_pid = std::process::id();
         let mut record = server_record(self_pid, true, Some("dead-session"));
-        record.pid_starttime = crate::mcp::daemon::read_pid_starttime(self_pid);
+        record.pid_starttime = process_liveness::read_pid_starttime(self_pid);
         super::super::server_registry::write_record(&cas_root, &record).unwrap();
 
         let report = scan(&cas_root, &HashSet::new(), &HashSet::new(), &HashSet::new());

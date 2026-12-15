@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::mcp::daemon::EmbeddedDaemon;
 use crate::mcp::tools::CasService;
-use super::CasCore;
+use super::{CasCore, ServerHooks};
 
 #[derive(Clone)]
 struct Switchable {
@@ -156,8 +156,8 @@ async fn control_reply(output: &mut (impl tokio::io::AsyncWrite + Unpin), reply:
     Ok(())
 }
 
-fn startup_diagnostic(error: &anyhow::Error) -> String {
-    let mut diagnostic = crate::cli::human_error_message(error);
+fn startup_diagnostic(error: &anyhow::Error, format_error: fn(&anyhow::Error) -> String) -> String {
+    let mut diagnostic = format_error(error);
     if let Some(suggestion) = error.downcast_ref::<crate::error::CasError>()
         .and_then(crate::error::CasError::suggestion)
     {
@@ -167,17 +167,18 @@ fn startup_diagnostic(error: &anyhow::Error) -> String {
     diagnostic
 }
 
-pub(crate) async fn run(fd: i32, standby: bool) -> Result<()> {
+pub(in crate::mcp) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()> {
     let mut control = control_socket(fd)?;
     let front_pid = std::os::unix::process::parent_id();
     let harness_pid = crate::agent_id::get_cc_pid_for_mcp();
     let harness_starttime = crate::mcp::daemon::read_pid_starttime(harness_pid);
     let root = super::runtime::resolve_mcp_serve_root()?;
-    let watchdog = super::parent_watchdog::spawn();
+    let watchdog = super::parent_watchdog::spawn(hooks.classify_parent);
     if !crate::store::detect::cas_store_present(&root) {
         let error = anyhow::anyhow!("no initialized Cassy store; run cas init first");
         if !standby {
-            control_reply(&mut control, &json!({"error":startup_diagnostic(&error)})).await?;
+            let diagnostic = startup_diagnostic(&error, hooks.format_error);
+            control_reply(&mut control, &json!({"error":diagnostic})).await?;
         }
         return Err(error);
     }
@@ -186,14 +187,22 @@ pub(crate) async fn run(fd: i32, standby: bool) -> Result<()> {
     }
     let switchable = Switchable::standby(root.clone());
     let input = super::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
+    let prepare = || {
+        super::runtime::prepare_service_with_credentials(
+            root.clone(),
+            #[cfg(feature = "mcp-proxy")]
+            hooks.load_proxy_credentials,
+        )
+    };
     let mut daemon = None;
     if !standby {
         // Initial startup retains the eager store/schema checks and readiness
         // banner even before a client sends initialize. Replacements stay inert.
-        daemon = match switchable.activate(super::runtime::prepare_service(root.clone())).await {
+        daemon = match switchable.activate(prepare()).await {
             Ok(prepared) => prepared,
             Err(error) => {
-                control_reply(&mut control, &json!({"error":startup_diagnostic(&error)})).await?;
+                let diagnostic = startup_diagnostic(&error, hooks.format_error);
+                control_reply(&mut control, &json!({"error":diagnostic})).await?;
                 return Err(error);
             }
         };
@@ -220,7 +229,7 @@ pub(crate) async fn run(fd: i32, standby: bool) -> Result<()> {
                 let request: Value = serde_json::from_str(&line)?;
                 let result = match request["action"].as_str() {
                     Some("activate") if switchable.active.get().is_none() => {
-                        match switchable.activate(super::runtime::prepare_service(root.clone())).await {
+                        match switchable.activate(prepare()).await {
                             Ok(running_daemon) => {
                                 daemon = running_daemon;
                                 Ok(())
@@ -283,7 +292,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn background_tool_work_defers_backend_swap_cas_5fd5() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let backend = Switchable::standby(dir.path().join(".cas"));
         let service = backend.passive.clone();
@@ -347,7 +356,7 @@ mod tests {
             WORKER_STALE_SECS, evaluate_supervision_liveness_with,
         };
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
         // An absent project proxy config installs the managed user upstream.
         // Keep this fixture's only network traffic on its Cloud mock.

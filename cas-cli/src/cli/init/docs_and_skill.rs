@@ -405,7 +405,7 @@ pub fn generate_cas_skill(project_root: &Path) -> anyhow::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use std::fs;
 
     /// GH #65: the Cassy-managed block must breadcrumb the release-notes rubric

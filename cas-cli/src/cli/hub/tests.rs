@@ -761,7 +761,7 @@ fn status_text_and_json_distinguish_lifecycle_states() {
 
 #[test]
 fn live_process_classification_uses_lock_phase_without_changing_readiness() {
-    let temp = crate::test_support::private_hub_tempdir();
+    let temp = crate::test_paths::private_hub_tempdir();
     let paths = HubRuntimePaths::new(temp.path());
     let mut lock = paths.acquire_instance_lock().unwrap();
     let mut record = record(env!("CARGO_PKG_VERSION"), 0, None);
@@ -870,7 +870,7 @@ fn host_hub_transport_mode_survives_config_round_trip_cas_3f03e() {
 /// for the attempt to settle; a real failure is not waited on and warns.
 #[test]
 fn update_waits_for_pending_publication_before_warning_gh_1643() {
-    let dir = crate::test_support::private_hub_tempdir();
+    let dir = crate::test_paths::private_hub_tempdir();
     let paths = HubRuntimePaths::new(dir.path());
     let mut pending = record("9.99.0", 42047, None);
     pending.transport_warning = Some(PUBLICATION_PENDING.to_owned());

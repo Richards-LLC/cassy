@@ -261,7 +261,7 @@ fn pin_rollback(session: &str) -> Result<tempfile::TempPath> {
     Ok(path)
 }
 
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(any(not(target_os = "linux"), test, feature = "test-support"))]
 fn preserve_startup_image(source: &Path, pin: &Path) -> Result<()> {
     if pin.is_file() {
         return Ok(());
@@ -278,7 +278,7 @@ fn preserve_startup_image(source: &Path, pin: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(any(not(target_os = "linux"), test, feature = "test-support"))]
 fn publish_startup_image(staged: tempfile::NamedTempFile, pin: &Path) -> Result<()> {
     match staged.persist_noclobber(pin) {
         Ok(_) => Ok(()),

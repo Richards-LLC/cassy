@@ -16,11 +16,8 @@ fn cas_7809_stall_only_names_this_factorys_deliveries() {
 }
 
 #[test]
-fn cas_f439_contained_deliveries_await_worker_close() {
-    real::cas_f439_contained_deliveries_await_worker_close();
-}
-
-#[test]
 fn cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips() {
     real::cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips();
 }
+
+include!("../../../../../../tests/factory_app/delivery_evidence.rs");

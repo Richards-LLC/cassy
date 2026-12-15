@@ -1307,13 +1307,13 @@ fn process_group_of(_pid: u32) -> Option<u32> {
 /// shared servers use the group target. Records from before GH #796 can still
 /// point at the worker's group; those remain pid-only to protect the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, feature = "test-support", not(target_os = "linux")))]
 pub enum SignalTarget {
     Pid(u32),
     ProcessGroup(u32),
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, feature = "test-support", not(target_os = "linux")))]
 pub fn signal_target(record: &RegisteredServer) -> SignalTarget {
     match record.pgid {
         Some(pgid) if Some(pgid) != process_group_of(std::process::id()) => {

@@ -1,7 +1,7 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
-pub(super) fn run_bash_remedy(repo: &Path, command: &str, preamble: &str) -> std::process::Output {
+pub fn run_bash_remedy(repo: &Path, command: &str, preamble: &str) -> std::process::Output {
     use std::io::Write;
     let mut shell = crate::bounded_process::Command::new("bash")
         .args(["--noprofile", "--norc", "-i"])
@@ -16,7 +16,7 @@ pub(super) fn run_bash_remedy(repo: &Path, command: &str, preamble: &str) -> std
     shell.wait_with_output().unwrap()
 }
 
-pub(super) fn git(repo: &Path, args: &[&str]) -> String {
+pub fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::bounded_process::Command::new("git")
         .args(args)
         .current_dir(repo)
@@ -30,13 +30,13 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
-pub(super) fn commit(repo: &Path, file: &str) {
+pub fn commit(repo: &Path, file: &str) {
     std::fs::write(repo.join(file), file).unwrap();
     git(repo, &["add", file]);
     git(repo, &["commit", "-m", file]);
 }
 
-pub(super) struct Fixture {
+pub struct Fixture {
     pub repo: PathBuf,
     pub origin: PathBuf,
     pub root: PathBuf,
@@ -68,213 +68,99 @@ impl Fixture {
     }
 }
 
-pub(super) fn with_fixture(check: impl FnOnce(&mut Fixture)) {
+pub fn with_fixture(check: impl FnOnce(&mut Fixture)) {
     with_fixture_env(&[], check)
 }
 
-include!("../../../../tests/factory_app/epic_spawn_readiness.rs");
-
-// app-test #[test]
-pub fn cas_5dc9_unpublished_peer_epic_reports_creator_host_and_publish_remedy() {
-    // Two repositories share task JSON and a real bare origin, but not refs.
-    // Cover both creation routes; neither may lose the originating host in sync.
-    let mut failures = Vec::new();
-    for adopted_branch in [
-        None,
-        Some("epic/$(touch${IFS}SUBSTITUTED)"),
-        Some("epic/{a,b}"),
-        Some("epic/a!e"),
-        Some("epic/a'quote"),
-        Some("epic/café"),
-        Some("epic/control\u{85}label"),
-        Some("epic/invisible\u{202e}label"),
-        Some("epic/invisible\u{200b}label"),
-    ] {
-        let adopted = adopted_branch.is_some();
-        with_fixture(|f| {
-            crate::cloud::device::DeviceConfig {
-                device_id: "source-device".into(), name: None, registered_at: "now".into(),
-            }.save().unwrap();
-            let create_epic = peer_epic_creator(f);
-            let epic = create_epic("Peer-only epic", adopted_branch);
-            let branch = epic.branch.as_deref().unwrap();
-            let origin_json = serde_json::to_value(&epic).unwrap();
-            if origin_json["deliverables"]["epic_branch_origin"]["device_id"] != "source-device" {
-                failures.push("creation did not retain device identity".into());
-            }
-            git(&f.repo, &["checkout", branch]);
-            commit(&f.repo, "unpublished-work");
-            git(&f.repo, &["checkout", "main"]);
-            let tip = git(&f.repo, &["rev-parse", branch]);
-            assert!(
-                git(
-                    &f.origin,
-                    &[
-                        "for-each-ref",
-                        "--format=%(refname)",
-                        &format!("refs/heads/{branch}")
-                    ]
-                )
-                .is_empty()
-            );
-            let peer = f.repo.parent().unwrap().join("peer clone");
-            git(
-                f.repo.parent().unwrap(),
-                &[
-                    "clone",
-                    "--branch",
-                    "main",
-                    f.origin.to_str().unwrap(),
-                    peer.to_str().unwrap(),
-                ],
-            );
-            let peer_root = crate::store::init_cas_dir(&peer).unwrap();
-            std::fs::copy(f.root.join("config.toml"), peer_root.join("config.toml")).unwrap();
-            let peer_tasks = open_task_store_cached(&peer_root).unwrap();
-            // A different host owns the peer clone in production. Retain the
-            // real create assertion, then inject the synced display label.
-            let current_host = crate::cloud::device::DeviceConfig::hostname().unwrap();
-            assert_eq!(
-                epic.deliverables.epic_branch_origin.as_ref().unwrap().host,
-                current_host
-            );
-            let host = format!("source-{current_host}");
-            let mut shared_epic = epic.clone();
-            shared_epic
-                .deliverables
-                .epic_branch_origin
-                .as_mut()
-                .unwrap()
-                .host = format!("\u{1b}{host}\r\n\t\u{85}");
-            let wire = serde_json::to_vec(&shared_epic).unwrap();
-            let shared: cas_types::Task = serde_json::from_slice(&wire).unwrap();
-            peer_tasks.add(&shared).unwrap();
-            peer_tasks
-                .add(&cas_types::Task::new(
-                    "cas-peer-child".into(),
-                    "Peer child".into(),
-                ))
-                .unwrap();
-            peer_tasks
-                .add_dependency(&cas_types::Dependency {
-                    from_id: "cas-peer-child".into(),
-                    to_id: epic.id.clone(),
-                    dep_type: cas_types::DependencyType::ParentChild,
-                    created_at: chrono::Utc::now(),
-                    created_by: None,
-                })
-                .unwrap();
-            crate::cloud::device::DeviceConfig {
-                device_id: "peer-device".into(), name: None, registered_at: "now".into(),
-            }.save().unwrap();
-            let error = prepare_existing_task(&peer, &peer_root, "cas-peer-child")
-                .err()
-                .expect("unpublished peer lane must not be recreated")
-                .to_string();
-            let invisible_label = match branch {
-                "epic/invisible\u{202e}label" => Some("epic/invisible\\u{202e}label"),
-                "epic/invisible\u{200b}label" => Some("epic/invisible\\u{200b}label"),
-                _ => None,
-            };
-            let control_ref = branch.chars().any(char::is_control) || invisible_label.is_some();
-            if let Some(escaped) = invisible_label {
-                assert!(error.contains(escaped), "invisible ref must be visible: {error:?}");
-                assert!(!error.contains(branch), "invisible ref printed literally: {error:?}");
-                assert!(!error.lines().any(|line| line.starts_with("git ")), "invisible ref must not produce executable advice: {error:?}");
-                if branch.contains('\u{202e}') {
-                    // pin: invisible-ref refusal layout is the terminal-QA fixture.
-                    assert_eq!(error, include_str!("../../../../../../docs/design/cli/epic-invisible-ref.capture.txt").trim_end());
-                }
-            } else if control_ref {
-                // pin: control-bearing refs require visible identity and manual action, never a command.
-                assert_eq!(error, include_str!("../../../../../../docs/design/cli/epic-control-ref.capture.txt").trim_end());
-                if !error.contains("contains control characters") || !error.contains("\\u{85}")
-                    || error.lines().any(|line| line.starts_with("git "))
-                    || error.chars().any(|c| c.is_control() && c != '\n')
-                {
-                    failures.push(format!("control-bearing ref lacked safe refusal: {error:?}"));
-                }
-            } else if !error.contains(&format!("epic branch not published by {host}"))
-                || error.lines().count() != 3
-                || error.chars().any(|c| c.is_control() && c != '\n')
-            {
-                failures.push(format!("synced host was not sanitized: {error:?}"));
-            }
-            if error.contains("spawn refused:") {
-                failures.push(format!("shared readiness diagnostic names spawn: {error}"));
-            }
-
-            for repo in [&peer, &f.origin] {
-                assert!(
-                    git(
-                        repo,
-                        &[
-                            "for-each-ref",
-                            "--format=%(refname)",
-                            &format!("refs/heads/{branch}")
-                        ]
-                    )
-                    .is_empty(),
-                    "refusal changed a ref"
-                );
-            }
-            // pin: the terminal fixture is the actual spawn diagnostic after
-            // normalizing host/ref identity, not a separately authored renderer.
-            let normalized = format!("{}\n", error.lines().map(|line| {
-                if line.starts_with("git push ") { "git push origin epic/peer".to_string() }
-                else { line.replace(&host, "soundwave").replace(branch, "epic/peer")
-                    .replace(&branch.chars().filter(|c| !c.is_control()).collect::<String>(), "epic/peer") }
-            }).collect::<Vec<_>>().join("\n"));
-            let expected =
-                include_str!("../../../../../../docs/design/cli/epic-peer-publication.capture.txt")
-                    .to_string();
-            if !control_ref && normalized != expected {
-                failures.push(format!("diagnostic capture mismatch: {normalized:?}"));
-            }
-            if branch == "epic/{a,b}" {
-                // pin: the displayed quoted command comes from actual peer preparation.
-            }
-            if control_ref {
-                // The source operator may push by hand; the refusal prints no command.
-                git(&f.repo, &["push", "origin", branch]);
-            } else if let Some(command) = error.lines().find(|line| line.starts_with("git push ")) {
-                // Paste the entire displayed line, without stripping any markup.
-                let published = run_bash_remedy(&f.repo, command, "");
-                if !published.status.success() {
-                    failures.push(format!("bash rejected remedy for {branch:?}: {}", String::from_utf8_lossy(&published.stderr)));
-                    git(&f.repo, &["push", "origin", branch]);
-                }
-            } else {
-                failures.push(format!("remedy is not a standalone shell line: {error}"));
-                // Continue fixture setup so RED also checks published adoption.
-                // The aggregated failure below remains authoritative.
-                git(&f.repo, &["push", "origin", branch]);
-            }
-            assert!(
-                !f.repo.join("SUBSTITUTED").exists(),
-                "paste executed a branch token"
-            );
-            assert_eq!(git(&f.origin, &["rev-parse", branch]), tip);
-            let prep = prepare_existing_task(&peer, &peer_root, "cas-peer-child")
-                .expect("published remedy must make peer spawn ready");
-            let work = prep.worktree_info.unwrap();
-            let checkout = work.base_ref.as_deref().unwrap_or(&work.parent_branch);
-            assert_eq!(git(&peer, &["rev-parse", checkout]), tip);
-            assert_eq!(git(&f.repo, &["rev-parse", branch]), tip);
-            if !adopted {
-                git(
-                    &f.repo,
-                    &["push", "origin", "main:refs/heads/epic/published"],
-                );
-                let published = create_epic("Adopt existing published lane", Some("epic/published"));
-                if published.deliverables.epic_branch_origin.is_some() {
-                    failures.push("adopter was stamped as the published lane's origin host".into());
-                }
-            }
-        });
+pub fn with_fixture_env(extra_env: &[(&str, &str)], check: impl FnOnce(&mut Fixture)) {
+    let temp = tempfile::TempDir::new().unwrap();
+    let home = tempfile::TempDir::new().unwrap();
+    let mut _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
+        ("HOME", home.path().to_str().unwrap()),
+        ("XDG_CONFIG_HOME", home.path().join(".config").to_str().unwrap()),
+        ("CAS_FACTORY_SESSION", "bfa1-round2"),
+        ("CAS_PUSH_EPIC_BRANCH", "0"),
+        (
+            "GIT_TRACE2_EVENT",
+            temp.path().join("git-trace.json").to_str().unwrap(),
+        ),
+    ]);
+    for (key, value) in extra_env {
+        _env.set(key, value);
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let repo = temp.path().join("repo");
+    let origin = temp.path().join("origin.git");
+    std::fs::create_dir(&repo).unwrap();
+    git(temp.path(), &["init", "--bare", origin.to_str().unwrap()]);
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Cassy Test"]);
+    git(&repo, &["config", "user.email", "test@cas.test"]);
+    commit(&repo, "initial");
+    let old = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["branch", "epic/round2"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&repo, &["push", "origin", "main"]);
+    let root = crate::store::init_cas_dir(&repo).unwrap();
+    std::fs::write(
+        root.join("config.toml"),
+        "[project]\ncanonical_id = \"bfa1-round2\"\n",
+    )
+    .unwrap();
+    let tasks = open_task_store_cached(&root).unwrap();
+    let mut epic = cas_types::Task::new("cas-round2-epic".into(), "Round 2".into());
+    epic.task_type = cas_types::TaskType::Epic;
+    epic.branch = Some("epic/round2".into());
+    // What lane creation records on a host with no registered device.
+    epic.deliverables.epic_branch_origin = crate::cloud::device::DeviceConfig::hostname()
+        .map(|host| cas_types::EpicBranchOrigin { branch: "epic/round2".into(), host, device_id: None });
+    epic.deliverables.work_target = Some(cas_types::WorkTarget {
+        repo_selector: "project:bfa1-round2".into(),
+        target_branch: "main".into(),
+    });
+    tasks.add(&epic).unwrap();
+    tasks
+        .add(&cas_types::Task::new(
+            "cas-round2-child".into(),
+            "Child".into(),
+        ))
+        .unwrap();
+    tasks
+        .add_dependency(&cas_types::Dependency {
+            from_id: "cas-round2-child".into(),
+            to_id: epic.id.clone(),
+            dep_type: cas_types::DependencyType::ParentChild,
+            created_at: chrono::Utc::now(),
+            created_by: None,
+        })
+        .unwrap();
+    let path = crate::factory::metadata_path("bfa1-round2");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut metadata = crate::factory::create_metadata(
+        "bfa1-round2",
+        12345,
+        "supervisor",
+        &[],
+        None,
+        repo.to_str(),
+        None,
+    );
+    metadata.pinned_epic_id = Some(epic.id);
+    std::fs::write(path, serde_json::to_string(&metadata).unwrap()).unwrap();
+    let app = make_app(&repo, &root);
+    check(&mut Fixture {
+        repo,
+        origin,
+        root,
+        base: old.clone(),
+        old,
+        app,
+    });
 }
+
+// app-include: cas-cli/tests/factory_app/epic_spawn_readiness.rs
 
 // app-test #[test]
 pub fn cas_bfa1_spawn_first_use_publishes_and_checks_out_current_base() {
@@ -929,7 +815,7 @@ fn make_app(repo: &Path, root: &Path) -> FactoryApp {
     .unwrap()
 }
 
-pub(super) fn prepare_existing_task(
+pub fn prepare_existing_task(
     repo: &Path,
     root: &Path,
     task: &str,

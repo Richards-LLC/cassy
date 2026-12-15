@@ -66,16 +66,16 @@ fn cached_containment(
 /// The store half of one parked delivery's evidence (read lane).
 #[derive(Debug, Clone)]
 pub struct ParkedFacts {
-    task: TaskSummary,
+    pub task: TaskSummary,
     worker: String,
     target: Option<String>,
     /// A blocker note or hold decision (GH #896, cas-58d3).
     store_hold: Option<DeliveryHold>,
-    parked_branch: Option<String>,
-    anchor: Option<String>,
+    pub parked_branch: Option<String>,
+    pub anchor: Option<String>,
     close_rejection: String,
     /// Preserve the same delivery/snapshot metadata epic_status evaluates.
-    record: Option<cas_types::Task>,
+    pub record: Option<cas_types::Task>,
     /// Where the close gate reads this delivery's tier and release verdict.
     cas_dir: PathBuf,
 }
@@ -315,7 +315,7 @@ pub struct CiStatusRequest {
 }
 
 pub struct StallExternalEvidence {
-    pub(super) git: GitEvidenceMap,
+    pub git: GitEvidenceMap,
 }
 
 impl CiStatusRequest {
@@ -514,7 +514,6 @@ pub fn evidence_merged_close_blocked(
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests {
     use super::*;
-    use crate::factory::director::SupervisorStallDetector;
 
     // app-test #[test]
     pub fn cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips() {
@@ -532,16 +531,16 @@ pub mod tests {
         assert_eq!(computations.get(), 4);
     }
 
-    fn git(repo: &Path, args: &[&str]) -> String {
+    pub fn git(repo: &Path, args: &[&str]) -> String {
         let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
-    include!("../../../tests/factory_app/delivery_evidence.rs");
+    // app-include: cas-cli/tests/factory_app/delivery_evidence.rs
 
 
-    fn parked(task_id: &str, worker: &str, store_hold: Option<DeliveryHold>) -> ParkedFacts {
+    pub fn parked(task_id: &str, worker: &str, store_hold: Option<DeliveryHold>) -> ParkedFacts {
         ParkedFacts {
             task: TaskSummary {
                 id: task_id.into(),

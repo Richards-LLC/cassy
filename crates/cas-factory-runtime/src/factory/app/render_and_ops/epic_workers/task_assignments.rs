@@ -16,7 +16,7 @@ use super::*;
 /// Returns `true` when the task is assigned to `worker_name` after this call
 /// (including already-ours), `false` on any miss/skip/error.
 #[cfg(any(test, feature = "test-support"))]
-pub(super) fn assign_task_to_new_worker(
+pub fn assign_task_to_new_worker(
     cas_dir: &std::path::Path,
     task_id: &str,
     worker_name: &str,

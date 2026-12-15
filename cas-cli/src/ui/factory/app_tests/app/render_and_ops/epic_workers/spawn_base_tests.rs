@@ -120,11 +120,6 @@ fn epic_base_refresh_without_origin_keeps_local_tip_and_cuts_worker_from_it() {
     real::epic_base_refresh_without_origin_keeps_local_tip_and_cuts_worker_from_it();
 }
 
-#[tokio::test]
-async fn epic_create_child_target_and_spawn_base_round_trip_cas_3228() {
-    real::epic_create_child_target_and_spawn_base_round_trip_cas_3228().await;
-}
-
 #[test]
 fn epic_less_task_bases_on_trunk_not_the_pinned_focus_cas_d897() {
     real::epic_less_task_bases_on_trunk_not_the_pinned_focus_cas_d897();
@@ -168,11 +163,6 @@ fn no_code_spawn_refuses_diverged_epic_before_worktree_cut_cas_a075() {
 #[test]
 fn origin_only_spawn_base_is_fetched_and_materialized_gh_1034() {
     real::origin_only_spawn_base_is_fetched_and_materialized_gh_1034();
-}
-
-#[tokio::test]
-async fn replacement_spawn_checks_structured_target_before_queueing_gh2137() {
-    real::replacement_spawn_checks_structured_target_before_queueing_gh2137().await;
 }
 
 #[test]
@@ -259,3 +249,5 @@ fn worker_base_mismatch_is_loud_when_trunk_misses_epic_tip() {
 fn worktree_cut_from_stale_base_lacks_trunk_commits() {
     real::worktree_cut_from_stale_base_lacks_trunk_commits();
 }
+
+include!("../../../../../../../tests/factory_app/spawn_base.rs");

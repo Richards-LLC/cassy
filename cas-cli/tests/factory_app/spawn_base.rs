@@ -1,7 +1,18 @@
-use rmcp::handler::server::wrapper::Parameters;
+// Included into the `cas` unit tests by the mirror of `factory::app::render_and_ops::epic_workers::spawn_base_tests`
+// (scripts/gen-factory-app-tests.py): app tests that drive `cas` hosts.
 
-// app-test #[tokio::test]
-pub async fn replacement_spawn_checks_structured_target_before_queueing_gh2137() {
+use rmcp::handler::server::wrapper::Parameters;
+use tempfile::TempDir;
+
+use crate::bounded_process::Command;
+use crate::store::{open_agent_store, open_task_store_cached};
+use crate::test_env_guard::TestEnvGuard;
+use crate::ui::factory::app::render_and_ops::epic_workers::{
+    SpawnBaseSource, assign_task_to_new_worker, resolve_spawn_base, task_epic_base,
+};
+
+#[tokio::test]
+async fn replacement_spawn_checks_structured_target_before_queueing_gh2137() {
     use cas_store::SpawnQueueStore;
     use cas_types::{Agent, AgentRole, Dependency, DependencyType, Task, TaskStatus, TaskType, WorkTarget};
     let mut env = TestEnvGuard::temp_home();
@@ -115,8 +126,8 @@ pub async fn replacement_spawn_checks_structured_target_before_queueing_gh2137()
 /// cas-3228: exercise the actual create and child-inheritance path before
 /// resolving the worker spawn base. The title is deliberately long so a
 /// title-only branch recomputation cannot accidentally pass this check.
-// app-test #[tokio::test]
-pub async fn epic_create_child_target_and_spawn_base_round_trip_cas_3228() {
+#[tokio::test]
+async fn epic_create_child_target_and_spawn_base_round_trip_cas_3228() {
     let _env = TestEnvGuard::temp_home();
     crate::store::known_repos::ensure_host_schema().expect("initialize host registry");
     let temp = TempDir::new().unwrap();

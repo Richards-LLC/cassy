@@ -18,7 +18,7 @@ pub use spawn_base::{
     spawn_worktree_repo_root, task_epic_base,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use task_assignments::settle_retired_worker_bindings;
+pub use task_assignments::{assign_task_to_new_worker, settle_retired_worker_bindings};
 pub use task_assignments::{
     INTERRUPTED_HOLD_WHO, Interruption, StartupHandoff, WorkerRetirement,
     assign_task_to_new_worker_with_review, enqueue_context_resume_brief,
@@ -32,7 +32,7 @@ use shutdown::{worker_has_open_tasks, worker_registry_rows_for_shutdown};
 #[cfg(any(test, feature = "test-support"))]
 use spawn::{cleanup_cancelled_spawn_worktree_with_manager, validate_live_spawn_repo_root};
 #[cfg(any(test, feature = "test-support"))]
-use task_assignments::{append_recycle_received_messages, assign_task_to_new_worker};
+use task_assignments::append_recycle_received_messages;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use spawn::resolve_live_worker_harness;

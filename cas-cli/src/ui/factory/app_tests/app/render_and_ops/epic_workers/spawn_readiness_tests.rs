@@ -6,11 +6,6 @@ pub use cas_factory_runtime::factory::app::render_and_ops::epic_workers::spawn_r
 use cas_factory_runtime::factory::app::render_and_ops::epic_workers::spawn_readiness_tests as real;
 
 #[test]
-fn cas_5dc9_unpublished_peer_epic_reports_creator_host_and_publish_remedy() {
-    real::cas_5dc9_unpublished_peer_epic_reports_creator_host_and_publish_remedy();
-}
-
-#[test]
 fn cas_bfa1_assigned_epic_ignores_closed_unrelated_focus() {
     real::cas_bfa1_assigned_epic_ignores_closed_unrelated_focus();
 }
@@ -92,11 +87,6 @@ fn cas_bfa1_spawn_preserves_unique_epic_work() {
 }
 
 #[test]
-fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
-    real::dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798();
-}
-
-#[test]
 fn design_review_rechecks_queued_spawn_before_provisioning() {
     real::design_review_rechecks_queued_spawn_before_provisioning();
 }
@@ -116,3 +106,5 @@ fn spawn_onto_published_epic_behind_parent_cas_7b3d1() {
 fn spawn_unpublished_diverged_epic_resets_only_without_unique_delivery_cas_dab9() {
     real::spawn_unpublished_diverged_epic_resets_only_without_unique_delivery_cas_dab9();
 }
+
+include!("../../../../../../../tests/factory_app/epic_spawn_readiness.rs");

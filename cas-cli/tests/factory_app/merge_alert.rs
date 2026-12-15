@@ -1,8 +1,13 @@
+// Included into the `cas` unit tests by the mirror of `factory::app::merge_alert_tests`
+// (scripts/gen-factory-app-tests.py): app tests that drive `cas` hosts.
+
+use crate::ui::factory::director::DirectorData;
+
 /// GH #2260: --auto can publish immediately on an unprotected target.
 /// The actual pre-tool boundary must judge this PR head's check evidence,
 /// including when no required checks exist.
-// app-test #[test]
-pub fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
+#[test]
+fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -15,7 +20,7 @@ pub fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
     // Captured verbatim from gh pr view 1920 --repo Richards-LLC/cassy
     // --json headRefOid,statusCheckRollup on 2026-11-21. Variant rows alter
     // only check outcomes; the response envelope and CheckRun shape are real.
-    let captured: serde_json::Value = serde_json::from_str(include_str!("../../src/factory/app/fixtures/gh-pr-view-1920.json")).unwrap();
+    let captured: serde_json::Value = serde_json::from_str(include_str!("fixtures/gh-pr-view-1920.json")).unwrap();
     let check_run = |status: &str, conclusion: serde_json::Value| {
         let mut check = captured["statusCheckRollup"][0].clone();
         check["status"] = status.into();
@@ -57,12 +62,12 @@ pub fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
         f.in_progress();
         git(f.repo.path(), &["branch", target, "epic/test"]);
         git(f.repo.path(), &["push", "-q", "origin", target]);
-        let store = crate::store::open_task_store_local(&f.app.cas_dir).unwrap();
+        let store = crate::store::open_task_store_local(f.app.cas_dir()).unwrap();
         let mut task = store.get("cas-9efb-test").unwrap();
         task.deliverables.work_target.as_mut().unwrap().target_branch = target.into();
         store.update(&task).unwrap();
         f.app.set_director_data_for_test(DirectorData::load_with_stores_for_project(
-            &f.app.cas_dir, None, false, None, None,
+            f.app.cas_dir(), None, false, None, None,
         ).unwrap());
         let prompt = f.relay().into_iter().find(|prompt| prompt.is_merge_ready()).unwrap();
         let evidence = prompt.merge_alert.as_ref().unwrap();

@@ -3,7 +3,7 @@ use super::*;
 use cas_factory::ActiveLeaseSummary;
 use cas_types::{Task, TaskStatus, WorkTarget};
 
-fn git(repo: &Path, args: &[&str]) -> String {
+pub fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::bounded_process::Command::new("git")
         .current_dir(repo)
         .args([
@@ -24,7 +24,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 }
 
 pub struct Fixture {
-    repo: tempfile::TempDir,
+    pub repo: tempfile::TempDir,
     remote: tempfile::TempDir,
     pub app: FactoryApp,
     pub event: DirectorEvent,
@@ -122,7 +122,7 @@ impl Fixture {
         fixture
     }
 
-    fn in_progress(&mut self) {
+    pub fn in_progress(&mut self) {
         let store = crate::store::open_task_store_local(&self.app.cas_dir).unwrap();
         let mut task = store.get("cas-9efb-test").unwrap();
         task.status = TaskStatus::InProgress;
@@ -182,7 +182,7 @@ impl Fixture {
         .unwrap();
     }
 
-    fn relay(&mut self) -> Vec<Prompt> {
+    pub fn relay(&mut self) -> Vec<Prompt> {
         self.app
             .revalidate_and_prompt_for_delivery(std::slice::from_ref(&self.event))
             .1
@@ -1776,4 +1776,4 @@ pub fn cas_d49a_merged_delivery_with_exited_job_wakes_once_across_lost_reads_and
     assert!(!next[0].text.contains("Detached job"), "the same exit is reported once: {}", next[0].text);
 }
 
-include!("../../../tests/factory_app/merge_alert.rs");
+// app-include: cas-cli/tests/factory_app/merge_alert.rs

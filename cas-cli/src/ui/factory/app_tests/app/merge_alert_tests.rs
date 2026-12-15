@@ -167,11 +167,6 @@ fn project_hold_generates_no_ready_backlog_and_next_event_alerts_once() {
 }
 
 #[test]
-fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
-    real::raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260();
-}
-
-#[test]
 fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
     real::remote_crown_gets_one_ready_wake_for_the_green_delivery();
 }
@@ -180,3 +175,5 @@ fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
 fn unmet_phase_suppresses_cached_and_queued_merge_prompts() {
     real::unmet_phase_suppresses_cached_and_queued_merge_prompts();
 }
+
+include!("../../../../../tests/factory_app/merge_alert.rs");

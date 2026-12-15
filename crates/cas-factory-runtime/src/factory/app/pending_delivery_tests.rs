@@ -3,7 +3,7 @@ use cas_store::TaskStore;
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
 use serde_json::json;
 
-fn active_ready_epic(stores: &DirectorStores, task_id: &str) {
+pub fn active_ready_epic(stores: &DirectorStores, task_id: &str) {
     let mut epic = Task::new("cas-active".into(), "Active work".into());
     epic.task_type = TaskType::Epic;
     epic.status = TaskStatus::InProgress;
@@ -13,10 +13,10 @@ fn active_ready_epic(stores: &DirectorStores, task_id: &str) {
     )).unwrap();
 }
 
-include!("../../../tests/factory_app/pending_delivery.rs");
+// app-include: cas-cli/tests/factory_app/pending_delivery.rs
 
 #[cfg(unix)]
-fn pending_delivery_fixture(env: &mut crate::test_env_guard::TestEnvGuard) -> tempfile::TempDir {
+pub fn pending_delivery_fixture(env: &mut crate::test_env_guard::TestEnvGuard) -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
 
     let project = tempfile::tempdir().unwrap();

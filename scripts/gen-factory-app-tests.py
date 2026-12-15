@@ -10,10 +10,16 @@ crate's `test-support` feature and marked `// app-test #[test]` (or
 `cas::ui::factory` in `cas-cli/src/ui/factory/app_tests/`, so every test keeps
 its old `ui::factory::...` name, and writes one wrapper per marker.
 
+A test that names `cas` itself (`crate::mcp`, `crate::hooks`, ...) lives in a
+`cas` file such as `cas-cli/tests/factory_app/*.rs`. The crate module it
+belongs to says so with `// app-include: <path from the repo root>`, and the
+mirror of that module `include!`s the file.
+
 Usage: gen-factory-app-tests.py [--check]
 """
 
 import bisect
+import os
 import pathlib
 import re
 import sys
@@ -37,6 +43,7 @@ GENERIC_IMPLS = {
 }
 
 MARKER = re.compile(r"^\s*// app-test (#\[.*\])\s*$")
+INCLUDE = re.compile(r"^\s*// app-include: (\S+)\s*$")
 FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(async\s+)?fn\s+(\$?\w+)\s*(<[^>]*>)?\s*\(")
 RAW_START = re.compile(r'b?r(#*)"')
 
@@ -125,6 +132,7 @@ class Node:
         self.cfgs = []
         self.children = {}
         self.tests = []
+        self.includes = []
 
 
 def walk(path, modpath, mod_rs, nodes, errors):
@@ -208,6 +216,18 @@ def walk(path, modpath, mod_rs, nodes, errors):
         line_no += 1
 
     for index, line in enumerate(lines):
+        include = INCLUDE.match(line)
+        if include:
+            frames = frames_at_line.get(index, [])
+            where = f"{path.relative_to(ROOT)}:{index + 1}"
+            if any(f[0] != "mod" for f in frames):
+                errors.append(f"{where}: app-include outside a module body")
+            elif not (ROOT / include.group(1)).is_file():
+                errors.append(f"{where}: app-include file {include.group(1)} not found")
+            else:
+                inner = modpath + tuple(f[1] for f in frames)
+                nodes.setdefault(inner, Node(path)).includes.append(include.group(1))
+            continue
         if not MARKER.match(line) or not re.search(r"#\[(test|tokio::test)\b", line):
             continue
         fn_line = index
@@ -267,14 +287,14 @@ def render():
     # Keep only factory modules on a path to a test.
     keep = set()
     for path, node in nodes.items():
-        if node.tests and path[:1] == ("factory",):
+        if (node.tests or node.includes) and path[:1] == ("factory",):
             for depth in range(1, len(path) + 1):
                 keep.add(path[:depth])
     files = {}
     top = []
     for path in sorted(keep):
         if len(path) < 2:
-            if nodes[path].tests:
+            if nodes[path].tests or nodes[path].includes:
                 raise SystemExit("app tests directly in `factory` are not supported")
             continue
         rel = "/".join(path[1:])
@@ -295,7 +315,11 @@ def render():
                 body.append("\n")
                 body.extend(f"{a}\n" for a in attrs)
                 body.append(f"{'async ' if is_async else ''}fn {name}() {{\n    {call};\n}}\n")
-        files[OUT / f"{rel}.rs"] = "".join(body)
+        mirror = OUT / f"{rel}.rs"
+        for included in node.includes:
+            target = os.path.relpath(ROOT / included, mirror.parent)
+            body.append(f'\ninclude!("{pathlib.PurePath(target).as_posix()}");\n')
+        files[mirror] = "".join(body)
         if len(path) == 2:
             top.append(path)
     block = [BEGIN]

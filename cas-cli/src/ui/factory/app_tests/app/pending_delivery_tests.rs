@@ -3,21 +3,4 @@
 
 pub use cas_factory_runtime::factory::app::pending_delivery_tests::*;
 
-use cas_factory_runtime::factory::app::pending_delivery_tests as real;
-
-#[cfg(unix)]
-#[tokio::test]
-async fn pending_delivery_is_listed_for_merge_not_staffing() {
-    real::pending_delivery_is_listed_for_merge_not_staffing().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn pending_delivery_refuses_spawn_before_provisioning() {
-    real::pending_delivery_refuses_spawn_before_provisioning().await;
-}
-
-#[test]
-fn task_ready_omits_contained_delivery_cas_cc6b() {
-    real::task_ready_omits_contained_delivery_cas_cc6b();
-}
+include!("../../../../../tests/factory_app/pending_delivery.rs");

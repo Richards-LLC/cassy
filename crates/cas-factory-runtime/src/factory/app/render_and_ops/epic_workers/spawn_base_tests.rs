@@ -8,7 +8,7 @@ use crate::test_env_guard::TestEnvGuard;
 use crate::bounded_process::Command;
 use tempfile::TempDir;
 
-include!("../../../../../tests/factory_app/spawn_base.rs");
+// app-include: cas-cli/tests/factory_app/spawn_base.rs
 
 // app-test #[test]
 pub fn cas_bfa1_spawn_batch_advances_local_base_once() {
@@ -42,7 +42,7 @@ pub(super) fn without_spawn_disk_floor(repo: &std::path::Path) {
     config.save(&cas_dir).unwrap();
 }
 
-fn init_repo(dir: &std::path::Path) {
+pub fn init_repo(dir: &std::path::Path) {
     Command::new("git")
         .args(["init", "-b", "main"])
         .current_dir(dir)
@@ -73,7 +73,7 @@ fn init_repo(dir: &std::path::Path) {
 
 /// cas-7587 (GH #122) fixtures: two epics with real branches, plus a task
 /// store where a child task hangs off the *second* epic.
-pub(super) fn commit_file(repo: &std::path::Path, name: &str, body: &str) {
+pub fn commit_file(repo: &std::path::Path, name: &str, body: &str) {
     std::fs::write(repo.join(name), body).unwrap();
     Command::new("git")
         .args(["add", name])
@@ -1731,7 +1731,7 @@ fn commit(repo: &std::path::Path, file: &str, message: &str) {
         .unwrap();
 }
 
-fn head_sha(repo: &std::path::Path, reference: &str) -> String {
+pub fn head_sha(repo: &std::path::Path, reference: &str) -> String {
     let out = Command::new("git")
         .args(["rev-parse", reference])
         .current_dir(repo)

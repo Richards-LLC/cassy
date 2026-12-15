@@ -1,5 +1,14 @@
-// app-test #[test]
-pub fn task_ready_omits_contained_delivery_cas_cc6b() {
+// Included into the `cas` unit tests by the mirror of `factory::app::pending_delivery_tests`
+// (scripts/gen-factory-app-tests.py): app tests that drive `cas` hosts.
+
+use cas_store::TaskStore;
+use cas_types::{Dependency, DependencyType, Task, TaskStatus};
+use serde_json::json;
+
+use crate::ui::factory::director::DirectorStores;
+
+#[test]
+fn task_ready_omits_contained_delivery_cas_cc6b() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
@@ -55,8 +64,8 @@ pub fn task_ready_omits_contained_delivery_cas_cc6b() {
 }
 
 #[cfg(unix)]
-// app-test #[tokio::test]
-pub async fn pending_delivery_is_listed_for_merge_not_staffing() {
+#[tokio::test]
+async fn pending_delivery_is_listed_for_merge_not_staffing() {
     use rmcp::handler::server::wrapper::Parameters;
     use crate::mcp::CasCore;
     use crate::mcp::tools::{TaskAvailableRequest, TaskListRequest, TaskReadyBlockedRequest};
@@ -92,8 +101,8 @@ pub async fn pending_delivery_is_listed_for_merge_not_staffing() {
 }
 
 #[cfg(unix)]
-// app-test #[tokio::test]
-pub async fn pending_delivery_refuses_spawn_before_provisioning() {
+#[tokio::test]
+async fn pending_delivery_refuses_spawn_before_provisioning() {
     use crate::mcp::{CasCore, CasService};
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

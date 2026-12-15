@@ -7,8 +7,6 @@ use chrono::{DateTime, Utc};
 use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
 #[cfg(feature = "mcp-proxy")]
 use serde_json::Value;
-#[cfg(all(test, feature = "mcp-proxy"))]
-use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,7 +15,7 @@ use std::{future::Future, pin::Pin};
 
 use crate::cli;
 use crate::config::operator_policy::{InvocationClass, InvocationClassifier};
-use crate::hooks::integration::{
+use cas_hooks::integration::{
     self, DaemonEvent, HooksHost, OrphanProcess, OrphanReport, OrphanServer, VerifierSpawnDenial,
     WorkerGitStatus,
 };
@@ -26,8 +24,6 @@ use crate::mcp;
 use crate::mcp::tools::core::task::{lifecycle::close_ops::gate_text, repo_context};
 use crate::mcp::tools::service::{agent_liveness, agent_search_system::message, factory_ops};
 use crate::mcp::{daemon, socket};
-#[cfg(test)]
-use crate::ui::factory::server_registry;
 use crate::ui::factory::{
     self,
     daemon::runtime::{delivery, queue_and_events, teams},
@@ -335,161 +331,6 @@ impl HooksHost for Host {
     #[cfg(feature = "mcp-proxy")]
     fn read_proxy_catalog_cache(&self, root: &Path) -> io::Result<Vec<u8>> {
         mcp::read_proxy_catalog_cache(root)
-    }
-
-    #[cfg(test)]
-    fn set_project_write_roots(
-        &self,
-        value: &str,
-        root: &Path,
-        cgroup: &str,
-    ) -> anyhow::Result<()> {
-        cli::config::operator_ops::set_project_write_roots(value, root, cgroup).map(|_| ())
-    }
-
-    #[cfg(test)]
-    fn run_cli(&self, args: &[&str]) -> anyhow::Result<()> {
-        use clap::Parser;
-        cli::run(cli::Cli::parse_from(args))
-    }
-
-    #[cfg(test)]
-    fn write_session_metadata(
-        &self,
-        session: &str,
-        pid: u32,
-        epic: Option<&str>,
-        project: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let path = factory::metadata_path(session);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let metadata =
-            factory::create_metadata(session, pid, "supervisor", &[], epic, project, None);
-        std::fs::write(path, serde_json::to_vec(&metadata)?)?;
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn session_has_supervisor_mcp_call(&self, session: &str) -> anyhow::Result<bool> {
-        Ok(read_session_metadata(session)?
-            .last_supervisor_mcp_call_at
-            .is_some())
-    }
-
-    #[cfg(test)]
-    fn claude_teams_inbox_text(
-        &self,
-        text: &str,
-        body: &str,
-        source: &str,
-        notification_id: i64,
-    ) -> String {
-        delivery::claude_teams_inbox_text(text, body, source, notification_id)
-    }
-
-    #[cfg(test)]
-    fn pointer_wake_payload(&self, source: &str, notification_id: Option<i64>) -> String {
-        delivery::pointer_wake_payload(source, notification_id)
-    }
-
-    #[cfg(test)]
-    fn prepare_pty_machine_delivery(
-        &self,
-        root: &Path,
-        recipient: &str,
-        harness: cas_mux::SupervisorCli,
-        source: &str,
-        text: &str,
-        notification_id: Option<i64>,
-    ) -> String {
-        delivery::prepare_pty_machine_delivery(
-            root,
-            recipient,
-            harness,
-            source,
-            text,
-            notification_id,
-        )
-    }
-
-    #[cfg(test)]
-    fn register_orphan_server(
-        &self,
-        root: &Path,
-        id: &str,
-        name: &str,
-        pid: u32,
-        port: u16,
-        session: &str,
-    ) -> io::Result<()> {
-        let record = server_registry::RegisteredServer {
-            id: id.to_string(),
-            name: name.to_string(),
-            command: "npm run dev".to_string(),
-            cwd: root.to_path_buf(),
-            pid,
-            pgid: None,
-            process_group_scope: None,
-            pid_starttime: cas_runtime::process_liveness::read_pid_starttime(pid),
-            expected_port: Some(port),
-            owner_task: None,
-            owner_worker: None,
-            owner_agent_id: None,
-            factory_session: Some(session.to_string()),
-            shared: false,
-            cgroup: None,
-            log_path: None,
-            docker: None,
-            started_at: Utc::now(),
-            state: server_registry::ServerState::Running,
-            ended_at: None,
-            ended_detail: None,
-        };
-        server_registry::write_record(root, &record)
-    }
-
-    #[cfg(test)]
-    fn server_is_registered(&self, root: &Path, id: &str) -> io::Result<bool> {
-        server_registry::find(root, id).map(|record| record.is_some())
-    }
-
-    #[cfg(all(test, feature = "mcp-proxy"))]
-    fn write_proxy_snapshot_fixture(
-        &self,
-        root: &Path,
-        config: &ProxyConfig,
-        catalog: BTreeMap<String, Vec<String>>,
-    ) -> anyhow::Result<()> {
-        let generated_at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis() as u64;
-        let snapshot = mcp::ProxySnapshotCache {
-            schema_version: 1,
-            generation: "snapshot-test-1".to_string(),
-            generated_at_ms,
-            config_fingerprint: Some(mcp::proxy_config_fingerprint(config)),
-            state: if config.servers.is_empty() {
-                mcp::ProxySnapshotState::Empty
-            } else {
-                mcp::ProxySnapshotState::Ready
-            },
-            failure: None,
-            catalog,
-            health: cmcp_core::ProxyHealthSnapshot {
-                session_id: "proxy-1".to_string(),
-                generated_at_ms,
-                healthy: 0,
-                degraded: 0,
-                servers: Vec::new(),
-            },
-        };
-        std::fs::write(
-            root.join("proxy_snapshot.json"),
-            serde_json::to_vec(&snapshot)?,
-        )?;
-        Ok(())
     }
 }
 

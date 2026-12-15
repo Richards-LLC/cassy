@@ -13,14 +13,14 @@ mod builtin_catalog;
 // pin: Compare source registration and hook consumers with the embedded catalog so missing mirrors and unregistered files remain observable.
 fn load(relative: &str) -> &'static str {
     match relative {
-        "cas-cli/src/hooks/handlers/handlers_session.rs" => {
-            include_str!("../src/hooks/handlers/handlers_session.rs")
+        "crates/cas-hooks/src/handlers/handlers_session.rs" => {
+            include_str!("../../crates/cas-hooks/src/handlers/handlers_session.rs")
         }
-        "cas-cli/src/hooks/handlers/handlers_middle/session_stop/mod.rs" => {
-            include_str!("../src/hooks/handlers/handlers_middle/session_stop/mod.rs")
+        "crates/cas-hooks/src/handlers/handlers_middle/session_stop/mod.rs" => {
+            include_str!("../../crates/cas-hooks/src/handlers/handlers_middle/session_stop/mod.rs")
         }
-        "cas-cli/src/hooks/handlers/handlers_middle/session_stop/stop_flow.rs" => {
-            include_str!("../src/hooks/handlers/handlers_middle/session_stop/stop_flow.rs")
+        "crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs" => {
+            include_str!("../../crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs")
         }
         _ => builtin_catalog::find_source_path(relative),
     }
@@ -106,7 +106,7 @@ fn verifier_mirrors_document_the_current_close_contract() {
 /// jobs as subagents, and stop_flow never embeds a per-harness copy.
 #[test]
 fn stop_jobs_use_one_body_remapped_to_the_light_lane_prefix() {
-    let stop_flow = load("cas-cli/src/hooks/handlers/handlers_middle/session_stop/stop_flow.rs");
+    let stop_flow = load("crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs");
     assert!(stop_flow.contains("crate::light_lane::tool_prefix()"));
     assert!(stop_flow.contains("crate::maintenance_jobs::render_job_prompt_body("));
     assert!(
@@ -159,7 +159,7 @@ fn maintenance_jobs_call_tools_the_way_the_tools_accept() {
 /// candidates. It no longer embeds the human session-learn skill.
 #[test]
 fn session_learn_stop_hook_uses_a_dedicated_classifier_prompt() {
-    let handler = load("cas-cli/src/hooks/handlers/handlers_session.rs");
+    let handler = load("crates/cas-hooks/src/handlers/handlers_session.rs");
     assert!(
         handler.contains("const SESSION_LEARN_CLASSIFIER_PROMPT: &str"),
         "Stop hook must carry its own classifier prompt"
@@ -169,7 +169,7 @@ fn session_learn_stop_hook_uses_a_dedicated_classifier_prompt() {
         "Stop hook must not send the human skill body to a tool-less call"
     );
 
-    let stop_flow = load("cas-cli/src/hooks/handlers/handlers_middle/session_stop/stop_flow.rs");
+    let stop_flow = load("crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs");
     assert!(stop_flow.contains("session_learn_dedup_candidates(store.as_ref())"));
 }
 

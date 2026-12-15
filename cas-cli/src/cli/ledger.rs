@@ -1374,6 +1374,11 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/worktree/git/porcelain.rs", "guard"),
     // The cas-workflow host every workflow hook goes through.
     ("cas-cli/src/ops/workflow_host.rs", "guard"),
+    // The cas-delivery host every delivery hook goes through, and its handle.
+    ("cas-cli/src/ops/delivery_host.rs", "guard"),
+    ("crates/cas-delivery/src/host.rs", "guard"),
+    // Explicit peer merge holds.
+    ("crates/cas-delivery/src/peer_ask_gate.rs", "merge gate"),
     (".claude/rules/", "rule"),
     // Git treats a directory pathspec and its sibling Rust file separately.
     ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", "close gate"),
@@ -1759,6 +1764,10 @@ mod tests {
             ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", Some("guard porcelain")),
             ("cas-cli/src/ops/hooks_adapter.rs", Some("guard hooks_adapter")),
             ("cas-cli/src/ops/factory_ops_host.rs", Some("guard factory_ops_host")),
+            ("cas-cli/src/ops/delivery_host.rs", Some("guard delivery_host")),
+            ("crates/cas-delivery/src/host.rs", Some("guard host")),
+            ("crates/cas-delivery/src/peer_ask_gate.rs", Some("merge gate")),
+            ("crates/cas-delivery/src/epic_eta.rs", None),
             ("crates/cas-factory-ops/build.rs", Some("guard build")),
             ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),
             ("crates/cas-factory-ops/src/worktree/git/branch_ops.rs", None),

@@ -100,6 +100,9 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.starts_with("crates/cas-factory-ops/src/gates/")
         || path == "crates/cas-factory-ops/src/worktree/git/porcelain.rs"
         || path == "cas-cli/src/ops/workflow_host.rs"
+        || path == "cas-cli/src/ops/delivery_host.rs"
+        || path == "crates/cas-delivery/src/host.rs"
+        || path == "crates/cas-delivery/src/peer_ask_gate.rs"
         || path == "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs"
         || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/")
         || path.ends_with("lifecycle/review_tier.rs")
@@ -227,6 +230,7 @@ mod tests {
             "cas-cli/src/mcp/tools/core/workflow/worktree_ops_extra/merge.rs",
             "cas-cli/src/cli/hub/server.rs",
             "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
+            "crates/cas-delivery/src/epic_eta.rs",
             "cas-cli/src/builtins/skills/cas-worker.md",
             "AGENTS.md",
             ".claude/agents/x.md",
@@ -248,6 +252,9 @@ mod tests {
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool/git_scope.rs",
             "cas-cli/src/ops/hooks_adapter.rs",
             "cas-cli/src/ops/factory_ops_host.rs",
+            "cas-cli/src/ops/delivery_host.rs",
+            "crates/cas-delivery/src/host.rs",
+            "crates/cas-delivery/src/peer_ask_gate.rs",
             "crates/cas-factory-ops/build.rs",
             "crates/cas-factory-ops/src/gates/declarations.rs",
             "crates/cas-factory-ops/src/worktree/git/porcelain.rs",

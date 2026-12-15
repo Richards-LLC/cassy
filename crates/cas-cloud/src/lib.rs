@@ -6,7 +6,10 @@
 //! - [`CloudSyncer`] - Push/pull synchronization logic
 //! - [`CloudCoordinator`] - Multi-agent coordination via cloud
 //!
-//! `cas::cloud::CloudSyncer` wraps this crate's syncer to install CLI pull hooks.
+//! `cas::cloud::CloudSyncer` wraps [`CloudSyncer`] via `Deref` to install CLI pull hooks:
+//! instance method calls continue to resolve through autoderef, while associated-function
+//! references (e.g., `CloudSyncer::is_available`) should migrate to closures
+//! (`|syncer| syncer.is_available()`) or `cas_cloud::CloudSyncer::<method>`.
 //! Peer discovery lives in `cas`. To replace `CloudCoordinator::list_repo_peers`,
 //! pass the result of [`CloudCoordinator::list_agent_infos`] to `cas::cloud::peers::repo_peers`.
 

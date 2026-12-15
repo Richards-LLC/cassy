@@ -1132,11 +1132,11 @@ mod focused_epic_tests {
         assert_eq!(worker.current_task.as_deref(), Some(parked.id.as_str()));
     }
 
-    #[test]
-    fn team_trail_requires_recorded_delivery_and_current_approved_verdict() {
+    #[tokio::test]
+    async fn team_trail_requires_recorded_delivery_and_current_approved_verdict() {
         use cas_store::DeliveryReason;
-        let _home = crate::test_env_guard::TestEnvGuard::temp_home();
-        let (_project, root, _session) = fixture();
+        let mut home = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (project, root, session) = fixture();
         let events = SqliteEventStore::open(&root).unwrap();
         let mut task = cas_types::Task::new("cas-trail".into(), "Trail".into());
         task.status = cas_types::TaskStatus::Closed;
@@ -1235,6 +1235,57 @@ mod focused_epic_tests {
         verdict.status = cas_types::VerificationStatus::Rejected;
         store.update(&verdict).unwrap();
         assert_eq!(steps(&task), ["started", "pushed", "ci_green", "merged"]);
+
+        // G-178 records green before holding the merge. Its automatic retry can
+        // later see red with no intervening pending row: exercise the producer.
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").current_dir(project.path())
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
+        git(&["checkout", "-qb", "factory/worker"]);
+        std::fs::write(project.path().join("delivery.rs"), "fn delivery() {}\n").unwrap();
+        git(&["add", "delivery.rs"]);
+        git(&["commit", "-qm", "delivery"]);
+        let sha = git(&["rev-parse", "HEAD"]);
+        let origin = tempfile::tempdir().unwrap();
+        git(&["init", "--bare", "-q", origin.path().to_str().unwrap()]);
+        git(&["remote", "add", "origin", "https://github.com/acme/cas.git"]);
+        git(&["config", &format!("url.{}.insteadOf", origin.path().display()), "https://github.com/acme/cas.git"]);
+        git(&["push", "-q", "origin", "main", "factory/worker"]);
+        let gh = project.path().join("gh-fixture");
+        crate::test_paths::warm_stub(&gh, "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then echo '{\"nameWithOwner\":\"acme/cas\"}'; exit 0; fi\ncase \"$4\" in\n*/check-runs) echo '{\"check_runs\":[{\"name\":\"Fast Validation\",\"status\":\"completed\",\"conclusion\":\"failure\"}]}' ;;\n*) exit 97 ;;\nesac\n");
+        home.set(crate::github_repo::GH_BIN_ENV, &gh);
+        let mut supervisor = cas_types::Agent::new_with_role("trail-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+        supervisor.factory_session = Some(session.name.clone());
+        crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+        task.status = cas_types::TaskStatus::AwaitingMerge;
+        task.deliverables.merge_commit = None;
+        task.deliverables.factory_branch_anchor = Some(sha.clone());
+        task.deliverables.published_delivery.as_mut().unwrap().commit = sha.clone();
+        tasks.update(&task).unwrap();
+        cas_store::note_delivery_reason(&root, &task.id, &DeliveryReason::CiGreen, Some(&sha), &supervisor.id);
+        let request = crate::factory_ci_retry::Retry {
+            task: task.id.clone(), worktree: "worker".into(), branch: "factory/worker".into(),
+            sha: sha.clone(), ci_sha: sha.clone(), target: "main".into(), repo: project.path().into(),
+            supervisor: supervisor.id, session: session.name.clone(), force: false, allow_trunk: false,
+            cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
+            gate_hold: Some("gate-head".into()), unparked: None,
+        };
+        crate::factory_ci_retry::arm(&root, &request).unwrap();
+        assert_eq!(steps(&task), ["started", "pushed", "ci_green"]);
+        crate::factory_ci_retry::retry_pending(&root, &session.name).await.unwrap();
+        assert_eq!(steps(&task), ["started", "pushed"], "automatic red must revoke held green");
+        let reasons = cas_store::delivery_reasons_for_task(&root, &task.id).unwrap();
+        assert!(reasons.iter().any(|row| row.reason == "ci_red" && row.detail.as_deref() == Some(sha.as_str())));
+        assert!(!reasons.iter().any(|row| row.reason == "ci_pending" && row.detail.as_deref() == Some(sha.as_str())));
+        assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
+            .iter().any(|row| row.prompt.contains("CI completed red")));
+        assert!(!crate::factory_ci_retry::is_armed(&root, &task.id));
     }
 
     /// cas-9d2a: with no focus, the selected supervisor's staffed epic is

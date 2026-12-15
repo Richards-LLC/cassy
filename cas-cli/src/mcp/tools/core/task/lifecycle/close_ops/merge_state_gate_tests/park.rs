@@ -733,14 +733,14 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     crate::mcp::host::task_tests::sweep_progress(&root, "relay-fixture-session", chrono::Utc::now());
     let prompts = cas_store::SqlitePromptQueueStore::open(&root).unwrap().peek_all(20).unwrap();
     assert!(prompts.iter().all(|row| !row.source.starts_with(&format!("lifecycle-wake:{}:", crate::factory_delivery_wake::MISSING_WAKE))));
-    // A cached continuation may advance, but a failed live read attests no publication.
+    // A failed eligibility fetch cannot advance even when a cached ref names the continuation.
     let unknown = commit_local(repo, "unknown.rs", &format!("fix({}): unknown publication", task.id));
     git(repo, &["update-ref", &format!("refs/remotes/origin/{branch}"), &unknown]);
     git(repo, &["remote", "set-url", "origin", repo.join("missing-origin.git").to_str().unwrap()]);
     core.advance_awaiting_merge_anchor(&tasks, &advanced, repo, "main", Some(&unknown)).unwrap();
     let mut local = tasks.get(&task.id).unwrap();
-    assert_eq!(local.deliverables.factory_branch_anchor.as_deref(), Some(unknown.as_str()));
-    assert!(local.deliverables.published_delivery.is_none());
+    assert_eq!(local.deliverables.factory_branch_anchor.as_deref(), Some(next.as_str()));
+    assert_eq!(local.deliverables.published_delivery.as_ref().unwrap().commit, next);
     local.delivery_mode = cas_types::DeliveryMode::LocalMerge;
     tasks.update(&local).unwrap();
     let local = tasks.get(&task.id).unwrap();

@@ -318,13 +318,15 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
     }]}).to_string();
     let (repo, code_sha, tip) = delivery_ci_fixture_with(true, &cancelled, "");
     let fake_gh = repo.path().join("gh-fixture");
-    for (tip_response, expected) in [
-        (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, CiStatus::Pending),
+    for (tip_response, code_response, expected) in [
+        (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, cancelled.as_str(), CiStatus::Pending),
+        (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone() }),
+        (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone() }),
         // cas-fef6: no newer run; the armed retry gets the run to re-run.
-        (r#"{"check_runs":[]}"#, CiStatus::Cancelled { sha: code_sha.clone(), repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
+        (r#"{"check_runs":[]}"#, cancelled.as_str(), CiStatus::Cancelled { sha: code_sha.clone(), repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
     ] {
         crate::test_paths::warm_stub(&fake_gh, &format!(
-            "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '%s\\n' '{{\"nameWithOwner\":\"acme/cas\"}}'; exit 0; fi\ncase \"$4\" in\n*/{code_sha}/check-runs) printf '%s\\n' '{cancelled}' ;;\n*/{tip}/check-runs) printf '%s\\n' '{tip_response}' ;;\n*) exit 97 ;;\nesac\n"
+            "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '%s\\n' '{{\"nameWithOwner\":\"acme/cas\"}}'; exit 0; fi\ncase \"$4\" in\n*/{code_sha}/check-runs) printf '%s\\n' '{code_response}' ;;\n*/{tip}/check-runs) printf '%s\\n' '{tip_response}' ;;\n*) exit 97 ;;\nesac\n"
         ));
         env.set(crate::github_issue_attach::GH_BIN_ENV, &fake_gh);
         assert_eq!(super::retry_ci_status(None, &tip, "main", repo.path(), &code_sha), expected, "tip CI: {tip_response}");
@@ -376,7 +378,7 @@ fn pending_ci_retry_passes_share_one_checks_read_cas_ce88() {
     // the new answer, then the retry confirms it fresh before acting.
     std::fs::write(&checks, r#"{"check_runs":[{"name":"Docs Lint","status":"completed","conclusion":"success"}]}"#).unwrap();
     crate::gh_budget::invalidate(&crate::gh_budget::check_runs_key("acme/cas", &tip));
-    assert_eq!(status(), CiStatus::Green);
+    assert_eq!(status(), CiStatus::Green { sha: tip.clone() });
     assert_eq!(reads(), 4);
 }
 
@@ -405,7 +407,7 @@ fn displaced_heavy_slot_job_does_not_cancel_a_green_lane_cas_7dd2d() {
         let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
         assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
         let status = super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha);
-        let expected = if green { CiStatus::Green } else {
+        let expected = if green { CiStatus::Green { sha: code_sha.clone() } } else {
             CiStatus::Cancelled {
                 sha: code_sha, repo: "acme/cas".into(), runs: vec!["47460159236".into()], checks: vec![145498159701],
             }
@@ -435,7 +437,7 @@ fn cancelled_slot_probe_run_is_not_code_ci_cas_631a() {
         let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
         assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
         let status = super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha);
-        let expected = if green { CiStatus::Green } else {
+        let expected = if green { CiStatus::Green { sha: code_sha.clone() } } else {
             CiStatus::Cancelled { sha: code_sha, repo: "acme/cas".into(), runs: vec!["48713961054".into()], checks: vec![1] }
         };
         assert_eq!(status, expected);

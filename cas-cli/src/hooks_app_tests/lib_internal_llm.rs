@@ -1,6 +1,6 @@
 //! Hook tests from `crates/cas-hooks/src/lib.rs` that need the `cas` application.
 
-use crate::hooks::::*;
+use crate::hooks::*;
 use crate::test_env_guard::TestEnvGuard;
 
 #[test]

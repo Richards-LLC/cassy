@@ -4,6 +4,7 @@ import ast
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 import shutil
 
@@ -797,18 +798,33 @@ fn id(path: &str, name: &str) -> Identity { Identity::exact(path, name) }
             git('init', '-q', '-b', 'main')
             git('config', 'user.email', 'fixture@example.test')
             git('config', 'user.name', 'fixture')
-            path = root/'tests/test_prompt.rs'
+            path = root/'src/tests.rs'
             path.parent.mkdir(parents=True)
             old_pin = '''#[test]
 fn old_contract() {
     assert_eq!(prompt, "When a test fails, name the responsible boundary and preserve its first result.");
 }
 '''
-            path.write_text(old_pin)
+            error_pin = '''
+#[cfg(test)] fn old_error() {
+    assert!(
+        stderr
+            .contains("missing inventory")
+    );
+}
+'''
+            retained = '#[test]\nfn retained() { assert!(stderr.contains(expected)); }\n'
+            baseline = old_pin + error_pin + retained
+            path.write_text(baseline)
             git('add', '.')
             git('commit', '-qm', 'legacy prose pin')
             base = git('rev-parse', 'HEAD')
             command = ['python3', str(Path(shape.__file__).resolve()), '--changed-since', base]
+
+            path.write_text(baseline.replace('contains(expected)', 'contains(r#"expected"#)'))
+            literal = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(literal.returncode, 1, literal.stdout)
+            self.assertIn('TEST_ASSERTION_PROSE', literal.stdout)
 
             # Only the added prose pin fails; a pin comment cannot waive it.
             reasoned_pin = '''
@@ -818,19 +834,21 @@ fn added_reasoned_contract() {
     assert_eq!(prompt, "When a new test is added, name the behavior it verifies with useful context.");
 }
 '''
-            path.write_text(old_pin + reasoned_pin)
+            path.write_text(baseline + reasoned_pin)
             clean = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(clean.returncode, 1, clean.stdout)
-            self.assertNotIn('tests/test_prompt.rs:3:', clean.stdout)
-            self.assertIn('tests/test_prompt.rs:9:', clean.stdout)
+            self.assertNotIn('src/tests.rs:3:', clean.stdout)
+            self.assertIn('src/tests.rs:18:', clean.stdout)
 
-            # A changed legacy line is in scope, including when only one part
-            # of the string literal's text changes.
-            modified = old_pin.replace('first result', 'original result') + reasoned_pin
+            # Changes to prose and to the receiver of a multiline assertion
+            # both bring the assertion into scope.
+            modified = (baseline.replace('first result', 'original result')
+                        .replace('        stderr\n', '        stdout\n') + reasoned_pin)
             path.write_text(modified)
             changed = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(changed.returncode, 1, changed.stdout)
-            self.assertIn('tests/test_prompt.rs:3:', changed.stdout)
+            self.assertIn('src/tests.rs:3:', changed.stdout)
+            self.assertIn('src/tests.rs:9:', changed.stdout)
 
             # The pin rule still rejects a new unreasoned exact-text pin.
             new_unreasoned = '''
@@ -842,14 +860,14 @@ fn added_unreasoned_contract() {
             path.write_text(modified + new_unreasoned)
             added = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(added.returncode, 1, added.stdout)
-            self.assertIn('tests/test_prompt.rs:14:', added.stdout)
+            self.assertIn('src/tests.rs:23:', added.stdout)
 
             # Moving the file does not add its legacy pin.
-            path.write_text(old_pin)
-            git('mv', 'tests/test_prompt.rs', 'tests/moved_prompt.rs')
+            path.write_text(baseline)
+            git('mv', 'src/tests.rs', 'src/moved.rs')
             moved = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(moved.returncode, 0, moved.stdout)
-            git('mv', 'tests/moved_prompt.rs', 'tests/test_prompt.rs')
+            git('mv', 'src/moved.rs', 'src/tests.rs')
             path.write_text(modified + new_unreasoned)
 
             # Without --changed-since, changed test files retain full-file
@@ -857,7 +875,127 @@ fn added_unreasoned_contract() {
             full = subprocess.run(['python3', str(Path(shape.__file__).resolve())],
                                  cwd=root, capture_output=True, text=True)
             self.assertEqual(full.returncode, 1, full.stdout)
-            self.assertIn('tests/test_prompt.rs:3:', full.stdout)
+            self.assertIn('src/tests.rs:3:', full.stdout)
+
+            # Split a test module while leaving some tests in the original file.
+            path.write_text('mod contract;\nmod diagnostics;\n' + retained)
+            child = path.with_suffix('')
+            child.mkdir()
+            contract = child / 'contract.rs'
+            diagnostics = child / 'diagnostics.rs'
+            moved_error = error_pin.replace('    assert!', '    let stderr = read_log();\n    assert!')
+            contract.write_text(old_pin)
+            diagnostics.write_text(moved_error)
+            git('add', '.')
+            split = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(split.returncode, 0, split.stdout + split.stderr)
+
+            for body, line in (
+                (moved_error.replace('missing inventory', 'missing task inventory'), 6),
+                (moved_error.replace('        stderr\n', '        stdout\n'), 6),
+                (moved_error.replace('    assert!(', '    assert!(stderr.contains("new failure"));\n    assert!('), 4),
+                (moved_error.removesuffix('}\n') + '    assert!(stderr.contains("missing inventory"));\n}\n', 8),
+                (moved_error + error_pin.replace('old_error', 'another_test'), 13),
+            ):
+                with self.subTest(body=body):
+                    diagnostics.write_text(body)
+                    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+                    findings = [row.split(': ', 1)[0] for row in result.stdout.splitlines()
+                                if row.startswith('src/')]
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertEqual(findings, [f'src/tests/diagnostics.rs:{line}'], result.stdout)
+
+            diagnostics.write_text(moved_error)
+            copy = child / 'extra.rs'
+            copy.write_text(moved_error)
+            unrelated = path.parent / 'unrelated_tests.rs'
+            unrelated.write_text(moved_error)
+            git('add', str(copy), str(unrelated))
+            duplicate = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(duplicate.returncode, 1, duplicate.stdout)
+            self.assertIn('src/tests/extra.rs:6:', duplicate.stdout)
+            self.assertIn('src/unrelated_tests.rs:6:', duplicate.stdout)
+            self.assertNotIn('src/tests/diagnostics.rs:6:', duplicate.stdout)
+
+            # Retaining a test in the source consumes its old occurrence.
+            path.write_text(path.read_text() + old_pin)
+            retained_copy = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(retained_copy.returncode, 1, retained_copy.stdout)
+            self.assertIn('src/tests/contract.rs:3:', retained_copy.stdout)
+
+    def test_cli_changed_since_scopes_inline_rust_test_split(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True)
+
+            git('init', '-q', '-b', 'main')
+            git('config', 'diff.algorithm', 'myers')
+            git('config', 'user.email', 'fixture@example.test')
+            git('config', 'user.name', 'fixture')
+            path = root / 'src/cli.rs'
+            path.parent.mkdir()
+            opening = '#[cfg(test)]\nmod tests {\n'
+            declarations = '''    use super::*;
+    use std::io;
+    mod contract_tests;
+    mod diagnostics_tests;
+'''
+            moved = '''#[test]
+fn old_contract() {
+    assert_eq!(prompt, "When a test fails, name the responsible boundary and preserve its first result.");
+}
+'''
+            helper = '''fn old_error() {
+    assert!(stderr.contains("missing inventory"));
+}
+'''
+            retained = '''    #[test]
+    fn retained() {
+        assert!(stdout.contains("missing task details"));
+    }
+'''
+            baseline = (opening + textwrap.indent(moved, '    ') + '    mod nested {\n'
+                        + textwrap.indent(helper, '        ') + '    }\n' + retained
+                        + '}\nmod obsolete {\n' + declarations + '}\n')
+            path.write_text(baseline)
+            git('add', '.')
+            git('commit', '-qm', 'inline legacy tests')
+            command = ['python3', str(Path(shape.__file__).resolve()), '--changed-since', 'HEAD']
+            child = path.with_suffix('') / 'tests'
+            child.mkdir(parents=True)
+            contract = child / 'contract_tests.rs'
+            diagnostics = child / 'diagnostics_tests.rs'
+            contract.write_text(moved)
+            diagnostics.write_text(helper)
+            split = opening + declarations + retained + '}\n'
+            path.write_text(split)
+            git('add', '.')
+
+            # Git aligns the declarations with the deleted module and reports
+            # the entire retained assertion as an addition.
+            diff = git('diff', '--unified=0', 'HEAD', '--', 'src/cli.rs')
+            self.assertIn('+' + retained.splitlines()[2], diff)
+            clean = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+            assertion = retained.splitlines(keepends=True)[2]
+            edited = assertion.replace('missing task details', 'missing new task details')
+            path.write_text(split.replace(assertion, assertion + edited + assertion))
+            contract.write_text(moved.replace('first result', 'last result'))
+            diagnostics.write_text(helper + 'mod copy {\n' + textwrap.indent(helper, '    ') + '}\n')
+            (child / 'extra_tests.rs').write_text(moved)
+            git('add', '.')
+            invalid = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            findings = [line.split(': ', 1)[0] for line in invalid.stdout.splitlines()
+                        if line.startswith('src/')]
+            self.assertEqual(invalid.returncode, 1, invalid.stdout + invalid.stderr)
+            self.assertEqual(findings, ['src/cli.rs:10', 'src/cli.rs:11',
+                                        'src/cli/tests/contract_tests.rs:3',
+                                        'src/cli/tests/diagnostics_tests.rs:2',
+                                        'src/cli/tests/diagnostics_tests.rs:6',
+                                        'src/cli/tests/extra_tests.rs:3'])
 
 
 class SyncMergeScope(unittest.TestCase):

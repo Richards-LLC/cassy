@@ -1619,7 +1619,7 @@ fn publish_branch_to_origin_is_already_current_when_nothing_to_push() {
 /// `origin/<parent>` view agree without a manual push step.
 #[test]
 fn publish_branch_to_origin_pushes_a_locally_merged_target() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_PROVEN_MERGE_HEAD", "inherited-head");
     env.set("CAS_PROVEN_MERGE_BASE", "inherited-base");
     let (temp, origin_path, local_path, merge_sha) = merged_locally_with_origin_behind();
@@ -1663,13 +1663,11 @@ fn publish_branch_to_origin_pushes_a_locally_merged_target() {
     }
 }
 
-/// AC3: the close guard's own measurement — which is what rejected the worker
+/// AC3: the close guard's measurement — which is what rejected the worker
 /// with "N commit(s) from this task not on main" — flips from stranded to
 /// merged once the target is published, and nothing else changes.
 #[test]
 fn close_guard_origin_view_only_sees_the_merge_after_the_target_is_published() {
-    use crate::mcp::tools::core::task::lifecycle::close_ops::count_unmerged_against_targets;
-
     let (_temp, _origin_path, local_path, merge_sha) = merged_locally_with_origin_behind();
     let git = GitOperations::new(local_path.clone());
 
@@ -1698,10 +1696,23 @@ fn close_guard_origin_view_only_sees_the_merge_after_the_target_is_published() {
         TargetPushOutcome::Pushed { .. }
     ));
 
-    // Post-push both refs agree, so the guard proceeds.
+    // Post-push both refs agree, so the guard proceeds. This is the close
+    // guard's count: commits on neither the local nor the origin target.
+    let stranded = Command::new("git")
+        .args([
+            "rev-list",
+            "--count",
+            "main..factory/kind-newt-49",
+            "--not",
+            "origin/main",
+        ])
+        .current_dir(&local_path)
+        .output()
+        .unwrap();
+    assert!(stranded.status.success());
     assert_eq!(
-        count_unmerged_against_targets(&local_path, "factory/kind-newt-49", "main"),
-        Some(0),
+        String::from_utf8_lossy(&stranded.stdout).trim(),
+        "0",
         "after publishing, the merge-state guard must see zero stranded commits"
     );
     assert_eq!(
@@ -2486,7 +2497,7 @@ fn a_checkout_switched_to_another_branch_is_not_refreshed_as_the_target() {
 /// itself. It must refuse, and refuse before anything is written.
 #[test]
 fn an_unreadable_checkout_inventory_refuses_before_touching_anything() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, _sibling_guard, repo_path, sibling, target) =
         repo_with_target_checked_out_in_a_second_worktree();
     let git = GitOperations::new(repo_path.clone());

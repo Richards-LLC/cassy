@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use cas_types as types;
 
+pub mod agent_liveness;
 pub mod bounded_process;
 pub mod builtins;
 pub mod config;
@@ -28,6 +29,7 @@ pub mod internal_llm;
 pub mod light_lane;
 pub mod logging;
 pub mod otel;
+pub mod process_liveness;
 pub mod server_signals;
 pub mod skill_validation;
 pub mod telemetry;

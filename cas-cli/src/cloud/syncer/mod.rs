@@ -33,6 +33,10 @@ mod team_push;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+pub(crate) use memory::tests as memory_fixtures;
+#[cfg(test)]
+pub(crate) use tests::fixtures as task_fixtures;
+#[cfg(test)]
 mod entry_collision_tests;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -521,6 +525,7 @@ pub struct CloudSyncer {
     /// The `.cas` root this syncer pushes for (cas-ee57 ephemeral guard): the
     /// explicit root for `new_for_project`, the queue's own directory for `new`.
     push_cas_root: Option<std::path::PathBuf>,
+    pull_hooks: &'static dyn pull::PullHooks,
     /// Conflict decisions are collected during pull application and folded
     /// into the returned `SyncResult` after the operation completes.
     conflict_log: Arc<Mutex<Vec<SyncConflict>>>,
@@ -566,46 +571,30 @@ impl CloudSyncer {
         }
         Ok(false)
     }
-    /// Create a new cloud syncer
-    pub fn new(
+    pub(crate) fn new_with_pull_hooks(
         queue: Arc<SyncQueue>,
         cloud_config: CloudConfig,
         config: CloudSyncerConfig,
+        project_scope: Option<(String, &std::path::Path)>,
+        pull_hooks: &'static dyn pull::PullHooks,
     ) -> Self {
-        let cas_root = queue.cas_dir().to_path_buf();
-        let personal_push_git_remote = crate::cloud::normalized_git_remote_for_push(&cas_root);
         // The queue lives in the project's own .cas, so every identity and
         // guard must judge that root rather than whatever project the process
         // happens to run inside.
-        let push_cas_root = Some(queue.cas_dir().to_path_buf());
+        let (push_project_canonical_id, cas_root) = match project_scope {
+            Some((project_id, cas_root)) => (Some(project_id), cas_root),
+            None => (None, queue.cas_dir()),
+        };
+        let personal_push_git_remote = crate::cloud::normalized_git_remote_for_push(cas_root);
+        let push_cas_root = Some(cas_root.to_path_buf());
         Self {
             config,
             queue,
             cloud_config,
-            push_project_canonical_id: None,
+            push_project_canonical_id,
             personal_push_git_remote,
             push_cas_root,
-            conflict_log: Arc::new(Mutex::new(Vec::new())),
-            incoming_revisions: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
-    /// Create a syncer whose personal push envelopes are pinned to the same
-    /// project root that owns `queue` and `cloud_config`.
-    pub fn new_for_project(
-        queue: Arc<SyncQueue>,
-        cloud_config: CloudConfig,
-        config: CloudSyncerConfig,
-        project_canonical_id: String,
-        cas_root: &std::path::Path,
-    ) -> Self {
-        Self {
-            config,
-            queue,
-            cloud_config,
-            push_project_canonical_id: Some(project_canonical_id),
-            personal_push_git_remote: crate::cloud::normalized_git_remote_for_push(cas_root),
-            push_cas_root: Some(cas_root.to_path_buf()),
+            pull_hooks,
             conflict_log: Arc::new(Mutex::new(Vec::new())),
             incoming_revisions: Arc::new(Mutex::new(HashMap::new())),
         }

@@ -1365,10 +1365,15 @@ fn merged_in_window(
 const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/builtins/skills/", "skill"),
     ("cas-cli/src/hooks/", "guard"),
+    ("cas-cli/src/worktree/git/porcelain.rs", "guard"),
     (".claude/rules/", "rule"),
-    ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops", "close gate"),
+    // Git treats a directory pathspec and its sibling Rust file separately.
+    ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", "close gate"),
+    ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/", "close gate"),
     ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
+    ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close/", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs", "merge gate"),
+    ("cas-cli/src/mcp/tools/core/workflow/worktree_ops/", "merge gate"),
 ];
 
 /// The skills, guards, rules and gates touched between a release's tags:
@@ -1732,6 +1737,36 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn gate_changes_tracks_module_files_and_children_but_ignores_siblings() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git_in(repo, &["init", "-q"]);
+        git_in(repo, &["commit", "-qm", "base", "--allow-empty"]);
+        for (path, expected) in [
+            ("worktree/git/porcelain.rs", Some("guard porcelain")),
+            ("worktree/git/branch_ops.rs", None),
+            ("mcp/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),
+            ("mcp/tools/core/task/lifecycle/close_ops/close_context.rs", Some("close gate")),
+            ("mcp/tools/core/task/lifecycle/merge_close.rs", Some("merge gate")),
+            ("mcp/tools/core/task/lifecycle/merge_close/receipt.rs", Some("merge gate")),
+            ("mcp/tools/core/workflow/worktree_ops.rs", Some("merge gate")),
+            ("mcp/tools/core/workflow/worktree_ops/merge_attempt.rs", Some("merge gate")),
+            ("mcp/tools/core/workflow/worktree_ops_extra/merge.rs", None),
+        ] {
+            let file = repo.join("cas-cli/src").join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, path).unwrap();
+            git_in(repo, &["add", "-A"]);
+            git_in(repo, &["commit", "-qm", path]);
+            assert_eq!(
+                gate_changes(repo, "HEAD^", "HEAD"),
+                Measure::Known(expected.into_iter().map(String::from).collect()),
+                "{path}"
+            );
+        }
     }
 
     /// Runs git with fixed identity and the given author/committer dates.

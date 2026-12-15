@@ -3,7 +3,7 @@
 use crate::hooks::handlers::handle_pre_tool_use;
 use cas_core::hooks::types::HookInput;
 
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 
 fn send_message_input(tool_input: Option<serde_json::Value>) -> HookInput {
     HookInput {

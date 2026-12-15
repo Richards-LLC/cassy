@@ -112,7 +112,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     agent.pid = Some(std::process::id());
     crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
     agents.update(&agent).unwrap();
-    let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339());
+    let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
     epoch.pid = Some(std::process::id().into());
     cas_store::SqliteHistoryStore::open(&cas).unwrap().record_epoch(&epoch).unwrap();
     let projects = dirs::home_dir().unwrap().join(".claude/projects/fixture");
@@ -1986,7 +1986,7 @@ async fn cas_9594c_operator_message_reaches_idle_supervisor_when_claims_outlast_
     crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
     agents.update(&agent).unwrap();
     let now = chrono::Utc::now();
-    let mut epoch = crate::history::epochs::current_daemon_epoch(&now.to_rfc3339());
+    let mut epoch = crate::history::epochs::current_daemon_epoch(&now.to_rfc3339(), option_env!("CAS_GIT_HASH"));
     epoch.pid = Some(std::process::id().into());
     use cas_store::HistoryStore;
     cas_store::SqliteHistoryStore::open(&cas).unwrap().record_epoch(&epoch).unwrap();

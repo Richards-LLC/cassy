@@ -883,7 +883,7 @@ mod cas_85d9_lease_renewal_tests {
     /// must not turn that replica into a new Open write (GH #1896).
     #[test]
     fn session_start_preserves_peer_tasks_without_local_ownership_cas_0ff3() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         for case in ["no_local_lease", "reassigned_to_peer", "foreign_holder"] {
             let cas = setup_cas();
             let agents = open_agent_store(&cas.root).unwrap();
@@ -1039,7 +1039,7 @@ mod supervisor_handoff_tests {
     #[test]
     fn session_end_reports_measured_feature_evidence() {
         use cas_store::{FeedbackVerdict, QualityPayload, RetrievalHitIdentity, RetrievalStore};
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         env.set("CAS_ROOT", &root);
@@ -1081,7 +1081,7 @@ mod supervisor_handoff_tests {
     /// A successor may keep its name but starts a new factory session.
     #[test]
     fn gated_operator_and_violet_messages_survive_supervisor_exit() {
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let next_session = "new-session";
         for successor in ["successor", "ending"] {
             let temp = tempfile::TempDir::new().unwrap();
@@ -1164,7 +1164,7 @@ mod supervisor_handoff_tests {
     /// predecessor exits. The successor's SessionStart leads with the newest exit.
     #[test]
     fn successor_startup_leads_with_the_newest_supervisor_receipt() {
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let agents = open_agent_store(&root).unwrap();

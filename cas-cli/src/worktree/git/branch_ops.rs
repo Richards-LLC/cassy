@@ -4,6 +4,7 @@ use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::worktree::git::{GitError, GitOperations, ResolvedBase, Result};
+use crate::worktree::integration;
 
 /// Wall-clock bound for `fetch_branch` (cas-0938). Protects a synchronous
 /// supervisor/UI action (`create_epic_branch` calls `resolve_fresh_base` calls
@@ -33,6 +34,12 @@ fn spawn_fetch_timeout() -> Duration {
 /// bound because a push uploads objects.
 const PUSH_TIMEOUT: Duration = Duration::from_secs(30);
 const CODEMAP_PATH: &str = ".claude/CODEMAP.md";
+
+/// The observed origin tip and validation required for a proven merge push.
+struct MergePublicationProof<'a> {
+    expected_origin: &'a str,
+    validate_checkout: fn(&Path) -> std::result::Result<(), String>,
+}
 
 /// What happened when a merge target ref was published to its remote
 /// (cas-5ee0 / GH #137).
@@ -1147,7 +1154,7 @@ impl GitOperations {
         head: &str,
         reconcile_peer: bool,
     ) -> TargetPushOutcome {
-        let _phase = crate::mcp::tools::service::mutation_receipt::phase("push");
+        let _phase = integration::mutation_phase("push");
         if !self.has_origin_remote() {
             return TargetPushOutcome::NoRemote;
         }
@@ -1169,7 +1176,15 @@ impl GitOperations {
                     reason: "the merge does not contain the observed origin tip".into(),
                 };
             }
-            self.publish_pinned_source_with_lease(branch, head, Some(expected), true, PUSH_TIMEOUT)
+            self.publish_pinned_source_with_lease(
+                branch,
+                head,
+                Some(MergePublicationProof {
+                    expected_origin: expected,
+                    validate_checkout: integration::validate_merge_checkout,
+                }),
+                PUSH_TIMEOUT,
+            )
         };
         let first = publish(head, &expected);
         if !reconcile_peer || !matches!(first, TargetPushOutcome::NonFastForward { .. }) {
@@ -1236,7 +1251,7 @@ impl GitOperations {
     }
 
     pub fn publish_branch_to_origin(&self, branch: &str) -> TargetPushOutcome {
-        let _phase = crate::mcp::tools::service::mutation_receipt::phase("push");
+        let _phase = integration::mutation_phase("push");
         self.publish_branch_to_origin_bounded(branch, PUSH_TIMEOUT)
     }
 
@@ -1309,16 +1324,15 @@ impl GitOperations {
         head: &str,
         timeout: Duration,
     ) -> TargetPushOutcome {
-        self.publish_pinned_source_with_lease(branch, head, None, false, timeout)
+        self.publish_pinned_source_with_lease(branch, head, None, timeout)
     }
 
-    // gate-audit[proven_merge]: selector Internal publication provenance selects merge validation with G-160 versus ordinary source pre-push checks; no caller override is accepted.
+    // gate-audit[proof]: selector Internal publication provenance selects merge validation with G-160 versus ordinary source pre-push checks; no caller override is accepted.
     fn publish_pinned_source_with_lease(
         &self,
         branch: &str,
         head: &str,
-        expected: Option<&str>,
-        proven_merge: bool,
+        proof: Option<MergePublicationProof<'_>>,
         timeout: Duration,
     ) -> TargetPushOutcome {
         let remote_ref = format!("origin/{branch}");
@@ -1347,12 +1361,16 @@ impl GitOperations {
         // Git conflict or a change to the delivery's approved patch. Check
         // the exact combined tree, including any peer-publication retry,
         // before granting the proven-merge pre-push exemption below.
-        if proven_merge && checkout.path().join("cas-cli/build.rs").is_file()
-            && let Err(error) = crate::gates::declarations::scan(checkout.path())
+        if let Some(proof) = &proof
+            && let Err(error) = (proof.validate_checkout)(checkout.path())
         {
             return TargetPushOutcome::NotPushed {
-                sha: Some(local_sha), remote_sha: self.resolve_commit(&remote_ref),
-                reason: crate::gates::tag("G-160", format!("Merge registry validation failed: {error}")),
+                sha: Some(local_sha),
+                remote_sha: self.resolve_commit(&remote_ref),
+                reason: integration::tag(
+                    "G-160",
+                    format!("Merge registry validation failed: {error}"),
+                ),
             };
         }
         let mut cmd = Command::new("git");
@@ -1374,8 +1392,11 @@ impl GitOperations {
             }
         }
         cmd.arg("push");
-        if let Some(expected) = expected {
-            cmd.arg(format!("--force-with-lease=refs/heads/{branch}:{expected}"));
+        if let Some(proof) = &proof {
+            cmd.arg(format!(
+                "--force-with-lease=refs/heads/{branch}:{}",
+                proof.expected_origin,
+            ));
         }
         cmd.args([
             "origin",
@@ -1391,9 +1412,9 @@ impl GitOperations {
         .current_dir(checkout.path());
         // Only publish_merge_candidate reaches this with checked lane content;
         // generic supervisor publications must retain their pre-push checks.
-        if proven_merge && let Some(base) = expected {
+        if let Some(proof) = proof {
             cmd.env("CAS_PROVEN_MERGE_HEAD", &local_sha)
-                .env("CAS_PROVEN_MERGE_BASE", base);
+                .env("CAS_PROVEN_MERGE_BASE", proof.expected_origin);
         }
 
         match Self::run_command_bounded(cmd, timeout.saturating_sub(started.elapsed())) {
@@ -1417,7 +1438,7 @@ impl GitOperations {
             }
             Err(e) => {
                 let reason = if e.kind() == std::io::ErrorKind::TimedOut {
-                    crate::mcp::tools::service::mutation_receipt::merge_outcome_unconfirmed();
+                    integration::merge_outcome_unconfirmed();
                     format!(
                         "git push origin {branch} timed out after {timeout:?} — remote unreachable?"
                     )
@@ -1556,7 +1577,7 @@ mod merge_target_tests {
 
     #[test]
     fn zero_time_left_cannot_confirm_origin_lacks_branch_cas_9e7e() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = tempfile::tempdir().unwrap();
         let remote = tempfile::tempdir().unwrap();
         for (path, args) in [

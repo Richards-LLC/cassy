@@ -18,7 +18,7 @@ use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
 use tempfile::TempDir;
 
 use crate::hooks::handlers::handle_user_prompt_submit;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Task, TaskStatus};
 
 const SESSION: &str = "cas-src-happy-jay-91";

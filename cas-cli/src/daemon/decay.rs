@@ -230,7 +230,7 @@ mod tests {
     fn cas_e29c_unknown_birth_does_not_trigger_age_decay() {
         use crate::store::{SqliteStore, Store};
         use crate::types::MemoryTier;
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let store: std::sync::Arc<dyn Store> =
             std::sync::Arc::new(SqliteStore::open(dir.path()).unwrap());

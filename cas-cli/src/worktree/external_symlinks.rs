@@ -246,7 +246,7 @@ fn scan_dangling_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use tempfile::TempDir;
 
     // `$HOME` is process-global, so every test here goes through the

@@ -4,6 +4,7 @@ use crate::daemon::decay::{
     auto_prune, run_consolidation, run_entity_summary_update,
 };
 use crate::daemon::indexing::generate_bm25_index;
+use crate::daemon::integration;
 use crate::daemon::observation::process_observations;
 use crate::daemon::{DaemonConfig, DaemonRunResult};
 use crate::error::CasError;
@@ -154,7 +155,7 @@ pub(crate) fn heartbeat_stale_agent_should_be_reaped(
         let _ = find_live_worker_pid;
         agent
             .pid
-            .is_some_and(|pid| !crate::mcp::daemon::pid_alive(pid))
+            .is_some_and(|pid| !cas_runtime::server_signals::pid_alive(pid))
     }
 }
 
@@ -180,13 +181,7 @@ pub(crate) fn newest_agent_for_identity(
 }
 
 fn heartbeat_stale_agent_should_be_kept(agent: &crate::types::Agent) -> bool {
-    !heartbeat_stale_agent_should_be_reaped(agent, |worker_name| {
-        crate::cli::factory::wedged::find_worker_pid(
-            &crate::cli::factory::wedged::RealProcessTable,
-            worker_name,
-        )
-        .filter(|pid| crate::mcp::daemon::pid_alive(*pid))
-    })
+    !heartbeat_stale_agent_should_be_reaped(agent, integration::find_live_worker_pid)
 }
 
 /// Run a single maintenance cycle.
@@ -319,14 +314,13 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
                 if agent_store.mark_stale(&agent_id).is_ok() {
                     agents_cleaned += 1;
                     // cas-2e81: park orphaned InProgress + emit worker_died.
-                    let summary =
-                        crate::mcp::tools::service::orphan_recovery::recover_worker_vanished(
-                            &config.cas_root,
-                            agent_store.as_ref(),
-                            agent,
-                            &held_ids,
-                            "daemon maintenance: failed startup",
-                        );
+                    let summary = integration::recover_worker_vanished(
+                        &config.cas_root,
+                        agent_store.as_ref(),
+                        agent,
+                        &held_ids,
+                        "daemon maintenance: failed startup",
+                    );
                     tasks_interrupted += summary.recovered_task_ids.len();
                 }
             }
@@ -360,14 +354,13 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
                     agents_cleaned += 1;
                     // cas-2e81: park orphaned InProgress + emit worker_died
                     // (replaces note-only annotation that left status stuck).
-                    let summary =
-                        crate::mcp::tools::service::orphan_recovery::recover_worker_vanished(
-                            &config.cas_root,
-                            agent_store.as_ref(),
-                            agent,
-                            &held_ids,
-                            "daemon maintenance: heartbeat stale",
-                        );
+                    let summary = integration::recover_worker_vanished(
+                        &config.cas_root,
+                        agent_store.as_ref(),
+                        agent,
+                        &held_ids,
+                        "daemon maintenance: heartbeat stale",
+                    );
                     tasks_interrupted += summary.recovered_task_ids.len();
                 }
             }
@@ -383,13 +376,12 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
             .collect();
         let _ = agent_store.reclaim_expired_leases();
         if !expired.is_empty() {
-            let summaries =
-                crate::mcp::tools::service::orphan_recovery::recover_expired_leases_for_dead_holders(
-                    &config.cas_root,
-                    agent_store.as_ref(),
-                    &expired,
-                    600,
-                );
+            let summaries = integration::recover_expired_leases_for_dead_holders(
+                &config.cas_root,
+                agent_store.as_ref(),
+                &expired,
+                600,
+            );
             for s in summaries {
                 tasks_interrupted += s.recovered_task_ids.len();
             }
@@ -654,7 +646,7 @@ mod tests {
     fn maintenance_retires_unpromoted_drafts_and_keeps_history() {
         use crate::store::{RuleStore, open_rule_store};
         use cas_types::{Rule, RuleStatus};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         env.set("CAS_ROOT", &root);

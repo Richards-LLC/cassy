@@ -876,7 +876,7 @@ mod tests {
                 .spawn()
                 .unwrap(),
         );
-        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339());
+        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
         epoch.pid = Some(child.0.id().into());
         epoch.version = Some("9.99.1".into());
         SqliteHistoryStore::open(&root)
@@ -1020,7 +1020,7 @@ mod tests {
         let old_start = Utc::now() - chrono::Duration::days(30);
         for index in 0..4096 {
             let at = (old_start + chrono::Duration::seconds(index)).to_rfc3339();
-            let mut old = crate::history::epochs::current_daemon_epoch(&at);
+            let mut old = crate::history::epochs::current_daemon_epoch(&at, option_env!("CAS_GIT_HASH"));
             old.pid = Some(500_000 + index);
             old.ended_at = Some(at.clone());
             old.recorded_at = at;

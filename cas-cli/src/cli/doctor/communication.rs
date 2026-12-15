@@ -93,7 +93,7 @@ mod tests {
         assert!(matches!(row.status, CheckStatus::Ok));
         assert!(row.message.starts_with("PASS"));
 
-        let rendered = super::super::render_report_plain(
+        let rendered = super::super::report::render_report_plain(
             &[row],
             &[],
             &[],

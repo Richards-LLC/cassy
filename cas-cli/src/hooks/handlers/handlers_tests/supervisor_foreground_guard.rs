@@ -2,7 +2,7 @@
 //! operator and Commander messages can always reach it. Commands replay the
 //! Nov 20 incidents; assertions read the gate code, never the wording.
 use crate::hooks::handlers::handle_pre_tool_use;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 
 fn refusal_codes(tool_input: serde_json::Value) -> Option<Vec<&'static str>> {

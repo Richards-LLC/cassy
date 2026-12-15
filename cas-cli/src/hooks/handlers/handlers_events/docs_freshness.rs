@@ -389,7 +389,7 @@ mod tests {
             crate::cli::run(cli).unwrap();
             return;
         }
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let fixture = tempfile::tempdir().unwrap();
         let repo = fixture.path().canonicalize().unwrap().join("main");
         let worker = repo.join(".cas/worktrees/worker");

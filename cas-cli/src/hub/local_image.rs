@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn file_artifact_namespace_overrides_user_and_project_write_grants() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().canonicalize().unwrap();
         let root = home.join("project/.cas");
         std::fs::create_dir_all(&root).unwrap();

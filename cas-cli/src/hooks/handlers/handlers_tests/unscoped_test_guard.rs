@@ -171,7 +171,7 @@ fn binary_producing_cargo_refusal_names_the_candidate_route_gh_2597() {
 fn worker_read_only_and_non_build_commands_are_not_denied() {
     // The explicit HookInput role exercises the Rust command guard. Ambient
     // factory identity would additionally reject this fixture's /test Git cwd.
-    let _env = crate::test_support::TestEnvGuard::new();
+    let _env = crate::test_env_guard::TestEnvGuard::new();
     for command in [
         "cargo fmt --all -- --check",
         "rustfmt --edition 2024 --check --config skip_children=true src/lib.rs",
@@ -200,7 +200,7 @@ fn worker_read_only_and_non_build_commands_are_not_denied() {
 /// added; the original command's own denials still apply.
 #[test]
 fn worker_suites_run_unwrapped_without_memory_admission_cas_38e7() {
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     for harness in ["claude", "codex"] {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().to_str().unwrap();
@@ -287,7 +287,7 @@ fn cf70_makefile_dir() -> tempfile::TempDir {
 /// the target's own recipe.
 #[test]
 fn script_only_make_target_is_admitted_cas_cf70() {
-    let _env = crate::test_support::TestEnvGuard::new();
+    let _env = crate::test_env_guard::TestEnvGuard::new();
     let dir = cf70_makefile_dir();
     let mut request = input("make -C cas-cli test-ci-tiers", "worker");
     request.cwd = dir.path().to_str().unwrap().into();

@@ -651,6 +651,7 @@ dependencies = [
  "cas-mcp",
  "cas-mux",
  "cas-operator-crypto",
+ "cas-project",
  "cas-pty",
  "cas-recording",
  "cas-runtime",
@@ -915,6 +916,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "cas-project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-code",
+ "cas-core",
+ "cas-factory",
+ "cas-runtime",
+ "cas-search",
+ "cas-store",
+ "cas-types",
+ "chrono",
+ "crossterm 0.29.0",
+ "dirs",
+ "fs2",
+ "hashlink 0.10.0",
+ "hex",
+ "ignore",
+ "libc",
+ "ratatui",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tantivy",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "toml",
+ "tracing",
+ "ureq",
+ "url",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "cas-pty"
 version = "0.1.0"
 dependencies = [
@@ -980,6 +1020,7 @@ dependencies = [
  "regex",
  "regex-syntax",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml",

@@ -3,8 +3,9 @@
 //! call that must pass.
 
 use crate::hooks::handlers::handle_pre_tool_use;
+use crate::hooks::handlers::pre_tool_test_helpers::pretool_blocked;
 use crate::store::{open_agent_store, open_task_store};
-use crate::test_support::{TestEnvGuard, pretool_blocked};
+use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Agent, AgentRole};
 use cas_core::hooks::types::{HookInput, HookOutput};
 use serde_json::{Value, json};

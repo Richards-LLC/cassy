@@ -162,7 +162,7 @@ fn test_create_worker_worktree() {
 #[cfg(unix)]
 #[test]
 fn worker_tracked_mcp_stays_git_clean_after_provisioning_gh_1047() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, repo) = create_test_repo();
     let git = |args: &[&str]| {
         let output = Command::new("git").args(args).current_dir(&repo).output().unwrap();
@@ -772,9 +772,7 @@ fn test_is_branch_merged() {
 #[test]
 #[cfg(unix)]
 fn worker_cleanup_preserves_live_shared_server_stand_cas_daa1() {
-    use crate::ui::factory::server_registry::{self, ServerLiveness, ServerSpec};
-
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, repo_path) = create_test_repo();
     std::fs::write(repo_path.join(".git/info/exclude"), ".cas/\n").unwrap();
     let cas_root = repo_path.join(".cas");
@@ -789,33 +787,42 @@ fn worker_cleanup_preserves_live_shared_server_stand_cas_daa1() {
     let data = stand.join("state");
     std::fs::write(&data, b"stand state").unwrap();
     assert_eq!(manager.git.uncommitted_file_count(&path).unwrap(), 0);
-    let record = server_registry::start(
-        &cas_root,
-        &ServerSpec {
-            name: "stand".into(),
-            command: "exec sleep 120".into(),
-            cwd: stand,
-            expected_port: None,
-            owner_task: None,
-            owner_worker: Some(owner.into()),
-            owner_agent_id: None,
-            factory_session: None,
-            shared: true,
-        },
-    )
-    .unwrap();
+    let mut server = Command::new("sleep").arg("120").current_dir(&stand).spawn().unwrap();
+    let pid = server.id();
+    let record = cas_root.join("factory-servers/srv-stand.json");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    // The registry's record of a running shared server, fingerprinted so
+    // cleanup sees a proven-live process.
+    let shared_server = |state: &str| {
+        serde_json::json!({
+            "id": "srv-stand",
+            "name": "stand",
+            "command": "exec sleep 120",
+            "cwd": stand,
+            "pid": pid,
+            "pid_starttime": crate::server_signals::read_pid_starttime(pid),
+            "owner_worker": owner,
+            "shared": true,
+            "started_at": "2026-01-01T00:00:00Z",
+            "state": state,
+        })
+        .to_string()
+    };
+    std::fs::write(&record, shared_server("running")).unwrap();
 
     let sibling_cleanup = manager.attempt_remove_worker(sibling);
     let held_cleanup = manager.attempt_remove_worker(owner);
     let preserved_data = std::fs::read(&data);
-    let liveness = server_registry::liveness(&record);
-    server_registry::stop(&cas_root, &record).unwrap();
+    let server_exit = server.try_wait().unwrap();
+    std::fs::write(&record, shared_server("stopped")).unwrap();
+    server.kill().unwrap();
+    server.wait().unwrap();
 
     assert_eq!(sibling_cleanup.unwrap(), RemoveOutcome::Removed);
     assert!(!sibling_path.exists());
     assert!(held_cleanup.is_err());
     assert_eq!(preserved_data.unwrap().as_slice(), b"stand state");
-    assert_eq!(liveness, ServerLiveness::Live);
+    assert_eq!(server_exit, None, "the shared server must still be running");
     assert!(manager.git.branch_exists(&branch).unwrap());
     assert_eq!(
         manager.attempt_remove_worker(owner).unwrap(),
@@ -1513,7 +1520,7 @@ fn remove_worker_external_symlink_blocks_and_survives() {
     let real_file = path.join("dotfile-target.txt");
     std::fs::write(&real_file, "live config").unwrap();
 
-    crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+    crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
         let link = home.join(".dotfile-link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real_file, &link).unwrap();
@@ -1552,7 +1559,7 @@ fn attempt_remove_worker_external_symlink_blocks_and_survives() {
     let real_file = path.join("dotfile-target.txt");
     std::fs::write(&real_file, "live config").unwrap();
 
-    crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+    crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
         let link = home.join(".dotfile-link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real_file, &link).unwrap();
@@ -1593,7 +1600,7 @@ fn cleanup_workers_external_symlink_blocks_even_with_force() {
     let real_file = path.join("dotfile-target.txt");
     std::fs::write(&real_file, "live config").unwrap();
 
-    crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+    crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
         let link = home.join(".dotfile-link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real_file, &link).unwrap();
@@ -1865,7 +1872,7 @@ fn merge_and_cleanup_detects_pre_existing_dirty_target_index() {
 
 #[test]
 fn merge_preserves_managed_and_mixed_staged_residue_cas_10ad() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, repo_path) = create_test_repo();
     let mut config = WorktreeConfig::default();
     config.auto_merge = true;
@@ -1876,7 +1883,12 @@ fn merge_preserves_managed_and_mixed_staged_residue_cas_10ad() {
     let mut worker = manager.create_for_worker("sync-residue-worker").unwrap();
     commit_file(&worker.path, ".gitignore", "project-output/\nworker-output/\n", "worker ignore");
     worker.parent_branch = epic;
-    let paths = crate::cli::project_files::ignored_paths(&repo_path, &[cas_mux::SupervisorCli::Claude]);
+    // This repo has no skill database, so the managed inventory has no skill directories.
+    let paths = crate::builtins::ignored_paths_with_skill_dirs(
+        &repo_path,
+        &[cas_mux::SupervisorCli::Claude],
+        Vec::new(),
+    );
     let block = crate::builtins::render_builtin_gitignore_block(&paths);
     for mixed in [false, true] {
         let prefix = if mixed { "project-output/\nuser-change/\n" } else { "project-output/\n" };
@@ -2113,7 +2125,7 @@ fn merge_venue_is_shared_checkout_only_when_head_is_on_the_target() {
 
 #[test]
 fn residue_overlap_is_scoped_to_merge_touched_paths() {
-    use crate::hooks::handlers::session_hygiene::PorcelainEntry;
+    use crate::worktree::git::PorcelainEntry;
 
     let entry = |path: &str| PorcelainEntry {
         status: "A ".to_string(),

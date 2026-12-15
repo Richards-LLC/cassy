@@ -2,22 +2,18 @@
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 
-#[derive(Clone)]
-pub(crate) struct Commit {
-    pub description: String,
-    pub notification_id: Option<i64>,
-}
+use crate::store::mutation_receipt;
+pub(crate) use crate::store::mutation_receipt::{Commit, scope, task_committed};
+
+pub(crate) type Receipt = mutation_receipt::Receipt<McpReceiptState>;
 
 pub(crate) struct SpawnAdmission {
     pub request_id: i64,
     pub connector_notice: String,
 }
 
-pub(crate) struct Receipt {
-    tool: String,
-    action: String,
-    task_id: Option<String>,
-    pub commit: OnceLock<Commit>,
+#[derive(Default)]
+pub(crate) struct McpReceiptState {
     pub(super) merge_response: OnceLock<super::merge_response::MutationResponseReceipt>,
     pub(super) merge_unconfirmed: std::sync::atomic::AtomicBool,
     pub spawn: OnceLock<SpawnAdmission>,
@@ -37,39 +33,8 @@ pub(crate) struct Receipt {
     phases: std::sync::Mutex<Vec<(&'static str, std::time::Instant, Option<std::time::Duration>)>>,
 }
 
-tokio::task_local! { static CURRENT: Arc<Receipt>; }
-
-impl Receipt {
-    pub fn new(tool: &str, action: &str, task_id: Option<&str>) -> Arc<Self> {
-        Arc::new(Self {
-            tool: tool.into(),
-            action: action.into(),
-            task_id: task_id.map(str::to_string),
-            commit: OnceLock::new(),
-            merge_response: OnceLock::new(),
-            merge_unconfirmed: std::sync::atomic::AtomicBool::new(false),
-            spawn: OnceLock::new(),
-            terminal: OnceLock::new(),
-            close_gate_deadline: OnceLock::new(),
-            close_gate_timeout: OnceLock::new(),
-            outcome: OnceLock::new(),
-            park_refusal_summary: OnceLock::new(),
-            followup: std::sync::Mutex::new(None),
-            phases: std::sync::Mutex::new(Vec::new()),
-        })
-    }
-
-    pub fn tool(&self) -> &str {
-        &self.tool
-    }
-}
-
 pub(crate) fn current() -> Option<Arc<Receipt>> {
-    CURRENT.try_with(Arc::clone).ok()
-}
-
-pub(crate) async fn scope<F: Future>(receipt: Arc<Receipt>, future: F) -> F::Output {
-    CURRENT.scope(receipt, future).await
+    mutation_receipt::current()
 }
 
 /// cas-3b81 (GH #1142): run a handler whose body is synchronous Git and
@@ -115,7 +80,7 @@ where
                 }
             };
             match receipt {
-                Some(receipt) => CURRENT.scope(receipt, future).await,
+                Some(receipt) => scope(receipt, future).await,
                 None => future.await,
             }
         })
@@ -132,14 +97,14 @@ where
 {
     let receipt = current();
     tokio::task::spawn_blocking(move || match receipt {
-        Some(receipt) => CURRENT.sync_scope(receipt, work),
+        Some(receipt) => mutation_receipt::sync_scope(receipt, work),
         None => work(),
     })
 }
 
 pub(crate) fn spawn_queued(request_id: i64, connector_notice: &str) {
     if let Some(receipt) = current()
-        && receipt.tool == "factory" && receipt.action == "spawn_workers"
+        && receipt.tool() == "factory" && receipt.action() == "spawn_workers"
     {
         let _ = receipt.spawn.set(SpawnAdmission {
             request_id,
@@ -164,7 +129,7 @@ pub(crate) fn message_committed(id: i64) {
 /// a send that errors without one wrote nothing.
 pub(crate) fn message_ref_committed(reference: &str) {
     if let Some(receipt) = current()
-        && receipt.tool == "coordination"
+        && receipt.tool() == "coordination"
     {
         let _ = receipt.commit.set(Commit {
             description: format!("message {reference} committed; do not resend"),
@@ -177,8 +142,8 @@ pub(crate) fn message_ref_committed(reference: &str) {
 /// note and its check receipt are both written.
 pub(crate) fn test_receipt_recorded(task_id: &str) {
     if let Some(receipt) = current()
-        && receipt.tool == "factory"
-        && receipt.action == "record_test_receipt"
+        && receipt.tool() == "factory"
+        && receipt.action() == "record_test_receipt"
     {
         let _ = receipt.commit.set(Commit {
             description: format!("test receipt for task `{task_id}` recorded"),
@@ -189,7 +154,7 @@ pub(crate) fn test_receipt_recorded(task_id: &str) {
 
 pub(crate) fn registration_committed(id: &str, session_id: &str) {
     if let Some(receipt) = current()
-        && receipt.tool == "coordination"
+        && receipt.tool() == "coordination"
         && matches!(receipt.action(), "register" | "session_start")
     {
         let _ = receipt.commit.set(Commit {
@@ -197,21 +162,6 @@ pub(crate) fn registration_committed(id: &str, session_id: &str) {
             notification_id: None,
         });
         let _ = receipt.terminal.set(std::time::Instant::now());
-    }
-}
-
-pub(crate) fn task_committed(id: &str) {
-    if let Some(receipt) = current()
-        && receipt.tool == "task"
-        && receipt
-            .task_id
-            .as_deref()
-            .is_none_or(|expected| expected == id)
-    {
-        let _ = receipt.commit.set(Commit {
-            description: format!("task `{id}` {} write committed; post-commit work may be incomplete; re-query before retrying", receipt.action),
-            notification_id: None,
-        });
     }
 }
 
@@ -228,8 +178,8 @@ pub(crate) fn task_terminal_committed(id: &str) {
 pub(crate) fn task_disposition_committed(id: &str, outcome: &str) {
     task_committed(id);
     if let Some(receipt) = current()
-        && receipt.tool == "task"
-        && receipt.task_id.as_deref().is_none_or(|expected| expected == id)
+        && receipt.tool() == "task"
+        && receipt.task_id().is_none_or(|expected| expected == id)
     {
         let _ = receipt.outcome.set(outcome.to_string());
         let _ = receipt.terminal.set(std::time::Instant::now());
@@ -240,8 +190,8 @@ pub(crate) fn task_disposition_committed(id: &str, outcome: &str) {
 /// deliveries is subsequent work and must not hide that committed receipt.
 pub(crate) fn batch_receipt_committed(label: &str, id: &str, staging: &str) {
     if let Some(receipt) = current()
-        && receipt.tool == "verification"
-        && receipt.action == "batch_receipt"
+        && receipt.tool() == "verification"
+        && receipt.action() == "batch_receipt"
     {
         let _ = receipt.commit.set(Commit {
             description: format!(
@@ -258,9 +208,9 @@ pub(crate) fn batch_receipt_committed(label: &str, id: &str, staging: &str) {
 /// automatic merge or recovery after it is observable background work.
 pub(crate) fn verification_add_committed(task_id: &str, verification_id: &str) {
     if let Some(receipt) = current()
-        && receipt.tool == "verification"
-        && receipt.action == "add"
-        && receipt.task_id.as_deref().is_none_or(|expected| expected == task_id)
+        && receipt.tool() == "verification"
+        && receipt.action() == "add"
+        && receipt.task_id().is_none_or(|expected| expected == task_id)
     {
         let _ = receipt.commit.set(Commit {
             description: format!(
@@ -277,7 +227,7 @@ pub(crate) fn verification_add_committed(task_id: &str, verification_id: &str) {
 /// verification dispatch after it are post-commit work.
 pub(crate) fn merge_committed(commit: &str, target: &str, push_state: &str) {
     if let Some(receipt) = current()
-        && receipt.action == "worktree_merge"
+        && receipt.action() == "worktree_merge"
     {
         let published = receipt.commit.set(Commit {
             description: format!(
@@ -301,7 +251,7 @@ pub(crate) fn merge_committed(commit: &str, target: &str, push_state: &str) {
 /// the post-commit note says it rather than the merge's first answer line.
 pub(crate) fn merge_followup(outcome: &str) {
     if let Some(receipt) = current()
-        && receipt.action == "worktree_merge"
+        && receipt.action() == "worktree_merge"
         && let Ok(mut followup) = receipt.followup.lock()
     {
         // cas-3fc8: a close that answered no text still gets a named outcome.
@@ -328,8 +278,8 @@ pub(crate) fn merge_target_lock_wait(
 
 pub(crate) fn merge_outcome_unconfirmed() {
     if let Some(receipt) = current()
-        && receipt.tool == "factory"
-        && receipt.action == "worktree_merge"
+        && receipt.tool() == "factory"
+        && receipt.action() == "worktree_merge"
     {
         receipt.merge_unconfirmed.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -364,14 +314,15 @@ impl Drop for Phase {
             {
                 phases[index].2 = Some(elapsed);
             }
-            tracing::info!(tool = receipt.tool, action = receipt.action,
+            tracing::info!(tool = receipt.tool(), action = receipt.action(),
                 phase = self.name, elapsed_ms = elapsed.as_millis() as u64,
                 "MCP mutation phase");
         }
     }
 }
 
-impl Receipt {
+// A `Receipt` derefs to these details, so `receipt.timings()` resolves here.
+impl McpReceiptState {
     pub(crate) fn refuse_running_delivery_gate(&self) -> Option<&'static str> {
         let phases = self.phases.lock().ok()?;
         self.close_gate_timeout.get().copied().or_else(|| {
@@ -397,14 +348,6 @@ impl Receipt {
         totals.into_iter().map(|(name, (elapsed, running))| format!(
             "{name}={}ms{}", elapsed.as_millis(), if running { "+" } else { "" },
         )).collect::<Vec<_>>().join(", ")
-    }
-
-    pub(crate) fn action(&self) -> &str {
-        &self.action
-    }
-
-    pub(crate) fn task_id(&self) -> Option<&str> {
-        self.task_id.as_deref()
     }
 }
 

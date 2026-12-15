@@ -8,40 +8,22 @@ use crate::bounded_process::Command;
 use std::time::Duration;
 use thiserror::Error;
 
-use crate::hooks::handlers::session_hygiene::{PorcelainEntry, porcelain_status};
 use crate::types::GitContext;
+
+use super::integration;
 
 pub(crate) mod branch_ops;
 mod epic_branch;
+mod porcelain;
 mod rescue;
 
 pub use branch_ops::{TargetPushOutcome, TargetReconcile};
+pub use porcelain::{PorcelainEntry, porcelain_status};
 pub use rescue::RescuedWork;
 
-const MANAGED_SYNC_PREFIX: &str = "chore(cas): sync managed files to v";
-pub(crate) const MANAGED_SYNC_SUBJECT: &str = {
-    const LEN: usize = MANAGED_SYNC_PREFIX.len() + cas_types::CAS_VERSION.len();
-    const BYTES: [u8; LEN] = {
-        let mut bytes = [0; LEN];
-        let (prefix, version) = bytes.split_at_mut(MANAGED_SYNC_PREFIX.len());
-        prefix.copy_from_slice(MANAGED_SYNC_PREFIX.as_bytes());
-        version.copy_from_slice(cas_types::CAS_VERSION.as_bytes());
-        bytes
-    };
-    match std::str::from_utf8(&BYTES) {
-        Ok(subject) => subject,
-        Err(_) => panic!("managed sync subject must be valid UTF-8"),
-    }
+pub use crate::git_evidence::{
+    MANAGED_RECONCILE_SUBJECT, MANAGED_SYNC_PREFIX, MANAGED_SYNC_SUBJECT, is_managed_sync_commit,
 };
-pub(crate) const MANAGED_RECONCILE_SUBJECT: &str = "chore(cassy): reconcile managed project files";
-
-pub(crate) fn is_managed_sync_commit(author: &str, email: &str, subject: &str) -> bool {
-    author == "Cassy"
-        && email == "cassy@localhost"
-        && subject
-            .strip_prefix(MANAGED_SYNC_PREFIX)
-            .is_some_and(|version| semver::Version::parse(version).is_ok())
-}
 
 pub(crate) struct ReconcileCommits {
     pub count: usize,
@@ -1146,11 +1128,7 @@ impl GitOperations {
             return Err(GitError::CommandFailed(stderr.to_string()));
         }
 
-        // cas-8256: a removed worktree's code-index copy goes with it.
-        crate::daemon::canonical_code_index::purge_removed_worktree_code_index(
-            &self.repo_root,
-            path,
-        );
+        integration::after_worktree_removed(&self.repo_root, path);
         Ok(())
     }
 
@@ -1264,7 +1242,7 @@ impl GitOperations {
         // The preflight must use the same drivers as the eventual merge,
         // including when only either endpoint carries the opt-in attribute.
         ensure_merge_drivers(&self.repo_root, &[target, source]);
-        let _phase = crate::mcp::tools::service::mutation_receipt::phase("merge-tree");
+        let _phase = integration::mutation_phase("merge-tree");
         let output = Command::new("git")
             .args(["merge-tree", "--write-tree", target, source])
             .current_dir(&self.repo_root)

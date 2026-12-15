@@ -21,7 +21,7 @@
 //! (`CAS_AGENT_ROLE`) and therefore hold the shared canonical environment guard.
 
 use crate::hooks::handlers::handle_permission_request;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 
 fn input_for(tool: &str, file_path: Option<&str>) -> HookInput {

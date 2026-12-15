@@ -11,7 +11,7 @@
 //! ever reaches the handler — which is exactly how GH #165 hid.
 
 use crate::hooks::handlers::handle_stop;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 use std::fs;
 use std::path::Path;

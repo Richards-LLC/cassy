@@ -1490,7 +1490,7 @@ mod tests {
         agent.pid = Some(pid);
         crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
         store.update(&agent).unwrap();
-        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339());
+        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
         epoch.pid = Some(pid.into()); epoch.version = version.map(str::to_owned);
         cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch).unwrap();
     }
@@ -1729,7 +1729,7 @@ mod tests {
                 other.execute_batch("COMMIT").unwrap();
             });
             release.recv().unwrap();
-            let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339());
+            let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
             epoch.pid = Some(replacement.0.id().into()); epoch.version = Some("9.99.2".into());
             let _ = cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch);
             writer.join().unwrap();

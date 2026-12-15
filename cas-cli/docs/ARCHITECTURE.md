@@ -34,7 +34,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `ui/` | Ratatui TUI components for factory view: `factory/`, `components/`, `widgets/`, `theme/`, `markdown/` |
 | `config`, `builtins`, `bounded_process`, `logging`, `tracing`, `telemetry` and 18 other foundation modules | Re-exported from `cas-runtime` at their old paths, so `crate::config` and friends resolve unchanged |
 | `worktree`, `artifacts`, `daemon`, `gates`, `qa_evidence`, `qa_pass`, `qa_registry`, `factory_preflight`, `prompt_revalidation`, `orchestration`, `consolidation`, `extraction` and the other factory operations | Re-exported from `cas-factory-ops` at their old paths. `coordination` and `qa_ledger` are facades that add the CLI-only pieces (binding runtime, source reactions, ledger test hooks) |
-| `ops/factory_ops_host.rs` | The `cas-factory-ops` host: implements `FactoryOpsHost` with the MCP, hook, UI, account and QA batch services the factory operations call back into, and installs it at load time and first thing in `main` |
+| `cas-cli/src/ops/factory_ops_host.rs` | The `cas-factory-ops` host: implements `FactoryOpsHost` with the MCP, hook, UI, account and QA batch services the factory operations call back into, and installs it at load time and first thing in `main` |
 | `bridge/` | Local helper server for external tool integration |
 | `cloud/` | Cassy Cloud (optional): re-exports `cas-cloud` at its old `crate::cloud` paths and keeps the peer coordination modules (claims, crown, presence, peers, peer mailbox, shutdown) |
 | `sync/` | Filesystem sync to `.claude/rules/` and `.claude/skills/` |

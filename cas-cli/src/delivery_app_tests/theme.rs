@@ -36,6 +36,7 @@ fn spec(canvas: &str, accent: &str) -> ThemeSpec {
 /// theme, and come at most once every five minutes.
 #[test]
 fn mood_is_refused_when_off_held_or_limited() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let store = ThemeStore::new(temp.path());
     let agent = || Author { name: "agile-hawk-33".into(), role: "supervisor".into() };
@@ -78,6 +79,7 @@ fn patched(patch: Value) -> ThemeSpec {
 /// keep the surface and the parts exactly as they were sent.
 #[test]
 fn surface_and_parts_ride_the_solved_theme_and_the_store() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let wire = json!({
         "surface": {
             "radius.container": 32, "radius.control": 24, "radius.tag": 16, "radius.pill": 0, "border.width": 4, "border.rule": 6,

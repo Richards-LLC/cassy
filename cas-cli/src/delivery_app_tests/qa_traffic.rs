@@ -25,6 +25,7 @@ fn record_usage(ledger: &mut UsageLedger, device: &str, day: &str, counts: &[(&s
 
 #[test]
 fn shares_rank_journeys_and_write_only_traffic_lines() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let text = "version: 1\nupdated: '2026-10-21'\njourneys:\n- id: HUB-J1\n  name: Pair\n  status: live\n  traffic:\n    share_pct: null\n    basis: 'Accepted debt: not instrumented.'\n  spec: a.ts\n- id: HUB-J5\n  name: Reply\n  status: live\n  # kept comment\n  traffic: {share_pct: null}\n- id: OLD\n  status: dead\n  status_reason: gone\n";
     let registry = crate::qa_registry::parse(text).unwrap();
     let mut ledger = UsageLedger::default();

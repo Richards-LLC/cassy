@@ -43,6 +43,7 @@ async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
 
 #[tokio::test]
 async fn autosave_replays_offline_without_overwriting_a_competing_theme() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     use crate::theme::ops::SetRequest;
     use crate::theme::store::{Intent, ThemeChoice, ThemeStore};
     use std::sync::{Arc, atomic::{AtomicBool, AtomicU16, Ordering}};
@@ -331,7 +332,7 @@ async fn round_trip(scene: Option<String>) {
             (
                 saved.name.as_str(),
                 saved.description.as_str(),
-                saved.machine.as_deref()
+                saved.machine()
             ),
             (name, description, Some("soundwave"))
         );
@@ -350,7 +351,7 @@ async fn round_trip(scene: Option<String>) {
         );
         let updated = a.save(spec.clone(), None, None, "prowl").unwrap();
         assert_eq!(
-            (updated.id, updated.description, updated.machine.as_deref()),
+            (updated.id, updated.description, updated.machine()),
             (saved.id, String::new(), Some("prowl"))
         );
 

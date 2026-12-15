@@ -114,6 +114,7 @@ fn me() -> Value {
 
 #[test]
 fn connect_saves_only_a_key_fixy_accepts_and_every_project_reuses_it() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let fake = Fake::start(|_| (200, me()));
     let root = tempfile::tempdir().unwrap();
     let alpha = project(root.path(), "alpha", &fake);
@@ -141,6 +142,7 @@ fn connect_saves_only_a_key_fixy_accepts_and_every_project_reuses_it() {
 
 #[test]
 fn discovery_maps_by_project_name_and_refuses_to_guess() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let fake = Fake::start(|_| {
         (200, json!([{"uid": "w1", "name": "Agency", "projects": [
             {"uid": "p1", "name": "Pulsecard", "slug": "pulsecard"},
@@ -161,6 +163,7 @@ fn discovery_maps_by_project_name_and_refuses_to_guess() {
 
 #[test]
 fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let item = |id: &str, title: &str| {
         json!({"id": id, "projectId": "p1", "title": title, "description": format!("{title} details"),
                "status": "todo", "assignee": "u1", "dueDate": "2026-12-10T17:00:00.000Z",
@@ -265,6 +268,7 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
 
 #[test]
 fn reads_retry_throttling_writes_are_never_resent_and_conflicts_are_named() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let throttled = Arc::new(Mutex::new(false));
     let fake = Fake::start(move |request| match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/me") => {
@@ -585,6 +589,7 @@ impl Desk {
 
 #[test]
 fn a_linked_task_moves_its_item_to_the_active_status_with_the_version_and_never_over_a_rival_edit() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let desk = Desk::new(Board {
         statuses: vec![json!({"id": "s-todo", "name": "To Do"}), json!({"id": "s-doing", "name": "In Progress"}), json!({"id": "s-done", "name": "Done"})],
         status: "s-todo".into(),
@@ -626,6 +631,7 @@ fn a_linked_task_moves_its_item_to_the_active_status_with_the_version_and_never_
 
 #[test]
 fn a_workspace_with_no_status_for_in_progress_is_warned_about_once_and_written_when_it_gains_one() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     // The live incident: custom statuses, none of them for in progress.
     let desk = Desk::new(Board {
         statuses: vec![json!({"id": "s-todo", "name": "To Do"}), json!({"id": "s-done", "name": "Done"})],
@@ -655,6 +661,7 @@ fn a_workspace_with_no_status_for_in_progress_is_warned_about_once_and_written_w
 
 #[test]
 fn a_linked_tasks_in_progress_time_adds_to_compute_hours_once_per_interval_under_a_key_that_never_changes() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let desk = Desk::new(Board { status: "todo".into(), version: 1, compute_answer_lost: true, ..Board::default() });
     let (task, unlinked, stray) = (desk.task(true), desk.task(false), desk.task(true));
     let ago = |seconds: i64| Utc::now() - chrono::Duration::seconds(seconds);
@@ -705,6 +712,7 @@ fn a_linked_tasks_in_progress_time_adds_to_compute_hours_once_per_interval_under
 
 #[test]
 fn closing_posts_one_note_and_a_failed_write_back_is_noted_once_then_retried_on_the_next_push() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let desk = Desk::new(Board { status: "in_progress".into(), version: 3, notes_land_with_500: true, ..Board::default() });
     let task = desk.task(true);
     desk.close(&task, "Shipped the export");
@@ -733,6 +741,7 @@ fn closing_posts_one_note_and_a_failed_write_back_is_noted_once_then_retried_on_
 
 #[test]
 fn a_report_attaches_through_the_upload_flow_replaces_by_name_and_retries_a_failed_registration() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let desk = Desk::new(Board { status: "todo".into(), version: 1, first_url_expired: true, ..Board::default() });
     let task = desk.task(true);
     let reports = tempfile::tempdir().unwrap();
@@ -778,6 +787,7 @@ fn a_report_attaches_through_the_upload_flow_replaces_by_name_and_retries_a_fail
 
 #[test]
 fn a_ticket_reopened_after_its_task_closed_is_reported_and_noted_once_and_the_task_stays_closed() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let desk = Desk::new(Board { status: "todo".into(), version: 1, ..Board::default() });
     let task = desk.task(true);
     let client = desk.client().unwrap();
@@ -855,6 +865,7 @@ fn an_item_created_from_a_task_links_it_so_sync_updates_it_and_an_uncertain_crea
 
 #[test]
 fn an_edit_sends_the_version_last_read_and_a_rival_change_is_refused_until_read_again() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let desk = Desk::new(Board { status: "todo".into(), version: 1, ..Board::default() });
     let client = desk.client().unwrap();
     let item = ItemRef::parse("fixy:w1/a1").unwrap();

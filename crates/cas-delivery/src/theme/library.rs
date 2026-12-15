@@ -31,9 +31,16 @@ pub struct LibraryTheme {
     pub name: String,
     pub description: String,
     author: LibraryAuthor,
-    pub machine: Option<String>,
+    machine: Option<String>,
     created_at: String,
     updated_at: String,
+}
+
+impl LibraryTheme {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn machine(&self) -> Option<&str> {
+        self.machine.as_deref()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]

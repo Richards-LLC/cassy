@@ -35,6 +35,7 @@ fn changes(paths: &[&str]) -> Vec<Change> {
 
 #[test]
 fn eligibility_admits_a_small_frontend_hotfix_and_names_each_refusal() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let lane = pulse_card();
     let page = "apps/frontend/app/src/pages/admin/creator.vue";
     let bug = task(TaskType::Bug, &[]);
@@ -63,6 +64,7 @@ fn check(name: &str, state: State) -> Check {
 
 #[test]
 fn an_attributable_failure_opens_a_revert_pr_for_the_merge() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let origin = dir.path().join("origin.git");
     let repo = dir.path().join("work");

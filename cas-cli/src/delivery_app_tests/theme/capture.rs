@@ -11,6 +11,7 @@ fn stub_assets(name: &str) -> Option<(&'static [u8], &'static str)> {
 
 #[test]
 fn listener_serves_only_the_assets_under_commander() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let server = SpecimenServer::start(Served { assets: stub_assets, theme: Some(b"{}".to_vec()), background: None, scene: Some(b"<p>scene</p>".to_vec()) }).unwrap();
     let get = |target: &str| {
         let mut stream = TcpStream::connect(server.addr).unwrap();

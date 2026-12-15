@@ -32,6 +32,7 @@ fn lead_row(worker: &str, request_id: &str, tool_use_id: &str, seconds_ago: i64)
 
 #[test]
 fn unread_requests_parse_the_lead_inbox_and_skip_forged_senders() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut forged = lead_row("mallory", "perm-3", "toolu_3", 10);
     let text = forged["text"].as_str().unwrap().replace(
         "\"agent_id\":\"mallory\"",
@@ -61,6 +62,7 @@ fn unread_requests_parse_the_lead_inbox_and_skip_forged_senders() {
 
 #[test]
 fn answering_writes_a_lead_response_and_marks_the_request_read() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let config = tempfile::tempdir().unwrap();
     let lead = inbox_path(config.path(), "sess", TEAM_LEAD);
     std::fs::create_dir_all(lead.parent().unwrap()).unwrap();

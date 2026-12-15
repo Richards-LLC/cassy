@@ -11,6 +11,7 @@ use crate::db_branch::*;
 
 #[test]
 fn project_binding_reads_the_generated_skill_file() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let tmp = tempfile::tempdir().unwrap();
     assert!(project_binding(tmp.path()).is_err(), "no skill file records no project");
     let dir = tmp.path().join(".claude/skills/neon-database");
@@ -59,6 +60,7 @@ fn production_login() -> ReadonlyRecord {
 
 #[test]
 fn the_start_line_hands_over_a_private_git_excluded_env_file_for_a_production_project_only() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (tmp, cas_root, worktree) = setup();
     let record = production_login();
     let start_line = || readonly_start_line(tmp.path(), &cas_root, &worktree, TASK);
@@ -93,6 +95,7 @@ fn the_start_line_hands_over_a_private_git_excluded_env_file_for_a_production_pr
 /// production branch is the one it was made for.
 #[test]
 fn a_cached_login_is_not_handed_over_without_a_matching_explicit_production_branch() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (tmp, cas_root, worktree) = setup();
     save_readonly(&cas_root, &production_login()).unwrap();
     let env = worktree.join(READONLY_ENV_FILE);
@@ -123,6 +126,7 @@ fn a_cached_login_is_not_handed_over_without_a_matching_explicit_production_bran
 /// next start of the same task hands the login over with no supervisor request.
 #[test]
 fn a_start_before_the_login_exists_says_so_and_a_restart_picks_it_up() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (tmp, cas_root, worktree) = setup();
     write_neon_skill(tmp.path(), PRODUCTION_ROW);
     let env = worktree.join(READONLY_ENV_FILE);
@@ -145,6 +149,7 @@ const DEV_ROWS: &str = "| **production branchId** | `br-prod` (name: `main`) |\n
 /// alone, and so is a task that already ended.
 #[tokio::test]
 async fn a_task_start_gets_one_dev_branch_that_the_close_teardown_deletes() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (tmp, cas_root, worktree) = setup();
     let neon = neon();
     let fulfil_all = |ended: &'static str| {
@@ -195,6 +200,7 @@ async fn a_task_start_gets_one_dev_branch_that_the_close_teardown_deletes() {
 #[tokio::test]
 async fn cas_878f_a_shared_role_login_is_remade_though_neonctl_cannot_pick_between_two_roles() {
     use std::os::unix::fs::PermissionsExt as _;
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (tmp, cas_root, worktree) = setup();
     let program = tmp.path().join("neonctl");
     std::fs::write(

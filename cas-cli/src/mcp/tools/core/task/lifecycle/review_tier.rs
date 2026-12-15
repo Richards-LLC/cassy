@@ -103,6 +103,10 @@ fn enforces_the_rules(path: &str) -> bool {
         || path == "cas-cli/src/ops/delivery_host.rs"
         || path == "crates/cas-delivery/src/host.rs"
         || path == "crates/cas-delivery/src/peer_ask_gate.rs"
+        || path == "crates/cas-delivery/src/phase_outcome.rs"
+        || path == "crates/cas-delivery/src/model_eval.rs"
+        || path == "crates/cas-delivery/src/epic_design_review.rs"
+        || path == "cas-cli/src/epic_design_review.rs"
         || path == "crates/cas-workflow/src/host.rs"
         || path == "crates/cas-workflow/src/qa_batch/release_close.rs"
         || path == "crates/cas-workflow/src/factory_worker_check.rs"
@@ -263,6 +267,10 @@ mod tests {
             "cas-cli/src/ops/delivery_host.rs",
             "crates/cas-delivery/src/host.rs",
             "crates/cas-delivery/src/peer_ask_gate.rs",
+            "crates/cas-delivery/src/phase_outcome.rs",
+            "crates/cas-delivery/src/model_eval.rs",
+            "crates/cas-delivery/src/epic_design_review.rs",
+            "cas-cli/src/epic_design_review.rs",
             "crates/cas-factory-ops/build.rs",
             "crates/cas-factory-ops/src/gates/declarations.rs",
             "crates/cas-factory-ops/src/worktree/git/porcelain.rs",

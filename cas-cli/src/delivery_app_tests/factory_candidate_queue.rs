@@ -352,6 +352,7 @@ async fn refused_requests_name_why_and_queue_nothing() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_sandbox_never_runs_a_proc_self_path() {
+    let _env = TestEnvGuard::temp_home();
     let command = sandboxed_builder_command(Path::new("/proc/self/exe")).unwrap();
     let args: Vec<_> = command.get_args().collect();
     let separator = args.iter().position(|arg| *arg == "--").unwrap();

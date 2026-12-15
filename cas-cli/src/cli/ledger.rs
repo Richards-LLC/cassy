@@ -1382,6 +1382,11 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-delivery/src/host.rs", "guard"),
     // Explicit peer merge holds.
     ("crates/cas-delivery/src/peer_ask_gate.rs", "merge gate"),
+    // Phase outcomes and model proof bind close and merge; design review pauses staffing.
+    ("crates/cas-delivery/src/phase_outcome.rs", "close gate"),
+    ("crates/cas-delivery/src/model_eval.rs", "close gate"),
+    ("crates/cas-delivery/src/epic_design_review.rs", "guard"),
+    ("cas-cli/src/epic_design_review.rs", "guard"),
     (".claude/rules/", "rule"),
     // Git treats a directory pathspec and its sibling Rust file separately.
     ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", "close gate"),
@@ -1775,6 +1780,10 @@ mod tests {
             ("cas-cli/src/ops/delivery_host.rs", Some("guard delivery_host")),
             ("crates/cas-delivery/src/host.rs", Some("guard host")),
             ("crates/cas-delivery/src/peer_ask_gate.rs", Some("merge gate")),
+            ("crates/cas-delivery/src/phase_outcome.rs", Some("close gate")),
+            ("crates/cas-delivery/src/model_eval.rs", Some("close gate")),
+            ("crates/cas-delivery/src/epic_design_review.rs", Some("guard epic_design_review")),
+            ("cas-cli/src/epic_design_review.rs", Some("guard epic_design_review")),
             ("crates/cas-delivery/src/epic_eta.rs", None),
             ("crates/cas-factory-ops/build.rs", Some("guard build")),
             ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),

@@ -69,6 +69,7 @@ fn pair_browsers(hub_root: &Path) {
 /// could not look; a supervisor may set from it once, inside 30 minutes.
 #[test]
 fn set_only_from_a_preview_inside_thirty_minutes() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let themes = Themes::new(temp.path());
     pair_browsers(temp.path());
@@ -125,6 +126,7 @@ fn set_only_from_a_preview_inside_thirty_minutes() {
 /// like css each is set only from a preview that was photographed.
 #[test]
 fn the_example_scenes_preview_as_written_and_are_never_set_unseen() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
     let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
 
@@ -147,6 +149,7 @@ fn the_example_scenes_preview_as_written_and_are_never_set_unseen() {
 
 #[test]
 fn library_apply_requires_a_matching_preview_on_this_machine() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let source_dir = tempfile::tempdir().unwrap();
     let target_dir = tempfile::tempdir().unwrap();
     let source = Themes::new(source_dir.path());
@@ -190,6 +193,7 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
 /// revert returns to the theme before.
 #[test]
 fn revert_goes_back_one_step_for_everyone_but_workers() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let themes = Themes::new(temp.path());
     let by = |key: &str| SetRequest { colourway: Some(key.into()), intent: Some("requested".into()), ..SetRequest::default() };

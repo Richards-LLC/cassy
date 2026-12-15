@@ -379,12 +379,85 @@ impl SyncQueue {
     ) -> Result<(), CasError> {
         let local = crate::cloud::resolve_canonical_id(&self.cas_dir);
         let conn = self.conn.lock().unwrap();
-        if let Some(local) = local.as_deref() {
+        Self::enqueue_authored(
+            &conn,
+            local.as_deref(),
+            entity_type,
+            entity_id,
+            operation,
+            payload,
+            team_id,
+            project_id,
+        )
+    }
+
+    /// Queue an entry upsert for each of `team_ids` ("" is the personal
+    /// queue) only while the stored row still has `revision` and `archived`.
+    /// The check and the queue writes share one write transaction, so an
+    /// edit, archive or delete that committed after the payload was read
+    /// keeps its own queued operation. Returns whether the rows were queued.
+    pub fn enqueue_entry_upsert_if_current(
+        &self,
+        entity_id: &str,
+        revision: DateTime<Utc>,
+        archived: bool,
+        payload: &str,
+        team_ids: &[&str],
+    ) -> Result<bool, CasError> {
+        let local = crate::cloud::resolve_canonical_id(&self.cas_dir);
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let stored = tx
+            .query_row(
+                "SELECT created, updated_at, archived FROM entries WHERE id = ?1",
+                params![entity_id],
+                |row| {
+                    Ok((
+                        cas_store::SqliteStore::entry_revision(
+                            &row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?.as_deref(),
+                        ),
+                        row.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if stored != Some((revision, archived)) {
+            return Ok(false);
+        }
+        for team_id in team_ids {
+            Self::enqueue_authored(
+                &tx,
+                local.as_deref(),
+                EntityType::Entry,
+                entity_id,
+                SyncOperation::Upsert,
+                Some(payload),
+                team_id,
+                None,
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_authored(
+        conn: &Connection,
+        local: Option<&str>,
+        entity_type: EntityType,
+        entity_id: &str,
+        operation: SyncOperation,
+        payload: Option<&str>,
+        team_id: &str,
+        project_id: Option<&str>,
+    ) -> Result<(), CasError> {
+        if let Some(local) = local {
             let scope_is_global = payload
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                 .is_some_and(|value| value.get("scope").and_then(|v| v.as_str()) == Some("global"));
             if !scope_is_global {
-                let origin = Self::queued_origin(&conn, entity_type, entity_id, payload);
+                let origin = Self::queued_origin(conn, entity_type, entity_id, payload);
                 let foreign_target =
                     project_id.is_some_and(|id| !crate::cloud::project_ids_match(id, local));
                 if foreign_target
@@ -392,13 +465,13 @@ impl SyncQueue {
                         origin == "unknown" || !crate::cloud::project_ids_match(origin, local)
                     })
                 {
-                    Self::record_unauthored_skip(&conn)?;
+                    Self::record_unauthored_skip(conn)?;
                     return Ok(());
                 }
             }
         }
         upsert_queue_row(
-            &conn,
+            conn,
             entity_type,
             entity_id,
             operation,

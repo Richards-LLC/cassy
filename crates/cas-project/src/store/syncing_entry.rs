@@ -64,51 +64,62 @@ impl SyncingEntryStore {
 
     /// Queue the row as committed, whether or not it is archived by now.
     fn queue_persisted(&self, id: &str) -> Result<()> {
-        let persisted = self.inner.get(id).or_else(|_| self.inner.get_archived(id))?;
+        let persisted = self
+            .inner
+            .get(id)
+            .or_else(|_| self.inner.get_archived(id))?;
         self.queue_upsert(&persisted);
         Ok(())
     }
 
     fn queue_upsert(&self, entry: &Entry) {
+        self.queue_upsert_at(entry, None);
+    }
+
+    /// With a `revision`, the rows are queued only while the stored entry
+    /// still has that revision and archive state, so a later edit, archive or
+    /// delete keeps its own queued operation.
+    fn queue_upsert_at(&self, entry: &Entry, revision: Option<chrono::DateTime<chrono::Utc>>) {
         if is_user_prompt(entry) {
             let _ = self
                 .queue
                 .drop_queued_pushes_for(EntityType::Entry.as_str(), &entry.id);
             return;
         }
-        // Serialise once — both enqueues share the same payload.
-        let payload = match serde_json::to_string(entry) {
-            Ok(p) => p,
-            Err(_) => return, // Best-effort: skip on serialisation failure.
+        let Ok(payload) = serde_json::to_string(entry) else {
+            return;
         };
 
-        // Personal enqueue is best-effort (historical behaviour). A team-only
+        // Every enqueue is best-effort (historical behaviour). A team-only
         // project never runs the personal push, so a personal row there would
         // wait forever (GH #2920): entries the team may not see stay local.
-        if !self.team_only {
-            let _ = self.queue.enqueue(
-                EntityType::Entry,
-                &entry.id,
-                SyncOperation::Upsert,
-                Some(&payload),
-            );
-        }
-
-        // Team enqueue: opt-in, predicate-gated. Best-effort (let _ = ...)
-        // matches the personal path's historical contract — a SQLite
-        // failure here silently drops the team row, same as it silently
-        // drops the personal row. Symmetric. Propagating the error would
-        // require changing the Store trait signature; out of scope.
-        if let Some(team_id) = self.team_id.as_deref()
-            && eligible_for_team_entry(entry)
-        {
-            let _ = self.queue.enqueue_for_team(
-                EntityType::Entry,
-                &entry.id,
-                SyncOperation::Upsert,
-                Some(&payload),
-                team_id,
-            );
+        let personal = (!self.team_only).then_some("");
+        let team = self
+            .team_id
+            .as_deref()
+            .filter(|_| eligible_for_team_entry(entry));
+        let queues: Vec<&str> = personal.into_iter().chain(team).collect();
+        match revision {
+            Some(revision) => {
+                let _ = self.queue.enqueue_entry_upsert_if_current(
+                    &entry.id,
+                    revision,
+                    entry.archived,
+                    &payload,
+                    &queues,
+                );
+            }
+            None => {
+                for team_id in queues {
+                    let _ = self.queue.enqueue_for_team(
+                        EntityType::Entry,
+                        &entry.id,
+                        SyncOperation::Upsert,
+                        Some(&payload),
+                        team_id,
+                    );
+                }
+            }
         }
     }
 
@@ -206,9 +217,11 @@ impl Store for SyncingEntryStore {
         entry: &Entry,
         expected_updated_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<(chrono::DateTime<chrono::Utc>, Entry)>> {
-        let written = self.inner.update_if_unmodified(entry, expected_updated_at)?;
-        if let Some((_, persisted)) = &written {
-            self.queue_upsert(persisted);
+        let written = self
+            .inner
+            .update_if_unmodified(entry, expected_updated_at)?;
+        if let Some((revision, persisted)) = &written {
+            self.queue_upsert_at(persisted, Some(*revision));
         }
         Ok(written)
     }
@@ -455,13 +468,27 @@ mod tests {
         assert!(revision > entry.created);
         queue.clear().unwrap();
         entry.content = "Stale content".to_string();
-        assert!(store.update_if_unmodified(&entry, entry.created).unwrap().is_none());
+        assert!(
+            store
+                .update_if_unmodified(&entry, entry.created)
+                .unwrap()
+                .is_none()
+        );
         assert!(queue.pending(10, 5).unwrap().is_empty());
         entry.content = "Merged content".to_string();
-        let (merged_at, _) = store.update_if_unmodified(&entry, revision).unwrap().unwrap();
+        let (merged_at, _) = store
+            .update_if_unmodified(&entry, revision)
+            .unwrap()
+            .unwrap();
         let pending = queue.pending(10, 5).unwrap();
         assert_eq!(pending.len(), 1);
-        assert!(pending[0].payload.as_ref().unwrap().contains("Merged content"));
+        assert!(
+            pending[0]
+                .payload
+                .as_ref()
+                .unwrap()
+                .contains("Merged content")
+        );
         assert_eq!(store.recent_timestamp(&entry).unwrap(), merged_at);
         assert_eq!(store.recent_ranked(1).unwrap()[0].0, merged_at);
 
@@ -484,8 +511,10 @@ mod tests {
             .unwrap();
         queue.clear().unwrap();
         entry.content = "Merged as archived".to_string();
-        let (archived_at, persisted) =
-            store.update_if_unmodified(&entry, tiered_at).unwrap().unwrap();
+        let (archived_at, persisted) = store
+            .update_if_unmodified(&entry, tiered_at)
+            .unwrap()
+            .unwrap();
         assert!(persisted.archived);
         let pending = queue.pending(10, 5).unwrap();
         let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
@@ -496,7 +525,12 @@ mod tests {
         // and nothing is queued.
         queue.clear().unwrap();
         entry.content = "Merged after archive".to_string();
-        assert!(store.update_if_unmodified(&entry, archived_at).unwrap().is_none());
+        assert!(
+            store
+                .update_if_unmodified(&entry, archived_at)
+                .unwrap()
+                .is_none()
+        );
         assert!(queue.pending(10, 5).unwrap().is_empty());
     }
 
@@ -538,6 +572,53 @@ mod tests {
         let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
         assert!(payload.archived);
         assert_eq!(payload.content, archived.content);
+    }
+
+    #[test]
+    fn delayed_merge_enqueue_keeps_a_later_archive_or_delete_queued() {
+        let (temp, store) = create_test_store();
+        let queue = SyncQueue::open(temp.path()).unwrap();
+        let later: [(
+            &str,
+            fn(&SyncingEntryStore, &str) -> Result<()>,
+            SyncOperation,
+        ); 2] = [
+            (
+                "merge-then-archive",
+                |s, id| s.archive(id),
+                SyncOperation::Upsert,
+            ),
+            (
+                "merge-then-delete",
+                |s, id| s.delete(id),
+                SyncOperation::Delete,
+            ),
+        ];
+        for (id, commit_later, queued_op) in later {
+            let mut entry = Entry::new(id.into(), "Original".into());
+            store.add(&entry).unwrap();
+            queue.clear().unwrap();
+
+            entry.content = "Merged".into();
+            let read_at = store.recent_timestamp(&entry).unwrap();
+            let (merged_at, merged) = store
+                .inner
+                .update_if_unmodified(&entry, read_at)
+                .unwrap()
+                .unwrap();
+            commit_later(&store, id).unwrap();
+            store.queue_upsert_at(&merged, Some(merged_at));
+
+            let pending = queue.pending(10, 5).unwrap();
+            assert_eq!(pending.len(), 1, "{id}");
+            assert_eq!(pending[0].operation, queued_op, "{id}");
+            if let Some(payload) = pending[0].payload.as_deref() {
+                assert!(
+                    serde_json::from_str::<Entry>(payload).unwrap().archived,
+                    "{id}"
+                );
+            }
+        }
     }
 
     #[test]

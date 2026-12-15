@@ -161,7 +161,16 @@ pub use cas_workflow::task_ownership;
 pub use cas_delivery::task_simulators;
 pub use cas_delivery::db_branch;
 pub use cas_delivery::deliverable;
-pub use cas_hooks as hooks;
+/// `cas_hooks`, plus the provenance writer only this application's PTY
+/// delivery may call.
+pub mod hooks {
+    pub use cas_hooks::*;
+
+    pub mod delivery_provenance {
+        pub use cas_hooks::delivery_provenance::{consume, origin_for_source};
+        pub(crate) use crate::ops::delivery_provenance::register;
+    }
+}
 pub(crate) use cas_delivery::issue_intake;
 pub use cas_workflow::issue_reconcile;
 pub mod hub;

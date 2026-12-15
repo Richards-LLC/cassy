@@ -1,9 +1,12 @@
 //! Application services and data used across the hook boundary.
 //!
 //! The `cas` application owns the CLI, the MCP services and the factory
-//! daemon, which all depend on this crate. It installs one [`HooksHost`] when
-//! its library loads; the hook handlers reach those services through the
-//! wrappers here.
+//! daemon. It is the only package allowed to depend on this crate
+//! (`sole-dependents` in `scripts/crate-architecture-policy.toml`), and it
+//! installs one [`HooksHost`] when its library loads, before `main` runs. The
+//! host decides operator classification, process ownership and agent
+//! registration, so a second, different host is refused. The hook handlers
+//! reach those services through the wrappers here.
 //!
 //! A unit test here has no `cas` application. A path that reaches the host
 //! panics; test it from `cas-cli/src/hooks_app_tests` instead.
@@ -25,9 +28,22 @@ use std::sync::OnceLock;
 
 static HOST: OnceLock<&'static dyn HooksHost> = OnceLock::new();
 
-/// Install the application's host. The first install wins.
+/// Install the application's host. Installing the same host again is a
+/// no-op.
+///
+/// # Panics
+///
+/// When a different host is already installed.
 pub fn install(host: &'static dyn HooksHost) {
-    let _ = HOST.set(host);
+    install_once(&HOST, host);
+}
+
+fn install_once<T: ?Sized>(cell: &OnceLock<&'static T>, host: &'static T) {
+    let installed = *cell.get_or_init(|| host);
+    assert!(
+        std::ptr::addr_eq(installed, host),
+        "cas-hooks host already installed; a second, different host is refused"
+    );
 }
 
 /// The installed host.
@@ -357,4 +373,20 @@ pub(super) async fn install_proxy_policy(engine: &ProxyEngine, config: &ProxyCon
 #[cfg(feature = "mcp-proxy")]
 pub(super) fn read_proxy_catalog_cache(root: &Path) -> io::Result<Vec<u8>> {
     host().read_proxy_catalog_cache(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "a second, different host is refused")]
+    fn a_second_different_host_is_refused() {
+        static CELL: OnceLock<&'static u8> = OnceLock::new();
+        static FIRST: u8 = 1;
+        static SECOND: u8 = 2;
+        install_once(&CELL, &FIRST);
+        install_once(&CELL, &FIRST);
+        install_once(&CELL, &SECOND);
+    }
 }

@@ -97,6 +97,7 @@ fn enforces_the_rules(path: &str) -> bool {
         // Its path before the cas-hooks crate, which diffs spanning the move still name.
         || path.starts_with("cas-cli/src/hooks/")
         || path == "cas-cli/src/ops/hooks_adapter.rs"
+        || path == "cas-cli/src/ops/delivery_provenance.rs"
         || path == "cas-cli/src/ops/factory_ops_host.rs"
         || path == "crates/cas-factory-ops/build.rs"
         || path.starts_with("crates/cas-factory-ops/src/gates/")
@@ -268,6 +269,7 @@ mod tests {
             "crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs",
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
             "cas-cli/src/ops/hooks_adapter.rs",
+            "cas-cli/src/ops/delivery_provenance.rs",
             "cas-cli/src/ops/workflow_host.rs",
             "crates/cas-workflow/src/host.rs",
             "crates/cas-workflow/src/qa_batch/release_close.rs",

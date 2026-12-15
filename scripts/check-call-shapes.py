@@ -3,7 +3,7 @@
 
 The single implementation of the call-shape lint (cas-043b). It scans
 - every builtin file `include_str!`-ed by crates/cas-runtime/src/builtins.rs and
-  cas-cli/src/maintenance_jobs.rs (skills, agents, jobs, every flavor), and
+  crates/cas-delivery/src/maintenance_jobs.rs (skills, agents, jobs, every flavor), and
 - runtime Rust templates in cas-cli/src and crates/*/src, test code excluded,
 for `tool action=name key=value ...` calls. Each call must name an accepted
 action, only published fields, and the fields its handler requires.
@@ -154,7 +154,7 @@ def sources(root: Path) -> list[tuple[str, str]]:
     # The runtime crate's catalog reaches the assets in cas-cli/src/builtins/
     # through ../../../; a pre-split checkout keeps the catalog in cas-cli/src.
     for catalog in ("crates/cas-runtime/src/builtins.rs", "cas-cli/src/builtins.rs",
-                    "cas-cli/src/maintenance_jobs.rs"):
+                    "crates/cas-delivery/src/maintenance_jobs.rs"):
         if (root / catalog).is_file():
             for include in re.findall(r'include_str!\(\s*"([^"]*builtins/[^"]+)"', (root / catalog).read_text()):
                 path = os.path.normpath(Path(catalog).parent / include)

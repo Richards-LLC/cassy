@@ -1,5 +1,4 @@
 use super::*;
-use crate::hub::factory_hooks::HubOpsHooks;
 use crate::hub::factory_wire::{OperatorReplyPayload, OperatorTurnKind};
 
 // The parity case uses the same private hub fixture and calls MCP independently.
@@ -33,7 +32,7 @@ async fn operations_request_merge_reuses_message_send() {
     let rows = fixture.queued();
     assert_eq!(rows.len(), 1, "exactly one supervisor message: {rows:?}");
     let hub = &rows[0];
-    let expected_text = Application::request_merge_text(
+    let expected_text = ops_host().request_merge_text(
         OPS_TASK,
         "Ship the ops facade",
         Some("factory/swift-lark-3-cas-ops1"),
@@ -649,11 +648,11 @@ async fn operations_focus_epic_inverse() {
     let fixture = ops_fixture(operate_scopes());
     add_epic(&fixture, "cas-epa1");
     add_epic(&fixture, "cas-epa2");
-    let metadata_path = Application::metadata_path(OPS_SESSION);
+    let metadata_path = factory_test_host().metadata_path(OPS_SESSION);
     std::fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
-    let metadata = Application::create_metadata(OPS_SESSION, 12345, "supervisor", &[], None, None, None);
+    let metadata = factory_test_host().create_metadata(OPS_SESSION, 12345, "supervisor", &[], None, None, None);
     std::fs::write(&metadata_path, serde_json::to_string_pretty(&metadata).unwrap()).unwrap();
-    let pinned = || Application::pinned_epic(OPS_SESSION);
+    let pinned = || ops_host().pinned_epic(OPS_SESSION);
 
     // No pin -> pin: the inverse clears, expecting the new pin.
     let (status, body) = fixture
@@ -895,7 +894,7 @@ async fn operations_worker_generation_stale() {
     }
     assert!(fixture.spawn_queue().is_empty(), "a stale operation queues nothing");
     assert_eq!(
-        Application::worker_holds(OPS_SESSION)
+        factory_test_host().worker_holds(OPS_SESSION)
             .unwrap_or_default()
             .len(),
         0,

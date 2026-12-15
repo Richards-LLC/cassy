@@ -576,7 +576,12 @@ fn journey_traffic(project_root: &Path, registry_path: &str, days: u32, write: b
     let hub = crate::hub::HubRuntimePaths::default_for_user()?;
     let ledger_path = hub.root().join(crate::hub::usage::USAGE_FILE);
     let ledger = crate::hub::usage::read_ledger(hub.root())?.unwrap_or_default();
-    let report = crate::qa_traffic::report(&registry, &ledger, chrono::Utc::now().date_naive(), days);
+    let today = chrono::Utc::now().date_naive();
+    let report = crate::qa_traffic::report(&registry, crate::qa_traffic::JourneyTotals {
+        today,
+        window_days: days,
+        counts: crate::hub::usage::journey_totals(&ledger, today, days),
+    });
     if write {
         std::fs::write(&path, crate::qa_traffic::apply(&text, &report)?)
             .with_context(|| format!("write {}", path.display()))?;

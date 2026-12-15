@@ -1,19 +1,16 @@
-//! Bind QA workflows to factory sessions, delivery gates and Commander usage.
-use std::collections::{BTreeMap, HashSet};
+//! Bind QA workflows to factory sessions and delivery gates.
+use std::collections::HashSet;
 use std::path::Path;
 
 use cas_types::{Agent, Task, VerificationDispatch};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 
 use super::workflow_host::Host;
 use crate::hooks::handlers::handlers_events::{codemap, docs_freshness::Measurement};
-use crate::hub::usage;
 use crate::mcp::tools::core::task::{close_refusal, lifecycle};
 use crate::mcp::tools::service::{factory_ops, worker_liveness};
 use crate::qa_impact::io::ImpactHooks;
-use crate::qa_ledger::Application;
 use crate::qa_post_release::PostReleaseHooks;
-use crate::qa_traffic::TrafficHooks;
 use crate::qa_walk_progress::WalkHooks;
 use crate::quality_ledger::QualityHooks;
 use crate::ui::factory;
@@ -70,44 +67,6 @@ impl WalkHooks for Host {
             observed.state,
             Liveness::WaitingForInput | Liveness::AwaitingFirstPrompt
         )
-    }
-}
-
-impl TrafficHooks for Application {
-    type Ledger = usage::UsageLedger;
-
-    fn journey_totals(
-        &self,
-        ledger: &Self::Ledger,
-        today: NaiveDate,
-        window_days: u32,
-    ) -> BTreeMap<String, u64> {
-        usage::journey_totals(ledger, today, window_days)
-    }
-
-    #[cfg(test)]
-    fn record_usage(
-        &self,
-        ledger: &mut Self::Ledger,
-        device: &str,
-        day: &str,
-        counts: &[(&str, &str, u64)],
-    ) {
-        let actions = counts
-            .iter()
-            .map(|&(action, journey, count)| {
-                (
-                    action.to_owned(),
-                    usage::UsageCount {
-                        journey: journey.to_owned(),
-                        count,
-                    },
-                )
-            })
-            .collect();
-        ledger
-            .devices
-            .insert(device.to_owned(), [(day.to_owned(), actions)].into());
     }
 }
 

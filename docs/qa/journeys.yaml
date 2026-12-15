@@ -4769,7 +4769,7 @@ journeys:
   - cas-cli/src/ui/factory/director/supervisor_stall_tests.rs
   - cas-cli/src/ui/factory/app/pending_delivery_tests.rs
   - crates/cas-workflow/src/supervisor_auto_clear.rs
-  - cas-cli/src/factory_context_reset.rs
+  - crates/cas-delivery/src/factory_context_reset.rs
   - crates/cas-workflow/src/finding_triage.rs
   - crates/cas-workflow/src/supervisor_message_wakes.rs
   - crates/cas-workflow/src/cloud/peer_mailbox.rs
@@ -4833,9 +4833,9 @@ journeys:
   - cas-cli/src/mcp/tools/core/task/rebind.rs
   - crates/cas-factory-ops/src/qa_evidence.rs
   - crates/cas-factory-ops/src/qa_evidence/**
-  - cas-cli/src/deliverable/capture.rs
-  - cas-cli/src/deliverable/capture/journeys.rs
-  - cas-cli/src/deliverable/pairs.rs
+  - crates/cas-delivery/src/deliverable/capture.rs
+  - crates/cas-delivery/src/deliverable/capture/journeys.rs
+  - crates/cas-delivery/src/deliverable/pairs.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/**
   - cas-cli/src/mcp/tools/core/task/recover_delivery.rs
@@ -4914,7 +4914,7 @@ journeys:
   - cas-cli/src/mcp/tools/service/coordination_external_work.rs
   - cas-cli/src/mcp/tools/service/factory_ops.rs
   - cas-cli/src/mcp/tools/service/factory_ops/**
-  - cas-cli/src/factory_auth_health.rs
+  - crates/cas-delivery/src/factory_auth_health.rs
   - crates/cas-workflow/src/finding_triage.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs
@@ -5341,7 +5341,7 @@ journeys:
   - commander_runtime
   - commander_dependencies
   owners:
-  - cas-cli/src/peer_ask_gate.rs
+  - crates/cas-delivery/src/peer_ask_gate.rs
   - crates/cas-workflow/src/supervisor_notices.rs
   - cas-cli/src/hooks/handlers/handlers_events/message_display.rs
   - cas-cli/src/mcp/tools/core/task/block_hold.rs
@@ -5743,7 +5743,7 @@ journeys:
   - cas-cli/src/hub/scene_wrapper.html
   - hub-web/e2e/scene-sandbox.spec.ts
   - cas-cli/src/hub/visual_pages.rs
-  - cas-cli/src/theme/capture.rs
+  - crates/cas-delivery/src/theme/capture.rs
   - hub-web/scenes/claw-clip.html
   - hub-web/scenes/rain-walk.html
   - hub-web/test/scene-channel.ts
@@ -5756,10 +5756,10 @@ journeys:
   - hub-web/e2e/journeys/theme-double.ts
   - hub-web/e2e/journeys/theme-library-seeds.ts
   - cas-cli/src/hub/theme_routes.rs
-  - cas-cli/src/theme/library.rs
-  - cas-cli/src/theme/store.rs
-  - cas-cli/src/theme/store/autosave.rs
-  - cas-cli/src/theme/ops.rs
+  - crates/cas-delivery/src/theme/library.rs
+  - crates/cas-delivery/src/theme/store.rs
+  - crates/cas-delivery/src/theme/store/autosave.rs
+  - crates/cas-delivery/src/theme/ops.rs
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/viewport.ts
   - hub-web/e2e/journeys/themeability.journey.ts

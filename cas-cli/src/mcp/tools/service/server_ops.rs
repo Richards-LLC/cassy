@@ -6,37 +6,157 @@
 //! "what is listening and who started it" without `ps`/`lsof` archaeology.
 
 use crate::mcp::tools::service::imports::*;
-use crate::mcp::tools::Application;
+use crate::mcp::tools::{Application, HostValue};
 use std::{io, path::Path};
 
-/// Keep the registry's original records (including process fingerprints) intact
-/// between lookup, authorization and stop.
-pub(crate) trait ServerRegistryHooks {
-    type Record;
-    type Spec;
-    type State;
-    type Liveness;
-    type StopOutcome;
-
-    fn find(root: &Path, handle: &str) -> io::Result<Option<Self::Record>>;
-    fn list(root: &Path) -> io::Result<Vec<Self::Record>>;
-    fn refresh(root: &Path) -> io::Result<Vec<Self::Record>>;
-    fn prune_history(root: &Path, records: &[Self::Record]) -> io::Result<usize>;
-    fn start(root: &Path, spec: &Self::Spec) -> io::Result<Self::Record>;
-    fn stop(root: &Path, record: &Self::Record) -> io::Result<Self::StopOutcome>;
-    fn liveness(record: &Self::Record) -> Self::Liveness;
-    fn listening_ports(record: &Self::Record) -> Vec<u16>;
-    fn live_descendant_count(record: &Self::Record) -> usize;
-
-    #[cfg(test)]
-    fn write_record(root: &Path, record: &Self::Record) -> io::Result<()>;
+/// Lifecycle state of a registry entry. `Running` is a claim about the last
+/// observation; resolve [`ServerLiveness`] before acting on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerState {
+    Running,
+    Stopped,
+    Dead,
 }
 
-type RegisteredServer = <Application as ServerRegistryHooks>::Record;
-type ServerSpec = <Application as ServerRegistryHooks>::Spec;
-type ServerState = <Application as ServerRegistryHooks>::State;
-type ServerLiveness = <Application as ServerRegistryHooks>::Liveness;
-type StopOutcome = <Application as ServerRegistryHooks>::StopOutcome;
+impl ServerState {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ServerState::Running => "running",
+            ServerState::Stopped => "stopped",
+            ServerState::Dead => "dead",
+        }
+    }
+}
+
+/// Live verdict on a record's pid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerLiveness {
+    Live,
+    Gone,
+    Replaced,
+    Unverifiable,
+}
+
+/// A registered server, carried intact (including its process fingerprints
+/// and the host's Docker workload) between lookup, authorization and stop.
+#[derive(Debug, Clone)]
+pub(crate) struct RegisteredServer {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub cwd: std::path::PathBuf,
+    pub pid: u32,
+    pub pgid: Option<u32>,
+    pub process_group_scope: Option<u32>,
+    pub pid_starttime: Option<u64>,
+    pub expected_port: Option<u16>,
+    pub owner_task: Option<String>,
+    pub owner_worker: Option<String>,
+    pub owner_agent_id: Option<String>,
+    pub factory_session: Option<String>,
+    pub shared: bool,
+    pub cgroup: Option<std::path::PathBuf>,
+    pub log_path: Option<std::path::PathBuf>,
+    pub docker: Option<HostValue>,
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub state: ServerState,
+    pub ended_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub ended_detail: Option<String>,
+}
+
+/// What `server_start` asks the host to launch.
+#[derive(Debug, Clone)]
+pub(crate) struct ServerSpec {
+    pub name: String,
+    pub command: String,
+    pub cwd: std::path::PathBuf,
+    pub expected_port: Option<u16>,
+    pub owner_task: Option<String>,
+    pub owner_worker: Option<String>,
+    pub factory_session: Option<String>,
+    pub owner_agent_id: Option<String>,
+    pub shared: bool,
+}
+
+/// Result of a stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StopOutcome {
+    Stopped { pid: u32, ports: Vec<u16> },
+    AlreadyGone,
+    RefusedUnverified(ServerLiveness),
+}
+
+/// The process work behind the server registry.
+pub(crate) trait ServerRegistryHooks: Send + Sync {
+    fn find(&self, root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>>;
+    fn list(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
+    fn refresh(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
+    fn prune_history(&self, root: &Path, records: &[RegisteredServer]) -> io::Result<usize>;
+    fn start(&self, root: &Path, spec: &ServerSpec) -> io::Result<RegisteredServer>;
+    fn stop(&self, root: &Path, record: &RegisteredServer) -> io::Result<StopOutcome>;
+    fn liveness(&self, record: &RegisteredServer) -> ServerLiveness;
+    fn listening_ports(&self, record: &RegisteredServer) -> Vec<u16>;
+    fn live_descendant_count(&self, record: &RegisteredServer) -> usize;
+
+    #[cfg(test)]
+    fn write_record(&self, root: &Path, record: &RegisteredServer) -> io::Result<()>;
+}
+
+static HOST: std::sync::OnceLock<&'static dyn ServerRegistryHooks> = std::sync::OnceLock::new();
+
+/// Install the application's server registry. The first install wins.
+pub(crate) fn install(host: &'static dyn ServerRegistryHooks) {
+    let _ = HOST.set(host);
+}
+
+fn host() -> &'static dyn ServerRegistryHooks {
+    *HOST
+        .get()
+        .expect("Cassy server registry host is not installed")
+}
+
+impl Application {
+    pub(crate) fn find(root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>> {
+        host().find(root, handle)
+    }
+
+    pub(crate) fn list(root: &Path) -> io::Result<Vec<RegisteredServer>> {
+        host().list(root)
+    }
+
+    pub(crate) fn refresh(root: &Path) -> io::Result<Vec<RegisteredServer>> {
+        host().refresh(root)
+    }
+
+    pub(crate) fn prune_history(root: &Path, records: &[RegisteredServer]) -> io::Result<usize> {
+        host().prune_history(root, records)
+    }
+
+    pub(crate) fn start(root: &Path, spec: &ServerSpec) -> io::Result<RegisteredServer> {
+        host().start(root, spec)
+    }
+
+    pub(crate) fn stop(root: &Path, record: &RegisteredServer) -> io::Result<StopOutcome> {
+        host().stop(root, record)
+    }
+
+    pub(crate) fn liveness(record: &RegisteredServer) -> ServerLiveness {
+        host().liveness(record)
+    }
+
+    pub(crate) fn listening_ports(record: &RegisteredServer) -> Vec<u16> {
+        host().listening_ports(record)
+    }
+
+    pub(crate) fn live_descendant_count(record: &RegisteredServer) -> usize {
+        host().live_descendant_count(record)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn write_record(root: &Path, record: &RegisteredServer) -> io::Result<()> {
+        host().write_record(root, record)
+    }
+}
 
 const DEFAULT_SERVER_LIST_LIMIT: usize = 20;
 const MAX_SERVER_LIST_LIMIT: usize = 50;

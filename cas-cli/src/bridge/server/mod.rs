@@ -23,12 +23,21 @@ use crate::bridge::server::sse::handle_session_events_sse_request;
 use crate::bridge::server::types::{
     Health, ServeInfo, SessionListJson, StartFactoryRequest, session_json,
 };
-use crate::cli::bridge::ServeArgs;
-use crate::cli::{Cli, ListArgs};
+pub use crate::ops::bridge::serve;
 
 const STATUS_CACHE_TTL_MS: u64 = 250;
 
-pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
+pub(crate) struct ServerOptions {
+    pub bind: String,
+    pub port: u16,
+    pub cas_root: Option<std::path::PathBuf>,
+    pub token: Option<String>,
+    pub no_auth: bool,
+    pub cors_allow_origin: Option<String>,
+    pub json: bool,
+}
+
+pub(crate) fn run(args: ServerOptions) -> Result<()> {
     use std::io::Write;
 
     let token = if args.no_auth {
@@ -36,7 +45,6 @@ pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
     } else {
         Some(
             args.token
-                .clone()
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         )
     };
@@ -53,7 +61,7 @@ pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
     let base_url = format!("http://{}:{}", args.bind, port);
     let info = ServeInfo {
         schema_version: 1,
-        bind: args.bind.clone(),
+        bind: args.bind,
         port,
         base_url: base_url.clone(),
         cas_root: args
@@ -64,7 +72,7 @@ pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
         auth_enabled: !args.no_auth,
     };
 
-    if cli.json {
+    if args.json {
         // One line JSON so callers can read a single line from stdout.
         println!("{}", serde_json::to_string(&info)?);
         let _ = std::io::stdout().flush();
@@ -83,8 +91,8 @@ pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
     crate::server_signals::ignore_sigpipe_for_server();
 
     let shutdown = Arc::new(AtomicBool::new(false));
-    let cors = args.cors_allow_origin.as_deref().map(|s| s.to_string());
-    let fallback_cas_root = args.cas_root.clone();
+    let cors = args.cors_allow_origin;
+    let fallback_cas_root = args.cas_root;
 
     // Cache only the expensive aggregated status endpoint.
     let status_cache: std::sync::Mutex<
@@ -199,39 +207,33 @@ pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
                 let mut sessions = crate::ui::factory::SessionManager::new().list_sessions()?;
 
                 // Parse query params
-                let mut filters = ListArgs::default();
+                let mut name = None;
+                let mut project_dir = None;
+                let mut attachable_only = false;
+                let mut running_only = false;
                 for pair in query_str.split('&').filter(|s| !s.is_empty()) {
                     let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
                     let v = url_decode(v);
                     match k {
-                        "name" if !v.is_empty() => filters.name = Some(v),
-                        "project_dir" if !v.is_empty() => {
-                            filters.project_dir = Some(std::path::PathBuf::from(v))
-                        }
-                        "attachable_only" => filters.attachable_only = v == "1" || v == "true",
-                        "running_only" => filters.running_only = v == "1" || v == "true",
+                        "name" if !v.is_empty() => name = Some(v),
+                        "project_dir" if !v.is_empty() => project_dir = Some(v),
+                        "attachable_only" => attachable_only = v == "1" || v == "true",
+                        "running_only" => running_only = v == "1" || v == "true",
                         _ => {}
                     }
                 }
 
-                if filters.running_only {
+                if running_only {
                     sessions.retain(|s| s.is_running);
                 }
-                if filters.attachable_only {
+                if attachable_only {
                     sessions.retain(|s| s.can_attach());
                 }
-                if let Some(ref name) = filters.name {
+                if let Some(ref name) = name {
                     sessions.retain(|s| &s.name == name);
                 }
-                if let Some(ref project_dir) = filters.project_dir {
-                    let project_dir = project_dir.to_string_lossy();
-                    sessions.retain(|s| {
-                        s.metadata
-                            .project_dir
-                            .as_ref()
-                            .map(|p| p == project_dir.as_ref())
-                            .unwrap_or(false)
-                    });
+                if let Some(project_dir) = project_dir {
+                    sessions.retain(|s| s.metadata.project_dir.as_ref() == Some(&project_dir));
                 }
 
                 let out = SessionListJson {

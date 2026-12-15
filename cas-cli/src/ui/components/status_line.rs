@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn warning_styled_uses_ascii_tag_under_c_locale() {
-        let mut env = crate::test_support::TestEnvGuard::with_vars(&[("LC_ALL", "C")]);
+        let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[("LC_ALL", "C")]);
         env.remove("NO_COLOR");
         let mut buf = Vec::new();
         {

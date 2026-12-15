@@ -27,7 +27,7 @@ async fn no_session_recycle_refuses_dead_foreign_workers_cas_35f6() {
         worker.status = status;
         agents.update(&worker).unwrap();
         let req = serde_json::from_value(serde_json::json!({"action":"recycle_worker", "target":worker.name})).unwrap();
-        assert!(service.factory_recycle_worker_in(&crate::ops::fleet::FleetContext::default(), req)
+        assert!(service.factory_recycle_worker_in(&FleetContext::default(), req)
             .await.is_err(), "a no-session caller queued foreign dead-worker recovery: {status:?}");
         assert!(queue.peek(10).unwrap().is_empty());
         assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some(worker.name.as_str()));
@@ -204,7 +204,7 @@ async fn older_factory_daemon_build_is_reported_before_spawn_is_queued_gh_1174()
     .expect("valid spawn request");
 
     let error = service
-        .factory_spawn_workers_in(&crate::ops::fleet::FleetContext::operator(session), req)
+        .factory_spawn_workers_in(&FleetContext::operator(session), req)
         .await
         .expect_err("stale daemon must be rejected before queueing a worker");
     let message = error.to_string();

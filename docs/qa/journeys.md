@@ -854,7 +854,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - **Entry:** `/commander/` at desktop 1280 and phone 390, a supervisor conversation with three live worker registrations
 - **Goal:** see the selected supervisor's workers, tasks, authoritative state and receipt trail alongside epic merge progress without opening raw output
-- **Touches:** `hub-web/src/team-view.ts`, `hub-web/src/progress-model.ts`, `hub-web/src/progress-view.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `crates/cas-runtime/src/worker_process.rs`, `cas-cli/src/mcp/tools/service/factory_ops/worker_git.rs`, `cas-cli/src/ops/bridge.rs`, `cas-cli/src/bridge/server/session.rs`, `cas-cli/src/bridge/server/types.rs`, `crates/cas-pty/src/pty.rs`
+- **Touches:** `hub-web/src/team-view.ts`, `hub-web/src/progress-model.ts`, `hub-web/src/progress-view.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `crates/cas-runtime/src/worker_process.rs`, `cas-cli/src/mcp/tools/service/factory_ops/worker_git.rs`, `cas-cli/src/ops/bridge.rs`, `cas-cli/src/bridge/server/session.rs`, `cas-cli/src/bridge/server/types.rs`, `crates/cas-pty/src/pty.rs`, `crates/cas-factory-ops/src/agent_model.rs`, `cas-cli/src/ops/factory_ops_host.rs`, `cas-cli/src/ops/hooks_adapter.rs`, `cas-cli/src/mcp/tools/service/factory_ops/ui_hooks.rs`, `cas-cli/src/hub/factory_hooks.rs`, `cas-cli/src/hub/factory_wire.rs`
 - **Suite:** `hub-web/e2e/journeys/team.journey.ts`
 - **Gaps:** the protocol double supplies lifecycle events; acceptance additionally compares a read-only real hub with simultaneous factory worker and epic readbacks
 
@@ -882,7 +882,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - **Entry:** `/commander/`, paired Claude or Codex conversation, desktop and 390 px
 - **Goal:** choose a curated command from `/` or the header, confirm destructive actions, and distinguish requested input from observed harness execution
-- **Touches:** `hub-web/src/supervisor-commands.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/connection.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `cas-cli/src/ui/factory/supervisor_commands.rs`, `cas-cli/src/ui/factory/daemon/runtime/supervisor_commands.rs`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `cas-cli/src/hub/auth.rs`
+- **Touches:** `hub-web/src/supervisor-commands.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/connection.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `cas-cli/src/ui/factory/supervisor_commands.rs`, `cas-cli/src/ui/factory/daemon/runtime/supervisor_commands.rs`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `cas-cli/src/hub/auth.rs`, `cas-cli/src/ui/factory/relay_token.rs`, `cas-cli/src/hub/factory_hooks.rs`, `cas-cli/src/hub/factory_wire.rs`
 - **Suite:** `hub-web/e2e/journeys/supervisor-commands.journey.ts`
 - **Gaps:** browser outcomes use protocol doubles. Rust tests enforce the allowlist, lease, confirmation and private receipts; disposable real Claude and Codex probes verify native mappings.
 

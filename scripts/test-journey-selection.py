@@ -314,6 +314,18 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(self.ids('cas-cli/src/hub/' + path),
                                  {'HUB-J13', 'HUB-J14', 'HUB-J27', 'HUB-J29'})
 
+    def test_factory_adapters_select_their_commander_journeys_in_isolation(self):
+        catalog = 'docs/qa/journeys.md'
+        self.write(catalog, (REPO / catalog).read_text())
+        for path, expected in [
+            ('cas-cli/src/ui/factory/relay_token.rs', 'HUB-J27'),
+            ('crates/cas-factory-ops/src/agent_model.rs', 'HUB-J26'),
+            ('cas-cli/src/ops/factory_ops_host.rs', 'HUB-J26'),
+            ('cas-cli/src/ops/hooks_adapter.rs', 'HUB-J26'),
+        ]:
+            with self.subTest(path=path):
+                self.assertIn(expected, self.ids(path))
+
     def test_non_hub_delivery_reads_no_hub_web_source(self):
         # cas-d78a: a Rust-only close spent 30-50 s building a hub-web import graph it never used.
         trace = self.root / 'git.trace'

@@ -1365,6 +1365,10 @@ fn merged_in_window(
 const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/builtins/skills/", "skill"),
     ("cas-cli/src/hooks/", "guard"),
+    ("cas-cli/src/ops/hooks_adapter.rs", "guard"),
+    ("cas-cli/src/ops/factory_ops_host.rs", "guard"),
+    ("crates/cas-factory-ops/build.rs", "guard"),
+    ("crates/cas-factory-ops/src/gates/", "guard"),
     ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", "guard"),
     // Its path before the cas-factory-ops crate, for release ranges that span the move.
     ("cas-cli/src/worktree/git/porcelain.rs", "guard"),
@@ -1753,6 +1757,10 @@ mod tests {
         git_in(repo, &["commit", "-qm", "base", "--allow-empty"]);
         for (path, expected) in [
             ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", Some("guard porcelain")),
+            ("cas-cli/src/ops/hooks_adapter.rs", Some("guard hooks_adapter")),
+            ("cas-cli/src/ops/factory_ops_host.rs", Some("guard factory_ops_host")),
+            ("crates/cas-factory-ops/build.rs", Some("guard build")),
+            ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),
             ("crates/cas-factory-ops/src/worktree/git/branch_ops.rs", None),
             ("cas-cli/src/worktree/git/porcelain.rs", Some("guard porcelain")),
             ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),

@@ -17,6 +17,7 @@
 //! decision so it can no longer drift per call site.
 
 use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_SOURCE_PREFIX, MCP};
+use crate::ui::factory::{DaemonHost, MessageAttribution};
 use cas_mux::{InjectOutcome, SupervisorCli};
 use cas_store::{PromptQueueStore, WakeAttempt};
 use std::path::Path;
@@ -896,9 +897,55 @@ pub(super) fn commander_control_from_message(
     }
 }
 
-// cas-566b: the Commander lane lives in `ops::fleet`, where the hub's
-// structured operations share it; the daemon keeps calling it by these names.
-pub(super) use crate::ops::fleet::{enqueue_commander_message, operator_stamp};
+pub(crate) trait DeliveryHost {
+    type ReplyQueuedAskUnconfirmed: std::fmt::Debug + std::fmt::Display + Send + Sync + 'static;
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_commander_message_with_client_ref(
+        cas_dir: &Path,
+        factory_session: &str,
+        target: &str,
+        text: &str,
+        summary: Option<&str>,
+        urgent: bool,
+        in_reply_to: Option<i64>,
+        client_ref: Option<&str>,
+        attribution: &MessageAttribution,
+    ) -> anyhow::Result<cas_store::EnqueueOutcome>;
+
+    fn operator_stamp(attribution: &MessageAttribution) -> cas_store::OperatorStamp;
+
+    #[cfg(test)]
+    type BridgeStatus;
+
+    #[cfg(test)]
+    fn build_bridge_status(
+        session: &crate::ui::factory::SessionInfo,
+        cas_dir: &Path,
+        activity_limit: usize,
+    ) -> anyhow::Result<Self::BridgeStatus>;
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn enqueue_commander_message(
+    cas_dir: &Path,
+    factory_session: &str,
+    target: &str,
+    text: &str,
+    summary: Option<&str>,
+    urgent: bool,
+    in_reply_to: Option<i64>,
+    attribution: &MessageAttribution,
+) -> anyhow::Result<cas_store::EnqueueOutcome> {
+    DaemonHost::enqueue_commander_message_with_client_ref(
+        cas_dir, factory_session, target, text, summary, urgent, in_reply_to, None, attribution,
+    )
+}
+
+pub(super) fn operator_stamp(attribution: &MessageAttribution) -> cas_store::OperatorStamp {
+    DaemonHost::operator_stamp(attribution)
+}
 
 /// cas-c73d (GH #177): which Claude config dir does this worker's harness run
 /// under, if not the daemon's?
@@ -943,7 +990,7 @@ pub(crate) fn recipient_config_dir(spec: &cas_mux::WorkerSpec) -> Option<String>
 /// is queued but whose ask is unconfirmed is not one.
 pub(super) fn lost_store_to_contention(error: &anyhow::Error) -> bool {
     error
-        .downcast_ref::<crate::ops::fleet::ReplyQueuedAskUnconfirmed>()
+        .downcast_ref::<<DaemonHost as DeliveryHost>::ReplyQueuedAskUnconfirmed>()
         .is_none()
         && error.chain().any(|cause| {
             let sqlite = match cause.downcast_ref::<cas_store::StoreError>() {
@@ -1169,7 +1216,7 @@ impl FactoryDaemon {
         client_ref: Option<&str>,
         attribution: &crate::ui::factory::protocol::MessageAttribution,
     ) -> anyhow::Result<cas_store::EnqueueOutcome> {
-        let outcome = crate::ops::fleet::enqueue_commander_message_with_client_ref(
+        let outcome = DaemonHost::enqueue_commander_message_with_client_ref(
             self.app.cas_dir(),
             &self.session_name,
             target,
@@ -2103,3 +2150,60 @@ fn log_director_delivery_metrics(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
+    let project = tempfile::tempdir().unwrap();
+    let cas_dir = crate::store::init_cas_dir(project.path()).unwrap();
+    let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
+    let ask_id = queue
+        .enqueue_urgent_with_outcome(
+            "supervisor",
+            "operator",
+            "Proceed?",
+            Some("factory-1"),
+            None,
+            None,
+            false,
+            None,
+        )
+        .unwrap()
+        .id();
+    rusqlite::Connection::open(cas_dir.join("cas.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fixture_fail_ack BEFORE UPDATE OF acked_at ON prompt_queue
+             BEGIN SELECT RAISE(ABORT, 'fixture rejects ask confirmation'); END;",
+        )
+        .unwrap();
+
+    let error = enqueue_commander_message(
+        &cas_dir,
+        "factory-1",
+        "supervisor",
+        "Proceed",
+        None,
+        false,
+        Some(ask_id),
+        &MessageAttribution::default(),
+    )
+    .unwrap_err();
+    let queued = queue.peek_all(10).unwrap();
+    assert_eq!(queued.iter().filter(|row| row.target == "supervisor").count(), 1);
+    assert!(
+        queue.queued_prompt(ask_id).unwrap().unwrap().acked_at.is_none()
+    );
+    let marker = error
+        .downcast::<<DaemonHost as DeliveryHost>::ReplyQueuedAskUnconfirmed>()
+        .unwrap();
+
+    // Exercise the same retry predicate with contention both before and after
+    // a durable enqueue. The marker must take precedence over a busy cause.
+    let busy = anyhow::Error::new(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        None,
+    ));
+    assert!(lost_store_to_contention(&busy));
+    assert!(!lost_store_to_contention(&busy.context(marker)));
+}

@@ -262,7 +262,7 @@ fn orphans(repo: &Path, base: &str, head: &str) -> Result<Vec<Orphan>, String> {
     let mut args = vec!["archive", "--format=tar", head, "--"];
     args.extend(PATHSPEC);
     let mut archive_git = Command::new("git");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(test_archive_git) = std::env::var_os("CAS_TEST_PADDED_GIT_ARCHIVE") {
         archive_git = Command::new(test_archive_git);
     }

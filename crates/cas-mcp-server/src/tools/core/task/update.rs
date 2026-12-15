@@ -2166,14 +2166,14 @@ impl CasCore {
             None
         };
         let written = if closing_report.covered() {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             super::lifecycle::close_ops::lifecycle_race_hook::fire(&task.id);
             let current = task_store.get(&task.id).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
                 message: Cow::from(format!("Failed to update: {e}")),
                 data: None,
             })?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             super::lifecycle::close_ops::lifecycle_race_hook::fire_before_cas(&task.id);
             // The report proof is rechecked on the write transaction's own
             // connection, so a revocation cannot land after the check.

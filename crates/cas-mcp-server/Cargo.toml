@@ -17,7 +17,7 @@ mcp-proxy = ["dep:cmcp_core", "cas-mcp/mcp-proxy", "cas-runtime/mcp-proxy", "cas
 # Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
 # dependent crates' tests; enabled only through their dev-dependencies, never
 # in a release build.
-test-support = ["cas-runtime/test-support"]
+test-support = ["cas-runtime/test-support", "cas-delivery/test-support"]
 
 [dependencies]
 cas-types = { path = "../cas-types" }

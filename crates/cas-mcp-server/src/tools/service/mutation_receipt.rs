@@ -67,7 +67,7 @@ where
     let caller = crate::tools::core::guidance::current_caller_context();
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::async_runtime::stack_probe::mark("blocking_pool");
         runtime.block_on(async move {
             let future = async move {

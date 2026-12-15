@@ -52,7 +52,7 @@ impl CasCore {
         if let Err(error) = crate::tools::core::task::close_refusal::record(&self.cas_root, &id, &result) {
             tracing::warn!(task_id = %id, %error, "could not record latest close outcome for progress watchdog");
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         lifecycle_race_hook::fire_before_handoff(&id);
         if result.as_ref().is_ok_and(|result| {
             result.is_error.unwrap_or(false)
@@ -94,7 +94,7 @@ impl CasCore {
         inline_execution_note: Option<String>,
         operator_decision: Option<String>,
     ) -> Result<CallToolResult, McpError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::async_runtime::stack_probe::mark("close_body");
         let _phase = crate::tools::service::mutation_receipt::phase("close_gates");
         let caller_task = format!("{}task", self.guidance_prefix());
@@ -2134,7 +2134,7 @@ impl CasCore {
                         // tip so later retries anchor to THIS task's own
                         // commit range, not whatever HEAD drifts to if a
                         // second task starts on the same branch.
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         lifecycle_race_hook::fire_before_park(&task.id);
                         if let Err(error) = self.park_task_awaiting_merge(
                             task_store.as_ref(),

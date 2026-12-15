@@ -2342,7 +2342,7 @@ impl CasCore {
         // race. Serialize the terminal write per task across processes and
         // re-read under the lock: the loser reports the existing close and
         // writes, relays and notifies nothing.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         lifecycle_race_hook::fire(&req.id);
         if let Err(message) = crate::qa_batch::release_close::revalidate_parent_children(&self.cas_root, &task.id) {
             return Ok(Self::tool_error(message));
@@ -2380,7 +2380,7 @@ impl CasCore {
             }
             // cas-ec74: adopt the store-owned stamp for the Closed occurrence.
             // cas-c202: guard against corrections after the final re-read.
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             lifecycle_race_hook::fire_before_cas(&req.id);
             let written = match current.as_ref() {
                 // The report proof is rechecked on the write transaction's own

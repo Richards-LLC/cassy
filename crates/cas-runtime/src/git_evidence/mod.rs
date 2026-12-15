@@ -238,6 +238,15 @@ pub fn is_safe_git_refname(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-')
 }
 
+/// Strip at most one origin or branch ref prefix before building a refspec.
+pub fn normalize_external_target_branch(target: &str) -> &str {
+    let target = target.trim();
+    ["refs/remotes/origin/", "refs/heads/", "origin/"]
+        .iter()
+        .find_map(|prefix| target.strip_prefix(prefix))
+        .unwrap_or(target)
+}
+
 /// Return `true` if `refname` resolves to an existing commit object in the
 /// git repository at `repo_path`.
 ///

@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn project_hold_authority_and_audit_cover_set_and_lift() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let operator = InvocationContext {
             env_names: Default::default(),

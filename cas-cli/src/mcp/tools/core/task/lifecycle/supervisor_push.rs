@@ -777,7 +777,7 @@ fn enqueue_worker_notice_in(
         cas_store::EnqueueIdempotentResult::Created(id)
         | cas_store::EnqueueIdempotentResult::AlreadyExists(id) => id,
     };
-    crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(cas_root);
+    cas_runtime::factory_session::wake_daemon_after_enqueue(cas_root);
     Ok(prompt_id)
 }
 
@@ -1025,7 +1025,7 @@ fn session_metadata_supervisor_name(session: &str) -> Option<String> {
     if session.contains('/') || session.contains('\\') || session.contains("..") {
         return None;
     }
-    let text = std::fs::read_to_string(crate::ui::factory::metadata_path(session)).ok()?;
+    let text = std::fs::read_to_string(cas_runtime::factory_session::metadata_path(session)).ok()?;
     let metadata: serde_json::Value = serde_json::from_str(&text).ok()?;
     metadata
         .get("supervisor")?
@@ -1674,7 +1674,7 @@ pub(crate) fn emit_candidate_verification_handoff(
         Some(&format!("Candidate verification required: {}", dispatch.task_id)),
         Some(NotificationPriority::High), &source, Some(&cas_store::QueueOrigin::Daemon),
     ).map_err(|error| error.to_string())?;
-    crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(cas_root);
+    cas_runtime::factory_session::wake_daemon_after_enqueue(cas_root);
     Ok(())
 }
 

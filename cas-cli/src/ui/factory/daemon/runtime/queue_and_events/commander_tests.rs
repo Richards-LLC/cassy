@@ -5,7 +5,7 @@ use std::time::Duration;
 
 #[tokio::test]
 async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);
@@ -178,7 +178,7 @@ async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
             Ok(())
         }
     }
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);
@@ -416,7 +416,7 @@ async fn cas_5c2c_review_operator_fallback_is_consumed_and_acknowledged() {
     use crate::ui::factory::daemon::WsConnection;
     use futures_util::StreamExt;
     use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
         "CAS_FACTORY_SESSION",
         "provision-test",
     )]);
@@ -582,7 +582,7 @@ async fn cas_5c2c_review_operator_fallback_is_consumed_and_acknowledged() {
 #[tokio::test]
 async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect() {
     use cas_store::QueueOrigin;
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);
@@ -752,7 +752,7 @@ fn commander_history_turns_keep_each_rows_own_session() {
 
 #[test]
 fn commander_tail_includes_open_attention_without_loading_older_pages() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);

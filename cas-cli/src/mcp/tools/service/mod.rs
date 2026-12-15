@@ -28,6 +28,7 @@ use rmcp::{ErrorData as McpError, tool, tool_router};
 use crate::async_runtime::heap_future;
 use crate::mcp::server::CasCore;
 use crate::mcp::tools::FixyRequest;
+use crate::ui::message_delivery::{FACTORY_MESSAGES, FactoryMessages, RECEIPT_POLICY};
 
 mod imports;
 
@@ -137,6 +138,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 #[derive(Clone)]
 pub struct CasService {
     pub inner: CasCore,
+    messages: &'static FactoryMessages,
     /// MCP proxy engine for upstream server aggregation (optional).
     #[cfg(feature = "mcp-proxy")]
     pub proxy: Option<std::sync::Arc<cmcp_core::ProxyEngine>>,
@@ -197,6 +199,7 @@ impl CasService {
             proxy,
             tool_router: Self::tool_router(),
             factory_context: Default::default(),
+            messages: &FACTORY_MESSAGES,
             message_sweep_lock: Default::default(),
             tool_work: Default::default(),
         }

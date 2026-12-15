@@ -649,7 +649,7 @@ impl FactoryApp {
 
     /// Route worker panes whose registry rows are all non-live through the normal shutdown path.
     ///
-    /// Uses the shared [`crate::mcp::tools::service::agent_liveness`] classifier
+    /// Uses the shared [`cas_runtime::agent_liveness`] classifier
     /// so pane grid, worker_status, and agent_list cannot disagree about dead
     /// workers. Names with **no** registry row yet are kept (spawn race).
     /// The snapshot job classified `phantoms` (cas-4491f: the liveness check
@@ -796,15 +796,15 @@ pub(crate) struct PhantomWorkerTarget {
 
 impl PhantomWorkerTarget {
     pub(crate) fn should_keep(&self, agents: &[cas_types::Agent]) -> bool {
-        self.should_keep_with_table(agents, &crate::cli::factory::wedged::RealProcessTable)
+        self.should_keep_with_table(agents, &cas_runtime::agent_liveness::RealProcessTable)
     }
 
     pub(crate) fn should_keep_with_table(
         &self,
         agents: &[cas_types::Agent],
-        table: &dyn crate::cli::factory::wedged::ProcessTable,
+        table: &dyn cas_runtime::agent_liveness::ProcessTable,
     ) -> bool {
-        crate::mcp::tools::service::agent_liveness::should_keep_worker_pane_with_table(
+        cas_runtime::agent_liveness::should_keep_worker_pane_with_table(
             &self.name,
             agents.iter().filter(|agent| {
                 self.harness_session_id.as_deref().is_none_or(|session| {

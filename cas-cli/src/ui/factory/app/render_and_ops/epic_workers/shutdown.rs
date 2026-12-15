@@ -313,7 +313,7 @@ impl FactoryApp {
                 })
                 .collect();
             if !matching.is_empty()
-                && !crate::mcp::tools::service::agent_liveness::has_live_agent_named(matching.iter().copied(), name)
+                && !cas_runtime::agent_liveness::has_live_agent_named(matching.iter().copied(), name)
             {
                 if preserve_worktree {
                     crate::factory_worker_runs::stop_before_recycle(
@@ -345,7 +345,7 @@ impl FactoryApp {
                 let queued = crate::ui::factory::daemon::runtime::store_worker::submit_write(
                     "retire dead worker after shutdown",
                     move || {
-                        crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(
+                        (SERVICES.retire_dead_worker)(
                             &cas_dir,
                             &worker_name,
                             session.as_deref(),
@@ -386,13 +386,12 @@ impl FactoryApp {
             )
         })?;
 
-        let _close_guards = crate::mcp::tools::service::close_continuation::shutdown_guards(
-            &cas_dir, matching_agents.iter().map(|agent| agent.id.as_str()),
-        ).map_err(|refusal| if refusal.contains("code=worker_close_pending") {
-            anyhow::Error::new(crate::factory_worker_runs::TransientOwner(refusal))
-        } else {
-            anyhow::Error::msg(refusal)
-        })?;
+        let _close_guards = (SERVICES.shutdown_guards)(&cas_dir, &matching_agents)
+            .map_err(|refusal| if refusal.contains("code=worker_close_pending") {
+                anyhow::Error::new(crate::factory_worker_runs::TransientOwner(refusal))
+            } else {
+                anyhow::Error::msg(refusal)
+            })?;
 
         if preserve_worktree {
             crate::factory_worker_runs::stop_before_recycle(

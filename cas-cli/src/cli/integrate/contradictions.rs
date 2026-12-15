@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn doctor_flags_planted_contradictions_and_passes_cassy_own_files() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
         let stale_query = r#"ToolSearch(query="select:mcp__cas__task,mcp__cas__memory,mcp__cas__search")"#;

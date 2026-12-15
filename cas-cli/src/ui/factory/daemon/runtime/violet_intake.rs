@@ -230,7 +230,7 @@ mod tests {
     use futures_util::{SinkExt, StreamExt};
     #[tokio::test]
     async fn cas_9021_ws_and_trusted_relay_refuse_local_intake_control() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let mut daemon = super::super::provisioning_tests::daemon(temp.path());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

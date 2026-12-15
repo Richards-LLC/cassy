@@ -1,7 +1,7 @@
 #[test]
 fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
     use crate::mcp::tools::service::factory_ops::UsageLimitEvidence;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "provision-test");
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();

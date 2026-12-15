@@ -38,7 +38,7 @@ fn claude_startup_submit_owns_only_unsent_composer_cas_aa10() {
 
 #[test]
 fn retired_spawn_failure_is_quiet_gh2040() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut worker = cas_types::Agent::new_with_role("old-worker".into(), "old-worker".into(), cas_types::AgentRole::Worker);
@@ -64,7 +64,7 @@ fn retired_spawn_failure_is_quiet_gh2040() {
 #[test]
 fn held_cleanup_logs_without_a_supervisor_prompt_cas_af63() {
     use crate::ui::factory::app::render_and_ops::epic_workers::{WorkerCleanupJob, CrashCleanupOutcome, WORKER_CLEANUP_WARN_AFTER};
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = crate::ui::factory::daemon::runtime::provisioning_tests::daemon(&root);

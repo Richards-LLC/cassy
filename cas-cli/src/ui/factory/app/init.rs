@@ -877,7 +877,7 @@ mod tests {
     /// refuses.
     #[test]
     fn cas_10c8_no_worktree_initial_claude_worker_gets_rooted_strict_mcp_config() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_CLAUDE_SUPPORTED_FLAGS", "--mcp-config --strict-mcp-config");
         let repo = env.home().join("scratch-project");
         std::fs::create_dir_all(&repo).unwrap();
@@ -926,7 +926,7 @@ mod tests {
     /// registry stops the launch instead of generating unchecked names.
     #[test]
     fn daemon_fallback_names_keep_clear_of_factory_branches_cas_dc08() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let repo = project.path();
         let git = |args: &[&str]| {
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn legacy_daemon_session_reaches_factory_app_mux_config_before_spawn() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "legacy-codex\"session\nwith-newline",
         )]);

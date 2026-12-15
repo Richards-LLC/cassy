@@ -602,7 +602,7 @@ mod tests {
     /// CAS_ROOT daemon keeps outside the project (cas-3372, cas-4b42).
     #[test]
     fn kill_escalates_to_sigkill_when_the_daemon_ignores_sigterm() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let store = tempfile::tempdir().unwrap();
         let (worker_pgid, worker) = spawn_group("sleep", &["30"]);
@@ -637,7 +637,7 @@ mod tests {
     /// reaps the groups the dead daemon recorded.
     #[test]
     fn stale_cleanup_reaps_the_dead_daemons_workers() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let store = tempfile::tempdir().unwrap();
         let (worker_pgid, worker) = spawn_group("sleep", &["30"]);
@@ -673,7 +673,7 @@ mod tests {
     /// record; it says why it stopped and how to proceed.
     #[test]
     fn alive_daemon_with_unreadable_start_time_is_not_reaped() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let store = tempfile::tempdir().unwrap();
         let (worker_pgid, worker) = spawn_group("sleep", &["30"]);
@@ -707,7 +707,7 @@ mod tests {
     /// goes, the recorded workers are reaped, and that PID is never signalled.
     #[test]
     fn force_stale_clears_the_session_without_signalling_its_pid() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let store = tempfile::tempdir().unwrap();
         let (worker_pgid, worker) = spawn_group("sleep", &["30"]);
@@ -745,7 +745,7 @@ mod tests {
     /// so --force-stale must clear such a session instead of refusing it.
     #[test]
     fn force_stale_clears_a_session_recorded_without_a_start_time() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let store = tempfile::tempdir().unwrap();
         let (worker_pgid, worker) = spawn_group("sleep", &["30"]);
@@ -799,7 +799,7 @@ mod tests {
     /// one by the time --force-stale acts is left alone.
     #[test]
     fn force_stale_refuses_when_the_recorded_pid_changed() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         save_session("moved", i32::MAX as u32, project.path());
 
@@ -817,7 +817,7 @@ mod tests {
     /// with that fact instead of claiming a new process started.
     #[test]
     fn force_stale_reports_when_the_confirmed_pid_exited() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let pid = i32::MAX as u32;
         save_session("exited", pid, project.path());
@@ -836,7 +836,7 @@ mod tests {
     /// leave the session record in place.
     #[test]
     fn force_stale_refuses_when_the_confirmed_pid_start_time_changed() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let pid = std::process::id();
         save_session("reused", pid, project.path());
@@ -855,7 +855,7 @@ mod tests {
     /// --force-stale exits non-zero and changes nothing.
     #[test]
     fn force_stale_without_a_terminal_or_force_changes_nothing() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         save_session("unconfirmed", i32::MAX as u32, project.path());
 
@@ -874,7 +874,7 @@ mod tests {
     /// daemon survived SIGKILL.
     #[test]
     fn withheld_sigkill_is_reported_and_logged() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let (pid, daemon) = spawn_group("sh", &["-c", "trap '' TERM; exec sleep 30"]);
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -896,7 +896,7 @@ mod tests {
     /// reap must not touch them.
     #[test]
     fn replacement_daemon_workers_survive_the_old_daemons_kill() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let cas_root = project.path().join(".cas");
         std::fs::create_dir_all(&cas_root).unwrap();

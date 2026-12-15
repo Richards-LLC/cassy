@@ -11,6 +11,8 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use crate::hooks::integration;
+
 const CLAIM_DIR: &str = "session-start-fallback-claims";
 
 /// Whether the current hook is the Claude custom-profile supervisor path that
@@ -25,7 +27,7 @@ pub(crate) fn is_custom_claude_supervisor() -> bool {
         return false;
     };
     let configured = std::env::var("CLAUDE_CONFIG_DIR").ok();
-    let config_dir = crate::ui::factory::daemon::runtime::teams::claude_config_dir_from(
+    let config_dir = integration::claude_config_dir_from(
         &home,
         configured.as_deref(),
     );

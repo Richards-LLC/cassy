@@ -147,13 +147,13 @@ pub(super) fn enqueue_and_send(
     message: PeerSend,
     recipient: &str,
 ) -> Result<SendReceipt, PeerSendError> {
-    enqueue(root, message, recipient, false)
+    enqueue(root, message, recipient, false, MailboxHooks::APPLICATION.message_committed)
 }
 
 /// Scheduler feedback uses the existing retry duty without network I/O on the
 /// queue-selection lane. Persist even if credentials need to recover first.
 pub(crate) fn enqueue_feedback(root: &Path, message: PeerSend, recipient: &str) -> Result<SendReceipt, PeerSendError> {
-    enqueue(root, message, recipient, true)
+    enqueue(root, message, recipient, true, MailboxHooks::APPLICATION.message_committed)
 }
 
 pub(crate) fn enqueue_notice(root: &Path, message: PeerSend, recipient: &str) -> Result<i64, String> {
@@ -166,6 +166,7 @@ pub(crate) fn enqueue_notice(root: &Path, message: PeerSend, recipient: &str) ->
 
 fn enqueue(
     root: &Path, mut message: PeerSend, recipient: &str, defer_send: bool,
+    message_committed: fn(&str),
 ) -> Result<SendReceipt, PeerSendError> {
     // Refuse before persisting: no login means no retry promise.
     if !defer_send {
@@ -262,7 +263,7 @@ fn enqueue(
     let abandoned = connection(root).and_then(|conn| Ok(conn.query_row(
         "SELECT state='abandoned' FROM peer_message_outbox WHERE id=?1", [id], |row| row.get::<_, bool>(0))?));
     if !abandoned.unwrap_or(false) {
-        crate::mcp::tools::service::mutation_receipt::message_ref_committed(&format!("peer-outbox:{id}"));
+        message_committed(&format!("peer-outbox:{id}"));
     }
     receipt
 }

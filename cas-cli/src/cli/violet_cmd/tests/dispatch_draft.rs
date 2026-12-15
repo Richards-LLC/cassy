@@ -122,8 +122,8 @@ impl Drop for FakeHub {
     }
 }
 
-fn logged_in() -> (crate::test_support::TestEnvGuard, TempDir, PathBuf) {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+fn logged_in() -> (crate::test_env_guard::TestEnvGuard, TempDir, PathBuf) {
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     crate::cloud::CloudConfig { token: Some(TOKEN.into()), ..Default::default() }

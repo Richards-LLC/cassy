@@ -25,6 +25,7 @@ use std::process::Stdio;
 use cas_store::{IngestBatch, KnowledgePage, KnowledgeStore, PageWrite, SqliteKnowledgeStore};
 use cas_types::{AgentStatus, TaskStatus, TaskType};
 
+use crate::hooks::integration;
 use crate::store::{AgentStore, TaskStore, open_agent_store, open_task_store};
 
 const CURRENT_STATE_REL_PATH: &str = "current-state.md";
@@ -735,7 +736,7 @@ pub fn build_session_start_stale_reference_banner_sized(
 pub fn build_session_start_managed_conflict_banner_sized(
     cas_root: &Path,
 ) -> Option<SessionStartBanner> {
-    let conflicts = crate::cli::project_files::recorded_conflicts(cas_root);
+    let conflicts = integration::recorded_conflicts(cas_root);
     if conflicts.is_empty() {
         return None;
     }
@@ -970,7 +971,7 @@ pub(crate) fn render_issues_target_banner() -> SessionStartBanner {
 /// Full + compact renderings of the orphan/stale-server banner (cas-b114).
 pub fn build_session_start_orphan_banner_sized(cas_root: &Path) -> Option<SessionStartBanner> {
     let retained = crate::worktree::retained::scan(cas_root);
-    let report = crate::ui::factory::orphan_gc::scan(
+    let report = integration::scan_factory_orphans(
         cas_root,
         &live_factory_session_names(),
         &live_worker_pgids(cas_root),
@@ -993,9 +994,7 @@ pub fn build_session_start_orphan_banner_sized(cas_root: &Path) -> Option<Sessio
 
 /// Pure renderer for the orphan banner — separated from the process scan so the
 /// SessionStart budget test (cas-b114) can drive a worst-case report.
-pub(crate) fn render_orphan_banner(
-    report: &crate::ui::factory::orphan_gc::OrphanReport,
-) -> SessionStartBanner {
+pub(crate) fn render_orphan_banner(report: &integration::OrphanReport) -> SessionStartBanner {
     let prefix = crate::harness_policy::own_tool_prefix();
     let ports = report.squatted_ports();
     let mut out = format!(
@@ -1066,7 +1065,7 @@ pub(crate) fn render_orphan_banner(
 }
 
 fn live_factory_session_names() -> std::collections::HashSet<String> {
-    crate::ui::factory::SessionManager::new()
+    integration::SessionManager::new()
         .list_sessions()
         .unwrap_or_default()
         .into_iter()
@@ -1076,10 +1075,10 @@ fn live_factory_session_names() -> std::collections::HashSet<String> {
 }
 
 fn live_worker_pgids(cas_root: &Path) -> std::collections::HashSet<u32> {
-    crate::ui::factory::process_groups::list(cas_root)
+    integration::list_process_groups(cas_root)
         .unwrap_or_default()
         .into_iter()
-        .filter(crate::ui::factory::process_groups::is_live)
+        .filter(integration::process_group_is_live)
         .map(|record| record.pgid)
         .collect()
 }

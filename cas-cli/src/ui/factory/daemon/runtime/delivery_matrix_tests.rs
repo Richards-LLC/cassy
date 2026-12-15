@@ -572,7 +572,7 @@ mod supervisor_claude_delivery {
         create_inboxes: bool,
         f: impl FnOnce(&TeamsManager, &Path, &str),
     ) {
-        let mut guard = crate::test_support::TestEnvGuard::temp_home();
+        let mut guard = crate::test_env_guard::TestEnvGuard::temp_home();
         let config_dir = guard.home().join(config_dir_name);
         guard.set("CLAUDE_CONFIG_DIR", &config_dir);
 

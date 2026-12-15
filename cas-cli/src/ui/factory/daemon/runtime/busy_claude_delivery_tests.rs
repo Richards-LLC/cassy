@@ -73,7 +73,7 @@ async fn exercise_held_copy(fail_stamp: bool, missing_team_folder: bool) {
     if !missing_team_folder {
         std::fs::create_dir_all(claude_config.join("teams").join(SESSION).join("inboxes")).unwrap();
     }
-    let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[(
+    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[(
         "CLAUDE_CONFIG_DIR",
         claude_config.to_str(),
     )]);
@@ -255,7 +255,7 @@ struct BusyWorkerFactory {
     cas_dir: std::path::PathBuf,
     clone_path: std::path::PathBuf,
     daemon: FactoryDaemon,
-    _env: crate::test_support::TestEnvGuard,
+    _env: crate::test_env_guard::TestEnvGuard,
 }
 
 impl BusyWorkerFactory {
@@ -266,7 +266,7 @@ impl BusyWorkerFactory {
         std::fs::create_dir_all(claude_config.join("teams").join(SESSION).join("inboxes")).unwrap();
         let mut vars = vec![("CLAUDE_CONFIG_DIR", claude_config.to_str())];
         vars.extend_from_slice(env);
-        let env = crate::test_support::TestEnvGuard::with_optional_vars(&vars);
+        let env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&vars);
         let cas_dir = crate::store::init_cas_dir(root.path()).unwrap();
         let clone_path = root.path().join("worker-clone");
         std::fs::create_dir_all(&clone_path).unwrap();

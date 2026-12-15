@@ -1,5 +1,6 @@
 //! Narrow exception for rebuildable legacy worker targets, never integration trees.
 use super::*;
+use cas_runtime::process_liveness::{pid_alive, pid_matches_fingerprint};
 
 #[derive(Debug, Clone)]
 pub(super) struct Snapshot {
@@ -172,15 +173,11 @@ fn identity(path: &Path) -> io::Result<(u64, u64)> {
 }
 
 pub(crate) fn fingerprint_alive(agent: &cas_types::Agent) -> bool {
-    crate::mcp::tools::service::agent_liveness::agent_process_is_alive_with(
-        agent,
-        |_| false,
-        crate::mcp::daemon::pid_matches_fingerprint,
-    )
+    integration::agent_process_is_alive_with(agent, |_| false, pid_matches_fingerprint)
 }
 
 pub(crate) fn registered_live(agent: &cas_types::Agent) -> bool {
-    use crate::mcp::tools::service::agent_liveness::{WORKER_STALE_SECS, agent_heartbeat_age_secs};
+    use super::integration::{WORKER_STALE_SECS, agent_heartbeat_age_secs};
     matches!(
         agent.status,
         cas_types::AgentStatus::Active | cas_types::AgentStatus::Idle
@@ -221,11 +218,7 @@ fn registry(cas_root: &Path, worktree: &Path) -> io::Result<bool> {
     let surviving: Vec<_> = owners
         .iter()
         .filter(|agent| {
-            crate::mcp::tools::service::agent_liveness::agent_process_is_alive_with(
-                agent,
-                crate::mcp::daemon::pid_alive,
-                crate::mcp::daemon::pid_matches_fingerprint,
-            )
+            integration::agent_process_is_alive_with(agent, pid_alive, pid_matches_fingerprint)
         })
         .collect();
     if surviving.is_empty() {
@@ -270,10 +263,10 @@ pub(super) fn terminal_dead_owner(cas_root: &Path, worktree: &Path) -> bool {
             || owners.iter().any(|owner| {
                 owner.pid.is_none()
                     || registered_live(owner)
-                    || crate::mcp::tools::service::agent_liveness::agent_process_is_alive_with(
+                    || integration::agent_process_is_alive_with(
                         owner,
-                        crate::mcp::daemon::pid_alive,
-                        crate::mcp::daemon::pid_matches_fingerprint,
+                        pid_alive,
+                        pid_matches_fingerprint,
                     )
             })
         {
@@ -639,7 +632,7 @@ mod tests {
     fn gc_registry_requires_fresh_heartbeat_and_matching_fingerprint_cas_cd3e() {
         let mut owner = cas_types::Agent::new("owner".into(), "owner".into());
         owner.pid = Some(std::process::id());
-        owner.pid_starttime = crate::mcp::daemon::read_pid_starttime(std::process::id());
+        owner.pid_starttime = cas_runtime::process_liveness::read_pid_starttime(std::process::id());
         assert!(registered_live(&owner));
         owner.last_heartbeat = chrono::Utc::now() - chrono::Duration::hours(3);
         assert!(!registered_live(&owner));
@@ -733,7 +726,7 @@ mod tests {
         let agents = crate::store::open_agent_store(&root).unwrap();
         let mut owner = cas_types::Agent::new("owner".into(), "retired-worker".into());
         owner.pid = Some(std::process::id());
-        owner.pid_starttime = crate::mcp::daemon::read_pid_starttime(std::process::id());
+        owner.pid_starttime = cas_runtime::process_liveness::read_pid_starttime(std::process::id());
         owner
             .metadata
             .insert("clone_path".into(), worker.display().to_string());

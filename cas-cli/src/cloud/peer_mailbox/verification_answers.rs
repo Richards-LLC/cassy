@@ -1,5 +1,5 @@
 use super::*;
-use crate::mcp::tools::VerificationAddRequest;
+use cas_mcp::types::VerificationAddRequest;
 use cas_types::{
     Agent, Task, Verification, VerificationDispatch, VerificationProvenance, VerificationStatus,
 };

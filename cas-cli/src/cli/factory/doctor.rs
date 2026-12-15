@@ -1045,7 +1045,7 @@ mod tests {
     }
 
     fn doctor_routing_error(worker_spec: &str) -> String {
-        let _home = crate::test_support::TestEnvGuard::temp_home();
+        let _home = crate::test_env_guard::TestEnvGuard::temp_home();
         let directory = tempfile::tempdir().unwrap();
         let args = FactoryArgs {
             workers: 1,
@@ -1059,7 +1059,7 @@ mod tests {
 
     #[test]
     fn doctor_taste_lane_requires_claude_even_with_claude_project_defaults() {
-        let _home = crate::test_support::TestEnvGuard::temp_home();
+        let _home = crate::test_env_guard::TestEnvGuard::temp_home();
         let directory = tempfile::tempdir().unwrap();
         std::fs::create_dir(directory.path().join(".cas")).unwrap();
         std::fs::write(
@@ -1092,7 +1092,7 @@ effort = "high"
 
     #[test]
     fn doctor_accepts_taste_lane_spec_and_requires_claude() {
-        let _home = crate::test_support::TestEnvGuard::temp_home();
+        let _home = crate::test_env_guard::TestEnvGuard::temp_home();
         let directory = tempfile::tempdir().unwrap();
         let mut decision =
             cas_factory::resolve_lane("taste", &CapabilitySnapshot::default()).unwrap();

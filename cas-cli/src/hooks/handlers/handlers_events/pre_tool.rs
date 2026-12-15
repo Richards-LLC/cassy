@@ -30,6 +30,7 @@ pub(super) fn shell_read_contexts(command: &str, cwd: &std::path::Path) -> Optio
 }
 
 use crate::hooks::handlers::*;
+use crate::hooks::integration;
 use build_commands::*;
 use git_scope::*;
 use operator_guards::*;
@@ -1673,7 +1674,7 @@ fn handle_pre_tool_use_checked(
         && let Ok(Some(dispatch)) = cas_store::get_latest_verification_dispatch(cas_root, &task_id)
         && dispatch.state == cas_types::VerificationDispatchState::Claimed
         && let Some(verifier) = dispatch.verifier_agent_id.as_deref()
-        && stores.agents().is_some_and(|agents| agents.get(verifier).is_ok_and(|agent| crate::mcp::tools::service::agent_liveness::verifier_is_running(&agent)))
+        && stores.agents().is_some_and(|agents| agents.get(verifier).is_ok_and(|agent| integration::verifier_is_running(&agent)))
         && let Some(denial) = refuse(input, Some(cas_root), crate::gates::tag("H-34", format!(
             "Verifier {verifier} is already running on dispatch {} for task {task_id}; a second verifier's verdict could not be recorded once that dispatch resolves. Next: wait for its verdict or supervisor_call (`{}verification action=latest task_id={task_id}`).",
             dispatch.id,
@@ -1705,9 +1706,7 @@ fn handle_pre_tool_use_checked(
     {
         // cas-90e8: every denial names the next call the spawning agent
         // can make, rendered once in close_ops::gate_text.
-        use crate::mcp::tools::core::task::lifecycle::close_ops::gate_text::{
-            VerifierSpawnDenial, verifier_spawn_denial,
-        };
+        use crate::hooks::integration::{VerifierSpawnDenial, verifier_spawn_denial};
         let mut verifier_denial = |denial: VerifierSpawnDenial, task_id: Option<&str>| {
             let reason = crate::gates::tag("H-35", verifier_spawn_denial(denial, task_id, crate::harness_policy::own_tool_prefix()));
             refuse(input, Some(cas_root), reason, warnings).unwrap_or_else(HookOutput::empty)
@@ -2045,7 +2044,7 @@ fn with_test_verifier_handoff_secret<T>(secret: &[u8], f: impl FnOnce() -> T) ->
 /// inert.
 ///
 /// Thin env-reading wrapper over
-/// [`crate::ui::factory::daemon::runtime::teams::reap_stranded_native_inbox_copies`]
+/// [`integration::reap_stranded_native_inbox_copies`]
 /// — see that function for the full mechanism. Resolves the inboxes this agent
 /// may legitimately be the reader of so the sweep never touches them: its pane
 /// name, plus the `supervisor` alias, which is the inbox file name the
@@ -2074,7 +2073,7 @@ fn reap_stranded_native_send_message_copies() {
         own_inbox_names.push("supervisor".to_string());
     }
 
-    let reaped = crate::ui::factory::daemon::runtime::teams::reap_stranded_native_inbox_copies(
+    let reaped = integration::reap_stranded_native_inbox_copies(
         session,
         &own_inbox_names,
     );

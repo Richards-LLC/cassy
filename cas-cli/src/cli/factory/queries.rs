@@ -1251,7 +1251,7 @@ mod session_filter_tests {
 
     #[test]
     fn dead_session_json_labels_dead_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager
             .save_metadata(&create_metadata(
@@ -1272,7 +1272,7 @@ mod session_filter_tests {
 
     #[test]
     fn factory_query_filters_include_live_registry_workers_missing_from_metadata() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let cas_root = init_cas_dir(project.path()).unwrap();
         env.set("CAS_ROOT", &cas_root);

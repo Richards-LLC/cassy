@@ -1,11 +1,14 @@
 //! Run-owned runtime inventory and framed Unix intake preflight. Ordinary
 //! repair is read-only; update may reap independently fenced dead receipts.
-use super::binding_intake::{IntakeScope, PauseRecord};
-use crate::ui::factory::daemon::runtime::violet_intake::{PauseRequest, RuntimeIdentity};
-use crate::ui::factory::{
-    ClientMessage, DaemonMessage, MAX_MESSAGE_SIZE, ProtocolCapability, SessionMetadata,
-    encode_message, gui_socket_path, sessions_dir,
+#[path = "integration.rs"]
+pub(super) mod integration;
+
+use self::integration::{
+    ClientMessage, DaemonMessage, MAX_MESSAGE_SIZE, PauseRequest, ProtocolCapability,
+    RuntimeIdentity, SessionManager, SessionMetadata, encode_message, gui_socket_path, sessions_dir,
 };
+use super::binding_intake::{IntakeScope, PauseRecord};
+use cas_runtime::server_signals::{pid_alive, read_pid_starttime};
 use std::{
     fs,
     io::{Read, Write},
@@ -102,7 +105,7 @@ impl RuntimeSnapshot {
             if metadata.project_dir.is_some() {
                 match &record.project_root {
                     Some(session_root) if session_root != &root => continue,
-                    None if crate::mcp::daemon::pid_alive(metadata.daemon_pid) => {
+                    None if pid_alive(metadata.daemon_pid) => {
                         let [remedy] = crate::worktree::GitOperations::shell_remedies([(
                             "cas",
                             &["kill", "--", metadata.name.as_str()],
@@ -115,13 +118,13 @@ impl RuntimeSnapshot {
                     _ => {}
                 }
             }
-            if !crate::mcp::daemon::pid_alive(metadata.daemon_pid) {
+            if !pid_alive(metadata.daemon_pid) {
                 if !snapshot.inactive(&socket) {
                     return Err(endpoint_refusal("dead", &metadata.name)?);
                 }
                 continue;
             }
-            let actual = crate::mcp::daemon::read_pid_starttime(metadata.daemon_pid);
+            let actual = read_pid_starttime(metadata.daemon_pid);
             if matches!((metadata.daemon_pid_starttime, actual), (Some(expected), Some(actual)) if expected != actual)
             {
                 if !snapshot.inactive(&socket) {
@@ -175,7 +178,6 @@ impl Snapshot {
         }
     }
     fn scan(reap: bool) -> Result<Self, String> {
-        use crate::ui::factory::SessionManager;
         let directory = sessions_dir();
         let manager = SessionManager::new();
         let _transition = manager
@@ -231,8 +233,8 @@ impl Snapshot {
             }
             let socket = gui_socket_path(&metadata.name);
             recorded.insert(socket.clone());
-            let dead = !crate::mcp::daemon::pid_alive(metadata.daemon_pid);
-            let stale = matches!((metadata.daemon_pid_starttime, crate::mcp::daemon::read_pid_starttime(metadata.daemon_pid)), (Some(expected), Some(actual)) if expected != actual);
+            let dead = !pid_alive(metadata.daemon_pid);
+            let stale = matches!((metadata.daemon_pid_starttime, read_pid_starttime(metadata.daemon_pid)), (Some(expected), Some(actual)) if expected != actual);
             if dead || stale {
                 snapshot.observe(&socket);
             }
@@ -314,7 +316,7 @@ impl Snapshot {
     fn validate(&self) -> Result<(), String> {
         // save_metadata writes under the namespace lock; wait for a complete
         // receipt and for any socket unlink's revision to be published.
-        let manager = crate::ui::factory::SessionManager::new();
+        let manager = SessionManager::new();
         let _transition = manager
             .lock_inventory(false)
             .map_err(|_| "runtime inventory lock unavailable")?;

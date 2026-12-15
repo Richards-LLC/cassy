@@ -490,7 +490,7 @@ fn age_claim(root: &Path, claim: &VerificationDispatch, by: chrono::Duration) {
 
 #[cfg(target_os = "linux")]
 fn merge_retry(case: &'static str) {
-    use crate::ui::factory::{
+    use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
@@ -687,7 +687,7 @@ fn failed_launch_is_retried_unless_permanent_cas_d824() {
 #[cfg(target_os = "linux")]
 #[test]
 fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
-    use crate::ui::factory::{
+    use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
@@ -752,7 +752,7 @@ fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
-    use crate::ui::factory::{
+    use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
@@ -1200,7 +1200,7 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
 /// ceiling, are still stopped at their deadline before they print one.
 #[test]
 fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_cas_aeda() {
-    use crate::ui::factory::daemon::runtime::lifecycle::DISPATCH_CEILING;
+    use crate::mcp::tools::core::workflow_bindings::test_fixtures::DISPATCH_CEILING;
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1861,9 +1861,10 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         }
         // Factory reviews cross the real local control boundary. A session
         // name alone cannot stand in for the daemon that claims the review.
-        use crate::ui::factory::{ClientMessage, DaemonMessage, SessionState,
-            FRAME_HEADER_SIZE, PROTOCOL_VERSION, decode_length, encode_message,
-            gui_socket_path, local_gui_capabilities};
+        use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
+            ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
+            decode_length, encode_message, gui_socket_path, local_gui_capabilities,
+        };
         use std::io::{Read, Write};
         use std::os::fd::AsRawFd;
         let session = owner.factory_session.clone().unwrap();

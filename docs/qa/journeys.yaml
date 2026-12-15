@@ -4739,7 +4739,7 @@ journeys:
   - cas-cli/src/finding_triage.rs
   - cas-cli/src/supervisor_message_wakes.rs
   - cas-cli/src/cloud/peer_mailbox.rs
-  - cas-cli/src/cloud/peer_mailbox/outbox.rs
+  - cas-cli/src/cloud/peer_mailbox/**
   - cas-cli/src/mcp/tools/service/agent_search_system/message.rs
   - cas-cli/src/mcp/tools/service/agent_search_system/message/**
   - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
@@ -4782,6 +4782,7 @@ journeys:
   steps: [Deliver the committed proof, Park the task, Consume the landing verdict]
   owners:
   - cas-cli/src/factory_worker_check.rs
+  - cas-cli/src/factory_worker_check/**
   - scripts/worker-proof-guards.py
   - cas-cli/src/mcp/tools/core/task/lifecycle.rs
   - cas-cli/src/mcp/tools/core/task/rebind.rs
@@ -6082,6 +6083,8 @@ journeys:
   - commander_runtime
   - commander_dependencies
   owners:
+  - cas-cli/src/hub/server.rs
+  - cas-cli/src/hub/server/**
   - hub-web/src/conversation-history.ts
   - hub-web/src/conversation-view.ts
   - hub-web/src/conversation-list.ts
@@ -6895,6 +6898,8 @@ journeys:
   goal: The operator runs only supported supervisor controls and sees truthful harness outcomes.
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
+  - cas-cli/src/hub/server.rs
+  - cas-cli/src/hub/server/**
   - hub-web/src/supervisor-commands.ts
   - hub-web/src/supervisor-controls.ts
   - hub-web/src/supervisor-control-model.ts
@@ -6986,6 +6991,8 @@ journeys:
   goal: The operator makes a read-only pairing link for another device without a terminal, after a confirm that names where it opens and what it grants.
   owner_groups: [commander_runtime]
   owners:
+  - cas-cli/src/hub/server.rs
+  - cas-cli/src/hub/server/**
   - hub-web/src/operator-pairing.ts
   - hub-web/src/operator-pairing-view.ts
   - hub-web/src/operator-pairing.brief.md

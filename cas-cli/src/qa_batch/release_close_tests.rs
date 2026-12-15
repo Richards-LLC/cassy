@@ -4,7 +4,7 @@ use cas_types::{FactoryBranchStart, TaskStatus, WorkTarget};
 #[test]
 fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
     use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
     let root = crate::store::init_cas_dir(&repo).unwrap();
@@ -348,7 +348,7 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
 fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     use cas_types::{MergeCiAdmission, TaskDepth};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
     let root = crate::store::init_cas_dir(&repo).unwrap();
@@ -511,7 +511,7 @@ esac
 
 #[test]
 fn unregistered_reconcile_queues_parent_review_cas_d47d() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for key in ["CAS_SESSION_ID", "CAS_AGENT_NAME", "CAS_AGENT_ID"] {
         env.remove(key);
     }
@@ -652,7 +652,7 @@ fn unregistered_reconcile_queues_parent_review_cas_d47d() {
 /// Publication of a later tree cannot turn one missing review into a train-wide hold.
 #[test]
 fn published_train_closes_members_independently_cas_734b() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
     let root = crate::store::init_cas_dir(&repo).unwrap();
@@ -1059,7 +1059,7 @@ fn published_train_closes_members_independently_cas_734b() {
 #[test]
 fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
     use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
     let root = crate::store::init_cas_dir(&repo).unwrap();
@@ -1151,7 +1151,7 @@ fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
 #[test]
 fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
     use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
     let root = crate::store::init_cas_dir(&repo).unwrap();
@@ -1226,7 +1226,7 @@ fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
 #[test]
 fn administrative_corrections_keep_merged_delivery_approval_cas_ed55() {
     use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
     let root = crate::store::init_cas_dir(&repo).unwrap();

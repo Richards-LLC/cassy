@@ -233,7 +233,7 @@ impl Drop for ProxyClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use serde_json::json;
 
     // --- unwrap_envelope --------------------------------------------------

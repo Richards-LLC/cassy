@@ -256,10 +256,9 @@ fn interrupt_delivery_is_observed(report: &cas_store::MessageDeliveryReport) -> 
 /// has a tool call in flight (cas-73f7). Not a failed interrupt: it surfaces
 /// when the call ends, or Cassy interrupts once the hold runs out.
 pub(super) fn interrupt_held_for_tool_call(report: &cas_store::MessageDeliveryReport) -> bool {
-    use crate::ui::factory::daemon::runtime::queue_and_events::URGENT_TOOL_CALL_DETAIL;
     report.urgent
         && report.pending_reason == Some(cas_store::PendingReason::AwaitingBusyRecipient)
-        && report.pending_detail.as_deref() == Some(URGENT_TOOL_CALL_DETAIL)
+        && report.pending_detail.as_deref() == Some(RECEIPT_POLICY.urgent_detail)
 }
 
 fn interrupt_delivery_failure(report: &cas_store::MessageDeliveryReport) -> Option<String> {

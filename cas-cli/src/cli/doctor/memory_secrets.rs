@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn doctor_lists_every_secret_bearing_memory_beyond_the_store_listing_limit_cas_7c32() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         drop(crate::store::open_store_local(&root).unwrap());

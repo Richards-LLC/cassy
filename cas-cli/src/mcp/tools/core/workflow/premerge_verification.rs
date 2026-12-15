@@ -335,6 +335,9 @@ struct TargetAdvance {
 mod peer;
 mod carryover;
 mod automatic;
+pub(in crate::mcp::tools::core) use automatic::{DispatchTiming, run_harness_with_timing};
+#[cfg(unix)]
+pub(in crate::mcp::tools::core) use automatic::{LaunchError, Retry, retry_for_code};
 pub(crate) use automatic::{direct_verdict, waiting_on_exhausted_accounts};
 mod review_scope;
 #[cfg(test)]

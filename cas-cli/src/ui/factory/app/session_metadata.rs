@@ -257,7 +257,7 @@ pub(super) fn stall_session_progress_named(
             crate::store::open_task_store(cas_dir).ok()?.get(epic).ok()
         })
         .filter(|epic| {
-            crate::mcp::tools::core::task::lifecycle::close_ops::assembly_proof_line(&epic.notes).is_some()
+            (SERVICES.assembly_proof_line)(&epic.notes).is_some()
         })
         .map(|epic| epic.id);
     // cas-bff7: standby wakes the pane for lifecycle rows, and a stall relay

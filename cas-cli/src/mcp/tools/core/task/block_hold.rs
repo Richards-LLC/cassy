@@ -435,7 +435,7 @@ mod tests {
     /// while asking for something else keeps alerts armed.
     #[test]
     fn only_the_whole_wait_note_is_a_quiet_verification_wait_cas_16e1() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = tempfile::tempdir().unwrap();
         let cas_dir = crate::store::init_cas_dir(repo.path()).unwrap();
         crate::store::open_task_store_local(&cas_dir).unwrap()

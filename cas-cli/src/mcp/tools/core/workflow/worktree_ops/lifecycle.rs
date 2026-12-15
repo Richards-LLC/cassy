@@ -2,6 +2,15 @@
 
 use super::*;
 
+pub(in crate::mcp::tools::core) trait FactoryWorktreeCleanup {
+    fn reap_worker_groups(
+        &self,
+        cas_root: &Path,
+        worker_name: &str,
+        owner_session: Option<&str>,
+    ) -> impl Future<Output = Result<(), String>> + Send;
+}
+
 /// A worker-lane worktree must not disappear while a tracked descendant still
 /// has it as its cwd. Reap only the record bound to the worktree owner's
 /// factory session; when legacy worktree metadata has no owner, restrict the
@@ -10,6 +19,21 @@ async fn reap_worker_group_before_worktree_cleanup(
     cas_root: &Path,
     worktree: &crate::types::Worktree,
     agent_store: &dyn cas_store::AgentStore,
+) -> Result<(), String> {
+    reap_worker_group_with(
+        cas_root,
+        worktree,
+        agent_store,
+        &crate::mcp::tools::core::workflow_bindings::NativeFactoryWorktreeCleanup,
+    )
+    .await
+}
+
+async fn reap_worker_group_with(
+    cas_root: &Path,
+    worktree: &crate::types::Worktree,
+    agent_store: &dyn cas_store::AgentStore,
+    factory: &impl FactoryWorktreeCleanup,
 ) -> Result<(), String> {
     let owner = worktree
         .created_by_agent
@@ -25,34 +49,7 @@ async fn reap_worker_group_before_worktree_cleanup(
     let owner_session = owner
         .as_ref()
         .and_then(|agent| agent.factory_session.as_deref());
-    let running_sessions: HashSet<String> = crate::ui::factory::SessionManager::new()
-        .list_sessions()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|session| session.is_running)
-        .map(|session| session.name)
-        .collect();
-
-    for record in crate::ui::factory::process_groups::list(cas_root).unwrap_or_default() {
-        if record.worker_name != worker_name {
-            continue;
-        }
-        let belongs_to_lane = owner_session
-            .is_some_and(|session| record.factory_session == session)
-            || (owner_session.is_none() && !running_sessions.contains(&record.factory_session));
-        if !belongs_to_lane {
-            continue;
-        }
-        crate::ui::factory::process_groups::reap(cas_root, &record)
-            .await
-            .map_err(|error| {
-                format!(
-                    "worker process group {} could not be reaped before worktree removal: {error}",
-                    record.pgid
-                )
-            })?;
-    }
-    Ok(())
+    factory.reap_worker_groups(cas_root, worker_name, owner_session).await
 }
 
 impl CasCore {

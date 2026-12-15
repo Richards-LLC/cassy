@@ -17,7 +17,7 @@ fn registry(repo: &Path, id: &str) {
     )).unwrap();
 }
 
-fn fixture(env: &mut crate::test_support::TestEnvGuard) -> (tempfile::TempDir, CasService, Task, std::path::PathBuf) {
+fn fixture(env: &mut crate::test_env_guard::TestEnvGuard) -> (tempfile::TempDir, CasService, Task, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     git(repo, &["init", "-qb", "main"]);
@@ -64,7 +64,7 @@ fn fixture(env: &mut crate::test_support::TestEnvGuard) -> (tempfile::TempDir, C
 
 #[tokio::test]
 async fn cas_598f_show_and_start_read_assigned_checkout_metadata() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, service, task, worker) = fixture(&mut env);
     for primary_has_registry in [false, true] {
         if primary_has_registry { registry(dir.path(), "PRIMARY-J"); }
@@ -106,7 +106,7 @@ async fn cas_598f_show_and_start_read_assigned_checkout_metadata() {
 
 #[tokio::test]
 async fn cas_598f_finding_labels_validate_the_assigned_registry() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, _worker_service, task, _worker) = fixture(&mut env);
     registry(dir.path(), "PRIMARY-J");
     // Priority changes remain supervisor-only. The supervisor's checkout

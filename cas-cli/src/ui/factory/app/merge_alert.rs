@@ -1,5 +1,5 @@
 //! Merge idle prompts require worker completion, settled CI and live target evidence.
-use super::{DirectorData, DirectorEvent};
+use super::{DirectorData, DirectorEvent, SERVICES};
 use crate::ui::factory::director::{
     MergeAlertEvidence, MergeAlertFreshness, check_merge_alert_freshness,
 };
@@ -125,9 +125,7 @@ fn fingerprint(event: &DirectorEvent, data: &DirectorData, repo: &Path) -> Optio
     let marked_ready = tip.as_deref().is_some_and(|tip| {
         crate::ui::factory::director::delivery_marked_ready(&task, tip)
             && (task.status == cas_types::TaskStatus::AwaitingMerge
-                || crate::mcp::tools::core::task::lifecycle::merge_close::delivery_tip_belongs_to_task(
-                    repo, &task, &branch, tip,
-                ))
+                || (SERVICES.delivery_belongs)(repo, &task, &branch, tip))
     });
     let refs = format!("{:?}", (task.status, &branch, resolve(&branch), resolve(&format!("origin/{branch}")), lease, staged, declined, marked_ready));
     Some((task.id, tip.unwrap_or_default(), refs, marked_ready, branch))
@@ -591,7 +589,7 @@ pub(super) struct WorkerWait {
 /// Live registered commands and candidate requests outlive harness turns.
 /// Lane locks and native descendants remain additional positive evidence.
 fn worker_build_pending(data: &DirectorData, cas_dir: &Path, worker: &str) -> bool {
-    use crate::cli::factory::wedged;
+    use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
     let Some(agent) = data.agents.iter().find(|agent| agent.name == worker) else { return false; };
     // cas-f767 (GH #2132): a refused capped check records a capacity wait and
     // its scheduled retry; that exit is a routine wait, not an idle worker.
@@ -611,15 +609,15 @@ fn worker_build_pending(data: &DirectorData, cas_dir: &Path, worker: &str) -> bo
     }) { return true; }
     // Match worker_status's harness discovery. Trust a stored PID only while
     // alive and, when recorded, still the same process incarnation.
-    let pid = wedged::find_worker_pid(&wedged::RealProcessTable, &stored.name)
+    let pid = find_worker_pid(&RealProcessTable, &stored.name)
         .or_else(|| stored.pid.filter(|&pid| {
             stored.pid_starttime.map_or_else(
-                || crate::mcp::daemon::pid_alive(pid),
-                |start| crate::mcp::daemon::pid_matches_fingerprint(pid, start),
+                || cas_runtime::process_liveness::pid_alive(pid),
+                |start| cas_runtime::process_liveness::pid_matches_fingerprint(pid, start),
             )
         }));
     // An unavailable tree is not positive evidence of background work.
-    pid.is_some_and(|pid| wedged::background_processes_for(pid).is_active())
+    pid.is_some_and(SERVICES.background_active)
 }
 
 /// Read the current delivery, not the remembered event's task. Local build
@@ -667,9 +665,7 @@ pub(super) fn read_worker_wait(
         read.ci = "unpushed";
         return Some((worker.clone(), read));
     }
-    read.ci = crate::mcp::tools::core::workflow::standing_ci_reads(|| {
-        crate::mcp::tools::core::workflow::delivery_tip_ci_conclusion(tip, repo)
-    });
+    read.ci = (SERVICES.tip_ci)(tip, repo).0;
     // Do not borrow a running old tip if the worker committed during the probe.
     if resolve(&branch).as_deref() != Some(tip) { return None; }
     read.waiting = read.ci == "pending";
@@ -692,9 +688,7 @@ fn read(event: &DirectorEvent, data: &DirectorData, repo: &Path, known: Option<&
         _ => return None,
     };
     let tip = evidence.factory_tip.clone();
-    let (ci, ci_source) = crate::mcp::tools::core::workflow::standing_ci_reads(|| {
-        crate::mcp::tools::core::workflow::delivery_tip_ci_reading(&tip, repo)
-    });
+    let (ci, ci_source) = (SERVICES.tip_ci)(&tip, repo);
     // cas-e48d: the target can gain this delivery while GitHub answers the
     // CI probe. Refresh containment too, so a completed-CI relay cannot quote
     // the pre-CI target. This remains one bounded exact-target check on the
@@ -755,18 +749,14 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
     // cas-16e1: a refusal can also rest on state the fingerprint does not
     // watch (assignee, task type), so "not-ready" settles only for the
     // ordinary slow-retry interval, like a failed CI read.
-    if crate::mcp::tools::core::task::lifecycle::merge_close::pushed_delivery_tip(
-        repo, &task, &branch, &tip,
-    ).is_err() || !crate::mcp::tools::core::task::lifecycle::merge_close::delivery_tip_belongs_to_task(
-        repo, &task, &branch, &tip,
-    ) {
+    if (SERVICES.pushed_delivery)(repo, &task, &branch, &tip).is_err()
+        || !(SERVICES.delivery_belongs)(repo, &task, &branch, &tip)
+    {
         *observed_ci = "not-ready";
         return None;
     }
     let ci = known.map(|known| known.ci)
-        .unwrap_or_else(|| crate::mcp::tools::core::workflow::standing_ci_reads(|| {
-            crate::mcp::tools::core::workflow::delivery_tip_ci_conclusion(&tip, repo)
-        }));
+        .unwrap_or_else(|| (SERVICES.tip_ci)(&tip, repo).0);
     // Re-fetch the target after CI, just as the parked delivery path does.
     let evidence = match fresh_merge_alert_tip_evidence(
         repo, task_id, &branch, &target, Some(&tip),

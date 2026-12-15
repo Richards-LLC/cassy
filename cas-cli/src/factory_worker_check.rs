@@ -21,6 +21,12 @@ mod admission;
 mod lane_lock;
 mod receipts;
 
+mod integration {
+    pub(super) use crate::mcp::CasCore;
+    pub(super) use crate::mcp::tools::core::task::resolve_agent_identity;
+    pub(super) use crate::ui::factory::seed_worker_target_from_baseline;
+}
+
 pub(crate) use admission::*;
 pub(crate) use lane_lock::*;
 pub(crate) use receipts::*;
@@ -584,9 +590,7 @@ pub(crate) fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) 
     let worker = task
         .assignee
         .as_deref()
-        .and_then(|assignee| {
-            crate::mcp::tools::core::task::resolve_agent_identity(agents.as_ref(), assignee)
-        })
+        .and_then(|assignee| integration::resolve_agent_identity(agents.as_ref(), assignee))
         .filter(|agent| agent.role == cas_types::AgentRole::Worker)
         .context("task must be assigned to a registered worker")?;
     // Same metadata/convention precedence as the factory worker roster.
@@ -620,7 +624,7 @@ pub(crate) fn record_supervisor_test_from_cli(
     request: &Path,
 ) -> Result<String> {
     let payload = read_supervisor_test_request(request)?;
-    let core = crate::mcp::CasCore::for_cli(cas_root.to_path_buf());
+    let core = integration::CasCore::for_cli(cas_root.to_path_buf());
     record_supervisor_test(&core, task_id, &payload)
 }
 
@@ -628,7 +632,7 @@ pub(crate) fn record_supervisor_test_from_cli(
 /// normal receipt key. The authority, task binding and provenance are checked
 /// here so MCP and CLI use exactly the same path.
 pub(crate) fn record_supervisor_test(
-    core: &crate::mcp::CasCore,
+    core: &integration::CasCore,
     task_id: &str,
     payload: &str,
 ) -> Result<String> {
@@ -1605,7 +1609,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // A parked target may contain proof logs but no debug artifacts. Seed only
     // missing children from the published immutable baseline under the lane lock.
-    if let Err(error) = crate::ui::factory::seed_worker_target_from_baseline(&cas_root, &repo) {
+    if let Err(error) = integration::seed_worker_target_from_baseline(&cas_root, &repo) {
         tracing::warn!(%error, "worker target re-seed skipped; Cargo will rebuild privately");
     }
     if let Err(error) = crate::factory_review_scratch::seed_target_from_worker(&cas_root, &repo) {

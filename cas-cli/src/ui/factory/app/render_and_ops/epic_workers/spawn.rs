@@ -857,37 +857,19 @@ impl FactoryApp {
         // would. A refusal keeps the fresh branch, notes why on the task and has
         // the worker block with that reason.
         let adoption = match (&review, task_id.as_deref(), &expected_branch) {
-            (Ok(_), Some(id), Some(_)) if !queued_spawn => adopt_delivery_at_spawn(
+            (Ok(_), Some(id), Some(_)) if !queued_spawn => (SERVICES.adopt_delivery)(
                 self.cas_dir(), id, &worker_name, &cwd, &self.supervisor_name,
             ),
             _ => None,
         };
-        let adoption_brief = adoption.as_ref().map(|adoption| match adoption {
-            Ok(Adoption::Adopted(adopted)) => {
-                expected_branch = Some(adopted.branch.clone());
-                format!(
-                    "\n\nDelivery adopted: your worktree is on {} at {}, this task's latest delivery. Build on it.",
-                    adopted.branch, adopted.tip,
-                )
-            }
-            Ok(Adoption::Landed { target, delivery }) => format!(
-                "\n\nDelivery already landed: {delivery} is in {target}, so there is nothing to adopt. \
-                 Check the task against {target} instead of redoing the delivery."
-            ),
-            Err(reason) => refusal_brief(reason),
-        });
+        if let Some(branch) = adoption.as_ref().and_then(|outcome| outcome.branch.as_ref()) {
+            expected_branch = Some(branch.clone());
+        }
         // The spawn's outcome, as the supervisor sees it.
-        if let (Some(adoption), Some(session)) = (&adoption, self.factory_session()) {
-            let notice = match adoption {
-                Ok(Adoption::Adopted(adopted)) => format!("DELIVERY ADOPTED: {} at {}", adopted.branch, adopted.tip),
-                Ok(Adoption::Landed { target, delivery }) => format!("DELIVERY ALREADY LANDED on {target} at {delivery}: nothing adopted"),
-                Err(reason) if replay_conflict(reason) => format!(
-                    "DELIVERY ADOPTION REFUSED: {reason}; the worker was told to merge it by hand and ask you for rebind_branch"
-                ),
-                Err(reason) => format!("DELIVERY ADOPTION REFUSED: {reason}; the worker was told to block"),
-            };
+        if let (Some(outcome), Some(session)) = (&adoption, self.factory_session()) {
+            let notice = &outcome.notice;
             if let Err(error) = crate::ui::factory::daemon::runtime::queue_and_events::enqueue_spawn_warning_notice(
-                self.cas_dir(), &self.supervisor_name, session, None, &worker_name, &notice,
+                self.cas_dir(), &self.supervisor_name, session, None, &worker_name, notice,
             ) {
                 tracing::warn!(%error, %worker_name, "{notice}");
             }
@@ -910,8 +892,8 @@ impl FactoryApp {
             let mut prompt = crate::ui::factory::daemon::runtime::queue_and_events::worker_spawn_prompt(
                 self.cas_dir(), &worker_name, id, &task.title, effective_cli, review.as_deref(),
             );
-            if let Some(brief) = &adoption_brief {
-                prompt.push_str(brief);
+            if let Some(outcome) = &adoption {
+                prompt.push_str(&outcome.brief);
             }
             if let Some(instruction) = crate::worktree::node_modules_setup_instruction(&cwd) {
                 prompt.push_str(&format!("\n\n{instruction}"));

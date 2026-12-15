@@ -180,7 +180,7 @@ fn render_summary(summary: &[String], full: bool) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::cli::integrate::types::IntegrationStatus;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use clap::Parser;
 
     /// Minimal clap harness so we can drive the subcommand parser without

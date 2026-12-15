@@ -1281,7 +1281,7 @@ mod tests {
 
     #[test]
     fn cas_678d_update_rewrites_account_profile_credential_references() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         env.set("XDG_CONFIG_HOME", home.join(".config"));
         let account = home.join(".claude-support@gabber.studio");
@@ -1477,7 +1477,7 @@ mod tests {
     #[cfg(unix)]
     fn cas_8235_review_foreign_proxy_owner_is_refused_before_any_write() {
         use std::os::unix::fs::MetadataExt;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let path = env.home().join("proxy.toml");
         let original = "[servers.violet]\nauth='env:VIOLET_SLACK_TOKEN_CASSY_PROXY'\n";
         std::fs::write(&path, original).unwrap();
@@ -1488,8 +1488,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
     }
 
-    fn update_fixture() -> (crate::test_support::TestEnvGuard, UpdateProbe) {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+    fn update_fixture() -> (crate::test_env_guard::TestEnvGuard, UpdateProbe) {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         // Do not inherit the runner's real credentials, even as fallback candidates.
         for name in std::env::vars_os()
             .map(|(name, _)| name)
@@ -2038,7 +2038,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         // Held for the whole test and dropped before `temp`: scrubs ambient
         // CODEX_HOME/CLAUDE_CONFIG_DIR so the real profiles are never touched.
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let home = temp.path().join("home");
         let project = temp.path().join("project");
         let bad = home.join(".codex-bad/config.toml");

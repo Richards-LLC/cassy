@@ -19,6 +19,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::hooks::integration;
+
 /// The Neon SQL tools this guard covers, matched on the MCP tool-name suffix so
 /// the server prefix (`mcp__neon__`, a connector prefix, ...) does not matter.
 fn is_neon_sql_tool(tool_name: &str) -> bool {
@@ -193,7 +195,7 @@ fn recorded_production_branches(
                 continue;
             };
             let Some((recorded_project, ids)) =
-                crate::cli::integrate::neon::recorded_production_branches(&text)
+                integration::recorded_production_branches(&text)
             else {
                 continue;
             };

@@ -2,6 +2,7 @@
 //! Evidence is copied durably before quarantine and deletion; any doubt retains
 //! the complete target. Parking a task is not worker retirement.
 use super::*;
+use super::integration::process_groups;
 
 pub(crate) fn retire_worker(cas_root: &Path, agent: &cas_types::Agent) -> io::Result<bool> {
     if !agent.metadata.contains_key("clone_path") { return Ok(false); }
@@ -238,12 +239,7 @@ fn delivery_safe(agents: &[cas_types::Agent], tasks: &[cas_types::Task]) -> bool
     let local = owned
         .iter()
         .any(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge);
-    !crate::mcp::tools::service::factory_ops::shutdown_worktree_safety(
-        Path::new(worktree),
-        local,
-        &targets,
-    )
-    .1
+    !integration::shutdown_worktree_safety(Path::new(worktree), local, &targets).1
 }
 
 fn retirement_process_uses(worktree: &Path, cache: &Path, descriptors: &[i32]) -> bool {
@@ -282,12 +278,10 @@ pub(super) fn registered_live_owner(cas_root: &Path, worktree: &Path) -> io::Res
             .get("clone_path")
             .and_then(|path| Path::new(path).canonicalize().ok())
             .is_some_and(|path| path == worktree)
-            && crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent)
-                .is_live()
+            && integration::evaluate_supervision_liveness(agent).is_live()
     }) {
         return Ok(true);
     }
-    use crate::ui::factory::process_groups;
     Ok(process_groups::list(cas_root)?.iter().any(|record| {
         worktree.file_name().is_some_and(|name| name == record.worker_name.as_str())
             && process_groups::may_be_live(record)
@@ -674,7 +668,6 @@ mod tests {
     #[test]
     fn fresh_worker_reclaims_kept_predecessor_slot_cas_10cd() {
         use super::super::{owner, tests::git};
-        use crate::ui::factory::process_groups;
         use cas_types::{Agent, AgentRole, AgentStatus, Task};
         use std::io::Read;
         use crate::bounded_process::Command;
@@ -702,9 +695,7 @@ mod tests {
             root.join("config.toml"),
             format!("[factory]\nartifacts_root = {artifacts_base:?}\n"),
         ).unwrap();
-        let (_, unsafe_worktree) = crate::mcp::tools::service::factory_ops::shutdown_worktree_safety(
-            &predecessor, false, &[],
-        );
+        let (_, unsafe_worktree) = integration::shutdown_worktree_safety(&predecessor, false, &[]);
         assert!(!unsafe_worktree);
 
         let task_id = "cas-fixture";

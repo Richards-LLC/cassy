@@ -233,7 +233,7 @@ fn queue_supervisor_startup_prompt(
         if let Some(context) =
             claude_custom_config_context_fallback(cas_dir, session_id.unwrap_or(supervisor_name))
             .filter(|_| {
-                crate::hooks::session_start_fallback::claim(
+                (SERVICES.claim_fallback)(
                     cas_dir,
                     session_id.unwrap_or(supervisor_name),
                 )
@@ -261,15 +261,7 @@ fn queue_supervisor_startup_prompt(
             cas_dir,
             session_id.unwrap_or(supervisor_name),
         ) {
-            use crate::hooks::handlers::session_budget::SessionContextAssembler;
-
-            // Preserve the normal per-section budget and the current-handoff
-            // pointer when a queued launch needs to compact its context.
-            let mut assembler = SessionContextAssembler::new(context)
-                .with_budget(crate::builtins::SUPERVISOR_GUIDANCE_SOFT_CAP_BYTES);
-            assembler.prepend_protected(format!("{prompt}\n\n<cas-queued-session-start>"));
-            assembler.append_protected("</cas-queued-session-start>".to_string());
-            prompt = assembler.render();
+            prompt = (SERVICES.queued_context)(&prompt, context);
         }
     }
 
@@ -318,20 +310,7 @@ fn claude_custom_config_context_fallback(
         return None;
     }
 
-    let input = cas_core::hooks::HookInput {
-        session_id: session_id.to_string(),
-        cwd: cas_dir.parent()?.to_string_lossy().into_owned(),
-        hook_event_name: "SessionStart".to_string(),
-        source: Some("startup".to_string()),
-        agent_role: Some("supervisor".to_string()),
-        ..Default::default()
-    };
-    let limit = crate::config::Config::load(cas_dir)
-        .unwrap_or_default()
-        .context_limit();
-    crate::hooks::build_context(&input, limit, cas_dir)
-        .ok()
-        .filter(|context| !context.trim().is_empty())
+    queued_supervisor_session_start_context(cas_dir, session_id)
 }
 
 fn queued_supervisor_session_start_context(
@@ -349,8 +328,7 @@ fn queued_supervisor_session_start_context(
     let limit = crate::config::Config::load(cas_dir)
         .unwrap_or_default()
         .context_limit();
-    crate::hooks::build_context(&input, limit, cas_dir)
-        .ok()
+    (SERVICES.session_context)(&input, limit, cas_dir)
         .filter(|context| !context.trim().is_empty())
 }
 

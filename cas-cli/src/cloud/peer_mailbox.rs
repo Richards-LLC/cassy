@@ -51,6 +51,16 @@ pub use transport::{
 };
 pub(crate) use workers::{WorkerDirectory, notice_route, owned_route, worker_notice};
 
+/// Host operations used by the daemon and the standalone mailbox entry points.
+pub(crate) struct MailboxHooks {
+    pub(crate) legacy_approval: fn(&ClaimedPeerMessage) -> bool,
+    pub(crate) is_live: fn(&cas_types::Agent, i64) -> bool,
+    pub(crate) message_committed: fn(&str),
+    pub(crate) transcript:
+        fn(&cas_types::Agent, &str) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>,
+    pub(crate) redact_secrets: fn(String) -> String,
+}
+
 /// How often the factory daemon claims peer messages.
 pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -65,6 +75,10 @@ const RETIREMENT_CAP_WARNING: &str =
 /// The local prompt for a claimed message: envelope, a readable header and
 /// the body.
 pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
+    render_prompt_with(message, &MailboxHooks::APPLICATION)
+}
+
+fn render_prompt_with(message: &ClaimedPeerMessage, hooks: &MailboxHooks) -> String {
     let machine = machine_of(message);
     let (kind, body) = split_message_intent(&message.body);
     let (attachments, body) = split_attachments(body);
@@ -76,8 +90,7 @@ pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
     let other_user = message.other_user();
     // Historical prompts retain their status intent; runtime rejects new
     // legacy approvals before enqueueing and never imports their authority.
-    let landing = other_user.is_none()
-        && crate::mcp::tools::core::workflow::premerge_verification::legacy_peer_approval(message);
+    let landing = other_user.is_none() && (hooks.legacy_approval)(message);
     let kind = kind.or(landing.then_some(PeerMessageKind::Status));
     // Split decisions carry typed wake intent independent of reply ids. Preserve their
     // protocol body for epic_split::ingest instead of wrapping it in a new tag.
@@ -590,15 +603,10 @@ fn send_unverified_address_notice(
         })
 }
 
-fn live_supervisor(agent: &crate::types::Agent) -> bool {
+fn live_supervisor(agent: &crate::types::Agent, hooks: &MailboxHooks) -> bool {
     agent.role == AgentRole::Supervisor
         && matches!(agent.status, AgentStatus::Active | AgentStatus::Idle)
-        && crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness_with(
-            agent,
-            crate::mcp::tools::service::agent_liveness::agent_process_is_alive(agent),
-            crate::cloud::peers::PEER_LIVE_SECS,
-        )
-        .is_live()
+        && (hooks.is_live)(agent, crate::cloud::peers::PEER_LIVE_SECS)
 }
 
 /// Reuse the mailbox's machine/session/retirement checks for owner restart.
@@ -610,7 +618,7 @@ pub(crate) fn owns_recipient(root: &Path, actor: &crate::types::Agent, recipient
     let Some(session) = actor.factory_session.as_deref() else { return false };
     let Ok(history) = retired_recipients(root, session) else { return false };
     let Ok(all) = crate::store::open_agent_store(root).and_then(|store| store.list(None).map_err(Into::into)) else { return false };
-    let live = all.iter().filter(|agent| live_supervisor(agent)).collect::<Vec<_>>();
+    let live = all.iter().filter(|agent| live_supervisor(agent, &MailboxHooks::APPLICATION)).collect::<Vec<_>>();
     recipient_routes(&all, &live, &history.verified, session).0.get(recipient)
         .is_some_and(|successor| successor.id == actor.id)
 }
@@ -771,6 +779,7 @@ pub fn deliver_claimed_with(
     on_admitted: &dyn Fn(&crate::types::Agent, &ClaimedPeerMessage) -> Result<(), String>,
 ) -> DeliveryReport {
     deliver_claimed_with_history(
+        &MailboxHooks::APPLICATION,
         mailbox,
         queue,
         agents,
@@ -788,6 +797,7 @@ pub fn deliver_claimed_with(
 
 #[allow(clippy::too_many_arguments)]
 fn deliver_claimed_with_history(
+    hooks: &MailboxHooks,
     mailbox: &dyn PeerMailbox,
     queue: &dyn PromptQueueStore,
     agents: &dyn AgentStore,
@@ -813,7 +823,7 @@ fn deliver_claimed_with_history(
     };
     // Evaluate process/heartbeat liveness once per registry row, never per
     // historical ID. Both verified routing and legacy feedback reuse this set.
-    let live: Vec<_> = all.iter().filter(|a| live_supervisor(a)).collect();
+    let live: Vec<_> = all.iter().filter(|a| live_supervisor(a, hooks)).collect();
     if !live.iter().any(|a| a.factory_session.as_deref() == Some(factory_session))
         && !workers.is_some_and(|(_, id)| all.iter().any(|a| a.id == id
             && a.role == AgentRole::Worker && a.metadata.contains_key("train_owner")
@@ -902,10 +912,7 @@ fn deliver_claimed_with_history(
             agent.role == AgentRole::Worker
                 && matches!(agent.status, AgentStatus::Active | AgentStatus::Idle)
                 && agent.factory_session.as_deref() == Some(factory_session)
-                && crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness_with(
-                    agent, crate::mcp::tools::service::agent_liveness::agent_process_is_alive(agent),
-                    crate::cloud::peers::PEER_LIVE_SECS,
-                ).is_live()
+                && (hooks.is_live)(agent, crate::cloud::peers::PEER_LIVE_SECS)
         }) {
             routes.insert(worker.id.clone(), worker);
         }
@@ -1066,7 +1073,7 @@ fn deliver_claimed_with_history(
             &recipient.name,
             &if let Some(prompt) = typed_prompt { prompt } else if recipient.role == AgentRole::Worker
                 && !directory.as_ref().is_some_and(|d| d.owner_message(message, &recipient.id))
-                { workers::render_worker_prompt(message) } else { render_prompt(message) },
+                { workers::render_worker_prompt(message) } else { render_prompt_with(message, hooks) },
             Some(factory_session),
             Some(&summary),
             Some(NotificationPriority::High),
@@ -1367,7 +1374,7 @@ pub fn http_mailbox(cas_root: &Path) -> Option<HttpPeerMailbox> {
 
 #[cfg(test)]
 #[path = "peer_mailbox_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "peer_mailbox_user_scope_tests.rs"]

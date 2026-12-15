@@ -9,7 +9,7 @@ use tree_sitter::{Node, Parser};
 use crate::bounded_process::Command;
 
 use super::super::{self as worker_check, stability::Identity};
-use super::{ParseError, javascript, runner_config_file, runner_hint, safe_path, test_match};
+use super::{ParseError, javascript, runner_config_file, runner_hint, safe_path, test_file, test_match};
 
 /// Only hunks intersecting a test function (or its suite title) select it.
 /// `base` is the scoped proof base and only the delivered `head` is parsed:

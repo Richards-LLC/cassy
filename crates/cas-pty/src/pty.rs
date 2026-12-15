@@ -2486,7 +2486,7 @@ fn push_local_bin_path_env_with(
     }
 }
 
-/// Give a supervisor Node when its `PATH` has none (cas-5f03).
+/// Give a supervisor Node and npm when either is missing from `PATH` (cas-5f03).
 ///
 /// A daemon started outside a login shell passes on a `PATH` without nvm's
 /// Node, so the supervisor's merges could not regenerate hub-web output
@@ -2506,7 +2506,7 @@ fn push_supervisor_node_path_env(env: &mut Vec<(String, String)>, role: &str) {
         .map(|(_, path)| std::ffi::OsString::from(path))
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();
-    if std::env::split_paths(&current).any(|dir| dir.join("node").is_file()) {
+    if ["node", "npm"].iter().all(|name| std::env::split_paths(&current).any(|dir| dir.join(name).is_file())) {
         return;
     }
     let nvm = std::env::var_os("NVM_DIR")
@@ -2554,7 +2554,7 @@ fn nvm_default_bin(nvm: &std::path::Path) -> Option<PathBuf> {
             .filter_map(|name| Some((numbers(&name)?, name)))
             .max()
             .map(|(_, name)| versions.join(name).join("bin"))
-            .filter(|bin| bin.join("node").is_file());
+            .filter(|bin| bin.join("node").is_file() && bin.join("npm").is_file());
     }
     None
 }
@@ -5208,7 +5208,7 @@ echo SMOKE_DONE
             std::fs::write(
                 &codex,
                 format!(
-                    "#!/bin/sh\n[ -z \"${{GITHUB_TOKEN-}}\" ] && [ -z \"${{OPENAI_API_KEY-}}\" ] || exit 91\nprintf '%s\\0' \"$@\" > {}\n",
+                    "#!/bin/sh\n[ -z \"${{GITHUB_TOKEN-}}\" ] && [ -z \"${{GH_TOKEN-}}\" ] && [ -z \"${{OPENAI_API_KEY-}}\" ] || exit 91\nprintf '%s\\0' \"$@\" > {}\n",
                     shell_quote(&args_file.to_string_lossy())
                 ),
             ).unwrap();
@@ -5216,6 +5216,7 @@ echo SMOKE_DONE
             std::fs::write(temp.path().join("cas"), "fixture preflight only").unwrap();
             env.set("PATH", temp.path());
             env.set("GITHUB_TOKEN", "fixture-secret-never-forward");
+            env.set("GH_TOKEN", "fixture-gh-secret-never-forward");
             env.set("OPENAI_API_KEY", "fixture-account-never-forward");
             let keys = [
                 "NODE_COMPILE_CACHE",
@@ -5296,7 +5297,7 @@ echo SMOKE_DONE
                     .map(|arg| std::str::from_utf8(arg).unwrap())
                     .collect();
                 assert!(args.contains(&"mcp_servers.cs.env_vars=[\"OPERATOR_EXTRA\"]"));
-                assert!(!args.iter().any(|arg| arg.contains("GITHUB_TOKEN")), "a worker's cas serve never names the operator token");
+                assert!(!args.iter().any(|arg| arg.contains("GITHUB_TOKEN") || arg.contains("GH_TOKEN")), "a worker's cas serve never names the operator token");
                 let root_override = args.iter().find(|arg| arg.starts_with("mcp_servers.cs.env.CAS_ROOT=")).unwrap();
                 let root_toml: toml::Value = toml::from_str(root_override).unwrap();
                 assert_eq!(root_toml["mcp_servers"]["cs"]["env"]["CAS_ROOT"].as_str(), temp.path().join(".cas").to_str());
@@ -5479,13 +5480,15 @@ echo SMOKE_DONE
         let temp = tempfile::tempdir().unwrap();
         let args_file = temp.path().join("args");
         let node_file = temp.path().join("resolved-node");
+        let npm_file = temp.path().join("resolved-npm");
         let codex = temp.path().join("codex");
         std::fs::write(
             &codex,
             format!(
-                "#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\ncommand -v node > {}\nexit 0\n",
+                "#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\ncommand -v node > {}\ncommand -v npm > {}\nexit 0\n",
                 shell_quote(&args_file.to_string_lossy()),
-                shell_quote(&node_file.to_string_lossy())
+                shell_quote(&node_file.to_string_lossy()),
+                shell_quote(&npm_file.to_string_lossy())
             ),
         ).unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -5503,8 +5506,10 @@ echo SMOKE_DONE
         for version in ["v22.0.0", "v26.13.1"] {
             let bin = nvm.join("versions/node").join(version).join("bin");
             std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("node"), "#!/bin/sh\n").unwrap();
-            std::fs::set_permissions(bin.join("node"), std::fs::Permissions::from_mode(0o700)).unwrap();
+            for name in ["node", "npm"] {
+                std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+                std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
         }
         std::fs::create_dir_all(temp.path().join(".codex")).unwrap();
         std::fs::write(
@@ -5518,13 +5523,15 @@ echo SMOKE_DONE
             std::fs::write(home.join("auth.json"), "fixture-auth-never-log").unwrap();
         }
         assert!(!dirs::home_dir().unwrap().join(".codex/auth.json").exists());
-        for (empty_inherited, selected) in [(false, None), (false, Some(&explicit)), (true, None)] {
+        for (empty_inherited, selected, removed) in [(false, None, false), (false, Some(&explicit), false), (true, None, false), (false, None, true)] {
+            env.remove("GH_TOKEN");
+            env.remove("GITHUB_TOKEN");
+            let token = if selected.is_some() { "GH_TOKEN" } else { "GITHUB_TOKEN" };
             if empty_inherited {
                 env.set("CODEX_HOME", "");
-                env.remove("GITHUB_TOKEN");
             } else {
                 env.set("CODEX_HOME", &inherited);
-                env.set("GITHUB_TOKEN", "fixture-supervisor-token");
+                env.set(token, "fixture-supervisor-token");
             }
             let mut config = PtyConfig::codex(
                 "account-probe", "supervisor", temp.path().to_path_buf(),
@@ -5532,6 +5539,10 @@ echo SMOKE_DONE
             );
             if let Some(home) = selected {
                 config.env.push(("CODEX_HOME".into(), home.to_string_lossy().into_owned()));
+                config.args.extend(["-c".into(), "mcp_servers.cs.env_vars=[\"PATH\",\"LAUNCH_EXTRA\"]".into()]);
+            }
+            if removed {
+                config.env_remove.push(token.into());
             }
             let mut pty = Pty::spawn("account-probe", config).unwrap();
             let deadline = tokio::time::Instant::now() + PTY_CONTROL_EVENT_TIMEOUT;
@@ -5549,11 +5560,14 @@ echo SMOKE_DONE
             let args = std::str::from_utf8(&bytes).unwrap();
             let node = std::fs::read_to_string(&node_file).unwrap();
             assert_eq!(PathBuf::from(node.trim()), nvm.join("versions/node/v26.13.1/bin/node"));
+            let npm = std::fs::read_to_string(&npm_file).unwrap();
+            assert_eq!(PathBuf::from(npm.trim()), nvm.join("versions/node/v26.13.1/bin/npm"));
             // The token reaches `cas serve` by name, beside the project's names.
             assert!(!args.contains("fixture-supervisor-token"), "a token value never enters argv");
-            let env_vars = args.split('\0').find(|arg| arg.starts_with("mcp_servers.cs.env_vars="));
-            let expected = "mcp_servers.cs.env_vars=[\"PATH\",\"PROJECT_EXTRA\",\"GITHUB_TOKEN\"]";
-            assert_eq!(env_vars, (!empty_inherited).then_some(expected), "no token, no override: {args}");
+            let env_vars = args.split('\0').rfind(|arg| arg.starts_with("mcp_servers.cs.env_vars="));
+            let extra = if selected.is_some() { "LAUNCH_EXTRA" } else { "PROJECT_EXTRA" };
+            let expected = format!("mcp_servers.cs.env_vars=[\"PATH\",\"{extra}\",\"{token}\"]");
+            assert_eq!(env_vars, (!empty_inherited && !removed).then_some(expected.as_str()), "no token, no override: {args}");
             let forwarded = args.split('\0')
                 .find(|arg| arg.starts_with("mcp_servers.cs.env.CODEX_HOME="));
             if empty_inherited {

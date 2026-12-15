@@ -207,7 +207,7 @@ async fn h1_death_05_receipts_distinguish_exit_and_signal_and_reject_stale_epoch
     let identity = DaemonIdentity {
         session: "factory-a".into(),
         pid,
-        pid_starttime: crate::mcp::daemon::read_pid_starttime(pid).unwrap_or_default(),
+        pid_starttime: cas_runtime::server_signals::read_pid_starttime(pid).unwrap_or_default(),
     };
     store
         .write(&DaemonExitReceipt {
@@ -263,7 +263,7 @@ async fn h1_death_05_live_fingerprinted_daemon_is_transport_loss_not_a_signal() 
     let identity = DaemonIdentity {
         session: "factory-a".into(),
         pid: std::process::id(),
-        pid_starttime: crate::mcp::daemon::read_pid_starttime(std::process::id()).unwrap(),
+        pid_starttime: cas_runtime::server_signals::read_pid_starttime(std::process::id()).unwrap(),
     };
     let diagnostic = crate::hub::death::diagnose_disconnect(
         Some(&identity),

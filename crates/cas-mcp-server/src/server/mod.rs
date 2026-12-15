@@ -473,7 +473,7 @@ impl CasCore {
     }
 
     /// Load and return config (cached — loaded once per server lifetime)
-    pub(crate) fn load_config(&self) -> Config {
+    pub fn load_config(&self) -> Config {
         if let Some(cfg) = self.cached_config.get() {
             return cfg.clone();
         }

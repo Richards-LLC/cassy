@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn retirement_preserves_unlanded_train_until_main_contains_it() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let origin = tempfile::tempdir().unwrap();
         init_repo(temp.path());

@@ -103,7 +103,7 @@ fn declared_work_target_beats_parent_epic_and_focus_pin() {
         .unwrap();
 
     // Write session metadata with pinned focus on epic A.
-    let meta_path = crate::ui::factory::metadata_path(&session);
+    let meta_path = cas_runtime::factory_session::metadata_path(&session);
     if let Some(parent) = meta_path.parent() {
         std::fs::create_dir_all(parent).unwrap();
     }

@@ -1210,7 +1210,7 @@ mod tests {
     #[test]
     fn batch_hold_note_is_bounded_and_not_a_bundle_citation_cas_dd05() {
         // Condensed cas-6faf refusal and command hint with a fixture artifact root.
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let store = crate::store::open_task_store(&root).unwrap();
@@ -1226,7 +1226,7 @@ mod tests {
 
     #[test]
     fn batch_outcome_keeps_a_complete_remedy_pointer_cas_d4310() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let store = crate::store::open_task_store(&root).unwrap();
@@ -1246,7 +1246,7 @@ mod tests {
 
     #[test]
     fn automatic_post_merge_recovery_keeps_delivery_and_notifies_supervisor_once_cas_5bbe() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "recovery-session");
         let repo = tempfile::tempdir().unwrap();
         git(repo.path(), &["init", "-q", "-b", "main"]);

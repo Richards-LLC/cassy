@@ -131,9 +131,7 @@ fn git_output(path: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 pub(crate) fn landed_task_warning(context: &RepoContext, task_id: &str) -> Option<String> {
-    let branch = crate::ui::factory::daemon::runtime::ci_watch::normalize_external_target_branch(
-        &context.target_branch,
-    );
+    let branch = cas_runtime::git_evidence::normalize_external_target_branch(&context.target_branch);
     let output = Command::new("git")
         .arg("-C")
         .arg(&context.repo_root)
@@ -1495,7 +1493,7 @@ pub(crate) fn validate_worktree_binding(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn git(repo: &Path, args: &[&str]) {
         assert!(

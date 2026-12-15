@@ -9,6 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 import hashlib
 import json
+from os.path import normpath
 from pathlib import Path
 import re
 import subprocess
@@ -60,6 +61,9 @@ class Unit:
         self.call_cache, self.binding_cache = {}, {}
         self.aliases = {'TestEnvGuard': 'TestEnvGuard', 'env': 'std::env'}
         self.glob_imports = []
+        self.children = []
+        self.parent_glob_sites = set()
+        self.parent_globs = set()
         self.local_guard = any(self.values(i, i + 2) == ['struct', 'TestEnvGuard']
                                for i in range(len(self.ts))) and path != CANONICAL
         self._imports()
@@ -91,7 +95,10 @@ class Unit:
 
         def save(parts):
             if parts and parts[-1] == '*':
-                self.glob_imports.append('::'.join(parts[:-1]))
+                if parts == ('super', '*'):
+                    self.parent_glob_sites.add(i)
+                else:
+                    self.glob_imports.append('::'.join(parts[:-1]))
                 return
             if not parts:
                 return
@@ -103,7 +110,7 @@ class Unit:
             self.aliases[name] = '::'.join(path)
 
         for i, t in enumerate(self.ts):
-            if t.value == 'use':
+            if not t.string and t.value == 'use':
                 j = i + 1
                 while j < len(self.ts) and self.ts[j].value != ';':
                     j += 1
@@ -113,9 +120,17 @@ class Unit:
         i, attrs = a, []
         while i < b:
             v = self.ts[i].value
+            if self.ts[i].string:
+                i += 1
+                continue
+            if i in self.parent_glob_sites:
+                self.parent_globs.add(scope)
             if v == '#' and i + 1 < b and self.ts[i + 1].value == '[':
                 end = self.ps[i + 1]
-                attrs.append(''.join(self.values(i + 2, end)))
+                attr = ''.join(self.values(i + 2, end))
+                if attr == 'path=' and self.ts[end - 1].string:
+                    attr += self.ts[end - 1].value.strip('"')
+                attrs.append(attr)
                 i = end + 1
                 continue
             if v == 'fn' and i + 2 < b:
@@ -150,6 +165,9 @@ class Unit:
                 j = i + 1
                 while j < b and self.ts[j].value not in ('{', ';'):
                     j += 1
+                if v == 'mod' and j < b and self.ts[j].value == ';':
+                    path = next((x[5:] for x in attrs if x.startswith('path=')), None)
+                    self.children.append((scope, self.ts[i + 1].value, path))
                 if j < b and self.ts[j].value == '{':
                     header = self.values(i + 1, j)
                     label = header[0] if v == 'mod' else (header[header.index('for') + 1]
@@ -250,6 +268,23 @@ class Analyzer:
         self.reviewed_mutations = set(reviewed_mutations)
         for f in self.functions:
             self.by_scope[(id(f.unit), f.scope)].append(f)
+        self.parents = defaultdict(set)
+        files = {u.path: u for u in self.units}
+        for u in self.units:
+            source = Path(u.path)
+            directory = source.parent if source.stem in ('lib', 'main', 'mod') else source.with_suffix('')
+            for scope, name, path in u.children:
+                # A file-level #[path] is relative to the containing file,
+                # whereas an ordinary mod declaration uses its module directory.
+                base = directory.joinpath(*scope)
+                if path:
+                    paths = [(base if scope else source.parent) / path]
+                else:
+                    paths = [base / (name + '.rs'), base / name / 'mod.rs']
+                for child in paths:
+                    target = files.get(normpath(child))
+                    if target:
+                        self.parents[target].add((u, scope))
 
     def record(self, f, i, kind, detail):
         u = f.unit
@@ -290,10 +325,33 @@ class Analyzer:
             self.resolve_cache[key] = self._resolve(f, path)
         return self.resolve_cache[key]
 
+    def _parent_helpers(self, unit, name, seen=frozenset()):
+        matches = []
+        for parent, scope in self.parents.get(unit, ()):
+            if parent in seen:
+                continue
+            local = [x for x in self.by_scope.get((id(parent), scope), ()) if x.name == name]
+            if not local and not scope and () in parent.parent_globs:
+                # A second split can inherit the helper through another super::*.
+                local = self._parent_helpers(parent, name, seen | {unit})
+            matches.extend(local)
+        return matches
+
     def _resolve(self, f, path):
         parts = path.split('::')
         name = parts[-1]
         candidates = self.by_name.get(name, [])
+        # Resolve at external module boundaries only. Inline named imports
+        # retain their existing behavior (notably cli/mod.rs's dispatch test).
+        external = not f.scope and f.unit in self.parents
+        if external and len(parts) == 2:
+            if parts[0] == 'super':
+                return self._parent_helpers(f.unit, name)
+            if parts[0] == 'self':
+                local = [x for x in candidates if x.unit is f.unit and not x.scope]
+                if local or () not in f.unit.parent_globs:
+                    return local
+                return self._parent_helpers(f.unit, name)
         if len(parts) > 1:
             owner = parts[-2]
             if owner == 'Self' and f.scope:
@@ -304,13 +362,15 @@ class Analyzer:
             # Receiver method calls are not guessed from a common method name.
             candidates = [x for x in candidates if x.unit is f.unit or not x.scope or not x.scope[-1][:1].isupper()]
         same_file = [x for x in candidates if x.unit is f.unit]
+        parent_glob = external and (() in f.unit.parent_globs or (f.name,) in f.unit.parent_globs)
+        if len(parts) == 1 and parent_glob and not any(x.scope in ((), (f.name,)) for x in same_file):
+            imported = self._parent_helpers(f.unit, name)
+            if imported:
+                return imported
         if same_file:
             candidates = same_file
         elif len(parts) == 1:
-            # An explicit module glob constrains a bare name to that module,
-            # rather than every same-named command in the crate. Relative
-            # globs retain conservative resolution: #[path] modules need not
-            # match their source file's directory hierarchy.
+            # Keep conservative crate-wide resolution if no glob defines the name.
             globs = [p for p in f.unit.glob_imports if p.startswith('crate::')]
             if globs:
                 imported = [x for p in globs for x in self._resolve(f, p + '::' + name)]

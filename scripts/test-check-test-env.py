@@ -215,6 +215,26 @@ class SourceContracts(unittest.TestCase):
                 sources['cas-cli/src/cli/update_tests/tests.rs'] = sources['cas-cli/src/cli/update_tests/tests.rs'].replace('crate::cli::update::*', 'crate::unresolved::*')
                 self.assertTrue(LINT.Analyzer(sources).run())
 
+    def test_relative_imports_follow_the_declaring_module(self):
+        for attr, child in [('', 'violet/tests.rs'), ('#[path = "cases.rs"]', 'cases.rs')]:
+            with self.subTest(child=child):
+                sources = {
+                    'cas-cli/src/cli.rs': 'fn run() { std::env::set_current_dir("."); }',
+                    'cas-cli/src/cli/violet.rs': 'fn run() {} fn leak() { std::env::remove_var("HOME"); } '
+                                                + attr + ' mod tests;',
+                    'cas-cli/src/cli/' + child: '''
+                        use super::*;
+                        use super::leak as change;
+                        fn local() { change(); }
+                        #[test] fn safe() { run(); }
+                        #[test] fn bad() { leak(); super::leak(); self::local(); }
+                    ''',
+                }
+                rows = LINT.Analyzer(sources).run()
+                self.assertCountEqual([(r['function'], r['detail']) for r in rows], [
+                    ('leak', 'std::env::remove_var'), ('local', 'leak'),
+                    ('bad', 'leak'), ('bad', 'leak'), ('bad', 'local')])
+
     def test_reviewed_production_mutations_are_reported_once_at_the_source(self):
         sources = {
             'cas-cli/src/eval.rs': 'struct NeutralEnv; impl NeutralEnv { fn acquire() { std::env::set_var("HOME", "fixture"); } } pub fn rank() { NeutralEnv::acquire(); }',

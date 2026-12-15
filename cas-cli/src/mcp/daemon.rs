@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
 use chrono::DateTime;
 use chrono::Utc;
 use tokio::sync::RwLock;
@@ -88,6 +89,18 @@ pub trait EmbeddedDaemonConfigExt {
     fn to_daemon_config(&self) -> DaemonConfig;
 }
 
+pub(super) trait KnowledgeSymbolLoader: Sync {
+    /// Load the same symbol sources as the interactive knowledge builder.
+    /// The boolean indicates that the result hit the symbol cap.
+    fn load_knowledge_symbols(
+        &self,
+        cas_root: &std::path::Path,
+    ) -> (Vec<crate::knowledge::sources::SymbolLite>, bool);
+}
+
+#[cfg(test)]
+pub(super) struct FactoryTestHost;
+
 impl EmbeddedDaemonConfigExt for EmbeddedDaemonConfig {
     fn to_daemon_config(&self) -> DaemonConfig {
         DaemonConfig {
@@ -129,6 +142,7 @@ impl EmbeddedDaemonConfigExt for EmbeddedDaemonConfig {
 /// for running maintenance, cloud sync, and embedding generation.
 pub struct EmbeddedDaemon {
     config: EmbeddedDaemonConfig,
+    knowledge_symbols: &'static dyn KnowledgeSymbolLoader,
     activity: Arc<ActivityTracker>,
     status: Arc<RwLock<EmbeddedDaemonStatus>>,
     shutdown: Arc<AtomicBool>,
@@ -166,8 +180,10 @@ pub struct EmbeddedDaemon {
 }
 
 impl EmbeddedDaemon {
-    /// Create a new embedded daemon
-    pub fn new(config: EmbeddedDaemonConfig) -> Self {
+    pub(super) fn with_knowledge_symbols(
+        config: EmbeddedDaemonConfig,
+        knowledge_symbols: &'static dyn KnowledgeSymbolLoader,
+    ) -> Self {
         let activity = Arc::new(ActivityTracker::new(config.min_idle_secs));
 
         // Initialize cloud syncer if logged in and enabled
@@ -199,6 +215,7 @@ impl EmbeddedDaemon {
 
         Self {
             config,
+            knowledge_symbols,
             activity,
             status: Arc::new(RwLock::new(EmbeddedDaemonStatus::default())),
             shutdown: Arc::new(AtomicBool::new(false)),
@@ -1243,6 +1260,7 @@ impl EmbeddedDaemon {
     async fn run_knowledge_distillation(&self) {
         let cas_root = self.config.cas_root.clone();
         let model = self.config.to_daemon_config().model;
+        let loader = self.knowledge_symbols;
 
         let outcome = tokio::task::spawn_blocking(move || {
             let store = cas_store::SqliteKnowledgeStore::open(&cas_root)?;
@@ -1254,11 +1272,8 @@ impl EmbeddedDaemon {
             // tombstones every ledger path missing from it, so handing it a
             // set with no `code://` module sources would cascade-delete every
             // module page the CLI had built (and re-bill them next pass).
-            let symbols = crate::cli::knowledge_symbols_with_limit(
-                &cas_root,
-                crate::cli::KNOWLEDGE_MAX_SYMBOLS,
-            );
-            let scan = crate::knowledge::scan_sources(&project_root, &symbols.symbols);
+            let (symbols, truncated) = loader.load_knowledge_symbols(&cas_root);
+            let scan = crate::knowledge::scan_sources(&project_root, &symbols);
             // A source that could not be decoded is named here rather than
             // dropped: its page will be missing from the wiki either way, and a
             // silent hole is the one an operator never chases (cas-c736).
@@ -1268,7 +1283,7 @@ impl EmbeddedDaemon {
             let sources = scan.sources;
             let runner = crate::knowledge::ClaudeCliRunner::new(Some(model));
             let config = crate::knowledge::DistillConfig {
-                protected_prefixes: if symbols.truncated {
+                protected_prefixes: if truncated {
                     vec![crate::knowledge::sources::CODE_MODULE_SCHEME.to_string()]
                 } else {
                     Vec::new()
@@ -1422,11 +1437,7 @@ impl EmbeddedDaemon {
                         continue;
                     }
                     if !crate::daemon::heartbeat_stale_agent_should_be_reaped(&agent, |name| {
-                        crate::cli::factory::wedged::find_worker_pid(
-                            &crate::cli::factory::wedged::RealProcessTable,
-                            name,
-                        )
-                        .filter(|pid| pid_alive(*pid))
+                        find_worker_pid(&RealProcessTable, name).filter(|pid| pid_alive(*pid))
                     }) {
                         tracing::warn!(
                             worker = %agent.name,
@@ -1879,10 +1890,7 @@ impl EmbeddedDaemon {
                             // grandparent for Grok). Before mark_stale, scan the
                             // live process table for this agent name — if the
                             // real harness is mid-turn, keep heartbeating.
-                            let live_pid = crate::cli::factory::wedged::find_worker_pid(
-                                &crate::cli::factory::wedged::RealProcessTable,
-                                &agent.name,
-                            );
+                            let live_pid = find_worker_pid(&RealProcessTable, &agent.name);
                             if let Some(resolved) = live_pid {
                                 tracing::warn!(
                                     agent_id = %short_id,

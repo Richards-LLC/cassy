@@ -649,7 +649,7 @@ fn in_flight_overlaps(
 }
 
 pub fn ascii_terminal() -> bool {
-    !crate::ui::components::locale_is_utf8()
+    !cas_project::store::detect::locale_is_utf8()
 }
 
 /// Plain text, with no terminal control sequences from untrusted metadata.

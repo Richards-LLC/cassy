@@ -43,16 +43,16 @@ struct Front {
 
 impl Front {
     fn new(pid: u32) -> Self {
-        Self { pid, starttime: crate::mcp::daemon::read_pid_starttime(pid) }
+        Self { pid, starttime: cas_runtime::server_signals::read_pid_starttime(pid) }
     }
 
     fn is_live(&self, pid_alive: &impl Fn(u32) -> bool) -> bool {
         pid_alive(self.pid) && self.starttime.is_none_or(|starttime|
-            crate::mcp::daemon::pid_matches_fingerprint(self.pid, starttime))
+            cas_runtime::server_signals::pid_matches_fingerprint(self.pid, starttime))
     }
 
     fn is_gone(&self) -> bool {
-        use crate::mcp::daemon::{pid_alive, read_pid_starttime};
+        use cas_runtime::server_signals::{pid_alive, read_pid_starttime};
         !pid_alive(self.pid)
             || self.starttime.is_some_and(|expected| {
                 read_pid_starttime(self.pid).is_some_and(|actual| actual != expected)
@@ -109,7 +109,7 @@ fn record_listing(cas_root: &Path, session: &str, worker: &str, launch_id: Optio
     // A standby server answers tools/list before any store exists and must not create one.
     let Some(path) = marker(cas_root, session, worker).filter(|_| cas_root.is_dir()) else { return Ok(()) };
     let _lock = lock_marker(&path)?;
-    let pid_alive = crate::mcp::daemon::pid_alive;
+    let pid_alive = cas_runtime::server_signals::pid_alive;
     if !pid_alive(server_pid) {
         return Ok(());
     }

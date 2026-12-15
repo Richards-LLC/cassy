@@ -1503,6 +1503,7 @@ mod accounts_route_tests;
 /// cas-b521: Commander reads a command's retained receipt after its daemon is gone.
 mod retained_command_receipts {
     use super::*;
+    use crate::ui::factory::SessionManager;
     use chrono::Utc;
     use p256::ecdsa::SigningKey;
     use p256::elliptic_curve::rand_core::OsRng;

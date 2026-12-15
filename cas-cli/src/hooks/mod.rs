@@ -25,7 +25,7 @@
 
 mod context;
 mod handoff_updates;
-mod integration;
+pub(crate) mod integration;
 pub(crate) mod delivery_provenance;
 pub(crate) mod handlers;
 pub(crate) mod operation_lessons;

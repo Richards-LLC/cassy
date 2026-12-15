@@ -397,6 +397,7 @@ fn report_unwatched(cas_dir: &Path, unwatched: &[(String, String, cas_types::Age
 
 #[cfg(test)]
 mod tests {
+    use super::super::lifecycle::{CasCore, DaemonLifecycleHost, DaemonLifecycleTestHooks};
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
 
@@ -937,7 +938,7 @@ mod tests {
         let mut task = Task::new("cas-098dd-parameter".into(), "Unfinished work".into());
         task.assignee = Some(supervisor.name.clone());
         crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+        let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing(supervisor.id);
         let error = core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({
@@ -982,7 +983,7 @@ mod tests {
         child.status = TaskStatus::Closed;
         tasks.add(&child).unwrap();
         tasks.add_dependency(&cas_types::Dependency::new(child.id, epic.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+        let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing(supervisor.id);
         let refused = core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({"id":epic.id,"reason":"Delivered work is ready"})).unwrap()
@@ -1036,7 +1037,7 @@ mod tests {
         for (metadata, code) in [(None, "close_gate"), (refused.structured_content.clone(), "post_release_gate")] {
             let mut reply = refused.clone();
             reply.structured_content = metadata;
-            crate::mcp::tools::core::task::close_refusal::record(&root, &post_release.id, &Ok(reply)).unwrap();
+            DaemonLifecycleHost::record_close_refusal(&root, &post_release.id, &Ok(reply)).unwrap();
             for minutes in [300, 345, 390, 435] {
                 super::sweep(&root, SESSION, now + chrono::Duration::minutes(minutes));
             }

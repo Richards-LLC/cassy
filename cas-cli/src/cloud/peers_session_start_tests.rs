@@ -1,4 +1,5 @@
 use super::*;
+use crate::cloud::{Application, CloudWorkflowHooks};
 use crate::cloud::coordinator::AgentInfo;
 use crate::cloud::peers_detail::{assemble_peer_details, render_peer_report};
 use chrono::{Duration, Utc};
@@ -221,8 +222,7 @@ fn cas_97ff_block_fits_the_session_start_budget() {
     let full = render_session_start_peers(&report, PREFIX).unwrap();
     assert!(full.len() <= SESSION_START_PEERS_MAX_BYTES, "{} bytes", full.len());
     assert!(
-        SESSION_START_PEERS_MAX_BYTES * 4
-            <= crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES,
+        SESSION_START_PEERS_MAX_BYTES * 4 <= Application::SESSION_START_BUDGET_BYTES,
         "the block stays a small share of the payload"
     );
     assert_eq!(

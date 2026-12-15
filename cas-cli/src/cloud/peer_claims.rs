@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
+use super::{Application, CloudWorkflowHooks};
 use crate::cloud::{CloudConfig, CloudCoordinator};
 use crate::error::CasError;
 use crate::types::{ClaimResult, TaskLease};
@@ -36,22 +37,15 @@ use crate::types::{ClaimResult, TaskLease};
 use transport::ObservedLock;
 pub use transport::{ClaimHolder, claim_key};
 
-mod integration {
-    pub(super) use crate::mcp::tools::core::guidance::caller_prefix;
-    pub(super) use crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor;
-    use crate::mcp::tools::service::agent_liveness::{
-        agent_process_is_alive, evaluate_supervision_liveness_with,
-    };
-    pub(super) use crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue;
+fn local_holder_is_live(holder: &crate::types::Agent) -> bool {
+    use cas_runtime::agent_liveness::{agent_process_is_alive, evaluate_supervision_liveness_with};
 
-    pub(super) fn local_holder_is_live(holder: &crate::types::Agent) -> bool {
-        evaluate_supervision_liveness_with(
-            holder,
-            agent_process_is_alive(holder),
-            crate::cloud::peers::PEER_LIVE_SECS,
-        )
-        .is_live()
-    }
+    evaluate_supervision_liveness_with(
+        holder,
+        agent_process_is_alive(holder),
+        crate::cloud::peers::PEER_LIVE_SECS,
+    )
+    .is_live()
 }
 
 /// What Cassy Cloud's agent list says about a claim holder.
@@ -1367,8 +1361,8 @@ fn notify_claim_lost(
         .clone()
         .filter(|session| !session.trim().is_empty());
     let target = if me.role == crate::types::AgentRole::Worker {
-        match integration::resolve_worker_supervisor(agents, session.as_deref()) {
-            Some(owner) => owner.name,
+        match Application.supervisor_name(agents, session.as_deref()) {
+            Some(name) => name,
             None => {
                 tracing::warn!(task = %task_id, agent = %agent_id, "claim lost to a peer, and no owning supervisor to tell");
                 return;
@@ -1382,7 +1376,7 @@ fn notify_claim_lost(
         .as_ref()
         .map(|holder| holder.machine.as_str())
         .unwrap_or("an unknown machine");
-    let prefix = integration::caller_prefix();
+    let prefix = Application.caller_prefix();
     let prompt = format!(
         "⚠️  PEER CLAIM LOST — claim on {task_id} lost to {peer}@{machine}; stop work or coordinate. \
          {holder} holds the Cassy Cloud claim until {until}, so {mine}'s local lease no longer keeps \
@@ -1413,7 +1407,7 @@ fn notify_claim_lost(
         Some(&cas_store::QueueOrigin::Daemon),
     ) {
         Ok(cas_store::EnqueueIdempotentResult::Created(_)) => {
-            integration::wake_daemon_after_enqueue(cas_root);
+            cas_runtime::factory_session::wake_daemon_after_enqueue(cas_root);
         }
         Ok(cas_store::EnqueueIdempotentResult::AlreadyExists(_)) => {}
         Err(error) => {
@@ -1797,7 +1791,7 @@ pub fn claim_epic_focus(cas_root: &Path, epic_id: &str, agent_id: &str) -> Optio
     let answer = claims.acquire(epic_id, ClaimKind::Epic, agent_id, &name, duration, &is_local);
     let answer = match answer {
         Acquire::LocalHolder(ref from) if match agents.get(from) {
-            Ok(holder) => !integration::local_holder_is_live(&holder),
+            Ok(holder) => !local_holder_is_live(&holder),
             Err(cas_store::StoreError::NotFound(_)) => claims.retired_local.contains_key(from),
             Err(_) => false,
         } => claims.take_from_local(epic_id, ClaimKind::Epic, from, agent_id, &name, duration),

@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use crate::artifacts::proof::take_published_proof_notes;
 use crate::cloud::syncer::pull::{PullHooks, TaskProofs};
-use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue};
+use crate::cloud::{
+    Application, CloudConfig, CloudSyncer, CloudSyncerConfig, CloudWorkflowHooks, SyncQueue,
+};
 use crate::error::CasError;
 use crate::git_evidence::detect_repo_root;
 use crate::mcp::tools::core::task::repo_context::resolve_repo_context;
@@ -16,14 +18,68 @@ use crate::worktree::GitOperations;
 
 struct CliPullHooks;
 
-/// Cloud sync with Cassy's task proof, QA receipt and parked-delivery hooks.
-pub struct CloudSyncer(cas_cloud::CloudSyncer);
+impl CloudWorkflowHooks for Application {
+    fn is_slack_source(&self, source: &str) -> bool {
+        crate::mcp::tools::core::task::source_claim::is_slack_source(source)
+    }
 
-impl std::ops::Deref for CloudSyncer {
-    type Target = cas_cloud::CloudSyncer;
+    fn truncate_str(&self, text: &str, max_len: usize) -> String {
+        crate::mcp::tools::truncate_str(text, max_len)
+    }
 
-    fn deref(&self) -> &Self::Target {
-        &self.0
+    fn caller_prefix(&self) -> &'static str {
+        crate::mcp::tools::core::guidance::caller_prefix()
+    }
+
+    fn supervisor_name(
+        &self,
+        agents: &dyn cas_store::AgentStore,
+        session: Option<&str>,
+    ) -> Option<String> {
+        crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
+            agents, session,
+        )
+        .map(|owner| owner.name)
+    }
+
+    fn preferred_epic_id(&self, session: &str) -> Option<String> {
+        crate::ui::factory::preferred_epic_id_from_session_metadata_named(session)
+    }
+
+    fn supervisor_auth_failure_message(&self, root: &Path, agent: &cas_types::Agent) -> String {
+        match crate::mcp::tools::service::factory_ops::supervisor_auth_failure_evidence(root, agent) {
+            crate::factory_auth_health::AuthFailureEvidence::Failed { message, .. } => message,
+            _ => String::new(),
+        }
+    }
+
+    #[cfg(test)]
+    const SESSION_START_BUDGET_BYTES: usize =
+        crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES;
+
+    #[cfg(test)]
+    fn task_resetter(&self, root: &Path) -> impl AsyncFn(&str) -> Result<(), String> {
+        use crate::mcp::tools::TaskReleaseRequest;
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let core = crate::mcp::CasCore::with_daemon(root.to_path_buf(), None, None);
+        async move |task_id: &str| {
+            core.cas_task_reset(Parameters(TaskReleaseRequest {
+                task_id: task_id.into(),
+                force: None,
+            }))
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        }
+    }
+
+    #[cfg(test)]
+    fn branch_status(&self, task: &Task, parent: &str, repo: &Path) -> (Option<String>, u32) {
+        use crate::mcp::tools::core::task::lifecycle::close_ops::collect_epic_branch_statuses;
+
+        let row = collect_epic_branch_statuses(std::slice::from_ref(task), parent, repo).remove(0);
+        (row.factory_branch, row.unmerged_count)
     }
 }
 

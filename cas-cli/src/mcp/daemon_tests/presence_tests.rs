@@ -187,16 +187,15 @@ async fn fixture(focus: &str) -> (Fixture, EmbeddedDaemon) {
             .is_empty()
     );
 
-    let metadata_path = crate::ui::factory::metadata_path(SESSION);
+    let metadata_path = cas_runtime::factory_session::metadata_path(SESSION);
     std::fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
-    let mut metadata = crate::ui::factory::create_metadata(
+    let mut metadata = FactoryTestHost::create_metadata(
         SESSION,
         std::process::id(),
         "sup-f707",
         &[],
         None,
         Some(home.to_str().unwrap()),
-        None,
     );
     metadata.pinned_epic_id = Some(focus.to_string());
     std::fs::write(&metadata_path, serde_json::to_string_pretty(&metadata).unwrap()).unwrap();

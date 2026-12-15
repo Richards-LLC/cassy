@@ -1,12 +1,9 @@
 //! Per-member release finalization and scoped parent acceptance evidence.
 //! This is internal authority, never a caller-supplied close override.
-#[cfg(test)]
-use super::production::integration::lifecycle_race_hook;
-use super::production::integration::{
-    CassyMergeClose, FORCE_VERIFIER_LABEL, VerificationTier, approved_dispatch,
-    delivery_tip_ci_conclusion, read_report_verdict, tier_for_delivery,
-};
+use super::integration::{DeliveryApproval, MemberClose, ReportVerdict};
 use super::*;
+
+pub(crate) type CassyMergeClose = <Application as ReviewEvidence>::CloseOutcome;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -532,7 +529,13 @@ impl ReleaseClose {
     /// Extend the already validated release context with explicit parent review.
     /// An absent/mismatched block grants no review authority and queues the
     /// ordinary epic verifier; it never turns prose or shipping into acceptance.
-    pub(crate) async fn for_parent(mut self, task: &Task, children: &[Task]) -> Result<Self, String> {
+    pub(crate) async fn for_parent(self, task: &Task, children: &[Task]) -> Result<Self, String> {
+        self.for_parent_with(&Application, task, children).await
+    }
+
+    async fn for_parent_with(
+        mut self, evidence: &(impl ReviewEvidence + Sync), task: &Task, children: &[Task],
+    ) -> Result<Self, String> {
         if children.is_empty() || !children.iter().all(Task::is_terminal) {
             return Err("RELEASE_PARENT_CHILDREN_INCOMPLETE".into());
         }
@@ -560,8 +563,8 @@ impl ReleaseClose {
         // independent verdict; the inventory itself stays untouched.
         let accounted = |child: &Task| self.delivery(&child.id).is_some()
             || ((crate::qa_pass::is_no_code(child) || child.deliverables.evidence_only.is_some())
-                && read_report_verdict(&conn, verification_on, child, child)
-                    .is_ok_and(|report| !report.covered() || report.approval().is_some()));
+                && evidence.read_report(&conn, verification_on, child)
+                    .is_ok_and(|report| !report.covered() || report.approved()));
         for child in &leaves {
             if child.status != cas_types::TaskStatus::Closed || !accounted(child) || self.member_error(&child.id).is_some() {
                 return Err(format!("RELEASE_PARENT_MEMBER_HELD: {}", child.id));
@@ -589,7 +592,7 @@ impl ReleaseClose {
             let author = receipt.ledger_author_id.as_deref().ok_or("RELEASE_REVIEW_AUTHOR_MISSING")?;
             let agents = crate::store::open_agent_store(&self.root).map_err(|e| e.to_string())?;
             for member in std::iter::once(task).chain(descendants.iter()) {
-                if in_lineage(agents.as_ref(), &implementation_lineage(&self.root, member, &self.repo)?, author) {
+                if in_lineage(evidence, agents.as_ref(), &implementation_lineage(&self.root, member, &self.repo)?, author) {
                     return Err(format!("RELEASE_EPIC_REVIEW_NOT_INDEPENDENT: {}", member.id));
                 }
             }
@@ -738,6 +741,13 @@ pub(crate) fn reconcile_members(
     root: &Path, repo: &Path, inventory: &ReleaseInventory, write: bool,
     checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<(), String>,
 ) -> Result<BTreeMap<String, CassyMergeClose>, String> {
+    reconcile_members_with(&Application, root, repo, inventory, write, checkpoint)
+}
+
+fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence>(
+    evidence: &E, root: &Path, repo: &Path, inventory: &ReleaseInventory, write: bool,
+    checkpoint: &mut impl FnMut(&str, E::CloseOutcome) -> Result<(), String>,
+) -> Result<BTreeMap<String, E::CloseOutcome>, String> {
     use cas_store::TaskStore;
     use cas_types::TaskStatus;
     let tasks = read_tasks(root)?;
@@ -751,10 +761,10 @@ pub(crate) fn reconcile_members(
     let mut outcomes = BTreeMap::new();
     let mut legacy_approvals = 0usize;
     for id in ids {
-        let mut evaluate = || -> Result<CassyMergeClose, String> {
-            let task = match tasks.get(&id) { Ok(task) => task, Err(_) => return Ok(CassyMergeClose::NotEligible) };
+        let mut evaluate = || -> Result<MemberClose, String> {
+            let task = match tasks.get(&id) { Ok(task) => task, Err(_) => return Ok(MemberClose::NotEligible) };
             let already_closed = task.status == TaskStatus::Closed;
-            if task.is_terminal() && !already_closed { return Ok(CassyMergeClose::NotEligible); }
+            if task.is_terminal() && !already_closed { return Ok(MemberClose::NotEligible); }
             if let Some(exception) = inventory.exceptions.iter().find(|e| e.task_id == id)
                 .filter(|e| !already_closed || matches!(e.code, ReleaseInventoryCode::Reverted | ReleaseInventoryCode::UnprovenContent)) {
                 return Err(exception.code.close_gate());
@@ -765,7 +775,7 @@ pub(crate) fn reconcile_members(
                 // already ran; it needs no new proof to count as closed.
                 // gate-audit[evidence_only]: selector Reports an already-closed no-code or evidence-only member as already closed; it closes nothing and waives no refusal for an open member.
                 if already_closed && (crate::qa_pass::is_no_code(&task) || task.deliverables.evidence_only.is_some()) {
-                    return Ok(CassyMergeClose::AlreadyClosed);
+                    return Ok(MemberClose::AlreadyClosed);
                 }
                 return Err("RELEASE_MEMBERSHIP_MISSING".into());
             };
@@ -782,28 +792,28 @@ pub(crate) fn reconcile_members(
                 if task.deliverables.factory_branch_anchor.as_deref().is_some_and(|current| current != anchor) {
                     return Err("RELEASE_GENERATION_CHANGED".into());
                 }
-                release_delivery_effect_for_task(root, repo, &task, delivery.base_sha.as_deref(), anchor,
+                release_delivery_effect_for_task(evidence, root, repo, &task, delivery.base_sha.as_deref(), anchor,
                     &inventory.scope.final_release_sha, review.reviewed_drop(&id, Some(anchor)).as_deref())
                     .map_err(|code| code.close_gate())?;
                 anchors.push(anchor);
             }
             let tier_zero = delivery.anchor.as_deref().is_some_and(|anchor| {
-                !task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL)
+                !evidence.forces_verifier(&task)
                     && (delivery.base_sha.as_deref() == Some(anchor)
-                        || tier_for_delivery(&task, repo).is_some_and(|d| d.tier == VerificationTier::Mechanical))
+                        || evidence.mechanical(&task, repo))
             });
             let conn = read_connection(root)?;
             let no_review = no_local_review(&conn, &task.id)?;
-            let report = read_report_verdict(&conn, verification_on, &task, &task)
+            let report = evidence.read_report(&conn, verification_on, &task)
                 .map_err(|_| "REVIEW_MISSING".to_string())?;
-            if report.covered() && report.approval().is_none() {
+            if report.covered() && !report.approved() {
                 if write && !already_closed {
                     report.retire_stale(root).map_err(|_| "REVIEW_MISSING".to_string())?;
                 }
                 return Err("REVIEW_MISSING".into());
             }
             let exempt = !report.covered() && delivery.membership != ReleaseMembership::ExplicitNoCode && no_review
-                && !task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL)
+                && !evidence.forces_verifier(&task)
                 && (tier_zero || task.depth == cas_types::TaskDepth::Light
                     || crate::rapid_response::verification_was_exempted(root, repo, &task));
             let mut approved = !anchors.is_empty();
@@ -811,13 +821,9 @@ pub(crate) fn reconcile_members(
                 if ancestor(repo, anchor, &inventory.scope.final_release_sha) != Some(true) {
                     return Err("RELEASE_ANCHOR_NOT_SHIPPED".into());
                 }
-                let dispatch_approval = approved_dispatch(
+                let dispatch_approval = evidence.reviewed_delivery(
                     root, repo, &task, anchor, &inventory.scope.final_release_sha)?;
-                if let Some(approval) = &dispatch_approval {
-                    legacy_approvals += usize::from(approval.legacy);
-                    // The stamp is read only after the exact verdict resolves.
-                    let _registry_version = &approval.registry_version;
-                }
+                legacy_approvals += usize::from(matches!(dispatch_approval, Some(DeliveryApproval::Legacy)));
                 if exempt && !task.deliverables.green_merge_commit.as_deref().is_some_and(|merge| {
                     ancestor(repo, anchor, merge) == Some(true)
                         && ancestor(repo, merge, &inventory.scope.final_release_sha) == Some(true)
@@ -826,7 +832,7 @@ pub(crate) fn reconcile_members(
                         // without rewriting history during a cut preview.
                         && (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Green
                             || (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Advisory
-                                && delivery_tip_ci_conclusion(anchor, repo) == "success"))
+                                && evidence.green_ci(repo, anchor)))
                 }) {
                     return Err("LANE_CI_MISSING".into());
                 }
@@ -840,10 +846,10 @@ pub(crate) fn reconcile_members(
                 }));
             }
             if !approved { return Err("REVIEW_MISSING".into()); }
-            if already_closed { return Ok(CassyMergeClose::AlreadyClosed); }
+            if already_closed { return Ok(MemberClose::AlreadyClosed); }
             if write {
                 #[cfg(test)]
-                lifecycle_race_hook::fire(&task.id);
+                evidence.before_member_write(&task.id);
                 let mut closed = task.clone();
                 closed.status = TaskStatus::Closed;
                 closed.closed_at = Some(chrono::Utc::now());
@@ -853,18 +859,18 @@ pub(crate) fn reconcile_members(
                 closed.pending_worktree_merge = false;
                 let store = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
                 #[cfg(test)]
-                lifecycle_race_hook::fire_before_cas(&task.id);
+                evidence.before_member_cas(&task.id);
                 // The proof is rechecked in the Closed write's own transaction.
                 store.update_if_current_guarded(&closed, &task, &|conn: &rusqlite::Connection| {
-                    report.recheck(conn, &task, &task, &task).map_err(|change| change.to_string())
+                    report.recheck(conn, &task).map_err(|change| change.to_string())
                 }).map_err(|error| match error {
                     cas_store::StoreError::WriteGuardRefused(_) => "REVIEW_MISSING".to_string(),
                     error => format!("RELEASE_CLOSE_WRITE: {error}"),
                 })?;
             }
-            Ok(CassyMergeClose::Closed { notice: "completion included in release receipt".into() })
+            Ok(MemberClose::Closed { notice: "completion included in release receipt".into() })
         };
-        let outcome = evaluate().unwrap_or_else(CassyMergeClose::Held);
+        let outcome = evidence.release_outcome(evaluate().unwrap_or_else(MemberClose::Held));
         checkpoint(&id, outcome.clone())?;
         outcomes.insert(id, outcome);
     }
@@ -874,7 +880,3 @@ pub(crate) fn reconcile_members(
     }
     Ok(outcomes)
 }
-
-#[cfg(test)]
-#[path = "release_close_tests.rs"]
-mod tests;

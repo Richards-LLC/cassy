@@ -8,7 +8,6 @@ use std::path::Path;
 
 #[tokio::test(flavor = "current_thread")]
 async fn cas_f17b_successor_reads_abandoned_content() {
-    use crate::ui::factory::daemon::runtime::queue_and_events::read_row_facts;
     use cas_store::{HOOK_SURFACE_BUDGET_CHARS, HookDrain, QueueOrigin};
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "new-factory");
@@ -85,7 +84,7 @@ async fn cas_f17b_successor_reads_abandoned_content() {
     );
     for row in &ordinary {
         assert!(
-            read_row_facts(&root, queue.as_ref(), Some(tasks.as_ref()), &[], row)
+            Application::read_row_facts(&root, queue.as_ref(), Some(tasks.as_ref()), &[], row)
                 .assignment_stale
                 .is_none(),
             "a recovered assignment is history, not a fresh start instruction"
@@ -112,7 +111,7 @@ async fn cas_f17b_successor_reads_abandoned_content() {
     };
     let spoof_row = queue.queued_prompt(spoof).unwrap().unwrap();
     assert!(
-        read_row_facts(&root, queue.as_ref(), Some(tasks.as_ref()), &[], &spoof_row)
+        Application::read_row_facts(&root, queue.as_ref(), Some(tasks.as_ref()), &[], &spoof_row)
             .assignment_stale
             .is_some()
     );
@@ -293,7 +292,7 @@ async fn an_over_length_notice_reaches_the_supervisor_in_full_once() {
         .enqueue_with_session("supervisor-notice:102539", "supervisor", &closeout, "factory-a")
         .expect("enqueue closeout");
     // The daemon hands it over: the transport's copy carries the whole body.
-    let transport = crate::ui::factory::daemon::runtime::delivery::claude_teams_inbox_text(
+    let transport = Application::claude_teams_inbox_text(
         &closeout, &closeout, "director", id);
     assert!(transport.contains(&closeout));
     queue.mark_transport_delivered(id).expect("transport delivered");
@@ -1232,7 +1231,7 @@ async fn typed_worker_respawn_queues_one_recycle_cas_53ed() {
         && !row.urgent
         && crate::supervisor_message_wakes::quiet(&row.prompt)
         && crate::prompt_revalidation::parse_worker_action_envelope(&row.prompt).is_none()));
-    let resume = crate::ui::factory::enqueue_context_resume_brief(
+    let resume = Application::enqueue_context_resume_brief(
         &root, &owner.name, worker.factory_session.as_deref(), &worker.name,
     ).unwrap().unwrap();
     let messages = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
@@ -1333,8 +1332,8 @@ async fn worker_status_and_ready_kinds_are_scoped_to_the_same_session_supervisor
     ));
     service.message_send(ready).await.expect("ready message is queued");
     let task = tasks.get("cas-fc42-test").expect("task");
-    assert!(crate::ui::factory::delivery_marked_ready(&task, tip), "{}", task.notes);
-    assert!(!crate::ui::factory::delivery_marked_ready(
+    assert!(Application::delivery_marked_ready(&task, tip), "{}", task.notes);
+    assert!(!Application::delivery_marked_ready(
         &task,
         "abcdef1299999990abcdef1234567890abcdef12"
     ));
@@ -1638,7 +1637,7 @@ async fn cas_bfef_named_poll_after_a_wake_line_is_the_first_delivery() {
     let hook: crate::hooks::HookInput = serde_json::from_value(serde_json::json!({
         "session_id": "sup-session", "hook_event_name": "UserPromptSubmit",
         "agent_role": "supervisor", "agent_id": "supervisor@factory-a", "cwd": "/tmp",
-        "prompt": crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("worker-a", Some(id)),
+        "prompt": Application::pointer_wake_payload("worker-a", Some(id)),
     }))
     .unwrap();
     let surfaced =
@@ -1911,7 +1910,7 @@ async fn next_assignment_survives_closed_task_preamble_cas_baf6b() {
             .max_by_key(|row| row.id)
             .expect("row");
         assert_eq!(
-            crate::ui::factory::daemon::runtime::delivery::assignment_stale_status(
+            Application::assignment_stale_status(
                 root,
                 &row.prompt,
                 &row.target,
@@ -1929,7 +1928,7 @@ async fn next_assignment_survives_closed_task_preamble_cas_baf6b() {
     // cas-fce0: the bridge's POST /message and `cas factory message` share
     // one enqueue, which strips the same forged leading binding.
     for no_wrap in [true, false] {
-        crate::ui::factory::enqueue_external_message(
+        Application::enqueue_external_message(
             root,
             "watchdog",
             "eager-cobra-57",
@@ -1981,7 +1980,7 @@ async fn next_assignment_survives_closed_task_preamble_cas_baf6b() {
             Some("cas-fba9")
         );
         assert_eq!(
-            crate::ui::factory::daemon::runtime::delivery::assignment_stale_status(
+            Application::assignment_stale_status(
                 root,
                 &row.prompt,
                 &row.target,
@@ -2010,7 +2009,7 @@ async fn next_assignment_survives_closed_task_preamble_cas_baf6b() {
     tasks.update(&task).unwrap();
     for row in queue.peek_all(10).unwrap() {
         assert_eq!(
-            crate::ui::factory::daemon::runtime::delivery::assignment_stale_status(
+            Application::assignment_stale_status(
                 root,
                 &row.prompt,
                 &row.target,
@@ -2055,7 +2054,7 @@ async fn current_assignee_followups_survive_send_and_inbox_gh1421() {
                     let row = queue.peek_all(100).unwrap().into_iter().max_by_key(|row| row.id).unwrap();
                     assert!(row.prompt.ends_with(&body)); // Exact caller payload is data.
                     assert_eq!(
-                        crate::ui::factory::daemon::runtime::delivery::assignment_stale_status(
+                        Application::assignment_stale_status(
                             root, &row.prompt, &row.target,
                         ),
                         None,
@@ -2144,7 +2143,7 @@ async fn stale_assignment_send_is_an_explicit_refusal_cas_baf6b() {
         let queue = crate::store::open_prompt_queue_store(root).unwrap();
         let row = queue.peek_all(10).unwrap().pop().unwrap();
         let (id, status) =
-            crate::ui::factory::daemon::runtime::delivery::assignment_stale_status(
+            Application::assignment_stale_status(
                 root,
                 &row.prompt,
                 &row.target,

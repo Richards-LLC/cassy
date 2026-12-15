@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::broadcast;
 
-use crate::ui::factory::ClientMessage;
+use crate::hub::factory_wire::ClientMessage;
 use std::fmt;
 
 const PAIRING_TTL_MINUTES: i64 = 10;

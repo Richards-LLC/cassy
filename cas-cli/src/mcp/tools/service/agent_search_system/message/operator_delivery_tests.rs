@@ -101,10 +101,9 @@ async fn commander_label_routes_to_latest_verified_operator_row() {
         .expect("read operator replies");
     let reply = rows.first().expect("operator reply row");
     assert_eq!(reply.recipient_device_id.as_deref(), Some("device-1"));
-    let payload: crate::ui::factory::OperatorReplyPayload =
-        serde_json::from_str(&reply.prompt).expect("operator reply payload");
+    let payload = Application::decode_operator_reply(&reply.prompt).expect("operator reply payload");
     assert_eq!(payload.reply_to, Some(commander));
-    assert_eq!(payload.kind, crate::ui::factory::OperatorTurnKind::Answer);
+    assert_eq!(payload.kind, Application::OPERATOR_ANSWER);
 
     let known_selector = "Daniel@Soundwave";
     let unknown_selector = "unknown-device";
@@ -207,9 +206,15 @@ async fn supervisor_operator_reply_is_held_until_reattach_and_keeps_one_thread_r
     // Commander message, is removed by the supervisor's reply to it.
     let secret = temp.path().join("DEPLOY_KEY");
     std::fs::write(&secret, "dk-value").unwrap();
-    let after_use = crate::hub::secret_auto_delete::AutoDelete::AfterUse;
-    crate::hub::secret_auto_delete::schedule(&cas_root, "DEPLOY_KEY", &secret, "factory-operator", commander - 1, after_use).unwrap();
-    crate::hub::secret_auto_delete::bind_reply(&cas_root, commander - 1, commander).unwrap();
+    Application::schedule_secret_after_use(
+        &cas_root,
+        "DEPLOY_KEY",
+        &secret,
+        "factory-operator",
+        commander - 1,
+        commander,
+    )
+    .unwrap();
     let request: AgentRequest = serde_json::from_value(serde_json::json!({
         "action": "message",
         "target": "operator",
@@ -238,13 +243,12 @@ async fn supervisor_operator_reply_is_held_until_reattach_and_keeps_one_thread_r
     assert_eq!(reply.source, "supervisor");
     assert_eq!(reply.factory_session.as_deref(), Some("factory-operator"));
     assert_eq!(reply.recipient_device_id.as_deref(), Some("phone-7"));
-    let payload: crate::ui::factory::OperatorReplyPayload =
-        serde_json::from_str(&reply.prompt).expect("operator reply payload");
+    let payload = Application::decode_operator_reply(&reply.prompt).expect("operator reply payload");
     assert_eq!(payload.reply_to, Some(commander));
     assert_eq!(payload.device_id, "phone-7");
 
     assert_eq!(payload.schema_version, 2);
-    assert_eq!(payload.kind, crate::ui::factory::OperatorTurnKind::Answer);
+    assert_eq!(payload.kind, Application::OPERATOR_ANSWER);
     assert!(payload.attachments.is_empty());
     assert_eq!(payload.reply_to_session, None, "same-session answer quotes nothing");
     let local = cas_store::SqlitePromptQueueStore::open(&cas_root).unwrap();
@@ -345,8 +349,7 @@ async fn supervisor_answer_to_an_earlier_session_stays_in_its_own_session() {
     let reply = rows.first().expect("answer in the sender's session");
     assert_eq!(reply.factory_session.as_deref(), Some("acct-rapid-gazelle-52"));
     assert_eq!(reply.recipient_device_id.as_deref(), Some("phone-7"));
-    let payload: crate::ui::factory::OperatorReplyPayload =
-        serde_json::from_str(&reply.prompt).expect("operator reply payload");
+    let payload = Application::decode_operator_reply(&reply.prompt).expect("operator reply payload");
     assert_eq!(payload.reply_to, Some(earlier), "the earlier turn is still referenced");
     assert_eq!(payload.reply_to_session.as_deref(), Some("acct-wise-lion-31"));
 }
@@ -631,11 +634,10 @@ async fn supervisor_can_send_unprompted_status_to_all_leased_devices() {
         .expect("read queued operator replies");
     let reply = rows.first().expect("unprompted reply row");
     assert_eq!(reply.recipient_device_id, None);
-    let payload: crate::ui::factory::OperatorReplyPayload =
-        serde_json::from_str(&reply.prompt).expect("operator reply payload");
+    let payload = Application::decode_operator_reply(&reply.prompt).expect("operator reply payload");
     assert_eq!(payload.reply_to, None);
     assert_eq!(payload.device_id, "*");
-    assert_eq!(payload.kind, crate::ui::factory::OperatorTurnKind::Status);
+    assert_eq!(payload.kind, Application::OPERATOR_STATUS);
     assert_eq!(payload.attachments.len(), 1);
     assert_eq!(payload.attachments[0].artifact_id, "artifact-1");
     assert_eq!(payload.attachments[0].name, "status.pdf");
@@ -709,12 +711,11 @@ async fn supervisor_unprompted_turn_uses_latest_verified_commander_device() {
         .expect("read queued operator replies");
     let reply = rows.first().expect("routed ask row");
     assert_eq!(reply.recipient_device_id.as_deref(), Some("phone-9"));
-    let payload: crate::ui::factory::OperatorReplyPayload =
-        serde_json::from_str(&reply.prompt).expect("operator reply payload");
+    let payload = Application::decode_operator_reply(&reply.prompt).expect("operator reply payload");
     assert_eq!(payload.task_id.as_deref(), Some("cas-operator-decision"));
     assert_eq!(payload.reply_to, None);
     assert_eq!(payload.device_id, "phone-9");
-    assert_eq!(payload.kind, crate::ui::factory::OperatorTurnKind::Ask);
+    assert_eq!(payload.kind, Application::OPERATOR_ASK);
     assert_eq!(payload.options, ["Approve", "Keep testing"]);
 }
 

@@ -2,10 +2,7 @@
 //! and 47428859503, trimmed) through the daemon's observation, the merge
 //! admission check and the shell guard.
 use super::*;
-use crate::ui::factory::daemon::runtime::ci_watch::{
-    CiWatchError, DeliveryPrObservation, DeliveryPullRequest, MergeQueuePullRequest,
-};
-use crate::ui::factory::daemon::runtime::lifecycle::apply_delivery_pr_observation;
+use super::RootAccountHost as ci_watch;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -13,24 +10,12 @@ const FIRST: &str = include_str!("../tests/fixtures/ci_deterministic/pr-gate-474
 const LATER: &str = include_str!("../tests/fixtures/ci_deterministic/pr-gate-47428859503.log");
 const BRANCH: &str = "epic/epic-agency-mode-roster-opportunities-brief-assess-cas-e1da";
 
-struct Logs(HashMap<u64, String>);
+pub(crate) struct Logs(pub(crate) HashMap<u64, String>);
 
-impl CiTransport for Logs {
-    fn completed_runs(&self) -> Result<Vec<CiRun>, CiWatchError> {
-        Ok(Vec::new())
-    }
-    fn failing_job(&self, _run_id: u64) -> Result<Option<String>, CiWatchError> {
-        Ok(None)
-    }
-    fn failed_log(&self, run_id: u64) -> Result<Option<String>, CiWatchError> {
-        Ok(self.0.get(&run_id).cloned())
-    }
-    fn merge_queue_pull_requests(&self) -> Result<Vec<MergeQueuePullRequest>, CiWatchError> {
-        Ok(Vec::new())
-    }
-    fn delivery_pull_requests(&self, _branch: &str) -> Result<Vec<DeliveryPullRequest>, CiWatchError> {
-        Ok(Vec::new())
-    }
+type DeliveryPrObservation = <RootAccountHost as CiWorkflowHooks>::DeliveryPrObservation;
+
+fn apply_delivery_pr_observation(root: &Path, observation: &DeliveryPrObservation) -> Result<(), String> {
+    RootAccountHost::apply_delivery_pr_observation(root, observation)
 }
 
 fn run(id: u64, branch: &str, conclusion: &str) -> CiRun {

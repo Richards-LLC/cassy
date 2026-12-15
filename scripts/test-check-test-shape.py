@@ -797,14 +797,24 @@ fn id(path: &str, name: &str) -> Identity { Identity::exact(path, name) }
             git('init', '-q', '-b', 'main')
             git('config', 'user.email', 'fixture@example.test')
             git('config', 'user.name', 'fixture')
-            path = root/'tests/test_prompt.rs'
+            path = root/'src/tests.rs'
             path.parent.mkdir(parents=True)
             old_pin = '''#[test]
 fn old_contract() {
     assert_eq!(prompt, "When a test fails, name the responsible boundary and preserve its first result.");
 }
 '''
-            path.write_text(old_pin)
+            error_pin = '''
+fn old_error() {
+    assert!(
+        stderr
+            .contains("missing inventory")
+    );
+}
+'''
+            retained = '#[test]\nfn retained() { assert!(true); }\n'
+            baseline = old_pin + error_pin + retained
+            path.write_text(baseline)
             git('add', '.')
             git('commit', '-qm', 'legacy prose pin')
             base = git('rev-parse', 'HEAD')
@@ -818,19 +828,19 @@ fn added_reasoned_contract() {
     assert_eq!(prompt, "When a new test is added, name the behavior it verifies with useful context.");
 }
 '''
-            path.write_text(old_pin + reasoned_pin)
+            path.write_text(baseline + reasoned_pin)
             clean = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(clean.returncode, 1, clean.stdout)
-            self.assertNotIn('tests/test_prompt.rs:3:', clean.stdout)
-            self.assertIn('tests/test_prompt.rs:9:', clean.stdout)
+            self.assertNotIn('src/tests.rs:3:', clean.stdout)
+            self.assertIn('src/tests.rs:18:', clean.stdout)
 
             # A changed legacy line is in scope, including when only one part
             # of the string literal's text changes.
-            modified = old_pin.replace('first result', 'original result') + reasoned_pin
+            modified = baseline.replace('first result', 'original result') + reasoned_pin
             path.write_text(modified)
             changed = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(changed.returncode, 1, changed.stdout)
-            self.assertIn('tests/test_prompt.rs:3:', changed.stdout)
+            self.assertIn('src/tests.rs:3:', changed.stdout)
 
             # The pin rule still rejects a new unreasoned exact-text pin.
             new_unreasoned = '''
@@ -842,14 +852,14 @@ fn added_unreasoned_contract() {
             path.write_text(modified + new_unreasoned)
             added = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(added.returncode, 1, added.stdout)
-            self.assertIn('tests/test_prompt.rs:14:', added.stdout)
+            self.assertIn('src/tests.rs:23:', added.stdout)
 
             # Moving the file does not add its legacy pin.
-            path.write_text(old_pin)
-            git('mv', 'tests/test_prompt.rs', 'tests/moved_prompt.rs')
+            path.write_text(baseline)
+            git('mv', 'src/tests.rs', 'src/moved.rs')
             moved = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(moved.returncode, 0, moved.stdout)
-            git('mv', 'tests/moved_prompt.rs', 'tests/test_prompt.rs')
+            git('mv', 'src/moved.rs', 'src/tests.rs')
             path.write_text(modified + new_unreasoned)
 
             # Without --changed-since, changed test files retain full-file
@@ -857,7 +867,53 @@ fn added_unreasoned_contract() {
             full = subprocess.run(['python3', str(Path(shape.__file__).resolve())],
                                  cwd=root, capture_output=True, text=True)
             self.assertEqual(full.returncode, 1, full.stdout)
-            self.assertIn('tests/test_prompt.rs:3:', full.stdout)
+            self.assertIn('src/tests.rs:3:', full.stdout)
+
+            # Split a test module while leaving some tests in the original file.
+            path.write_text('mod contract;\nmod diagnostics;\n' + retained)
+            child = path.with_suffix('')
+            child.mkdir()
+            contract = child / 'contract.rs'
+            diagnostics = child / 'diagnostics.rs'
+            moved_error = error_pin.replace('    assert!', '    let stderr = read_log();\n    assert!')
+            contract.write_text(old_pin)
+            diagnostics.write_text(moved_error)
+            git('add', '.')
+            split = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(split.returncode, 0, split.stdout + split.stderr)
+
+            for body, line in (
+                (moved_error.replace('missing inventory', 'missing task inventory'), 6),
+                (moved_error.replace('        stderr\n', '        stdout\n'), 6),
+                (moved_error.replace('    assert!(', '    assert!(stderr.contains("new failure"));\n    assert!('), 4),
+                (moved_error.removesuffix('}\n') + '    assert!(stderr.contains("missing inventory"));\n}\n', 8),
+                (moved_error + error_pin.replace('old_error', 'another_test'), 13),
+            ):
+                with self.subTest(body=body):
+                    diagnostics.write_text(body)
+                    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+                    findings = [row.split(': ', 1)[0] for row in result.stdout.splitlines()
+                                if row.startswith('src/')]
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertEqual(findings, [f'src/tests/diagnostics.rs:{line}'], result.stdout)
+
+            diagnostics.write_text(moved_error)
+            copy = child / 'extra.rs'
+            copy.write_text(moved_error)
+            unrelated = path.parent / 'unrelated_tests.rs'
+            unrelated.write_text(moved_error)
+            git('add', str(copy), str(unrelated))
+            duplicate = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(duplicate.returncode, 1, duplicate.stdout)
+            self.assertIn('src/tests/extra.rs:6:', duplicate.stdout)
+            self.assertIn('src/unrelated_tests.rs:6:', duplicate.stdout)
+            self.assertNotIn('src/tests/diagnostics.rs:6:', duplicate.stdout)
+
+            # Retaining a test in the source consumes its old occurrence.
+            path.write_text(path.read_text() + old_pin)
+            retained_copy = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(retained_copy.returncode, 1, retained_copy.stdout)
+            self.assertIn('src/tests/contract.rs:3:', retained_copy.stdout)
 
 
 class SyncMergeScope(unittest.TestCase):

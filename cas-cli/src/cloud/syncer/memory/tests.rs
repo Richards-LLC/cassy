@@ -10,7 +10,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 use super::*;
 use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue, set_canonical_id_in_config_toml};
 use crate::store::init_cas_dir;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 
 const PROJECT: &str = "demo";
 const TEAM: &str = "t1";

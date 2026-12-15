@@ -1377,7 +1377,7 @@ mod tests {
 
     #[test]
     fn detected_later_migrations_wait_for_missing_lower_migration() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let cas_dir = prepare_v225_knowledge_gap(home, false);
 
             let status = check_migrations(&cas_dir).unwrap();
@@ -1433,7 +1433,7 @@ mod tests {
 
     #[test]
     fn bootstrap_detection_stops_at_first_unapplied_migration() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let cas_dir = prepare_v225_knowledge_gap(home, false);
             let conn = Connection::open(cas_dir.join("cas.db")).unwrap();
             conn.execute("DELETE FROM cas_migrations", []).unwrap();
@@ -1461,7 +1461,7 @@ mod tests {
 
     #[test]
     fn stranded_later_ledger_repairs_missing_lower_migration() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let cas_dir = prepare_v225_knowledge_gap(home, true);
 
             let status = check_migrations(&cas_dir).unwrap();
@@ -1487,7 +1487,7 @@ mod tests {
 
     #[test]
     fn all_absent_parent_bootstrap_shortcuts_are_reconciled() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let cas_dir = prepare_v225_knowledge_gap(home, false);
             let conn = Connection::open(cas_dir.join("cas.db")).unwrap();
             conn.execute("DROP TABLE knowledge_page_tombstones", [])
@@ -1746,7 +1746,7 @@ mod tests {
     fn test_migration_dry_run() {
         // Keep the temporary HOME because migration tests exercise other
         // host-scoped paths and must never observe developer state.
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let temp = home.join("proj");
             std::fs::create_dir_all(&temp).unwrap();
 
@@ -2315,7 +2315,7 @@ mod tests {
         // `init_cas_dir` writes to — otherwise this test pollutes the shared
         // process-level $HOME and races with other tests (e.g.
         // `worktree::sweep::tests::sweep_all_known_iterates_registry_and_flags_unhealthy`).
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let temp = home.join("proj");
             std::fs::create_dir_all(&temp).unwrap();
             // Properly initialize Cassy (runs every store init).
@@ -2395,7 +2395,7 @@ mod tests {
             (columns, indexes)
         }
 
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let project = home.join("proj");
             std::fs::create_dir_all(&project).unwrap();
             crate::store::init_cas_dir(&project).unwrap();
@@ -2600,7 +2600,7 @@ mod tests {
 
     #[test]
     fn test_mixed_m213_schema_converges_through_m214_and_is_repeat_safe() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let project = home.join("proj");
             std::fs::create_dir_all(&project).unwrap();
             crate::store::init_cas_dir(&project).unwrap();

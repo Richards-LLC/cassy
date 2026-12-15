@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use cas_types::{AgentRole, Task};
 
 use super::GitOperations;
+use super::integration;
 
 #[derive(Debug)]
 enum OwnRemoteAhead {
@@ -248,10 +249,7 @@ pub(crate) fn scan_until(cas_root: &Path, deadline: Instant) -> RetainedInventor
         if !branch.as_deref().is_some_and(|b| b.starts_with("factory/")) && owners.is_empty() {
             continue;
         }
-        if owners.iter().any(|agent| {
-            crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent)
-                .is_live()
-        }) {
+        if owners.iter().copied().any(integration::supervision_is_live) {
             continue;
         }
         if Instant::now() >= deadline {
@@ -440,7 +438,7 @@ mod tests {
 
     #[test]
     fn cas_5fc4_retained_push_distance_is_not_global_uniqueness() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         let root = repo.join(".cas");

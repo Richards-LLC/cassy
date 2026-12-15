@@ -17,7 +17,7 @@
 #[cfg(all(not(test), panic = "abort"))]
 compile_error!(
     "cas requires `panic = \"unwind\"` (see EPIC cas-c351). The MCP dispatch \
-     panic catcher at cas-cli/src/mcp/tools/service/panic_catch.rs depends \
+     panic catcher at crates/cas-mcp-server/src/tools/service/panic_catch.rs depends \
      on stack unwinding; `panic = \"abort\"` disables it and makes `cas serve` \
      crash on the first handler panic with no server-side trace. Remove \
      `panic = \"abort\"` from the build profile."

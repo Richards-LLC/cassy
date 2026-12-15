@@ -194,6 +194,18 @@ fn every_registered_refusal_site_emits_its_code() {
     write_baseline(&seed);
     std::fs::write(&probe, legacy.replace("old diagnostic", "reworded diagnostic").replace("old label", "new label")).unwrap();
     assert!(gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
+    // A crate extraction moves the site unchanged: it keeps the allowance
+    // landed under its old path, and growing it there is still refused.
+    let moved = fixture.path().join("crates/cas-mcp-server/src/tools/core/workflow/gates_cmd.rs");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&probe, &moved).unwrap();
+    write_baseline(&seed.iter().map(|(key, count)|
+        (key.replacen("cas-cli/src/cli/", "cas-cli/src/mcp/tools/core/workflow/", 1), *count)).collect());
+    assert!(gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
+    std::fs::write(&moved, format!("{} if role == Worker && diagnostic_label(\"moved\") {{ anyhow::bail!(\"moved\"); }} }}", legacy.trim_end_matches('}'))).unwrap();
+    assert!(!gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
+    std::fs::remove_file(&moved).unwrap();
+    write_baseline(&seed);
     let duplicate = format!("{} if role == Worker && diagnostic_label(\"another label\") {{ anyhow::bail!(\"another diagnostic\"); }} }}", legacy.trim_end_matches('}'));
     std::fs::write(&probe, duplicate).unwrap();
     assert!(!gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());

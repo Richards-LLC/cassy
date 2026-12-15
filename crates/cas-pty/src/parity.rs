@@ -57,7 +57,7 @@ const fn by_test(file: &'static str, name: &'static str) -> Cell {
 }
 
 const HOOK_TESTS: &str = "cas-cli/src/cli/hook_tests/tests.rs";
-const FACTORY_OPS: &str = "cas-cli/src/mcp/tools/service/factory_ops.rs";
+const FACTORY_OPS: &str = "crates/cas-mcp-server/src/tools/service/factory_ops.rs";
 const LIMITS: &str = "cas-cli/src/cli/limits.rs";
 const AGY_LIMITS: &str = "cas-cli/src/cli/limits/antigravity.rs";
 const PRE_TOOL: &str = "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs";
@@ -90,7 +90,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Claude,
                 by_test(
-                    "cas-cli/src/mcp/tools/service/tool_schema.rs",
+                    "crates/cas-mcp-server/src/tools/service/tool_schema.rs",
                     "core_tools_publish_always_load_by_role",
                 ),
             ),
@@ -257,7 +257,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Claude,
                 by_test(
-                    "cas-cli/src/mcp/tools/service/harness_observation.rs",
+                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
                     "claude_teammate_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -266,7 +266,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Agy,
                 by_test(
-                    "cas-cli/src/mcp/tools/service/harness_observation.rs",
+                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
                     "agy_live_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -379,9 +379,9 @@ mod tests {
         "cas-cli/src/cli/limits.rs",
         "cas-cli/src/cli/limits/antigravity.rs",
         "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
-        "cas-cli/src/mcp/tools/service/factory_ops.rs",
-        "cas-cli/src/mcp/tools/service/harness_observation.rs",
-        "cas-cli/src/mcp/tools/service/tool_schema.rs",
+        "crates/cas-mcp-server/src/tools/service/factory_ops.rs",
+        "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+        "crates/cas-mcp-server/src/tools/service/tool_schema.rs",
         "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
         "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs",
         "crates/cas-hooks/src/handlers/handlers_middle/post_tool.rs",

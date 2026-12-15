@@ -109,8 +109,6 @@ pub(crate) trait KnowledgeSymbolLoader: Sync {
     ) -> (Vec<crate::knowledge::sources::SymbolLite>, bool);
 }
 
-#[cfg(test)]
-pub(super) struct FactoryTestHost;
 
 impl EmbeddedDaemonConfigExt for EmbeddedDaemonConfig {
     fn to_daemon_config(&self) -> DaemonConfig {

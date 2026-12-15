@@ -98,7 +98,7 @@ impl std::fmt::Display for Unsupported {
 
 impl std::error::Error for Unsupported {}
 
-pub(in crate::mcp::tools::core) fn request(
+pub(crate) fn request(
     session: &str,
     dispatch: &str,
 ) -> Result<(), LaunchError> {

@@ -113,20 +113,20 @@ fn enforces_the_rules(path: &str) -> bool {
         || path == "crates/cas-workflow/src/host.rs"
         || path == "crates/cas-workflow/src/qa_batch/release_close.rs"
         || path == "crates/cas-workflow/src/factory_worker_check.rs"
-        || path == "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs"
-        || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/")
+        || path == "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs"
+        || path.starts_with("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/")
         || path.ends_with("lifecycle/review_tier.rs")
-        || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/review_tier/")
+        || path.starts_with("crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier/")
         || path.ends_with("qa_evidence_gate.rs")
-        || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/qa_evidence_gate/")
+        || path.starts_with("crates/cas-mcp-server/src/tools/core/task/lifecycle/qa_evidence_gate/")
         || path.ends_with("verification_tools.rs")
-        || path.starts_with("cas-cli/src/mcp/tools/core/workflow/verification_tools/")
+        || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/verification_tools/")
         || path == "cas-cli/src/mcp/tools/core/workflow_bindings.rs"
         || path.starts_with("cas-cli/src/mcp/tools/core/workflow_bindings/")
         || path.ends_with("worktree_ops.rs")
-        || path.starts_with("cas-cli/src/mcp/tools/core/workflow/worktree_ops/")
+        || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/")
         || path.ends_with("workflow/premerge_verification.rs")
-        || path.starts_with("cas-cli/src/mcp/tools/core/workflow/premerge_verification/")
+        || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/")
 }
 
 /// Whether a QA ledger records an adversarial probe: a row whose cell names one.
@@ -236,8 +236,8 @@ mod tests {
     fn product_source_and_agent_instructions_get_one_verifier() {
         for path in [
             "cas-cli/src/lib.rs",
-            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops_helpers.rs",
-            "cas-cli/src/mcp/tools/core/workflow/worktree_ops_extra/merge.rs",
+            "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops_helpers.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops_extra/merge.rs",
             "cas-cli/src/cli/hub/server.rs",
             "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
             "crates/cas-delivery/src/epic_eta.rs",
@@ -287,18 +287,18 @@ mod tests {
             "crates/cas-factory-ops/src/worktree/git/porcelain.rs",
             ".github/workflows/ci.yml",
             "scripts/release-gate.sh",
-            "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs",
-            "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier/paths.rs",
-            "cas-cli/src/mcp/tools/core/task/lifecycle/qa_evidence_gate/checks.rs",
-            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs",
-            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/close_context.rs",
-            "cas-cli/src/mcp/tools/core/workflow/verification_tools/approval.rs",
-            "cas-cli/src/mcp/tools/core/workflow/premerge_verification.rs",
-            "cas-cli/src/mcp/tools/core/workflow/premerge_verification/automatic/tests.rs",
+            "crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier.rs",
+            "crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier/paths.rs",
+            "crates/cas-mcp-server/src/tools/core/task/lifecycle/qa_evidence_gate/checks.rs",
+            "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs",
+            "crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_context.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow/verification_tools/approval.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow/premerge_verification.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/automatic/tests.rs",
             "cas-cli/src/mcp/tools/core/workflow_bindings.rs",
             "cas-cli/src/mcp/tools/core/workflow_bindings/verifier_socket.rs",
-            "cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs",
-            "cas-cli/src/mcp/tools/core/workflow/worktree_ops/merge_attempt.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/merge_attempt.rs",
         ] {
             assert_eq!(tier(&[path]), VerificationTier::Adversarial, "{path}");
         }

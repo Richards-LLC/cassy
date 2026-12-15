@@ -5,4 +5,4 @@ metadata:
 
 # `remember` Response Shapes
 
-Owner: `cas-cli/src/mcp/tools/types/memory.rs`.
+Owner: `crates/cas-mcp-server/src/tools/types/memory.rs`.

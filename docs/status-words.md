@@ -74,7 +74,7 @@ and source map, not a claim that a release or the companion change has shipped.
 
 ## Audit boundaries
 
-The initial literal inventory examined `cas-cli/src/mcp/tools` and
+The initial literal inventory examined `crates/cas-mcp-server/src/tools` and
 `cas-cli/src/cli`, then followed the relevant Git, queue, sync, installation and
 store producers. Its 420 candidate literals across 76 files include errors,
 requirements, parser vocabulary and non-status text; that count is not a count

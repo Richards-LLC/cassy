@@ -113,7 +113,7 @@ pub(super) mod task_tests {
     }
 
     pub(in crate::mcp) fn wake_green_unmerged(root: &Path, session: &str, run: Value) {
-        let run = serde_json::from_value(run).unwrap();
+        let run: ci_watch::CiRun = serde_json::from_value(run).unwrap();
         crate::factory_delivery_wake::wake_green_unmerged(root, session, &[run]).unwrap();
     }
 

@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
-use cas::cloud::CloudSyncerExt;
 use cas::store::{
     open_commit_link_store, open_event_store, open_file_change_store, open_prompt_store,
     open_rule_store_local, open_skill_store_local, open_spec_store, open_store, open_store_local,

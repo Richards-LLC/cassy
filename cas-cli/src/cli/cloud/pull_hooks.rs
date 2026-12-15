@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use crate::artifacts::proof::take_published_proof_notes;
 use crate::cloud::syncer::pull::{PullHooks, TaskProofs};
-pub use crate::cloud::CloudSyncerExt;
 use crate::cloud::{
     Application, CloudConfig, CloudSyncer, CloudSyncerConfig, CloudWorkflowHooks, SyncQueue,
 };
@@ -84,25 +83,26 @@ impl CloudWorkflowHooks for Application {
     }
 }
 
-impl CloudSyncerExt for CloudSyncer {
-    fn new(queue: Arc<SyncQueue>, cloud_config: CloudConfig, config: CloudSyncerConfig) -> Self {
-        CloudSyncer::new_with_pull_hooks(queue, cloud_config, config, None, &CliPullHooks)
+impl CloudSyncer {
+    /// Create a syncer for the project that owns the queue.
+    pub fn new(queue: Arc<SyncQueue>, cloud_config: CloudConfig, config: CloudSyncerConfig) -> Self {
+        Self(cas_cloud::CloudSyncer::new_with_pull_hooks(queue, cloud_config, config, None, &CliPullHooks))
     }
-
-    fn new_for_project(
+    /// Pin personal pushes to the project that owns the queue and config.
+    pub fn new_for_project(
         queue: Arc<SyncQueue>,
         cloud_config: CloudConfig,
         config: CloudSyncerConfig,
         project_canonical_id: String,
         cas_root: &Path,
     ) -> Self {
-        CloudSyncer::new_with_pull_hooks(
+        Self(cas_cloud::CloudSyncer::new_with_pull_hooks(
             queue,
             cloud_config,
             config,
             Some((project_canonical_id, cas_root)),
             &CliPullHooks,
-        )
+        ))
     }
 }
 

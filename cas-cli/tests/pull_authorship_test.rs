@@ -13,7 +13,6 @@ use std::io::Read;
 use std::sync::Arc;
 
 use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
-use cas::cloud::CloudSyncerExt;
 use cas::store::{
     open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local,
 };

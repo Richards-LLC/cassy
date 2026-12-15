@@ -11,7 +11,6 @@ use crate::ui::components::Formatter;
 use crate::ui::theme::ActiveTheme;
 
 use super::{CloudUnlinkArgs, project_ids_match};
-use crate::cloud::CloudSyncerExt;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct UnlinkRemoteRecord {

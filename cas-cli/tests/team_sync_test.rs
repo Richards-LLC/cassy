@@ -30,7 +30,6 @@ use cas::cli::cloud::{execute_team_push, execute_team_push_with_config};
 use cas::cloud::{
     CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation, SyncQueue,
 };
-use cas::cloud::CloudSyncerExt;
 use cas::store::{open_store_local, open_task_store_local};
 use cas::types::{Entry, Task};
 use cas_store::{SqliteStore, Store};

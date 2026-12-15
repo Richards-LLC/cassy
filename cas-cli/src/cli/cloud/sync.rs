@@ -11,7 +11,6 @@ use crate::cloud::{
     fetch_and_cache_teams, maybe_apply_team_backfill, maybe_mark_personal_scope_notice,
     teams_cache_stale, user_level_cloud_json_path,
 };
-use crate::cloud::CloudSyncerExt;
 use crate::ui::components::Formatter;
 use crate::ui::theme::ActiveTheme;
 

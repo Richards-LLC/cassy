@@ -147,6 +147,27 @@ def full(plan, reason):
     return plan
 
 
+def explicit_sources(path, text):
+    for relative in re.findall(r'(?:#\[\s*path\s*=|\binclude!\s*\()\s*"([^"]+)"', text):
+        yield path.parent / relative
+
+
+def library_test_owners(root, paths):
+    """A test under tests/ can still compile inside a library module."""
+    candidates = {(root / p).resolve(): p for p in paths if p.startswith("cas-cli/tests/") and p.endswith(".rs")}
+    owners = {}
+    if candidates:
+        src = root / "cas-cli/src"
+        for path in src.rglob("*.rs"):
+            text = path.read_text()
+            if "tests/" not in text:
+                continue
+            for source in explicit_sources(path, text):
+                if changed := candidates.get(source.resolve()):
+                    owners.setdefault(changed, set()).add(path.relative_to(src).parts[0].removesuffix(".rs"))
+    return owners
+
+
 def integration_sources(root, stem):
     """Conservatively map a suite's Rust modules and shared helpers to text."""
     tests = root / "cas-cli/tests"
@@ -158,9 +179,7 @@ def integration_sources(root, stem):
         if key in sources or not path.is_file():
             continue
         text = sources[key] = path.read_text()
-        pending.extend(path.parent / relative for matches in re.findall(
-            r'#\[path\s*=\s*"([^"]+)"\]|\binclude!\s*\(\s*"([^"]+)"', text)
-            for relative in matches if relative)
+        pending.extend(explicit_sources(path, text))
         for module in re.findall(r"\bmod\s+(\w+)\s*;", text):
             # Both crate-root and ordinary module layouts; over-selection is safe.
             for directory in {path.parent, path.with_suffix("")}:
@@ -341,8 +360,9 @@ def plan(root, base, zero, history, delivery=False):
             production = [p for p in paths if p.startswith("cas-cli/src/")]
             wide = any(p in {"cas-cli/src/lib.rs", "cas-cli/src/main.rs"} for p in paths) or any("macro_rules!" in (root / p).read_text() for p in production)
             direct_modules = {p.split("/")[2].removesuffix(".rs") for p in production}
-            changed_modules = closure(direct_modules, modules(root))
-            test_paths = [p for p in paths if p.startswith("cas-cli/tests/")]
+            changed_modules = closure(direct_modules, modules(root)) if production else set()
+            library_tests = library_test_owners(root, paths)
+            test_paths = [p for p in paths if p.startswith("cas-cli/tests/") and p not in library_tests]
             shared_test_input = any(not any(owns(stem, p, sources[stem]) for stem in mapping) for p in test_paths)
             selected = {stem: "widened:shared-test-input" for stem in mapping} if shared_test_input else {}
             if production:
@@ -382,8 +402,10 @@ def plan(root, base, zero, history, delivery=False):
             selected = {stem: cause for stem, cause in selected.items() if stem in mapping}
             args = ["-p", "cas"]
             expressions = []
-            if production or wide:
+            unit_modules = []
+            if production or library_tests:
                 args.append("--lib")
+                changed_modules.update(*library_tests.values())
                 declared = set(re.findall(r"\bmod\s+(\w+)\s*;", (root / "cas-cli/src/lib.rs").read_text()))
                 root_uncertain = "#[path" in (root / "cas-cli/src/lib.rs").read_text() or re.search(r"\bmod\s+tests\s*\{", (root / "cas-cli/src/lib.rs").read_text())
                 unit_modules = sorted(changed_modules) if not wide and not root_uncertain and changed_modules <= declared else None
@@ -403,7 +425,7 @@ def plan(root, base, zero, history, delivery=False):
             if not expressions:
                 return full(result, "no provable affected test target")
             args.extend(["-E", " or ".join(expressions)])
-            result["commands"].append({"package": "cas", "args": args, "stems": sorted(selected), "reason": dict(sorted(selected.items())), "targets": sorted({mapping[s] for s in selected}), "modules": unit_modules if production or wide or lib_failed else []})
+            result["commands"].append({"package": "cas", "args": args, "stems": sorted(selected), "reason": dict(sorted(selected.items())), "targets": sorted({mapping[s] for s in selected}), "modules": unit_modules})
         contracts, identities = file_contracts(root, contract_paths, crates, mapping, texts) if contract_paths else ([], [])
         result["file_contracts"] = identities
         for contract in contracts:
@@ -481,8 +503,9 @@ def lane_split(root, selection):
             own.append(f"package({name})")
             ci_only.append(f"package({name})")
             continue
-        modules = sorted({p.split("/")[2].removesuffix(".rs") for p in paths if p.startswith("cas-cli/src/")} - {"lib", "main"})
-        modules = [module for module in modules if SAFE.fullmatch(module) and "-" not in module]
+        modules = {p.split("/")[2].removesuffix(".rs") for p in paths if p.startswith("cas-cli/src/")}
+        modules.update(*library_test_owners(root, paths).values())
+        modules = [module for module in sorted(modules - {"lib", "main"}) if SAFE.fullmatch(module) and "-" not in module]
         parts = [f"(binary(cas) and test(/^{module}::/))" for module in modules]
         for module in modules:
             prove("cas", None, f"{module}::")

@@ -20,7 +20,6 @@ use super::knowledge::LAST_KNOWLEDGE_PUSH_PROJECT_KEY;
 use super::status::pull_watermark_key;
 use super::sync::execute_sync_with_output;
 use super::{CloudAdoptUnknownArgs, CloudPurgeForeignArgs, CloudSyncArgs, project_ids_match};
-use crate::cloud::CloudSyncerExt;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ForeignIdentityMetadataCleanup {

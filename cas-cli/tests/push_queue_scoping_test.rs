@@ -11,7 +11,6 @@ use cas::cli::cloud::{CloudPushArgs, execute_push};
 use cas::cloud::{
     CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, PushScope, SyncOperation, SyncQueue,
 };
-use cas::cloud::CloudSyncerExt;
 use cas::store::{open_store_local, open_task_store_local};
 use cas::types::{Entry, Task};
 use flate2::read::GzDecoder;

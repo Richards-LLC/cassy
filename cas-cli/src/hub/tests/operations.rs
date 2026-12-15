@@ -1,4 +1,5 @@
 use super::*;
+use crate::hub::factory_wire::{OperatorReplyPayload, OperatorTurnKind};
 
 // The parity case uses the same private hub fixture and calls MCP independently.
 #[path = "../../../tests/hub_cross_layer/task_update_parity.rs"]
@@ -203,12 +204,12 @@ async fn cas_ab04_write_grants_refuse_unauthenticated_and_unscoped_callers() {
 
 /// A supervisor `kind=secret` turn, recorded the way `coordination message
 /// target=operator kind=secret` records it (cas-1996).
-fn record_secret_request(cas_dir: &std::path::Path, kind: crate::ui::factory::OperatorTurnKind, name: &str) -> i64 {
+fn record_secret_request(cas_dir: &std::path::Path, kind: OperatorTurnKind, name: &str) -> i64 {
     record_secret_request_because(cas_dir, kind, name, "Needed to publish. Create one at the provider's API keys page.")
 }
 
-fn record_secret_request_because(cas_dir: &std::path::Path, kind: crate::ui::factory::OperatorTurnKind, name: &str, reason: &str) -> i64 {
-    let payload = serde_json::to_string(&crate::ui::factory::OperatorReplyPayload {
+fn record_secret_request_because(cas_dir: &std::path::Path, kind: OperatorTurnKind, name: &str, reason: &str) -> i64 {
+    let payload = serde_json::to_string(&OperatorReplyPayload {
         schema_version: 2,
         reply_to: None,
         message: reason.into(),
@@ -257,7 +258,7 @@ async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
     let mut config = crate::config::Config::load(&fixture.cas_dir).unwrap();
     config.set("secrets.destination", &destination.display().to_string()).unwrap();
     config.save(&fixture.cas_dir).unwrap();
-    let request = record_secret_request(&fixture.cas_dir, crate::ui::factory::OperatorTurnKind::Secret, "STRIPE_KEY");
+    let request = record_secret_request(&fixture.cas_dir, OperatorTurnKind::Secret, "STRIPE_KEY");
     let uri = format!("/v1/sessions/{OPS_SESSION}/secrets/{request}");
 
     let mut log = tempfile::tempfile().unwrap();
@@ -318,7 +319,7 @@ async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
     assert!(!logged.contains(VALUE), "{logged}");
     assert!(!body.to_string().contains(VALUE));
 
-    let declined = record_secret_request(&fixture.cas_dir, crate::ui::factory::OperatorTurnKind::Secret, "NPM_TOKEN");
+    let declined = record_secret_request(&fixture.cas_dir, OperatorTurnKind::Secret, "NPM_TOKEN");
     let (status, body) = fixture
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{declined}"), Some(serde_json::json!({"decline": true})))
         .await;
@@ -327,7 +328,7 @@ async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
     assert!(queue.queued_prompt(declined).unwrap().unwrap().acked_at.is_some(), "a decline answers the request");
 
     // cas-2f55: chosen on the card, the file goes once the supervisor answers the "saved" reply.
-    let chosen = record_secret_request(&fixture.cas_dir, crate::ui::factory::OperatorTurnKind::Secret, "DEPLOY_KEY");
+    let chosen = record_secret_request(&fixture.cas_dir, OperatorTurnKind::Secret, "DEPLOY_KEY");
     let (status, body) = fixture
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{chosen}"), Some(serde_json::json!({"value": "dk-value", "auto_delete": "after_use"})))
         .await;
@@ -347,7 +348,7 @@ async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
 /// the same request asked again stays settled; a new reason asks again.
 #[tokio::test]
 async fn cas_bd5d_provide_from_a_message_send_pairing_settles_the_request_and_its_repeats() {
-    use crate::ui::factory::OperatorTurnKind::Secret;
+    use OperatorTurnKind::Secret;
     let fixture = ops_fixture(control_scopes());
     let mut config = crate::config::Config::load(&fixture.cas_dir).unwrap();
     config.set("secrets.destination", &fixture._temp.path().join("creds").display().to_string()).unwrap();
@@ -378,7 +379,7 @@ async fn cas_bd5d_provide_from_a_message_send_pairing_settles_the_request_and_it
 /// the same request asked again; a Decline keeps settling it.
 #[tokio::test]
 async fn cas_948d7_an_auto_deleted_save_stops_settling_repeats_but_a_decline_keeps_settling() {
-    use crate::ui::factory::OperatorTurnKind::Secret;
+    use OperatorTurnKind::Secret;
     let fixture = ops_fixture(control_scopes());
     let mut config = crate::config::Config::load(&fixture.cas_dir).unwrap();
     config.set("secrets.destination", &fixture._temp.path().join("creds").display().to_string()).unwrap();
@@ -418,7 +419,7 @@ async fn cas_948d7_an_auto_deleted_save_stops_settling_repeats_but_a_decline_kee
 #[tokio::test]
 async fn cas_1996_secret_answer_refuses_unscoped_devices_and_other_turns() {
     let read_only = ops_fixture(Scope::default_read_only());
-    let request = record_secret_request(&read_only.cas_dir, crate::ui::factory::OperatorTurnKind::Secret, "STRIPE_KEY");
+    let request = record_secret_request(&read_only.cas_dir, OperatorTurnKind::Secret, "STRIPE_KEY");
     let (status, body) = read_only
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{request}"), Some(serde_json::json!({"decline": true})))
         .await;
@@ -426,7 +427,7 @@ async fn cas_1996_secret_answer_refuses_unscoped_devices_and_other_turns() {
     assert_eq!(body["required_scope"], "message:send");
 
     let declining = ops_fixture(control_scopes());
-    let request = record_secret_request(&declining.cas_dir, crate::ui::factory::OperatorTurnKind::Secret, "NPM_TOKEN");
+    let request = record_secret_request(&declining.cas_dir, OperatorTurnKind::Secret, "NPM_TOKEN");
     let (status, body) = declining
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{request}"), Some(serde_json::json!({"decline": true})))
         .await;
@@ -441,12 +442,12 @@ async fn cas_1996_secret_answer_refuses_unscoped_devices_and_other_turns() {
     let mut config = crate::config::Config::load(&fixture.cas_dir).unwrap();
     config.set("secrets.destination", &destination.display().to_string()).unwrap();
     config.save(&fixture.cas_dir).unwrap();
-    let ask = record_secret_request(&fixture.cas_dir, crate::ui::factory::OperatorTurnKind::Ask, "STRIPE_KEY");
+    let ask = record_secret_request(&fixture.cas_dir, OperatorTurnKind::Ask, "STRIPE_KEY");
     let (status, body) = fixture
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{ask}"), Some(serde_json::json!({"value": "sk"})))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "an ask is not a secret request: {body}");
-    let secret = record_secret_request(&fixture.cas_dir, crate::ui::factory::OperatorTurnKind::Secret, "STRIPE_KEY");
+    let secret = record_secret_request(&fixture.cas_dir, OperatorTurnKind::Secret, "STRIPE_KEY");
     let (status, _) = fixture
         .call("POST", &format!("/v1/sessions/factory-other/secrets/{secret}"), Some(serde_json::json!({"value": "sk"})))
         .await;
@@ -647,9 +648,9 @@ async fn operations_focus_epic_inverse() {
     let fixture = ops_fixture(operate_scopes());
     add_epic(&fixture, "cas-epa1");
     add_epic(&fixture, "cas-epa2");
-    let metadata_path = crate::ui::factory::metadata_path(OPS_SESSION);
+    let metadata_path = Application::metadata_path(OPS_SESSION);
     std::fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
-    let metadata = crate::ui::factory::create_metadata(OPS_SESSION, 12345, "supervisor", &[], None, None, None);
+    let metadata = Application::create_metadata(OPS_SESSION, 12345, "supervisor", &[], None, None, None);
     std::fs::write(&metadata_path, serde_json::to_string_pretty(&metadata).unwrap()).unwrap();
     let pinned = || crate::ops::fleet::pinned_epic(OPS_SESSION);
 
@@ -893,7 +894,7 @@ async fn operations_worker_generation_stale() {
     }
     assert!(fixture.spawn_queue().is_empty(), "a stale operation queues nothing");
     assert_eq!(
-        crate::ui::factory::worker_holds_from_session_metadata_named(OPS_SESSION)
+        Application::worker_holds(OPS_SESSION)
             .unwrap_or_default()
             .len(),
         0,

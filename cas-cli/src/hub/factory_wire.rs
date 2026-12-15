@@ -11,4 +11,8 @@ pub(crate) use crate::ui::factory::{
 };
 
 #[cfg(test)]
-pub(crate) use crate::ui::factory::{PROTOCOL_VERSION, PaneBootstrap, PaneInfo, SessionState};
+pub(crate) use crate::ui::factory::{
+    ConversationHistoryMessage, DaemonWelcome, OperatorReplyPayload, OperatorTurnKind,
+    PROTOCOL_VERSION, PaneBootstrap, PaneInfo, SessionState, SupervisorCommandReceiptFrame,
+    WORK_EVENT_SCHEMA_VERSION, WorkEvent,
+};

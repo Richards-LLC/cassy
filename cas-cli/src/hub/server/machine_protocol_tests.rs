@@ -168,7 +168,7 @@ fn live_operator_send_reaches_only_other_authenticated_viewers() {
     let sender = AuthContext::test_fixture("phone", "https://controller.example", scopes.clone());
     let viewer = AuthContext::test_fixture("desktop", "https://controller.example", scopes);
     let frame = serde_json::to_vec(&DaemonMessage::OperatorMessage(
-        crate::ui::factory::ConversationHistoryMessage {
+        crate::hub::factory_wire::ConversationHistoryMessage {
             notification_id: 41,
             client_ref: None,
             target: "supervisor".into(),

@@ -1218,6 +1218,32 @@ mod launch_tests {
         assert_eq!(command.get_current_dir(), Some(root));
         assert!(command.get_args().any(|arg| arg == root.as_os_str()));
     }
+
+    // cas-c393: `~/.local/bin/cas` replaced in place under a running hub.
+    #[test]
+    fn replaced_hub_binary_launches_the_live_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("cas");
+        let reported = dir.path().join("cas (deleted)");
+        let error = super::launch::launch_executable(reported.clone()).unwrap_err();
+        assert!(error.to_string().contains("no longer exists"), "{error}");
+        std::fs::write(&installed, b"").unwrap();
+        assert_eq!(super::launch::launch_executable(reported).unwrap(), installed);
+    }
+
+    // cas-c393: stderr captured from systemd 259 `systemd-run --user`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missing_unit_executable_is_not_an_unavailable_user_manager() {
+        use super::launch::systemd_user_manager_unavailable as unavailable;
+        assert!(!unavailable(
+            "Failed to find executable /home/me/.local/bin/cas (deleted): No such file or directory\n"
+        ));
+        assert!(unavailable(
+            "Failed to connect to user scope bus via local transport: No such file or directory\n"
+        ));
+        assert!(unavailable("Failed to connect to bus: No medium found\n"));
+    }
 }
 
 

@@ -498,7 +498,10 @@ fn launch_session_blocking(
             &error.to_string(),
         );
     }
-    let executable = match std::env::current_exe() {
+    let executable = match std::env::current_exe()
+        .map_err(anyhow::Error::from)
+        .and_then(launch_executable)
+    {
         Ok(executable) => executable,
         Err(error) => {
             return launch_error(
@@ -561,6 +564,33 @@ fn launch_session_blocking(
         Json(serde_json::json!({"session":name, "attached":false, "placement":placement, "profile":chosen_profile, "account_links":account_links})),
     )
         .into_response()
+}
+
+/// The binary a launched daemon runs. After `~/.local/bin/cas` is replaced
+/// in place, Linux names the hub's own image `"<path> (deleted)"`; the stable
+/// path then holds the new install, which is the binary to launch.
+pub(super) fn launch_executable(current: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
+    let live = current
+        .to_str()
+        .and_then(|path| path.strip_suffix(" (deleted)"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or(current);
+    anyhow::ensure!(
+        live.is_file(),
+        "hub executable {} no longer exists; reinstall cas or run `cas hub restart`",
+        live.display()
+    );
+    Ok(live)
+}
+
+/// Only an unreachable user manager may fall back to a Cassy scope. A missing
+/// target executable is also ENOENT, but means the unit itself is wrong.
+#[cfg(target_os = "linux")]
+pub(super) fn systemd_user_manager_unavailable(stderr: &str) -> bool {
+    stderr.contains("Failed to connect to bus")
+        || stderr.contains("Failed to connect to user scope bus")
+        || stderr.contains("Failed to create bus connection")
+        || stderr.contains("No medium found")
 }
 
 pub(super) fn factory_daemon_args(
@@ -665,11 +695,8 @@ fn spawn_factory_daemon(
             }
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                let unavailable = stderr.contains("Failed to connect to bus")
-                    || stderr.contains("No medium found")
-                    || stderr.contains("No such file or directory");
-                if !unavailable {
-                    anyhow::bail!("systemd-run refused factory unit: {stderr}");
+                if !systemd_user_manager_unavailable(&stderr) {
+                    anyhow::bail!("systemd-run refused factory unit: {}", stderr.trim());
                 }
                 tracing::warn!(session = %name, %stderr, "systemd user manager unavailable; attempting separate Cassy scope");
             }

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::cloud::presence::{self, PresenceState};
 use crate::cloud::{CloudConfig, PROJECT_SCOPE_KEY};
 use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS};
+use crate::mcp::host::McpHost;
 use crate::store::init_cas_dir;
 use crate::test_env_guard::TestEnvGuard;
 use serde_json::{Value, json};
@@ -384,27 +385,14 @@ async fn cas_f707_focus_epic_refreshes_the_registered_focus() {
     let mut epic = Task::new("cas-new-epic".to_string(), "new epic".to_string());
     epic.task_type = cas_types::TaskType::Epic;
     tasks.add(&epic).unwrap();
-    crate::ops::fleet::focus_epic(
-        &fx.cas_root,
-        SESSION,
-        crate::ops::fleet::FocusEpic::Pin {
-            epic_id: "cas-new-epic",
-            delivery_mode: None,
-        },
-    )
-    .unwrap();
+    McpHost::focus_epic(&fx.cas_root, SESSION, Some("cas-new-epic"), None).unwrap();
 
     // focus_epic's own push (the MCP handler's path) ...
     let pushed = presence::push_agent(&fx.cas_root, me).unwrap();
     assert_eq!(pushed.focus.as_deref(), Some("cas-new-epic"));
     // ... and the daemon heartbeat, which catches a focus change made
     // elsewhere (the Commander hub): pin back and tick.
-    crate::ops::fleet::focus_epic(
-        &fx.cas_root,
-        SESSION,
-        crate::ops::fleet::FocusEpic::Clear,
-    )
-    .unwrap();
+    McpHost::focus_epic(&fx.cas_root, SESSION, None, None).unwrap();
     heartbeat_tick(&daemon).await;
     let record = presence::load(&fx.cas_root, me).unwrap();
     assert_eq!(record.state, PresenceState::Registered);

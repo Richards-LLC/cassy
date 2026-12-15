@@ -3,7 +3,7 @@ use super::{
     branch_update_work_target, refresh_epic_lane_binding, set_execution_state_patch_field,
     update_result,
 };
-use crate::mcp::tools::core::imports::*;
+use crate::mcp::{host::McpHost, tools::core::imports::*};
 
 fn last_recorded_close_blocker(cas_root: &std::path::Path, task_id: &str) -> Option<String> {
     let events = crate::store::open_event_store(cas_root).ok()?
@@ -500,7 +500,7 @@ impl CasCore {
             correction.status,
             task.assignee.as_deref().unwrap_or("unassigned"),
             format!("{result_target}{}", corrected_target.as_ref().map(|target|
-                crate::ops::fleet::auto_focus_target(&self.cas_root, &supervisor.id, &target.target_branch)
+                McpHost::auto_focus_target(&self.cas_root, &supervisor.id, &target.target_branch)
             ).unwrap_or_default()),
         )))
     }

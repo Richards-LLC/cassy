@@ -109,6 +109,7 @@ pub(super) mod test_fixtures {
     use chrono::{DateTime, Utc};
 
     use crate::mcp::daemon::FactoryTestHost;
+    use crate::mcp::host::task_tests::enqueue_operator_reply;
     use crate::ui::factory::daemon::runtime::ci_watch;
     use crate::ui::factory::daemon::runtime::queue_and_events::RowFacts;
     use crate::ui::factory::{MessageAttribution, SessionManager, SessionMetadata, create_metadata};
@@ -238,16 +239,7 @@ pub(super) mod test_fixtures {
                 scopes: vec!["message:send".into()],
                 operator_verified: true,
             };
-            crate::ops::fleet::enqueue_commander_message(
-                root,
-                session,
-                target,
-                words,
-                None,
-                false,
-                Some(ask),
-                &attribution,
-            )
+            enqueue_operator_reply(root, session, target, words, ask, &attribution)
         }
     }
 }

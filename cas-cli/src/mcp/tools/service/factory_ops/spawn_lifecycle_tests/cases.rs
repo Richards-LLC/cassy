@@ -35,7 +35,7 @@ async fn isolated_spawn_retries_generated_branch_collisions_before_binding_cas_b
     let request = |name: Option<&str>| serde_json::from_value::<FactoryRequest>(serde_json::json!({
         "action":"spawn_workers","count":1,"cli":"grok","isolate":true,"worker_names":name
     })).unwrap();
-    let ctx = crate::ops::fleet::FleetContext::operator("collision-fixture");
+    let ctx = FleetContext::operator("collision-fixture");
     // cas-dc08 (N1): generated names also skip any that would share a
     // custom-named worker's namespace (registered `swift`, origin
     // `factory/brave-hawk`) or own another's branch
@@ -138,7 +138,7 @@ async fn standard_lane_account_admission_cas_8f40() {
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
     let service = CasService::new(core);
-    let ctx = crate::ops::fleet::FleetContext::operator("lane-fixture");
+    let ctx = FleetContext::operator("lane-fixture");
     let queue = crate::store::open_spawn_queue_store(&root).unwrap();
     for (case, age, models, explicit, expected) in [
         ("stale", 8, vec!["gpt-6-sol"], false, None),

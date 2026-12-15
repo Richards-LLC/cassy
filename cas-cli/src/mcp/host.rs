@@ -1,4 +1,4 @@
-//! Bind the MCP entry points to the CLI and factory host implementations.
+//! Bind the MCP entry points to application operations.
 
 use std::path::Path;
 
@@ -7,11 +7,40 @@ use super::tools::core::task::lifecycle::close_ops::gate_preflight::ReturnedDeli
 use super::tools::service::factory_remind::{ReminderHooks, WorkflowSelection};
 #[cfg(feature = "mcp-proxy")]
 use crate::cli::integrate::violet::load_machine_credentials_into_process_env_except;
+use crate::ops::fleet::{self, FocusEpic};
+// Commander and MCP pass the same context to the worker lifecycle handlers.
+pub(super) use crate::ops::fleet::{FleetContext, OperationError};
 use crate::ui::factory::{daemon::runtime::ci_watch, orphan_gc};
 
-struct Application;
+pub(super) struct McpHost;
 
-impl ReturnedDeliveryHistory for Application {
+impl McpHost {
+    pub(super) fn focus_epic(
+        root: &Path,
+        session: &str,
+        epic_id: Option<&str>,
+        delivery_mode: Option<cas_types::DeliveryMode>,
+    ) -> Result<String, OperationError> {
+        let request = match epic_id {
+            Some(epic_id) => FocusEpic::Pin {
+                epic_id,
+                delivery_mode,
+            },
+            None => FocusEpic::Clear,
+        };
+        fleet::focus_epic(root, session, request)
+    }
+
+    pub(super) fn auto_focus_target(root: &Path, actor: &str, target: &str) -> String {
+        fleet::auto_focus_target(root, actor, target)
+    }
+
+    pub(super) fn epic_branch_readiness(root: &Path, epic: &cas_types::Task) -> Option<String> {
+        fleet::epic_branch_readiness(root, epic)
+    }
+}
+
+impl ReturnedDeliveryHistory for McpHost {
     fn returned_delivery_tips(
         &self,
         git: &crate::worktree::GitOperations,
@@ -24,7 +53,7 @@ impl ReturnedDeliveryHistory for Application {
 
 impl super::CasCore {
     pub(crate) fn close_requirements(&self, task: &cas_types::Task) -> String {
-        self.close_requirements_with_history(task, &Application)
+        self.close_requirements_with_history(task, &McpHost)
     }
 }
 
@@ -66,7 +95,7 @@ fn resolve_workflow(
 
 #[cfg(test)]
 pub(super) mod task_tests {
-    use super::{Path, ci_watch};
+    use super::{Path, ci_watch, fleet};
     use crate::ui::factory::{
         MessageAttribution, OperatorReplyPayload,
         daemon::runtime::{
@@ -137,17 +166,27 @@ pub(super) mod task_tests {
             operator_verified,
             ..Default::default()
         };
-        crate::ops::fleet::enqueue_commander_message(
+        enqueue_operator_reply(root, session, "supervisor", choice, reply_to, &attribution).unwrap();
+    }
+
+    pub(in crate::mcp) fn enqueue_operator_reply(
+        root: &Path,
+        session: &str,
+        target: &str,
+        words: &str,
+        ask: i64,
+        attribution: &MessageAttribution,
+    ) -> anyhow::Result<cas_store::EnqueueOutcome> {
+        fleet::enqueue_commander_message(
             root,
             session,
-            "supervisor",
-            choice,
+            target,
+            words,
             None,
             false,
-            Some(reply_to),
-            &attribution,
+            Some(ask),
+            attribution,
         )
-        .unwrap();
     }
 
     pub(in crate::mcp) struct ProbedReminder {

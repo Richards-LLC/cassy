@@ -885,10 +885,9 @@ mod verifier_tests {
 
     #[tokio::test]
     async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
-        use crate::mcp::tools::core::workflow::premerge_verification::{
-            VERIFIER_FACTORY_REQUEST_TIMEOUT, VERIFIER_FACTORY_STORE_BUDGET,
-        };
-        assert!(VERIFIER_FACTORY_STORE_BUDGET < VERIFIER_FACTORY_REQUEST_TIMEOUT);
+        use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
+        use crate::ui::factory::daemon::mcp_hooks::VERIFIER_FACTORY_STORE_BUDGET;
+        assert!(VERIFIER_FACTORY_STORE_BUDGET < DaemonLifecycleHost::VERIFIER_FACTORY_REQUEST_TIMEOUT);
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();

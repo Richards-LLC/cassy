@@ -1,5 +1,6 @@
 //! Rule attribution and legacy tracked source markers.
 use crate::bounded_process::Command;
+use crate::factory_build_routing::Application;
 use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, bail};
@@ -164,10 +165,13 @@ pub(crate) fn task_context(task: &cas_types::Task) -> String {
     )
 }
 
+pub(crate) trait SpawnBrief {
+    fn latest_spawn_brief<'a>(&self, notes: &'a str) -> Option<&'a str>;
+}
+
 /// The newest supervisor brief, where supervisors declare causal sites.
 pub(crate) fn task_brief(task: &cas_types::Task) -> &str {
-    crate::ui::factory::daemon::runtime::queue_and_events::latest_spawn_brief(&task.notes)
-        .unwrap_or_default()
+    Application.latest_spawn_brief(&task.notes).unwrap_or_default()
 }
 
 pub(crate) fn task_rule_ids(task: &cas_types::Task, rules: &[cas_types::Rule]) -> BTreeSet<String> {

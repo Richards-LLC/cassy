@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::cloud::sync_queue::{EntityType, QueuedSync, SyncOperation, SyncQueue};
 use crate::error::CasError;
+use crate::types::Entry;
 
 pub(super) fn upsert_queue_row(
     conn: &Connection,
@@ -38,6 +39,17 @@ pub(super) fn upsert_queue_row(
         ],
     )?;
     Ok(())
+}
+
+pub(super) fn drop_queued_rows(
+    conn: &Connection,
+    entity_type: &str,
+    entity_id: &str,
+) -> Result<usize, CasError> {
+    Ok(conn.execute(
+        "DELETE FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2",
+        params![entity_type, entity_id],
+    )?)
 }
 
 /// Repair adds prerequisites without acting as a local task edit. Preserve
@@ -391,51 +403,45 @@ impl SyncQueue {
         )
     }
 
-    /// Queue an entry upsert for each of `team_ids` ("" is the personal
-    /// queue) only while the stored row still has `revision` and `archived`.
-    /// The check and the queue writes share one write transaction, so an
-    /// edit, archive or delete that committed after the payload was read
-    /// keeps its own queued operation. Returns whether the rows were queued.
-    pub fn enqueue_entry_upsert_if_current(
+    /// Queue the stored entry while it still has `revision` and `archived`.
+    /// `route` picks its queues ("" is personal), or with `None` keeps it
+    /// local by dropping its queued pushes. The read, check and queue writes
+    /// share one write transaction, so whatever a later edit, archive, delete
+    /// or feedback write queued stands. Returns whether it was still current.
+    pub fn enqueue_entry_if_current<'q>(
         &self,
         entity_id: &str,
         revision: DateTime<Utc>,
         archived: bool,
-        payload: &str,
-        team_ids: &[&str],
+        route: impl FnOnce(&Entry) -> Option<Vec<&'q str>>,
     ) -> Result<bool, CasError> {
         let local = crate::cloud::resolve_canonical_id(&self.cas_dir);
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let stored = tx
-            .query_row(
-                "SELECT created, updated_at, archived FROM entries WHERE id = ?1",
-                params![entity_id],
-                |row| {
-                    Ok((
-                        cas_store::SqliteStore::entry_revision(
-                            &row.get::<_, String>(0)?,
-                            row.get::<_, Option<String>>(1)?.as_deref(),
-                        ),
-                        row.get::<_, bool>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-        if stored != Some((revision, archived)) {
+        let Some((_, entry)) = cas_store::SqliteStore::stored_entry(&tx, entity_id)?
+            .filter(|(stored, entry)| *stored == revision && entry.archived == archived)
+        else {
             return Ok(false);
-        }
-        for team_id in team_ids {
-            Self::enqueue_authored(
-                &tx,
-                local.as_deref(),
-                EntityType::Entry,
-                entity_id,
-                SyncOperation::Upsert,
-                Some(payload),
-                team_id,
-                None,
-            )?;
+        };
+        match route(&entry) {
+            None => {
+                drop_queued_rows(&tx, EntityType::Entry.as_str(), entity_id)?;
+            }
+            Some(team_ids) => {
+                let payload = serde_json::to_string(&entry)?;
+                for team_id in team_ids {
+                    Self::enqueue_authored(
+                        &tx,
+                        local.as_deref(),
+                        EntityType::Entry,
+                        entity_id,
+                        SyncOperation::Upsert,
+                        Some(&payload),
+                        team_id,
+                        None,
+                    )?;
+                }
+            }
         }
         tx.commit()?;
         Ok(true)

@@ -177,15 +177,9 @@ impl SqliteStore {
             // Only an edit or an explicit change moves the revision. Maintenance
             // (decay, access, feedback, review, sync metadata) keeps it, so a
             // sweep cannot promote old memories in `recent` (GH #2919).
-            let revision = tx
-                .query_row(
-                    &format!("SELECT {ENTRY_COLUMNS}, updated_at FROM entries WHERE id = ?"),
-                    params![entry.id],
-                    |row| Ok((Self::row_to_entry(row)?, Self::row_revision(row, 3, 34)?)),
-                )
-                .optional()?
-                .filter(|(current, _)| explicit || Self::edited_fields_differ(current, entry))
-                .map(|(_, prior)| Self::next_revision(prior).to_rfc3339());
+            let revision = Self::stored_entry(&tx, &entry.id)?
+                .filter(|(_, current)| explicit || Self::edited_fields_differ(current, entry))
+                .map(|(prior, _)| Self::next_revision(prior).to_rfc3339());
             let result = tx.execute(
             "UPDATE entries SET type = ?1, tags = ?2, content = ?3, title = ?4,
              helpful_count = ?5, harmful_count = ?6, last_accessed = ?7, archived = ?8,
@@ -341,26 +335,35 @@ impl SqliteStore {
         })
     }
 
-    /// The instant `recent` ranks an entry row by and a conditional edit
-    /// compares: the later of its stored `created` and `updated_at`. Parsed
-    /// rather than compared as text, so mixed RFC3339 encodings order
-    /// chronologically.
-    pub fn entry_revision(created: &str, updated_at: Option<&str>) -> DateTime<Utc> {
-        let created = Self::parse_datetime(created).unwrap_or(DateTime::<Utc>::MIN_UTC);
-        updated_at
-            .and_then(Self::parse_datetime)
-            .map_or(created, |edited| edited.max(created))
+    /// The stored entry with its revision, read on `conn` so a caller can act
+    /// on that exact row inside its own transaction.
+    pub fn stored_entry(
+        conn: &rusqlite::Connection,
+        id: &str,
+    ) -> rusqlite::Result<Option<(DateTime<Utc>, Entry)>> {
+        conn.query_row(
+            &format!("SELECT {ENTRY_COLUMNS}, updated_at FROM entries WHERE id = ?"),
+            params![id],
+            |row| Ok((Self::row_revision(row, 3, 34)?, Self::row_to_entry(row)?)),
+        )
+        .optional()
     }
 
+    /// The instant `recent` ranks a row by and a conditional edit compares:
+    /// the later of its creation and its last edit. Parsed rather than
+    /// compared as text, so mixed RFC3339 encodings order chronologically.
     fn row_revision(
         row: &rusqlite::Row,
         created: usize,
         updated_at: usize,
     ) -> rusqlite::Result<DateTime<Utc>> {
-        Ok(Self::entry_revision(
-            &row.get::<_, String>(created)?,
-            row.get::<_, Option<String>>(updated_at)?.as_deref(),
-        ))
+        let created = Self::parse_datetime(&row.get::<_, String>(created)?)
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
+        let updated_at = row.get::<_, Option<String>>(updated_at)?;
+        Ok(updated_at
+            .as_deref()
+            .and_then(Self::parse_datetime)
+            .map_or(created, |edited| edited.max(created)))
     }
 
     /// The revision an edit writes: now, or just past the prior revision when

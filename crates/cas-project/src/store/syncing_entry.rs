@@ -72,55 +72,57 @@ impl SyncingEntryStore {
         Ok(())
     }
 
-    fn queue_upsert(&self, entry: &Entry) {
-        self.queue_upsert_at(entry, None);
-    }
-
-    /// With a `revision`, the rows are queued only while the stored entry
-    /// still has that revision and archive state, so a later edit, archive or
-    /// delete keeps its own queued operation.
-    fn queue_upsert_at(&self, entry: &Entry, revision: Option<chrono::DateTime<chrono::Utc>>) {
+    /// The queues an entry's upsert goes to ("" is personal), or `None` when
+    /// it stays local and its queued pushes are dropped. A team-only project
+    /// never runs the personal push, so a personal row there would wait
+    /// forever (GH #2920): entries the team may not see stay local.
+    fn queue_route(&self, entry: &Entry) -> Option<Vec<&str>> {
         if is_user_prompt(entry) {
-            let _ = self
-                .queue
-                .drop_queued_pushes_for(EntityType::Entry.as_str(), &entry.id);
-            return;
+            return None;
         }
-        let Ok(payload) = serde_json::to_string(entry) else {
-            return;
-        };
-
-        // Every enqueue is best-effort (historical behaviour). A team-only
-        // project never runs the personal push, so a personal row there would
-        // wait forever (GH #2920): entries the team may not see stay local.
         let personal = (!self.team_only).then_some("");
         let team = self
             .team_id
             .as_deref()
             .filter(|_| eligible_for_team_entry(entry));
-        let queues: Vec<&str> = personal.into_iter().chain(team).collect();
-        match revision {
-            Some(revision) => {
-                let _ = self.queue.enqueue_entry_upsert_if_current(
-                    &entry.id,
-                    revision,
-                    entry.archived,
-                    &payload,
-                    &queues,
-                );
-            }
-            None => {
-                for team_id in queues {
-                    let _ = self.queue.enqueue_for_team(
-                        EntityType::Entry,
-                        &entry.id,
-                        SyncOperation::Upsert,
-                        Some(&payload),
-                        team_id,
-                    );
-                }
-            }
+        Some(personal.into_iter().chain(team).collect())
+    }
+
+    /// Every enqueue is best-effort (historical behaviour).
+    fn queue_upsert(&self, entry: &Entry) {
+        let Some(queues) = self.queue_route(entry) else {
+            let _ = self
+                .queue
+                .drop_queued_pushes_for(EntityType::Entry.as_str(), &entry.id);
+            return;
+        };
+        let Ok(payload) = serde_json::to_string(entry) else {
+            return;
+        };
+        for team_id in queues {
+            let _ = self.queue.enqueue_for_team(
+                EntityType::Entry,
+                &entry.id,
+                SyncOperation::Upsert,
+                Some(&payload),
+                team_id,
+            );
         }
+    }
+
+    /// On SQLite the merge queues the stored row only while it is still the
+    /// revision the merge wrote, so a later write keeps what it queued.
+    fn queue_merge(&self, revision: chrono::DateTime<chrono::Utc>, persisted: &Entry) {
+        if !self.inner.entries_in_cas_db() {
+            self.queue_upsert(persisted);
+            return;
+        }
+        let _ = self.queue.enqueue_entry_if_current(
+            &persisted.id,
+            revision,
+            persisted.archived,
+            |current| self.queue_route(current),
+        );
     }
 
     fn queue_delete(&self, id: &str, team_eligible: bool) {
@@ -221,7 +223,7 @@ impl Store for SyncingEntryStore {
             .inner
             .update_if_unmodified(entry, expected_updated_at)?;
         if let Some((revision, persisted)) = &written {
-            self.queue_upsert_at(persisted, Some(*revision));
+            self.queue_merge(*revision, persisted);
         }
         Ok(written)
     }
@@ -352,6 +354,10 @@ impl Store for SyncingEntryStore {
 
     fn cas_dir(&self) -> &Path {
         self.inner.cas_dir()
+    }
+
+    fn entries_in_cas_db(&self) -> bool {
+        self.inner.entries_in_cas_db()
     }
 
     fn close(&self) -> Result<()> {
@@ -575,27 +581,43 @@ mod tests {
     }
 
     #[test]
-    fn delayed_merge_enqueue_keeps_a_later_archive_or_delete_queued() {
+    fn delayed_merge_enqueue_keeps_what_a_later_write_queued() {
+        type Later = fn(&SyncingEntryStore, &str) -> Result<()>;
+        type Queued = Option<fn(&Entry) -> bool>;
         let (temp, store) = create_test_store();
         let queue = SyncQueue::open(temp.path()).unwrap();
-        let later: [(
-            &str,
-            fn(&SyncingEntryStore, &str) -> Result<()>,
-            SyncOperation,
-        ); 2] = [
+        let later: [(&str, &[&str], Later, Queued); 4] = [
             (
                 "merge-then-archive",
+                &[],
                 |s, id| s.archive(id),
-                SyncOperation::Upsert,
+                Some(|e| e.archived),
+            ),
+            ("merge-then-delete", &[], |s, id| s.delete(id), None),
+            (
+                "merge-then-helpful",
+                &[],
+                |s, id| {
+                    let mut entry = s.get(id)?;
+                    entry.helpful_count += 1;
+                    s.update(&entry)
+                },
+                Some(|e| e.helpful_count == 1 && e.content == "Merged"),
             ),
             (
-                "merge-then-delete",
-                |s, id| s.delete(id),
-                SyncOperation::Delete,
+                "prompt-merge-then-untag",
+                &["user-prompt"],
+                |s, id| {
+                    let mut entry = s.get(id)?;
+                    entry.tags.clear();
+                    s.update(&entry)
+                },
+                Some(|e| e.tags.is_empty() && e.content == "Merged"),
             ),
         ];
-        for (id, commit_later, queued_op) in later {
+        for (id, tags, commit_later, queued) in later {
             let mut entry = Entry::new(id.into(), "Original".into());
+            entry.tags = tags.iter().map(|tag| tag.to_string()).collect();
             store.add(&entry).unwrap();
             queue.clear().unwrap();
 
@@ -607,18 +629,45 @@ mod tests {
                 .unwrap()
                 .unwrap();
             commit_later(&store, id).unwrap();
-            store.queue_upsert_at(&merged, Some(merged_at));
+            store.queue_merge(merged_at, &merged);
 
             let pending = queue.pending(10, 5).unwrap();
             assert_eq!(pending.len(), 1, "{id}");
-            assert_eq!(pending[0].operation, queued_op, "{id}");
-            if let Some(payload) = pending[0].payload.as_deref() {
-                assert!(
-                    serde_json::from_str::<Entry>(payload).unwrap().archived,
-                    "{id}"
-                );
+            match queued {
+                None => assert_eq!(pending[0].operation, SyncOperation::Delete, "{id}"),
+                Some(expected) => {
+                    let payload = pending[0].payload.as_deref().unwrap();
+                    assert!(expected(&serde_json::from_str(payload).unwrap()), "{id}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn conditional_merge_on_markdown_store_is_queued() {
+        let temp = TempDir::new().unwrap();
+        let inner = crate::store::MarkdownStore::open(temp.path()).unwrap();
+        inner.init().unwrap();
+        let queue = Arc::new(SyncQueue::open(temp.path()).unwrap());
+        queue.init().unwrap();
+        SqliteStore::open(temp.path()).unwrap().init().unwrap();
+        let store = SyncingEntryStore::new(Arc::new(inner), queue.clone());
+
+        let mut entry = Entry::new("markdown-merge".into(), "Original".into());
+        store.add(&entry).unwrap();
+        queue.clear().unwrap();
+        entry.content = "Merged".into();
+        let read_at = store.recent_timestamp(&entry).unwrap();
+        assert!(
+            store
+                .update_if_unmodified(&entry, read_at)
+                .unwrap()
+                .is_some()
+        );
+
+        let pending = queue.pending(10, 5).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].payload.as_deref().unwrap().contains("Merged"));
     }
 
     #[test]

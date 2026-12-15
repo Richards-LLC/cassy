@@ -146,6 +146,10 @@ impl Store for SqliteStore {
         self.store_cas_dir()
     }
 
+    fn entries_in_cas_db(&self) -> bool {
+        true
+    }
+
     fn close(&self) -> Result<()> {
         self.store_close()
     }

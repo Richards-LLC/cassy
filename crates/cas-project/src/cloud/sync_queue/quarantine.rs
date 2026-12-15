@@ -190,12 +190,7 @@ impl SyncQueue {
         entity_type: &str,
         entity_id: &str,
     ) -> Result<usize, CasError> {
-        let conn = self.conn.lock().unwrap();
-        let removed = conn.execute(
-            "DELETE FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2",
-            params![entity_type, entity_id],
-        )?;
-        Ok(removed)
+        super::queue_ops::drop_queued_rows(&self.conn.lock().unwrap(), entity_type, entity_id)
     }
 
     /// How many rows of one entity type are quarantined.

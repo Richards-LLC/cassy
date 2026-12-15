@@ -572,6 +572,12 @@ pub trait Store: Send + Sync {
     /// Get the .cas directory path
     fn cas_dir(&self) -> &std::path::Path;
 
+    /// Whether entries are rows of `cas.db` in [`Store::cas_dir`], so another
+    /// connection to that database can read them inside its own transaction.
+    fn entries_in_cas_db(&self) -> bool {
+        false
+    }
+
     /// Close the store
     fn close(&self) -> Result<()>;
 }

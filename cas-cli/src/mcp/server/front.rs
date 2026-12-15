@@ -574,8 +574,9 @@ pub(super) async fn run(
                     crate::timings::auto_reload_served(&version);
                     if let Ok(mut image) = image.lock() { *image = serving_image; }
                     eprintln!("[Cassy] MCP serving backend {version} (PID {backend_pid}); stable front {} (PID {pid})", cas_types::CAS_VERSION);
+                    let (hash, _) = cas_factory_ops::host::host().build_identity();
                     state = Some(ServingState { front_pid: pid,
-                        front_build: crate::mcp::optional_build_hash().map(str::to_owned),
+                        front_build: Some(hash.to_owned()),
                         harness_pid, backend_pid,
                         front_version: cas_types::CAS_VERSION.into(), backend_version: version, deferred: None,
                         front_starttime: crate::mcp::daemon::read_pid_starttime(pid).unwrap_or(0),

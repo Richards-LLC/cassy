@@ -361,7 +361,8 @@ async fn cas_3963_worker_status_flags_old_mcp_against_installed_binary() {
         }
     }
     let daemon = Child(crate::bounded_process::Command::new("sleep").arg("30").spawn().unwrap());
-    let mut epoch = crate::history::epochs::current_daemon_epoch(&chrono::Utc::now().to_rfc3339(), crate::mcp::optional_build_hash());
+    let (hash, _) = cas_factory_ops::host::host().build_identity();
+    let mut epoch = crate::history::epochs::current_daemon_epoch(&chrono::Utc::now().to_rfc3339(), Some(hash));
     epoch.pid = Some(daemon.0.id().into());
     epoch.version = Some("9.99.1".into());
     SqliteHistoryStore::open(&root).unwrap().record_epoch(&epoch).unwrap();

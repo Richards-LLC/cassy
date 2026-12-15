@@ -4713,7 +4713,38 @@ journeys:
   kind: factory
   entry: {url: 'cli:cas factory', trigger: Start or resume a supervisor}
   steps: [Start the supervisor, Process a wake, Resume work with its recorded context]
-  owners: [cas-cli/src/mcp/daemon.rs, cas-cli/src/mcp/daemon_tests/tests.rs, cas-cli/src/cloud/sync_lease.rs, cas-cli/src/cloud/syncer/quality_events.rs, cas-cli/src/cli/cloud.rs, cas-cli/src/ui/factory/app/handoff.rs, cas-cli/src/ui/factory/daemon/reexec.rs, cas-cli/src/ui/factory/daemon/runtime/reexec_tests.rs, cas-cli/src/ui/factory/director/events.rs, cas-cli/src/ui/factory/director/supervisor_stall_tests.rs, cas-cli/src/ui/factory/app/pending_delivery_tests.rs, cas-cli/src/supervisor_auto_clear.rs, cas-cli/src/factory_context_reset.rs, cas-cli/src/finding_triage.rs, cas-cli/src/ui/factory/daemon/runtime/prompt_queue_jobs.rs, cas-cli/src/supervisor_message_wakes.rs, cas-cli/src/cloud/peer_mailbox.rs, cas-cli/src/cloud/peer_mailbox/outbox.rs, cas-cli/src/mcp/tools/service/agent_search_system/message.rs, cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs, cas-cli/src/mcp/tools/core/memory.rs, cas-cli/src/mcp/tools/core/agent_coordination/agent_session.rs, cas-cli/src/mcp/server/mod.rs]
+  owners:
+  - cas-cli/src/mcp/daemon.rs
+  - cas-cli/src/mcp/daemon_tests/tests.rs
+  - cas-cli/src/cloud/sync_lease.rs
+  - cas-cli/src/cloud/syncer/**
+  - crates/cas-project/**
+  - cas-cli/src/cli/cloud.rs
+  - cas-cli/src/cli/cloud/**
+  - cas-cli/src/cli/doctor.rs
+  - cas-cli/src/cli/doctor/**
+  - cas-cli/src/ui/factory/app/handoff.rs
+  - cas-cli/src/ui/factory/daemon/reexec.rs
+  - cas-cli/src/ui/factory/daemon/runtime/**
+  - cas-cli/src/ui/factory/director/events.rs
+  - cas-cli/src/ui/factory/director/events*/**
+  - cas-cli/src/ui/factory/director/prompts.rs
+  - cas-cli/src/ui/factory/director/prompts/**
+  - cas-cli/src/ui/factory/director/supervisor_stall_tests.rs
+  - cas-cli/src/ui/factory/app/pending_delivery_tests.rs
+  - cas-cli/src/supervisor_auto_clear.rs
+  - cas-cli/src/factory_context_reset.rs
+  - cas-cli/src/finding_triage.rs
+  - cas-cli/src/supervisor_message_wakes.rs
+  - cas-cli/src/cloud/peer_mailbox.rs
+  - cas-cli/src/cloud/peer_mailbox/outbox.rs
+  - cas-cli/src/mcp/tools/service/agent_search_system/message.rs
+  - cas-cli/src/mcp/tools/service/agent_search_system/message/**
+  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
+  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers/**
+  - cas-cli/src/mcp/tools/core/memory.rs
+  - cas-cli/src/mcp/tools/core/agent_coordination/agent_session.rs
+  - cas-cli/src/mcp/server/mod.rs
   invariants: [FACTORY-PEER-PULL-CADENCE, FACTORY-REEXEC-CLEANUP-RECOVERY, FACTORY-CONTEXT-CLEAR-SKIP, FACTORY-FINDING-PRIORITY, FACTORY-SCOPED-IDLE-STAFFING, FACTORY-CAPACITY-NOTICES, FACTORY-UNDELIVERED-RELAY-ACTION, FACTORY-PEER-CAP-FEEDBACK, FACTORY-WORKER-RESPAWN]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: FACTORY-MERGE
@@ -4724,13 +4755,14 @@ journeys:
   steps: [Select the parked delivery, Review the candidate, Merge and read the landing receipt]
   owners:
   - cas-cli/src/worktree/git.rs
+  - cas-cli/src/worktree/git/**
   - scripts/cas-merge-drivers.py
   - .gitattributes
   - cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs
+  - cas-cli/src/mcp/tools/core/workflow/worktree_ops/**
   - cas-cli/src/cli/factory/worktree_ops.rs
   - cas-cli/src/mcp/tools/core/workflow/premerge_verification.rs
-  - cas-cli/src/mcp/tools/core/workflow/premerge_verification/automatic.rs
-  - cas-cli/src/mcp/tools/core/workflow/premerge_verification/peer.rs
+  - cas-cli/src/mcp/tools/core/workflow/premerge_verification/**
   - crates/cas-types/src/verification.rs
   - cas-cli/src/mcp/tools/core/workflow/verification_tools.rs
   - cas-cli/src/mcp/tools/service/mutation_receipt.rs
@@ -4746,7 +4778,26 @@ journeys:
   kind: factory
   entry: {url: 'mcp:task', trigger: close}
   steps: [Deliver the committed proof, Park the task, Consume the landing verdict]
-  owners: [cas-cli/src/factory_worker_check.rs, scripts/worker-proof-guards.py, cas-cli/src/mcp/tools/core/task/lifecycle.rs, cas-cli/src/mcp/tools/core/task/rebind.rs, cas-cli/src/qa_evidence.rs, cas-cli/src/deliverable/capture.rs, cas-cli/src/deliverable/capture/journeys.rs, cas-cli/src/deliverable/pairs.rs, cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs, cas-cli/src/mcp/tools/core/task/recover_delivery.rs, cas-cli/src/mcp/tools/core/task/update.rs, cas-cli/src/mcp/tools/types/task.rs, cas-cli/src/finding_triage.rs, cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/proof_claims.rs, cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/verified_delivery.rs, cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/no_code_close_tests.rs, scripts/check-test-shape.py, scripts/test-check-test-shape.py, cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/merge_queue_proof.rs, cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs, cas-cli/src/mcp/tools/service/server_handler.rs]
+  owners:
+  - cas-cli/src/factory_worker_check.rs
+  - scripts/worker-proof-guards.py
+  - cas-cli/src/mcp/tools/core/task/lifecycle.rs
+  - cas-cli/src/mcp/tools/core/task/rebind.rs
+  - cas-cli/src/qa_evidence.rs
+  - cas-cli/src/deliverable/capture.rs
+  - cas-cli/src/deliverable/capture/journeys.rs
+  - cas-cli/src/deliverable/pairs.rs
+  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs
+  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/**
+  - cas-cli/src/mcp/tools/core/task/recover_delivery.rs
+  - cas-cli/src/mcp/tools/core/task/update.rs
+  - cas-cli/src/mcp/tools/types/task.rs
+  - cas-cli/src/finding_triage.rs
+  - scripts/check-test-shape.py
+  - scripts/test-check-test-shape.py
+  - cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs
+  - cas-cli/src/hooks/handlers/handlers_events/pre_tool/**
+  - cas-cli/src/mcp/tools/service/server_handler.rs
   invariants: [FACTORY-SELECTED-TEST-LOG, FACTORY-QUEUED-SOURCE-BOUNDARY, FACTORY-FINDING-PRIORITY, FACTORY-RECOVER-SHIPPED-IDENTITY, FACTORY-CLOSE-PAIR-SCHEMA, FACTORY-REFUSED-CLOSE-CORRECTION, FACTORY-CLI-PAYLOAD-SHAPE, FACTORY-ESCAPED-CALLER-SHAPE, FACTORY-MERGE-QUEUE-CI-IDENTITY, FACTORY-EXACT-TIMEOUT-RECOVERY, FACTORY-COMMIT-DIRECTORY, FACTORY-CLOSE-LATE-PARK, FACTORY-MACHINE-COMMAND-SHAPE, FACTORY-JS-STABILITY-RUNNER-ROOT]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: CLI-RELEASE
@@ -4755,7 +4806,30 @@ journeys:
   kind: cli
   entry: {url: 'cli:cas release', trigger: Prepare the release train}
   steps: [Assemble the train, Verify the final tree, Resolve exact-SHA shipped deliveries and proof references, Preview member decisions before push and refuse unreviewed included deliveries or zero closable members, Read older-release missing-review residuals in the cut receipt, Read the release publication receipt]
-  owners: [cas-cli/src/qa_batch.rs, cas-cli/src/qa_batch/release_close.rs, cas-cli/src/qa_batch/release_close_tests.rs, scripts/full-gate-receipts.py, scripts/test-full-gate-receipts.py, scripts/install-on-publish.sh, scripts/test-install-on-publish.sh, scripts/release-report-post.py, scripts/test-release-report-post.py, cas-cli/src/release_reconcile.rs, crates/cas-store/src/release_reconcile_store.rs, cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/release_parent.rs, cas-cli/src/cli/release_automation.rs, cas-cli/src/mcp/tools/core/task/retired_trains.rs, cas-cli/src/cli/release_notice_failure.rs, cas-cli/src/cli/release_adapters.rs, scripts/release.sh, scripts/release_changelog.py, scripts/test-release-completion.py, cas-cli/src/finding_triage.rs]
+  owners:
+  - cas-cli/src/qa_batch.rs
+  - cas-cli/src/qa_batch/release_close.rs
+  - cas-cli/src/qa_batch/release_close_tests.rs
+  - scripts/full-gate-receipts.py
+  - scripts/test-full-gate-receipts.py
+  - scripts/install-on-publish.sh
+  - scripts/test-install-on-publish.sh
+  - scripts/release-report-post.py
+  - scripts/test-release-report-post.py
+  - cas-cli/src/release_reconcile.rs
+  - crates/cas-store/src/release_reconcile_store.rs
+  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/release_parent.rs
+  - cas-cli/src/cli/release_automation.rs
+  - cas-cli/src/cli/release_report.rs
+  - cas-cli/src/cli/update.rs
+  - cas-cli/src/cli/update/**
+  - cas-cli/src/mcp/tools/core/task/retired_trains.rs
+  - cas-cli/src/cli/release_notice_failure.rs
+  - cas-cli/src/cli/release_adapters.rs
+  - scripts/release.sh
+  - scripts/release_changelog.py
+  - scripts/test-release-completion.py
+  - cas-cli/src/finding_triage.rs
   invariants: [CLI-RELEASE-EPIC-PROMOTION, CLI-RELEASE-NOTICE-EXHAUSTION, CLI-RELEASE-INSTALLED-RECONCILER, FACTORY-RELEASE-PORTABLE-LEDGER, FACTORY-FINDING-PRIORITY, FACTORY-RELEASE-CLOSEOUT]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: FACTORY-SPAWN
@@ -4764,7 +4838,30 @@ journeys:
   kind: factory
   entry: {url: 'mcp:factory', trigger: spawn_workers}
   steps: [Assign the task and brief, Start the isolated worker, Confirm assignment acceptance]
-  owners: [cas-cli/src/factory_build_routing.rs, cas-cli/src/factory_build_guard.rs, cas-cli/src/cloud/peer_mailbox/outbox.rs, crates/cas-runtime/src/config/settings.rs, crates/cas-runtime/src/config/access/get.rs, crates/cas-runtime/src/config/access/set.rs, crates/cas-runtime/src/config/access/list.rs, crates/cas-runtime/src/config/meta/seed/coordination.rs, cas-cli/src/mcp/tools/core/agent_coordination/branch_adoption.rs, cas-cli/src/mcp/tools/core/task/lifecycle.rs, cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs, cas-cli/src/cli/factory/wedged.rs, crates/cas-store/src/spawn_queue_store.rs, cas-cli/src/cloud/epic_split.rs, cas-cli/src/mcp/tools/core/task/source_claim.rs, cas-cli/src/mcp/tools/service/core.rs, cas-cli/src/mcp/tools/service/coordination_external_work.rs, cas-cli/src/mcp/tools/service/factory_ops.rs, cas-cli/src/mcp/tools/service/factory_ops/spawn_names.rs, cas-cli/src/factory_auth_health.rs, cas-cli/src/finding_triage.rs, cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs, cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs, cas-cli/src/worktree/git/branch_ops.rs, cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs]
+  owners:
+  - cas-cli/src/factory_build_routing.rs
+  - cas-cli/src/factory_build_guard.rs
+  - cas-cli/src/cloud/peer_mailbox/outbox.rs
+  - crates/cas-runtime/**
+  - cas-cli/src/mcp/tools/core/agent_coordination/branch_adoption.rs
+  - cas-cli/src/mcp/tools/core/task/lifecycle.rs
+  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs
+  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events/**
+  - cas-cli/src/cli/factory/**
+  - crates/cas-store/src/spawn_queue_store.rs
+  - cas-cli/src/cloud/epic_split.rs
+  - cas-cli/src/mcp/tools/core/task/source_claim.rs
+  - cas-cli/src/mcp/tools/service/core.rs
+  - cas-cli/src/mcp/tools/service/coordination_external_work.rs
+  - cas-cli/src/mcp/tools/service/factory_ops.rs
+  - cas-cli/src/mcp/tools/service/factory_ops/**
+  - cas-cli/src/factory_auth_health.rs
+  - cas-cli/src/finding_triage.rs
+  - cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs
+  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs
+  - cas-cli/src/worktree/git/branch_ops.rs
+  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
+  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers/**
   invariants: [FACTORY-FRESH-WORKER-CAPACITY, FACTORY-DIRTY-REVIEW-RESUME, FACTORY-DETACHED-SUCCESSOR, FACTORY-FINDING-PRIORITY, FACTORY-SPAWN-ACCOUNT-PREFERENCE, FACTORY-SOURCE-WORK-DELEGATION, FACTORY-BOOT-DIAGNOSTICS, FACTORY-SPAWN-FETCH-TRACKING]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: FACTORY-QA-RECEIPT
@@ -5871,10 +5968,14 @@ journeys:
   - hub-web/e2e/journeys/real-hub-server.mjs
   - hub-web/e2e/journeys/real-hub-provider.mjs
   - hub-web/e2e/journeys/real-hub-server.test.mjs
+  - cas-cli/src/cli/hub.rs
+  - cas-cli/src/cli/hub/**
   - cas-cli/src/hub/server.rs
+  - cas-cli/src/hub/server/**
   - cas-cli/src/hub/launch_env.rs
   - crates/cas-pty/src/claude_binary.rs
   - cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs
+  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events/**
   - cas-cli/src/ui/factory/daemon/runtime/supervisor_single_turn_tests.rs
   - hub-web/src/app-switcher.ts
   - hub-web/src/artifact-open.ts
@@ -6748,6 +6849,7 @@ journeys:
   - cas-cli/src/agent_model.rs
   - crates/cas-store/src/task_store.rs
   - cas-cli/src/cloud/syncer/pull.rs
+  - cas-cli/src/cloud/syncer/pull/**
   - cas-cli/src/supervisor_auto_clear.rs
   - cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs
   - cas-cli/src/ui/factory/daemon/runtime/supervisor_auto_clear_tests.rs

@@ -35,7 +35,7 @@ pub(crate) use worker_spec::*;
 pub(crate) use shutdown_safety::*;
 pub(crate) use spawn_specs::*;
 use lifecycle_helpers::*;
-pub(crate) use gc_report::*;
+pub(in crate::mcp::tools::service) use gc_report::*;
 pub(crate) use process_cleanup::*;
 pub(crate) use worker_sync::*;
 pub(crate) use worker_activity::*;

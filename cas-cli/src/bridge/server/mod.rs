@@ -10,6 +10,7 @@ pub(crate) mod session;
 mod sse;
 pub(crate) mod types;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -24,6 +25,74 @@ use crate::bridge::server::types::{
     Health, ServeInfo, SessionListJson, StartFactoryRequest, session_json,
 };
 pub use crate::ops::bridge::serve;
+
+/// The CLI supplies the local factory records and daemon operations.
+pub(crate) struct BridgeServerHost;
+
+type SessionInfo = <BridgeServerHost as BridgeServerHooks>::SessionInfo;
+type SupervisorPhase = <BridgeServerHost as BridgeServerHooks>::SupervisorPhase;
+
+pub(crate) trait BridgeServerHooks {
+    type SessionInfo;
+    type SupervisorPhase;
+
+    fn list_sessions() -> std::io::Result<Vec<Self::SessionInfo>>;
+    fn find_session(name: &str) -> std::io::Result<Option<Self::SessionInfo>>;
+    fn find_session_for_project(project: &str) -> std::io::Result<Option<Self::SessionInfo>>;
+    fn generate_session_name(project: &str) -> String;
+    fn supervisor_phase_for_session(
+        root: &Path,
+        project: &Path,
+        session: &str,
+        supervisor: &str,
+    ) -> Option<Self::SupervisorPhase>;
+    fn enqueue_external_message(
+        root: &Path,
+        from: &str,
+        target: &str,
+        message: &str,
+        no_wrap: bool,
+    ) -> Result<i64>;
+    fn injection_status_reached_transport(status: &str) -> bool;
+}
+
+#[cfg(test)]
+pub(crate) trait BridgeServerTestHooks {
+    type SessionMetadata;
+    type Observation;
+    type EpicStatusOptions;
+    type EpicStatusCollection;
+
+    fn create_metadata(
+        name: &str,
+        pid: u32,
+        supervisor: &str,
+        workers: &[String],
+        epic: Option<&str>,
+        project: Option<&str>,
+        port: Option<u16>,
+    ) -> Self::SessionMetadata;
+    fn save_metadata(metadata: &Self::SessionMetadata) -> std::io::Result<()>;
+    fn metadata_path(name: &str) -> std::path::PathBuf;
+    fn persist_session_metadata_pinned_epic_id_at(
+        path: &Path,
+        epic: Option<&str>,
+    ) -> std::io::Result<()>;
+    fn apply_factory_worker_metadata(worker: &mut cas_types::Agent, clone_path: Option<&str>);
+    fn worker_liveness_for_agent(
+        root: &Path,
+        worker: &cas_types::Agent,
+        now: chrono::DateTime<chrono::Utc>,
+        stall_secs: i64,
+    ) -> Self::Observation;
+    fn forget_commit_facts();
+    fn collect_epic_branch_statuses_with_options(
+        tasks: &[cas_types::Task],
+        branch: &str,
+        repo: &Path,
+        options: Self::EpicStatusOptions,
+    ) -> Self::EpicStatusCollection;
+}
 
 const STATUS_CACHE_TTL_MS: u64 = 250;
 
@@ -90,7 +159,7 @@ impl ServerOptions {
         // From here on this is a long-lived server: a client that drops an SSE
         // stream or a response mid-write must not kill it (cas-5918). The startup
         // banner above still exits quietly if its reader is already gone.
-        crate::server_signals::ignore_sigpipe_for_server();
+        cas_runtime::server_signals::ignore_sigpipe_for_server();
 
         serve_requests(server, info, self.cors_allow_origin, self.cas_root)
     }
@@ -214,7 +283,7 @@ fn serve_requests(
             }
 
             (&Method::Get, "/v1/sessions") => {
-                let mut sessions = crate::ui::factory::SessionManager::new().list_sessions()?;
+                let mut sessions = BridgeServerHost::list_sessions()?;
 
                 // Parse query params
                 let mut name = None;

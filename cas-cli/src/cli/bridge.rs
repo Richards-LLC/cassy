@@ -3,8 +3,16 @@
 use anyhow::Result;
 use clap::{Args, Subcommand};
 
-use crate::cli::Cli;
 use std::fmt;
+use std::path::Path;
+
+use crate::bridge::server::{BridgeServerHooks, BridgeServerHost};
+use crate::cli::Cli;
+use crate::ui::factory::daemon::runtime::{queue_and_events, work_events};
+use crate::ui::factory::{self, SessionManager};
+
+#[cfg(test)]
+use crate::mcp::tools::core::task::lifecycle::close_ops;
 
 #[derive(Args, Debug, Clone)]
 pub struct BridgeArgs {
@@ -55,6 +63,113 @@ pub struct ServeArgs {
 pub fn execute(args: &BridgeArgs, cli: &Cli) -> Result<()> {
     match &args.command {
         BridgeCommands::Serve(s) => crate::bridge::server::serve(s, cli),
+    }
+}
+
+impl BridgeServerHooks for BridgeServerHost {
+    type SessionInfo = factory::SessionInfo;
+    type SupervisorPhase = work_events::SupervisorPhase;
+
+    fn list_sessions() -> std::io::Result<Vec<Self::SessionInfo>> {
+        SessionManager::new().list_sessions()
+    }
+
+    fn find_session(name: &str) -> std::io::Result<Option<Self::SessionInfo>> {
+        SessionManager::new().find_session(Some(name))
+    }
+
+    fn find_session_for_project(project: &str) -> std::io::Result<Option<Self::SessionInfo>> {
+        SessionManager::new().find_session_for_project(None, project)
+    }
+
+    fn generate_session_name(project: &str) -> String {
+        factory::generate_session_name(Some(project))
+    }
+
+    fn supervisor_phase_for_session(
+        root: &Path,
+        project: &Path,
+        session: &str,
+        supervisor: &str,
+    ) -> Option<Self::SupervisorPhase> {
+        work_events::supervisor_phase_for_session(root, project, session, supervisor)
+    }
+
+    fn enqueue_external_message(
+        root: &Path,
+        from: &str,
+        target: &str,
+        message: &str,
+        no_wrap: bool,
+    ) -> Result<i64> {
+        factory::enqueue_external_message(root, from, target, message, no_wrap)
+    }
+
+    fn injection_status_reached_transport(status: &str) -> bool {
+        queue_and_events::injection_status_reached_transport(status)
+    }
+}
+
+#[cfg(test)]
+impl crate::bridge::server::BridgeServerTestHooks for BridgeServerHost {
+    type SessionMetadata = factory::SessionMetadata;
+    type Observation = crate::mcp::tools::service::worker_liveness::Observation;
+    type EpicStatusOptions = close_ops::EpicStatusOptions;
+    type EpicStatusCollection = close_ops::EpicStatusCollection;
+
+    fn create_metadata(
+        name: &str,
+        pid: u32,
+        supervisor: &str,
+        workers: &[String],
+        epic: Option<&str>,
+        project: Option<&str>,
+        port: Option<u16>,
+    ) -> Self::SessionMetadata {
+        factory::create_metadata(name, pid, supervisor, workers, epic, project, port)
+    }
+
+    fn save_metadata(metadata: &Self::SessionMetadata) -> std::io::Result<()> {
+        SessionManager::new().save_metadata(metadata)
+    }
+
+    fn metadata_path(name: &str) -> std::path::PathBuf {
+        factory::metadata_path(name)
+    }
+
+    fn persist_session_metadata_pinned_epic_id_at(
+        path: &Path,
+        epic: Option<&str>,
+    ) -> std::io::Result<()> {
+        factory::persist_session_metadata_pinned_epic_id_at(path, epic)
+    }
+
+    fn apply_factory_worker_metadata(worker: &mut cas_types::Agent, clone_path: Option<&str>) {
+        crate::mcp::daemon::apply_factory_worker_metadata(worker, clone_path)
+    }
+
+    fn worker_liveness_for_agent(
+        root: &Path,
+        worker: &cas_types::Agent,
+        now: chrono::DateTime<chrono::Utc>,
+        stall_secs: i64,
+    ) -> Self::Observation {
+        crate::mcp::tools::service::factory_ops::worker_liveness_for_agent(
+            root, worker, now, stall_secs,
+        )
+    }
+
+    fn forget_commit_facts() {
+        close_ops::forget_commit_facts()
+    }
+
+    fn collect_epic_branch_statuses_with_options(
+        tasks: &[cas_types::Task],
+        branch: &str,
+        repo: &Path,
+        options: Self::EpicStatusOptions,
+    ) -> Self::EpicStatusCollection {
+        close_ops::collect_epic_branch_statuses_with_options(tasks, branch, repo, options)
     }
 }
 

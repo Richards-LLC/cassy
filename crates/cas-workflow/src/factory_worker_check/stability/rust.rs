@@ -161,16 +161,20 @@ impl Inventory<'_> {
                         let explicit = &*EXPLICIT;
                         let explicit = attrs.iter().find_map(|(_, attr)| explicit.captures(attr))
                             .map(|capture| serde_json::from_str::<String>(&capture[1])).transpose()?;
-                        let child = if let Some(explicit) = explicit {
-                            join(path.rsplit_once('/').map_or("", |(parent, _)| parent), &explicit)?
+                        let child = if let Some(explicit) = explicit.as_deref() {
+                            join(path.rsplit_once('/').map_or("", |(parent, _)| parent), explicit)?
                         } else {
                             let sibling = join(directory, &format!("{name}.rs"))?;
                             if self.sources.contains_key(sibling.as_str()) { sibling }
                             else { join(directory, &format!("{name}/mod.rs"))? }
                         };
-                        let child_directory: String = if child.ends_with("/mod.rs") { child.trim_end_matches("/mod.rs").into() }
-                            else { child.trim_end_matches(".rs").into() };
-                        self.file(&child, &child_prefix, &child_directory, package, harness)?;
+                        // Rust treats a #[path] file like mod.rs for child lookup.
+                        let child_directory = if explicit.is_some() || child.ends_with("/mod.rs") {
+                            child.rsplit_once('/').map_or("", |(parent, _)| parent)
+                        } else {
+                            child.trim_end_matches(".rs")
+                        };
+                        self.file(&child, &child_prefix, child_directory, package, harness)?;
                     }
                     Ok(())
                     })();
@@ -467,22 +471,33 @@ mod close_latency_tests {
         let repo = tempfile::tempdir().unwrap();
         let repo = repo.path();
         git(repo, &["init", "-qb", "main"]).unwrap();
-        std::fs::create_dir(repo.join("src")).unwrap();
+        std::fs::create_dir_all(repo.join("src/feature_tests")).unwrap();
+        std::fs::create_dir(repo.join("src/ordinary")).unwrap();
         std::fs::write(repo.join("Cargo.toml"), "[package]\nname='fixture'\nversion='0.1.0'\n").unwrap();
-        std::fs::write(repo.join("src/lib.rs"), "mod a; mod b; mod c;\n").unwrap();
-        let paths: Vec<String> = ["a", "b", "c"].map(|name| format!("src/{name}.rs")).into();
+        std::fs::write(
+            repo.join("src/lib.rs"),
+            "mod direct;\nmod ordinary;\n#[cfg(test)]\n#[path = \"feature_tests/tests.rs\"]\nmod tests;\n",
+        ).unwrap();
+        std::fs::write(repo.join("src/feature_tests/tests.rs"), "mod cases;\n").unwrap();
+        std::fs::write(repo.join("src/ordinary.rs"), "mod cases;\n").unwrap();
+        let cases = [
+            ("src/direct.rs", "direct::sample"),
+            ("src/feature_tests/cases.rs", "tests::cases::sample"),
+            ("src/ordinary/cases.rs", "ordinary::cases::sample"),
+        ];
+        let paths: Vec<String> = cases.map(|(path, _)| path.to_owned()).into();
         for path in &paths {
-            std::fs::write(repo.join(path), "#[test] fn changed() { assert_eq!(1, 1); }\n").unwrap();
+            std::fs::write(repo.join(path), "#[test] fn sample() { assert_eq!(1, 1); }\n").unwrap();
         }
         let base = commit(repo);
         for path in &paths {
-            std::fs::write(repo.join(path), "#[test] fn changed() { assert_eq!(2, 2); }\n").unwrap();
+            std::fs::write(repo.join(path), "#[test] fn sample() { assert_eq!(2, 2); }\n").unwrap();
         }
         let head = commit(repo);
         let ranges = [(base.clone(), head.clone())];
         INVENTORY_BUILDS.set(0);
         let (tests, widened) = super::super::requirements(repo, &head, &base, &paths, Some(&ranges)).unwrap();
-        assert_eq!(tests, ["a", "b", "c"].map(|name| Identity::exact(format!("src/{name}.rs"), format!("{name}::changed"))));
+        assert_eq!(tests, cases.map(|(path, name)| Identity::exact(path, name)));
         assert!(widened.is_empty());
         assert!(INVENTORY_BUILDS.get() <= 2, "inventory builds: {}", INVENTORY_BUILDS.get());
     }

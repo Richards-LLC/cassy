@@ -4,7 +4,6 @@ use std::fs;
 
 use crate::hooks::handlers::session_hygiene::build_session_start_orphan_banner;
 use crate::test_env_guard::TestEnvGuard;
-use crate::hooks::handlers::session_hygiene::*;
 
 /// cas-b7dd (GH #88): a session starting with a leftover registration from
 /// a dead session must be told, with the port named and an adopt-or-kill

@@ -4,7 +4,6 @@ use crate::hooks::handlers::handle_pre_tool_use;
 use crate::test_support::{pretool_blocked, pretool_warned};
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
-use cas_store::EventStore;
 use cas_types::{EventType, Task, TaskStatus};
 use serde_json::{Value, json};
 

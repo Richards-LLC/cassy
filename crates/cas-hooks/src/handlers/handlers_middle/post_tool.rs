@@ -976,7 +976,6 @@ mod post_tool_wiring_tests {
     use super::*;
     use crate::test_env_guard::TestEnvGuard;
     use serde_json::json;
-    use std::cell::Cell;
 
     fn bash_input(command: &str, exit_code: i64) -> HookInput {
         HookInput {

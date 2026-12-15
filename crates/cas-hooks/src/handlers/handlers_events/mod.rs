@@ -41,7 +41,6 @@ pub use pre_tool::{
     with_test_verifier_handoff_secret,
 };
 pub use pre_tool::handle_pre_tool_use;
-pub(crate) use pre_tool::git_subcommand_index;
 pub use pre_tool::{ShellGitPush, ShellHeredoc, shell_command_invocations, shell_git_pushes, shell_heredocs};
 pub use pre_tool::{pre_tool_without_stores, record_demoted};
 /// `cas violet post|thread` applies the same deliverable gate as a `violet_post` tool call.

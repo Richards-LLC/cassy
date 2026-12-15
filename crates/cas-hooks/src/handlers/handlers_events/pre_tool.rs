@@ -36,7 +36,6 @@ use git_scope::*;
 use operator_guards::*;
 use shell_syntax::*;
 use workspace_contract::*;
-pub(crate) use git_scope::git_subcommand_index;
 pub use git_scope::{ShellGitPush, shell_git_pushes};
 pub use shell_syntax::{ShellHeredoc, shell_command_invocations, shell_heredocs};
 #[cfg(test)]

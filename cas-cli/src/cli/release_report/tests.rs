@@ -851,7 +851,7 @@ fn changelog_changes_group_by_area_without_zero_rows() {
 
     // cas-3388: published 3.84.0 ends with Upgrade notes, which instruct
     // readers about changes already counted above them.
-    let section = parse_changelog_section(include_str!("../../../CHANGELOG.md"), "3.84.0")
+    let section = parse_changelog_section(include_str!("../../../../CHANGELOG.md"), "3.84.0")
         .expect("published 3.84.0 section");
     let mut kinds = std::collections::BTreeMap::<String, usize>::new();
     for change in changelog_changes(&section.body) {

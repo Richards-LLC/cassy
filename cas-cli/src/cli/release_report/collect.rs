@@ -17,7 +17,7 @@ use super::{
     AcquiredSources, AreaCount, ChangelogEntry, ChangelogSection, ClosureWindow, GithubIssue,
     LessonRecurrence, ReceiptReference, ReleaseAsset, ReleaseEvidence, ReleaseMetadata,
     ReleaseNoteArticle, ReleasePr, ShippedChange, bounded_error, clean_markdown_text,
-    command_output_detail, count_issues_in_source, heading_from_entry, normalize_version, parse_utc,
+    command_output_detail, count_issues_in_source, heading_from_entry, parse_utc,
 };
 
 const GH_TIMEOUT: Duration = Duration::from_secs(20);

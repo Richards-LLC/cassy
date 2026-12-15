@@ -2914,17 +2914,17 @@ mod workflow_bindings {
     use cas_store::{AgentStore, TaskStore};
     use cas_types::{Agent, Task, Verification, VerificationDispatch, WorkTarget};
 
-    use crate::factory_autostaff::{self, AutostaffHooks};
+    use crate::factory_autostaff;
     use crate::factory_binary_skew::{
         BinarySkewHooks, BuildIdentity, ServingState, SupervisorMetadata,
     };
-    use crate::factory_candidate_queue::{self, CandidateQueueHooks};
+    use crate::factory_candidate_queue;
     use crate::factory_delivery_wake::{
         CiRunEvidence, CloseObservation, DeliveryCiRun, DeliveryReconciler, DeliveryWakeHooks,
         GitProbe,
     };
     use crate::factory_session_scope::{self, SessionScopeHooks, WorkerHost};
-    use crate::factory_standby::{self, StandbyResumer};
+    use crate::factory_standby;
     use crate::mcp::tools::core::task::{
         self,
         lifecycle::{close_ops, merge_close::CassyMergeClose, supervisor_push},
@@ -3214,12 +3214,30 @@ mod workflow_bindings {
         }
     }
 
-    impl AutostaffHooks for factory_autostaff::Application {
-        fn spawner(
+    /// One autostaff pass's operator-authority spawner.
+    struct AutostaffSpawner {
+        service: CasService,
+        ctx: crate::ops::fleet::FleetContext,
+    }
+
+    impl factory_autostaff::WorkerSpawner for AutostaffSpawner {
+        fn spawn_worker(
             &self,
-            root: &Path,
-            session: &str,
-        ) -> impl std::ops::AsyncFn(serde_json::Value) -> Result<(), String> {
+            request: serde_json::Value,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + '_>> {
+            Box::pin(async move {
+                let request = serde_json::from_value(request).map_err(|error| error.to_string())?;
+                self.service
+                    .factory_spawn_workers_in(&self.ctx, request)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.message.to_string())
+            })
+        }
+    }
+
+    impl factory_autostaff::AutostaffHooks for crate::ops::delivery_host::Host {
+        fn spawner(&self, root: &Path, session: &str) -> Box<dyn factory_autostaff::WorkerSpawner> {
             let core = CasCore::with_daemon(root.to_path_buf(), None, None);
             let service = CasService::new(
                 core,
@@ -3227,14 +3245,7 @@ mod workflow_bindings {
                 None,
             );
             let ctx = crate::ops::fleet::FleetContext::operator(session);
-            async move |request| {
-                let request = serde_json::from_value(request).map_err(|error| error.to_string())?;
-                service
-                    .factory_spawn_workers_in(&ctx, request)
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| error.message.to_string())
-            }
+            Box::new(AutostaffSpawner { service, ctx })
         }
 
         fn morning_reply(&self, message: String) -> serde_json::Result<String> {
@@ -3252,47 +3263,40 @@ mod workflow_bindings {
                 task_id: None,
             })
         }
+    }
 
-        #[cfg(test)]
-        fn declare_main_target(&self, root: &Path) -> Result<Option<WorkTarget>, String> {
-            repo_context::declare_work_target(root, None, Some("main"))
+    impl factory_standby::StandbyResumer for crate::ops::delivery_host::Host {
+        fn resume_as_operator(&self, root: &Path, session: &str) -> factory_standby::ResumeFuture<'_> {
+            let (root, session) = (root.to_path_buf(), session.to_owned());
+            Box::pin(async move {
+                let ctx = crate::ops::fleet::FleetContext::operator(&session);
+                let core = CasCore::with_daemon(root, None, None);
+                CasService::new(
+                    core,
+                    #[cfg(feature = "mcp-proxy")]
+                    None,
+                )
+                .standby_resume(&ctx, &session, None)
+                .await
+            })
+        }
+
+        fn resume_from_env(&self, root: PathBuf, session: &str) -> factory_standby::ResumeFuture<'_> {
+            let session = session.to_owned();
+            Box::pin(async move {
+                let core = CasCore::with_daemon(root, None, None);
+                CasService::new(
+                    core,
+                    #[cfg(feature = "mcp-proxy")]
+                    None,
+                )
+                .standby_resume_from_env(&session)
+                .await
+            })
         }
     }
 
-    impl StandbyResumer for factory_standby::Application {
-        async fn resume_as_operator(
-            &self,
-            root: &Path,
-            session: &str,
-        ) -> Result<String, rmcp::ErrorData> {
-            let ctx = crate::ops::fleet::FleetContext::operator(session);
-            let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-            CasService::new(
-                core,
-                #[cfg(feature = "mcp-proxy")]
-                None,
-            )
-            .standby_resume(&ctx, session, None)
-            .await
-        }
-
-        async fn resume_from_env(
-            &self,
-            root: PathBuf,
-            session: &str,
-        ) -> Result<String, rmcp::ErrorData> {
-            let core = CasCore::with_daemon(root, None, None);
-            CasService::new(
-                core,
-                #[cfg(feature = "mcp-proxy")]
-                None,
-            )
-            .standby_resume_from_env(session)
-            .await
-        }
-    }
-
-    impl CandidateQueueHooks for factory_candidate_queue::Application {
+    impl factory_candidate_queue::CandidateQueueHooks for crate::ops::delivery_host::Host {
         fn strip_deleted_suffix(&self, path: PathBuf) -> PathBuf {
             ui::strip_deleted_suffix(path)
         }
@@ -3304,43 +3308,9 @@ mod workflow_bindings {
         fn provisioner_executable(&self) -> Result<PathBuf> {
             ui::provisioner_executable()
         }
-
-        #[cfg(test)]
-        type TestClient = CasService;
-
-        #[cfg(test)]
-        fn test_client(&self, root: &Path, agent: &str) -> Self::TestClient {
-            let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-            core.set_agent_id_for_testing(agent.to_string());
-            CasService::new(
-                core,
-                #[cfg(feature = "mcp-proxy")]
-                None,
-            )
-        }
-
-        #[cfg(test)]
-        fn cli_command(&self) -> clap::Command {
-            use clap::CommandFactory;
-            crate::cli::Cli::command()
-        }
     }
 
-    #[cfg(test)]
-    impl factory_candidate_queue::CandidateRequestClient for CasService {
-        async fn call_factory(
-            &self,
-            request: rmcp::handler::server::wrapper::Parameters<
-                cas_mcp::types::CoordinationRequest,
-            >,
-        ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
-            CasService::factory(self, request).await
-        }
-    }
-
-    impl crate::factory_permission_relay::PermissionRelayHooks
-        for crate::factory_permission_relay::Application
-    {
+    impl crate::factory_permission_relay::PermissionRelayHooks for crate::ops::delivery_host::Host {
         fn redact_credentials(&self, text: &str) -> String {
             crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(text)
         }
@@ -3360,7 +3330,7 @@ mod workflow_bindings {
         }
     }
 
-    impl crate::factory_context_reset::TranscriptReader for crate::factory_context_reset::Application {
+    impl crate::factory_context_reset::TranscriptReader for crate::ops::delivery_host::Host {
         fn jsonl_tail(&self, path: &Path, window: u64) -> Option<(u64, String)> {
             crate::mcp::tools::service::worker_liveness::read_jsonl_tail(path, window)
         }

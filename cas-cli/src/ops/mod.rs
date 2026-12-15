@@ -3,6 +3,7 @@
 //! surfaces call, so they share preconditions, effects and audit semantics.
 
 pub(crate) mod bridge;
+pub(crate) mod delivery_host;
 mod factory_ops_host;
 pub(crate) mod fleet;
 mod hooks_adapter;
@@ -11,6 +12,7 @@ mod routing_hooks;
 pub(crate) mod workflow_host;
 mod workflow_hooks;
 
+pub use delivery_host::ensure_delivery_host_installed;
 pub use factory_ops_host::install_factory_ops_host;
 pub use hooks_adapter::ensure_hooks_host_installed;
 pub use workflow_host::install_workflow_host;

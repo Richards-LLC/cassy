@@ -13,7 +13,7 @@ SPEC = importlib.util.spec_from_file_location('release_renderer', ROOT / 'cas-cl
 renderer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(renderer)
 # `cas deliverable brand` runs this resolver; reports wear what it returns.
-BRAND_SPEC = importlib.util.spec_from_file_location('deliverable_brand', ROOT / 'cas-cli/src/deliverable/assets/brand.py')
+BRAND_SPEC = importlib.util.spec_from_file_location('deliverable_brand', ROOT / 'crates/cas-delivery/src/deliverable/assets/brand.py')
 brand = importlib.util.module_from_spec(BRAND_SPEC)
 BRAND_SPEC.loader.exec_module(brand)
 DEFAULTS = ROOT / 'cas-cli/src/builtins/skills/design-spec/references/design-tokens.json'
@@ -297,7 +297,7 @@ class PdfCheckTests(unittest.TestCase):
     def test_empty_assets_header_requires_its_first_row_on_the_same_page(self):
         """A printable PDF may pass bounds while leaving a table header alone."""
         import pymupdf, subprocess, sys
-        check = ROOT / 'cas-cli/src/deliverable/assets/check-pdf.py'
+        check = ROOT / 'crates/cas-delivery/src/deliverable/assets/check-pdf.py'
 
         with tempfile.TemporaryDirectory() as tmp:
             for orphaned in (True, False):
@@ -323,7 +323,7 @@ class PdfCheckTests(unittest.TestCase):
         """GH #1305: a last page holding only the closing folio stays inside the
         bounds yet prints an empty sheet; check-pdf must refuse it."""
         import pymupdf, subprocess, sys
-        check = ROOT / 'cas-cli/src/deliverable/assets/check-pdf.py'
+        check = ROOT / 'crates/cas-delivery/src/deliverable/assets/check-pdf.py'
 
         def run(last_page_body):
             with tempfile.TemporaryDirectory() as tmp:
@@ -347,7 +347,7 @@ class PdfCheckTests(unittest.TestCase):
     def test_local_file_links_are_refused_cas_692a(self):
         """cas-692a: a link into the generating checkout is dead for every reader."""
         import pymupdf, subprocess, sys
-        check = ROOT / 'cas-cli/src/deliverable/assets/check-pdf.py'
+        check = ROOT / 'crates/cas-delivery/src/deliverable/assets/check-pdf.py'
 
         def run(link):
             with tempfile.TemporaryDirectory() as tmp:

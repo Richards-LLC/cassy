@@ -1,4 +1,5 @@
 //! Bind QA workflows to factory sessions, delivery gates and Commander usage.
+use std::any::Any;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -11,9 +12,7 @@ use crate::hub::usage;
 use crate::mcp::tools::core::task::{close_refusal, lifecycle};
 use crate::mcp::tools::service::{factory_ops, worker_liveness};
 use crate::qa_impact::io::ImpactHooks;
-use crate::qa_ledger::Application;
 use crate::qa_post_release::PostReleaseHooks;
-use crate::qa_traffic::TrafficHooks;
 use crate::qa_walk_progress::WalkHooks;
 use crate::quality_ledger::QualityHooks;
 use crate::ui::factory;
@@ -73,41 +72,18 @@ impl WalkHooks for Host {
     }
 }
 
-impl TrafficHooks for Application {
-    type Ledger = usage::UsageLedger;
-
+impl cas_delivery::qa_traffic::TrafficHooks for crate::ops::delivery_host::Host {
     fn journey_totals(
         &self,
-        ledger: &Self::Ledger,
+        ledger: &dyn Any,
         today: NaiveDate,
         window_days: u32,
     ) -> BTreeMap<String, u64> {
+        // `qa_traffic::report` passes on the hub ledger its caller read.
+        let ledger = ledger
+            .downcast_ref::<usage::UsageLedger>()
+            .expect("qa_traffic::report takes the hub usage ledger");
         usage::journey_totals(ledger, today, window_days)
-    }
-
-    #[cfg(test)]
-    fn record_usage(
-        &self,
-        ledger: &mut Self::Ledger,
-        device: &str,
-        day: &str,
-        counts: &[(&str, &str, u64)],
-    ) {
-        let actions = counts
-            .iter()
-            .map(|&(action, journey, count)| {
-                (
-                    action.to_owned(),
-                    usage::UsageCount {
-                        journey: journey.to_owned(),
-                        count,
-                    },
-                )
-            })
-            .collect();
-        ledger
-            .devices
-            .insert(device.to_owned(), [(day.to_owned(), actions)].into());
     }
 }
 

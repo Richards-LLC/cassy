@@ -81,6 +81,7 @@ cas-cloud = { path = "../crates/cas-cloud" }
 # QA evidence and preflight.
 cas-factory-ops = { path = "../crates/cas-factory-ops" }
 cas-workflow = { path = "../crates/cas-workflow" }
+cas-delivery = { path = "../crates/cas-delivery" }
 
 # CLI Framework
 clap = { version = "4.5", features = ["derive", "env", "string", "wrap_help"] }
@@ -269,6 +270,7 @@ cas-project = { path = "../crates/cas-project", features = ["test-support"] }
 cas-cloud = { path = "../crates/cas-cloud", features = ["test-support"] }
 cas-factory-ops = { path = "../crates/cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../crates/cas-workflow", features = ["test-support"] }
+cas-delivery = { path = "../crates/cas-delivery", features = ["test-support"] }
 
 # Snapshot testing
 insta = { version = "1.42", features = ["yaml", "json", "redactions"] }

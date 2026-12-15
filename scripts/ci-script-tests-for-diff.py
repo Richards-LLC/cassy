@@ -124,7 +124,7 @@ PROVISIONED_INPUTS = {
         "docs/release-reports/v3.20.0.pdf"),
     "scripts/test-release-report.py": (
         "cas-cli/src/builtins/skills/cas-release-report/scripts/render.py",
-        "cas-cli/src/deliverable/assets/*", "docs/release-reports/2026-09-08-v3.19.0.md",
+        "crates/cas-delivery/src/deliverable/assets/*", "docs/release-reports/2026-09-08-v3.19.0.md",
         "cas-cli/src/builtins/skills/design-spec/references/design-tokens.json",
         "docs/design/*", "DESIGN.md"),
     "scripts/test-verified-web-runners.mjs": (

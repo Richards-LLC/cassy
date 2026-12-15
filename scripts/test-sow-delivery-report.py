@@ -12,10 +12,10 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 CHECK = ROOT / 'cas-cli/src/builtins/skills/cas-sow-delivery-report/scripts/check-sow.py'
 # Client hygiene moved into the deliverables core (`cas deliverable finalize`).
-SPEC = importlib.util.spec_from_file_location('deliverable_hygiene', ROOT / 'cas-cli/src/deliverable/assets/hygiene.py')
+SPEC = importlib.util.spec_from_file_location('deliverable_hygiene', ROOT / 'crates/cas-delivery/src/deliverable/assets/hygiene.py')
 hygiene = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(hygiene)
-CAPTURE = ROOT / 'cas-cli/src/deliverable/assets/capture.mjs'
+CAPTURE = ROOT / 'crates/cas-delivery/src/deliverable/assets/capture.mjs'
 HEADER = '| R# | The SOW says | Status | Evidence | Owner or open decision |\n| --- | --- | --- | --- | --- |\n'
 
 

@@ -17,8 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::account_registry::UsageWindow;
 use crate::accounts::Provider;
-use super::SharedQuota;
-use crate::cli::limits::AccountUsage;
+use super::{HubRuntimeHooks, SharedQuota, UsageReading};
 
 const READING_TTL: Duration = Duration::from_secs(10);
 const GATEWAY_TTL: Duration = Duration::from_secs(60);
@@ -88,7 +87,12 @@ fn gateway_quota(home: &Path) -> Option<Arc<SharedQuota>> {
     Some(quota)
 }
 
-pub(super) fn usage(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Option<SessionUsage> {
+pub(super) fn usage(
+    cli: SupervisorCli,
+    home: &Path,
+    dir: Option<&Path>,
+    hooks: &HubRuntimeHooks,
+) -> Option<SessionUsage> {
     static READINGS: OnceLock<Readings> = OnceLock::new();
     let readings = READINGS.get_or_init(Default::default);
     let quota = provider(cli).and_then(|_| gateway_quota(home));
@@ -100,12 +104,12 @@ pub(super) fn usage(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Opti
     }
     let reading = match provider(cli) {
         Some(provider) => dir.map(|dir| match &quota {
-            Some(quota) => gateway(quota, home, provider, dir),
-            None => native(provider, dir),
+            Some(quota) => gateway(quota, home, provider, dir, hooks),
+            None => native(provider, (hooks.account_usage)(provider, dir)),
         }),
         None => match cli {
-            SupervisorCli::Grok => Some(read("Grok's usage panel", crate::cli::limits::grok_usage(home))),
-            SupervisorCli::Agy => Some(read("agy usage", crate::cli::limits::antigravity_usage())),
+            SupervisorCli::Grok => Some(read("Grok's usage panel", (hooks.grok_usage)(home))),
+            SupervisorCli::Agy => Some(read("agy usage", (hooks.antigravity_usage)())),
             _ => None,
         },
     };
@@ -115,20 +119,25 @@ pub(super) fn usage(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Opti
 
 /// The gateway's number for this login, matched the way the Accounts panel
 /// matches it, or why the gateway has none.
-fn gateway(quota: &SharedQuota, home: &Path, provider: Provider, dir: &Path) -> SessionUsage {
+fn gateway(
+    quota: &SharedQuota,
+    home: &Path,
+    provider: Provider,
+    dir: &Path,
+    hooks: &HubRuntimeHooks,
+) -> SessionUsage {
     let mut accounts = [crate::account_registry::account(provider, home, dir.to_path_buf())];
     quota.apply(&mut accounts);
     let [account] = accounts;
     SessionUsage {
         source: "Home gateway".into(),
         read_at: account.usage_observed_at,
-        reason: crate::cli::limits::gateway_reason(&account.usage_source),
+        reason: (hooks.gateway_reason)(&account.usage_source),
         windows: account.windows,
     }
 }
 
-fn native(provider: Provider, dir: &Path) -> SessionUsage {
-    let usage = crate::cli::limits::account_usage(provider, dir);
+fn native(provider: Provider, usage: UsageReading) -> SessionUsage {
     let known = usage.windows.iter().any(|window| window.used_percent.is_some());
     SessionUsage {
         source: match provider {
@@ -142,6 +151,6 @@ fn native(provider: Provider, dir: &Path) -> SessionUsage {
     }
 }
 
-fn read(source: &str, usage: AccountUsage) -> SessionUsage {
+fn read(source: &str, usage: UsageReading) -> SessionUsage {
     SessionUsage { source: source.into(), read_at: usage.observed_at, windows: usage.windows, reason: usage.note }
 }

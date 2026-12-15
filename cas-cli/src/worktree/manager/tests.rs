@@ -162,7 +162,7 @@ fn test_create_worker_worktree() {
 #[cfg(unix)]
 #[test]
 fn worker_tracked_mcp_stays_git_clean_after_provisioning_gh_1047() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, repo) = create_test_repo();
     let git = |args: &[&str]| {
         let output = Command::new("git").args(args).current_dir(&repo).output().unwrap();
@@ -774,7 +774,7 @@ fn test_is_branch_merged() {
 fn worker_cleanup_preserves_live_shared_server_stand_cas_daa1() {
     use crate::ui::factory::server_registry::{self, ServerLiveness, ServerSpec};
 
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, repo_path) = create_test_repo();
     std::fs::write(repo_path.join(".git/info/exclude"), ".cas/\n").unwrap();
     let cas_root = repo_path.join(".cas");
@@ -1513,7 +1513,7 @@ fn remove_worker_external_symlink_blocks_and_survives() {
     let real_file = path.join("dotfile-target.txt");
     std::fs::write(&real_file, "live config").unwrap();
 
-    crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+    crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
         let link = home.join(".dotfile-link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real_file, &link).unwrap();
@@ -1552,7 +1552,7 @@ fn attempt_remove_worker_external_symlink_blocks_and_survives() {
     let real_file = path.join("dotfile-target.txt");
     std::fs::write(&real_file, "live config").unwrap();
 
-    crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+    crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
         let link = home.join(".dotfile-link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real_file, &link).unwrap();
@@ -1593,7 +1593,7 @@ fn cleanup_workers_external_symlink_blocks_even_with_force() {
     let real_file = path.join("dotfile-target.txt");
     std::fs::write(&real_file, "live config").unwrap();
 
-    crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+    crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
         let link = home.join(".dotfile-link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real_file, &link).unwrap();
@@ -1865,7 +1865,7 @@ fn merge_and_cleanup_detects_pre_existing_dirty_target_index() {
 
 #[test]
 fn merge_preserves_managed_and_mixed_staged_residue_cas_10ad() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, repo_path) = create_test_repo();
     let mut config = WorktreeConfig::default();
     config.auto_merge = true;
@@ -2113,7 +2113,7 @@ fn merge_venue_is_shared_checkout_only_when_head_is_on_the_target() {
 
 #[test]
 fn residue_overlap_is_scoped_to_merge_touched_paths() {
-    use crate::hooks::handlers::session_hygiene::PorcelainEntry;
+    use crate::worktree::git::PorcelainEntry;
 
     let entry = |path: &str| PorcelainEntry {
         status: "A ".to_string(),

@@ -2,7 +2,7 @@
 //! and Cassy role environment tampering.
 
 use super::*;
-use crate::config::operator_policy::{InvocationClass, InvocationClassifier};
+use crate::config::operator_policy::InvocationClass;
 use crate::hooks::integration;
 
 /// Heading of every agent-config write refusal; tests name the guard by it.
@@ -181,7 +181,7 @@ pub(super) fn operator_policy_command_denial(command: &str) -> Option<String> {
 
 /// The CLI parser's reading of one `cas` invocation (the words after `cas`).
 pub(super) fn classify_cas_invocation(args: &[String]) -> InvocationClass {
-    integration::CliInvocationClassifier.classify(args)
+    integration::classify_invocation(args)
 }
 
 /// Replace command substitutions that resolve the `cas` binary

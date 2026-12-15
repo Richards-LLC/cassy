@@ -952,7 +952,7 @@ pub enum VerificationSkipReason {
 
 impl VerificationSkipReason {
     /// Whether this reason short-circuits the verification gate.
-    pub(crate) fn is_skip(&self) -> bool {
+    pub fn is_skip(&self) -> bool {
         matches!(self,
             Self::SupervisorBypass | Self::SupervisorNegativeResult
                 | Self::SupervisorEvidenceOnly | Self::SupervisorDecision | Self::AlreadyShipped

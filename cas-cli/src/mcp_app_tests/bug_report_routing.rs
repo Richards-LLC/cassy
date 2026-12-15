@@ -3,7 +3,7 @@
 use crate::mcp::tools::service::agent_search_system::system::bug_filing_fakes::FakeTransport;
 
 fn report_service(root: &std::path::Path) -> crate::mcp::CasService {
-    let core = crate::mcp::server::CasCore::with_daemon(root.to_path_buf(), None, None);
+    let core = crate::mcp::CasCore::with_daemon(root.to_path_buf(), None, None);
     crate::mcp::CasService::new(
         core,
         #[cfg(feature = "mcp-proxy")]

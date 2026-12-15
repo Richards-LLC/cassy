@@ -289,7 +289,7 @@ async fn subagent_mcp_call_does_not_consume_parent_mail_cas_badb() {
 /// and finishes in the background; the note exists exactly once.
 #[tokio::test]
 async fn stalled_post_commit_work_after_a_note_answers_committed_and_keeps_running_cas_b1dd() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use rmcp::handler::server::wrapper::Parameters;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -350,7 +350,7 @@ async fn stalled_post_commit_work_after_a_note_answers_committed_and_keeps_runni
 /// grace, and the task is Closed exactly once.
 #[tokio::test]
 async fn stalled_post_commit_work_after_a_close_answers_committed_once_cas_b1dd() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use rmcp::handler::server::wrapper::Parameters;
     let temp = tempfile::tempdir().unwrap();
@@ -547,7 +547,7 @@ async fn isolated_spawn_deadline_reconciles_one_queue_admission_cas_b5f3() {
 
 #[tokio::test]
 async fn message_timeout_after_commit_reports_notification_id_cas_e4a8() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;
@@ -620,7 +620,7 @@ async fn message_timeout_after_commit_reports_notification_id_cas_e4a8() {
 /// one notification it wrote, so the caller never has to resend.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delayed_send_deadline_is_reconciled_by_continuation_id_cas_cd0f() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::{CasService, mutation_receipt};
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;
@@ -677,7 +677,7 @@ async fn delayed_send_deadline_is_reconciled_by_continuation_id_cas_cd0f() {
 /// invited a duplicate; a write followed by a failure is still committed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn late_send_outcome_needs_a_recorded_write_cas_cd0f() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::{CasService, mutation_receipt};
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;
@@ -713,7 +713,7 @@ async fn late_send_outcome_needs_a_recorded_write_cas_cd0f() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn registration_deadline_surfaces_blocked_late_commit_cas_1550() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::{CasService, mutation_receipt};
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;
@@ -777,7 +777,7 @@ async fn registration_deadline_surfaces_blocked_late_commit_cas_1550() {
 
 #[tokio::test]
 async fn task_create_and_notes_timeouts_confirm_only_their_write_cas_e4a8() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;
@@ -855,7 +855,7 @@ async fn task_create_and_notes_timeouts_confirm_only_their_write_cas_e4a8() {
 /// success once the post-commit grace runs out. Never UNKNOWN.
 #[tokio::test]
 async fn a_committed_merge_with_a_slow_close_reports_its_outcome_cas_3937() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -894,7 +894,7 @@ async fn a_committed_merge_with_a_slow_close_reports_its_outcome_cas_3937() {
 /// immutable verdict exists, even while subsequent close work is held.
 #[tokio::test(start_paused = true)]
 async fn batch_receipt_returns_committed_before_slow_followup_cas_343c() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;
@@ -973,7 +973,7 @@ async fn batch_receipt_returns_committed_before_slow_followup_cas_343c() {
 
 #[tokio::test(start_paused = true)]
 async fn verification_add_answers_after_verdict_commit_while_merge_continues() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -1007,7 +1007,7 @@ async fn verification_add_answers_after_verdict_commit_while_merge_continues() {
 /// A retained execution has a durable identity, not a transport failure.
 #[tokio::test]
 async fn close_deadline_after_an_intermediate_write_reports_in_progress_cas_24d8() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::{CasService, mutation_receipt};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -1135,7 +1135,7 @@ async fn close_deadline_after_an_intermediate_write_reports_in_progress_cas_24d8
 /// when the merge itself then fails, that failure too.
 #[tokio::test]
 async fn post_commit_note_names_an_ineligible_close_and_a_later_merge_failure_cas_3fc8() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     let _env = TestEnvGuard::temp_home();
@@ -1295,7 +1295,7 @@ async fn late_close_continuation_loss_cas_eeda() {
 /// told so, and its final outcome lands on the task as a note.
 #[tokio::test]
 async fn close_deadline_before_any_write_records_the_late_outcome_cas_3b81() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::park_reply;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
@@ -1378,7 +1378,7 @@ async fn close_deadline_before_any_write_records_the_late_outcome_cas_3b81() {
 /// parked row must not turn a genuine refusal into a committed outcome.
 #[tokio::test]
 async fn late_close_outcome_prefers_own_park_receipt_cas_fd21() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::{CasService, mutation_receipt};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -1420,7 +1420,7 @@ async fn late_close_outcome_prefers_own_park_receipt_cas_fd21() {
 
 #[tokio::test]
 async fn concurrent_timeout_receipts_do_not_turn_unknown_into_committed_cas_e4a8() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     let temp = tempfile::tempdir().unwrap();
     let service = CasService::new(
@@ -1510,7 +1510,7 @@ async fn codex_worker_response_reports_measured_context_cas_7f57a() {
 
 #[tokio::test]
 async fn response_fallback_preserves_result_and_surfaces_mail_once() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
@@ -1585,7 +1585,7 @@ async fn response_fallback_preserves_result_and_surfaces_mail_once() {
 
 #[tokio::test]
 async fn response_fallback_does_not_replay_transport_delivered_mail() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
@@ -1651,7 +1651,7 @@ async fn response_fallback_does_not_replay_transport_delivered_mail() {
 
 #[tokio::test(start_paused = true)]
 async fn cas_108b_committed_task_actions_preserve_identity_and_recovery() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::{CasService, mutation_receipt};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -1708,7 +1708,7 @@ async fn cas_108b_committed_task_actions_preserve_identity_and_recovery() {
 
 #[tokio::test(start_paused = true)]
 async fn cas_108b_slow_task_reads_return_executable_pagination() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use rmcp::handler::server::wrapper::Parameters;
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1764,7 +1764,7 @@ async fn cas_108b_slow_task_reads_return_executable_pagination() {
 
 #[tokio::test(start_paused = true)]
 async fn read_only_search_deadline_cas_533a() {
-    use crate::mcp::server::CasCore;
+    use crate::mcp::CasCore;
     use crate::mcp::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;

@@ -94,10 +94,14 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.contains("merge-queue")
         || path.contains("merge_queue")
         || path.starts_with("cas-cli/src/hooks/")
-        || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops")
+        || path == "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs"
+        || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/")
         || path.ends_with("lifecycle/review_tier.rs")
+        || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/review_tier/")
         || path.ends_with("qa_evidence_gate.rs")
+        || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/qa_evidence_gate/")
         || path.ends_with("verification_tools.rs")
+        || path.starts_with("cas-cli/src/mcp/tools/core/workflow/verification_tools/")
         || path.ends_with("worktree_ops.rs")
         || path.starts_with("cas-cli/src/mcp/tools/core/workflow/worktree_ops/")
         || path.ends_with("workflow/premerge_verification.rs")
@@ -211,6 +215,9 @@ mod tests {
     fn product_source_and_agent_instructions_get_one_verifier() {
         for path in [
             "cas-cli/src/lib.rs",
+            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops_helpers.rs",
+            "cas-cli/src/mcp/tools/core/workflow/worktree_ops_extra/merge.rs",
+            "cas-cli/src/cli/hub/server.rs",
             "cas-cli/src/builtins/skills/cas-worker.md",
             "AGENTS.md",
             ".claude/agents/x.md",
@@ -229,12 +236,18 @@ mod tests {
     fn enforcement_code_gets_the_adversarial_probe() {
         for path in [
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
+            "cas-cli/src/hooks/handlers/handlers_events/pre_tool/git_scope.rs",
             ".github/workflows/ci.yml",
             "scripts/release-gate.sh",
             "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs",
-            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/merge_queue_proof.rs",
+            "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier/paths.rs",
+            "cas-cli/src/mcp/tools/core/task/lifecycle/qa_evidence_gate/checks.rs",
+            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs",
+            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/close_context.rs",
+            "cas-cli/src/mcp/tools/core/workflow/verification_tools/approval.rs",
             "cas-cli/src/mcp/tools/core/workflow/premerge_verification.rs",
             "cas-cli/src/mcp/tools/core/workflow/premerge_verification/automatic/tests.rs",
+            "cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs",
             "cas-cli/src/mcp/tools/core/workflow/worktree_ops/merge_attempt.rs",
         ] {
             assert_eq!(tier(&[path]), VerificationTier::Adversarial, "{path}");

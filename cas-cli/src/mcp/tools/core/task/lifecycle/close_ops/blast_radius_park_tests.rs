@@ -949,27 +949,19 @@ async fn a_missing_or_failed_fast_lane_receipt_holds_the_close_cas_5ea7() {
         let asks = queue.peek_operator_replies("fast-lane-qa-test", 100).unwrap()
             .into_iter().filter(|row| row.kind.as_deref() == Some("ask")).collect::<Vec<_>>();
         assert_eq!(asks.len(), 1, "a failed QA walk sends one Commander ask: {held}");
-        let payload: crate::ui::factory::OperatorReplyPayload = serde_json::from_str(&asks[0].prompt).unwrap();
-        assert_eq!(payload.options, ["Revert", "Fix-forward"]);
+        let options = crate::mcp::host::task_tests::commander_reply_options(&asks[0].prompt);
+        assert_eq!(options, ["Revert", "Fix-forward"]);
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "wait for the operator, rather than returning before a choice: {held}");
         let again = cassy.close_green_merged_delivery(ID).await.receipt(ID);
         assert_eq!(queue.peek_operator_replies("fast-lane-qa-test", 100).unwrap().into_iter()
             .filter(|row| row.kind.as_deref() == Some("ask")).count(), 1, "retry reuses the question: {again}");
         assert!(!std::fs::read_to_string(state.join("calls")).unwrap().contains("pr create"));
-        let attribution = crate::ui::factory::MessageAttribution {
-            device_id: Some("paired-test-device".into()),
-            credential_id: Some("test-credential".into()),
-            operator_label: Some("Fixture operator".into()),
-            operator_verified: outcome != "qa-default",
-            ..Default::default()
-        };
         let choice = if outcome == "qa-revert" { "Revert" } else { "Fix-forward" };
         // This is the real Commander enqueue boundary. Its hub-stamped
         // attribution is fixture input; an unverified reply cannot authorize.
-        crate::ops::fleet::enqueue_commander_message(
-            &f.cas_dir(), "fast-lane-qa-test", "supervisor", choice, None,
-            false, Some(asks[0].id), &attribution,
-        ).unwrap();
+        crate::mcp::host::task_tests::send_qa_walk_reply(
+            &f.cas_dir(), "fast-lane-qa-test", asks[0].id, choice, outcome != "qa-default",
+        );
         crate::fast_lane_walk::tick(&f.cas_dir(), chrono::Utc::now()).unwrap();
         if outcome == "qa-default" {
             assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "a claimed operator identity is not an answer");

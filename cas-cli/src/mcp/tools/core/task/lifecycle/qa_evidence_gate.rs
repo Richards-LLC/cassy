@@ -1319,7 +1319,8 @@ mod tests {
             let body = crate::qa_ledger::scaffold_with_coverage(&author, &[], "fixture-build", &covers)
                 .replacen(&format!("# QA evidence: {owner}"), &format!("# QA evidence: {owner} — frozen sign-in release review"), 1);
             std::fs::write(&ledger, body).unwrap();
-            assert_eq!(crate::cli::qa_ledger::check(&ledger, Some(&task)).ok, accepted, "CLI {owner}");
+            let cli_check = crate::mcp::host::task_tests::check_qa_ledger(&ledger, &task);
+            assert_eq!(cli_check.ok, accepted, "CLI {owner}");
             assert_eq!(ledger_preflight(&root, &task, true).is_ok(), accepted, "close {owner}");
         }
     }

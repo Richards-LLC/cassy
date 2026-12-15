@@ -727,7 +727,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     assert_eq!(history.iter().find(|row| row.id == manual).unwrap().status, ReminderStatus::Pending);
     core.advance_awaiting_merge_anchor(&tasks, &advanced, repo, "main", Some(&next)).unwrap();
     assert_eq!(reminders.list_for_task(&task.id).unwrap().len(), history.len());
-    crate::ui::factory::daemon::runtime::progress_watchdog::sweep(&root, "relay-fixture-session", chrono::Utc::now());
+    crate::mcp::host::task_tests::sweep_progress(&root, "relay-fixture-session", chrono::Utc::now());
     let prompts = cas_store::SqlitePromptQueueStore::open(&root).unwrap().peek_all(20).unwrap();
     assert!(prompts.iter().all(|row| !row.source.starts_with(&format!("lifecycle-wake:{}:", crate::factory_delivery_wake::MISSING_WAKE))));
 }
@@ -785,7 +785,7 @@ fn adopted_park_arms_its_wakes_and_no_sweep_calls_them_missing_gh2332() {
     // The watchdog samples between the park's commit and its arming.
     let hook_root = root.clone();
     crate::mcp::tools::core::task::lifecycle::close_ops::lifecycle_race_hook::after_park(&task.id, move || {
-        crate::ui::factory::daemon::runtime::progress_watchdog::sweep(&hook_root, SESSION, chrono::Utc::now());
+        crate::mcp::host::task_tests::sweep_progress(&hook_root, SESSION, chrono::Utc::now());
     });
     core.park_task_awaiting_merge(&tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
         Some(second.clone()), false, Some(branch.clone()), None, ParkSource::Delivery).unwrap();
@@ -970,24 +970,16 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
         let landed = String::from_utf8(git_command(&peer_repo, &["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
         git(&peer_repo, &["commit", "--allow-empty", "-qm", "later target activity"]);
         git(&peer_repo, &["push", "-q", "origin", "main"]);
-        use crate::ui::factory::daemon::runtime::{ci_watch, external_wake, queue_and_events};
         let watch = reminders.list_for_task(&task.id).unwrap().into_iter()
             .find(|watch| watch.trigger_event.as_deref() == Some("branch_contained_in")).unwrap();
-        let condition = ci_watch::parse_external_wake_condition("branch_contained_in", watch.trigger_filter.as_ref().unwrap()).unwrap();
-        let mut probe = ci_watch::ExternalWakeProbe::new(|args: &[String]| ci_watch::run_external_git_command(&repo, args));
-        let mut ready = external_wake::probe_external_wakes(&mut probe, vec![(watch.clone(), condition.clone())],
-            &mut external_wake::ExternalWakeBackoff::default(), std::time::Instant::now());
+        let mut ready = crate::mcp::host::task_tests::probe_external_reminder(&repo, &watch);
         assert_eq!(ready.len(), 1);
-        let observation = ready.remove(0).observation;
-        assert_ne!(observation.compared_sha, landed);
-        assert_eq!(observation.landed_sha.as_deref(), Some(landed.as_str()));
-        let context = queue_and_events::ReminderTriggerContext::external(&condition, &observation);
+        let wake = ready.remove(0);
+        assert_ne!(wake.compared_sha(), landed);
+        assert_eq!(wake.landed_sha(), Some(landed.as_str()));
         let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
-        let records = crate::store::open_supervisor_queue_store(&root).unwrap();
-        let names = std::collections::HashMap::from([("relay-supervisor-id".into(), "relay-supervisor".into())]);
         for _ in 0..2 {
-            queue_and_events::fire_reminder(&watch, &reminders, &Some(records.clone()), &Some(prompts.clone()),
-                "relay-fixture-session", "relay-supervisor", &names, Some(&context), &root);
+            wake.fire(&root, "relay-fixture-session", "relay-supervisor-id", "relay-supervisor");
         }
         let fired = reminders.list_for_task(&task.id).unwrap().into_iter()
             .filter(|row| row.status == cas_store::ReminderStatus::Fired).collect::<Vec<_>>();

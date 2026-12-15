@@ -12,7 +12,6 @@ use crate::ui::components::Formatter;
 use crate::ui::theme::ActiveTheme;
 
 use super::{CloudConflictsArgs, CloudQueueArgs, CloudQueueCommand, TaskSyncIntentCommand};
-use crate::cloud::CloudSyncerExt;
 
 /// Read-only fetch of the team's current task and dependency rows. Inherited
 /// user credentials are used in memory only: unlike the purge, a migration

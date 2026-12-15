@@ -334,7 +334,7 @@ fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
         socket_exists: true,
     };
     let recorded = || {
-        let shown = crate::hub::session_agent_models(&session);
+        let shown = crate::hub::session_agent_models(&session, &Default::default());
         assert_eq!(shown.iter().map(|agent| agent.id.as_str()).collect::<Vec<_>>(), ["turn-agent-earlier"]);
         (shown[0].model.clone(), shown[0].effort.clone())
     };

@@ -22,7 +22,7 @@
 
 pub use cas_cloud::*;
 // `CloudSyncer::new` / `new_for_project` with the CLI pull hooks installed.
-pub use crate::cli::cloud::pull_hooks::CloudSyncerExt;
+pub use crate::cli::cloud::pull_hooks::CloudSyncer;
 
 pub(crate) mod shutdown;
 pub mod peer_claims;

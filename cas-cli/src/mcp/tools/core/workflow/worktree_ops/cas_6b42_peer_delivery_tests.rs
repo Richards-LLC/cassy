@@ -5,7 +5,6 @@ use std::path::Path;
 use crate::bounded_process::Command;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use crate::cloud::CloudSyncerExt;
 
 fn git(path: &Path, args: &[&str]) -> String {
     let output = Command::new("git")

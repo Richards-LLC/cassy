@@ -39,6 +39,16 @@ async fn operation(kind: &str) {
         assert!(folder.is_dir());
         request["confirmation"] = json!("claude:disposable");
     }
+    if kind == "rename" {
+        let hooks = HubRuntimeHooks {
+            validate_profile: |_, _| Err("Reserved by host".into()),
+            ..Default::default()
+        };
+        let restricted = ops_fixture_with_hooks([Scope::MachineRead, Scope::FactoryManage].into(), hooks);
+        let (status, body) = restricted.call("POST", "/v1/accounts/operations", Some(request.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(folder.is_dir());
+    }
     if kind == "enable" {
         crate::account_lifecycle::set_disabled(&home, &folder, true).unwrap();
     }

@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn supervisor_launch_context_parity_is_exhaustive_and_declared() {
         use crate::store::{init_cas_dir, open_agent_store, open_store, open_task_store_local};
-        use crate::test_support::TestEnvGuard;
+        use crate::test_env_guard::TestEnvGuard;
         use crate::types::{Agent, AgentRole, Entry, Task, TaskStatus};
 
         let mut env = TestEnvGuard::temp_home();

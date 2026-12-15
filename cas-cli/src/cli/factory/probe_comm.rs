@@ -1534,7 +1534,7 @@ mod tests {
     /// A run that generates its own root must take it with it.
     #[test]
     fn generated_scratch_root_is_removed_after_a_successful_run() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let temp = tempfile::tempdir().unwrap();
             let before = probe_root_snapshot(home);
             let mut config = base_config(temp.path().join("probe.jsonl"), temp.path().join(".cas"));
@@ -1552,7 +1552,7 @@ mod tests {
 
     #[test]
     fn generated_scratch_root_is_removed_after_a_failed_run() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let temp = tempfile::tempdir().unwrap();
             let before = probe_root_snapshot(home);
             let mut config = base_config(temp.path().join("probe.jsonl"), temp.path().join(".cas"));
@@ -1575,7 +1575,7 @@ mod tests {
     /// The default lives on disk (`~/.cas/scratch/<name>`), not in RAM.
     #[test]
     fn generated_scratch_root_defaults_under_home_cas_scratch() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let root = generated_scratch_root_path();
             assert!(
                 root.starts_with(home.join(".cas").join("scratch")),

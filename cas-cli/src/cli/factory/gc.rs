@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn gc_cleanup_reclaims_expired_host_artifacts_cas_f1b7() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         crate::store::known_repos::ensure_host_schema().unwrap();
         let now = chrono::Utc::now();
         let mut roots = Vec::new();

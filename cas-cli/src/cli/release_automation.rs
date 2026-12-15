@@ -597,7 +597,7 @@ pub(super) mod tests {
     /// supplied project root is still the release root, not a database error.
     #[test]
     fn release_roots_on_a_fresh_host_keep_the_current_root_cas_6b73() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::TempDir::new().unwrap();
         let roots = release_roots(Some(project.path())).unwrap();
         assert_eq!(roots.into_iter().collect::<Vec<_>>(), vec![project.path().to_path_buf()]);
@@ -1030,7 +1030,7 @@ pub(super) mod tests {
         use crate::qa_batch::ReleaseInventoryCode;
         use cas_types::{AuthorizedMergeSource, FactoryBranchStart, PortablePremergeApproval};
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, root, train, owner, track) = fixture();
         let repo = temp.path();
         let git = |args: &[&str]| super::git(repo, args).unwrap();
@@ -1157,7 +1157,7 @@ pub(super) mod tests {
     #[test]
     fn candidate_preview_of_a_lagging_store_leaves_it_unchanged_cas_8e1b() {
         use sha2::{Digest, Sha256};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         crate::store::known_repos::ensure_host_schema().unwrap();
         for config in [
             Some("[project]\ncanonical_id='release-fixture'\n"),
@@ -1337,7 +1337,7 @@ pub(super) mod tests {
         let queue = crate::cloud::SyncQueue::open(&root).unwrap();
         queue.init().unwrap();
         queue.quarantine_row(crate::cloud::QUARANTINE_TASK, &hidden.id, "fixture hidden reference").unwrap();
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_SESSION_ID", &owner.id);
         env.set("CAS_AGENT_NAME", &owner.name);
         env.set("CAS_AGENT_ROLE", "supervisor");
@@ -1416,7 +1416,7 @@ else:
     fn backfill_preview_checks_release_close_admission_cas_e8cc() {
         let (temp, root, train, _) = published_backfill_fixture();
         let repo = temp.path();
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let _cwd = env.enter_dir(repo);
         let store = open_task_store(&root).unwrap();
         let mut child = Task::new("cas-a100".into(), "Shipped dedicated review".into());
@@ -1449,7 +1449,7 @@ else:
     fn backfill_uses_later_published_tag_for_shipped_child_cas_e8cc() {
         let (temp, root, train, _) = published_backfill_fixture();
         let repo = temp.path();
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let _cwd = env.enter_dir(repo);
         let base = git(repo, &["rev-parse", "HEAD"]).unwrap();
         git(repo, &["checkout", "-b", "factory/later-shipped"]).unwrap();
@@ -1541,7 +1541,7 @@ else:
         push.push("--tags");
         git(repo, &push).unwrap();
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let _cwd = env.enter_dir(repo);
         assert!(backfill(&BackfillArgs { dry_run: true }, &root).is_err());
         for (id, _) in trains {

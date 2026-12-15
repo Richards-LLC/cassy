@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn bare_launch_command_sets_profile_scrubs_api_key_and_forwards_args() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let args = vec![OsString::from("--continue"), OsString::from("--verbose")];
         let command = build_claude_command("alt", Path::new("/tmp/.claude-alt"), &args);
 
@@ -739,7 +739,7 @@ mod tests {
 
     #[test]
     fn bare_chrome_guard_covers_both_launch_builders_and_skips_auth() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let mut supported = Command::new("claude");
         enable_chrome(&mut supported, true);
         assert_eq!(
@@ -800,7 +800,7 @@ mod tests {
             "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
         ];
         if let Ok(profile) = std::env::var("FA64_PROFILE_PROBE") {
-            let mut env = crate::test_support::TestEnvGuard::temp_home();
+            let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
             for key in KEYS {
                 env.set(key, "fixture-override");
             }
@@ -856,7 +856,7 @@ mod tests {
             "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
             "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
         ];
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         for key in keys {
             env.set(key, "fixture-override");
         }
@@ -919,7 +919,7 @@ mod tests {
 
     #[test]
     fn inherited_launch_preserves_account_selectors_and_scrubs_credentials() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let args = vec![OsString::from("--continue")];
         let command = build_inherited_claude_command(&args);
         let envs = command.get_envs().collect::<Vec<_>>();
@@ -934,7 +934,7 @@ mod tests {
 
     #[test]
     fn main_profile_clears_profile_selectors_for_the_legacy_default_store() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let command = build_claude_command("main", Path::new("/tmp/.claude"), &[]);
         let envs = command.get_envs().collect::<Vec<_>>();
 
@@ -1033,7 +1033,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn login_equips_new_accounts_and_keeps_existing_commands_cas_f4ea() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         let write = |path: &Path, text: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

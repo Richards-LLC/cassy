@@ -1369,7 +1369,7 @@ mod codex_provision_tests {
     #[test]
     fn codex_hooks_drain_ten_then_two_pending_messages_and_mid_turn_mail() {
         use cas_core::hooks::types::{HookInput, HookSpecificOutput};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
         env.set("CAS_ROOT", &root);

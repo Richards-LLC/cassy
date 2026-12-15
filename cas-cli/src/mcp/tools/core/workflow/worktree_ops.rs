@@ -8,6 +8,7 @@ use std::time::Duration;
 mod branch_ci;
 mod epic_ci;
 mod lifecycle;
+pub(in crate::mcp::tools::core) use lifecycle::FactoryWorktreeCleanup;
 mod merge_attempt;
 mod merge_source;
 mod merge_target;

@@ -4,6 +4,7 @@ use super::*;
 use std::process::Stdio;
 
 use crate::hub::launch_env::{LaunchEnvironment, resolve_for_project};
+use crate::mcp::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
 
@@ -437,7 +438,7 @@ const CONTENTION_WINDOW: std::time::Duration = std::time::Duration::from_secs(15
 
 /// How the request side treats a refused launch (cas-4fd6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Retry {
+pub(in crate::mcp::tools::core) enum Retry {
     /// Retrying cannot change the answer.
     Never,
     /// A wait that clears on its own; queue behind it without spending an attempt.
@@ -448,14 +449,14 @@ pub(super) enum Retry {
 
 /// A refused launch and what retrying it can achieve.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LaunchError {
+pub(in crate::mcp::tools::core) struct LaunchError {
     pub retry: Retry,
     pub message: String,
 }
 
 /// The daemon names each refusal with a leading code. The code, matched whole,
 /// is the classification; the message text after it is never searched.
-pub(super) fn retry_for_code(message: &str) -> Retry {
+pub(in crate::mcp::tools::core) fn retry_for_code(message: &str) -> Retry {
     match refusal_code(message) {
         "verifier_factory_scope"
         | "verifier_factory_task_terminal"
@@ -642,6 +643,21 @@ pub(super) fn launch_dispatch(root: &Path, id: &str, session: Option<&str>) -> R
 pub(crate) fn launch(
     core: &CasCore, task: &Task, dispatch: &VerificationDispatch,
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
+    launch_with_factory(
+        core,
+        task,
+        dispatch,
+        #[cfg(unix)]
+        crate::mcp::tools::core::workflow_bindings::request_verifier,
+    )
+}
+
+fn launch_with_factory(
+    core: &CasCore,
+    task: &Task,
+    dispatch: &VerificationDispatch,
+    #[cfg(unix)] request: impl Fn(&str, &str) -> Result<(), LaunchError> + Send + 'static,
+) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     let dispatch = launch_dispatch(&core.cas_root, &dispatch.id, None)?;
     #[cfg(unix)]
     if let Some(session) = core.open_agent_store().map_err(|e| e.to_string())?
@@ -658,7 +674,7 @@ pub(crate) fn launch(
                     LAUNCH_ATTEMPTS,
                     LAUNCH_RETRY_DELAY,
                     CONTENTION_WINDOW,
-                    || super::factory_launch::request(&session, &dispatch.id),
+                    || request(&session, &dispatch.id),
                 ) {
                     let _ = attention(&worker, &dispatch, &format!(
                         "Automatic verifier could not start: {error} (launch attempt {attempts} of {LAUNCH_ATTEMPTS}). {}",
@@ -1015,21 +1031,27 @@ const HARNESS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// Transcript growth this recent is progress (the verifier-lane window, cas-d4b7).
 const PROGRESS_WINDOW: chrono::Duration = chrono::Duration::minutes(5);
 
+pub(in crate::mcp::tools::core) struct DispatchTiming {
+    pub ceiling: chrono::Duration,
+    pub extension: chrono::Duration,
+    pub extension_lead: chrono::Duration,
+}
+
 /// cas-aeda (cas-bf95, Dec 4 3:48 PM ET): the review was killed at the deadline
 /// read at launch while its transcript still grew. The harness now runs until
 /// the dispatch's live deadline. While its transcript grows, the wait extends
 /// that deadline like the daemon sweep does, never past the one ceiling; a
 /// silent harness is still stopped at the deadline, and the sweep's one
 /// expiry relay names why.
-fn run_harness(
+pub(in crate::mcp::tools::core) fn run_harness_with_timing(
     root: &Path,
     dispatch: &VerificationDispatch,
     command: &mut Command,
     input: &Path,
     output: &Path,
     transcript: Option<&Path>,
+    timing: DispatchTiming,
 ) -> Result<std::process::Output, String> {
-    use crate::ui::factory::daemon::runtime::lifecycle::{DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD};
     // cas-2b80b: keep what the harness printed, so a refused response can be
     // diagnosed from the dispatch audit instead of rerunning the review. The
     // streams go straight to these files, so a stopped review keeps them too.
@@ -1064,9 +1086,9 @@ fn run_harness(
             deadline = live.deadline_at;
         }
         if progressed.is_some_and(|at| now - at <= PROGRESS_WINDOW)
-            && deadline - now <= DISPATCH_EXTENSION_LEAD
+            && deadline - now <= timing.extension_lead
             && let Ok(Some(extended)) = cas_store::extend_verification_dispatch_deadline(
-                root, &dispatch.id, now, now + DISPATCH_EXTENSION, DISPATCH_CEILING,
+                root, &dispatch.id, now, now + timing.extension, timing.ceiling,
             )
         {
             deadline = extended.deadline_at;

@@ -227,13 +227,14 @@ fn summary_from(summary: orphan_gc::CleanupSummary) -> CleanupSummary {
         killed,
         records_cleared,
         skipped,
-        would_kill: _,
+        would_kill,
         errors,
     } = summary;
     CleanupSummary {
         killed,
         records_cleared,
         skipped,
+        would_kill,
         errors,
     }
 }

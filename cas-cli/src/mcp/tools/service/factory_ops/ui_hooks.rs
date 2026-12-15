@@ -95,7 +95,7 @@ pub(crate) struct CleanupSummary {
     pub killed: Vec<u32>,
     pub records_cleared: Vec<String>,
     pub skipped: usize,
-    #[cfg_attr(not(test), allow(dead_code))]
+    pub would_kill: usize,
     pub errors: Vec<String>,
 }
 

@@ -1,5 +1,5 @@
 use super::{DAEMON_REFRESH_INTERVAL, delivery_ci::persist_ci_watch_results};
-use crate::ui::factory::daemon::{imports::*, runtime};
+use crate::ui::factory::daemon::{HOOKS, imports::*, runtime};
 use std::future::poll_fn;
 use std::task::Poll;
 
@@ -261,8 +261,8 @@ impl FactoryDaemon {
         // cas-ca22: mint this run's Commander relay token into the hub's
         // private directory; only the hub relay presenting it may carry
         // operator_verified. Without it every client is stored unverified.
-        match crate::hub::HubRuntimePaths::default_for_user().and_then(|paths| {
-            crate::ui::factory::relay_token::mint(paths.root(), &self.session_name)
+        match (HOOKS.hub_root)().and_then(|root| {
+            crate::ui::factory::relay_token::mint(&root, &self.session_name)
         }) {
             Ok(token) => self.relay_token = Some(token),
             Err(error) => tracing::warn!(
@@ -1348,9 +1348,9 @@ impl FactoryDaemon {
 
         // cas-ca22: retire this run's Commander relay token.
         if self.relay_token.take().is_some()
-            && let Ok(paths) = crate::hub::HubRuntimePaths::default_for_user()
+            && let Ok(root) = (HOOKS.hub_root)()
         {
-            crate::ui::factory::relay_token::remove(paths.root(), &self.session_name);
+            crate::ui::factory::relay_token::remove(&root, &self.session_name);
         }
 
         // Clean up notification socket

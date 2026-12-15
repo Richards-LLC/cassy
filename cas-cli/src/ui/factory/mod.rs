@@ -74,6 +74,8 @@ mod boot;
 mod buffer_backend;
 mod client;
 pub(crate) mod daemon;
+mod daemon_hooks;
+use daemon_hooks::CliHost as DaemonHost;
 mod director;
 #[cfg(test)]
 pub(crate) use director::{run_worker_health_probe, WorkerHealthRequest};

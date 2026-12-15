@@ -1,7 +1,7 @@
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
-use crate::ui::factory::daemon::{FactoryDaemon, PendingSpawn, SpawnVerification};
+use crate::ui::factory::daemon::{FactoryDaemon, HOOKS, PendingSpawn, SpawnVerification};
 use crate::ui::factory::session::{daemon_log_path, daemon_trace_log_path};
 use std::time::{Duration, Instant};
 
@@ -77,7 +77,7 @@ fn boot_output_tail(text: Option<&str>) -> Option<String> {
     let text = text?.trim();
     if text.is_empty() { return None; }
     let text = ASSIGNMENT.replace_all(text, "[REDACTED SECRET]");
-    let (text, _) = crate::hooks::handlers::handlers_events::message_display::redact_secrets(text.into_owned());
+    let text = (HOOKS.redact_secrets)(text.into_owned());
     Some(bounded_tail_text(&crate::ai_enrichment::redact_string(&text)))
 }
 
@@ -460,7 +460,7 @@ pub(in super::super) fn append_spawn_audit(
         "factory spawn lifecycle"
     );
 
-    let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+    let _ = cas_runtime::config::operator_policy::append_factory_session_event(
         cas_dir,
         "worker_spawn_stage",
         &[

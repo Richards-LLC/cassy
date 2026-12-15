@@ -5,6 +5,7 @@ use super::queue_and_events::{
     classify_normal_delivery_turn, normal_delivery_watchdog_flag_detail,
 };
 use crate::store::open_agent_store;
+use crate::ui::factory::daemon::HOOKS;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::sync::{
@@ -404,10 +405,7 @@ pub(crate) fn normal_delivery_turn_evidence_io(
     let Some(agent) = open_agent_store(cas_dir)
         .ok()
         .and_then(|store| store.list(None).ok())
-        .and_then(|agents| {
-            crate::cli::factory::wedged::preferred_worker_registration(&agents, pane_target)
-                .cloned()
-        })
+        .and_then(|agents| (HOOKS.preferred_worker_registration)(&agents, pane_target).cloned())
     else {
         return unavailable;
     };
@@ -449,7 +447,7 @@ pub(crate) fn recipient_turn_completion_after_io(
         return None;
     };
     let Some(agent) =
-        crate::cli::factory::wedged::preferred_worker_registration(&agents, pane_target).cloned()
+        (HOOKS.preferred_worker_registration)(&agents, pane_target).cloned()
     else {
         return None;
     };

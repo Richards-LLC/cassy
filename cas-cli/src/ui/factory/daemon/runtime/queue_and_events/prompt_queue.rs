@@ -40,7 +40,7 @@ use super::delivery_wakes::{
     SILENCE_FOR_IDLE_RECIPIENT_WAKE,
 };
 use super::queue_selection::{batch_member_body, worker_recipient_shut_down};
-use crate::ui::factory::daemon::{FactoryDaemon, PendingSpawn};
+use crate::ui::factory::daemon::{FactoryDaemon, HOOKS, PendingSpawn};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -882,18 +882,14 @@ impl FactoryDaemon {
             // last shared delivery boundary. In particular, a task brief that
             // was queued at spawn but reaches the worker after a supervisor
             // reply must read as old spawn boilerplate, not a fresh reassignment.
-            let supervisor_lane = (target == "supervisor" || target == self.app.supervisor_name())
-                .then(|| {
-                    crate::hooks::handlers::handlers_middle::factory_inbox::inbox_lane(
-                        &queued, &supervisor_senders, &supervisor_aliases,
-                    )
-                });
+            let supervisor_label = (target == "supervisor" || target == self.app.supervisor_name())
+                .then(|| (HOOKS.inbox_label)(&queued, &supervisor_senders, &supervisor_aliases));
             prompt_with_instructions = format!(
                 "{}\n{}{}\n{}",
                 crate::mcp::tools::service::agent_search_system::message::first_message_provenance(
                     &queued
                 ),
-                supervisor_lane.map_or("", |lane| lane.label()),
+                supervisor_label.unwrap_or_default(),
                 crate::mcp::tools::service::agent_search_system::message::commander_reply_framing(
                     &queued,
                 )
@@ -943,7 +939,7 @@ impl FactoryDaemon {
             // cas-7aca: a Claude or Codex supervisor pane gets one wake line
             // per row (Codex: plus the snapshot) in place of non-operator,
             // non-blocker bodies, which stay readable by handle.
-            let supervisor_wake = supervisor_lane.is_some()
+            let supervisor_wake = supervisor_label.is_some()
                 && matches!(
                     self.app.harness_for(pane_target),
                     cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex

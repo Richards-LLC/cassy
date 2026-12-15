@@ -40,6 +40,9 @@ use cas_store::{EnqueueIdempotentResult, NotificationPriority, PromptQueueStore,
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "mcp-proxy")]
+use crate::ui::factory::daemon::{HOOKS, VioletError};
+
 /// The only envelope schema this consumer understands.
 pub(crate) const ACTIVITY_SCHEMA: &str = "violet.slack_activity/v1";
 /// Claim cadence. Worst-case mention-to-wake latency is about this plus one
@@ -2025,7 +2028,7 @@ impl ProxyChannelReader {
             .servers
             .remove(VIOLET_SERVER)
             .ok_or("Violet is not configured; run `cas integrate violet`")?;
-        let machine = crate::cli::integrate::violet::machine_credential_values().unwrap_or_default();
+        let machine = (HOOKS.violet_credentials)();
         let resolve = |value: &mut String| -> Result<(), String> {
             if let Some(name) = value.strip_prefix("env:").filter(|n| !n.is_empty()) {
                 *value = cmcp_core::config::violet_credential_value(name, |candidate| {
@@ -2062,20 +2065,17 @@ impl ProxyChannelReader {
     }
 
     /// Fixed reaction-only port; source status never gains message/reply access.
-    pub(crate) async fn source_status(&self, tool: &str, args: serde_json::Value) -> Result<serde_json::Value, crate::cli::violet_hub::VioletError> {
-        use crate::cli::violet_hub::VioletError;
+    pub(crate) async fn source_status(&self, tool: &str, args: serde_json::Value) -> Result<serde_json::Value, VioletError> {
         if tool != "violet_read" && (tool != "violet_post" || args["kind"] != "reaction") {
-            return Err(VioletError::local("invalid_status_call", "Source status permits only reads and reactions"));
+            return Err((HOOKS.violet_error)("invalid_status_call", "Source status permits only reads and reactions", false));
         }
         self.engine.call_tool(&self.caller, cmcp_core::config::VIOLET_SERVER, tool, args.as_object().cloned())
             .await.map_err(|error| {
                 let description = cmcp_core::describe_upstream_call_error(&error);
                 if description.contains("proxy policy denied") {
-                    VioletError::local("denied_by_policy", "Violet source status is denied by proxy policy")
+                    (HOOKS.violet_error)("denied_by_policy", "Violet source status is denied by proxy policy", false)
                 } else {
-                    let mut error = VioletError::local("violet_unavailable", "Violet source status call failed");
-                    error.retryable = true;
-                    error
+                    (HOOKS.violet_error)("violet_unavailable", "Violet source status call failed", true)
                 }
             })
     }

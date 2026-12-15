@@ -457,6 +457,11 @@ mod imports;
 mod process;
 pub mod reexec;
 pub(crate) mod runtime;
+pub(crate) mod services;
+
+const HOOKS: services::DaemonRuntimeHooks = <super::DaemonHost as services::Host>::HOOKS;
+#[cfg(feature = "mcp-proxy")]
+type VioletError = <super::DaemonHost as services::Host>::VioletError;
 
 pub use fork_first::{DaemonInitPhase, ForkFirstResult, fork_first_daemon};
 pub use process::{

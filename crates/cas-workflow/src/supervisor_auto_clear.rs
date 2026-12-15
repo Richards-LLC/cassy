@@ -1,8 +1,9 @@
 //! Clear a supervisor at an idle boundary under live context pressure.
 //! GH #1665: cumulative cached re-reads are billing, not prompt occupancy.
-//! The latest call's input is compared with 80% of the reported model window
-//! (Codex rollouts, Grok's `signals.json`; Claude's statusline input, see [`record_harness_window`]),
-//! capped by `factory.supervisor_wake_input_budget`. A turn at or above
+//! The latest call's input is compared with `factory.supervisor_context_budget_percent`
+//! (default 80) of the model window (Codex rollouts, Grok's `signals.json`, agy's declared
+//! model windows; Claude's statusline input, see [`record_harness_window`]). See
+//! [`context_budget`] for the optional `factory.supervisor_wake_input_budget` ceiling. A turn at or above
 //! [`NEAR_BUDGET_PERCENT`] of that budget clears too: a supervisor that stops
 //! just short of the line would otherwise sleep there until something pushes it over.
 //!
@@ -149,10 +150,18 @@ pub fn harness_window(root: &Path, harness_session: &str) -> Option<u64> {
     std::fs::read_to_string(window_path(root, harness_session)).ok()?.trim().parse().ok()
 }
 
-pub fn context_budget(cap: u64, window: Option<u64>) -> u64 {
-    window
-        .filter(|window| *window > 0)
-        .map_or(cap, |window| cap.min(window.saturating_mul(80) / 100))
+/// GH #2922: `percent` of a known window, so one setting gives ~410K on a
+/// 512K model and 800K on a 1M one. An explicit `cap` stays a ceiling and is
+/// the budget when the window is unknown; unset, an unknown window uses
+/// `DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET` (300,000).
+pub fn context_budget(cap: Option<u64>, percent: u8, window: Option<u64>) -> u64 {
+    match window.filter(|window| *window > 0) {
+        Some(window) => {
+            let share = window.saturating_mul(u64::from(percent)) / 100;
+            cap.map_or(share, |cap| cap.min(share))
+        }
+        None => cap.unwrap_or(crate::config::DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET),
+    }
 }
 
 /// A turn at or above this share of the budget is "near" it and clears at the
@@ -451,8 +460,9 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
             ) {
                 return Ok(false);
             }
-            let cap = crate::config::Config::load(root)?.factory().supervisor_wake_input_budget;
-            if cap == 0 || Utc::now() - turn.at > Duration::minutes(FRESH_MINUTES) {
+            let factory = crate::config::Config::load(root)?.factory();
+            let cap = factory.supervisor_wake_input_budget;
+            if cap == Some(0) || Utc::now() - turn.at > Duration::minutes(FRESH_MINUTES) {
                 return Ok(false);
             }
             let (trigger_tokens, window) = turn
@@ -461,7 +471,7 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
                 .unwrap_or_default();
             let window = window.filter(|window| *window > 0)
                 .or_else(|| harness_window(root, turn.harness_session));
-            let budget = context_budget(cap, window);
+            let budget = context_budget(cap, factory.supervisor_context_budget_percent(), window);
             if !turn.hard_limit && trigger_tokens < clear_floor(budget) {
                 return Ok(false);
             }
@@ -506,4 +516,28 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
     tracing::info!(target: "cas::coordination", stage = "supervisor_auto_clear_queued",
         agent = %turn.agent.name, trigger_tokens = state.trigger_tokens, "automatic supervisor restart queued");
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::context_budget;
+
+    /// GH #2922: one percentage scales across 512K and 1M windows; an explicit
+    /// cap (even 300,000) stays a ceiling and is the unknown-window budget.
+    #[test]
+    fn context_budget_scales_by_percent_under_an_explicit_ceiling() {
+        for (cap, percent, window, budget) in [
+            (None, 80, Some(512_000), 409_600),
+            (None, 80, Some(1_000_000), 800_000),
+            (None, 50, Some(1_000_000), 500_000),
+            (Some(600_000), 80, Some(1_000_000), 600_000),
+            (Some(300_000), 80, Some(1_000_000), 300_000),
+            (Some(1_000_000), 80, Some(512_000), 409_600),
+            (Some(500_000), 80, None, 500_000),
+            (None, 80, None, 300_000),
+            (None, 80, Some(0), 300_000),
+        ] {
+            assert_eq!(context_budget(cap, percent, window), budget, "{cap:?} {percent}% {window:?}");
+        }
+    }
 }

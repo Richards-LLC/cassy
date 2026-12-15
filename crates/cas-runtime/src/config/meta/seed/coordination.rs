@@ -331,10 +331,18 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
 
     registry.register(ConfigMeta {
         key: "factory.supervisor_wake_input_budget", section: "factory", name: "Supervisor Latest-call Input Cap",
-        description: "Latest-call input cap for idle-boundary supervisor clearing. Also capped at 80% of the context window when reported. 0 disables automatic clearing.", value_type: ConfigType::Int, default: "300000",
+        description: "Optional latest-call input ceiling for idle-boundary supervisor clearing. When set it caps the percentage budget and applies when the model window is unknown; unset, an unknown window uses 300000. 0 disables automatic clearing.", value_type: ConfigType::Int, default: "300000",
         constraint: Constraint::Range(0, 100_000_000), advanced: false, requires_feature: None,
         keywords: &["factory", "supervisor", "context", "handoff", "clear", "cost"],
         use_cases: &["Clear supervisor context under measured prompt pressure without counting repeated cache reads"],
+    });
+
+    registry.register(ConfigMeta {
+        key: "factory.supervisor_context_budget_percent", section: "factory", name: "Supervisor Context Budget Percent",
+        description: "Share of the model's context window a supervisor turn may fill before the idle-boundary clear, so one value scales across 512K and 1M models. Inherits ~/.cas/config.toml unless the project sets it.", value_type: ConfigType::Int, default: "80",
+        constraint: Constraint::Range(1, 100), advanced: false, requires_feature: None,
+        keywords: &["factory", "supervisor", "context", "window", "percent", "clear"],
+        use_cases: &["Set one supervisor clear threshold per machine for every model window size"],
     });
 
     registry.register(ConfigMeta {

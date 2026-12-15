@@ -568,14 +568,16 @@ pub(in crate::cli) fn reset_config_value(
         alternate_path,
         ..
     } = load_config_key_document(key, cas_root)?;
-    let user_max_workers = Config::load(&config_root)?.user_max_workers;
+    let user = Config::load(&config_root)?;
     let mut before: Config = toml::from_str(&raw)?;
     let removed = remove_config_document_key(&mut document, stored_path, alternate_path)?;
     let contents = document.to_string();
     let mut after: Config = toml::from_str(&contents)?;
     // Report the value the project resolves after reset, including inheritance.
-    before.user_max_workers = user_max_workers;
-    after.user_max_workers = user_max_workers;
+    for config in [&mut before, &mut after] {
+        config.user_max_workers = user.user_max_workers;
+        config.user_supervisor_context_budget_percent = user.user_supervisor_context_budget_percent;
+    }
     guard_operator_config(&before, &after, InvocationContext::from_process)?;
     if removed {
         crate::config::atomic_replace_project_config(&path, &contents)?;

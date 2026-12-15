@@ -165,7 +165,10 @@ impl Config {
             "factory.design_review_window_hours" => Some(factory.design_review_window_hours.to_string()),
             "factory.supervisor_message_debounce_secs" => Some(factory.supervisor_message_debounce_secs.to_string()),
             "factory.supervisor_message_wakes_per_hour" => Some(factory.supervisor_message_wakes_per_hour.to_string()),
-            "factory.supervisor_wake_input_budget" => Some(factory.supervisor_wake_input_budget.to_string()),
+            "factory.supervisor_wake_input_budget" => Some(
+                factory.supervisor_wake_input_budget.unwrap_or(DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET).to_string(),
+            ),
+            "factory.supervisor_context_budget_percent" => Some(factory.supervisor_context_budget_percent().to_string()),
             "factory.message_max_chars" => Some(factory.message_max_chars.to_string()),
             "factory.write_roots" => Some(factory.write_roots.join(",")),
             "factory.supervisor_only_mcp" => Some(factory.worker_policy.supervisor_only_mcp.join(",")),

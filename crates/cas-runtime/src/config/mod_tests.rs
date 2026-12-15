@@ -1051,6 +1051,7 @@ fn every_settable_factory_key_round_trips_through_get_and_list_cas_1a05() {
         ("factory.supervisor_message_debounce_secs", "12", "12"),
         ("factory.supervisor_message_wakes_per_hour", "4", "4"),
         ("factory.supervisor_wake_input_budget", "500000", "500000"),
+        ("factory.supervisor_context_budget_percent", "70", "70"),
         ("factory.message_max_chars", "3000", "3000"),
         ("factory.message_max_chars_escalation", "6000", "6000"),
         ("factory.note_max_chars", "1800", "1800"),
@@ -1218,6 +1219,8 @@ fn serialized_factory_fields_have_registry_entries_cas_f7b9() {
         focus_mode: Some("visible chunks first".into()),
         write_roots: vec!["/mnt/operator-approved".into()],
         release_command: Some("scripts/release.sh".into()),
+        supervisor_wake_input_budget: Some(600_000),
+        supervisor_context_budget_percent: Some(70),
         ..FactoryConfig::default()
     };
     let config = Config { factory: Some(factory.clone()), ..Config::default() };
@@ -1724,6 +1727,33 @@ fn qa_capture_intent_and_runtime_pointer_findings_cas_db23() {
     assert!(config.qa().capture.unwrap().is_configured().unwrap());
     config.set("qa.capture.serve", "").unwrap();
     assert!(!config.qa().capture.unwrap().is_configured().unwrap());
+}
+
+/// GH #2922: `read_user_source` supplies the machine percentage to projects
+/// that leave it unset; a project value wins, and an omitted wake cap stays
+/// omitted so the 300,000 default never becomes an explicit ceiling on save.
+#[test]
+fn supervisor_context_budget_percent_read_user_source_inherits_and_project_overrides() {
+    let env = TestEnvGuard::temp_home();
+    let host = env.home().join(".cas");
+    let project = env.home().join("project/.cas");
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    let key = "factory.supervisor_context_budget_percent";
+    assert_eq!(Config::load(&project).unwrap().get(key).as_deref(), Some("80"));
+    std::fs::write(host.join("config.toml"), "[factory]\nsupervisor_context_budget_percent = 70\n").unwrap();
+    let mut inherited = Config::load(&project).unwrap();
+    assert_eq!(inherited.factory().supervisor_context_budget_percent(), 70);
+    assert!(inherited.list().contains(&(key.into(), "70".into())));
+    inherited.set("factory.max_concurrent_builders", "3").unwrap();
+    inherited.save(&project).unwrap();
+    let saved = std::fs::read_to_string(project.join("config.toml")).unwrap();
+    assert!(!saved.contains("supervisor_context_budget_percent"), "saving must not pin the inherited value");
+    assert!(!saved.contains("supervisor_wake_input_budget"), "saving must not pin the default cap");
+    std::fs::write(project.join("config.toml"), "[factory]\nsupervisor_context_budget_percent = 90\n").unwrap();
+    assert_eq!(Config::load(&project).unwrap().factory().supervisor_context_budget_percent(), 90);
+    let mut config = Config::default();
+    assert!(config.set(key, "0").is_err() && config.set(key, "101").is_err());
 }
 
 #[test]

@@ -128,7 +128,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
         tasks.add(&owner).unwrap();
         cas_store::defer_qa_batch_evidence(&root, &task.id, &head).unwrap();
         assert_eq!(
-            super::super::production::rendered_journeys(&root, repo, &task, &head, "main", &head)
+            super::production::rendered_journeys(&root, repo, &task, &head, "main", &head)
                 .unwrap()
                 .unwrap(),
             entries
@@ -189,7 +189,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
             .unwrap()
             .artifact;
         let receive = || {
-            super::super::prepare_receipt(
+            super::prepare_receipt(
                 &root,
                 &recorder,
                 "independent-reviewer",

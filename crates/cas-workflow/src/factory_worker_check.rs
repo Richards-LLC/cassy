@@ -438,13 +438,17 @@ pub fn targeted_test(args: &[String]) -> Option<TargetedTest> {
     })
 }
 
+/// The refusal for a Cargo command outside the package-scoped grammar.
+pub const CARGO_SHAPE: &str =
+    "Only package-scoped cargo check or nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)' is allowed";
+
 /// The refusal names the shape the caller was attempting: a JavaScript
 /// runner command is never answered with the Cargo-only grammar.
 fn admission_refusal(args: &[String]) -> &'static str {
     if javascript::names_runner(args) {
         javascript::SHAPE
     } else {
-        "Only package-scoped cargo check or nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)' is allowed"
+        CARGO_SHAPE
     }
 }
 

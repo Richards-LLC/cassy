@@ -74,7 +74,7 @@ fn registered_job_notifies_its_worker_once_with_exit_and_log() {
         result
             .unwrap_err()
             .to_string()
-            .contains("Only package-scoped"),
+            .contains(crate::factory_worker_check::CARGO_SHAPE),
         "execute the real capped producer validation"
     );
     let completed = snapshot(&root, "run-worker", None, now).unwrap();

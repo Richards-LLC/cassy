@@ -4,11 +4,13 @@
 use crate::github_issue_attach::*;
 use cas_types::Task;
 
+const GH_404_ERROR: &str = "gh api repos/o/r/issues/404 failed (exit status: 1): Not Found";
+
 struct FakeSource;
 impl IssueSource for FakeSource {
     fn fetch(&self, issue: &IssueRef) -> Result<String, String> {
         if issue.number == 404 {
-            return Err("gh api repos/o/r/issues/404 failed (exit status: 1): Not Found".into());
+            return Err(GH_404_ERROR.into());
         }
         let body = serde_json::json!({
             "title": "Workers cannot read issues",
@@ -53,9 +55,9 @@ fn attach_writes_body_and_comments_and_states_failures() {
     let AttachOutcome::Unavailable { path, reason, .. } = &outcomes[1] else {
         panic!("GH #404 must be a stated failure: {outcomes:?}");
     };
-    assert!(reason.contains("Not Found"), "{reason}");
+    assert_eq!(reason, GH_404_ERROR);
     let stated = std::fs::read_to_string(path).unwrap();
-    assert!(stated.contains("Not Found"));
+    assert!(stated.contains(GH_404_ERROR), "{stated}");
 }
 
 #[test]

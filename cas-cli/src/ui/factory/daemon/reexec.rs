@@ -242,6 +242,10 @@ impl Handoff {
     }
 }
 
+fn use_rollback_fixture(unit_test_process: bool) -> bool {
+    unit_test_process && std::env::var_os("CAS_REEXEC_TEST_ROOT").is_some()
+}
+
 fn pin_rollback(session: &str) -> Result<tempfile::TempPath> {
     let root = dirs::home_dir()
         .context("No home for daemon rollback pin")?
@@ -252,10 +256,7 @@ fn pin_rollback(session: &str) -> Result<tempfile::TempPath> {
     let source = PathBuf::from("/proc/self/exe");
     #[cfg(not(target_os = "linux"))]
     let source = crate::ui::factory::provisioner_pin_path(session);
-    #[cfg(test)]
-    let fixture = std::env::var_os("CAS_REEXEC_TEST_ROOT").is_some();
-    #[cfg(not(test))]
-    let fixture = false;
+    let fixture = use_rollback_fixture(cas_runtime::in_unit_test_process());
     if fixture {
         // The fixture's stable test image can be linked. Copying a gigabyte
         // debug image per exec would exhaust a RAM-backed test HOME.
@@ -312,6 +313,18 @@ pub(super) fn pin_startup_image(session: &str) -> Result<()> {
 #[cfg(test)]
 mod startup_pin_tests {
     use super::*;
+
+    #[test]
+    fn rollback_fixture_requires_the_test_process_and_root() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let unit_test_process = cas_runtime::in_unit_test_process();
+        assert!(!use_rollback_fixture(unit_test_process));
+
+        let root = env.home().join(".cas");
+        env.set("CAS_REEXEC_TEST_ROOT", root);
+        assert!(!use_rollback_fixture(false));
+        assert!(use_rollback_fixture(unit_test_process));
+    }
 
     #[test]
     fn startup_creates_missing_rollback_pin_before_installed_image_changes() {

@@ -111,7 +111,6 @@ pub(super) fn park_refusal(
     (!refusals.is_empty()).then(|| super::gate_preflight::park_reply(refusals))
 }
 
-#[cfg(test)]
 thread_local! {
     /// The OS park judges `cfg(target_os)` gates against, so one host can
     /// replay a park from the other (GH #2320).
@@ -119,10 +118,11 @@ thread_local! {
 }
 
 fn park_host_os() -> &'static str {
-    #[cfg(test)]
-    return PARK_HOST_OS.get();
-    #[cfg(not(test))]
-    std::env::consts::OS
+    if cas_runtime::in_unit_test_process() {
+        PARK_HOST_OS.get()
+    } else {
+        std::env::consts::OS
+    }
 }
 
 /// The class selector the last request_changes recorded for this task.
@@ -1330,6 +1330,7 @@ test('renders an example', async ({ page }) => {
     fn changed_test_gated_to_another_os_is_proven_on_that_os_gh2320() {
         use crate::factory_worker_check::stability::{self, Identity, Proof};
         let mut env = crate::test_env_guard::TestEnvGuard::new();
+        assert_eq!(park_host_os(), std::env::consts::OS);
         // The incident (a Linux-only test parked from macOS), then its mirror.
         for (host, other) in [("macos", "linux"), ("linux", "macos")] {
             PARK_HOST_OS.set(host);

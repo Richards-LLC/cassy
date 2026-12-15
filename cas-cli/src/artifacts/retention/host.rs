@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use super::super::integration;
 use crate::bounded_process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -154,7 +155,7 @@ pub(crate) fn automatic_due(last: Option<&SweepReport>, percent: u8, idle: bool,
 /// Called on the daemon's heartbeat as well as idle maintenance. The host lock
 /// serializes different projects; the persisted timestamp prevents scan storms.
 pub(crate) fn automatic(cas: &Path, idle: bool) {
-    if !matches!(crate::mcp::qa_sandbox(cas), Ok(None)) {
+    if !integration::automatic_retention_allowed(cas) {
         return;
     }
     let percent = disk_percent(cas).unwrap_or(0).max(disk_percent(&crate::store::known_repos::host_cas_dir()).unwrap_or(0));
@@ -384,8 +385,7 @@ fn candidates(project: &Project, _refs: &References, now: DateTime<Utc>, deadlin
             || agent.metadata.get("clone_path").is_some_and(|value| Path::new(value) == path)).collect();
         // Missing registry evidence is unknown ownership, even on a factory
         // branch; an unregistered harness may be about to open its target.
-        let preserve = (owners.is_empty() || owners.iter().any(|agent|
-            crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live()))
+        let preserve = (owners.is_empty() || owners.into_iter().any(integration::supervision_is_live))
             .then(|| "owner is live or cannot be established as retired".to_string());
         let keys = vec![worker.to_string(), branch];
         let source = Candidate { project: project.root.clone(), category: "worktrees".into(), path: path.clone(), keys: keys.clone(), preserve: preserve.clone() };

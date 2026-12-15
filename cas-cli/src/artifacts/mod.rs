@@ -21,6 +21,8 @@
 //! and [`slack`] posts it to Slack through Violet by that same id.
 
 pub mod cloud;
+#[path = "../integration/artifacts.rs"]
+mod integration;
 pub mod paths;
 pub mod proof;
 pub(crate) mod qa;

@@ -1,11 +1,14 @@
 //! Bind the factory app's callbacks to Cassy's production services.
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use cas_mux::SupervisorCli;
 use cas_store::{AgentStore, TaskStore};
 use cas_types::{Agent, Task, TaskBlockedHold, TaskStatus, WorkTarget};
 use chrono::{DateTime, Utc};
 
 use super::app::services::{self, Host, SpawnAdoption};
+use super::director::{self, DirectorHost, Liveness, Observation, StallEvidence, WorkerTranscript};
 use super::model_catalog::{self, ModelSource};
 use crate::cli::factory::wedged;
 use crate::hooks::{self, handlers::session_budget::SessionContextAssembler};
@@ -30,6 +33,7 @@ static HOST: CliHost = CliHost;
 pub(crate) fn ensure_app_host_installed() {
     services::install(&HOST);
     model_catalog::install(&HOST);
+    director::install(&HOST);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -49,6 +53,102 @@ mod load_time_install {
 impl ModelSource for CliHost {
     fn agy_models_text(&self) -> Option<String> {
         crate::cli::limits::agy_models_text()
+    }
+}
+
+impl DirectorHost for CliHost {
+    fn resolve_worker_transcript(&self, cas_root: &Path, worker: &str) -> Option<WorkerTranscript> {
+        let resolved = wedged::resolve_worker(cas_root, worker).ok()?;
+        Some(WorkerTranscript { transcript_path: resolved.transcript_path, cli: resolved.cli })
+    }
+
+    fn transcript_fresh_window(&self) -> Duration {
+        wedged::TRANSCRIPT_FRESH_WINDOW
+    }
+
+    fn activity_fresh_window(&self, cli: SupervisorCli) -> Duration {
+        wedged::activity_fresh_window(cli)
+    }
+
+    fn transcript_mtime_age(&self, path: &Path) -> Option<Duration> {
+        wedged::transcript_mtime_age(path)
+    }
+
+    fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: SupervisorCli) -> bool {
+        wedged::transcript_has_in_flight_tool_call(path, cli)
+    }
+
+    fn child_progress(&self, agent: &Agent, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        service::worker_liveness::child_progress(agent, now)
+    }
+
+    fn worker_liveness_for_agent(
+        &self,
+        cas_root: &Path,
+        agent: &Agent,
+        now: DateTime<Utc>,
+        stall_secs: i64,
+    ) -> Observation {
+        use crate::mcp::tools::service::worker_liveness::Liveness as Measured;
+        let observation =
+            service::factory_ops::worker_liveness_for_agent(cas_root, agent, now, stall_secs);
+        let state = match observation.state {
+            Measured::AwaitingFirstPrompt => Liveness::AwaitingFirstPrompt,
+            Measured::Executing => Liveness::Executing,
+            Measured::WaitingForInput => Liveness::WaitingForInput,
+            Measured::BudgetAborted => Liveness::BudgetAborted,
+            Measured::Stalled => Liveness::Stalled,
+            Measured::Dead => Liveness::Dead,
+        };
+        Observation { state, evidence: observation.evidence }
+    }
+
+    fn worker_stall_evidence(
+        &self,
+        cas_root: &Path,
+        worker: &str,
+        now: DateTime<Utc>,
+        stall_secs: i64,
+    ) -> Option<StallEvidence> {
+        service::factory_ops::worker_stall_evidence(cas_root, worker, now, stall_secs).map(
+            |evidence| StallEvidence {
+                executing: evidence.executing,
+                worktree_activity_age: evidence.worktree_activity_age,
+            },
+        )
+    }
+
+    #[cfg(test)]
+    fn codex_transcript_fresh_window(&self) -> Duration {
+        wedged::CODEX_TRANSCRIPT_FRESH_WINDOW
+    }
+
+    #[cfg(test)]
+    fn grok_transcript_fresh_window(&self) -> Duration {
+        wedged::GROK_TRANSCRIPT_FRESH_WINDOW
+    }
+
+    #[cfg(test)]
+    fn assert_codex_rollout(&self, root: &tempfile::TempDir, worker: &Agent, rollout: &Path) {
+        crate::cli::director_integration_tests::assert_codex_rollout(root, worker, rollout);
+    }
+
+    #[cfg(test)]
+    fn route_qa_rejection(
+        &self,
+        root: &Path,
+        rejected: &cas_types::QaPass,
+        reviewer: &str,
+    ) -> String {
+        crate::cli::director_integration_tests::route_qa_rejection(root, rejected, reviewer)
+    }
+
+    #[cfg(test)]
+    fn for_each_terminal_notice(
+        &self,
+        check: &dyn Fn(director::DirectorData, Task, &str, bool),
+    ) {
+        crate::cli::director_integration_tests::for_each_terminal_notice(check);
     }
 }
 

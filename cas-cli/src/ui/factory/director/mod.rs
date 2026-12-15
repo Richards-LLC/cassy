@@ -11,8 +11,7 @@ mod data;
 mod events;
 mod factory_radar;
 mod integration;
-/// Worker liveness, shared by the app, daemon and director.
-pub(crate) use integration::{Liveness, Observation};
+pub(crate) use integration::{DirectorHost, Liveness, Observation, StallEvidence, WorkerTranscript, install};
 pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;

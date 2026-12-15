@@ -1155,7 +1155,8 @@ pub(crate) fn run_worker_health_probe(
     {
         return WorkerHealthReport::verdict(request, false);
     }
-    let Ok(resolved) = integration::resolve_worker(cas_root, &request.worker) else {
+    let host = integration::host();
+    let Some(resolved) = host.resolve_worker_transcript(cas_root, &request.worker) else {
         return WorkerHealthReport::verdict(request, true);
     };
     let Some(path) = resolved.transcript_path.as_deref() else {
@@ -1167,12 +1168,12 @@ pub(crate) fn run_worker_health_probe(
         .and_then(|store| store.list(None).ok())
         .and_then(|agents| agents.into_iter().filter(|agent| agent.name == request.worker)
             .max_by_key(|agent| agent.registered_at))
-        .and_then(|agent| integration::child_progress(&agent, request.requested_at))
+        .and_then(|agent| host.child_progress(&agent, request.requested_at))
         .is_some_and(|at| (request.requested_at - at).num_seconds() < request.threshold_secs as i64);
-    let age = integration::transcript_mtime_age(path);
-    let window = integration::activity_fresh_window(resolved.cli)
+    let age = host.transcript_mtime_age(path);
+    let window = host.activity_fresh_window(resolved.cli)
         .max(Duration::from_secs(request.threshold_secs));
-    let in_flight = integration::transcript_has_in_flight_tool_call(path, resolved.cli);
+    let in_flight = host.transcript_has_in_flight_tool_call(path, resolved.cli);
     let transcript_confirms =
         transcript_confirms_stall_for_age_with_background(age, window, in_flight, background_active);
     let now = request.requested_at;
@@ -1180,7 +1181,7 @@ pub(crate) fn run_worker_health_probe(
     // execution evidence `worker_status` reports and the clone's HEAD commit
     // age are consulted first (on this job's thread, never the loop).
     let evidence = if transcript_confirms {
-        integration::worker_stall_evidence(
+        host.worker_stall_evidence(
             cas_root,
             &request.worker,
             now,
@@ -1372,7 +1373,7 @@ pub struct DirectorEventDetector {
     /// against transcript mtime — the same liveness signal
     /// `cas factory is-wedged` reads (cas-4513) — before firing/escalating:
     /// a transcript written within the harness-specific
-    /// [`activity_fresh_window`](integration::activity_fresh_window)
+    /// [`activity_fresh_window`](integration::DirectorHost::activity_fresh_window)
     /// (Codex 5m; Claude/Grok 60s; cas-ab80) means the worker is actively
     /// producing output even though no *checkpoint-class* event has landed
     /// yet, so the checkpoint-age-only signal alone is unreliable. `None`
@@ -1402,7 +1403,7 @@ pub struct DirectorEventDetector {
     /// `transcript_age_override` so tests can exercise the suppression path
     /// without a real transcript file. `None` per-worker (missing from the
     /// map) means "no in-flight call" — production resolves this via
-    /// `integration::transcript_has_in_flight_tool_call`.
+    /// `DirectorHost::transcript_has_in_flight_tool_call`.
     transcript_in_flight_override: Option<HashMap<String, bool>>,
     /// (cas-9bf6) Test-only override for the `worker_status` execution
     /// evidence the stall probe consults after the transcript: per worker,
@@ -1777,7 +1778,7 @@ impl DirectorEventDetector {
             .transcript_window_override
             .as_ref()
             .and_then(|m| m.get(worker_name).copied())
-            .unwrap_or(integration::TRANSCRIPT_FRESH_WINDOW);
+            .unwrap_or_else(|| integration::host().transcript_fresh_window());
         let in_flight = self
             .transcript_in_flight_override
             .as_ref()
@@ -2812,11 +2813,11 @@ impl DirectorEventDetector {
 /// Codex/Claude workers with unresolved rollouts/transcripts.
 ///
 /// cas-ab80: freshness window is harness-specific via
-/// [`activity_fresh_window`](integration::activity_fresh_window),
+/// [`activity_fresh_window`](integration::DirectorHost::activity_fresh_window),
 /// matching `is-wedged`.
 ///
 /// cas-7e85: also consults
-/// [`transcript_has_in_flight_tool_call`](integration::transcript_has_in_flight_tool_call)
+/// [`transcript_has_in_flight_tool_call`](integration::DirectorHost::transcript_has_in_flight_tool_call)
 /// — the SAME function `cas factory is-wedged` uses — so an outstanding
 /// tool call (e.g. a worker sleeping on a backgrounded `cargo test`) never
 /// confirms a stall here while is-wedged would call the worker Alive.
@@ -2839,10 +2840,11 @@ fn transcript_confirms_stall_for_path_with_background(
     let Some(path) = transcript_path else {
         return false;
     };
-    let window = integration::activity_fresh_window(cli);
-    let in_flight = integration::transcript_has_in_flight_tool_call(path, cli);
+    let host = integration::host();
+    let window = host.activity_fresh_window(cli);
+    let in_flight = host.transcript_has_in_flight_tool_call(path, cli);
     transcript_confirms_stall_for_age_with_background(
-        integration::transcript_mtime_age(path),
+        host.transcript_mtime_age(path),
         window,
         in_flight,
         background_processes.is_active(),
@@ -2860,7 +2862,7 @@ fn transcript_confirms_stall_for_path_with_background(
 /// - `None` → **do not confirm** (unresolved/missing telemetry is not starvation)
 ///
 /// `fresh_window` must come from
-/// [`activity_fresh_window`](integration::activity_fresh_window)
+/// [`activity_fresh_window`](integration::DirectorHost::activity_fresh_window)
 /// (or the same constants) so director and is-wedged agree.
 #[cfg(test)]
 fn transcript_confirms_stall_for_age(

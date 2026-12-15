@@ -321,11 +321,10 @@ async fn cas_4ac8_retry_after_blocks_later_chunks_ack_and_metadata_requests() {
     let endpoint = server.uri();
     tokio::task::spawn_blocking(move || {
         let mailbox = HttpPeerMailbox::new(&endpoint, "test-token");
-        assert!(
-            mailbox
-                .claim(&[REPO.into()], &["one".into()], "consumer")
-                .is_err()
-        );
+        let recipients = (0..51).map(|n| format!("recipient-{n}")).collect::<Vec<_>>();
+        let batch = mailbox.claim_waiting(&[REPO.into()], &recipients, "consumer");
+        assert!(!batch.wait_supported);
+        assert_eq!(batch.errors.len(), 2);
         let later = mailbox
             .claim(&[REPO.into()], &["two".into()], "consumer")
             .unwrap_err();
@@ -340,11 +339,11 @@ async fn cas_4ac8_retry_after_blocks_later_chunks_ack_and_metadata_requests() {
     })
     .await
     .unwrap();
-    assert_eq!(
-        server.received_requests().await.unwrap().len(),
-        1,
-        "HTTP escaped shared-client cooldown"
-    );
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1, "HTTP escaped shared-client cooldown");
+    let body = requests[0].body_json::<serde_json::Value>().unwrap();
+    assert!(body.get("wait_ms").is_none(), "a chunked claim must not wait");
+    assert_eq!(body["recipient_agent_ids"].as_array().unwrap().len(), 50);
 }
 
 pub fn deliver_train_mail(

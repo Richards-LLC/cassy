@@ -745,6 +745,20 @@ pub struct DeliveryReport {
     pub retry_after: Option<Duration>,
 }
 
+impl DeliveryReport {
+    fn record_claim(&mut self, batch: PeerClaim) -> Vec<ClaimedPeerMessage> {
+        if !batch.denied.is_empty() {
+            self.errors.push(format!(
+                "peer message claim denied projects: {}",
+                batch.denied.join(", ")
+            ));
+        }
+        self.errors.extend(batch.errors);
+        self.claimed = batch.messages.len();
+        batch.messages
+    }
+}
+
 /// Claim this session's peer messages and admit each once.
 ///
 /// Supervisor-only entry point. The daemon runtime additionally authorizes
@@ -833,6 +847,52 @@ pub fn deliver_claimed_with_history(
             return report;
         }
     };
+    let Some(routing) = claim_routing(hooks, &all, factory_session, history, workers, &mut report)
+    else {
+        return report;
+    };
+    let projects = claim_projects(canonical_id, alias_class);
+    let batch = match mailbox.claim_report(&projects, &routing.recipient_ids(), consumer_id) {
+        Ok(batch) => batch,
+        Err(error) => {
+            report.errors.push(error);
+            return report;
+        }
+    };
+    let claimed = report.record_claim(batch);
+    admit_claim(
+        hooks, mailbox, queue, canonical_id, alias_class, factory_session, consumer_id, workers,
+        routing, claimed, queue_key, on_query, on_admitted, report,
+    )
+}
+
+struct ClaimRouting<'a> {
+    routes: BTreeMap<String, &'a crate::types::Agent>,
+    inspections: BTreeMap<String, &'a crate::types::Agent>,
+}
+
+impl ClaimRouting<'_> {
+    fn recipient_ids(&self) -> Vec<String> {
+        self.routes.keys().chain(self.inspections.keys()).cloned().collect()
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.routes.contains_key(id) || self.inspections.contains_key(id)
+    }
+}
+
+fn claim_projects(canonical_id: &str, alias_class: &[String]) -> Vec<String> {
+    std::iter::once(canonical_id.to_string()).chain(alias_class.iter().cloned()).collect()
+}
+
+fn claim_routing<'a>(
+    hooks: &MailboxHooks,
+    all: &'a [crate::types::Agent],
+    factory_session: &str,
+    history: &RecipientHistory,
+    workers: Option<(&Path, &str)>,
+    report: &mut DeliveryReport,
+) -> Option<ClaimRouting<'a>> {
     // Evaluate process/heartbeat liveness once per registry row, never per
     // historical ID. Both verified routing and legacy feedback reuse this set.
     let live: Vec<_> = all.iter().filter(|a| live_supervisor(a, hooks)).collect();
@@ -844,9 +904,9 @@ pub fn deliver_claimed_with_history(
         report
             .errors
             .push("no live supervisor in this factory session".into());
-        return report;
+        return None;
     }
-    let (mut routes, warnings) = recipient_routes(&all, &live, &history.verified, factory_session);
+    let (mut routes, warnings) = recipient_routes(all, &live, &history.verified, factory_session);
     report.warnings.extend(warnings);
     if let Some(warning) = &history.warning {
         report.warnings.push(warning.clone());
@@ -929,27 +989,27 @@ pub fn deliver_claimed_with_history(
             routes.insert(worker.id.clone(), worker);
         }
     }
-    let recipient_ids: Vec<_> = routes.keys().chain(inspections.keys()).cloned().collect();
-    let project_ids: Vec<String> = std::iter::once(canonical_id.to_string())
-        .chain(alias_class.iter().cloned())
-        .collect();
-    let mut claimed = match mailbox.claim_report(&project_ids, &recipient_ids, consumer_id) {
-        Ok(batch) => {
-            if !batch.denied.is_empty() {
-                report.errors.push(format!(
-                    "peer message claim denied projects: {}",
-                    batch.denied.join(", ")
-                ));
-            }
-            report.errors.extend(batch.errors);
-            batch.messages
-        }
-        Err(error) => {
-            report.errors.push(error);
-            return report;
-        }
-    };
-    report.claimed = claimed.len();
+    Some(ClaimRouting { routes, inspections })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn admit_claim(
+    hooks: &MailboxHooks,
+    mailbox: &dyn PeerMailbox,
+    queue: &dyn PromptQueueStore,
+    canonical_id: &str,
+    alias_class: &[String],
+    factory_session: &str,
+    consumer_id: &str,
+    workers: Option<(&Path, &str)>,
+    routing: ClaimRouting<'_>,
+    mut claimed: Vec<ClaimedPeerMessage>,
+    queue_key: &dyn Fn(&crate::types::Agent, &ClaimedPeerMessage) -> Result<Option<String>, String>,
+    on_query: &dyn Fn(&crate::types::Agent, &ClaimedPeerMessage) -> Result<Option<PeerAckOutcome>, String>,
+    on_admitted: &dyn Fn(&crate::types::Agent, &ClaimedPeerMessage) -> Result<PeerAckOutcome, String>,
+    mut report: DeliveryReport,
+) -> DeliveryReport {
+    let ClaimRouting { routes, inspections } = routing;
     // Cloud authority and task ancestry are needed only for an actual local
     // worker message, once per batch. Claiming an address grants no admission.
     let directory = if claimed.iter().any(|message| routes.get(&message.recipient_agent_id)
@@ -966,7 +1026,10 @@ pub fn deliver_claimed_with_history(
     // cas-2a5a: a sender in another project of this user is listed under
     // its own project, so its label is asked for there.
     let mut by_project: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for message in &claimed {
+    let needs_label = |message: &ClaimedPeerMessage| {
+        message.sender_label.as_deref().is_none_or(|label| label.trim().is_empty())
+    };
+    for message in claimed.iter().filter(|message| needs_label(message)) {
         let project = match message.scope {
             PeerScope::Project => canonical_id.to_string(),
             PeerScope::User => message.project_id.clone(),
@@ -979,7 +1042,7 @@ pub fn deliver_claimed_with_history(
     for (project, senders) in by_project {
         let senders: Vec<String> = senders.into_iter().collect();
         let labels = mailbox.sender_labels(&project, &senders);
-        for message in claimed.iter_mut() {
+        for message in claimed.iter_mut().filter(|message| needs_label(message)) {
             let in_project = match message.scope {
                 PeerScope::Project => project == canonical_id,
                 PeerScope::User => message.project_id == project,

@@ -161,8 +161,8 @@ pub use cas_workflow::task_ownership;
 pub use cas_delivery::task_simulators;
 pub use cas_delivery::db_branch;
 pub use cas_delivery::deliverable;
-/// `cas_hooks`, plus the provenance writer only this application's PTY
-/// delivery may call.
+/// `cas_hooks` without its host seam, plus the provenance writer only this
+/// application's PTY delivery may call.
 pub mod hooks {
     pub use cas_hooks::*;
 
@@ -170,6 +170,10 @@ pub mod hooks {
         pub use cas_hooks::delivery_provenance::{consume, origin_for_source};
         pub(crate) use crate::ops::delivery_provenance::register;
     }
+
+    /// Shadows `cas_hooks::integration`, so `cas::hooks::integration` does not
+    /// resolve; only `ops/hooks_adapter.rs` names the host seam.
+    mod integration {}
 }
 pub(crate) use cas_delivery::issue_intake;
 pub use cas_workflow::issue_reconcile;

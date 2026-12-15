@@ -82,6 +82,7 @@ cas-cloud = { path = "../crates/cas-cloud" }
 cas-factory-ops = { path = "../crates/cas-factory-ops" }
 cas-workflow = { path = "../crates/cas-workflow" }
 cas-delivery = { path = "../crates/cas-delivery" }
+cas-hooks = { path = "../crates/cas-hooks" }
 
 # CLI Framework
 clap = { version = "4.5", features = ["derive", "env", "string", "wrap_help"] }
@@ -245,7 +246,7 @@ sentry = { version = "0.35", default-features = false, features = ["backtrace", 
 # call upstream platform MCPs (Vercel, Neon). Without it, integrate handlers
 # bail with a clear "rebuild with --features mcp-proxy" message.
 default = ["mcp-proxy"]
-mcp-proxy = ["dep:cmcp_core", "cas-mcp/mcp-proxy", "cas-runtime/mcp-proxy", "cas-factory-ops/mcp-proxy", "cas-workflow/mcp-proxy"]
+mcp-proxy = ["dep:cmcp_core", "cas-mcp/mcp-proxy", "cas-runtime/mcp-proxy", "cas-factory-ops/mcp-proxy", "cas-workflow/mcp-proxy", "cas-hooks/mcp-proxy"]
 claude_e2e = []
 # factory-recording feature removed - recording is now always available
 
@@ -271,6 +272,7 @@ cas-cloud = { path = "../crates/cas-cloud", features = ["test-support"] }
 cas-factory-ops = { path = "../crates/cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../crates/cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../crates/cas-delivery", features = ["test-support"] }
+cas-hooks = { path = "../crates/cas-hooks", features = ["test-support"] }
 
 # Snapshot testing
 insta = { version = "1.42", features = ["yaml", "json", "redactions"] }

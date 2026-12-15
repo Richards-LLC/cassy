@@ -653,7 +653,7 @@ discover_package_surface() {
             cas-cli/tests/*)
                 add_required_test_target builtin_archive_portability_test
                 ;;
-            cas-cli/src/hooks/*|cas-cli/src/cli/hook/*|.codex/hooks.json)
+            crates/cas-hooks/src/*|cas-cli/src/cli/hook/*|.codex/hooks.json)
                 add_required_test_target hook_schema
                 ;;
         esac
@@ -693,6 +693,10 @@ for path in "${changed_paths[@]}"; do
     find_package_dir "$path"
     if [[ -n "$path_package_dir" ]] && ! contains_exact "$path_package_dir" "${package_dirs[@]}"; then
         package_dirs+=("$path_package_dir")
+    fi
+    # The cas-hooks handlers keep their JSON schema contract in cas-cli's hook_schema suite.
+    if [[ "$path" == crates/cas-hooks/src/* ]] && ! contains_exact cas-cli "${package_dirs[@]}"; then
+        package_dirs+=(cas-cli)
     fi
 done
 

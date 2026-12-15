@@ -55,12 +55,12 @@ fn read(row: HubSession) -> Option<Models> {
     let cli = crate::harness_policy::parse_harness(row.harness.as_deref()?)?;
     let home = dirs::home_dir()?;
     let dir = row.account.as_deref().and_then(|key| crate::hub::session_account::dir(&home, key));
-    let list = Application::model_list(cli, dir.as_deref());
+    let list = factory_host().model_list(cli, dir.as_deref());
     Some(Models {
         session: row.name,
         harness: cli.backend().name().to_owned(),
         current: Current { model: row.model, effort: row.effort },
-        pick_scope: list.as_ref().map(|_| if Application::pick_is_session_only(cli) { "session" } else { "default" }),
+        pick_scope: list.as_ref().map(|_| if factory_host().pick_is_session_only(cli) { "session" } else { "default" }),
         source: list.as_ref().map(|list| list.source),
         read_at: list.as_ref().map(|list| list.read_at),
         stale: list.as_ref().is_some_and(|list| list.stale),

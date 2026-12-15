@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::store::open_agent_store;
-use self::factory_hooks::{Application, HubFactoryHooks};
+use self::factory_hooks::factory_host;
 use self::factory_wire::{DaemonMessage, EndedSession, SessionEndOutcome, SessionInfo};
 
 mod accounts;
@@ -1100,7 +1100,7 @@ fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSession
         machine_online: Some(true),
         project_dir: session.metadata.project_dir.clone(),
         supervisor: session.metadata.supervisor.name.clone(),
-        workers: Application::project_worker_names(session),
+        workers: factory_host().project_worker_names(session),
         epic_id: session.metadata.epic_id.clone(),
         ws_port: session.metadata.ws_port,
         liveness: if !session.is_running {
@@ -1214,7 +1214,7 @@ fn has_live_supervisor(session: &SessionInfo, hooks: &HubRuntimeHooks) -> bool {
 
 impl SessionReadModel for LocalSessionReadModel {
     fn list_sessions(&self) -> Result<Vec<HubSession>> {
-        let (sessions, ended) = Application::sessions_with_ends()?;
+        let (sessions, ended) = factory_host().sessions_with_ends()?;
         Ok(self.project_with_ends(&sessions, ended))
     }
 

@@ -289,7 +289,7 @@ async fn h2_ws_04_cli_revocation_disconnects_a_running_hub_socket() {
             },
             scrollback: None,
             protocol_version: PROTOCOL_VERSION,
-            capabilities: Application::daemon_capabilities(),
+            capabilities: factory_test_host().daemon_capabilities(),
             pane_bootstrap: Vec::new(),
             supervisor_commands: Vec::new(),
         };

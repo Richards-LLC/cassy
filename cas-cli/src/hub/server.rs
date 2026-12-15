@@ -23,11 +23,11 @@ use super::{
     SessionCatalog, SessionReadModel,
     TransportSecurity, ViewerRecvError, required_scope,
 };
-use crate::hub::factory_hooks::{Application, HubBridgeHooks, HubFactoryHooks};
+use crate::hub::factory_hooks::{bridge_host, factory_host};
 use crate::hub::factory_wire::{ClientMessage, DaemonMessage, MessageAttribution};
 
 fn valid_session_name(name: &str) -> bool {
-    Application::valid_session_name(name)
+    factory_host().valid_session_name(name)
 }
 
 #[path = "composer_upload.rs"]
@@ -1333,7 +1333,7 @@ async fn status<R: SessionReadModel>(
     ) {
         return with_cors(unauthorized_for(&error), &headers);
     }
-    match tokio::task::spawn_blocking(move || Application::session_status(&session)).await {
+    match tokio::task::spawn_blocking(move || bridge_host().session_status(&session)).await {
         Ok(Ok(status)) => with_cors(Json(status).into_response(), &headers),
         Ok(Err(_)) => generic_not_found(),
         Err(error) => internal_error(error.into()),
@@ -1354,7 +1354,7 @@ async fn quality<R: SessionReadModel>(
         return with_cors(unauthorized_for(&error), &headers);
     }
     match tokio::task::spawn_blocking(move || {
-        let root = Application::session_project_root(&session)?;
+        let root = bridge_host().session_project_root(&session)?;
         (state.hooks.quality_reports)(&root, 5)
     })
     .await
@@ -1766,7 +1766,7 @@ async fn handle_client_message(
         let detail = Some(serde_json::json!({"client_ref": client_ref, "confirmed": confirmed}).to_string());
         // A refused unconfirmed command must leave a denied row, not a
         // dangling "requested" with no outcome.
-        if Application::needs_confirmation(*command) && !*confirmed {
+        if factory_host().needs_confirmation(*command) && !*confirmed {
             store.audit_operation(context, "denied", &action, scope, session, detail, now)?;
             anyhow::bail!("This command needs confirmation.");
         }
@@ -2080,7 +2080,7 @@ pub(crate) fn admit_correlated_daemon_frame(
         if context.device_id != receipt.device_id { return false; }
         if pending.get(&(session.to_owned(), receipt.client_ref.clone())) != Some(&PendingRefKind::SupervisorCommand) { return false; }
         let detail = serde_json::json!({"client_ref": receipt.client_ref, "command": receipt.command, "phase": receipt.phase}).to_string();
-        if store.audit_operation(context, Application::audit_outcome(&receipt.phase), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
+        if store.audit_operation(context, factory_host().audit_outcome(&receipt.phase), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
     }
     match correlate_daemon_frame(pending, session, bytes) {
         Correlation::Refused => false,

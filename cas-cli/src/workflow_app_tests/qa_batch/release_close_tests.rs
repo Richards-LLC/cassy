@@ -315,7 +315,7 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
     let unbound_inventory = resolve_release_inventory(&root, &repo, &unbound).unwrap();
     assert!(unbound_inventory.deliveries.iter().any(|d| d.task_id == "cas-ledger"));
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
-    let preview = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+    let preview = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let result = runtime.block_on(crate::release_reconcile::reconcile_release(
         &root, &scope, &inventory, crate::release_reconcile::ReconcileTrigger::Publish { tag: tag.clone() },
@@ -482,7 +482,7 @@ esac
         no_code_members: BTreeMap::new(), proof_refs: vec![],
     };
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
-    let outcomes = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+    let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     for (id, gate) in expected {
         match gate {
             None => assert!(matches!(outcomes.get(&id), Some(CassyMergeClose::Closed { .. })), "{id}: {:?}", outcomes.get(&id)),
@@ -503,7 +503,7 @@ esac
         ("late-green", checks(Some("success")), true),
     ] {
         std::fs::write(&response, response_body.to_string()).unwrap();
-        let outcomes = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+        let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
         let outcome = outcomes.get(&late_id).unwrap();
         assert_eq!(matches!(outcome, CassyMergeClose::Closed { .. }), eligible, "{case}: {outcome:?}");
         if !eligible { assert!(matches!(outcome, CassyMergeClose::Held(code) if code == "LANE_CI_MISSING"), "{case}: {outcome:?}"); }
@@ -519,7 +519,7 @@ esac
     assert_eq!(closed.status, TaskStatus::Closed);
     assert_eq!(closed.deliverables.factory_branch_anchor, before.deliverables.factory_branch_anchor);
     assert_eq!(closed.deliverables.green_merge_commit, before.deliverables.green_merge_commit);
-    let replay = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+    let replay = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     assert!(matches!(replay.get(&late_id), Some(CassyMergeClose::AlreadyClosed)));
 }
 
@@ -848,7 +848,7 @@ fn published_train_closes_members_independently_cas_734b() {
     let cache = env.home().join(".cas/artifacts");
     let cache_before = snapshot(&cache);
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
-    let preview = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+    let preview = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     assert_eq!(snapshot(&root), before);
     assert_eq!(snapshot(&cache), cache_before);
     // cas-afdf: replay a consolidated store copy outside Git from the
@@ -877,7 +877,7 @@ fn published_train_closes_members_independently_cas_734b() {
     {
         let _cwd = env.enter_dir(&repo);
         let replay_inventory = resolve_release_inventory(&copied_root, &repo, &scope).unwrap();
-        let replay_preview = crate::release_reconcile::preview_release(&copied_root, &repo, &replay_inventory).unwrap();
+        let replay_preview = cas_workflow::release_reconcile::preview_release(&copied_root, &repo, &replay_inventory).unwrap();
         assert_eq!(serde_json::to_value(&replay_preview).unwrap(), serde_json::to_value(&preview).unwrap());
         // Sharing an origin URL cannot substitute a different Git common dir.
         let foreign = replay.path().join("other-repository");
@@ -894,12 +894,12 @@ fn published_train_closes_members_independently_cas_734b() {
     // Stale generations and unbound report approval hold only their member.
     let mut stale = inventory.clone();
     stale.deliveries.iter_mut().find(|d| d.task_id == "cas-approved").unwrap().generation = "stale".into();
-    let outcomes = crate::release_reconcile::preview_release(&root, &repo, &stale).unwrap();
+    let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &stale).unwrap();
     assert!(matches!(outcomes.get("cas-approved"), Some(CassyMergeClose::Held(reason)) if reason == "RELEASE_GENERATION_CHANGED"));
     assert!(matches!(outcomes.get("cas-equal"), Some(CassyMergeClose::Closed { .. })));
     let mut unbound = inventory.clone();
     unbound.deliveries.iter_mut().find(|d| d.task_id == "cas-report").unwrap().proof_refs[0].size_bytes += 1;
-    let outcomes = crate::release_reconcile::preview_release(&root, &repo, &unbound).unwrap();
+    let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &unbound).unwrap();
     assert!(matches!(outcomes.get("cas-report"), Some(CassyMergeClose::Held(reason)) if reason.split(':').next() == Some("RELEASE_NO_CODE_PROOF_BINDING")));
     assert_eq!(snapshot(&root), before);
     assert_eq!(snapshot(&cache), cache_before);
@@ -929,7 +929,7 @@ fn published_train_closes_members_independently_cas_734b() {
     let cut_inventory = resolve_release_inventory(&root, &repo, &cut).unwrap();
     assert!(!cut_inventory.deliveries.iter().any(|d| d.task_id == "cas-closed-report"));
     let cut_preview = Application.preview(cut.clone(),
-        crate::release_reconcile::preview_release(&root, &repo, &cut_inventory).unwrap());
+        cas_workflow::release_reconcile::preview_release(&root, &repo, &cut_inventory).unwrap());
     let shown = serde_json::to_value(&cut_preview).unwrap();
     assert_eq!(shown["would_close"], 0);
     assert!(cut.included_task_ids.iter().all(|id| shown["members_by_id"][id] == "already_closed"), "{shown}");
@@ -939,7 +939,7 @@ fn published_train_closes_members_independently_cas_734b() {
     later.task_heads = ["cas-unreviewed", "cas-unshipped", "cas-other-source", "cas-closed"].map(|id| (id.into(), anchor.clone())).into();
     cas_store::import_qa_batch_receipt(&root, &later).unwrap();
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
-    let held = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+    let held = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     for id in later.task_heads.keys() {
         assert!(matches!(held.get(id), Some(CassyMergeClose::Held(reason)) if reason == "REVIEW_MISSING"));
         let current = Application.current_cycle(&conn, &tasks.get(id).unwrap(), &anchor).unwrap();
@@ -1026,7 +1026,7 @@ fn published_train_closes_members_independently_cas_734b() {
     reports.no_code_members = report_proofs;
     let report_inventory = resolve_release_inventory(&root, &repo, &reports).unwrap();
     let before = snapshot(&root);
-    let shown = crate::release_reconcile::preview_release(&root, &repo, &report_inventory).unwrap();
+    let shown = cas_workflow::release_reconcile::preview_release(&root, &repo, &report_inventory).unwrap();
     assert_eq!(snapshot(&root), before);
     for id in ["cas-bound-report", "cas-revoked-report", "cas-final-revoked-report"] {
         assert!(matches!(shown.get(id), Some(CassyMergeClose::Closed { .. })), "{id}: {:?}", shown.get(id));
@@ -1143,7 +1143,7 @@ fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
         no_code_members: BTreeMap::new(), proof_refs: vec![],
     };
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
-    let outcomes = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+    let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     for (id, closes) in expected {
         let outcome = outcomes.get(&id);
         if closes {
@@ -1217,7 +1217,7 @@ fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
         no_code_members: BTreeMap::new(), proof_refs: vec![],
     };
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
-    let outcomes = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
+    let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     for (id, closes) in expected {
         let outcome = outcomes.get(&id);
         if closes {
@@ -1309,7 +1309,7 @@ fn administrative_corrections_keep_merged_delivery_approval_cas_ed55() {
     };
     let outcome = || {
         let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
-        crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap().remove(&task.id)
+        cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap().remove(&task.id)
     };
     assert!(matches!(outcome(), Some(CassyMergeClose::Closed { .. })), "{:?}", outcome());
     // cas-3aeb's rows: the dispatch invalidated, then the recovery reopen

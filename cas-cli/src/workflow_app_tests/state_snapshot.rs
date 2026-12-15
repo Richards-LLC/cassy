@@ -5,7 +5,7 @@ use crate::types::{AgentRole, AgentStatus, TaskStatus};
 use crate::{harness_policy, store};
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox;

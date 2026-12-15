@@ -203,7 +203,10 @@ pub mod qa_batch {
     pub use cas_workflow::qa_batch::*;
     pub(crate) use crate::cli::qa_ledger::ensure_deferred_close;
 }
-pub use cas_workflow::release_reconcile;
+pub mod release_reconcile {
+    pub use cas_workflow::release_reconcile::*;
+    pub use crate::cli::root_workflow_hooks::preview_release;
+}
 pub(crate) mod review_body;
 pub mod retrieval_eval;
 pub mod retrieval_parity;

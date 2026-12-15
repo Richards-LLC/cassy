@@ -7,7 +7,6 @@ use super::*;
 use crate::cloud::peers::PEER_LIVE_SECS;
 use crate::store::{init_cas_dir, open_agent_store, open_prompt_queue_store};
 use crate::types::{Agent, AgentRole};
-use cas_store::QueueOrigin;
 use std::sync::Mutex;
 
 pub const REPO: &str = "github.com/acme/widgets";
@@ -143,6 +142,7 @@ fn envelope_round_trips_and_is_only_read_from_the_first_line() {
     );
 }
 
+#[cfg(test)]
 fn peer(name: &str, machine: &str, live: bool) -> Peer {
     Peer {
         agent_id: format!("{name}-{machine}"),

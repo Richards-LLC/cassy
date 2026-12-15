@@ -511,10 +511,10 @@ pub fn schedule_selection(
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Usage {
-    input: u64,
-    output: u64,
-    started: Option<DateTime<Utc>>,
-    complete: bool,
+    pub input: u64,
+    pub output: u64,
+    pub started: Option<DateTime<Utc>>,
+    pub complete: bool,
 }
 
 fn machine_turn_names(text: &str, id: i64, wake_names: fn(&str) -> Vec<i64>) -> bool {

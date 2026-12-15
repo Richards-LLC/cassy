@@ -64,50 +64,50 @@ impl WorkerCleanupJob {
 
 const WORKER_CLEANUP_QUEUE_SETTLE_AGE: std::time::Duration = std::time::Duration::from_secs(2);
 
-impl DeferredWorkerCleanup {
-    fn run(&self, root: &std::path::Path) -> anyhow::Result<CrashCleanupOutcome> {
-        let checkout = self.agent.metadata.get("clone_path").map(std::path::Path::new);
-        if self.sweep_candidate_refs
-            && let Some(repo) = self.worktree.as_ref().map(|(_, repo)| repo.as_path())
-                .or(checkout).or_else(|| root.parent())
-        {
-            crate::factory_ci_retry::sweep_candidate_ci(repo, &self.agent.name, |_| true);
-        }
-        let Some(path) = checkout else { return Ok(CrashCleanupOutcome { worktree: None }); };
-        if !path.exists() && !crate::factory_scratch::worker_target_dir(path).exists() {
-            return Ok(CrashCleanupOutcome { worktree: None });
-        }
-        if let Some((worktree, _)) = &self.worktree {
-            anyhow::ensure!(worktree.path.canonicalize()? == path.canonicalize()?, "cleanup worktree differs from its retired owner");
-        }
-        let agents: Vec<_> = std::iter::once(&self.agent).chain(&self.additional_agents).cloned().collect();
-        if !crate::factory_target_cache::retirement::retire_workers_with_snapshot(root, &agents, &self.tasks)? {
-            // A deliberate hold completes this attempt; frozen snapshots cannot
-            // make progress by replaying at every subsequent daemon startup.
-            return Ok(CrashCleanupOutcome { worktree: None });
-        }
-        let Some((worktree, repo_root)) = &self.worktree else {
-            return Ok(CrashCleanupOutcome { worktree: None });
-        };
-        let outcome = crate::worktree::remove_worker_worktree_io(
-            root,
-            &crate::worktree::WorkerRemovalPlan {
-                worker_name: self.agent.name.clone(),
-                worktree: worktree.clone(),
-                repo_root: repo_root.clone(),
-            },
-        );
-        if let Ok(RemoveOutcome::DirtyDeferred(warning)) = &outcome {
-            if let Err(error) = (|| -> anyhow::Result<()> {
-                let agents = open_agent_store(root)?;
-                flag_agent_dirty_on_shutdown(agents.as_ref(), &self.agent.id, &warning.path, warning.file_count)
-            })()
-            {
-                tracing::warn!(%error, worker = %self.agent.name, "could not flag dirty cleanup output");
-            }
-        }
-        Ok(CrashCleanupOutcome { worktree: Some(outcome) })
+/// Runs one persisted cleanup intent. `DeferredWorkerCleanup` lives in
+/// `cas-workflow`, so the application's half is a function here.
+fn run_deferred_cleanup(request: &DeferredWorkerCleanup, root: &std::path::Path) -> anyhow::Result<CrashCleanupOutcome> {
+    let checkout = request.agent.metadata.get("clone_path").map(std::path::Path::new);
+    if request.sweep_candidate_refs
+        && let Some(repo) = request.worktree.as_ref().map(|(_, repo)| repo.as_path())
+            .or(checkout).or_else(|| root.parent())
+    {
+        crate::factory_ci_retry::sweep_candidate_ci(repo, &request.agent.name, |_| true);
     }
+    let Some(path) = checkout else { return Ok(CrashCleanupOutcome { worktree: None }); };
+    if !path.exists() && !crate::factory_scratch::worker_target_dir(path).exists() {
+        return Ok(CrashCleanupOutcome { worktree: None });
+    }
+    if let Some((worktree, _)) = &request.worktree {
+        anyhow::ensure!(worktree.path.canonicalize()? == path.canonicalize()?, "cleanup worktree differs from its retired owner");
+    }
+    let agents: Vec<_> = std::iter::once(&request.agent).chain(&request.additional_agents).cloned().collect();
+    if !crate::factory_target_cache::retirement::retire_workers_with_snapshot(root, &agents, &request.tasks)? {
+        // A deliberate hold completes this attempt; frozen snapshots cannot
+        // make progress by replaying at every subsequent daemon startup.
+        return Ok(CrashCleanupOutcome { worktree: None });
+    }
+    let Some((worktree, repo_root)) = &request.worktree else {
+        return Ok(CrashCleanupOutcome { worktree: None });
+    };
+    let outcome = crate::worktree::remove_worker_worktree_io(
+        root,
+        &crate::worktree::WorkerRemovalPlan {
+            worker_name: request.agent.name.clone(),
+            worktree: worktree.clone(),
+            repo_root: repo_root.clone(),
+        },
+    );
+    if let Ok(RemoveOutcome::DirtyDeferred(warning)) = &outcome {
+        if let Err(error) = (|| -> anyhow::Result<()> {
+            let agents = open_agent_store(root)?;
+            flag_agent_dirty_on_shutdown(agents.as_ref(), &request.agent.id, &warning.path, warning.file_count)
+        })()
+        {
+            tracing::warn!(%error, worker = %request.agent.name, "could not flag dirty cleanup output");
+        }
+    }
+    Ok(CrashCleanupOutcome { worktree: Some(outcome) })
 }
 
 /// cas-58a3: the I/O half of [`FactoryApp::mark_worker_crashed`], for a job
@@ -593,7 +593,7 @@ impl FactoryApp {
                     tracing::error!(%error, worker = %request.agent.name, "cleanup intent could not be persisted; output retained");
                     return CrashCleanupOutcome { worktree: None };
                 }
-                match request.run(&cas_dir) {
+                match run_deferred_cleanup(&request, &cas_dir) {
                     Ok(outcome) => {
                         if !matches!(&outcome.worktree, Some(Err(_))) {
                             if let Err(error) = std::fs::remove_file(request.path(&cas_dir)) {

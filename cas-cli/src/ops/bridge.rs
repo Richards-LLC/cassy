@@ -5,9 +5,9 @@ use std::sync::LazyLock;
 
 use anyhow::Result;
 
+use crate::bridge::server::ServerOptions;
 use crate::bridge::server::session::{DeliveryBudget, RepoContext, StatusServices, read_status};
 use crate::bridge::server::types::StatusJson;
-use crate::bridge::server::{ServerOptions, run};
 use crate::cli::Cli;
 use crate::cli::bridge::ServeArgs;
 use crate::mcp::tools::core::task::{lifecycle::close_ops, repo_context};
@@ -15,7 +15,7 @@ use crate::mcp::tools::service::factory_ops;
 use crate::ui::factory::SessionInfo;
 
 pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
-    run(ServerOptions {
+    ServerOptions {
         bind: args.bind.clone(),
         port: args.port,
         cas_root: args.cas_root.clone(),
@@ -23,7 +23,8 @@ pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {
         no_auth: args.no_auth,
         cors_allow_origin: args.cors_allow_origin.clone(),
         json: cli.json,
-    })
+    }
+    .serve()
 }
 
 pub(crate) fn build_status_json_within(

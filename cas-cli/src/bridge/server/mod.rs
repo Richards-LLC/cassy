@@ -37,62 +37,79 @@ pub(crate) struct ServerOptions {
     pub json: bool,
 }
 
-pub(crate) fn run(args: ServerOptions) -> Result<()> {
-    use std::io::Write;
+impl ServerOptions {
+    pub fn serve(self) -> Result<()> {
+        use std::io::Write;
 
-    let token = if args.no_auth {
-        None
-    } else {
-        Some(
-            args.token
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-        )
-    };
-
-    let addr = format!("{}:{}", args.bind, args.port);
-    let server = Server::http(&addr).map_err(|e| anyhow::anyhow!("Failed to bind {addr}: {e}"))?;
-
-    let port = server
-        .server_addr()
-        .to_ip()
-        .map(|a| a.port())
-        .unwrap_or(args.port);
-
-    let base_url = format!("http://{}:{}", args.bind, port);
-    let info = ServeInfo {
-        schema_version: 1,
-        bind: args.bind,
-        port,
-        base_url: base_url.clone(),
-        cas_root: args
-            .cas_root
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string()),
-        token: token.clone().filter(|_| !args.no_auth),
-        auth_enabled: !args.no_auth,
-    };
-
-    if args.json {
-        // One line JSON so callers can read a single line from stdout.
-        println!("{}", serde_json::to_string(&info)?);
-        let _ = std::io::stdout().flush();
-    } else {
-        println!("Cassy Bridge Server");
-        println!("  Base URL: {base_url}");
-        if let Some(ref t) = token {
-            println!("  Token:    {t}");
+        let token = if self.no_auth {
+            None
         } else {
-            println!("  Token:    (disabled)");
-        }
-    }
-    // From here on this is a long-lived server: a client that drops an SSE
-    // stream or a response mid-write must not kill it (cas-5918). The startup
-    // banner above still exits quietly if its reader is already gone.
-    crate::server_signals::ignore_sigpipe_for_server();
+            Some(
+                self.token
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            )
+        };
 
+        let addr = format!("{}:{}", self.bind, self.port);
+        let server =
+            Server::http(&addr).map_err(|e| anyhow::anyhow!("Failed to bind {addr}: {e}"))?;
+
+        let port = server
+            .server_addr()
+            .to_ip()
+            .map(|a| a.port())
+            .unwrap_or(self.port);
+
+        let base_url = format!("http://{}:{}", self.bind, port);
+        let info = ServeInfo {
+            schema_version: 1,
+            bind: self.bind,
+            port,
+            base_url: base_url.clone(),
+            cas_root: self
+                .cas_root
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
+            token: token.clone().filter(|_| !self.no_auth),
+            auth_enabled: !self.no_auth,
+        };
+
+        if self.json {
+            // One line JSON so callers can read a single line from stdout.
+            println!("{}", serde_json::to_string(&info)?);
+            let _ = std::io::stdout().flush();
+        } else {
+            println!("Cassy Bridge Server");
+            println!("  Base URL: {base_url}");
+            if let Some(ref t) = token {
+                println!("  Token:    {t}");
+            } else {
+                println!("  Token:    (disabled)");
+            }
+        }
+        // From here on this is a long-lived server: a client that drops an SSE
+        // stream or a response mid-write must not kill it (cas-5918). The startup
+        // banner above still exits quietly if its reader is already gone.
+        crate::server_signals::ignore_sigpipe_for_server();
+
+        serve_requests(
+            server,
+            token,
+            self.no_auth,
+            self.cors_allow_origin,
+            self.cas_root,
+        )
+    }
+}
+
+fn serve_requests(
+    server: Server,
+    token: Option<String>,
+    no_auth: bool,
+    cors: Option<String>,
+    fallback_cas_root: Option<std::path::PathBuf>,
+) -> Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
-    let cors = args.cors_allow_origin;
-    let fallback_cas_root = args.cas_root;
 
     // Cache only the expensive aggregated status endpoint.
     let status_cache: std::sync::Mutex<
@@ -131,7 +148,7 @@ pub(crate) fn run(args: ServerOptions) -> Result<()> {
             continue;
         }
 
-        if let Err(code) = require_auth(&req, token.as_deref(), args.no_auth) {
+        if let Err(code) = require_auth(&req, token.as_deref(), no_auth) {
             let _ = req.respond(error_response(
                 tiny_http::StatusCode(401),
                 code,

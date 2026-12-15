@@ -1033,14 +1033,15 @@ describe("earlier reply context (cas-7cb3)", () => {
 
 describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)", () => {
   /** A stand-in scroll box: fixed content and box heights, scrollTop clamped like a browser's. */
-  function layout(view: ConversationView, content: { height: number }, box = 200) {
+  function layout(view: ConversationView, content: { height: number }, box: number | (() => number) = 200) {
     let top = 0;
+    const height = () => typeof box === "number" ? box : box();
     Object.defineProperty(view.element, "scrollHeight", { configurable: true, get: () => content.height });
-    Object.defineProperty(view.element, "clientHeight", { configurable: true, get: () => box });
+    Object.defineProperty(view.element, "clientHeight", { configurable: true, get: height });
     Object.defineProperty(view.element, "scrollTop", {
       configurable: true,
       get: () => top,
-      set: (value: number) => { top = Math.max(0, Math.min(value, content.height - box)); },
+      set: (value: number) => { top = Math.max(0, Math.min(value, content.height - height())); },
     });
   }
   function frames() {
@@ -1081,6 +1082,29 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     jump.click(); flush(); flush();
     expect(jump.hidden).toBe(true);
     expect(view.element.scrollTop).toBe(1300);
+  });
+
+  it("keeps the thread's bottom edge in view when Jump to latest takes its row (cas-239c)", () => {
+    const flush = frames();
+    const { history, view, jump } = longThread();
+    onTestFinished(() => view.dispose());
+    // The jump row is mounted above the composer, so showing it shrinks the thread by 52px.
+    layout(view, { height: 1400 }, () => jump.hidden ? 200 : 148);
+    history.reply(reply(1, "answer"), at(10, 0));
+    view.update(); flush(); flush();
+    expect(view.element.scrollTop).toBe(1200);
+    view.element.scrollTop = 1160;
+    view.element.dispatchEvent(new Event("scroll"));
+    expect(jump.hidden).toBe(false);
+    expect(view.element.scrollTop + view.element.clientHeight, "the bottom edge stays where the reader left it").toBe(1360);
+    view.element.dispatchEvent(new Event("scroll"));
+    expect(jump.hidden).toBe(false);
+    jump.click(); flush(); flush();
+    view.element.dispatchEvent(new Event("scroll"));
+    expect(jump.hidden).toBe(true);
+    readTop(view);
+    expect(jump.hidden).toBe(false);
+    expect(view.element.scrollTop, "a jump to the top is not shifted").toBe(0);
   });
 
   it("requests older history when an upward reading gesture follows a queued tail scroll", () => {

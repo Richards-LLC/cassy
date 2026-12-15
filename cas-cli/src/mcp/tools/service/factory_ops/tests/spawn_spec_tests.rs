@@ -26,14 +26,14 @@ fn spawn_spec_cli_claude_without_model_effort_uses_safe_floor() {
 }
 
 #[test]
-fn spawn_uses_selected_sonnet_recipe_when_effort_is_omitted_gh_2513() {
+fn spawn_uses_selected_fable_recipe_when_effort_is_omitted_gh_2513() {
     let home = TestEnvGuard::temp_home();
     std::fs::write(
         home.home().join(".cas/config.toml"),
         "[llm.worker]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\nreasoning_effort = \"xhigh\"\n",
     )
     .unwrap();
-    let model = "claude-sonnet-5-5";
+    let model = "claude-fable-5-2";
     let spec =
         decoded_spawn_spec(&build_spawn_spec_json(Some("claude"), Some(model), None).unwrap());
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);

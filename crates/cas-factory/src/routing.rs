@@ -1965,8 +1965,8 @@ candidates = ["first"]
         assert_eq!(decisions.len(), 3);
         assert!(decisions.iter().all(|decision| {
             decision.lane == "standard"
-                && decision.recipe_id == "codex_sol_6_2"
-                && decision.spec.model.as_deref() == Some("gpt-6.2-sol")
+                && decision.recipe_id == "claude_opus_5_5_xhigh"
+                && decision.spec.model.as_deref() == Some("claude-opus-5-5")
                 && decision.spec.effort == Some(Effort::XHigh)
         }));
     }

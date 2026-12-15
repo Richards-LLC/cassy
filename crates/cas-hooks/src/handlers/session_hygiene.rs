@@ -1949,14 +1949,4 @@ mod tests {
         assert!(build_session_start_issues_target_banner_sized(&cas_root, &config).is_none());
     }
 
-    #[test]
-    fn orphan_banner_is_silent_when_there_is_nothing_to_report() {
-        let temp = tempfile::tempdir().unwrap();
-        let cas_root = temp.path().join(".cas");
-        fs::create_dir_all(&cas_root).unwrap();
-        assert!(
-            build_session_start_orphan_banner(&cas_root).is_none(),
-            "no leftovers must mean no banner — this fires on every session start"
-        );
-    }
 }

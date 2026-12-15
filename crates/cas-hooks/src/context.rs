@@ -1347,54 +1347,6 @@ mod tests {
     }
 
     #[test]
-    fn host_constraint_memory_surfaces_cross_project_for_same_host() {
-        let home = tempfile::tempdir().unwrap();
-        let host_cas = home.path().join(".cas");
-        let project_a = tempfile::tempdir().unwrap();
-        let project_b = tempfile::tempdir().unwrap();
-        let project_a_cas = project_a.path().join(".cas");
-        let project_b_cas = project_b.path().join(".cas");
-        std::fs::create_dir_all(&host_cas).unwrap();
-        std::fs::create_dir_all(&project_a_cas).unwrap();
-        std::fs::create_dir_all(&project_b_cas).unwrap();
-
-        let host_tag = current_hostname_tag().expect("hostname available");
-        add_host_memory(
-            &host_cas,
-            "g-host-constraint",
-            &host_tag,
-            "Do not stage large artifacts in tmpfs-backed /tmp on this host.",
-        );
-        let _env = TestEnvGuard::with_optional_vars(&[
-            ("HOME", Some(home.path().to_str().unwrap())),
-            ("CAS_ROOT", None),
-            ("CAS_AGENT_ROLE", None),
-            ("CAS_FACTORY_WORKER_CLI", None),
-        ]);
-
-        let input = HookInput {
-            session_id: "host-memory-session".to_string(),
-            cwd: project_b.path().to_string_lossy().to_string(),
-            hook_event_name: "SessionStart".to_string(),
-            ..HookInput::default()
-        };
-        let context = build_context(&input, 5, &project_b_cas).unwrap();
-
-        assert!(
-            context.contains("## Host Constraints"),
-            "host constraint section should be injected: {context}"
-        );
-        assert!(
-            context.contains("Do not stage large artifacts in tmpfs-backed /tmp on this host."),
-            "host memory from global store should surface in another project: {context}"
-        );
-        assert!(
-            !context.contains(project_a_cas.to_string_lossy().as_ref()),
-            "test sanity: project A exists only to prove the memory is not project-B local"
-        );
-    }
-
-    #[test]
     fn host_constraint_memory_excludes_nonmatching_hostname() {
         let home = tempfile::tempdir().unwrap();
         let host_cas = home.path().join(".cas");

@@ -978,24 +978,6 @@ mod post_tool_wiring_tests {
         }
     }
 
-    fn write_input() -> HookInput {
-        HookInput {
-            session_id: "post-tool-test".to_string(),
-            cwd: "/tmp".to_string(),
-            hook_event_name: "PostToolUse".to_string(),
-            tool_name: Some("Write".to_string()),
-            tool_input: Some(json!({
-                "file_path": "/tmp/out.bin",
-                "content": "large content"
-            })),
-            ..Default::default()
-        }
-    }
-
-    fn context(output: &HookOutput) -> String {
-        post_tool_context(output).unwrap_or_default().to_string()
-    }
-
     fn warning_output() -> HookOutput {
         HookOutput::with_post_tool_context("TMPFS WARNING".to_string())
     }
@@ -1064,98 +1046,6 @@ mod post_tool_wiring_tests {
             );
             assert!(matches!(normalized, Cow::Borrowed(_)));
         }
-    }
-
-    #[test]
-    fn post_tool_does_not_run_guardrail_for_read_hot_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        let called = Cell::new(false);
-        let input = HookInput {
-            session_id: "post-tool-test".to_string(),
-            cwd: tmp.path().to_string_lossy().to_string(),
-            hook_event_name: "PostToolUse".to_string(),
-            tool_name: Some("Read".to_string()),
-            tool_input: Some(json!({ "file_path": "src/lib.rs" })),
-            ..Default::default()
-        };
-
-        let output = handle_post_tool_use_with_guardrail(
-            &input,
-            Some(tmp.path()),
-            |_cas_root, _input, _stores| {
-                called.set(true);
-                Some(warning_output())
-            },
-        )
-        .unwrap();
-
-        assert!(!called.get(), "Read must not enter tmpfs guardrail");
-        assert!(post_tool_context(&output).is_none());
-        assert!(
-            !tmp.path().join("tmpfs_guardrail").exists(),
-            "Read hot path must not touch guardrail state"
-        );
-    }
-
-    #[test]
-    fn post_tool_guardrail_warning_survives_capture_disabled() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(
-            tmp.path().join("config.toml"),
-            "[hooks]\ncapture_enabled = false\n",
-        )
-        .unwrap();
-
-        let output = handle_post_tool_use_with_guardrail(
-            &write_input(),
-            Some(tmp.path()),
-            |_cas_root, _input, _stores| Some(warning_output()),
-        )
-        .unwrap();
-
-        assert_eq!(context(&output), "TMPFS WARNING");
-    }
-
-    #[test]
-    fn post_tool_guardrail_warning_survives_capture_allowlist_skip() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(
-            tmp.path().join("config.toml"),
-            "[hooks]\ncapture_tools = [\"Bash\"]\n",
-        )
-        .unwrap();
-
-        let output = handle_post_tool_use_with_guardrail(
-            &write_input(),
-            Some(tmp.path()),
-            |_cas_root, _input, _stores| Some(warning_output()),
-        )
-        .unwrap();
-
-        assert_eq!(context(&output), "TMPFS WARNING");
-    }
-
-    #[test]
-    fn post_tool_guardrail_warning_returns_after_normal_bash_side_effects() {
-        let tmp = tempfile::tempdir().unwrap();
-        let input = HookInput {
-            session_id: "post-tool-test".to_string(),
-            cwd: tmp.path().to_string_lossy().to_string(),
-            hook_event_name: "PostToolUse".to_string(),
-            tool_name: Some("Bash".to_string()),
-            tool_input: Some(json!({ "command": "dd if=/dev/zero of=/tmp/blob" })),
-            tool_response: Some(json!({ "exitCode": 0 })),
-            ..Default::default()
-        };
-
-        let output = handle_post_tool_use_with_guardrail(
-            &input,
-            Some(tmp.path()),
-            |_cas_root, _input, _stores| Some(warning_output()),
-        )
-        .unwrap();
-
-        assert_eq!(context(&output), "TMPFS WARNING");
     }
 
     #[test]

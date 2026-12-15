@@ -5,6 +5,9 @@ use std::path::Path;
 
 use crate::hooks::build_mcp_tools_section;
 use crate::test_env_guard::TestEnvGuard;
+use crate::hooks::context::*;
+use cas_core::hooks::HookInput;
+use cas_types::{Entry, Scope};
 
 /// cas-c220 (GH #89): pin the user-config namespace for a whole test body.
 ///
@@ -222,5 +225,72 @@ fn test_build_mcp_tools_section_uses_grok_prefix() {
     assert!(
         !section.contains("mcp__cas__mcp_search") && !section.contains("mcp__cs__mcp_search"),
         "grok worker must NOT see another harness's prefix: {section}"
+    );
+}
+
+fn add_scoped_host_memory(
+    cas_dir: &Path,
+    id: &str,
+    scope: Scope,
+    host_tag: &str,
+    content: &str,
+) {
+    let store = open_store_local(cas_dir).unwrap();
+    let mut entry = Entry::with_scope(id.to_string(), content.to_string(), scope);
+    entry.tags = vec![host_tag.to_string()];
+    entry.title = Some("Host constraint".to_string());
+    entry.importance = 1.0;
+    store.add(&entry).unwrap();
+}
+
+fn add_host_memory(cas_dir: &Path, id: &str, host_tag: &str, content: &str) {
+    add_scoped_host_memory(cas_dir, id, Scope::Global, host_tag, content);
+}
+
+#[test]
+fn host_constraint_memory_surfaces_cross_project_for_same_host() {
+    let home = tempfile::tempdir().unwrap();
+    let host_cas = home.path().join(".cas");
+    let project_a = tempfile::tempdir().unwrap();
+    let project_b = tempfile::tempdir().unwrap();
+    let project_a_cas = project_a.path().join(".cas");
+    let project_b_cas = project_b.path().join(".cas");
+    std::fs::create_dir_all(&host_cas).unwrap();
+    std::fs::create_dir_all(&project_a_cas).unwrap();
+    std::fs::create_dir_all(&project_b_cas).unwrap();
+
+    let host_tag = current_hostname_tag().expect("hostname available");
+    add_host_memory(
+        &host_cas,
+        "g-host-constraint",
+        &host_tag,
+        "Do not stage large artifacts in tmpfs-backed /tmp on this host.",
+    );
+    let _env = TestEnvGuard::with_optional_vars(&[
+        ("HOME", Some(home.path().to_str().unwrap())),
+        ("CAS_ROOT", None),
+        ("CAS_AGENT_ROLE", None),
+        ("CAS_FACTORY_WORKER_CLI", None),
+    ]);
+
+    let input = HookInput {
+        session_id: "host-memory-session".to_string(),
+        cwd: project_b.path().to_string_lossy().to_string(),
+        hook_event_name: "SessionStart".to_string(),
+        ..HookInput::default()
+    };
+    let context = build_context(&input, 5, &project_b_cas).unwrap();
+
+    assert!(
+        context.contains("## Host Constraints"),
+        "host constraint section should be injected: {context}"
+    );
+    assert!(
+        context.contains("Do not stage large artifacts in tmpfs-backed /tmp on this host."),
+        "host memory from global store should surface in another project: {context}"
+    );
+    assert!(
+        !context.contains(project_a_cas.to_string_lossy().as_ref()),
+        "test sanity: project A exists only to prove the memory is not project-B local"
     );
 }

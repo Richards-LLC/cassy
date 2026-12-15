@@ -4,6 +4,7 @@ use std::fs;
 
 use crate::hooks::handlers::session_hygiene::build_session_start_orphan_banner;
 use crate::test_env_guard::TestEnvGuard;
+use crate::hooks::handlers::session_hygiene::*;
 
 /// cas-b7dd (GH #88): a session starting with a leftover registration from
 /// a dead session must be told, with the port named and an adopt-or-kill
@@ -48,5 +49,16 @@ fn orphan_banner_names_dead_session_leftovers_and_never_kills() {
     assert!(
         super::fixtures::server_is_registered(&cas_root, id).unwrap(),
         "and must never clear records"
+    );
+}
+
+#[test]
+fn orphan_banner_is_silent_when_there_is_nothing_to_report() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas_root = temp.path().join(".cas");
+    fs::create_dir_all(&cas_root).unwrap();
+    assert!(
+        build_session_start_orphan_banner(&cas_root).is_none(),
+        "no leftovers must mean no banner — this fires on every session start"
     );
 }

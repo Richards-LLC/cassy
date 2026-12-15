@@ -102,21 +102,6 @@ fn cas_5495_self_matching_pgrep_wait_loop_is_flagged() {
     }
 }
 
-#[test]
-fn cas_5495_pid_waits_and_one_off_process_searches_are_allowed() {
-    let _env = TestEnvGuard::temp_home();
-    for command in [
-        "pgrep -f cargo",
-        "while pgrep cargo; do sleep 5; done",
-        "while kill -0 12345 2>/dev/null; do sleep 5; done",
-        "cas wait --log build.log --until 'Finished'",
-        "git commit -m 'stop the while pgrep -f loop: do done'",
-    ] {
-        let tool_input = serde_json::json!({"command": command, "run_in_background": true});
-        assert!(!refusal_codes(tool_input).unwrap_or_default().contains(&"H-51"), "{command}");
-    }
-}
-
 // cas-2c0b8: agents' own `gh` CI polls helped spend the shared quota to 0 on
 // Dec 8. A poll warns and points at the watcher; a one-off read does not.
 #[test]

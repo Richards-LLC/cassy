@@ -68,7 +68,7 @@ async fn isolated_spawn_retries_generated_branch_collisions_before_binding_cas_b
 }
 
 #[test]
-fn chatgpt_standard_lane_refuses_a_model_absent_from_target_account_catalog() {
+fn chatgpt_codex_lane_refuses_a_model_absent_from_target_account_catalog() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt","tokens":{}}"#).unwrap();
     std::fs::write(home.path().join("models_cache.json"), serde_json::json!({
@@ -77,7 +77,7 @@ fn chatgpt_standard_lane_refuses_a_model_absent_from_target_account_catalog() {
         "models": [{"slug": "gpt-6-sol"}]
     }).to_string()).unwrap();
     let (specs, recipe, _) = build_lane_spawn_specs(
-        1, "standard", Some(home.path().to_str().unwrap()), None,
+        1, "light", Some(home.path().to_str().unwrap()), None,
         &cas_factory::CapabilitySnapshot::default(),
     ).unwrap();
     let error = preflight_account_auth_with(&specs, |_, _| {
@@ -89,7 +89,7 @@ fn chatgpt_standard_lane_refuses_a_model_absent_from_target_account_catalog() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn standard_lane_account_admission_cas_8f40() {
+async fn codex_lane_account_admission_cas_8f40() {
     use cas_store::SpawnQueueStore;
     use std::os::unix::fs::PermissionsExt;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -98,7 +98,7 @@ async fn standard_lane_account_admission_cas_8f40() {
     let codex = bin.join("codex");
     std::fs::write(&codex, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 99.0.0'; else echo 'Logged in using ChatGPT'; fi\n").unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let test_name = "mcp::tools::service::factory_ops::spawn_lifecycle_tests::cases::standard_lane_account_admission_cas_8f40";
+    let test_name = "mcp::tools::service::factory_ops::spawn_lifecycle_tests::cases::codex_lane_account_admission_cas_8f40";
     if std::env::var_os("CODEX_LANE_ADMISSION_CHILD").is_none() {
         let paths = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
         let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
@@ -153,7 +153,7 @@ async fn standard_lane_account_admission_cas_8f40() {
         let mut request = serde_json::json!({"action":"spawn_workers", "count":1, "isolate":true,
             "worker_names":case, "config_dir":account});
         if explicit { request["cli"] = "codex".into(); request["model"] = "gpt-6.1-sol".into(); }
-        else { request["lane"] = "standard".into(); }
+        else { request["lane"] = "light".into(); }
         let before = queue.peek(10).unwrap().len();
         let result = service.factory_spawn_workers_in_with_name_source(&ctx, serde_json::from_value(request).unwrap(), None,
             &mut || panic!("explicit identity")).await;
@@ -174,8 +174,8 @@ async fn standard_lane_account_admission_cas_8f40() {
     let mut alternate = crate::account_selection::tests::row(crate::accounts::Provider::Codex, "alternate", 6, 30.0, 10.0);
     alternate.folder = other.clone();
     for automatic in [false, true] {
-        let mut specs = build_lane_spawn_specs(1, "standard", Some(account.to_str().unwrap()), None, &Default::default()).unwrap().0;
-        let result = resolve_spawn_lane_accounts("standard", &mut specs, &[automatic], &Default::default(), None, &Default::default(), chrono::Utc::now(), || Ok(vec![alternate.clone()]));
+        let mut specs = build_lane_spawn_specs(1, "light", Some(account.to_str().unwrap()), None, &Default::default()).unwrap().0;
+        let result = resolve_spawn_lane_accounts("light", &mut specs, &[automatic], &Default::default(), None, &Default::default(), chrono::Utc::now(), || Ok(vec![alternate.clone()]));
         assert_eq!(result.is_ok(), automatic);
         assert_eq!(specs[0].config_dir.as_deref(), Some(if automatic { &other } else { &account }.to_str().unwrap()));
     }
@@ -189,12 +189,12 @@ fn lane_recipes_verify_against_the_hub_catalogue_when_workers_route_through_it()
     let home = tempfile::tempdir().unwrap();
     let account = home.path().to_str().unwrap();
     let resolve = |hub: Option<&[String]>| {
-        let mut specs = build_lane_spawn_specs(1, "standard", Some(account), None, &Default::default()).unwrap().0;
-        resolve_lane_account_models("standard", &mut specs, &Default::default(), hub)
+        let mut specs = build_lane_spawn_specs(1, "light", Some(account), None, &Default::default()).unwrap().0;
+        resolve_lane_account_models("light", &mut specs, &Default::default(), hub)
     };
     assert!(resolve(None).is_err(), "no auth.json and no hub: nothing verifies the model");
     let hub = |models: &[&str]| models.iter().map(|m| m.to_string()).collect::<Vec<_>>();
-    assert_eq!(resolve(Some(&hub(&["gpt-6.2-sol", "gpt-6-sol"]))).unwrap().0, "codex_sol_6_2");
+    assert_eq!(resolve(Some(&hub(&["gpt-6.2-sol", "gpt-6-sol"]))).unwrap().0, "codex_sol_6_2_medium");
     let refusal = resolve(Some(&hub(&["gpt-6.1-sol", "gpt-6-sol"]))).unwrap_err();
     assert!(refusal.contains(crate::factory_auth_health::HUB_CATALOGUE_EVIDENCE), "refusal must cite the hub catalogue: {refusal}");
     assert!(!refusal.contains("auth.json"), "the local account file is not the evidence: {refusal}");
@@ -209,7 +209,7 @@ fn an_older_client_cache_does_not_refuse_the_spawn_cas_c8de() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt","tokens":{}}"#).unwrap();
     let (specs, _, _) = build_lane_spawn_specs(
-        1, "standard", Some(home.path().to_str().unwrap()), None,
+        1, "light", Some(home.path().to_str().unwrap()), None,
         &cas_factory::CapabilitySnapshot::default(),
     ).unwrap();
     let model = specs[0].model.clone().unwrap();

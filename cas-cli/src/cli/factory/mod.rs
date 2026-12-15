@@ -2301,7 +2301,7 @@ mod tests {
         let now = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_5"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_5_xhigh"], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Unavailable,
                 now,
@@ -2309,7 +2309,7 @@ mod tests {
             .with_reason("Claude Opus account unavailable"),
         );
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_fable_high"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes["claude_fable_5_2_medium"], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Available,
                 now,
@@ -2325,8 +2325,8 @@ mod tests {
             &snapshot,
         )
         .expect("supervisor fallback should resolve");
-        assert_eq!(specs[0].model.as_deref(), Some("claude-fable-5-1"));
-        assert_eq!(specs[0].effort, Some(cas_mux::Effort::High));
+        assert_eq!(specs[0].model.as_deref(), Some("claude-fable-5-2"));
+        assert_eq!(specs[0].effort, Some(cas_mux::Effort::Medium));
     }
 
     // EPIC cas-8888 (cas-964a, Phase 3): resolve_cli_choice's Grok arm.

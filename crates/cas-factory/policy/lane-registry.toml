@@ -29,8 +29,9 @@ effort = "xhigh"
 # artifact cas-ae4e judging/gpt-01-response-1.json, 2026-11-19); the Codex 0.169.0
 # bundled catalogue (`codex debug models`) on this Mac lists gpt-6.1-sol and gpt-6-sol but not
 # 6.2, so a Codex account whose catalogue lacks it is skipped and the lane falls through.
-# `claude-fable-5-2` and `claude-sonnet-5-5` are listed in the Claude Code model
-# catalogue (cache/model-catalog/*-cc.json; Fable 5.2 needs Claude Code >= 2.1.290).
+# `gpt-6.3-astra` is listed in the Codex 0.177.3 account catalogues (models_cache.json,
+# 2026-12-15). `claude-fable-5-2` is listed in the Claude Code model catalogue
+# (cache/model-catalog/*-cc.json; Fable 5.2 needs Claude Code >= 2.1.290).
 [recipes.codex_sol_6_2]
 harness = "codex"
 provider = "openai"
@@ -49,6 +50,15 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "codex-account"
 
+[recipes.codex_sol_6_2_medium]
+harness = "codex"
+provider = "openai"
+model = "gpt-6.2-sol"
+default_effort = "medium"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "codex-account"
+
 [recipes.codex_sol_6_2_low]
 harness = "codex"
 provider = "openai"
@@ -58,20 +68,29 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "codex-account"
 
-[recipes.claude_sonnet_5_5_high]
-harness = "claude"
-provider = "anthropic"
-model = "claude-sonnet-5-5"
-default_effort = "high"
-allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
-status = "active"
-required_capability = "claude-account"
-
 [recipes.claude_fable_5_2_high]
 harness = "claude"
 provider = "anthropic"
 model = "claude-fable-5-2"
 default_effort = "high"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "claude-account"
+
+[recipes.claude_fable_5_2_medium]
+harness = "claude"
+provider = "anthropic"
+model = "claude-fable-5-2"
+default_effort = "medium"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "claude-account"
+
+[recipes.claude_fable_5_2_low]
+harness = "claude"
+provider = "anthropic"
+model = "claude-fable-5-2"
+default_effort = "low"
 allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "claude-account"
@@ -131,6 +150,15 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "claude-account"
 
+[recipes.claude_opus_5_5_max]
+harness = "claude"
+provider = "anthropic"
+model = "claude-opus-5-5"
+default_effort = "max"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "claude-account"
+
 [recipes.codex_luna]
 harness = "codex"
 provider = "openai"
@@ -186,6 +214,26 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "codex-account"
 
+# The automatic verifier runs codex_astra_6_3_high on Claude deliveries and
+# claude_opus_5_5_xhigh on Codex deliveries (operator decision #8070).
+[recipes.codex_astra_6_3_high]
+harness = "codex"
+provider = "openai"
+model = "gpt-6.3-astra"
+default_effort = "high"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "codex-account"
+
+[recipes.codex_astra_6_3_max]
+harness = "codex"
+provider = "openai"
+model = "gpt-6.3-astra"
+default_effort = "max"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "codex-account"
+
 [recipes.codex_sol]
 harness = "codex"
 provider = "openai"
@@ -225,26 +273,25 @@ status = "active"
 reason = "Gemini 4 Neon, spawned on demand only (operator, 2026-12-09); explicit recipe/model only"
 required_capability = "agy-account"
 
+# Claude-primary lanes (operator decision #8070, 2026-12-15): Sonnet routes nowhere.
 [lanes.light]
-candidates = ["codex_sol_6_2_low"]
-fallbacks = ["codex_luna_6", "claude_opus_5_5_low"]
+candidates = ["codex_sol_6_2_medium"]
+fallbacks = ["claude_fable_5_2_low"]
 
-# Codex out falls to Sonnet 5.5/high, never Fable (operator, 2026-11-24).
 [lanes.standard]
-candidates = ["codex_sol_6_2"]
-fallbacks = ["codex_sol_6_2_high", "claude_sonnet_5_5_high"]
+candidates = ["claude_opus_5_5_xhigh"]
+fallbacks = ["codex_astra_6_3_high", "codex_sol_6_2"]
 
 [lanes.taste]
 candidates = ["claude_fable_5_2_high"]
-# An unavailable Fable 5.2 falls back loudly to Opus 5.5/high, then Opus 5/high.
-fallbacks = ["claude_opus_5_5", "claude_opus"]
+fallbacks = ["claude_opus_5_5_xhigh"]
 no_fallback = false
 
 [lanes.supervisor]
-candidates = ["claude_opus_5_5"]
-fallbacks = ["claude_fable_high"]
+candidates = ["claude_opus_5_5_xhigh"]
+fallbacks = ["claude_fable_5_2_medium"]
 no_fallback = false
 
 [lanes.heavy]
-candidates = ["claude_opus_5_5_xhigh"]
-fallbacks = ["claude_opus_5_5", "codex_astra_high"]
+candidates = ["claude_fable_5_2_high"]
+fallbacks = ["claude_opus_5_5_max", "codex_astra_6_3_max"]

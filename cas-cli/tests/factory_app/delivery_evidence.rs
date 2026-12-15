@@ -1,8 +1,7 @@
 #[test]
 fn cas_f439_contained_deliveries_await_worker_close() {
     use crate::ui::factory::director::{
-        SupervisorActionableState, SupervisorStallDetector, SupervisorStallTracker,
-        supervisor_actionable_state_with_classifiers,
+        SupervisorActionableState, SupervisorStallTracker, supervisor_actionable_state_with_classifiers,
     };
     use crate::mcp::tools::core::task::lifecycle::close_ops::collect_epic_branch_statuses;
 

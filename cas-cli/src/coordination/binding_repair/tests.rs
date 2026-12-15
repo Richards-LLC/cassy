@@ -1,5 +1,10 @@
 use super::*;
 use crate::coordination::binding_intake::ChannelDisposition;
+use crate::coordination::binding_runtime::integration::{
+    ClientMessage, DaemonMessage, DrainAcknowledgement, IntakeReply, RuntimeIdentity,
+    SessionManager, SessionMetadata, VioletWakeRuntime, create_metadata, encode_message,
+    gui_socket_path, metadata_path, record_supervisor_mcp_call,
+};
 use std::io::{Read, Write};
 const PROJECT: &str = "github.com/example/project";
 
@@ -28,8 +33,6 @@ fn runtime(root: &Path, capability: bool) -> std::thread::JoinHandle<()> {
     runtime_rounds(root, capability, 1)
 }
 fn runtime_rounds(root: &Path, capability: bool, rounds: usize) -> std::thread::JoinHandle<()> {
-    use crate::ui::factory::daemon::runtime::violet_intake::*;
-    use crate::ui::factory::*;
     let name = "bind-fx";
     let mut metadata = create_metadata(
         name,
@@ -110,7 +113,6 @@ fn runtime_rounds(root: &Path, capability: bool, rounds: usize) -> std::thread::
 /// A failed retry must not restart the presence that Cloud is waiting to expire.
 #[test]
 fn failed_retry_preserves_legacy_quiet_window_cas_40c97() {
-    use crate::ui::factory::daemon::runtime::violet_activity::VioletWakeRuntime;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     let scope = scope();
@@ -313,22 +315,18 @@ fn cas_9021_ordinary_http_invocation_is_bound_to_local_drain_and_server_receipt(
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_SESSION", "bind-fx");
     env.set("CAS_AGENT_NAME", "supervisor");
-    crate::ui::factory::record_supervisor_mcp_call();
+    record_supervisor_mcp_call();
     for key in ["CAS_AGENT_ROLE", "CAS_FACTORY_SESSION", "CAS_AGENT_NAME"] {
         env.remove(key);
     }
-    let mut metadata: crate::ui::factory::SessionMetadata = serde_json::from_slice(
-        &std::fs::read(crate::ui::factory::metadata_path("bind-fx")).unwrap(),
-    )
-    .unwrap();
+    let mut metadata: SessionMetadata =
+        serde_json::from_slice(&std::fs::read(metadata_path("bind-fx")).unwrap()).unwrap();
     assert!(metadata.last_supervisor_mcp_call_at.is_some());
     // The daemon's full metadata writer also runs while update is working.
     for index in 0..4 {
         metadata.epic_id = Some(format!("fixture-epic-{index}"));
         metadata.held_workers = vec![format!("worker-{index}")];
-        crate::ui::factory::SessionManager::new()
-            .save_metadata(&metadata)
-            .unwrap();
+        SessionManager::new().save_metadata(&metadata).unwrap();
     }
     let report = OrdinaryBindingClient::new(&endpoint, "ordinary-fixture-user")
         .unwrap()
@@ -359,7 +357,6 @@ fn cas_9021_ordinary_http_invocation_is_bound_to_local_drain_and_server_receipt(
 
 #[test]
 fn dead_runtime_gui_endpoints_are_scoped_cas_0700() {
-    use crate::ui::factory::{SessionManager, create_metadata, gui_socket_path};
     use std::os::unix::net::UnixListener;
 
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -397,7 +394,7 @@ fn dead_runtime_gui_endpoints_are_scoped_cas_0700() {
         if recorded {
             SessionManager::new().save_metadata(&metadata).unwrap();
         } else {
-            let _ = std::fs::remove_file(crate::ui::factory::metadata_path(name));
+            let _ = std::fs::remove_file(metadata_path(name));
         }
         for endpoint in endpoints {
             let held = *endpoint == Some(true);
@@ -467,24 +464,20 @@ fn cas_9021_old_or_unknown_actual_runtime_preflight_sends_zero_post() {
     assert!(matches!(old.outcome, RepairOutcome::Blocked));
     let old_error = old.error.unwrap();
     assert!(old_error.contains("lacks"), "{old_error}");
-    let metadata_path = crate::ui::factory::metadata_path("bind-fx");
-    let mut metadata: crate::ui::factory::SessionMetadata =
+    let metadata_path = metadata_path("bind-fx");
+    let mut metadata: SessionMetadata =
         serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
     metadata.daemon_build_hash = None;
-    crate::ui::factory::SessionManager::new()
-        .save_metadata(&metadata)
-        .unwrap();
+    SessionManager::new().save_metadata(&metadata).unwrap();
     let unknown = client.repair(&root, &scope).unwrap();
     assert!(matches!(unknown.outcome, RepairOutcome::Blocked));
     assert!(unknown.error.unwrap().contains("build"));
     metadata.daemon_build_hash = Some(option_env!("CAS_GIT_HASH").unwrap_or("unknown").into());
     metadata.daemon_pid_starttime = metadata.daemon_pid_starttime.map(|value| value + 1);
-    crate::ui::factory::SessionManager::new()
-        .save_metadata(&metadata)
-        .unwrap();
+    SessionManager::new().save_metadata(&metadata).unwrap();
     // The earlier runtime thread exited. Keep a real listener held here:
     // a stale PID with a refused endpoint is now intentionally skipped.
-    let socket = crate::ui::factory::gui_socket_path("bind-fx");
+    let socket = gui_socket_path("bind-fx");
     std::fs::remove_file(&socket).unwrap();
     let _held = std::os::unix::net::UnixListener::bind(socket).unwrap();
     let stale = client.repair(&root, &scope).unwrap();

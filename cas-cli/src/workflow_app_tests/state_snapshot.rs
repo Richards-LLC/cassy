@@ -4,6 +4,7 @@ use crate::state_snapshot::*;
 use crate::types::{AgentRole, AgentStatus, TaskStatus};
 use crate::{harness_policy, store};
 use anyhow::Context;
+use fs2::FileExt;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};

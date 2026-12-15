@@ -1,5 +1,7 @@
 //! cas-4491f (factory loop v2 C2c): the relays and the director-prompt
 //! inject read and write nothing on the loop.
+use super::test_mcp_hooks::TEST_HOOKS;
+use super::super::mcp_hooks::{DeathRelay, UsageLimitEvidence};
 use super::super::imports::*;
 use super::director_refresh::DirectorRefresh;
 use cas_store::{lane_guard, wait_budget};
@@ -507,7 +509,7 @@ async fn c4491f_late_relay_read_is_ignored_and_its_rerun_reports() {
     assert!(relays.submit_read(&mut daemon.queue_jobs, Relay::UsageLimit, move || {
         let _ = wait.recv();
         RelayOutput::WorkerAvailabilityRead {
-            usage_limits: vec![("late".into(), "late".into(), crate::mcp::tools::service::factory_ops::UsageLimitEvidence::Unavailable)],
+            usage_limits: vec![("late".into(), "late".into(), UsageLimitEvidence::Unavailable)],
             disconnected: vec![],
         }
     }));
@@ -517,7 +519,7 @@ async fn c4491f_late_relay_read_is_ignored_and_its_rerun_reports() {
     assert!(
         relays.submit_read(&mut daemon.queue_jobs, Relay::UsageLimit, || {
             RelayOutput::WorkerAvailabilityRead {
-                usage_limits: vec![("rerun".into(), "rerun".into(), crate::mcp::tools::service::factory_ops::UsageLimitEvidence::Unavailable)],
+                usage_limits: vec![("rerun".into(), "rerun".into(), UsageLimitEvidence::Unavailable)],
                 disconnected: vec![],
             }
         }),
@@ -742,7 +744,6 @@ fn c4491f_unread_assignment_is_checked_before_it_is_delivered() {
 /// quotes an assignment whose task is now closed.
 #[test]
 fn cas_b2da7_recovered_assignment_surfaces_at_turn_start() {
-    use crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox;
     use cas_store::QueueOrigin;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "provision-test");
@@ -830,12 +831,12 @@ fn cas_b2da7_recovered_assignment_surfaces_at_turn_start() {
         | cas_store::EnqueueIdempotentResult::AlreadyExists(id) => id,
     };
     assert!(!queue.is_abandonment_recovery(spoof).unwrap());
-    let hook = crate::hooks::HookInput {
+    let hook = cas_core::hooks::types::HookInput {
         session_id: "recovery-turn".into(),
         agent_role: Some("worker".into()),
         ..Default::default()
     };
-    let rendered = surface_factory_inbox(Some(&cas_dir), &hook).unwrap_or_default();
+    let rendered = (TEST_HOOKS.surface_factory_inbox)(Some(&cas_dir), &hook).unwrap_or_default();
     assert!(
         rendered.contains(&recovered.prompt),
         "whole recovered body must reach the turn: {rendered}"
@@ -1248,7 +1249,7 @@ async fn cas_ff42_crash_stale_mark_writes_nothing_inside_the_enforced_step() {
             relay_worker(),
             "exited with code 1",
             None,
-            crate::mcp::tools::service::orphan_recovery::DeathRelay::Deferred,
+            DeathRelay::Deferred,
             Some(at),
             None,
         );
@@ -1289,7 +1290,7 @@ async fn cas_ff42_inline_death_record_trips_the_enforced_step() {
         Some("w-1"),
         "exited with code 1",
         None,
-        crate::mcp::tools::service::orphan_recovery::DeathRelay::Deferred,
+        DeathRelay::Deferred,
         None,
     );
 }
@@ -1314,7 +1315,7 @@ async fn cas_ff42_a_panicked_death_record_does_not_hold_its_exit_forever() {
         relay_worker(),
         "exited with code 1",
         None,
-        crate::mcp::tools::service::orphan_recovery::DeathRelay::Deferred,
+        DeathRelay::Deferred,
         Some(at),
         None,
     );
@@ -1443,7 +1444,7 @@ async fn cas_58a3_an_exit_waits_for_its_crash_cleanup_before_it_is_relayed() {
         relay_worker(),
         "exited with code 1",
         None,
-        crate::mcp::tools::service::orphan_recovery::DeathRelay::Deferred,
+        DeathRelay::Deferred,
         Some(at),
         Some(cleanup),
     );
@@ -1845,10 +1846,10 @@ async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     // production retry owner, with no injected retry closure or readiness flag.
     if let Some(root) = std::env::var_os("CAS_5F88_REQUESTER_ROOT") {
         let root = std::path::PathBuf::from(root);
-        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-        let task = core.open_task_store().unwrap().get("cas-5f88-close").unwrap();
+        let core = (TEST_HOOKS.core)(root.clone());
+        let task = (TEST_HOOKS.open_task_store)(&core).unwrap().get("cas-5f88-close").unwrap();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
-        crate::mcp::tools::core::workflow::premerge_verification::launch_automatic_verifier(
+        (TEST_HOOKS.launch_automatic_verifier)(
             &core, &task, &dispatch,
         ).unwrap().expect("factory launch retry owner").join().unwrap();
         panic!("the requester must be killed during its retry");

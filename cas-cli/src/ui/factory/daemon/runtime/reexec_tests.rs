@@ -1,4 +1,5 @@
 //! Refusal must leave the running session's handles and terminal untouched.
+use super::test_mcp_hooks::TEST_HOOKS;
 use super::provisioning_tests::daemon;
 use cas_mux::{Pane, PaneKind, Pty, PtyConfig, SupervisorCli};
 use std::os::fd::AsRawFd;
@@ -356,7 +357,7 @@ fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let wire_receipt = crate::cli::factory::reexec::request("provision-test", &wrapper)
+        let wire_receipt = (TEST_HOOKS.reexec)("provision-test", &wrapper)
             .unwrap_or_else(|error| {
                 let _ = child.kill();
                 let _ = child.wait();

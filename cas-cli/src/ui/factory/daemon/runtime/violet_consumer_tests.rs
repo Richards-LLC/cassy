@@ -12,7 +12,7 @@ fn live_session(name: &str) -> SessionMetadata {
         None,
         None,
     );
-    metadata.daemon_pid_starttime = crate::mcp::daemon::read_pid_starttime(pid);
+    metadata.daemon_pid_starttime = cas_runtime::process_liveness::read_pid_starttime(pid);
     metadata.daemon_build_hash = Some("abc1234".into());
     metadata
 }

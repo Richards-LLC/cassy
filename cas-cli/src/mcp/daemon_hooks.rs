@@ -161,3 +161,142 @@ impl DaemonMcpHooks for Application {
         super::install_proxy_policy(engine, config).await
     }
 }
+
+#[cfg(test)]
+mod test_bindings {
+    use super::*;
+    use crate::hooks::handlers::{self, handlers_middle::factory_inbox};
+    use crate::mcp::{CasCore, CasService, tools::TaskNotesRequest};
+    use crate::ui::factory::daemon::runtime::test_mcp_hooks::{
+        DaemonTestMcpHooks, TestApp, TestCallbacks, ToolResult,
+    };
+    use cas_mcp::types::{
+        CoordinationRequest, FactoryRequest, TaskRequest, VerificationAddRequest,
+    };
+    use rmcp::handler::server::wrapper::Parameters;
+
+    impl DaemonTestMcpHooks for TestApp {
+        type Core = CasCore;
+        type Service = CasService;
+        type NotesRequest = TaskNotesRequest;
+        type LifecycleTransition = supervisor_push::LifecycleTransition;
+        type LifecyclePushResult = supervisor_push::LifecyclePushResult;
+        type Observation = worker_liveness::Observation;
+        type SessionInfo = crate::cli::statusline::SessionInfo;
+
+        const CALLBACKS: TestCallbacks<Self> = TestCallbacks {
+            core: |root| CasCore::with_daemon(root, None, None),
+            set_agent_id: CasCore::set_agent_id_for_testing,
+            service: |core| {
+                CasService::new(
+                    core,
+                    #[cfg(feature = "mcp-proxy")]
+                    None,
+                )
+            },
+            open_agent_store: CasCore::open_agent_store,
+            open_task_store: CasCore::open_task_store,
+            push_task_lifecycle: CasCore::push_task_lifecycle,
+            return_rejected_merged_delivery: CasCore::return_rejected_merged_delivery,
+            launch_automatic_verifier: premerge_verification::launch_automatic_verifier,
+            record_blocker_ask: block_hold::record_blocker_ask,
+            record_supervisor_answer: block_hold::record_supervisor_answer,
+            read_hold: block_hold::read,
+            verification_wait_note: block_hold::verification_wait_note,
+            emit_task_lifecycle_transition: supervisor_push::emit_task_lifecycle_transition,
+            emit_verification_dispatch_handoff: supervisor_push::emit_verification_dispatch_handoff,
+            peer_copy_text: message::peer_copy_text,
+            shutdown_guards: |root, workers| {
+                service::close_continuation::shutdown_guards(root, workers)
+            },
+            worker_observation: |state, evidence| worker_liveness::Observation { state, evidence },
+            worker_context_usage: factory_ops::worker_context_usage,
+            transcript_has_in_flight_tool_call:
+                factory_ops::transcript_evidence::transcript_has_in_flight_tool_call,
+            surface_factory_inbox: factory_inbox::surface_factory_inbox,
+            record_turn_prompt_envelopes: factory_inbox::record_turn_prompt_envelopes,
+            handle_user_prompt_submit: handlers::handle_user_prompt_submit,
+            cleanup_orphaned_tasks: handlers::cleanup_orphaned_tasks,
+            consume_provenance: crate::hooks::delivery_provenance::consume,
+            reexec: crate::cli::factory::reexec::request,
+            parse_claude_code_input: crate::cli::statusline::parse_claude_code_input,
+            idle_hub: |session, name, root, daemon_port, now, origin, endpoint| {
+                use crate::hub::*;
+                use std::sync::Arc;
+                let hub_root = HubRuntimePaths::default_for_user().unwrap();
+                let relay_token =
+                    crate::ui::factory::relay_token::mint(hub_root.root(), session).unwrap();
+                let auth = AuthStore::open(hub_root.root(), "idle-hub").unwrap();
+                let scopes = [Scope::PaneRead, Scope::PaneInput, Scope::MessageSend];
+                let invite = auth
+                    .mint_pairing(origin, scopes.iter().cloned().collect(), now)
+                    .unwrap();
+                let credential = auth
+                    .exchange_pairing(
+                        PairingExchange::test_fixture(
+                            invite.token,
+                            "idle-hub",
+                            origin,
+                            scopes.into_iter().collect(),
+                        ),
+                        now,
+                    )
+                    .unwrap();
+                let mut context = AuthContext::test_fixture(
+                    &credential.device_id,
+                    origin,
+                    credential.scopes.clone(),
+                );
+                context.credential_id = credential.credential_id.clone();
+                auth.acquire_lease(&context, session, now).unwrap();
+                let ticket = auth
+                    .issue_ws_ticket(&context, session, endpoint, now)
+                    .unwrap();
+                let mut projected = fixture_session(session);
+                projected.supervisor = name.to_owned();
+                projected.project_dir = Some(root.to_string_lossy().into_owned());
+                projected.ws_port = Some(daemon_port);
+                let events = MachineEventBus::new(16);
+                let app = router(
+                    HubState::new(
+                        SessionCatalog::new(RecordingReadModel::with_sessions(vec![projected])),
+                        Arc::new(PreAuthAuthorizer),
+                        MachineIdentity {
+                            id: "idle-hub".into(),
+                        },
+                        DaemonConnector::new(SessionMultiplexer::new(8), events.clone()),
+                        events,
+                    )
+                    .with_auth(auth)
+                    .with_effective_origin(origin),
+                );
+                (relay_token, ticket.ticket, app)
+            },
+        };
+
+        async fn coordination(
+            service: &CasService,
+            request: Parameters<CoordinationRequest>,
+        ) -> ToolResult {
+            service.coordination(request).await
+        }
+        async fn task(service: &CasService, request: Parameters<TaskRequest>) -> ToolResult {
+            service.task(request).await
+        }
+        async fn factory_request(
+            service: &CasService,
+            request: Parameters<FactoryRequest>,
+        ) -> ToolResult {
+            service.factory_request(request).await
+        }
+        async fn task_notes(core: &CasCore, request: Parameters<TaskNotesRequest>) -> ToolResult {
+            core.cas_task_notes(request).await
+        }
+        async fn verification_add(
+            core: &CasCore,
+            request: Parameters<VerificationAddRequest>,
+        ) -> ToolResult {
+            core.cas_verification_add(request).await
+        }
+    }
+}

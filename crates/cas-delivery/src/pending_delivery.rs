@@ -19,7 +19,7 @@ pub trait DeliveryHooks {
         &self,
         repo: &Path,
         branch: &str,
-        matches: impl Fn(&str, &str) -> bool,
+        matches: &dyn Fn(&str, &str) -> bool,
     ) -> bool;
 }
 
@@ -97,7 +97,7 @@ pub fn pending_branch<'task>(
     }
 
     Application
-        .has_open_pull(&repo, branch, |head_branch, head| {
+        .has_open_pull(&repo, branch, &|head_branch, head| {
             head_branch == branch && (head == anchor || (unmerged && on_delivery(head)))
         })
         .then_some(branch)

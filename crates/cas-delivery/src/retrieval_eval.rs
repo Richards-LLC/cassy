@@ -109,7 +109,7 @@ use crate::host::Application;
 
 pub trait RetrievalHooks {
     fn build_context(&self, input: &HookInput, limit: usize, root: &Path) -> crate::Result<String>;
-    fn open_scorer(&self, root: &Path) -> crate::Result<impl ContextScorer + 'static>;
+    fn open_scorer(&self, root: &Path) -> crate::Result<Box<dyn ContextScorer>>;
     fn session_stores<'a>(&self, root: &Path, input: &HookInput) -> ContextStores<'a>;
     fn contextual_overlap_bonus(&self, entry: &Entry, query: &str) -> f32;
 }
@@ -979,7 +979,7 @@ impl<'a> ProductionRunner<'a> {
         let scorer = Application
             .open_scorer(corpus.cas_dir())
             .map_err(|e| EvalError::Store(format!("open scorer: {e}")))?;
-        Self::with_scorer(corpus, Box::new(scorer))
+        Self::with_scorer(corpus, scorer)
     }
 
     /// The same wiring with one scorer configuration swapped in.

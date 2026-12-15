@@ -85,7 +85,9 @@ fn project_hold_is_first_and_hides_ready_tasks_at_session_start() {
         "{context}"
     );
     std::fs::remove_file(root.join("operator/project-hold.json")).unwrap();
-    let restored = Application.build_context(&input, 5, &root).unwrap();
+    let restored = crate::ops::delivery_host::Host
+        .build_context(&input, 5, &root)
+        .unwrap();
     assert!(restored.contains("ready hold probe"), "{restored}");
 }
 

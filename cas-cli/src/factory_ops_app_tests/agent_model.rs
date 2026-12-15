@@ -1,7 +1,7 @@
 //! Hook-driven native model observation (moved from `cas_factory_ops::agent_model`).
 
+use crate::delivery_app_tests::project_hold::ProjectHoldHooks;
 use crate::factory_build_routing::Application;
-use crate::project_hold_tests::ProjectHoldHooks;
 
 #[test]
 fn session_start_records_native_model_over_launch_default() {

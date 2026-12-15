@@ -1,5 +1,6 @@
 //! Worker git and PR status collection and formatting.
 
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::transcript_evidence::transcript_mtime_age;

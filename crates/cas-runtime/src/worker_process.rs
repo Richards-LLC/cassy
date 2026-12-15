@@ -554,7 +554,8 @@ fn command_excerpt(command: &str) -> String {
     excerpt
 }
 
-fn claude_config_root(account_dir: Option<&str>) -> Option<PathBuf> {
+/// Resolve the Claude config root for worker permission and recovery evidence.
+pub fn claude_config_root(account_dir: Option<&str>) -> Option<PathBuf> {
     let expand_home = |value: &str| {
         value.strip_prefix("~/").map_or_else(
             || PathBuf::from(value),

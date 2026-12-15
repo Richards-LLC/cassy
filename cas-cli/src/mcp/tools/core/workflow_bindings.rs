@@ -84,7 +84,6 @@ impl FactoryWorktreeCleanup for NativeFactoryWorktreeCleanup {
 pub(super) mod test_fixtures {
     pub(in crate::mcp::tools::core) use crate::ui::factory::daemon::runtime::lifecycle::DISPATCH_CEILING;
     pub(in crate::mcp::tools::core) use crate::ui::factory::daemon::runtime::teams::TeamsManager;
-    #[cfg(target_os = "linux")]
     pub(in crate::mcp::tools::core) use crate::ui::factory::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,

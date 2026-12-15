@@ -5,6 +5,18 @@ use super::factory::{OperatorReplyPayload, OperatorTurnKind, SessionManager, val
 use crate::mcp::tools::service::agent_search_system::message::delivery::{
     MessageDelivery, ReceiptPolicy,
 };
+use crate::mcp::tools::service::{Application, ServiceUiHooks};
+
+impl ServiceUiHooks for Application {
+    type OperatorKind = OperatorTurnKind;
+
+    const MESSAGES: &'static FactoryMessages = &FACTORY_MESSAGES;
+    const RECEIPT_POLICY: ReceiptPolicy = self::RECEIPT_POLICY;
+
+    fn record_supervisor_mcp_call() {
+        super::factory::record_supervisor_mcp_call();
+    }
+}
 
 pub(crate) type FactoryMessages = MessageDelivery<OperatorTurnKind>;
 

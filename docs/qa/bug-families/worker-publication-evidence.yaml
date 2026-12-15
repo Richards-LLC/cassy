@@ -1,0 +1,6 @@
+title: Worker publication requires observed delivery evidence
+statement: A recorded worker branch does not establish publication or successful CI; the Commander trail requires matching branch, delivery SHA, target, cycle and current-start evidence.
+found: GitHub issue 2928 and owner HTTPS refusal on macOS
+fixed_by: [cas-0cd59]
+tasks: [cas-0cd59]
+journeys: [HUB-J26]

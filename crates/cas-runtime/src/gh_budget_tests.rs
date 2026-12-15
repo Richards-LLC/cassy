@@ -169,3 +169,56 @@ echo '{{}}'
     let usage = usage(Duration::from_secs(60), 10);
     assert_eq!((usage.total, usage.refused), (sent(), 3));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_anonymous_graphql_refusal_holds_nothing_and_authenticated_rest_still_runs_cas_5f03() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("CAS_TEST_GH_BUDGET", "1");
+    // Prowl replay, Dec 15: `gh` held no credential, so GitHub answered the
+    // GraphQL issue sync with its anonymous refusal while core showed 57/60.
+    let now = 1_797_355_000_u64;
+    env.set("CAS_TEST_GH_BUDGET_NOW", now.to_string());
+    let dir = tempfile::tempdir().unwrap();
+    let (stub, calls, auth) = (dir.path().join("gh"), dir.path().join("calls"), dir.path().join("AUTH"));
+    let script = r#"#!/bin/sh
+echo "$1 $2" >> '@CALLS@'
+case "$1 $2" in
+'api rate_limit')
+    if [ -e '@AUTH@' ]; then
+        echo '{"resources":{"core":{"limit":5000,"remaining":4990,"reset":@RESET@},"graphql":{"limit":5000,"remaining":0,"reset":@RESET@}}}'
+    else
+        echo '{"resources":{"core":{"limit":60,"remaining":57,"reset":@RESET@},"graphql":{"limit":0,"remaining":0,"reset":@RESET@}}}'
+    fi
+    exit 0 ;;
+'api graphql') echo 'gh: API rate limit exceeded for 203.0.113.7. (HTTP 403)' >&2; exit 1 ;;
+esac
+echo '{"total_count":0,"check_runs":[]}'
+"#;
+    let script = script
+        .replace("@CALLS@", &calls.display().to_string())
+        .replace("@AUTH@", &auth.display().to_string())
+        .replace("@RESET@", &(now + 1800).to_string());
+    crate::test_paths::warm_stub(&stub, &script);
+    let sent = || std::fs::read_to_string(&calls).unwrap_or_default().lines().count();
+    let issues = "query=query{repository(owner:\"o\",name:\"r\"){issues(first:100){nodes{number}}}}";
+    let check_runs = ["api", "repos/o/r/commits/0123456789abcdef/check-runs"];
+
+    let refused = gh(&stub, &["api", "graphql", "-f", issues]);
+    assert!(!refused.status.success());
+    assert!(local_refusal(&refused).is_none(), "GitHub refused it, Cassy did not");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("GH_TOKEN") && !stderr.contains("203.0.113.7"), "{stderr}");
+    assert!(!names_rate_limit(&stderr), "a missing credential is not a quota: {stderr}");
+    assert_eq!((backoff_remaining(), backoff_cause()), (None, None), "an anonymous allowance arms no machine-wide hold");
+    assert!(remembered_core_budget().is_none(), "the anonymous 57/60 is never named as the user's quota");
+    assert!(gh(&stub, &check_runs).status.success());
+    assert_eq!(sent(), 3, "REST CI still reaches GitHub");
+
+    std::fs::write(&auth, "").unwrap();
+    assert!(local_refusal(&gh(&stub, &["api", "graphql", "-f", issues])).is_some());
+    let cause = backoff_cause().expect("an authenticated limit holds its own quota");
+    assert_eq!((cause.limit, cause.class.as_str()), (Limit::GraphQl, "api graphql repository.issues"));
+    assert!(gh(&stub, &check_runs).status.success(), "a spent GraphQL quota leaves REST CI");
+    assert_eq!(sent(), 6);
+}

@@ -631,7 +631,7 @@ impl CasCore {
                         existing.expire_if_superseded(Utc::now());
                         existing.pending_embedding = true;
 
-                        if !store
+                        let Some((updated_at, merged)) = store
                             .update_if_unmodified(&existing, expected)
                             .map_err(|e| McpError {
                                 code: ErrorCode::INTERNAL_ERROR,
@@ -640,7 +640,7 @@ impl CasCore {
                                 )),
                                 data: None,
                             })?
-                        {
+                        else {
                             let actual =
                                 store.recent_timestamp(&existing).map_err(|e| McpError {
                                     code: ErrorCode::INTERNAL_ERROR,
@@ -659,30 +659,22 @@ impl CasCore {
                                 "Autofix merge conflict: the overlapping memory changed; reload it and retry.".to_string(),
                                 true,
                             ));
-                        }
+                        };
 
-                        let updated_at =
-                            store.recent_timestamp(&existing).map_err(|e| McpError {
-                                code: ErrorCode::INTERNAL_ERROR,
-                                message: Cow::from(format!(
-                                    "Failed to read merged memory revision: {e}"
-                                )),
-                                data: None,
-                            })?;
                         if let Ok(search) = self.open_search_index() {
-                            let _ = search.index_entry(&existing);
+                            let _ = search.index_entry(&merged);
                         }
                         let response = MemoryRememberResponse::Merged {
-                            slug: existing.id.clone(),
+                            slug: merged.id.clone(),
                             receipt: MemoryMergeReceipt {
-                                merged_into: existing.id.clone(),
+                                merged_into: merged.id.clone(),
                                 expected_updated_at: expected.to_rfc3339(),
                                 updated_at: updated_at.to_rfc3339(),
                             },
                         };
                         return Ok(build_remember_result(
                             &response,
-                            format!("Merged into existing entry: {}", existing.id),
+                            format!("Merged into existing entry: {}", merged.id),
                             false,
                         ));
                     }
@@ -1063,7 +1055,7 @@ impl CasCore {
         let store = self.open_store()?;
 
         // Fetch more to account for visibility and branch filtering.
-        let all_entries = store.recent(req.n * 3).map_err(|e| McpError {
+        let all_entries = store.recent_ranked(req.n * 3).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to get recent: {e}")),
             data: None,
@@ -1080,8 +1072,8 @@ impl CasCore {
         let current_branch = self.current_worktree_branch();
         let entries: Vec<_> = all_entries
             .into_iter()
-            .filter(|entry| recall.legacy_visible(entry))
-            .filter(|e| {
+            .filter(|(_, entry)| recall.legacy_visible(entry))
+            .filter(|(_, e)| {
                 match (&current_branch, &e.branch) {
                     // In a worktree: show entries from this branch or unscoped entries
                     (Some(cb), Some(eb)) => cb == eb,
@@ -1101,12 +1093,7 @@ impl CasCore {
             "Recent entries ({}):\nordered_by: recent_at desc, id desc\n\n",
             entries.len()
         );
-        for entry in entries {
-            let recent_at = store.recent_timestamp(&entry).map_err(|e| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!("Failed to get recent timestamp: {e}")),
-                data: None,
-            })?;
+        for (recent_at, entry) in entries {
             let branch_indicator = entry
                 .branch
                 .as_ref()
@@ -1115,7 +1102,8 @@ impl CasCore {
             output.push_str(&format!(
                 "- [{}] {}{} {}\n",
                 entry.id,
-                recent_at.format("%Y-%m-%d %H:%M"),
+                // The exact ranking key, so equal times visibly tie on id.
+                recent_at.to_rfc3339(),
                 branch_indicator,
                 entry.preview(50)
             ));

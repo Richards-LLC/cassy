@@ -231,6 +231,18 @@ common directory. Confirm the real receipt matches the tip and base and any requ
 exists. The worker then pushes its own ref explicitly with `git push origin <owned-branch>` (no
 `-u`). Do not copy receipts, bypass checks or weaken the sandbox.
 
+If the owner cannot authenticate Git inside its harness sandbox, fast-row proof does
+not solve that authentication failure. Use a normally registered, assigned worker
+whose existing Git authentication works (the macOS Codex owner route has been
+exercised), with a separate task-bound branch and the original commits' authorship
+preserved. Keep the original branch intact. The new owner starts the task and
+publishes its own branch through normal checks; supervisors never impersonate a
+worker or copy credentials. A dry-run proves authentication and hooks only, not
+publication. Commander reports push evidence only after park observes the exact
+branch and delivery SHA on live origin at park or anchor advance; missing or stale
+observations stay unreported. CI green uses confirmed source-SHA evidence for that
+current delivery, independently of its later merge commit.
+
 ### Build guard thresholds
 
 | Config key | Default | Meaning |

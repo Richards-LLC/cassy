@@ -39,6 +39,32 @@ impl SqliteStore {
         }
         Ok(())
     }
+    /// Acknowledge entries as `indexed` holds them. A row whose indexed fields
+    /// changed after it was read stays pending. `indexed_at` never ends behind
+    /// `updated_at`, so a future-dated revision leaves the queue.
+    pub(crate) fn store_mark_entries_indexed(&self, indexed: &[Entry]) -> Result<()> {
+        if indexed.is_empty() {
+            return Ok(());
+        }
+        crate::shared_db::with_write_retry(|| {
+            let conn = crate::shared_db::lock_connection(&self.conn)?;
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            let now = Utc::now().to_rfc3339();
+            for entry in indexed {
+                let unchanged = Self::stored_entry(&tx, &entry.id)?
+                    .is_some_and(|(_, stored)| !Self::edited_fields_differ(&stored, entry));
+                if unchanged {
+                    tx.execute(
+                        "UPDATE entries SET indexed_at = MAX(?1, COALESCE(updated_at, ?1))
+                         WHERE id = ?2",
+                        params![now, entry.id],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
     pub(crate) fn store_mark_indexed_batch(&self, ids: &[&str]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());

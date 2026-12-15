@@ -691,10 +691,15 @@ export class ConversationView {
         && (!this.following || !layoutChanged);
       if (readerLeftTail) {
         this.following = false;
+        // cas-239c: Jump to latest takes its row from the thread's height. After
+        // a short scroll up from the tail, keep what sat on the bottom edge (a
+        // table's Copy row) in view instead of sliding it under that row.
+        const anchorBottom = this.jump.hidden && scrollTop > 0 && this.scrolledTo - scrollTop < height;
         this.jump.hidden = false;
+        if (anchorBottom) this.element.scrollTop = scrollTop + height - this.element.clientHeight;
         this.lastHeight = this.element.clientHeight;
         this.lastContentHeight = this.element.scrollHeight;
-        this.scrolledTo = scrollTop;
+        this.scrolledTo = this.element.scrollTop;
         if (this.focusMoved && !this.shows(this.focusMoved)) this.focusMoved = undefined;
         this.notePlace();
         this.scrollWindow(true);
@@ -2206,6 +2211,8 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
         appendInline(document, cell, text);
         cell.dataset.align = alignments[index]!;
         if (evidenceColumns[index]) cell.classList.add("evi-number");
+        // cas-239c: a one-token identifier in the first column (cas-239c, hub-web) never splits at its hyphen.
+        else if (index === 0 && /^\S{1,32}$/.test(plainTextMarkdown(text).trim())) cell.classList.add("evi-id");
         const tone = head ? undefined : cellTone(plainTextMarkdown(text)); if (tone) { cell.classList.add(tone); cell.dataset.testid = tone; }
         line.append(cell);
       }

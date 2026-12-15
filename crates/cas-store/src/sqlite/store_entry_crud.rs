@@ -4,8 +4,14 @@ use crate::event_store::record_event_with_conn;
 use crate::sqlite::{ENTRIES_RULES_SCHEMA, SqliteStore};
 use crate::tracing::{DevTracer, TraceTimer};
 use cas_types::{Entry, Event, EventEntityType, EventType, Scope};
-use chrono::Utc;
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{OptionalExtension, params};
+
+const ENTRY_COLUMNS: &str = "id, type, tags, created, content, title, helpful_count,
+     harmful_count, last_accessed, archived, session_id, source_tool,
+     pending_extraction, observation_type, stability, access_count,
+     raw_content, compressed, memory_tier, importance, valid_from, valid_until, review_after, last_reviewed, pending_embedding,
+     belief_type, confidence, domain, branch, scope, team_id, share, source_ids, origin_project";
 
 impl SqliteStore {
     pub(crate) fn store_init(&self) -> Result<()> {
@@ -168,7 +174,13 @@ impl SqliteStore {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            let now = Utc::now().to_rfc3339();
+            // Only an edit moves the revision. Maintenance (decay, access,
+            // feedback, review, tier, sync metadata) keeps it, so a sweep cannot
+            // promote old memories in `recent` (GH #2919). Every write moves
+            // changed_at, the clock cloud conflict resolution compares.
+            let revision = Self::stored_entry(&tx, &entry.id)?
+                .filter(|(_, current)| Self::edited_fields_differ(current, entry))
+                .map(|(prior, _)| Self::next_revision(prior).to_rfc3339());
             let result = tx.execute(
             "UPDATE entries SET type = ?1, tags = ?2, content = ?3, title = ?4,
              helpful_count = ?5, harmful_count = ?6, last_accessed = ?7, archived = ?8,
@@ -176,8 +188,9 @@ impl SqliteStore {
              stability = ?13, access_count = ?14, raw_content = ?15, compressed = ?16,
              memory_tier = ?17, importance = ?18, valid_from = ?19, valid_until = ?20, review_after = ?21,
              last_reviewed = ?22, pending_embedding = ?23, belief_type = ?24, confidence = ?25, domain = ?26, branch = ?27,
-             updated_at = ?28, scope = ?29, share = ?30, source_ids = ?31,
-             origin_project = COALESCE(?33, origin_project)
+             updated_at = COALESCE(?28, updated_at), scope = ?29, share = ?30, source_ids = ?31,
+             indexed_at = CASE WHEN ?28 IS NULL THEN indexed_at END,
+             origin_project = COALESCE(?33, origin_project), changed_at = ?34
              WHERE id = ?32",
             params![
                 entry.entry_type.to_string(),
@@ -207,12 +220,13 @@ impl SqliteStore {
                 entry.confidence,
                 entry.domain,
                 entry.branch,
-                now, // updated_at = current time on update
+                revision,
                 entry.scope.to_string(),
                 entry.share.as_ref().map(|s| s.to_string()),
                 Self::source_ids_to_string(&entry.source_ids),
                 entry.id,
                 entry.origin_project.as_ref(),
+                Utc::now().to_rfc3339(),
             ],
         );
 
@@ -244,23 +258,63 @@ impl SqliteStore {
         }) // with_write_retry
     }
 
+    /// Whether `next` writes anything beyond maintenance metadata: feedback,
+    /// access, decay, tier, review and pending-work flags. Every other written
+    /// field is an edit, including share, scope and archive changes.
+    pub(super) fn edited_fields_differ(current: &Entry, next: &Entry) -> bool {
+        current.entry_type != next.entry_type
+            || current.tags != next.tags
+            || current.content != next.content
+            || current.title != next.title
+            || current.importance != next.importance
+            || current.valid_from != next.valid_from
+            || current.valid_until != next.valid_until
+            || current.archived != next.archived
+            || current.share != next.share
+            || current.scope != next.scope
+            || current.branch != next.branch
+            || current.source_ids != next.source_ids
+            || current.session_id != next.session_id
+            || current.source_tool != next.source_tool
+            || current.observation_type != next.observation_type
+            || current.raw_content != next.raw_content
+            || current.compressed != next.compressed
+            || current.belief_type != next.belief_type
+            || current.confidence != next.confidence
+            || current.domain != next.domain
+    }
+
     /// Atomically apply the fields used by a memory merge only while the
-    /// lifecycle timestamp observed by the caller still matches. Returning
-    /// `Ok(false)` is a normal optimistic-concurrency conflict.
+    /// revision and archive state observed by the caller still match, and
+    /// return the new revision with the row as written. `None` is a normal
+    /// optimistic-concurrency conflict.
     pub(crate) fn store_update_if_unmodified(
         &self,
         entry: &Entry,
-        expected_updated_at: chrono::DateTime<Utc>,
-    ) -> Result<bool> {
+        expected_updated_at: DateTime<Utc>,
+    ) -> Result<Option<(DateTime<Utc>, Entry)>> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            let rows = tx.execute(
+            let prior = tx
+                .query_row(
+                    "SELECT created, updated_at, archived FROM entries WHERE id = ?",
+                    params![entry.id],
+                    |row| Ok((Self::row_revision(row, 0, 1)?, row.get::<_, bool>(2)?)),
+                )
+                .optional()?;
+            let Some((prior, archived)) = prior else {
+                return Ok(None);
+            };
+            if prior != expected_updated_at || archived != entry.archived {
+                return Ok(None);
+            }
+            let revision = Self::next_revision(prior);
+            tx.execute(
                 "UPDATE entries SET type = ?1, tags = ?2, content = ?3, title = ?4,
                  importance = ?5, valid_from = ?6, valid_until = ?7,
-                 pending_embedding = 1, updated_at = ?8
-                 WHERE id = ?9
-                   AND MAX(created, COALESCE(updated_at, created)) = ?10",
+                 pending_embedding = 1, updated_at = ?8, indexed_at = NULL
+                 WHERE id = ?9",
                 params![
                     entry.entry_type.to_string(),
                     Self::tags_to_string(&entry.tags),
@@ -269,14 +323,55 @@ impl SqliteStore {
                     entry.importance,
                     entry.valid_from.map(|t| t.to_rfc3339()),
                     entry.valid_until.map(|t| t.to_rfc3339()),
-                    Utc::now().to_rfc3339(),
+                    revision.to_rfc3339(),
                     entry.id,
-                    expected_updated_at.to_rfc3339(),
                 ],
             )?;
+            let persisted = tx.query_row(
+                &format!("SELECT {ENTRY_COLUMNS} FROM entries WHERE id = ?"),
+                params![entry.id],
+                Self::row_to_entry,
+            )?;
             tx.commit()?;
-            Ok(rows == 1)
+            Ok(Some((revision, persisted)))
         })
+    }
+
+    /// The stored entry with its revision, read on `conn` so a caller can act
+    /// on that exact row inside its own transaction.
+    pub fn stored_entry(
+        conn: &rusqlite::Connection,
+        id: &str,
+    ) -> rusqlite::Result<Option<(DateTime<Utc>, Entry)>> {
+        conn.query_row(
+            &format!("SELECT {ENTRY_COLUMNS}, updated_at FROM entries WHERE id = ?"),
+            params![id],
+            |row| Ok((Self::row_revision(row, 3, 34)?, Self::row_to_entry(row)?)),
+        )
+        .optional()
+    }
+
+    /// The instant `recent` ranks a row by and a conditional edit compares:
+    /// the later of its creation and its last edit. Parsed rather than
+    /// compared as text, so mixed RFC3339 encodings order chronologically.
+    fn row_revision(
+        row: &rusqlite::Row,
+        created: usize,
+        updated_at: usize,
+    ) -> rusqlite::Result<DateTime<Utc>> {
+        let created = Self::parse_datetime(&row.get::<_, String>(created)?)
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
+        let updated_at = row.get::<_, Option<String>>(updated_at)?;
+        Ok(updated_at
+            .as_deref()
+            .and_then(Self::parse_datetime)
+            .map_or(created, |edited| edited.max(created)))
+    }
+
+    /// The revision an edit writes: now, or just past the prior revision when
+    /// that is ahead of this clock, so a stale caller always sees the change.
+    fn next_revision(prior: DateTime<Utc>) -> DateTime<Utc> {
+        Utc::now().max(prior + Duration::microseconds(1))
     }
     pub(crate) fn store_delete(&self, id: &str) -> Result<()> {
         let timer = TraceTimer::new();
@@ -391,35 +486,56 @@ impl SqliteStore {
         Ok(entries)
     }
 
-    pub(crate) fn store_recent(&self, n: usize) -> Result<Vec<Entry>> {
+    /// Rank every active row by its parsed revision, newest first with ties
+    /// by id, before taking `n`; both reads share one snapshot.
+    pub(crate) fn store_recent_ranked(&self, n: usize) -> Result<Vec<(DateTime<Utc>, Entry)>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT id, type, tags, created, content, title, helpful_count,
-             harmful_count, last_accessed, archived, session_id, source_tool,
-             pending_extraction, observation_type, stability, access_count,
-             raw_content, compressed, memory_tier, importance, valid_from, valid_until, review_after, last_reviewed, pending_embedding,
-             belief_type, confidence, domain, branch, scope, team_id, share, source_ids, origin_project
-             FROM entries
-             WHERE archived = 0
-             ORDER BY MAX(created, COALESCE(updated_at, created)) DESC, id DESC
-             LIMIT ?",
-        )?;
-
-        let entries = stmt
-            .query_map(params![n as i64], Self::row_to_entry)?
+        let tx = conn.unchecked_transaction()?;
+        let mut ranked = tx
+            .prepare_cached("SELECT id, created, updated_at FROM entries WHERE archived = 0")?
+            .query_map([], |row| {
+                Ok((Self::row_revision(row, 1, 2)?, row.get::<_, String>(0)?))
+            })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        ranked.sort_unstable_by(|a, b| b.cmp(a));
+        ranked.truncate(n);
 
-        Ok(entries)
+        let mut stmt =
+            tx.prepare_cached(&format!("SELECT {ENTRY_COLUMNS} FROM entries WHERE id = ?"))?;
+        ranked
+            .into_iter()
+            .map(|(revision, id)| -> Result<_> {
+                Ok((revision, stmt.query_row([id], Self::row_to_entry)?))
+            })
+            .collect()
     }
 
-    pub(crate) fn store_recent_timestamp(&self, entry: &Entry) -> Result<chrono::DateTime<Utc>> {
+    pub(crate) fn store_recent_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let timestamp = conn.query_row(
-            "SELECT MAX(created, COALESCE(updated_at, created)) FROM entries WHERE id = ?",
+        Ok(conn.query_row(
+            "SELECT created, updated_at FROM entries WHERE id = ?",
             params![entry.id],
-            |row| row.get::<_, String>(0),
-        )?;
-        Ok(Self::parse_datetime(&timestamp).unwrap_or(entry.created))
+            |row| Self::row_revision(row, 0, 1),
+        )?)
+    }
+
+    /// The later of the row's revision and its last local write of any field.
+    /// Rows last written before changed_at existed keep their revision, which
+    /// every write advanced then.
+    pub(crate) fn store_conflict_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        Ok(conn.query_row(
+            "SELECT created, updated_at, changed_at FROM entries WHERE id = ?",
+            params![entry.id],
+            |row| {
+                let revision = Self::row_revision(row, 0, 1)?;
+                let changed_at = row.get::<_, Option<String>>(2)?;
+                Ok(changed_at
+                    .as_deref()
+                    .and_then(Self::parse_datetime)
+                    .map_or(revision, |changed| changed.max(revision)))
+            },
+        )?)
     }
 
     pub(crate) fn store_archive(&self, id: &str) -> Result<()> {

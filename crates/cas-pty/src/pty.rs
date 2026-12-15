@@ -952,6 +952,73 @@ impl PtyConfig {
         }
     }
 
+    /// Let a Codex supervisor's `cas serve` use the GitHub token its pane
+    /// already holds (cas-5f03). Codex starts `cs` with a curated environment,
+    /// so `gh` worked in the supervisor's shell while merge admission reached
+    /// GitHub anonymously. Only names are added to `cs.env_vars`; the value
+    /// never enters argv. Workers are excluded: their tokens are policy-removed.
+    fn forward_codex_supervisor_github_environment(&mut self) {
+        let role = self.env.iter().rev().find(|(key, _)| key == "CAS_AGENT_ROLE");
+        if role.is_none_or(|(_, role)| role != "supervisor") {
+            return;
+        }
+        let held = |name: &&str| {
+            !self.env_remove.iter().any(|removed| removed == name)
+                && self
+                    .env
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.clone())
+                    .or_else(|| std::env::var(name).ok())
+                    .is_some_and(|value| !value.trim().is_empty())
+        };
+        let tokens: Vec<&str> = ["GH_TOKEN", "GITHUB_TOKEN"].into_iter().filter(held).collect();
+        if tokens.is_empty() {
+            return;
+        }
+        let mut names = self.codex_cs_env_vars();
+        for token in tokens {
+            if !names.iter().any(|name| name == token) {
+                names.push(token.to_string());
+            }
+        }
+        let list: Vec<String> = names
+            .iter()
+            .map(|name| serde_json::to_string(name).expect("serializing an environment name cannot fail"))
+            .collect();
+        self.args.extend(["-c".to_string(), format!("mcp_servers.cs.env_vars=[{}]", list.join(","))]);
+    }
+
+    /// The `cs.env_vars` Codex would use without a new override: this launch's
+    /// last `-c` list, else the nearest project `.codex/config.toml`, else the
+    /// user's. A `-c` list replaces the configured one, so it must carry these.
+    fn codex_cs_env_vars(&self) -> Vec<String> {
+        let listed = |document: &toml::Value| -> Option<Vec<String>> {
+            document.get("mcp_servers")?.get("cs")?.get("env_vars")?.as_array().map(|names| {
+                names.iter().filter_map(|name| name.as_str().map(str::to_string)).collect::<Vec<_>>()
+            })
+        };
+        let parsed = |text: &str| toml::from_str::<toml::Value>(text).ok().and_then(|document| listed(&document));
+        if let Some(arg) = self.args.iter().rev().find(|arg| arg.starts_with("mcp_servers.cs.env_vars=")) {
+            return parsed(arg.as_str()).unwrap_or_default();
+        }
+        let cwd = self.cwd.clone().or_else(|| std::env::current_dir().ok());
+        let codex_home = self
+            .env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "CODEX_HOME")
+            .map(|(_, home)| PathBuf::from(home))
+            .filter(|home| !home.as_os_str().is_empty())
+            .or_else(crate::codex_trust::codex_home);
+        cwd.iter()
+            .flat_map(|cwd| cwd.ancestors().map(|dir| dir.join(".codex").join("config.toml")))
+            .chain(codex_home.map(|home| home.join("config.toml")))
+            .find_map(|path| parsed(std::fs::read_to_string(path).ok()?.as_str()))
+            .unwrap_or_default()
+    }
+
     /// Executable behind the optional `nice` wrapper, without inspecting harness
     /// arguments such as `--model`. Accept short/long adjustment options and `--`;
     /// an incomplete or unknown wrapper option leaves the command as `nice`.
@@ -1427,6 +1494,7 @@ impl PtyConfig {
         // for role="worker"; supervisor stays uncapped.
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
+        push_supervisor_node_path_env(&mut env, role);
         // cas-eb39: share dependency compilation across isolated worktrees
         // without serializing their Cargo target directories.
         push_worker_build_cache_env(&mut env, role);
@@ -1642,6 +1710,7 @@ impl PtyConfig {
         // cas-0bf4: see equivalent comment in `claude()`.
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
+        push_supervisor_node_path_env(&mut env, role);
         // cas-eb39: see equivalent comment in `claude()`.
         push_worker_build_cache_env(&mut env, role);
 
@@ -1785,6 +1854,7 @@ impl PtyConfig {
         push_factory_worker_metadata_env(&mut env, role, factory_worker_cli, model, effort);
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
+        push_supervisor_node_path_env(&mut env, role);
         push_worker_build_cache_env(&mut env, role);
 
         let (agent_name, instructions) = if role == "supervisor" {
@@ -1981,6 +2051,7 @@ impl PtyConfig {
         // cas-0bf4: see equivalent comment in `claude()`.
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
+        push_supervisor_node_path_env(&mut env, role);
         // cas-eb39: see equivalent comment in `claude()`.
         push_worker_build_cache_env(&mut env, role);
 
@@ -2083,6 +2154,7 @@ impl PtyConfig {
         push_factory_worker_metadata_env(&mut env, role, factory_worker_cli, model, effort);
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
+        push_supervisor_node_path_env(&mut env, role);
         push_worker_build_cache_env(&mut env, role);
 
         let (model, effort) = agy_model_effort(
@@ -2412,6 +2484,79 @@ fn push_local_bin_path_env_with(
     if let Ok(joined) = std::env::join_paths(paths) {
         env.push(("PATH".to_string(), joined.to_string_lossy().into_owned()));
     }
+}
+
+/// Give a supervisor Node and npm when either is missing from `PATH` (cas-5f03).
+///
+/// A daemon started outside a login shell passes on a `PATH` without nvm's
+/// Node, so the supervisor's merges could not regenerate hub-web output
+/// (`node: command not found`). Appends the bin directory of the Node that
+/// nvm's `default` alias names. Reads alias files only; never runs a shell.
+fn push_supervisor_node_path_env(env: &mut Vec<(String, String)>, role: &str) {
+    if !matches!(role, "supervisor" | "director") {
+        return;
+    }
+    let Some(home) = dirs::home_dir() else {
+        return;
+    };
+    let current = env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, path)| std::ffi::OsString::from(path))
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    if ["node", "npm"].iter().all(|name| std::env::split_paths(&current).any(|dir| dir.join(name).is_file())) {
+        return;
+    }
+    let nvm = std::env::var_os("NVM_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| home.join(".nvm"), PathBuf::from);
+    let Some(bin) = nvm_default_bin(&nvm) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    paths.push(bin);
+    if let Ok(joined) = std::env::join_paths(paths) {
+        env.push(("PATH".to_string(), joined.to_string_lossy().into_owned()));
+    }
+}
+
+/// The installed Node's bin directory that nvm's `default` alias names,
+/// following at most five aliases (`default` -> `lts/*` -> `lts/lithium` ->
+/// `v26.13.1`). A partial version (`22`) or `node` picks the newest match.
+fn nvm_default_bin(nvm: &std::path::Path) -> Option<PathBuf> {
+    let versions = nvm.join("versions").join("node");
+    let numbers = |name: &str| -> Option<Vec<u64>> {
+        name.strip_prefix('v')?.split('.').map(|part| part.parse::<u64>().ok()).collect::<Option<Vec<_>>>()
+    };
+    let mut alias = "default".to_string();
+    for _ in 0..5 {
+        let target = std::fs::read_to_string(nvm.join("alias").join(&alias)).ok()?.trim().to_string();
+        if target.is_empty() || target.starts_with('/') || target.contains("..") {
+            return None;
+        }
+        let spec = match target.as_str() {
+            "node" | "stable" => String::new(),
+            version if version.starts_with('v') => version.to_string(),
+            version if version.starts_with(|c: char| c.is_ascii_digit()) => format!("v{version}"),
+            _ => {
+                alias = target.clone();
+                continue;
+            }
+        };
+        let wanted = |name: &str| spec.is_empty() || name == spec || name.starts_with(&format!("{spec}."));
+        return std::fs::read_dir(&versions)
+            .ok()?
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| wanted(name.as_str()))
+            .filter_map(|name| Some((numbers(&name)?, name)))
+            .max()
+            .map(|(_, name)| versions.join(name).join("bin"))
+            .filter(|bin| bin.join("node").is_file() && bin.join("npm").is_file());
+    }
+    None
 }
 
 /// Push the `CARGO_BUILD_JOBS` env entry into `env` when `role == "worker"`.
@@ -2763,6 +2908,7 @@ impl Pty {
         let is_codex = config.effective_command() == "codex";
         if is_codex {
             config.forward_codex_mcp_environment();
+            config.forward_codex_supervisor_github_environment();
         }
 
         // cas-bbc2 preflight: a Codex agent's CAS MCP server is spawn-injected as
@@ -5062,7 +5208,7 @@ echo SMOKE_DONE
             std::fs::write(
                 &codex,
                 format!(
-                    "#!/bin/sh\n[ -z \"${{GITHUB_TOKEN-}}\" ] && [ -z \"${{OPENAI_API_KEY-}}\" ] || exit 91\nprintf '%s\\0' \"$@\" > {}\n",
+                    "#!/bin/sh\n[ -z \"${{GITHUB_TOKEN-}}\" ] && [ -z \"${{GH_TOKEN-}}\" ] && [ -z \"${{OPENAI_API_KEY-}}\" ] || exit 91\nprintf '%s\\0' \"$@\" > {}\n",
                     shell_quote(&args_file.to_string_lossy())
                 ),
             ).unwrap();
@@ -5070,6 +5216,7 @@ echo SMOKE_DONE
             std::fs::write(temp.path().join("cas"), "fixture preflight only").unwrap();
             env.set("PATH", temp.path());
             env.set("GITHUB_TOKEN", "fixture-secret-never-forward");
+            env.set("GH_TOKEN", "fixture-gh-secret-never-forward");
             env.set("OPENAI_API_KEY", "fixture-account-never-forward");
             let keys = [
                 "NODE_COMPILE_CACHE",
@@ -5150,6 +5297,7 @@ echo SMOKE_DONE
                     .map(|arg| std::str::from_utf8(arg).unwrap())
                     .collect();
                 assert!(args.contains(&"mcp_servers.cs.env_vars=[\"OPERATOR_EXTRA\"]"));
+                assert!(!args.iter().any(|arg| arg.contains("GITHUB_TOKEN") || arg.contains("GH_TOKEN")), "a worker's cas serve never names the operator token");
                 let root_override = args.iter().find(|arg| arg.starts_with("mcp_servers.cs.env.CAS_ROOT=")).unwrap();
                 let root_toml: toml::Value = toml::from_str(root_override).unwrap();
                 assert_eq!(root_toml["mcp_servers"]["cs"]["env"]["CAS_ROOT"].as_str(), temp.path().join(".cas").to_str());
@@ -5331,17 +5479,43 @@ echo SMOKE_DONE
         let mut env = TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let args_file = temp.path().join("args");
+        let node_file = temp.path().join("resolved-node");
+        let npm_file = temp.path().join("resolved-npm");
         let codex = temp.path().join("codex");
         std::fs::write(
             &codex,
             format!(
-                "#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\n",
-                shell_quote(&args_file.to_string_lossy())
+                "#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\ncommand -v node > {}\ncommand -v npm > {}\nexit 0\n",
+                shell_quote(&args_file.to_string_lossy()),
+                shell_quote(&node_file.to_string_lossy()),
+                shell_quote(&npm_file.to_string_lossy())
             ),
         ).unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(temp.path().join("cas"), "fixture preflight only").unwrap();
         env.set("PATH", temp.path());
+        // cas-5f03 replay: a hub-launched daemon's PATH has no Node, while nvm's
+        // default alias chain names an installed one beside an older decoy.
+        env.remove("NVM_DIR");
+        env.remove("GH_TOKEN");
+        let nvm = dirs::home_dir().unwrap().join(".nvm");
+        std::fs::create_dir_all(nvm.join("alias/lts")).unwrap();
+        for (alias, target) in [("default", "lts/*"), ("lts/*", "lts/lithium"), ("lts/lithium", "v26.13.1")] {
+            std::fs::write(nvm.join("alias").join(alias), format!("{target}\n")).unwrap();
+        }
+        for version in ["v22.0.0", "v26.13.1"] {
+            let bin = nvm.join("versions/node").join(version).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            for name in ["node", "npm"] {
+                std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+                std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        std::fs::create_dir_all(temp.path().join(".codex")).unwrap();
+        std::fs::write(
+            temp.path().join(".codex/config.toml"),
+            "[mcp_servers.cs]\nenv_vars = [\"PATH\", \"PROJECT_EXTRA\"]\n",
+        ).unwrap();
         let inherited = temp.path().join("inherited Codex/\"account\"/λ");
         let explicit = temp.path().join("explicit Codex/\"account\"/λ");
         for home in [&inherited, &explicit] {
@@ -5349,11 +5523,15 @@ echo SMOKE_DONE
             std::fs::write(home.join("auth.json"), "fixture-auth-never-log").unwrap();
         }
         assert!(!dirs::home_dir().unwrap().join(".codex/auth.json").exists());
-        for (empty_inherited, selected) in [(false, None), (false, Some(&explicit)), (true, None)] {
+        for (empty_inherited, selected, removed) in [(false, None, false), (false, Some(&explicit), false), (true, None, false), (false, None, true)] {
+            env.remove("GH_TOKEN");
+            env.remove("GITHUB_TOKEN");
+            let token = if selected.is_some() { "GH_TOKEN" } else { "GITHUB_TOKEN" };
             if empty_inherited {
                 env.set("CODEX_HOME", "");
             } else {
                 env.set("CODEX_HOME", &inherited);
+                env.set(token, "fixture-supervisor-token");
             }
             let mut config = PtyConfig::codex(
                 "account-probe", "supervisor", temp.path().to_path_buf(),
@@ -5361,6 +5539,10 @@ echo SMOKE_DONE
             );
             if let Some(home) = selected {
                 config.env.push(("CODEX_HOME".into(), home.to_string_lossy().into_owned()));
+                config.args.extend(["-c".into(), "mcp_servers.cs.env_vars=[\"PATH\",\"LAUNCH_EXTRA\"]".into()]);
+            }
+            if removed {
+                config.env_remove.push(token.into());
             }
             let mut pty = Pty::spawn("account-probe", config).unwrap();
             let deadline = tokio::time::Instant::now() + PTY_CONTROL_EVENT_TIMEOUT;
@@ -5376,6 +5558,16 @@ echo SMOKE_DONE
             }
             let bytes = std::fs::read(&args_file).unwrap();
             let args = std::str::from_utf8(&bytes).unwrap();
+            let node = std::fs::read_to_string(&node_file).unwrap();
+            assert_eq!(PathBuf::from(node.trim()), nvm.join("versions/node/v26.13.1/bin/node"));
+            let npm = std::fs::read_to_string(&npm_file).unwrap();
+            assert_eq!(PathBuf::from(npm.trim()), nvm.join("versions/node/v26.13.1/bin/npm"));
+            // The token reaches `cas serve` by name, beside the project's names.
+            assert!(!args.contains("fixture-supervisor-token"), "a token value never enters argv");
+            let env_vars = args.split('\0').rfind(|arg| arg.starts_with("mcp_servers.cs.env_vars="));
+            let extra = if selected.is_some() { "LAUNCH_EXTRA" } else { "PROJECT_EXTRA" };
+            let expected = format!("mcp_servers.cs.env_vars=[\"PATH\",\"{extra}\",\"{token}\"]");
+            assert_eq!(env_vars, (!empty_inherited && !removed).then_some(expected.as_str()), "no token, no override: {args}");
             let forwarded = args.split('\0')
                 .find(|arg| arg.starts_with("mcp_servers.cs.env.CODEX_HOME="));
             if empty_inherited {

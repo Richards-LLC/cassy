@@ -1771,17 +1771,21 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Return whether `path`, relative to the scanned source root, is a test
-/// source file rather than production code. Classification intentionally uses
-/// relative path components: parent checkout names must not change which
-/// source files the invariant scans.
+/// source file rather than production code: `tests.rs`, `*_tests.rs`, or any
+/// file under a `*_tests` directory such as `mcp_app_tests`. Classification
+/// intentionally uses relative path components: parent checkout names must not
+/// change which source files the invariant scans.
 fn is_test_source_file(path: &Path, src_root: &Path) -> bool {
     let relative_path = path.strip_prefix(src_root).unwrap_or(path);
     let file_name = relative_path.file_name().and_then(|name| name.to_str());
     file_name == Some("tests.rs")
         || file_name.is_some_and(|name| name.ends_with("_tests.rs"))
-        || relative_path
-            .components()
-            .any(|component| component.as_os_str() == std::ffi::OsStr::new("_tests"))
+        || relative_path.components().any(|component| {
+            component
+                .as_os_str()
+                .to_str()
+                .is_some_and(|name| name.ends_with("_tests"))
+        })
 }
 
 fn scan_production_pid_assignments(src_root: &Path) -> (usize, Vec<String>) {
@@ -1791,7 +1795,7 @@ fn scan_production_pid_assignments(src_root: &Path) -> (usize, Vec<String>) {
 
     assert!(
         src_root.exists(),
-        "cas-cli/src must exist at {}",
+        "source root must exist at {}",
         src_root.display()
     );
 
@@ -1861,15 +1865,17 @@ fn source_scan_classifies_test_modules_by_relative_boundary() {
         .join("mcp/tools/service/worker_liveness")
         .join("tests.rs");
     let nested_test = src_root.join("mcp/tools/service/_tests/fixture.rs");
+    let app_test = src_root.join("mcp_app_tests/worker_liveness.rs");
     let production = src_root.join("mcp/tools/service/worker_liveness.rs");
 
-    for path in [&test_module, &nested_test, &production] {
+    for path in [&test_module, &nested_test, &app_test, &production] {
         std::fs::create_dir_all(path.parent().expect("fixture parent"))
             .expect("create fixture parent");
     }
     let unstamped_assignment = "fn fixture() {\n    agent.pid = Some(pid);\n}\n";
     std::fs::write(&test_module, unstamped_assignment).expect("write tests.rs fixture");
     std::fs::write(&nested_test, unstamped_assignment).expect("write _tests fixture");
+    std::fs::write(&app_test, unstamped_assignment).expect("write app test fixture");
     std::fs::write(&production, unstamped_assignment).expect("write production fixture");
 
     let (sites_checked, violations) = scan_production_pid_assignments(&src_root);
@@ -1885,8 +1891,14 @@ fn source_scan_classifies_test_modules_by_relative_boundary() {
 
 #[test]
 fn every_production_agent_pid_assignment_has_nearby_fingerprint_stamp() {
-    let src_root = crate::test_paths::crate_root().join("src");
-    let (sites_checked, violations) = scan_production_pid_assignments(&src_root);
+    // The application and this crate both register agents.
+    let workspace = crate::test_paths::workspace_root();
+    let (mut sites_checked, mut violations) = (0, Vec::new());
+    for src_root in ["cas-cli/src", "crates/cas-mcp-server/src"] {
+        let (sites, found) = scan_production_pid_assignments(&workspace.join(src_root));
+        sites_checked += sites;
+        violations.extend(found.into_iter().map(|site| format!("{src_root}/{site}")));
+    }
 
     assert!(
         sites_checked > 0,

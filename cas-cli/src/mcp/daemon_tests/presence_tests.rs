@@ -1889,3 +1889,60 @@ async fn cas_9735_startup_pid_adoption_replaces_mcp_bootstrap_owner() {
     assert_eq!(daemon.heartbeat_id().as_deref(), Some(current.id.as_str()));
     assert!(fx.cloud.state().agents.contains_key(&current.id));
 }
+
+/// The daemon that owns a shared socket hears every harness's SessionStart.
+/// Another harness's supervisor keeps the registration its own hook committed.
+#[tokio::test]
+async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
+    struct Harness(std::process::Child);
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let (fx, daemon) = fixture("cas-7a27").await;
+    let harness = Harness(
+        crate::bounded_process::Command::new("sh")
+            .args(["-c", "read line"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let pid = harness.0.id();
+    assert_ne!(pid, our_cc_pid());
+    let store = crate::store::open_agent_store(&fx.cas_root).unwrap();
+    let mut hook = Agent::new("other-harness-session".into(), "other-harness-supervisor".into());
+    hook.role = AgentRole::Supervisor;
+    hook.pid = Some(pid);
+    hook.cc_session_id = Some(hook.id.clone());
+    hook.factory_session = Some("other-factory".into());
+    hook.metadata.insert("supervisor_cli".into(), "codex".into());
+    stamp_pid_fingerprint(&mut hook, pid);
+    store.register(&hook).unwrap();
+    let committed = store.get(&hook.id).unwrap();
+
+    for (session, name) in [
+        (hook.id.as_str(), "other-harness-supervisor"),
+        // No hook committed this one, and this daemon does not write it.
+        ("uncommitted-session", "uncommitted-supervisor"),
+    ] {
+        daemon
+            .handle_socket_event(DaemonEvent::SessionStart {
+                session_id: session.into(),
+                agent_name: Some(name.into()),
+                agent_role: Some("supervisor".into()),
+                cc_pid: pid,
+                clone_path: None,
+            })
+            .await;
+        daemon.await_cloud_presence().await;
+    }
+
+    let after = store.get(&hook.id).unwrap();
+    assert!(cas_store::same_registration(&committed, &after));
+    assert_eq!(after.factory_session.as_deref(), Some("other-factory"));
+    assert_eq!(after.metadata.get("supervisor_cli").map(String::as_str), Some("codex"));
+    assert!(store.get("uncommitted-session").is_err());
+    assert!(daemon.heartbeat_id().is_none());
+}

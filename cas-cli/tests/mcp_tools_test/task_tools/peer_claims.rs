@@ -2298,3 +2298,55 @@ async fn cas_50713_renewal_names_actual_peer_after_reassignment_between_reads() 
 async fn cas_50713_renewal_does_not_alarm_after_dead_holder_epoch_changes() {
     assert_renewal_snapshot_race("epoch").await;
 }
+
+/// A registration replaced while the Cloud holds a renewal's release leaves
+/// the source list as its successor has it.
+#[tokio::test]
+async fn renewal_leaves_sources_to_a_successor_that_arrived_during_release_cas_7a27() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("XDG_CONFIG_HOME", env.home().join(".config"));
+    let cloud = FakeCloud::start();
+    let alpha = machine(&cloud.url, PROJECT, "renewal-owner");
+    cloud.live(&alpha, "renewal-owner");
+    alpha.core.cas_task_create(Parameters(serde_json::from_value(serde_json::json!({
+        "title":"Repair callback dispatch","description":"Trace the observed failure and fix it.",
+        "task_type":"task","priority":2,"risk":"concurrency",
+        "external_ref":"https://github.com/acme/widget/issues/7127",
+    })).unwrap())).await.unwrap();
+    // The ask's card is finished, so the next renewal releases its source.
+    let tasks = open_task_store(&alpha.cas_dir).unwrap();
+    let mut task = tasks.list(None).unwrap().pop().unwrap();
+    task.status = TaskStatus::Closed;
+    tasks.update(&task).unwrap();
+    let agents = open_agent_store(&alpha.cas_dir).unwrap();
+    let mut owner = agents.get(&alpha.agent_id).unwrap();
+    owner.role = AgentRole::Supervisor;
+    agents.update(&owner).unwrap();
+    let owner = agents.get(&alpha.agent_id).unwrap();
+    let sources = owner.metadata[cas::cloud::peer_claims::META_SOURCE_CLAIMS].clone();
+    let keys: Vec<String> = serde_json::from_str(&sources).unwrap();
+    assert!(cloud.active_lock(&keys[0]).is_some(), "the ask is claimed before the pass");
+
+    let (entered, reached) = std::sync::mpsc::channel();
+    let (resume, held) = std::sync::mpsc::channel();
+    cloud.state.lock().unwrap().async_release_gate = Some((entered, held));
+    let (root, old) = (alpha.cas_dir.clone(), owner.clone());
+    let pass = std::thread::spawn(move || cas::cloud::peer_claims::renew_agent_claims_if_due(&root, &old));
+    reached
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the pass asked the Cloud to release");
+    // The same ID is registered again while the Cloud still holds the release.
+    let mut successor = owner.clone();
+    successor.factory_session = Some("successor-factory".into());
+    agents.register(&successor).unwrap();
+    resume.send(()).unwrap();
+    let report = pass.join().unwrap().expect("the pass began as the current registration");
+
+    assert_eq!(report, cas::cloud::peer_claims::RenewReport::default());
+    assert!(cloud.active_lock(&keys[0]).is_none(), "the release it had sent reached the Cloud");
+    assert_eq!(
+        agents.get(&alpha.agent_id).unwrap().metadata.get(cas::cloud::peer_claims::META_SOURCE_CLAIMS),
+        Some(&sources),
+        "the successor's source list is untouched",
+    );
+}

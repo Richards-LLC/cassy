@@ -2911,20 +2911,20 @@ mod workflow_bindings {
     use std::path::{Path, PathBuf};
 
     use anyhow::Result;
-    use cas_store::{AgentStore, TaskStore};
+    use cas_store::AgentStore;
     use cas_types::{Agent, Task, Verification, VerificationDispatch, WorkTarget};
 
     use crate::factory_autostaff;
     use crate::factory_binary_skew::{BinarySkewHooks, ServingState};
     use crate::factory_candidate_queue;
     use crate::factory_delivery_wake::{
-        CloseObservation, DeliveryReconciler, DeliveryWakeHooks, GitProbe,
+        DeliveryReconciler, DeliveryWakeHooks, GitProbe,
     };
     use crate::factory_session_scope::{self, SessionScopeHooks};
     use crate::factory_standby;
     use crate::mcp::tools::core::task::{
         self,
-        lifecycle::{close_ops, merge_close::CassyMergeClose, supervisor_push},
+        lifecycle::{close_ops, supervisor_push},
         repo_context,
     };
     use crate::mcp::{CasCore, CasService};
@@ -3059,67 +3059,6 @@ mod workflow_bindings {
             )
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             Ok(Box::new(core))
-        }
-    }
-
-    impl DeliveryReconciler for CasCore {
-        fn park_observed_delivery(
-            &self,
-            writer: &dyn TaskStore,
-            task: &Task,
-            landed: &str,
-            branch: &str,
-            tip: &str,
-        ) -> Result<(), String> {
-            CasCore::park_observed_delivery(self, writer, task, landed, branch, tip)
-        }
-
-        fn close_contained(
-            &self,
-            task_id: &str,
-            landed: &str,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CloseObservation> + Send + '_>> {
-            let (task_id, landed) = (task_id.to_owned(), landed.to_owned());
-            Box::pin(async move {
-                let outcome =
-                    close_ops::as_contained_reconcile_close(self.close_after_published_merge(
-                        &task_id,
-                        &landed,
-                        cas_types::MergeCiAdmission::Advisory,
-                        None,
-                    ))
-                    .await;
-                CloseObservation {
-                    followup: outcome.followup(&task_id),
-                    held_gate: match outcome {
-                        CassyMergeClose::Held(gate) => Some(gate),
-                        _ => None,
-                    },
-                }
-            })
-        }
-
-        fn follow_parked_push(
-            &self,
-            supervisor: &dyn DeliveryReconciler,
-            writer: &dyn TaskStore,
-            task: &Task,
-            project: &Path,
-            target: &str,
-            branch: &str,
-            tip: &str,
-        ) -> bool {
-            // `Host::reconciler` builds every reconciler as a `CasCore`.
-            let Some(supervisor) = supervisor.as_any().downcast_ref::<CasCore>() else {
-                return false;
-            };
-            CasCore::follow_parked_push(
-                self, supervisor, writer, task, project, target, branch, tip,
-            )
-        }
-
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
         }
     }
 

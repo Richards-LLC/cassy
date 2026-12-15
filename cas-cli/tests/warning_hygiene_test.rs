@@ -44,7 +44,7 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
         "#[cfg(target_os = \"linux\")]",
     );
 
-    let daemon_tests = include_str!("../src/mcp/daemon_tests/tests.rs");
+    let daemon_tests = include_str!("../../crates/cas-mcp-server/src/daemon_tests/tests.rs");
     for test in [
         "fn parse_starttime_from_stat_handles_comm_with_parens_and_spaces",
         "fn parse_starttime_from_stat_returns_none_on_malformed_input",

@@ -1393,14 +1393,17 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/epic_design_review.rs", "guard"),
     (".claude/rules/", "rule"),
     // Git treats a directory pathspec and its sibling Rust file separately.
-    ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", "close gate"),
-    ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/", "close gate"),
-    ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
-    ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close/", "merge gate"),
+    ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs", "close gate"),
+    ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/", "close gate"),
+    ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
+    ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close/", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow_bindings/", "merge gate"),
-    ("cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs", "merge gate"),
-    ("cas-cli/src/mcp/tools/core/workflow/worktree_ops/", "merge gate"),
+    ("crates/cas-mcp-server/src/tools/core/workflow_bindings.rs", "merge gate"),
+    ("cas-cli/src/mcp/host.rs", "guard"),
+    ("crates/cas-mcp-server/src/host.rs", "guard"),
+    ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs", "merge gate"),
+    ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/", "merge gate"),
 ];
 
 /// The skills, guards, rules and gates touched between a release's tags:
@@ -1802,15 +1805,15 @@ mod tests {
             ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),
             ("crates/cas-factory-ops/src/worktree/git/branch_ops.rs", None),
             ("cas-cli/src/worktree/git/porcelain.rs", Some("guard porcelain")),
-            ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),
-            ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/close_context.rs", Some("close gate")),
-            ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close.rs", Some("merge gate")),
-            ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close/receipt.rs", Some("merge gate")),
+            ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs", Some("close gate")),
+            ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_context.rs", Some("close gate")),
+            ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs", Some("merge gate")),
+            ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close/receipt.rs", Some("merge gate")),
             ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", Some("merge gate")),
             ("cas-cli/src/mcp/tools/core/workflow_bindings/verifier_socket.rs", Some("merge gate")),
-            ("cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs", Some("merge gate")),
-            ("cas-cli/src/mcp/tools/core/workflow/worktree_ops/merge_attempt.rs", Some("merge gate")),
-            ("cas-cli/src/mcp/tools/core/workflow/worktree_ops_extra/merge.rs", None),
+            ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs", Some("merge gate")),
+            ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/merge_attempt.rs", Some("merge gate")),
+            ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops_extra/merge.rs", None),
         ] {
             let file = repo.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();

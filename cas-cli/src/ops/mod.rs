@@ -26,4 +26,5 @@ pub fn ensure_hub_and_mcp_hosts_installed() {
     crate::ui::factory::relay_token::install_hub_factory_host();
     crate::ui::message_delivery::install_message_delivery_host();
     crate::ui::install_server_ops_host();
+    crate::mcp::ensure_mcp_host_installed();
 }

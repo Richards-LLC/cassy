@@ -23,12 +23,13 @@ use tree_sitter::{Node, Parser, Tree};
 
 const FIXTURE_PROJECT_ID: &str = "p";
 
-/// Roots that contain shipped source code: the `cas` crate and the
-/// `cas-cloud` crate that owns the syncer. Tests, fixtures, and benches are
-/// excluded — they are allowed to construct pull URLs freely.
-fn production_source_roots() -> [PathBuf; 2] {
+/// Roots that contain shipped source code: the `cas` crate, the MCP server
+/// crate and the `cas-cloud` crate that owns the syncer. Tests, fixtures, and
+/// benches are excluded — they are allowed to construct pull URLs freely.
+fn production_source_roots() -> [PathBuf; 3] {
     [
         cas::test_paths::crate_root().join("src"),
+        cas::test_paths::workspace_root().join("crates").join("cas-mcp-server").join("src"),
         cas::test_paths::workspace_root().join("crates").join("cas-cloud").join("src"),
     ]
 }
@@ -46,8 +47,9 @@ fn scoped_pull_builder() -> PathBuf {
 /// Recursively collect every `.rs` file under `dir`.
 fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     // A default out-of-line module can be gated in mod.rs/lib.rs or in the
-    // sibling foo.rs that owns foo/. Do not exempt filenames by convention:
-    // an ungated tests.rs is still production source for this guard.
+    // sibling foo.rs that owns foo/; a gated inline module owns foo/ too.
+    // Do not exempt filenames by convention: an ungated tests.rs is still
+    // production source for this guard.
     let test_modules: std::collections::HashSet<String> = [
         dir.join("mod.rs"), dir.join("lib.rs"), dir.with_extension("rs"),
     ].iter().filter_map(|path| fs::read_to_string(path).ok())
@@ -130,9 +132,7 @@ fn out_of_line_test_modules(src: &str) -> Vec<String> {
     let root = tree.root_node();
     let mut cursor = root.walk();
     root.named_children(&mut cursor)
-        .filter(|node| {
-            test_module_start(*node, src).is_some() && node.child_by_field_name("body").is_none()
-        })
+        .filter(|node| test_module_start(*node, src).is_some())
         .filter_map(|node| node.child_by_field_name("name"))
         .map(|node| src[node.byte_range()].to_owned())
         .collect()
@@ -203,8 +203,10 @@ fn pull_url_scan_ignores_cfg_test_module_fixture() {
     );
 
     let root = tempfile::tempdir().unwrap();
-    fs::write(root.path().join("lib.rs"), "#[cfg(test)]\nmod test_support;\nmod tests;\n").unwrap();
+    fs::write(root.path().join("lib.rs"), "#[cfg(test)]\nmod test_support;\nmod tests;\n#[cfg(test)]\nmod app_tests {\n    mod moved;\n}\n").unwrap();
     fs::write(root.path().join("test_support.rs"), "const MOCK: &str = \"/api/sync/pull\";\n").unwrap();
+    fs::create_dir(root.path().join("app_tests")).unwrap();
+    fs::write(root.path().join("app_tests/moved.rs"), "const MOCK: &str = \"/api/sync/pull\";\n").unwrap();
     fs::write(root.path().join("tests.rs"), "const PRODUCTION: &str = \"/api/sync/pull\";\n").unwrap();
     assert_eq!(pull_url_hits(root.path()), vec![(root.path().join("tests.rs"), vec![1])],
         "exclude declared cfg(test) files, but never hide ungated production by filename");

@@ -192,7 +192,7 @@ pub struct AgentSummary {
     pub active_lease: Option<ActiveLeaseSummary>,
     /// Configured reasoning effort, parsed from `Agent.metadata["worker_effort"]`
     /// (written at registration time from `CAS_FACTORY_WORKER_EFFORT`, see
-    /// `apply_factory_worker_metadata` in `cas-cli/src/mcp/daemon.rs`). `None`
+    /// `apply_factory_worker_metadata` in `crates/cas-mcp-server/src/daemon.rs`). `None`
     /// when unset (legacy agent, or a role that doesn't carry an effort tier).
     /// Used by the director's stall detector to scale its threshold —
     /// a high/xhigh-effort worker's read-and-think phase routinely runs

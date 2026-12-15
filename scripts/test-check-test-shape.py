@@ -997,6 +997,79 @@ fn old_contract() {
                                         'src/cli/tests/diagnostics_tests.rs:6',
                                         'src/cli/tests/extra_tests.rs:3'])
 
+    def test_cli_changed_since_credits_relocation_to_a_declared_origin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True)
+
+            git('init', '-q', '-b', 'main')
+            git('config', 'user.email', 'fixture@example.test')
+            git('config', 'user.name', 'fixture')
+            moved = '''#[test]
+fn relocated_contract() {
+    assert_eq!(prompt, "When a test fails, name the responsible boundary and preserve its first result.");
+}
+'''
+            # Enough retained text for Git to report the origin as a rename.
+            kept = '''#[test]
+fn kept() {
+    let expected = fixture_expectation();
+    let stderr = run_fixture();
+    assert!(stderr.contains(&expected));
+    assert!(!stderr.is_empty());
+    drop(expected);
+    drop(stderr);
+}
+'''
+            legacy = root / 'server/src/legacy.rs'
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text(moved + kept)
+            git('add', '.')
+            git('commit', '-qm', 'legacy prose pin')
+            command = ['python3', str(Path(shape.__file__).resolve()), '--changed-since', 'HEAD']
+            relocated = root / 'app/src/server_app_tests/relocated.rs'
+            relocated.parent.mkdir(parents=True)
+            header = '//! Tests from `server/src/legacy.rs` that need the application.\n\n'
+
+            def findings(new_file, legacy_text):
+                relocated.write_text(new_file)
+                legacy.write_text(legacy_text)
+                git('add', '-A')
+                result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+                return result.returncode, [row.split(': ', 1)[0] for row in result.stdout.splitlines()
+                                           if row.startswith(('app/', 'server/'))]
+
+            # The moved test keeps its legacy pin when the new file names its origin.
+            self.assertEqual(findings(header + moved, kept), (0, []))
+            # The origin is also found by its new name after a rename.
+            git('mv', 'server/src/legacy.rs', 'server/src/renamed.rs')
+            legacy = root / 'server/src/renamed.rs'
+            self.assertEqual(findings(header.replace('legacy.rs', 'renamed.rs') + moved, kept), (0, []))
+            git('mv', 'server/src/renamed.rs', 'server/src/legacy.rs')
+            legacy = root / 'server/src/legacy.rs'
+
+            for new_file, legacy_text, line in (
+                # No declared origin, an origin that still has the test, and
+                # an edited pin each leave the pin in scope.
+                (moved, kept, 3),
+                ('//! Tests that need the application.\n\n' + moved, kept, 5),
+                (header + moved, moved + kept, 5),
+                (header + moved.replace('first result', 'last result'), kept, 5),
+            ):
+                with self.subTest(new_file=new_file, legacy_text=legacy_text):
+                    self.assertEqual(findings(new_file, legacy_text),
+                                     (1, [f'app/src/server_app_tests/relocated.rs:{line}']))
+
+            # A committed rename that later shrinks below Git's rename
+            # threshold still credits the base-side name the new file declares.
+            command[-1] = git('rev-parse', 'HEAD').strip()
+            git('mv', 'server/src/legacy.rs', 'server/src/renamed.rs')
+            git('commit', '-qm', 'rename')
+            legacy = root / 'server/src/renamed.rs'
+            self.assertEqual(findings(header + moved, '// rest\n'), (0, []))
+
 
 class SyncMergeScope(unittest.TestCase):
     def setUp(self):

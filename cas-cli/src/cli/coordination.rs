@@ -12,17 +12,6 @@ use crate::coordination::external_work::{
     ExternalWorkCommand, ExternalWorkService, HttpCloudCoordinationPort, OperationContext,
     RemoteError, SqliteRequestJournal, VioletThreadResolver,
 };
-use crate::mcp::tools::service::Application;
-
-impl Application {
-    pub(crate) fn confirm_secret_use(
-        cas_dir: &Path,
-        factory_session: &str,
-        answered: i64,
-    ) -> anyhow::Result<Vec<String>> {
-        crate::hub::secret_auto_delete::confirm_use(cas_dir, factory_session, answered)
-    }
-}
 
 // Clap's generated {usage} keeps required options on one line. These help-only
 // templates retain their spelling without changing parsing or other commands.
@@ -354,25 +343,27 @@ fn build_violet(_cas_root: &Path, _caller: ()) -> anyhow::Result<Arc<dyn VioletT
     Ok(Arc::new(Unavailable))
 }
 
+/// Application-only message helpers for MCP tests that now run from `crate::mcp_app_tests`.
 #[cfg(test)]
-mod message_test_hooks {
-    use super::{Application, Path};
+pub(crate) mod message_test_hooks {
+    use super::Path;
     use crate::hub::secret_auto_delete;
+    use crate::mcp::tools::service::Application;
     use crate::ui::factory::daemon::runtime::{delivery, queue_and_events};
     use crate::ui::factory::{self, OperatorReplyPayload, OperatorTurnKind};
 
-    impl Application {
-        pub(crate) const OPERATOR_ANSWER: OperatorTurnKind = OperatorTurnKind::Answer;
-        pub(crate) const OPERATOR_STATUS: OperatorTurnKind = OperatorTurnKind::Status;
-        pub(crate) const OPERATOR_ASK: OperatorTurnKind = OperatorTurnKind::Ask;
+    pub(crate) trait MessageTestHooks {
+        const OPERATOR_ANSWER: OperatorTurnKind = OperatorTurnKind::Answer;
+        const OPERATOR_STATUS: OperatorTurnKind = OperatorTurnKind::Status;
+        const OPERATOR_ASK: OperatorTurnKind = OperatorTurnKind::Ask;
 
-        pub(crate) fn decode_operator_reply(
+        fn decode_operator_reply(
             prompt: &str,
         ) -> serde_json::Result<OperatorReplyPayload> {
             serde_json::from_str(prompt)
         }
 
-        pub(crate) fn schedule_secret_after_use(
+        fn schedule_secret_after_use(
             cas_dir: &Path,
             name: &str,
             path: &Path,
@@ -391,7 +382,7 @@ mod message_test_hooks {
             secret_auto_delete::bind_reply(cas_dir, request_id, reply_id)
         }
 
-        pub(crate) fn read_row_facts(
+        fn read_row_facts(
             cas_dir: &Path,
             queue: &dyn cas_store::PromptQueueStore,
             tasks: Option<&dyn cas_store::TaskStore>,
@@ -401,7 +392,7 @@ mod message_test_hooks {
             queue_and_events::read_row_facts(cas_dir, queue, tasks, agents, row)
         }
 
-        pub(crate) fn claude_teams_inbox_text(
+        fn claude_teams_inbox_text(
             text: &str,
             body: &str,
             source: &str,
@@ -410,7 +401,7 @@ mod message_test_hooks {
             delivery::claude_teams_inbox_text(text, body, source, notification_id)
         }
 
-        pub(crate) fn enqueue_context_resume_brief(
+        fn enqueue_context_resume_brief(
             cas_dir: &Path,
             supervisor_name: &str,
             factory_session: Option<&str>,
@@ -424,15 +415,15 @@ mod message_test_hooks {
             )
         }
 
-        pub(crate) fn delivery_marked_ready(task: &cas_types::Task, tip: &str) -> bool {
+        fn delivery_marked_ready(task: &cas_types::Task, tip: &str) -> bool {
             factory::delivery_marked_ready(task, tip)
         }
 
-        pub(crate) fn pointer_wake_payload(source: &str, notification_id: Option<i64>) -> String {
+        fn pointer_wake_payload(source: &str, notification_id: Option<i64>) -> String {
             delivery::pointer_wake_payload(source, notification_id)
         }
 
-        pub(crate) fn pointer_wake_payload_at(
+        fn pointer_wake_payload_at(
             source: &str,
             notification_id: Option<i64>,
             observed_at: chrono::DateTime<chrono::Utc>,
@@ -440,7 +431,7 @@ mod message_test_hooks {
             delivery::pointer_wake_payload_at(source, notification_id, observed_at)
         }
 
-        pub(crate) fn assignment_stale_status(
+        fn assignment_stale_status(
             cas_dir: &Path,
             prompt: &str,
             recipient: &str,
@@ -448,7 +439,7 @@ mod message_test_hooks {
             delivery::assignment_stale_status(cas_dir, prompt, recipient)
         }
 
-        pub(crate) fn enqueue_external_message(
+        fn enqueue_external_message(
             cas_root: &Path,
             from: &str,
             target: &str,
@@ -458,6 +449,8 @@ mod message_test_hooks {
             factory::enqueue_external_message(cas_root, from, target, message, no_wrap)
         }
     }
+
+    impl MessageTestHooks for Application {}
 }
 
 #[cfg(test)]

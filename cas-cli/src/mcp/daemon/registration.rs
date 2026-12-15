@@ -176,6 +176,11 @@ pub(crate) fn supervisor_session_ended(
                 .map_err(crate::store::StoreError::Other)?))
 }
 
+pub(crate) fn local_supervisor_scope(machine: Option<&str>, factory: Option<&str>) -> bool {
+    machine.is_none_or(|id| id == Agent::get_or_generate_machine_id())
+        && factory.is_none_or(|id| std::env::var("CAS_FACTORY_SESSION").is_ok_and(|session| session == id))
+}
+
 /// Inherited factory environment identifies a pane, not a nested harness.
 /// Only that pane's registered process or its MCP child may refresh a live
 /// identity. A replacement MCP under the same fingerprinted harness is valid;
@@ -191,6 +196,15 @@ pub(crate) fn ensure_factory_process_owner(
         Err(crate::store::StoreError::NotFound(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
+    if prior.role == AgentRole::Supervisor
+        && incoming_ppid.is_some()
+        && (!prior.is_alive()
+            || !local_supervisor_scope(prior.machine_id.as_deref(), prior.factory_session.as_deref()))
+    {
+        return Err(crate::store::StoreError::Other(format!(
+            "Factory identity {id} requires a live supervisor in this factory session"
+        )));
+    }
     if prior.role == AgentRole::Standard || prior.status == AgentStatus::Shutdown {
         return Ok(());
     }

@@ -529,6 +529,13 @@ async fn watch_updates(
     }
 }
 
+pub(super) const TRANSPORT_CLOSED: &str = "front_transport_closed";
+
+#[cfg(unix)]
+pub(crate) fn release_front_session(root: &std::path::Path, id: &str) -> Result<()> {
+    super::runtime::release_agent_tasks(root, id, TRANSPORT_CLOSED)
+}
+
 #[cfg(unix)]
 pub(super) async fn run(
     classify_parent: fn(u32) -> super::parent_watchdog::ParentState,
@@ -609,7 +616,7 @@ pub(super) async fn run(
         && !super::runtime::live_factory_worker_harness(harness_pid, harness_starttime)
         && let Ok(id) = crate::agent_id::read_session_for_mcp(&root)
     {
-        super::runtime::release_agent_tasks(&root, &id, "front_transport_closed")?;
+        release_front_session(&root, &id)?;
     }
     let _ = std::fs::remove_file(path);
     result

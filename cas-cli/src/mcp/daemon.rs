@@ -53,7 +53,7 @@ mod registration;
 
 pub(crate) use registration::{
     WORKER_LAUNCH_SPEC, apply_factory_worker_metadata, ensure_factory_process_owner,
-    parse_agent_role_hint, queue_stale_factory_worker_shutdown,
+    local_supervisor_scope, parse_agent_role_hint, queue_stale_factory_worker_shutdown,
     recover_supervisor_verification_dispatches, register_session_start_agent,
     register_with_role_reconciliation, stamp_harness_parent_fingerprint, supervisor_session_ended,
 };
@@ -1776,7 +1776,12 @@ impl EmbeddedDaemon {
     fn can_adopt_heartbeat(&self, agent: &crate::types::Agent) -> bool {
         agent.is_alive()
             && if agent.role == crate::types::AgentRole::Supervisor {
-                !supervisor_session_ended(&self.config.cas_root, agent).unwrap_or(true)
+                local_supervisor_scope(agent.machine_id.as_deref(), agent.factory_session.as_deref())
+                    && matches!(
+                        evaluate_liveness(agent, pid_alive, pid_matches_fingerprint),
+                        LivenessOutcome::Alive { .. }
+                    )
+                    && !supervisor_session_ended(&self.config.cas_root, agent).unwrap_or(true)
             } else {
                 !crate::cloud::shutdown::is_ended(&self.config.cas_root, agent).unwrap_or(true)
             }

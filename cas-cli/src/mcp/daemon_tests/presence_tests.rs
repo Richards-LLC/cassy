@@ -355,6 +355,8 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
     let mut agent = Agent::new(me.to_string(), "eager-sup".to_string());
     agent.role = AgentRole::Supervisor;
     agent.pid = Some(our_cc_pid());
+    stamp_pid_fingerprint(&mut agent, our_cc_pid());
+    agent.machine_id = Some(Agent::get_or_generate_machine_id());
     agent.cc_session_id = Some("after-clear".into());
     store.register(&agent).unwrap();
 
@@ -372,17 +374,30 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         vec![(me.to_string(), Some("cas-571d".to_string()))]
     );
 
-    let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
-    crate::store::open_event_store(&fx.cas_root).unwrap();
-    registry.record_session_end(me, Some("transport_eof")).unwrap();
-    crate::cloud::shutdown::enqueue_supervisor_exit(&fx.cas_root, &agent);
-    store.unregister(me).unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
-    core.register_agent(me.into(), agent.name, None).unwrap();
-    let resumed = store.get(me).unwrap();
-    assert_eq!(resumed.cc_session_id.as_deref(), Some("after-clear"));
-    assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
-    assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Registered);
+    #[cfg(unix)]
+    {
+        crate::store::open_event_store(&fx.cas_root).unwrap();
+        crate::mcp::server::release_front_session(&fx.cas_root, me).unwrap();
+        assert!(store.get(me).is_err());
+        let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
+        fx._env.set("CAS_FACTORY_SESSION", "other-pane");
+        assert!(core.register_agent(me.into(), agent.name.clone(), None).is_err());
+        fx._env.set("CAS_FACTORY_SESSION", SESSION);
+        core.register_agent(me.into(), agent.name, None).unwrap();
+        let resumed = store.get(me).unwrap();
+        assert_eq!(resumed.cc_session_id.as_deref(), Some("after-clear"));
+        assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
+        assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Registered);
+
+        let mut recycled = resumed;
+        recycled.metadata.insert(
+            PPID_STARTTIME_KEY.into(),
+            (read_pid_starttime(our_cc_pid()).unwrap_or(0) + 1).to_string(),
+        );
+        store.update(&recycled).unwrap();
+        crate::mcp::server::release_front_session(&fx.cas_root, me).unwrap();
+        assert!(core.register_agent(me.into(), recycled.name, None).is_err());
+    }
 }
 
 #[tokio::test]
@@ -1311,8 +1326,21 @@ async fn cas_9735_unowned_daemon_adopts_live_pid_registration() {
     agent.pid = Some(our_cc_pid());
     agent.cc_session_id = Some(agent.id.clone());
     agent.last_heartbeat -= chrono::Duration::minutes(1);
+    stamp_pid_fingerprint(&mut agent, our_cc_pid());
+    agent.factory_session = Some(SESSION.into());
     store.register(&agent).unwrap();
-    assert!(daemon.agent_id.read().await.is_none());
+    let mut recycled = agent.clone();
+    recycled.pid_starttime = Some(agent.pid_starttime.unwrap_or(0) + 1);
+    let mut foreign = agent.clone();
+    foreign.factory_session = Some("other-pane".into());
+    for invalid in [recycled, foreign] {
+        store.update(&invalid).unwrap();
+        heartbeat_tick(&daemon).await;
+        assert!(daemon.agent_id.read().await.is_none());
+        assert!(!daemon.pid_sessions.read().await.contains_key(&our_cc_pid()));
+        assert!(fx.cloud.state().registrations.is_empty());
+    }
+    store.update(&agent).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), heartbeat_tick(&daemon))
         .await
         .unwrap();
@@ -1400,11 +1428,12 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
         ineligible.machine_id = machine;
         ineligible.status = status;
         ineligible.factory_session = Some(session.into());
-        store.update(&ineligible).unwrap();
-        assert!(
-            core.register_agent(id.into(), prior.name.clone(), None)
-                .is_err()
-        );
+        for owner in [pid, i32::MAX as u32] {
+            ineligible.pid = Some(owner);
+            store.update(&ineligible).unwrap();
+            assert!(core.register_agent(id.into(), prior.name.clone(), None).is_err());
+            assert_eq!(store.get(id).unwrap().pid, Some(owner));
+        }
     }
     store.update(&prior).unwrap();
     let owner = core
@@ -1420,6 +1449,13 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
         presence::tick(&coordinator, &fx.cas_root, &prior, Utc::now()),
         presence::TickAction::Waiting
     );
+
+    let mut exited = prior.clone();
+    exited.pid = Some(i32::MAX as u32);
+    store.update(&exited).unwrap();
+    let local = CasCore::with_daemon(fx.cas_root.clone(), None, None);
+    local.register_agent(id.into(), prior.name.clone(), None).unwrap();
+    assert_eq!(store.get(id).unwrap().pid, Some(std::process::id()));
 
     store.update(&prior).unwrap();
     let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();

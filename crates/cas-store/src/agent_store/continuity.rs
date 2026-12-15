@@ -448,20 +448,16 @@ impl SqliteAgentStore {
     }
 
     /// Exact ID only. A successor can reuse a supervisor name or factory slot.
-    pub fn last_supervisor_end(&self, id: &str) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
+    pub fn last_supervisor_end(&self, id: &str) -> Result<Option<(Option<String>, SessionEnd)>> {
         let conn = self.lock_conn()?;
         conn.query_row(
-            "SELECT reason,registered_at FROM agent_session_ends WHERE agent_id=? AND role='supervisor'
+            "SELECT machine_id,payload,reason FROM agent_session_ends WHERE agent_id=? AND role='supervisor'
              ORDER BY ended_at DESC LIMIT 1",
             [id],
-            |row| Ok((row.get(0)?, row.get::<_, String>(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?
-        .map(|(reason, epoch)| {
-            Self::parse_datetime(&epoch)
-                .map(|at| (reason, at))
-                .ok_or_else(|| StoreError::Parse("invalid supervisor registration time".into()))
-        })
+        .map(|(machine, payload, reason)| Ok((machine, decode(payload, reason)?)))
         .transpose()
     }
 

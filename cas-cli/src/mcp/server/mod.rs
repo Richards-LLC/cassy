@@ -652,11 +652,34 @@ impl CasCore {
         let retired = cas_store::SqliteAgentStore::open(&self.cas_root)
             .and_then(|store| store.last_supervisor_end(&agent.id))
             .map_err(Self::registration_error)?;
-        let Some((reason, epoch)) = retired else { return Ok(None) };
-        match reason.as_str() {
-            "transport_eof" | "front_eof" | "parent_watchdog" => Ok(None),
+        let Some((machine, end)) = retired else { return Ok(None) };
+        match end.reason.as_str() {
+            front::TRANSPORT_CLOSED | "transport_eof" | "front_eof" | "parent_watchdog" => {
+                let harness = crate::agent_id::get_cc_pid_for_mcp();
+                let stamp = if end.ppid == Some(harness) {
+                    end.parent_starttime
+                } else if end.pid == Some(harness) {
+                    end.pid_starttime
+                } else {
+                    return Err(Self::ended_supervisor_error());
+                };
+                if harness > 1
+                    && crate::mcp::daemon::local_supervisor_scope(
+                        machine.as_deref(), end.factory_session.as_deref(),
+                    )
+                    && stamp.map_or_else(
+                        || crate::mcp::daemon::pid_alive(harness),
+                        |start| crate::mcp::daemon::pid_matches_fingerprint(harness, start),
+                    )
+                {
+                    Ok(None)
+                } else {
+                    Err(Self::ended_supervisor_error())
+                }
+            }
             "unknown" if !crate::cloud::shutdown::is_ended(&self.cas_root, agent).unwrap_or(true) => Ok(None),
-            "session_end" | "unknown" => Ok(Some(epoch)),
+            "session_end" | "unknown" => end.registered_at.parse().map(Some)
+                .map_err(|_| Self::ended_supervisor_error()),
             _ => Err(Self::ended_supervisor_error()),
         }
     }
@@ -1191,6 +1214,8 @@ mod backend;
 #[cfg(unix)]
 pub(super) use backend::run as run_backend;
 pub(crate) use front::serving_state;
+#[cfg(all(test, unix))]
+pub(crate) use front::release_front_session;
 
 pub(super) struct ServerHooks {
     pub classify_parent: fn(u32) -> parent_watchdog::ParentState,

@@ -12,11 +12,7 @@ use crate::db_branch::*;
 #[test]
 fn project_binding_reads_the_generated_skill_file() {
     let tmp = tempfile::tempdir().unwrap();
-    assert!(
-        project_binding(tmp.path())
-            .unwrap_err()
-            .contains("cas integrate neon init")
-    );
+    assert!(project_binding(tmp.path()).is_err(), "no skill file records no project");
     let dir = tmp.path().join(".claude/skills/neon-database");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(

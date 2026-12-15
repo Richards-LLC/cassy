@@ -165,8 +165,10 @@ impl Config {
             "factory.design_review_window_hours" => Some(factory.design_review_window_hours.to_string()),
             "factory.supervisor_message_debounce_secs" => Some(factory.supervisor_message_debounce_secs.to_string()),
             "factory.supervisor_message_wakes_per_hour" => Some(factory.supervisor_message_wakes_per_hour.to_string()),
+            // GH #2922: unset reads as the "(default)" sentinel, so an explicit
+            // 300000 ceiling stays distinct in editor and import comparisons.
             "factory.supervisor_wake_input_budget" => Some(
-                factory.supervisor_wake_input_budget.unwrap_or(DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET).to_string(),
+                factory.supervisor_wake_input_budget.map_or_else(|| "(default)".to_string(), |cap| cap.to_string()),
             ),
             "factory.supervisor_context_budget_percent" => Some(factory.supervisor_context_budget_percent().to_string()),
             "factory.message_max_chars" => Some(factory.message_max_chars.to_string()),

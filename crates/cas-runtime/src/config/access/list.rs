@@ -232,7 +232,7 @@ impl Config {
             ),
             (
                 "factory.supervisor_wake_input_budget".to_string(),
-                factory.supervisor_wake_input_budget.unwrap_or(DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET).to_string(),
+                factory.supervisor_wake_input_budget.map_or_else(|| "(default)".to_string(), |cap| cap.to_string()),
             ),
             (
                 "factory.supervisor_context_budget_percent".to_string(),

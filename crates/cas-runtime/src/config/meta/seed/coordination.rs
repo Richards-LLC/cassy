@@ -331,7 +331,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
 
     registry.register(ConfigMeta {
         key: "factory.supervisor_wake_input_budget", section: "factory", name: "Supervisor Latest-call Input Cap",
-        description: "Optional latest-call input ceiling for idle-boundary supervisor clearing. When set it caps the percentage budget and applies when the model window is unknown; unset, an unknown window uses 300000. 0 disables automatic clearing.", value_type: ConfigType::Int, default: "300000",
+        description: "Optional latest-call input ceiling for idle-boundary supervisor clearing. When set it caps the percentage budget and applies when the model window is unknown. Unset ((default)): a known window uses the percentage alone and an unknown one uses 300000. 0 disables automatic clearing.", value_type: ConfigType::Int, default: "(default)",
         constraint: Constraint::Range(0, 100_000_000), advanced: false, requires_feature: None,
         keywords: &["factory", "supervisor", "context", "handoff", "clear", "cost"],
         use_cases: &["Clear supervisor context under measured prompt pressure without counting repeated cache reads"],

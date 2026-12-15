@@ -530,8 +530,11 @@ impl Config {
                 self.factory.get_or_insert_with(FactoryConfig::default).supervisor_message_wakes_per_hour = number;
             }
             "factory.supervisor_wake_input_budget" => {
-                let number: u64 = value.parse().map_err(|_| MemError::Parse(format!("Invalid integer value for factory.supervisor_wake_input_budget: {value}")))?;
-                self.factory.get_or_insert_with(FactoryConfig::default).supervisor_wake_input_budget = Some(number);
+                // "(default)" and "" arrive here as "" and unset the ceiling; 0 disables.
+                let cap = (!value.is_empty()).then(|| value.parse::<u64>()).transpose().map_err(|_| {
+                    MemError::Parse(format!("Invalid integer value for factory.supervisor_wake_input_budget: {value}"))
+                })?;
+                self.factory.get_or_insert_with(FactoryConfig::default).supervisor_wake_input_budget = cap;
             }
             "factory.supervisor_context_budget_percent" => {
                 let percent: u8 = value.parse().ok().filter(|percent| (1..=100).contains(percent)).ok_or_else(|| {

@@ -172,9 +172,10 @@ fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
 
 /// GH #2922: a real agy row names gemini-4-neon-xhigh but no window. Its
 /// declared 512K window at the default 80% is a 409,600 budget, so with no
-/// explicit cap the clear starts at 368,640, not the unknown-window 300,000.
+/// explicit cap 368,639 does not clear. A switch to an undeclared model drops
+/// that window and clears at the unknown-window 300,000 budget's floor.
 #[test]
-fn agy_declared_model_context_window_sets_the_budget_and_clears_once() {
+fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
     std::fs::write(lane.root.join("config.toml"), "[factory]\ncommander_mirror_enabled=false\n").unwrap();
@@ -183,15 +184,15 @@ fn agy_declared_model_context_window_sets_the_budget_and_clears_once() {
     crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
     let logs = cas_pty::agy_state_dir().unwrap().join("brain/native-5f67/.system_generated/logs");
     std::fs::create_dir_all(&logs).unwrap();
-    for (n, input) in [(0u64, 368_639u64), (1, 368_640)] {
+    for (n, model, input) in [(0u64, "gemini-4-neon-xhigh", 368_639u64), (1, "gemini-3-flash", 300_000)] {
         let at = (chrono::Utc::now() + chrono::Duration::seconds(n as i64)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(logs.join("transcript.jsonl")).unwrap();
         writeln!(file, "{}", json!({"step_index":2 * n,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":at,"content":"status?"})).unwrap();
         writeln!(file, "{}", json!({"step_index":2 * n + 1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":at,
-            "model":"gemini-4-neon-xhigh","input_tokens":input - 16_768,"cache_read_tokens":16_768,"output_tokens":465,"content":"Done."})).unwrap();
+            "model":model,"input_tokens":input - 16_768,"cache_read_tokens":16_768,"output_tokens":465,"content":"Done."})).unwrap();
         drop(file);
         lane.scan();
-        assert_eq!(lane.handoffs().len(), n as usize, "{input} input tokens");
+        assert_eq!(lane.handoffs().len(), n as usize, "{model} at {input} input tokens");
     }
     let request = crate::factory_daemon_health::take_supervisor_restart(&lane.root, SESSION, chrono::Utc::now()).unwrap();
     assert_eq!(request.requester, SOURCE);

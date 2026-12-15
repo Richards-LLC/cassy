@@ -94,7 +94,7 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.contains("merge-queue")
         || path.contains("merge_queue")
         || path.starts_with("cas-cli/src/hooks/")
-        || path == "cas-cli/src/worktree/git/porcelain.rs"
+        || path == "crates/cas-factory-ops/src/worktree/git/porcelain.rs"
         || path == "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs"
         || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/")
         || path.ends_with("lifecycle/review_tier.rs")
@@ -221,7 +221,7 @@ mod tests {
             "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops_helpers.rs",
             "cas-cli/src/mcp/tools/core/workflow/worktree_ops_extra/merge.rs",
             "cas-cli/src/cli/hub/server.rs",
-            "cas-cli/src/worktree/git/branch_ops.rs",
+            "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
             "cas-cli/src/builtins/skills/cas-worker.md",
             "AGENTS.md",
             ".claude/agents/x.md",
@@ -241,7 +241,7 @@ mod tests {
         for path in [
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool/git_scope.rs",
-            "cas-cli/src/worktree/git/porcelain.rs",
+            "crates/cas-factory-ops/src/worktree/git/porcelain.rs",
             ".github/workflows/ci.yml",
             "scripts/release-gate.sh",
             "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs",

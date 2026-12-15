@@ -465,7 +465,7 @@ mod tests {
     /// label CAS_HUB_LAUNCHD_LABEL names, never the live hub's.
     #[test]
     fn launchd_status_reads_the_isolated_label_cas_0a3d() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_HUB_LAUNCHD_LABEL", "dev.cas.qa.cas-0a3d");
         let home = env.home().to_path_buf();
         let (plist, target) = launchd_service_paths(&home, "gui/501");
@@ -525,7 +525,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn diagnostic_identity_refuses_a_symlink_without_reenrolling() {
-        let home = crate::test_support::private_hub_tempdir();
+        let home = crate::test_paths::private_hub_tempdir();
         let paths = HubRuntimePaths::for_home(home.path());
         let store = MachineIdentityStore::new(paths.root());
         let identity = store.load_or_create().unwrap();
@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn healthy_hub_receipt_never_promises_public_reachability_or_rebooted_jobs() {
-        let home = crate::test_support::private_hub_tempdir();
+        let home = crate::test_paths::private_hub_tempdir();
         let paths = HubRuntimePaths::for_home(home.path());
         let identity = MachineIdentityStore::new(paths.root())
             .load_or_create()

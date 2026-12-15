@@ -225,6 +225,7 @@ impl IntakeController {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
     use super::*;
     use crate::ui::factory::{ClientMessage, DaemonMessage};
     use futures_util::{SinkExt, StreamExt};
@@ -282,7 +283,7 @@ mod tests {
                 },
             ] {
                 assert_eq!(
-                    crate::hub::required_scope(&message),
+                    DaemonLifecycleHost::required_scope(&message),
                     None,
                     "no remote scope exposes local control"
                 );

@@ -1,5 +1,44 @@
 use crate::ui::factory::daemon::mcp_hooks::MCP;
 use crate::ui::factory::daemon::imports::*;
+use std::path::Path;
+
+pub(crate) struct DaemonLifecycleHost;
+
+pub(crate) trait DaemonLifecycleHooks {
+    fn idle_supervisor_name(root: &Path, session: Option<&str>) -> String;
+}
+
+/// Exercise the application's real handlers and parser in daemon integration tests.
+#[cfg(test)]
+pub(crate) trait DaemonLifecycleTestHooks {
+    type Core;
+    type Service;
+    type Cli: clap::Parser;
+    type Scope: std::fmt::Debug + PartialEq;
+
+    const VERIFIER_FACTORY_REQUEST_TIMEOUT: Duration;
+
+    fn required_scope(message: &crate::ui::factory::ClientMessage) -> Option<Self::Scope>;
+    fn grok_usage(home: &Path) -> crate::account_registry::usage::AccountUsage;
+    fn read_hold(
+        store: &dyn cas_store::TaskStore,
+        id: &str,
+    ) -> Result<Option<cas_types::TaskBlockedHold>, String>;
+    fn retire_dead_worker_for_shutdown(
+        root: &Path,
+        name: &str,
+        session: Option<&str>,
+    ) -> crate::Result<Option<usize>>;
+    fn record_close_refusal(
+        root: &Path,
+        id: &str,
+        result: &Result<rmcp::model::CallToolResult, rmcp::ErrorData>,
+    ) -> anyhow::Result<()>;
+    async fn publish_test_review(root: &Path, task_id: &str, supervisor_id: &str) -> String;
+}
+
+#[cfg(test)]
+pub(crate) type CasCore = <DaemonLifecycleHost as DaemonLifecycleTestHooks>::Core;
 
 impl FactoryDaemon {
     /// Run the daemon main loop with TUI rendering.
@@ -80,15 +119,9 @@ fn page_operator_for_idle_supervisor(
     episode: chrono::DateTime<chrono::Utc>,
 ) {
     let session = std::env::var("CAS_FACTORY_SESSION").unwrap_or_default();
-    let supervisor = crate::store::open_agent_store(cas_dir)
-        .map(|agents| {
-            (MCP.resolve_notice_recipient)(
-                agents.as_ref(),
-                (!session.is_empty()).then_some(session.as_str()),
-            )
-            .name
-        })
-        .unwrap_or_else(|_| "the supervisor".to_string());
+    let supervisor = DaemonLifecycleHost::idle_supervisor_name(
+        cas_dir, (!session.is_empty()).then_some(session.as_str()),
+    );
     let hours = crate::ui::factory::director::SUPERVISOR_IDLE_OPERATOR_PAGE_SECS / 3600;
     let summary = format!("Supervisor {supervisor} idle {hours}h+ with work waiting");
     let message = format!(
@@ -1105,7 +1138,7 @@ pub(super) mod worker_attention_tests {
         assert!(limited.prompt.contains("reassign or recover"), "{}", limited.prompt);
         assert!(rows.iter().all(|row| {
             row.target == "supervisor"
-                && crate::mcp::tools::core::task::lifecycle::supervisor_push::is_lifecycle_wake_source(&row.source)
+                && (MCP.is_lifecycle_wake_source)(&row.source)
                 && crate::prompt_revalidation::is_supervisor_wake_envelope(&row.prompt)
         }));
         assert!(
@@ -1182,7 +1215,6 @@ pub(super) mod worker_attention_tests {
     /// worker_died relay.
     #[tokio::test(flavor = "current_thread")]
     async fn ct2_p2_died_together_folds() {
-        use crate::mcp::tools::service::orphan_recovery::recover_worker_deferring_relay;
         use super::super::queue_and_events::{DeferredWorkerDeath, ObservedWorkerExit};
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
@@ -1205,7 +1237,7 @@ pub(super) mod worker_attention_tests {
                 exit_signal: None,
                 output_tail: Some(format!("{name} last line")),
             };
-            let summary = recover_worker_deferring_relay(
+            let summary = (MCP.recover_worker_deferring_relay)(
                 &cas_dir,
                 agents.as_ref(),
                 &worker,
@@ -1320,9 +1352,6 @@ pub(super) mod worker_attention_tests {
     /// second factory sharing the database is left alone.
     #[tokio::test(flavor = "current_thread")]
     async fn folded_relay_survives_a_crash_before_its_prompt_cas_26c8() {
-        use crate::mcp::tools::service::orphan_recovery::{
-            death_incident_key, recover_worker_deferring_relay,
-        };
         use cas_store::SupervisorQueueStore;
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
@@ -1344,9 +1373,9 @@ pub(super) mod worker_attention_tests {
             worker.status = AgentStatus::Active;
             worker.factory_session = Some(session.to_string());
             agents.register(&worker).unwrap();
-            recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+            (MCP.recover_worker_deferring_relay)(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                 .expect("recorded");
-            death_incident_key(&worker)
+            (MCP.death_incident_key)(&worker)
         };
         let incidents = vec![record("codex-g", "provision-test"), record("codex-h", "provision-test")];
         record("other-w", "other-factory");
@@ -1589,7 +1618,7 @@ pub(super) mod worker_attention_tests {
             None,
             "exited with code 1",
             None,
-            crate::mcp::tools::service::orphan_recovery::DeathRelay::Deferred,
+            crate::ui::factory::daemon::mcp_hooks::DeathRelay::Deferred,
             Some(exit_at),
         );
         // A live same-name successor means no death is reported (GH #924);
@@ -1604,7 +1633,6 @@ pub(super) mod worker_attention_tests {
     /// by the death sweep, and its per-worker rows are folded away.
     #[tokio::test(flavor = "current_thread")]
     async fn a_live_director_is_prompted_with_its_fold_copy_cas_ff42() {
-        use crate::mcp::tools::service::orphan_recovery::recover_worker_deferring_relay;
         use super::super::queue_and_events::{DeferredWorkerDeath, ObservedWorkerExit};
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
@@ -1628,7 +1656,7 @@ pub(super) mod worker_attention_tests {
             worker.factory_session = Some("provision-test".to_string());
             agents.register(&worker).unwrap();
             let summary =
-                recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+                (MCP.recover_worker_deferring_relay)(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                     .expect("recorded");
             ObservedWorkerExit {
                 at: t0 + chrono::Duration::milliseconds(offset_ms),
@@ -2043,11 +2071,7 @@ pub(super) mod worker_attention_tests {
             // Must satisfy the real wake gate's Daemon class, or the fail-safe
             // is as silent as the traffic it is reporting.
             assert_eq!(row.origin, Some(cas_store::QueueOrigin::Daemon));
-            assert!(
-                crate::mcp::tools::core::task::lifecycle::supervisor_push::is_lifecycle_wake_source(
-                    &row.source
-                )
-            );
+            assert!((MCP.is_lifecycle_wake_source)(&row.source));
             assert!(crate::prompt_revalidation::is_supervisor_wake_envelope(
                 &row.prompt
             ));
@@ -2086,7 +2110,7 @@ pub(super) mod worker_attention_tests {
         assert_eq!(task_store.get("cas-late-run").unwrap().status, cas_types::TaskStatus::AwaitingMerge);
         record_bound_rejection(&cas_dir, &task.id, "ver-first");
         record_bound_rejection(&cas_dir, &task.id, "ver-second");
-        let review = crate::mcp::tools::core::task::repeat_review::publish_test_review(
+        let review = DaemonLifecycleHost::publish_test_review(
             &cas_dir, &task.id, "supervisor-id",
         ).await;
 
@@ -2631,6 +2655,9 @@ pub(super) mod worker_attention_tests {
 
 #[cfg(test)]
 mod communication_summary_tests {
+    use super::{CasCore, DaemonLifecycleHost, DaemonLifecycleTestHooks};
+    type CasService = <DaemonLifecycleHost as DaemonLifecycleTestHooks>::Service;
+
     #[tokio::test]
     async fn factory_teardown_reports_and_releases_unfinished_worker_cas_affc() {
         use std::io::Read;
@@ -2702,7 +2729,7 @@ done
         agent.role = cas_types::AgentRole::Worker;
         agent.factory_session = Some(session.clone());
         agent.pid = Some(worker_pid);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, worker_pid);
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, worker_pid);
         agent.metadata.insert("clone_path".into(), repo.display().to_string());
         agents.register(&agent).unwrap();
         let tasks = crate::store::open_task_store_local(&root).unwrap();
@@ -2720,7 +2747,7 @@ done
         let pid = std::process::id();
         let queued = serde_json::json!({"receipt":{"device_id":"device-a","client_ref":"queued-at-end","command":"compact","phase":"queued","detail":"","output":"","interactive":false},
             "at":chrono::Utc::now(),"before":"","before_command":"","reload_before":null,
-            "birth":{"daemon_pid":pid,"daemon_pid_starttime":crate::mcp::daemon::read_pid_starttime(pid)}});
+            "birth":{"daemon_pid":pid,"daemon_pid_starttime":cas_runtime::process_liveness::read_pid_starttime(pid)}});
         assert!(commands::write(&root, &session, &supervisor, &queued, commands::Write::Reserve).unwrap());
         if !owned {
             rusqlite::Connection::open(root.join("cas.db")).unwrap().execute_batch("CREATE TRIGGER fail_command_receipts BEFORE UPDATE ON metadata
@@ -2748,7 +2775,7 @@ done
         }
         if owned {
             assert!(agents.get_lease(&task.id).unwrap().is_none(), "stopped worker's lease is released");
-            let hold = crate::mcp::tools::core::task::block_hold::read(tasks.as_ref(), &task.id).unwrap().unwrap();
+            let hold = DaemonLifecycleHost::read_hold(tasks.as_ref(), &task.id).unwrap().unwrap();
             assert_eq!(hold.who, format!("factory-session-end:{session}"));
             assert!(recovered.notes.contains(&checkpoint) && recovered.notes.contains(&repo.display().to_string()));
             assert!(tasks.list_ready().unwrap().iter().all(|ready| ready.id != task.id));
@@ -2759,12 +2786,12 @@ done
             successor.role = cas_types::AgentRole::Supervisor;
             agents.register(&successor).unwrap();
             env.set("CAS_AGENT_ROLE", "supervisor");
-            let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+            let core = CasCore::with_daemon(root.clone(), None, None);
             core.set_agent_id_for_testing(successor.id.clone());
             #[cfg(feature = "mcp-proxy")]
-            let service = crate::mcp::tools::CasService::new(core, None);
+            let service = CasService::new(core, None);
             #[cfg(not(feature = "mcp-proxy"))]
-            let service = crate::mcp::tools::CasService::new(core);
+            let service = CasService::new(core);
             use rmcp::handler::server::wrapper::Parameters;
             let payload = serde_json::json!({"branch": source, "head": checkpoint, "expected_remote": ""});
             let recover = serde_json::from_value(serde_json::json!({
@@ -2824,10 +2851,10 @@ done
         agent.role = cas_types::AgentRole::Worker;
         agent.status = cas_types::AgentStatus::Shutdown;
         agent.pid = Some(i32::MAX as u32);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
         agent.metadata.insert("clone_path".into(), root.join("worktrees/idle-cleanup").display().to_string());
         agents.register(&agent).unwrap();
-        crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(&root, &agent.name, None).unwrap();
+        DaemonLifecycleHost::retire_dead_worker_for_shutdown(&root, &agent.name, None).unwrap();
         let incoming = root.join("worker-cleanups/incoming");
         assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 1);
         let mut daemon = super::super::provisioning_tests::daemon(&root);

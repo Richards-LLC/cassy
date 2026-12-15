@@ -2,7 +2,6 @@
 
 use crate::hooks::handlers::handle_pre_tool_use;
 use cas_core::hooks::types::{HookInput, HookOutput};
-use crate::test_env_guard::TestEnvGuard;
 
 fn input(command: &str, role: &str) -> HookInput {
     HookInput {
@@ -33,11 +32,10 @@ fn deny_reason(out: &HookOutput) -> Option<String> {
 /// added; the original command's own denials still apply.
 #[test]
 fn worker_suites_run_unwrapped_without_memory_admission_cas_38e7() {
-    use crate::test_env_guard::TestEnvGuard;
     for harness in ["claude", "codex"] {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().to_str().unwrap();
-        let _env = TestEnvGuard::with_vars(&[("CAS_HOOK_HARNESS", harness), ("CAS_CLONE_PATH", cwd)]);
+        let _env = super::fixtures::home_env_with(&[("CAS_HOOK_HARNESS", Some(harness)), ("CAS_CLONE_PATH", Some(cwd))]);
         let root = dir.path().join(".cas");
         std::fs::create_dir(&root).unwrap();
         for has_helper in [false, true] {

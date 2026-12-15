@@ -1,7 +1,7 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_tests/demoted_guards.rs` that need the `cas` application.
 
 use crate::hooks::handlers::handle_pre_tool_use;
-use crate::hooks::handlers::pre_tool_test_helpers::{pretool_blocked, pretool_warned};
+use crate::test_support::{pretool_blocked, pretool_warned};
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
 use cas_store::EventStore;
@@ -48,6 +48,19 @@ fn worker() -> Worker {
     env.remove("CAS_HOOK_HARNESS");
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
     Worker { _env: env, project, cas_root }
+}
+
+impl Worker {
+    fn run(&self, input: &HookInput) -> HookOutput {
+        handle_pre_tool_use(input, Some(&self.cas_root)).unwrap()
+    }
+
+    fn denied_by(&self, input: &HookInput) -> Vec<&'static str> {
+        let output = self.run(input);
+        assert!(pretool_blocked(&output), "not denied: {:?}", input.tool_input);
+        let value = serde_json::to_value(&output).unwrap();
+        crate::gates::codes_in(value["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap())
+    }
 }
 
 #[test]

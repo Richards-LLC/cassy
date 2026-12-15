@@ -247,15 +247,31 @@ mod delivery_app_tests {
 /// Tests that drive `cas_hooks` through this application host.
 #[cfg(test)]
 mod hooks_app_tests {
+    mod attribution;
     mod codemap;
     mod context;
+    mod demoted_guards;
     mod docs_freshness;
+    mod factory_auto_approve;
     mod factory_inbox;
     mod factory_inbox_surfacing;
     mod fixtures;
+    mod handlers_session;
+    mod handlers_state;
+    mod lib_internal_llm;
+    mod neon_sql_guard;
+    mod notifications;
+    mod operation_lessons;
     mod post_tool;
+    mod process_signal_guard;
     mod publication_gate;
     mod session_hygiene;
+    mod session_stop;
+    mod supervisor_foreground_guard;
+    mod turn_context;
+    mod unscoped_test_guard;
+    mod worker_commit_guard;
+    mod worker_denied_tools;
     mod workspace_contract;
 }
 

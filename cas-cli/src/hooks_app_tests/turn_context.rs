@@ -1,9 +1,12 @@
 //! Hook tests from `crates/cas-hooks/src/turn_context.rs` that need the `cas` application.
 
+use crate::hooks::HookInput;
 use crate::hooks::turn_context::*;
+use std::fs;
+use std::path::Path;
 
 fn teams_env() -> crate::test_env_guard::TestEnvGuard {
-    crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
+    super::fixtures::home_env_with(&[
         ("CAS_AGENT_ROLE", Some("worker")),
         ("CAS_AGENT_NAME", Some("worker-7bfa")),
         ("CAS_FACTORY_SESSION", Some("sess-7bfa")),

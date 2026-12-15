@@ -1,13 +1,15 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_events/pre_tool/worker_commit_guard_tests/pre_tool_integration_tests.rs` that need the `cas` application.
 
-use crate::hooks::handlers::pre_tool_test_helpers::{pretool_blocked, pretool_warned};
-use crate::test_env_guard::TestEnvGuard;
-use crate::hooks::handlers::handlers_events::pre_tool::*;
+use crate::test_support::{pretool_blocked, pretool_warned};
+use crate::hooks::handle_pre_tool_use;
+use crate::hooks::handlers::handlers_events::with_test_verifier_handoff_secret;
+use crate::store::{open_agent_store, open_task_store};
+use crate::types::{Agent, Task};
 
 #[test]
 fn task_verifier_spawn_uses_secret_free_server_handoff() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let _env = TestEnvGuard::with_optional_vars(&[
+    let _env = super::fixtures::home_env_with(&[
         ("CAS_FACTORY_MODE", None),
         ("CAS_SESSION_ID", None),
         ("CAS_AGENT_ROLE", None),
@@ -29,7 +31,7 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
         ))
         .expect("task");
 
-    let mut input = crate::hooks::handlers::HookInput::default();
+    let mut input = crate::hooks::HookInput::default();
     input.hook_event_name = "PreToolUse".to_string();
     input.session_id = parent_id.to_string();
     input.cwd = tmp.path().to_string_lossy().to_string();
@@ -110,7 +112,7 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
     assert!(!persisted_hash.contains(sentinel_text));
     assert!(!tool_use_id_hash.contains(sentinel_text));
 
-    let wrong_type: crate::hooks::handlers::HookInput =
+    let wrong_type: crate::hooks::HookInput =
         serde_json::from_value(serde_json::json!({
             "hook_event_name": "SubagentStart",
             "session_id": parent_id,
@@ -126,7 +128,7 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
         "non-verifier child must never claim the sealed handoff"
     );
 
-    let missing_child: crate::hooks::handlers::HookInput =
+    let missing_child: crate::hooks::HookInput =
         serde_json::from_value(serde_json::json!({
             "hook_event_name": "SubagentStart",
             "session_id": parent_id,
@@ -183,7 +185,7 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
         .expect("serialize unrelated issuance"),
         serde_json::json!({})
     );
-    let other_child_start: crate::hooks::handlers::HookInput =
+    let other_child_start: crate::hooks::HookInput =
         serde_json::from_value(serde_json::json!({
             "hook_event_name": "SubagentStart",
             "session_id": other_parent_id,
@@ -224,7 +226,7 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
              END;",
     )
     .expect("install registry failure injection");
-    let failed_child_start: crate::hooks::handlers::HookInput =
+    let failed_child_start: crate::hooks::HookInput =
         serde_json::from_value(serde_json::json!({
             "hook_event_name": "SubagentStart",
             "session_id": parent_id,
@@ -306,7 +308,7 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
     conn.execute_batch("DROP TRIGGER fail_verifier_child_registration")
         .expect("remove registry failure injection");
 
-    let child_start: crate::hooks::handlers::HookInput =
+    let child_start: crate::hooks::HookInput =
         serde_json::from_value(serde_json::json!({
             "hook_event_name": "SubagentStart",
             "session_id": parent_id,
@@ -386,6 +388,7 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
 /// once it has finished.
 #[test]
 fn factory_verifier_spawn_waits_for_the_running_bound_verifier_cas_beaf() {
+    let _env = super::fixtures::home_env();
     let tmp = tempfile::tempdir().expect("tempdir");
     let cas_root = crate::store::init_cas_dir(tmp.path()).expect("init cas");
     let agents = open_agent_store(&cas_root).expect("agent store");
@@ -407,7 +410,7 @@ fn factory_verifier_spawn_waits_for_the_running_bound_verifier_cas_beaf() {
     cas_store::bind_server_verifier_handoff_and_register_child(&cas_root, &owner.id, &bound)
         .expect("bound verifier claims the dispatch");
 
-    let mut input = crate::hooks::handlers::HookInput::default();
+    let mut input = crate::hooks::HookInput::default();
     input.hook_event_name = "PreToolUse".to_string();
     input.session_id = owner.id.clone();
     input.agent_role = Some("supervisor".into());
@@ -417,7 +420,7 @@ fn factory_verifier_spawn_waits_for_the_running_bound_verifier_cas_beaf() {
     input.tool_input = Some(serde_json::json!({
         "subagent_type": "task-verifier", "prompt": "Verify task cas-beaf-two"
     }));
-    let decision = |input: &crate::hooks::handlers::HookInput| {
+    let decision = |input: &crate::hooks::HookInput| {
         serde_json::to_value(handle_pre_tool_use(input, Some(&cas_root)).expect("pretool"))
             .expect("serialize")["hookSpecificOutput"]
             .clone()

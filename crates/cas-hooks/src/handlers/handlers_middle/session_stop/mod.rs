@@ -502,7 +502,7 @@ pub fn build_session_summary_context(
 ///
 /// Failure is best-effort: if the event store is unreachable or the git
 /// commands fail, the function logs to stderr and returns without panicking.
-pub(crate) fn emit_worker_final_git_state(
+pub fn emit_worker_final_git_state(
     cas_root: &std::path::Path,
     worker_name: &str,
     cwd: &std::path::Path,
@@ -594,12 +594,6 @@ pub use stop_flow::handle_stop;
 
 #[cfg(test)]
 mod tests_b3 {
-    use super::emit_worker_final_git_state;
-    use cas_store::{EventStore, SqliteEventStore};
-    use cas_types::EventType;
-    use crate::bounded_process::Command;
-    use tempfile::TempDir;
-
     /// Compile-time assertion that the hook owns its checkpoint projection.
     #[test]
     fn worker_git_status_exposes_checkpoint_fields() {

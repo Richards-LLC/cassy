@@ -4,7 +4,10 @@ use crate::hooks::handlers::handlers_middle::factory_inbox::wake_named_ids;
 use crate::test_env_guard::TestEnvGuard;
 use crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload;
 use crate::hooks::handlers::handlers_middle::factory_inbox::*;
-use cas_store::{ConfirmationSource, NotificationPriority, PromptQueueStore, SqlitePromptQueueStore};
+use crate::hooks::HookInput;
+use cas_store::{
+    ConfirmationSource, NotificationPriority, PromptQueueStore, QueuedPrompt, SqlitePromptQueueStore,
+};
 use chrono::Utc;
 use tempfile::TempDir;
 
@@ -48,6 +51,7 @@ fn row(id: i64, source: &str, prompt: &str) -> QueuedPrompt {
 
 #[test]
 fn ordinary_mail_uses_a_bounded_preview_and_actionable_mail_keeps_its_body() {
+    let _env = super::fixtures::home_env();
     let dir = TempDir::new().unwrap();
     let queue = SqlitePromptQueueStore::open(dir.path()).unwrap();
     queue.init().unwrap();
@@ -101,6 +105,7 @@ fn ordinary_mail_uses_a_bounded_preview_and_actionable_mail_keeps_its_body() {
 /// that cannot identify the message cannot ack or reply to it.
 #[test]
 fn rendering_names_sender_and_message_id() {
+    let _env = super::fixtures::home_env();
     let rendered = render_surfaced(&[
         row(7640, "supervisor", "start cas-7a01"),
         row(7641, "peer", "first line\nsecond line"),
@@ -119,6 +124,7 @@ fn rendering_names_sender_and_message_id() {
 /// path does, so a verified Commander message reads as the user on both.
 #[test]
 fn rendering_keeps_the_operator_header_on_hook_surfaced_rows() {
+    let _env = super::fixtures::home_env();
     let mut verified = row(81, "commander:Daniel@iphone-15", "Status please");
     verified.origin = Some(cas_store::QueueOrigin::PairedDevice {
         device_id: "dev-42".into(),
@@ -141,6 +147,7 @@ fn rendering_keeps_the_operator_header_on_hook_surfaced_rows() {
 
 #[test]
 fn rendering_marks_urgent_rows() {
+    let _env = super::fixtures::home_env();
     let mut urgent = row(1, "supervisor", "stop");
     urgent.urgent = true;
     assert!(render_surfaced(&[urgent]).contains("urgent"));
@@ -171,7 +178,7 @@ fn a_blank_prompt_still_surfaces_mail() {
     input.agent_role = Some("worker".to_string());
 
     let out =
-        crate::hooks::handlers::handlers_middle::prompt_capture::handle_user_prompt_submit(&input, Some(temp.path()))
+        crate::hooks::handlers::handle_user_prompt_submit(&input, Some(temp.path()))
             .expect("handler must not error");
 
     assert!(
@@ -215,7 +222,7 @@ fn claude_real_payload_surfaces_mail_and_stamps_hook_surfaced() {
          handler bails before surfacing and GH #165 is back"
     );
 
-    let out = crate::hooks::handlers::handlers_middle::prompt_capture::handle_user_prompt_submit(&input, Some(temp.path()))
+    let out = crate::hooks::handlers::handle_user_prompt_submit(&input, Some(temp.path()))
         .expect("handler must not error");
     let context = out
         .user_prompt_context()

@@ -1,6 +1,7 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_events/notifications.rs` that need the `cas` application.
 
-use crate::hooks::handlers::handlers_events::notifications::*;
+use crate::hooks::handlers::handlers_events::send_webhook_notification;
+use crate::hooks::{HookInput, handle_notification, handle_pre_compact};
 use crate::store::init_cas_dir;
 use std::path::PathBuf;
 use tempfile::TempDir;

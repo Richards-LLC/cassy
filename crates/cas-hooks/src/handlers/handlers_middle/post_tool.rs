@@ -36,6 +36,17 @@ pub fn handle_post_tool_use(
     ))
 }
 
+/// `handle_post_tool_use` with a caller-chosen guardrail in place of the tmpfs
+/// guardrail. A test seam for the `cas` application's hook tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn handle_post_tool_use_with_test_guardrail(
+    input: &HookInput,
+    cas_root: Option<&Path>,
+    guardrail: impl FnOnce(&Path, &HookInput) -> Option<HookOutput>,
+) -> Result<HookOutput, MemError> {
+    handle_post_tool_use_with_guardrail(input, cas_root, |cas_root, input, _stores| guardrail(cas_root, input))
+}
+
 fn handle_post_tool_use_with_guardrail(
     input: &HookInput,
     cas_root: Option<&Path>,
@@ -286,7 +297,7 @@ fn should_run_tmpfs_guardrail(tool_name: &str) -> bool {
     matches!(tool_name, "Write" | "Edit" | "Bash")
 }
 
-fn post_tool_context(output: &HookOutput) -> Option<&str> {
+pub fn post_tool_context(output: &HookOutput) -> Option<&str> {
     match output.hook_specific_output.as_ref()? {
         HookSpecificOutput::PostToolUse { additional_context, .. } => additional_context.as_deref(),
         _ => None,

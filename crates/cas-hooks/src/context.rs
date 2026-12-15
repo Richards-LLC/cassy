@@ -340,7 +340,7 @@ pub fn build_context_with_scope(
     Ok(context)
 }
 
-fn current_hostname_tag() -> Option<String> {
+pub fn current_hostname_tag() -> Option<String> {
     let hostname = hostname::get().ok()?;
     normalize_hostname_tag(hostname.to_string_lossy().as_ref())
 }

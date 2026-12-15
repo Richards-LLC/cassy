@@ -29,6 +29,17 @@ pub use codemap::check_codemap_freshness;
 pub use codemap::detect_codemap_structural_changes;
 pub use message_display::handle_message_display;
 pub use notifications::{handle_notification, handle_permission_request, handle_pre_compact};
+/// Guard internals the `cas` application's hook tests drive directly.
+#[cfg(any(test, feature = "test-support"))]
+pub use neon_sql_guard::neon_production_write_denial;
+#[cfg(any(test, feature = "test-support"))]
+pub use notifications::send_webhook_notification;
+#[cfg(any(test, feature = "test-support"))]
+pub use pre_tool::{
+    CASSY_CONFIG_DENIAL, OPERATOR_POLICY_COMMAND_DENIAL, WORKSPACE_CONTRACT_DENIAL,
+    handle_pre_tool_use_inner, operator_policy_command_denial, shell_quote_path,
+    with_test_verifier_handoff_secret,
+};
 pub use pre_tool::handle_pre_tool_use;
 pub(crate) use pre_tool::git_subcommand_index;
 pub use pre_tool::{ShellGitPush, ShellHeredoc, shell_command_invocations, shell_git_pushes, shell_heredocs};

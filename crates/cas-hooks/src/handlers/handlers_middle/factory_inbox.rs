@@ -928,7 +928,7 @@ fn surface_factory_inbox_with_transport_delivery(
 ///
 /// cas-bf890: `rows` arrive lane-ordered with their `lanes`; the digest row,
 /// when there is one, closes the block as a single line.
-fn render_block(
+pub fn render_block(
     notes: &[String],
     rows: &[QueuedPrompt],
     lanes: &[InboxLane],
@@ -1327,9 +1327,7 @@ fn render_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cas_store::{
-        ConfirmationSource, NotificationPriority, PromptQueueStore, SqlitePromptQueueStore,
-    };
+    use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
     use chrono::Utc;
     use tempfile::TempDir;
 

@@ -137,8 +137,6 @@ pub fn claim_session_item(cas_root: &Path, session: &str, id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{SqliteStore, Store};
-    use tempfile::TempDir;
 
     fn input(tool: &str, tool_input: serde_json::Value) -> HookInput {
         serde_json::from_value(serde_json::json!({

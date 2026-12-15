@@ -1,6 +1,7 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_session.rs` that need the `cas` application.
 
-use crate::hooks::handlers::handlers_session::*;
+use crate::hooks::{HookOutput, handle_session_end, handle_session_start};
+use crate::types::{Task, TaskStatus};
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Agent, AgentRole};
 use crate::store::{init_cas_dir, open_reminder_store};
@@ -190,7 +191,7 @@ fn assembled_session_start_fits_the_budget_for_every_role() {
              budget; Claude Code would file it to disk and show a ~2 KB preview",
             context.len()
         );
-        let card = crate::hooks::tool_card::session_start_card(role, tmp.path());
+        let card = crate::hooks::session_start_card(role, tmp.path());
         assert_eq!(card.is_some(), role.is_some(), "{label}: tool card presence");
         if let Some(card) = card {
             assert!(context.contains(&card), "{label} lost its tool card: {context}");
@@ -621,6 +622,7 @@ fn session_start_includes_staging_banner_for_supervisor() {
 
 #[test]
 fn session_end_cancels_default_reminders_but_not_cross_session_opt_in() {
+    let _env = super::fixtures::home_env();
     let project = tempfile::tempdir().unwrap();
     let cas_root = init_cas_dir(project.path()).unwrap();
     let reminders = open_reminder_store(&cas_root).unwrap();

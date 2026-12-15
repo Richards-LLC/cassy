@@ -1,6 +1,9 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_events/attribution.rs` that need the `cas` application.
 
-use crate::hooks::handlers::handlers_events::attribution::*;
+use crate::hooks::HookInput;
+use crate::hooks::handlers::handlers_events::capture_file_change_for_attribution;
+use crate::store::{open_agent_store, open_commit_link_store, open_file_change_store, open_task_store};
+use crate::types::{Agent, AgentRole, Task, TaskStatus};
 use crate::store::init_cas_dir;
 use crate::test_env_guard::TestEnvGuard;
 use crate::bounded_process::Command;
@@ -44,7 +47,7 @@ fn worker_task_fixture() -> (
     Task,
     std::sync::Arc<dyn crate::store::TaskStore>,
 ) {
-    let env = TestEnvGuard::with_optional_vars(&[
+    let env = super::fixtures::home_env_with(&[
         ("CAS_FACTORY_MODE", None),
         ("CAS_SESSION_ID", None),
     ]);

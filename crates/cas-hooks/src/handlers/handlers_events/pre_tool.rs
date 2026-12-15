@@ -41,6 +41,10 @@ pub use git_scope::{ShellGitPush, shell_git_pushes};
 pub use shell_syntax::{ShellHeredoc, shell_command_invocations, shell_heredocs};
 #[cfg(test)]
 pub(crate) use workspace_contract::is_harness_session_scratchpad;
+#[cfg(any(test, feature = "test-support"))]
+pub use operator_guards::{CASSY_CONFIG_DENIAL, OPERATOR_POLICY_COMMAND_DENIAL, operator_policy_command_denial};
+#[cfg(any(test, feature = "test-support"))]
+pub use workspace_contract::WORKSPACE_CONTRACT_DENIAL;
 pub(super) use build_commands::worker_command_rust_build;
 pub(super) use operator_guards::unwrapped_command_index;
 pub(super) use shell_syntax::{
@@ -586,7 +590,7 @@ pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
 }
 
 // gate-audit[git_push_bypasses_required_hooks]: selector A detector result used to reject skipped hooks; never authorizes skipping them.
-fn handle_pre_tool_use_inner(
+pub fn handle_pre_tool_use_inner(
     input: &HookInput,
     cas_root: Option<&Path>,
     turn_cwd: &Path,
@@ -1852,7 +1856,7 @@ fn handle_pre_tool_use_checked(
     Ok(HookOutput::empty())
 }
 
-fn shell_quote_path(path: &Path) -> String {
+pub fn shell_quote_path(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\"'\"'"))
 }
 
@@ -2002,7 +2006,7 @@ fn issue_hook_verifier_handoff(
     issuer_agent_id: &str,
     tool_use_id: &str,
 ) -> cas_store::Result<cas_types::VerifierCapability> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(secret) = TEST_VERIFIER_HANDOFF_SECRET.with(|slot| slot.borrow().as_ref().cloned())
     {
         return cas_store::issue_server_verifier_handoff_with_secret(
@@ -2023,14 +2027,15 @@ fn issue_hook_verifier_handoff(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static TEST_VERIFIER_HANDOFF_SECRET: std::cell::RefCell<Option<Vec<u8>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
-fn with_test_verifier_handoff_secret<T>(secret: &[u8], f: impl FnOnce() -> T) -> T {
+/// Issue verifier handoffs with a fixed secret while `f` runs on this thread.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_test_verifier_handoff_secret<T>(secret: &[u8], f: impl FnOnce() -> T) -> T {
     TEST_VERIFIER_HANDOFF_SECRET.with(|slot| {
         *slot.borrow_mut() = Some(secret.to_vec());
     });

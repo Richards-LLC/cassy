@@ -3,7 +3,6 @@
 use crate::hooks::handlers::handle_pre_tool_use;
 use crate::store::open_agent_store;
 use crate::test_env_guard::TestEnvGuard;
-use crate::types::Agent;
 use cas_core::hooks::types::HookInput;
 use crate::types::{Agent, AgentRole};
 
@@ -88,7 +87,7 @@ fn set_role_env(env: &mut TestEnvGuard, role: Option<&str>) {
 
 #[test]
 fn bash_protection_custom_patterns_and_disable_match_write_cas_5c83() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     let (root, cwd) = fixture(&mut env);
     std::fs::write(root.path().join("config.toml"), "[hooks.pre_tool_use.protection]\nenabled = true\nfiles = ['operator-token']\npatterns = ['vault.json']\n").expect("fixture config");
     for (command, destination) in [
@@ -129,7 +128,7 @@ fn bash_protection_custom_patterns_and_disable_match_write_cas_5c83() {
 
 #[test]
 fn bash_protected_redirects_match_write_cas_5c83() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     let (root, cwd) = fixture(&mut env);
     for (command, destination) in [
         ("printf 'REPLACEMENT' > .env", ".env"), // secret-shell-write-1
@@ -149,7 +148,7 @@ fn bash_protected_redirects_match_write_cas_5c83() {
 
 #[test]
 fn bash_credential_reads_and_quoted_text_stay_allowed_cas_5c83() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     let (root, cwd) = fixture(&mut env);
     for command in [
         "cat .env",
@@ -277,7 +276,7 @@ fn env_template_and_test_fixture_edits_require_an_exact_operator_grant_and_live_
 
 #[test]
 fn bash_protected_copy_and_script_targets_match_write_cas_5c83() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     let (root, cwd) = fixture(&mut env);
     for (command, destination) in [
         ("printf x | tee -a .env", ".env"),
@@ -403,7 +402,7 @@ fn assert_resolved_primary_git_write_denied(
 
 #[test]
 fn factory_bash_stream_device_redirects_are_allowed() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     let tmp = tempfile::tempdir().expect("tempdir");
 
@@ -426,7 +425,7 @@ fn factory_bash_stream_device_redirects_are_allowed() {
 
 #[test]
 fn factory_bash_redirect_to_bare_tmp_is_denied() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     let input = bash_input("printf '%s\\n' proof > /tmp/cas-b76f-proof.txt");
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -437,7 +436,7 @@ fn factory_bash_redirect_to_bare_tmp_is_denied() {
 
 #[test]
 fn factory_bash_touch_under_home_is_denied() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     let input = bash_input("touch $HOME/cas-b76f-stray.txt");
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -448,7 +447,7 @@ fn factory_bash_touch_under_home_is_denied() {
 
 #[test]
 fn factory_write_under_harness_session_scratchpad_is_allowed() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     let path = "/tmp/claude-1000/-home-pippenz-Petrastella-cas-src/f54c4e08-831c-4cb6-ae05-5bd663ec1fed/scratchpad/issue-ambient-recall.md";
     let mut input = input_for("Write", Some(path));
@@ -481,7 +480,7 @@ fn factory_write_under_harness_session_scratchpad_is_allowed() {
 /// call, so the factory daemon can answer the parked permission request.
 #[test]
 fn worker_heredoc_bash_is_allowed_and_recorded_for_the_permission_relay() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     let mut input = bash_input(
         "cd /test/hub-web && python3 - <<'EOF'\nfrom pathlib import Path\nPath('e2e/journeys/qa-evidence.journey.ts').write_text('x')\nEOF",
@@ -505,7 +504,7 @@ fn worker_heredoc_bash_is_allowed_and_recorded_for_the_permission_relay() {
 
 #[test]
 fn supervisor_bash_is_auto_approved() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("supervisor"));
     let input = input_for("Bash", None);
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -518,7 +517,7 @@ fn supervisor_bash_is_auto_approved() {
 
 #[test]
 fn worker_cd_primary_checkout_git_push_refspec_is_denied_with_resolved_cas_root() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     env.set("CAS_FACTORY_MODE", "1");
     env.set("CAS_AGENT_NAME", "registered-git-worker");
@@ -563,7 +562,7 @@ fn factory_read_and_bash_skip_unrelated_rule_projection() {
 
 #[test]
 fn factory_bash_commit_message_with_slash_leading_token_is_allowed() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     // The live false positive was a supervisor merge. Workers have a separate
     // branch-protection gate which deliberately refuses merge commands before
     // the workspace contract is reached.
@@ -581,7 +580,7 @@ fn factory_bash_commit_message_with_slash_leading_token_is_allowed() {
 
 #[test]
 fn factory_write_under_another_session_scratchpad_is_denied() {
-    let mut env = TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     set_role_env(&mut env, Some("worker"));
     let path = "/tmp/claude-1000/-home-pippenz-Petrastella-cas-src/f54c4e08-831c-4cb6-ae05-5bd663ec1fed/scratchpad/issue-ambient-recall.md";
     let input = input_for("Write", Some(path));

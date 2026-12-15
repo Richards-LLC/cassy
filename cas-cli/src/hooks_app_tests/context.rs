@@ -5,7 +5,8 @@ use std::path::Path;
 
 use crate::hooks::build_mcp_tools_section;
 use crate::test_env_guard::TestEnvGuard;
-use crate::hooks::context::*;
+use crate::hooks::{build_context, current_hostname_tag};
+use crate::store::open_store_local;
 use cas_core::hooks::HookInput;
 use cas_types::{Entry, Scope};
 

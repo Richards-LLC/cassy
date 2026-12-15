@@ -240,7 +240,7 @@ fn dispatched_calls(code: &serde_json::Value) -> Vec<(String, serde_json::Value)
 
 /// The deny reason for a worker's Neon SQL call that writes to production, or
 /// `None` when the call is allowed (a read, or a write to another branch).
-pub(crate) fn neon_production_write_denial(
+pub fn neon_production_write_denial(
     tool_name: &str,
     tool_input: Option<&serde_json::Value>,
     roots: &[PathBuf],

@@ -1,6 +1,6 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_middle/session_stop/mod.rs` that need the `cas` application.
 
-use crate::hooks::handlers::handlers_middle::session_stop::emit_worker_final_git_state;
+use crate::hooks::handlers::handlers_middle::emit_worker_final_git_state;
 use cas_store::{EventStore, SqliteEventStore};
 use cas_types::EventType;
 use crate::bounded_process::Command;
@@ -58,6 +58,7 @@ fn setup_git_repo_with_factory_branch(tmp: &std::path::Path) {
 /// "session-stop", it fails here before any supervisor sees the misleading text.
 #[test]
 fn git_state_summary_uses_checkpoint_not_session_stop() {
+    let _env = super::fixtures::home_env();
     let git_dir = TempDir::new().expect("git tempdir");
     setup_git_repo_with_factory_branch(git_dir.path());
 
@@ -99,6 +100,7 @@ fn git_state_summary_uses_checkpoint_not_session_stop() {
 /// PASSES once the real implementation calls the event store.
 #[test]
 fn emit_final_git_state_writes_worker_git_commit_event() {
+    let _env = super::fixtures::home_env();
     let git_dir = TempDir::new().expect("git tempdir");
     setup_git_repo_with_factory_branch(git_dir.path());
 

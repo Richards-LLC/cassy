@@ -825,8 +825,7 @@ pub(crate) fn build_large_artifact_staging_banner(config: &Config) -> Option<Str
 #[cfg(test)]
 mod large_artifact_staging_tests {
     use super::*;
-    use crate::test_env_guard::TestEnvGuard;
-    use crate::types::{Agent, AgentRole};
+    use crate::types::AgentRole;
 
     #[test]
     fn staging_banner_is_absent_when_unset() {
@@ -1267,14 +1266,6 @@ pub fn handle_session_end(
     }
 
     Ok(HookOutput::empty())
-}
-
-#[cfg(test)]
-mod session_end_reminder_tests {
-    use super::*;
-    use crate::store::{init_cas_dir, open_reminder_store};
-    use cas_store::{KnowledgeStore, SqliteKnowledgeStore};
-
 }
 
 // ─── session-learn: 7-signal memory classifier (cas-6156 / EPIC cas-ebea) ─────

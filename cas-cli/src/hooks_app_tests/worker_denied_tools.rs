@@ -3,6 +3,7 @@
 use crate::config::Config;
 use crate::hooks::handlers::handle_pre_tool_use;
 use crate::test_env_guard::TestEnvGuard;
+use crate::test_support::{pretool_blocked as blocked, pretool_warned as warned};
 use cas_core::hooks::types::{HookInput, HookOutput};
 use serde_json::{Value, json};
 

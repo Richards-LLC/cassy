@@ -1,12 +1,14 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_state.rs` that need the `cas` application.
 
-use crate::hooks::handlers::handlers_state::*;
+use crate::hooks::{HookInput, handle_session_end, handle_session_start};
+use crate::store::open_agent_store;
+use crate::types::AgentRole;
 
 /// GH #2519: an older supervisor's receipt was never claimed when the live
 /// predecessor exits. The successor's SessionStart leads with the newest exit.
 #[test]
 fn successor_startup_leads_with_the_newest_supervisor_receipt() {
-    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let agents = open_agent_store(&root).unwrap();
@@ -44,7 +46,7 @@ fn successor_startup_leads_with_the_newest_supervisor_receipt() {
 /// A successor may keep its name but starts a new factory session.
 #[test]
 fn gated_operator_and_violet_messages_survive_supervisor_exit() {
-    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    let mut env = super::fixtures::home_env();
     let next_session = "new-session";
     for successor in ["successor", "ending"] {
         let temp = tempfile::TempDir::new().unwrap();

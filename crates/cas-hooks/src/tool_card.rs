@@ -78,7 +78,7 @@ fn card_role(role: Option<&str>) -> Option<CardRole> {
 }
 
 /// The card for this session's role and harness; none for any other role.
-pub(crate) fn session_start_card(role: Option<&str>, cas_root: &Path) -> Option<String> {
+pub fn session_start_card(role: Option<&str>, cas_root: &Path) -> Option<String> {
     Some(render(
         card_role(role)?,
         crate::harness_policy::own_tool_prefix(),

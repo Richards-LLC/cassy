@@ -54,6 +54,7 @@ fn orphan_banner_names_dead_session_leftovers_and_never_kills() {
 
 #[test]
 fn orphan_banner_is_silent_when_there_is_nothing_to_report() {
+    let _env = super::fixtures::home_env();
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     fs::create_dir_all(&cas_root).unwrap();

@@ -6,7 +6,7 @@ use crate::config::operator_policy::InvocationClass;
 use crate::integration;
 
 /// Heading of every agent-config write refusal; tests name the guard by it.
-pub(super) const CASSY_CONFIG_DENIAL: &str = "🚫 CASSY CONFIG";
+pub const CASSY_CONFIG_DENIAL: &str = "🚫 CASSY CONFIG";
 
 /// cas-0d4f0: refusal for an agent tool call that writes, edits, moves over
 /// or deletes a Cassy config file (`.cas/config.toml` or `config.yaml`, or
@@ -97,7 +97,7 @@ pub(super) fn cas_invocations(command: &str) -> Vec<Vec<String>> {
 
 /// The refusal for an agent shell command that would change write roots or
 /// grants (cas-3147, GH #1182).
-pub(super) const OPERATOR_POLICY_COMMAND_DENIAL: &str = "🚫 OPERATOR-ONLY (cas-3147, GH #1182): write roots and per-task write grants can only be changed by the operator, never by an agent. Ask the supervisor to request the operator's approval; the operator runs `cas config set factory.write_roots …` (from their terminal or as `! cas …` in a pane) or `cas config grant-write …` themselves.";
+pub const OPERATOR_POLICY_COMMAND_DENIAL: &str = "🚫 OPERATOR-ONLY (cas-3147, GH #1182): write roots and per-task write grants can only be changed by the operator, never by an agent. Ask the supervisor to request the operator's approval; the operator runs `cas config set factory.write_roots …` (from their terminal or as `! cas …` in a pane) or `cas config grant-write …` themselves.";
 
 /// cas-3147, cas-0d4f0, cas-3c26, GH #1182: refusal for an agent shell
 /// command that runs an operator-only `cas` action or changes an
@@ -117,7 +117,7 @@ pub(super) const OPERATOR_POLICY_COMMAND_DENIAL: &str = "🚫 OPERATOR-ONLY (cas
 ///
 /// Guardrail-grade: a command hidden in a script file the agent runs, or
 /// assembled at run time, is out of reach of a tool-call hook.
-pub(super) fn operator_policy_command_denial(command: &str) -> Option<String> {
+pub fn operator_policy_command_denial(command: &str) -> Option<String> {
     let scan = scan_shell_invocations(&normalize_cas_substitutions(command));
     if scan.unresolved_ansi_c {
         return Some("🚫 OPERATOR-ONLY: Cannot inspect an unsupported ANSI-C shell word.".into());

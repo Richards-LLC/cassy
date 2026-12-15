@@ -4,7 +4,8 @@ use serde_json::json;
 
 use crate::hooks::{HookInput, handle_post_tool_use};
 use crate::test_env_guard::TestEnvGuard;
-use crate::hooks::handlers::handlers_middle::post_tool::*;
+use crate::hooks::HookOutput;
+use crate::hooks::handlers::handlers_middle::{handle_post_tool_use_with_test_guardrail, post_tool_context};
 use std::cell::Cell;
 
 #[test]
@@ -62,6 +63,7 @@ fn warning_output() -> HookOutput {
 
 #[test]
 fn post_tool_guardrail_warning_survives_capture_allowlist_skip() {
+    let _env = super::fixtures::home_env();
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(
         tmp.path().join("config.toml"),
@@ -69,10 +71,10 @@ fn post_tool_guardrail_warning_survives_capture_allowlist_skip() {
     )
     .unwrap();
 
-    let output = handle_post_tool_use_with_guardrail(
+    let output = handle_post_tool_use_with_test_guardrail(
         &write_input(),
         Some(tmp.path()),
-        |_cas_root, _input, _stores| Some(warning_output()),
+        |_cas_root, _input| Some(warning_output()),
     )
     .unwrap();
 
@@ -81,6 +83,7 @@ fn post_tool_guardrail_warning_survives_capture_allowlist_skip() {
 
 #[test]
 fn post_tool_guardrail_warning_returns_after_normal_bash_side_effects() {
+    let _env = super::fixtures::home_env();
     let tmp = tempfile::tempdir().unwrap();
     let input = HookInput {
         session_id: "post-tool-test".to_string(),
@@ -92,10 +95,10 @@ fn post_tool_guardrail_warning_returns_after_normal_bash_side_effects() {
         ..Default::default()
     };
 
-    let output = handle_post_tool_use_with_guardrail(
+    let output = handle_post_tool_use_with_test_guardrail(
         &input,
         Some(tmp.path()),
-        |_cas_root, _input, _stores| Some(warning_output()),
+        |_cas_root, _input| Some(warning_output()),
     )
     .unwrap();
 
@@ -104,6 +107,7 @@ fn post_tool_guardrail_warning_returns_after_normal_bash_side_effects() {
 
 #[test]
 fn post_tool_guardrail_warning_survives_capture_disabled() {
+    let _env = super::fixtures::home_env();
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(
         tmp.path().join("config.toml"),
@@ -111,10 +115,10 @@ fn post_tool_guardrail_warning_survives_capture_disabled() {
     )
     .unwrap();
 
-    let output = handle_post_tool_use_with_guardrail(
+    let output = handle_post_tool_use_with_test_guardrail(
         &write_input(),
         Some(tmp.path()),
-        |_cas_root, _input, _stores| Some(warning_output()),
+        |_cas_root, _input| Some(warning_output()),
     )
     .unwrap();
 
@@ -123,6 +127,7 @@ fn post_tool_guardrail_warning_survives_capture_disabled() {
 
 #[test]
 fn post_tool_does_not_run_guardrail_for_read_hot_path() {
+    let _env = super::fixtures::home_env();
     let tmp = tempfile::tempdir().unwrap();
     let called = Cell::new(false);
     let input = HookInput {
@@ -134,10 +139,10 @@ fn post_tool_does_not_run_guardrail_for_read_hot_path() {
         ..Default::default()
     };
 
-    let output = handle_post_tool_use_with_guardrail(
+    let output = handle_post_tool_use_with_test_guardrail(
         &input,
         Some(tmp.path()),
-        |_cas_root, _input, _stores| {
+        |_cas_root, _input| {
             called.set(true);
             Some(warning_output())
         },

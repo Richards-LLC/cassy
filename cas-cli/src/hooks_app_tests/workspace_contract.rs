@@ -4,7 +4,10 @@ use std::path::Path;
 
 use crate::hooks::{HookInput, handle_pre_tool_use};
 use crate::test_env_guard::TestEnvGuard;
-use crate::hooks::handlers::handlers_events::pre_tool::*;
+use crate::hooks::handlers::handlers_events::{
+    CASSY_CONFIG_DENIAL, OPERATOR_POLICY_COMMAND_DENIAL, WORKSPACE_CONTRACT_DENIAL,
+    handle_pre_tool_use_inner, operator_policy_command_denial, shell_quote_path,
+};
 
 fn bash_input(command: &str, cwd: &Path) -> HookInput {
     HookInput {
@@ -116,6 +119,7 @@ fn cas_f0ea0_downloads_and_user_level_roots_apply_to_every_project() {
 /// reads stay available.
 #[test]
 fn cas_0d4f0_agent_shell_cannot_set_operator_only_keys() {
+    let _env = super::fixtures::home_env();
     for command in [
         "cas config set slack.transport any",
         "cas config set verification.force_bypass_allowed true",
@@ -307,6 +311,7 @@ fn support_cycle_write_uses_project_root_and_names_operator_remedy_cas_4f8e() {
 /// included); ordinary hub and factory subcommands stay allowed.
 #[test]
 fn cas_3c26_agent_shell_cannot_pair_authorize_or_launch_a_factory() {
+    let _env = super::fixtures::home_env();
     for command in [
         "cas hub pair --origin https://commander.example",
         "cas hub pair --origin https://x --scopes machine:read,pane:input,message:send",
@@ -339,6 +344,7 @@ fn cas_3c26_agent_shell_cannot_pair_authorize_or_launch_a_factory() {
 /// can run a command from what looks like a read).
 #[test]
 fn cas_b7b2_read_only_searches_pass_and_disguised_invocations_do_not() {
+    let _env = super::fixtures::home_env();
     for allowed in [
         // QA forms 1 and 2.
         "awk '/grant-write/' docs/operator-policy.md",
@@ -1086,6 +1092,7 @@ fn cas_7d68_single_command_link_then_write_cannot_reach_policy_or_escape_roots()
 
 #[test]
 fn cas_f99e_config_read_shape_is_exact_and_direct() {
+    let _env = super::fixtures::home_env();
     for command in [
         "cas config get factory.write_roots",
         "cas config get ordinary.key",
@@ -1124,6 +1131,7 @@ fn cas_f99e_config_read_shape_is_exact_and_direct() {
 /// counted verifier lane; other Bash from the verifier is untouched.
 #[test]
 fn verifier_rust_builds_are_sent_to_the_capped_lane_cas_d95c() {
+    let _env = super::fixtures::home_env();
     let root = tempfile::tempdir().unwrap();
     // A verifier subagent runs under its spawning supervisor's role.
     let verifier = |command: &str| HookInput {
@@ -1239,6 +1247,7 @@ fn gh_1182_config_write_roots_admit_only_their_own_projects_agents() {
 
 #[test]
 fn cas_f99e_policy_readers_require_bare_command_words() {
+    let _env = super::fixtures::home_env();
     for command in [
         "grep -n grant-write docs/guide.md",
         "cat -n docs/grant-write.md",

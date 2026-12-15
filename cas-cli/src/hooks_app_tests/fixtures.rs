@@ -6,7 +6,29 @@ use std::path::Path;
 use chrono::Utc;
 
 use crate::cli;
+use crate::test_env_guard::TestEnvGuard;
 use crate::ui::factory::{self, server_registry};
+
+/// A `TestEnvGuard` with a private HOME and XDG directories. `CAS_ROOT`
+/// stays unset, as under `TestEnvGuard::new()`, so project-root resolution
+/// is the one these hook tests asserted in `cas-hooks`.
+pub(crate) fn home_env() -> TestEnvGuard {
+    let mut env = TestEnvGuard::temp_home();
+    env.remove("CAS_ROOT");
+    env
+}
+
+/// [`home_env`] with each variable set (`Some`) or removed (`None`).
+pub(crate) fn home_env_with(vars: &[(&str, Option<&str>)]) -> TestEnvGuard {
+    let mut env = home_env();
+    for (key, value) in vars {
+        match value {
+            Some(value) => env.set(*key, *value),
+            None => env.remove(*key),
+        }
+    }
+    env
+}
 
 /// Run one `cas` command line in-process.
 pub(crate) fn run_cli(args: &[&str]) -> anyhow::Result<()> {

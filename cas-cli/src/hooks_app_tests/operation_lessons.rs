@@ -1,6 +1,9 @@
 //! Hook tests from `crates/cas-hooks/src/operation_lessons.rs` that need the `cas` application.
 
+use crate::hooks::HookInput;
 use crate::hooks::operation_lessons::*;
+use crate::types::Entry;
+use std::path::Path;
 use crate::store::{SqliteStore, Store};
 use tempfile::TempDir;
 
@@ -42,6 +45,7 @@ fn surfaced(root: &Path, hook: &HookInput) -> String {
 
 #[test]
 fn spawn_lessons_match_harness_and_surface_once_per_session() {
+    let _env = super::fixtures::home_env();
     let temp = TempDir::new().unwrap();
     let store = SqliteStore::open(temp.path()).unwrap();
     store.init().unwrap();

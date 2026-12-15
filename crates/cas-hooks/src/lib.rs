@@ -128,7 +128,9 @@ pub use cas_core::hooks::transcript::{
 
 pub use context::build_context_with_scope;
 #[cfg(any(test, feature = "test-support"))]
-pub use context::build_mcp_tools_section;
+pub use context::{build_mcp_tools_section, current_hostname_tag};
+#[cfg(any(test, feature = "test-support"))]
+pub use tool_card::session_start_card;
 
 // Re-export CLI-specific wrappers
 pub use context::{

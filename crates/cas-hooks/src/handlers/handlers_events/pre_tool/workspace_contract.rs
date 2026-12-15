@@ -1211,7 +1211,7 @@ pub(super) fn factory_write_decision(
 
 /// Heading of every factory workspace contract refusal; tests name the
 /// guard by it.
-pub(super) const WORKSPACE_CONTRACT_DENIAL: &str = "🚫 FACTORY WORKSPACE CONTRACT";
+pub const WORKSPACE_CONTRACT_DENIAL: &str = "🚫 FACTORY WORKSPACE CONTRACT";
 
 /// cas-3147: files a Bash command edits in place without naming them as a
 /// write destination: `sed -i` / `perl -i` operands and `mv` sources (a

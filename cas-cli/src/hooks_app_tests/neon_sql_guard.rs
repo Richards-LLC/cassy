@@ -2,7 +2,8 @@
 
 use crate::hooks::handlers::handle_pre_tool_use;
 use cas_core::hooks::types::{HookInput, HookOutput};
-use crate::hooks::handlers::handlers_events::neon_sql_guard::*;
+use crate::hooks::handlers::handlers_events::neon_production_write_denial;
+use std::path::Path;
 
 fn input(
     tool: &str,
@@ -77,6 +78,7 @@ fn worker_reads_and_non_production_writes_pass_and_other_roles_are_untouched() {
 
 #[test]
 fn worker_write_without_branch_or_on_production_is_denied_naming_the_branch() {
+    let _env = super::fixtures::home_env();
     let repo = repo_with_skill();
     let cas_root = crate::store::init_cas_dir(repo.path()).unwrap();
     let no_branch = input(
@@ -120,6 +122,7 @@ fn skill(dir: &Path, project: &str, production: &str) {
 
 #[test]
 fn allows_reads_and_writes_to_other_branches() {
+    let _env = super::fixtures::home_env();
     let temp = tempfile::tempdir().unwrap();
     skill(temp.path(), "proj-1", "br-prod");
     let roots = vec![temp.path().to_path_buf()];
@@ -151,6 +154,7 @@ fn allows_reads_and_writes_to_other_branches() {
 
 #[test]
 fn denies_production_writes_and_names_the_branch() {
+    let _env = super::fixtures::home_env();
     let temp = tempfile::tempdir().unwrap();
     skill(temp.path(), "proj-1", "br-prod");
     let roots = vec![temp.path().to_path_buf()];

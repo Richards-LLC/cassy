@@ -14,7 +14,7 @@ pub(crate) struct SpawnAdmission {
 }
 
 #[derive(Default)]
-pub(crate) struct McpReceiptState {
+pub struct McpReceiptState {
     pub(super) merge_response: OnceLock<super::merge_response::MutationResponseReceipt>,
     pub(super) merge_unconfirmed: std::sync::atomic::AtomicBool,
     pub spawn: OnceLock<SpawnAdmission>,
@@ -287,7 +287,7 @@ pub fn merge_outcome_unconfirmed() {
 }
 
 /// Request-local elapsed phases. Nested phases are inclusive, not additive.
-pub(crate) struct Phase {
+pub struct Phase {
     receipt: Option<Arc<Receipt>>,
     name: &'static str,
     started: std::time::Instant,

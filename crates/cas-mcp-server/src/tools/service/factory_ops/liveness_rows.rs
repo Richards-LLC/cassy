@@ -135,7 +135,7 @@ pub fn worker_stall_evidence(
 
 /// See [`worker_stall_evidence`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkerStallEvidence {
+pub struct WorkerStallEvidence {
     pub executing: bool,
     pub detail: String,
     pub worktree_activity_age: Option<std::time::Duration>,

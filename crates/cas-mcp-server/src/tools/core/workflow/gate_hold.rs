@@ -12,7 +12,7 @@ const LOOKUP: Duration = Duration::from_secs(10);
 /// Machine reason on a queued merge; automatic merges and the daemon read it.
 pub const GATE_HOLD_QUEUED: &str = "gate_hold_queued";
 
-pub(crate) struct InFlight {
+pub struct InFlight {
     pub pr: String,
     pub head: String,
     pub cause: &'static str,

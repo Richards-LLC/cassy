@@ -20,7 +20,7 @@ pub(crate) struct AdditiveOnlyViolation {
 /// Empty (`default()`) means "attribution unavailable", which reproduces the
 /// pre-cas-9596 behavior: nothing is recognized as the task's own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct TaskCommitIdentity {
+pub struct TaskCommitIdentity {
     /// Exact side parents the supervisor approved for this work target.
     pub approved_merge_parents: Vec<String>,
     /// Validated start boundary. Backward receipt expansion must stop here;

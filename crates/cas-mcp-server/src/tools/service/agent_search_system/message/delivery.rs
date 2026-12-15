@@ -11,7 +11,7 @@ pub struct MessageDelivery {
     pub encode_reply: fn(OperatorReply) -> serde_json::Result<String>,
 }
 
-pub(crate) struct OperatorReply {
+pub struct OperatorReply {
     pub reply_to: Option<i64>,
     pub message: String,
     pub summary: String,

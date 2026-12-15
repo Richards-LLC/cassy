@@ -8,7 +8,7 @@ use thiserror::Error;
 /// `Display`; lifecycle callers retain the failure kind instead of deriving it
 /// from response text.
 #[derive(Debug, Error)]
-pub(crate) enum TaskLifecycleGateError {
+pub enum TaskLifecycleGateError {
     #[error(
         "Epic {epic_id} is owned by epic_verification_owner={owner}; caller identity is unknown — refusing close (fail closed, cas-9fff). Present Cassy agent id / CAS_AGENT_NAME / CAS_SESSION_ID matching the owner, or transfer epic_verification_owner first."
     )]

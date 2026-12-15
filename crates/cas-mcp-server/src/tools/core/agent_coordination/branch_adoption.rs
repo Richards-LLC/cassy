@@ -14,7 +14,7 @@ use crate::factory_isolation::{
 use crate::tools::core::task::lifecycle::close_ops;
 use crate::store::{open_task_store, open_worktree_store};
 
-pub(crate) struct AdoptedBranch {
+pub struct AdoptedBranch {
     pub source_branch: String,
     pub branch: String,
     pub tip: String,

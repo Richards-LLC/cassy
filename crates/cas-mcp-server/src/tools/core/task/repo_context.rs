@@ -13,7 +13,7 @@ mod candidate_probe;
 
 /// Host-local repository evidence resolved fresh for one lifecycle mutation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RepoContext {
+pub struct RepoContext {
     pub repo_selector: String,
     pub repo_root: PathBuf,
     pub git_common_dir: PathBuf,

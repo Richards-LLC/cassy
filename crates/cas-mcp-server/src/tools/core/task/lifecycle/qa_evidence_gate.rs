@@ -565,7 +565,7 @@ pub(super) fn approved_receipt_bundle(
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct DeliveryEvidence {
+pub struct DeliveryEvidence {
     pub notes: Vec<String>,
     pub visual_files: Vec<PathBuf>,
 }

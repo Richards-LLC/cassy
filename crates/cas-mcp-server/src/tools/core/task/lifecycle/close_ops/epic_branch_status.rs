@@ -6,7 +6,7 @@ use super::*;
 /// stranded commits relative to the parent epic, and (for unmerged rows)
 /// when that recorded work was last touched.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct EpicChildBranchStatus {
+pub struct EpicChildBranchStatus {
     pub task_id: String,
     pub task_status: TaskStatus,
     pub assignee: Option<String>,

@@ -81,7 +81,7 @@ pub(crate) fn worktree_branch_tip_age(clone_path: &Path) -> Option<Duration> {
 /// `pub(crate)` so the Stop hook (cas-5c0a) can reuse this struct without
 /// creating a divergent duplicate.
 #[derive(Debug)]
-pub(crate) struct WorkerGitStatus {
+pub struct WorkerGitStatus {
     /// Current branch name (or "HEAD" if detached, "?" on error)
     pub branch: String,
     /// Full 40-char HEAD SHA (or "?" on error).
@@ -177,7 +177,7 @@ impl WorkerGitStatus {
 /// other inability to answer is `Unknown` with a fixed, redacted reason; the
 /// reason must never include command output, paths, or authentication data.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WorkerPrUrl {
+pub enum WorkerPrUrl {
     /// `gh` returned a non-empty URL.
     Url(String),
     /// `gh` succeeded and reported no open PR.

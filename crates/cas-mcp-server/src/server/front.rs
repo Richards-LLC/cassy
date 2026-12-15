@@ -424,7 +424,7 @@ impl Connection {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct ServingState {
+pub struct ServingState {
     pub front_pid: u32,
     pub harness_pid: u32,
     pub backend_pid: u32,

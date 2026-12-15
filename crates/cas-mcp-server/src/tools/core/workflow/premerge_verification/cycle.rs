@@ -115,7 +115,7 @@ pub struct Stamp {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ReviewedScope {
+pub struct ReviewedScope {
     pub proof_targets: Vec<String>,
     pub work_target: Option<cas_types::WorkTarget>,
 }
@@ -261,7 +261,7 @@ fn predates_cycles(
 
 /// Resolve by dispatch receipt_id first. A newer task-level dispatch cannot
 /// conceal this cycle's approval. Events cannot create approval authority.
-pub(crate) struct ApprovalMatch {
+pub struct ApprovalMatch {
     pub legacy: bool,
     pub registry_version: Option<crate::gates::RegistryVersion>,
 }

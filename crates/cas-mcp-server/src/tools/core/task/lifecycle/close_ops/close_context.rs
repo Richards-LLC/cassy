@@ -448,7 +448,7 @@ pub(super) struct ExternalVerificationCloseReceipt {
 }
 
 #[derive(Debug)]
-pub(crate) enum SupervisorAuthorityError {
+pub enum SupervisorAuthorityError {
     Identity(String),
     Store(String),
     /// cas-5d2e: the store was busy, so authority is unknown; retry later.

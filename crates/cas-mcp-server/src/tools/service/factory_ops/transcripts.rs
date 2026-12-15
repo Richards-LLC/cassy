@@ -13,7 +13,7 @@ use super::*;
 /// worker's clone_path, which was observed from a single field sample and
 /// breaks on spaces, unicode, colons, and any future CC escape change.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TranscriptResolution {
+pub enum TranscriptResolution {
     /// Exactly one `~/.claude/projects/*/<session-id>.jsonl` matched.
     /// The real on-disk path ready for the supervisor to open.
     Resolved(std::path::PathBuf),

@@ -6,6 +6,7 @@
 //! descendants which have outlived the interactive harness, and lets GC report
 //! groups left behind by an abruptly-dead factory daemon.
 
+use cas_runtime::process_liveness;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -136,7 +137,7 @@ pub(crate) fn track_contained(
         worker_name: worker_name.to_string(),
         factory_session: factory_session.to_string(),
         pgid,
-        pid_starttime: crate::mcp::daemon::read_pid_starttime(pgid),
+        pid_starttime: process_liveness::read_pid_starttime(pgid),
         cgroup,
         recorded_at: Utc::now(),
     };
@@ -230,7 +231,7 @@ fn group_identity(record: &TrackedProcessGroup) -> GroupIdentity {
         let Some(expected) = record.pid_starttime else {
             return GroupIdentity::Unverifiable;
         };
-        return match crate::mcp::daemon::read_pid_starttime(record.pgid) {
+        return match process_liveness::read_pid_starttime(record.pgid) {
             Some(actual) if actual == expected => {
                 let leader_is_zombie = process_state_and_group(record.pgid)
                     .is_some_and(|(state, _)| state == 'Z');
@@ -251,8 +252,8 @@ fn group_identity(record: &TrackedProcessGroup) -> GroupIdentity {
         let Some(expected) = record.pid_starttime else {
             return GroupIdentity::Unverifiable;
         };
-        let Some(actual_starttime) = crate::mcp::daemon::read_pid_starttime(record.pgid) else {
-            return if crate::mcp::daemon::pid_alive(record.pgid) {
+        let Some(actual_starttime) = process_liveness::read_pid_starttime(record.pgid) else {
+            return if process_liveness::pid_alive(record.pgid) {
                 GroupIdentity::Unverifiable
             } else if macos_process_group_has_members(record.pgid) {
                 // As on Linux, a leaderless group cannot acquire a new leader
@@ -290,7 +291,7 @@ fn group_identity(record: &TrackedProcessGroup) -> GroupIdentity {
 
     #[cfg(not(unix))]
     {
-        if crate::mcp::daemon::pid_alive(record.pgid) {
+        if process_liveness::pid_alive(record.pgid) {
             GroupIdentity::Original
         } else {
             GroupIdentity::Gone
@@ -644,7 +645,7 @@ mod tests {
         assert!(leader.wait().unwrap().success());
         let escapee: u32 = fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         assert!(
-            crate::mcp::daemon::pid_alive(escapee),
+            process_liveness::pid_alive(escapee),
             "precondition: the detached descendant outlives the worker CLI"
         );
         // SAFETY: read-only process-table query.
@@ -662,7 +663,7 @@ mod tests {
 
         let mut died = false;
         for _ in 0..40 {
-            if !crate::mcp::daemon::pid_alive(escapee)
+            if !process_liveness::pid_alive(escapee)
                 || process_state_and_group(escapee).is_some_and(|(state, _)| state == 'Z')
             {
                 died = true;
@@ -697,7 +698,7 @@ mod tests {
             ReapOutcome::FingerprintMismatch
         );
         assert!(
-            crate::mcp::daemon::pid_alive(pid),
+            process_liveness::pid_alive(pid),
             "fingerprint mismatch must never signal the recycled process"
         );
     }
@@ -719,7 +720,7 @@ mod tests {
         let error = reap(temp.path(), &record).await.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(
-            crate::mcp::daemon::pid_alive(pid),
+            process_liveness::pid_alive(pid),
             "unverifiable identity must never be signaled"
         );
         assert_eq!(list(temp.path()).unwrap(), vec![record]);
@@ -791,7 +792,7 @@ mod tests {
             .parse()
             .unwrap();
         assert!(
-            crate::mcp::daemon::pid_alive(child_pid),
+            process_liveness::pid_alive(child_pid),
             "synthetic long-lived child must survive its shell leader"
         );
         assert!(
@@ -804,7 +805,7 @@ mod tests {
             ReapOutcome::Reaped
         );
         assert!(
-            !crate::mcp::daemon::pid_alive(child_pid)
+            !process_liveness::pid_alive(child_pid)
                 || process_state_and_group(child_pid).is_some_and(|(state, _)| state == 'Z'),
             "leaderless synthetic child must be terminated"
         );
@@ -855,7 +856,7 @@ read -r release
         let mut ready = String::new();
         BufReader::new(leader.stdout.take().unwrap()).read_line(&mut ready).unwrap();
         let child_pid: u32 = ready.trim().parse().unwrap();
-        let child_start = crate::mcp::daemon::read_pid_starttime(child_pid).unwrap();
+        let child_start = process_liveness::read_pid_starttime(child_pid).unwrap();
         assert_eq!(fs::read_link(format!("/proc/{child_pid}/fd/9")).unwrap(), db_path);
         assert_eq!(fs::read(format!("/proc/{child_pid}/cmdline")).unwrap()
             .split(|byte| *byte == 0).next(), Some(b"cas".as_slice()));
@@ -867,7 +868,7 @@ read -r release
         let exit = tokio::io::unix::AsyncFd::new(unsafe { fs::File::from_raw_fd(fd as i32) }).unwrap();
         leader.stdin.take().unwrap().write_all(b"release\n").unwrap();
         assert!(leader.wait().unwrap().success());
-        assert_eq!(crate::mcp::daemon::read_pid_starttime(child_pid), Some(child_start));
+        assert_eq!(process_liveness::read_pid_starttime(child_pid), Some(child_start));
         assert!(is_live(&record), "the ready registry holder outlives its leader");
 
         let mut unrelated = ChildCleanup(Command::new("sleep").arg("300").spawn().unwrap());

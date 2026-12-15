@@ -8,7 +8,7 @@ use cas_store::{EventStore, SqliteEventStore};
 use cas_types::{Agent, Event, Task, WorkTarget};
 
 use super::{BridgeServerHooks, BridgeServerHost, SessionInfo};
-use crate::ops::bridge::build_status_json_within;
+use crate::ops::bridge::{build_status_json_within, effective_close_work_target};
 
 use crate::bridge::server::types::{
     AgentLatestActivityJson, AgentSummaryJson, AgentTrailJson, EpicCountsJson, EpicProgressJson,
@@ -388,7 +388,7 @@ fn worker_task_facts(
     events: &dyn EventStore,
     task: Option<&cas_types::Task>,
 ) -> Result<(Option<String>, Vec<AgentTrailJson>)> {
-    use cas_types::{MergeCiAdmission, VerificationStatus};
+    use cas_types::VerificationStatus;
     let Some(task) = task else {
         return Ok((None, Vec::new()));
     };
@@ -403,20 +403,39 @@ fn worker_task_facts(
         });
     }
     let delivery = &task.deliverables;
-    if let Some(branch) = delivery.parked_branch.as_ref() {
+    let publication_target = status_task_store(root)
+        .and_then(|tasks| tasks.get_parent_epic(&task.id).ok())
+        .map(|parent| effective_close_work_target(task, parent.as_ref()));
+    let publication = delivery.published_delivery.as_ref().filter(|proof| {
+        task.delivery_mode == cas_types::DeliveryMode::PushBranch
+            && delivery.parked_branch.as_ref() == Some(&proof.branch)
+            && delivery.factory_branch_anchor.as_ref() == Some(&proof.commit)
+            && publication_target.as_ref() == Some(&proof.work_target)
+            && delivery.delivery_cycle == proof.delivery_cycle
+            && started.as_ref().is_some_and(|start| proof.observed_at >= start.created_at)
+    });
+    if let Some(proof) = publication {
         trail.push(AgentTrailJson {
             step: "pushed",
-            at: None,
-            reference: branch.clone(),
+            at: Some(proof.observed_at.to_rfc3339()),
+            reference: format!("origin/{}@{}", proof.branch, proof.commit),
         });
     }
-    if delivery.merge_ci_admission == Some(MergeCiAdmission::Green)
-        && let Some(sha) = delivery.green_merge_commit.as_ref()
+    // The normal merge path records CI against the source SHA before a merge
+    // exists. A later pending/red observation of that delivery revokes green.
+    if let Some(proof) = publication
+        && let Ok(rows) = cas_store::delivery_reasons_for_task(root, &task.id)
+        && let Some(ci) = rows.into_iter().rev().find(|row| {
+            matches!(row.reason.as_str(), "ci_green" | "ci_pending" | "ci_red")
+                && row.detail.as_deref() == Some(proof.commit.as_str())
+                && started.as_ref().is_some_and(|start| row.at >= start.created_at)
+        })
+        && ci.reason == "ci_green"
     {
         trail.push(AgentTrailJson {
             step: "ci_green",
-            at: None,
-            reference: sha.clone(),
+            at: Some(ci.at.to_rfc3339()),
+            reference: proof.commit.clone(),
         });
     }
     if let Some(sha) = delivery
@@ -1113,56 +1132,169 @@ mod focused_epic_tests {
         assert_eq!(worker.current_task.as_deref(), Some(parked.id.as_str()));
     }
 
-    #[test]
-    fn team_trail_requires_recorded_delivery_and_current_approved_verdict() {
-        let _home = crate::test_env_guard::TestEnvGuard::temp_home();
-        let (_project, root, _session) = fixture();
+    #[tokio::test]
+    async fn team_trail_requires_recorded_delivery_and_current_approved_verdict() {
+        use cas_store::DeliveryReason;
+        let mut home = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (project, root, session) = fixture();
         let events = SqliteEventStore::open(&root).unwrap();
         let mut task = cas_types::Task::new("cas-trail".into(), "Trail".into());
-        task.status = cas_types::TaskStatus::Closed;
-        task.deliverables.factory_branch_anchor = Some("local-commit".into());
-        assert!(
-            worker_task_facts(&root, &events, Some(&task))
-                .unwrap()
-                .1
-                .is_empty()
-        );
+        task.status = cas_types::TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some("source-sha".into());
+        assert!(worker_task_facts(&root, &events, Some(&task)).unwrap().1.is_empty());
         let mut start = Event::new(
-            cas_types::EventType::TaskStarted,
-            cas_types::EventEntityType::Task,
-            &task.id,
-            "Started",
+            cas_types::EventType::TaskStarted, cas_types::EventEntityType::Task,
+            &task.id, "Started",
         );
         start.created_at = chrono::Utc::now() - chrono::Duration::minutes(10);
         events.record(&start).unwrap();
         task.deliverables.parked_branch = Some("factory/worker".into());
-        task.deliverables.merge_commit = Some("merge-sha".into());
-        task.deliverables.green_merge_commit = Some("merge-sha".into());
-        task.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Advisory);
+        task.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:trail".into(), target_branch: "main".into(),
+        });
         let store = crate::store::open_verification_store(&root).unwrap();
         let mut verdict = cas_types::Verification::new("ver-old".into(), task.id.clone());
         verdict.created_at = start.created_at - chrono::Duration::minutes(1);
         store.add(&verdict).unwrap();
         let steps = |task: &cas_types::Task| {
-            worker_task_facts(&root, &events, Some(task))
-                .unwrap()
-                .1
-                .into_iter()
-                .map(|mark| mark.step)
-                .collect::<Vec<_>>()
+            worker_task_facts(&root, &events, Some(task)).unwrap().1
+                .into_iter().map(|mark| mark.step).collect::<Vec<_>>()
         };
-        assert_eq!(steps(&task), ["started", "pushed", "merged"]);
+        // Commit-time branch identity and merge-admission fields prove no push or CI.
+        task.deliverables.green_merge_commit = Some("unrelated-merge".into());
         task.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Green);
+        assert_eq!(steps(&task), ["started"]);
+        task.deliverables.published_delivery = Some(cas_types::PublishedDelivery {
+            branch: "factory/worker".into(), commit: "source-sha".into(),
+            work_target: task.deliverables.work_target.clone(),
+            delivery_cycle: task.deliverables.delivery_cycle,
+            observed_at: chrono::Utc::now(),
+        });
+        let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        let ci = |reason: DeliveryReason, sha: &str, at| {
+            cas_store::record_delivery_reason_with_conn(&conn, &task.id, &reason,
+                Some(sha), "supervisor", at).unwrap();
+        };
+        ci(DeliveryReason::CiGreen, "source-sha", start.created_at - chrono::Duration::seconds(1));
+        ci(DeliveryReason::CiGreen, "previous-source", chrono::Utc::now());
+        assert_eq!(steps(&task), ["started", "pushed"]);
+        // Real production CiGreen names the source SHA and needs no synthetic merge_commit.
+        ci(DeliveryReason::CiGreen, "source-sha", chrono::Utc::now());
+        assert_eq!(steps(&task), ["started", "pushed", "ci_green"]);
+        let marks = worker_task_facts(&root, &events, Some(&task)).unwrap().1;
+        assert_eq!(marks.iter().find(|mark| mark.step == "ci_green").unwrap().reference, "source-sha");
         verdict.id = "ver-current".into();
         verdict.created_at = chrono::Utc::now();
         store.add(&verdict).unwrap();
-        assert_eq!(
-            steps(&task),
-            ["started", "pushed", "ci_green", "merged", "verified"]
-        );
+        assert_eq!(steps(&task), ["started", "pushed", "ci_green", "verified"]);
+        for change in ["branch", "sha", "cycle", "target", "time", "local_merge"] {
+            let mut changed = task.clone();
+            let proof = changed.deliverables.published_delivery.as_mut().unwrap();
+            match change {
+                "branch" => proof.branch = "factory/other".into(),
+                "sha" => proof.commit = "older-sha".into(),
+                "cycle" => proof.delivery_cycle += 1,
+                "target" => proof.work_target.as_mut().unwrap().target_branch = "staging".into(),
+                "time" => proof.observed_at = start.created_at - chrono::Duration::seconds(1),
+                "local_merge" => changed.delivery_mode = cas_types::DeliveryMode::LocalMerge,
+                _ => unreachable!(),
+            }
+            let actual = steps(&changed);
+            assert!(!actual.contains(&"ci_green") && !actual.contains(&"pushed"), "{change}: {actual:?}");
+        }
+        for reason in [DeliveryReason::CiRed, DeliveryReason::CiPending] {
+            ci(reason, "source-sha", chrono::Utc::now());
+            assert_eq!(steps(&task), ["started", "pushed", "verified"]);
+            ci(DeliveryReason::CiGreen, "source-sha", chrono::Utc::now());
+            assert_eq!(steps(&task), ["started", "pushed", "ci_green", "verified"]);
+        }
+        // The same authoritative target policy serves park and Commander.
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        tasks.add(&task).unwrap();
+        let mut epic = cas_types::Task::new("cas-trail-epic".into(), "Train".into());
+        epic.task_type = cas_types::TaskType::Epic;
+        epic.branch = Some("epic/live".into());
+        epic.deliverables.work_target = task.deliverables.work_target.clone();
+        tasks.add(&epic).unwrap();
+        tasks.add_dependency(&cas_types::Dependency::new(task.id.clone(), epic.id,
+            cas_types::DependencyType::ParentChild)).unwrap();
+        let mut inherited = task.clone();
+        inherited.deliverables.work_target = None;
+        inherited.deliverables.published_delivery.as_mut().unwrap().work_target.as_mut()
+            .unwrap().target_branch = "epic/live".into();
+        assert!(steps(&inherited).contains(&"pushed"), "inherit the live epic lane, not its raw main target");
+        let mut pinned = inherited.clone();
+        pinned.deliverables.work_target_pinned = true;
+        pinned.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:trail".into(), target_branch: "release/pinned".into(),
+        });
+        assert!(!steps(&pinned).contains(&"pushed"), "the epic receipt cannot attest an explicit pin");
+        pinned.deliverables.published_delivery.as_mut().unwrap().work_target = pinned.deliverables.work_target.clone();
+        assert!(steps(&pinned).contains(&"pushed"));
+        task.deliverables.merge_commit = Some("merge-sha".into());
         verdict.status = cas_types::VerificationStatus::Rejected;
         store.update(&verdict).unwrap();
         assert_eq!(steps(&task), ["started", "pushed", "ci_green", "merged"]);
+
+        // G-178 records green before holding the merge. Its automatic retry can
+        // later see red with no intervening pending row: exercise the producer.
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").current_dir(project.path())
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
+        git(&["checkout", "-qb", "factory/worker"]);
+        std::fs::write(project.path().join("delivery.rs"), "fn delivery() {}\n").unwrap();
+        git(&["add", "delivery.rs"]);
+        git(&["commit", "-qm", "delivery"]);
+        let sha = git(&["rev-parse", "HEAD"]);
+        let origin = tempfile::tempdir().unwrap();
+        git(&["init", "--bare", "-q", origin.path().to_str().unwrap()]);
+        git(&["remote", "add", "origin", "https://github.com/acme/cas.git"]);
+        git(&["config", &format!("url.{}.insteadOf", origin.path().display()), "https://github.com/acme/cas.git"]);
+        git(&["push", "-q", "origin", "main", "factory/worker"]);
+        let gh = project.path().join("gh-fixture");
+        crate::test_paths::warm_stub(&gh, "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then echo '{\"nameWithOwner\":\"acme/cas\"}'; exit 0; fi\ncase \"$4\" in\n*/check-runs) echo '{\"check_runs\":[{\"name\":\"Fast Validation\",\"status\":\"completed\",\"conclusion\":\"failure\"}]}' ;;\n*) exit 97 ;;\nesac\n");
+        home.set(crate::github_repo::GH_BIN_ENV, &gh);
+        let mut supervisor = cas_types::Agent::new_with_role("trail-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+        supervisor.factory_session = Some(session.name.clone());
+        crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+        task.deliverables.merge_commit = None;
+        task.deliverables.factory_branch_anchor = Some(sha.clone());
+        task.deliverables.published_delivery.as_mut().unwrap().commit = sha.clone();
+        tasks.update(&task).unwrap();
+        // A terminal reopen clears its anchor at the store boundary. This
+        // fixture stays parked, and the retry must read the same delivery.
+        task = tasks.get(&task.id).unwrap();
+        assert_eq!(task.status, cas_types::TaskStatus::AwaitingMerge);
+        assert_eq!(task.deliverables.factory_branch_anchor.as_deref(), Some(sha.as_str()));
+        cas_store::note_delivery_reason(&root, &task.id, &DeliveryReason::CiGreen, Some(&sha), &supervisor.id);
+        let request = crate::factory_ci_retry::Retry {
+            task: task.id.clone(), worktree: "worker".into(), branch: "factory/worker".into(),
+            sha: sha.clone(), ci_sha: sha.clone(), target: "main".into(), repo: project.path().into(),
+            supervisor: supervisor.id, session: session.name.clone(), force: false, allow_trunk: false,
+            cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
+            gate_hold: Some("gate-head".into()), unparked: None,
+        };
+        crate::factory_ci_retry::arm(&root, &request).unwrap();
+        let armed = cas_store::delivery_reasons_for_task(&root, &task.id).unwrap();
+        assert_eq!(armed.last().map(|row| (row.reason.as_str(), row.detail.as_deref())),
+            Some(("held:G-178", Some("gate-head"))));
+        assert_eq!(steps(&task), ["started", "pushed", "ci_green"]);
+        crate::factory_ci_retry::retry_pending(&root, &session.name).await.unwrap();
+        let reasons = cas_store::delivery_reasons_for_task(&root, &task.id).unwrap();
+        assert_eq!(reasons.last().map(|row| (row.reason.as_str(), row.detail.as_deref())),
+            Some(("ci_red", Some(sha.as_str()))), "persisted retry outcomes: {reasons:?}");
+        assert_eq!(steps(&tasks.get(&task.id).unwrap()), ["started", "pushed"],
+            "automatic red must revoke held green; persisted retry outcomes: {reasons:?}");
+        assert!(!reasons.iter().any(|row| row.reason == "ci_pending" && row.detail.as_deref() == Some(sha.as_str())));
+        assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
+            .iter().any(|row| row.prompt.contains("CI completed red")));
+        assert!(!crate::factory_ci_retry::is_armed(&root, &task.id));
     }
 
     /// cas-9d2a: with no focus, the selected supervisor's staffed epic is

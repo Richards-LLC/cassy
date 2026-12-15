@@ -834,11 +834,9 @@ mod zero_diff_spike_close_tests;
 mod identical_delivery_tests;
 
 #[cfg(test)]
-#[path = "close_ops/recovery_delivery_tests.rs"]
 mod recovery_delivery_tests;
 
 #[cfg(test)]
-#[path = "close_ops/no_code_close_tests.rs"]
 mod no_code_close_tests;
 #[cfg(test)]
 #[path = "close_ops/blast_radius_park_tests.rs"]

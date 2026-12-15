@@ -138,6 +138,18 @@ pub fn repo_peers(
     repo_rows(agents, canonical_id, alias_class, self_id, now, supervisor_peer)
 }
 
+/// Supervisors of `canonical_id` whose session ended (GH #1319): never
+/// listed, kept so their address reaches a successor.
+pub fn repo_ended_peers(
+    agents: &[AgentInfo],
+    canonical_id: &str,
+    alias_class: &[String],
+    self_id: Option<&str>,
+    now: DateTime<Utc>,
+) -> Vec<Peer> {
+    repo_rows(agents, canonical_id, alias_class, self_id, now, ended_supervisor)
+}
+
 fn repo_rows(
     agents: &[AgentInfo],
     canonical_id: &str,
@@ -672,8 +684,7 @@ pub fn discover_peers(
         .list_agent_infos()?;
     let mut peers = repo_peers(&agents, &canonical_id, &alias_class, self_id, Utc::now());
     exclude_project_agents(cas_root, &mut peers)?;
-    let mut ended =
-        repo_rows(&agents, &canonical_id, &alias_class, self_id, Utc::now(), ended_supervisor);
+    let mut ended = repo_ended_peers(&agents, &canonical_id, &alias_class, self_id, Utc::now());
     exclude_project_agents(cas_root, &mut ended)?;
     // cas-d58d: label each peer with its account; the project's scope may
     // keep only the caller's own.

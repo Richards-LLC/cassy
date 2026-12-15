@@ -634,7 +634,7 @@ checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
 
 [[package]]
 name = "cas"
-version = "4.97.0"
+version = "4.98.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -646,6 +646,7 @@ dependencies = [
  "cas-cloud",
  "cas-code",
  "cas-core",
+ "cas-delivery",
  "cas-diffs",
  "cas-factory",
  "cas-factory-ops",
@@ -817,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "cas-core"
-version = "4.97.0"
+version = "4.98.0"
 dependencies = [
  "cas-store",
  "cas-types",
@@ -830,6 +831,57 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "cas-delivery"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cas-cloud",
+ "cas-core",
+ "cas-factory",
+ "cas-factory-ops",
+ "cas-mcp",
+ "cas-mux",
+ "cas-project",
+ "cas-pty",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "clap",
+ "dirs",
+ "dotenvy",
+ "fs2",
+ "hex",
+ "hostname",
+ "libc",
+ "png",
+ "regex",
+ "rmcp",
+ "rusqlite",
+ "sentry",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "shell-words",
+ "tantivy",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tiny_http",
+ "tokio",
+ "toml",
+ "tracing",
+ "ureq",
+ "url",
+ "urlencoding",
+ "uuid",
+ "walkdir",
+ "wiremock",
 ]
 
 [[package]]
@@ -947,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "cas-mcp"
-version = "4.97.0"
+version = "4.98.0"
 dependencies = [
  "cas-core",
  "cas-store",
@@ -1134,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "cas-search"
-version = "4.97.0"
+version = "4.98.0"
 dependencies = [
  "anyhow",
  "cas-code",
@@ -1156,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "cas-store"
-version = "4.97.0"
+version = "4.98.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1197,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "cas-types"
-version = "4.97.0"
+version = "4.98.0"
 dependencies = [
  "chrono",
  "glob",

@@ -831,6 +831,9 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     }).unwrap();
     let queue = crate::store::open_spawn_queue_store(&cas).unwrap();
     assert!(queue.peek(10).unwrap().is_empty());
+    // Replaying the earlier verified send cannot resume this later standby.
+    daemon.dispatch_commander_control(resume("paired-resume", true)).await.unwrap();
+    assert!(standby::active(&cas, &session) && queue.peek(10).unwrap().is_empty());
     daemon.dispatch_commander_control(resume("held-resume", true)).await.unwrap();
     let partial = standby::read(&cas, &session).unwrap();
     let [held] = partial.workers.as_slice() else {

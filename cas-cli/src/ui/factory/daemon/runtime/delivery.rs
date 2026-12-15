@@ -924,6 +924,15 @@ pub(crate) trait DeliveryHost: Send + Sync {
 
     fn operator_stamp(&self, attribution: &MessageAttribution) -> cas_store::OperatorStamp;
 
+    /// Resume `session` from standby with operator authority. Only the
+    /// Commander dispatch calls this, for the live send the hub relay just
+    /// verified, so no stored row or notification id can authorize a resume.
+    fn resume_standby_as_operator(
+        &self,
+        cas_dir: &Path,
+        session: &str,
+    ) -> crate::factory_standby::ResumeFuture<'static>;
+
     /// Whether `error` carries the marker of a reply whose row is queued but
     /// whose ask is unconfirmed.
     fn is_reply_queued_ask_unconfirmed(&self, error: &anyhow::Error) -> bool;
@@ -1193,7 +1202,7 @@ impl FactoryDaemon {
                     && in_reply_to.is_none()
                     && crate::factory_standby::active(self.app.cas_dir(), &self.session_name)
                 {
-                    match crate::factory_standby::resume_for_commander(self.app.cas_dir(), &self.session_name).await {
+                    match delivery_host().resume_standby_as_operator(self.app.cas_dir(), &self.session_name).await {
                         Ok(report) => tracing::info!(target: "cas::commander", %report),
                         Err(error) => tracing::warn!(target: "cas::commander", session = %self.session_name, %error, "Commander could not resume standby"),
                     }

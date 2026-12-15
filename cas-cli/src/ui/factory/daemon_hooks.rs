@@ -183,6 +183,25 @@ impl DeliveryHost for CliHost {
         fleet::operator_stamp(attribution)
     }
 
+    fn resume_standby_as_operator(
+        &self,
+        cas_dir: &Path,
+        session: &str,
+    ) -> crate::factory_standby::ResumeFuture<'static> {
+        let (root, session) = (cas_dir.to_path_buf(), session.to_owned());
+        Box::pin(async move {
+            let ctx = fleet::FleetContext::operator(&session);
+            let core = crate::mcp::CasCore::with_daemon(root, None, None);
+            crate::mcp::CasService::new(
+                core,
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            )
+            .standby_resume(&ctx, &session, None)
+            .await
+        })
+    }
+
     fn is_reply_queued_ask_unconfirmed(&self, error: &anyhow::Error) -> bool {
         error
             .downcast_ref::<fleet::ReplyQueuedAskUnconfirmed>()

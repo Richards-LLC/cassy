@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use crate::hub::factory_hooks::factory_host;
 use super::{HubProcessRecord, HubRuntimePaths, MachineIdentityStore};
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -116,7 +116,7 @@ pub(crate) fn collect_runtime_receipt(
         });
     let sessions = home
         .ok_or_else(|| std::io::Error::other("home unavailable"))
-        .and_then(Application::list_sessions_read_only);
+        .and_then(|home| factory_host().list_sessions_read_only(home));
     let factory = match sessions {
         Ok(sessions) => factory_observation(
             sessions.len(),

@@ -35,17 +35,35 @@ mod imports;
 pub(crate) struct Application;
 
 /// The application owns the operator wire format and factory activity tracking.
-pub(crate) trait ServiceUiHooks {
-    type OperatorKind: 'static;
-
-    const MESSAGES: &'static MessageDelivery<Self::OperatorKind>;
-    const RECEIPT_POLICY: ReceiptPolicy;
-
-    fn record_supervisor_mcp_call();
+pub(crate) trait ServiceUiHooks: Send + Sync {
+    fn messages(&self) -> &'static MessageDelivery;
+    fn receipt_policy(&self) -> &'static ReceiptPolicy;
+    fn record_supervisor_mcp_call(&self);
 }
 
-type FactoryMessages = MessageDelivery<<Application as ServiceUiHooks>::OperatorKind>;
-const RECEIPT_POLICY: ReceiptPolicy = Application::RECEIPT_POLICY;
+static SERVICE_UI_HOST: std::sync::OnceLock<&'static dyn ServiceUiHooks> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn install_service_ui_hooks(host: &'static dyn ServiceUiHooks) {
+    let _ = SERVICE_UI_HOST.set(host);
+}
+
+fn service_ui_host() -> &'static dyn ServiceUiHooks {
+    *SERVICE_UI_HOST
+        .get()
+        .expect("Cassy MCP service UI host is not installed")
+}
+
+impl Application {
+    pub(crate) fn record_supervisor_mcp_call() {
+        service_ui_host().record_supervisor_mcp_call();
+    }
+}
+
+/// The daemon's delivery deadlines and marker, shared by the receipt formatters.
+pub(crate) fn receipt_policy() -> &'static ReceiptPolicy {
+    service_ui_host().receipt_policy()
+}
 
 // Re-export types from cas-mcp for MCP tool parameters
 pub use cas_mcp::{
@@ -153,7 +171,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 #[derive(Clone)]
 pub struct CasService {
     pub inner: CasCore,
-    messages: &'static FactoryMessages,
+    messages: &'static MessageDelivery,
     /// MCP proxy engine for upstream server aggregation (optional).
     #[cfg(feature = "mcp-proxy")]
     pub proxy: Option<std::sync::Arc<cmcp_core::ProxyEngine>>,
@@ -219,7 +237,7 @@ impl CasService {
             proxy,
             tool_router: Self::tool_router(),
             factory_context: Default::default(),
-            messages: Application::MESSAGES,
+            messages: service_ui_host().messages(),
             message_sweep_lock: Default::default(),
             tool_work: Default::default(),
         }

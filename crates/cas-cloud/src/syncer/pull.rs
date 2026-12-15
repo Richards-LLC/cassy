@@ -305,6 +305,8 @@ impl CloudSyncer {
     /// A pulled revision authorizes a retry only with the reconciled local
     /// body, never with the old serialized queue entry. Unsafe skips remain
     /// visible conflicts; they do not silently consume the retry budget.
+    /// `rebase`: see [`SyncQueue::reconcile_pulled_revision`].
+    #[allow(clippy::too_many_arguments)]
     fn settle_pulled_revision(
         &self,
         entity: EntityType,
@@ -312,6 +314,7 @@ impl CloudSyncer {
         revision: Option<i64>,
         outcome: &Result<UpsertResult, CasError>,
         can_reconcile_skip: bool,
+        rebase: bool,
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
     ) {
@@ -323,7 +326,7 @@ impl CloudSyncer {
         };
         let settled = if settlement {
             self.queue.reconcile_pulled_revision(
-                entity, id, revision, self.config.max_retries, read_payload,
+                entity, id, revision, self.config.max_retries, rebase, read_payload,
             )
         } else {
             self.queue.park_revision_conflicts(entity, id, self.config.max_retries)
@@ -576,7 +579,7 @@ impl CloudSyncer {
         // Get last pull timestamp
         let mut since = self.queue.get_metadata("last_pull_at")?;
         let had_prior_watermark = since.is_some();
-        if self.queue.task_revision_conflicts(None, &self.personal_push_project_id()?, self.config.max_retries)?
+        if self.queue.revision_conflicts(EntityType::Task, None, &self.personal_push_project_id()?, self.config.max_retries)?
             .iter().any(|(_, replay)| *replay)
         {
             since = None;
@@ -646,6 +649,7 @@ impl CloudSyncer {
                     EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,
                     row_origin.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
                         && !result.memory_fold_conflicts.contains(&remote_entry_id),
+                    false,
                     |_| Ok(serde_json::to_string(&store.get(&remote_entry_id)
                         .or_else(|_| store.get_archived(&remote_entry_id))?)?),
                     &mut result,
@@ -1696,7 +1700,7 @@ impl CloudSyncer {
         // historical backfill.
         let since_key = team_pull_watermark_key(team_id, project_id);
         let mut since = self.queue.get_metadata(&since_key)?;
-        if self.queue.task_revision_conflicts(Some(team_id), project_id, self.config.max_retries)?
+        if self.queue.revision_conflicts(EntityType::Task, Some(team_id), project_id, self.config.max_retries)?
             .iter().any(|(_, replay)| *replay)
         {
             since = None;
@@ -1761,73 +1765,7 @@ impl CloudSyncer {
 
         // Process entries
         for raw_entry in body.entries.unwrap_or_default() {
-            if !entity_matches_project(&raw_entry, &current_project_id, "entry") {
-                continue;
-            }
-            let remote_updated_at = pulled_entry_updated_at(&raw_entry);
-            let row_origin = row_origin_project(&raw_entry).map(str::to_owned);
-            let entry_revision = crate::wire_revision(&raw_entry);
-            let entry_revision_id = raw_entry
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned);
-            if let Some(id) = &entry_revision_id {
-                self.note_incoming_revision(EntityType::Entry, id, &raw_entry);
-            }
-            let remote_entry: Entry = match deserialize_pulled_entity(raw_entry, "entry") {
-                Ok(e) => e,
-                Err(e) => {
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let remote_updated_at = remote_updated_at
-                .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
-            let remote_entry = self.prepare_pulled_entry(
-                store,
-                remote_entry,
-                remote_updated_at,
-                current_project_id,
-                Some(team_id),
-                row_origin.as_deref(),
-            )?;
-            let remote_entry_id = remote_entry.id.clone();
-            let entry_outcome = self.upsert_entry_lww(
-                store,
-                remote_entry,
-                remote_updated_at,
-                &mut result.memory_fold_conflicts,
-            );
-            if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
-                self.settle_pulled_revision(
-                    EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,
-                    row_origin.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
-                        && !result.memory_fold_conflicts.contains(&remote_entry_id),
-                    |_| Ok(serde_json::to_string(&store.get(&remote_entry_id)
-                        .or_else(|_| store.get_archived(&remote_entry_id))?)?),
-                    &mut result,
-                );
-            }
-            match entry_outcome {
-                Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
-                    result.pulled_entries += 1;
-                    self.note_pulled_authorship(
-                        EntityType::Entry,
-                        &remote_entry_id,
-                        row_origin.as_deref(),
-                        matches!(outcome, UpsertResult::Created),
-                        current_project_id,
-                        &mut result,
-                    );
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) if e.is_busy() => return Err(e),
-                Err(e) => {
-                    result.errors.push(format!("Entry error: {e}"));
-                }
-            }
+            self.apply_team_entry(raw_entry, store, team_id, current_project_id, false, &mut result)?;
         }
 
         // Preserve the inventory before consuming/merging task rows.
@@ -2107,6 +2045,7 @@ impl CloudSyncer {
             let _ = self.queue.delete_metadata(&legacy_key);
         }
 
+        self.recover_team_entry_conflicts(team_id, project_id, store, &mut result)?;
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
@@ -2118,5 +2057,154 @@ impl CloudSyncer {
         }
         result.duration_ms = start.elapsed().as_millis() as u64;
         Ok(result)
+    }
+
+    /// Apply one team entry row. `rebase` marks a fresh scoped read of a row
+    /// whose queued base Cloud refuted while this ledger holds a higher one:
+    /// that base proves nothing about which body is newer, so the merge falls
+    /// back to timestamps and the read's revision becomes the base.
+    fn apply_team_entry(
+        &self,
+        raw_entry: serde_json::Value,
+        store: &dyn Store,
+        team_id: &str,
+        current_project_id: &str,
+        rebase: bool,
+        result: &mut SyncResult,
+    ) -> Result<(), CasError> {
+        if !entity_matches_project(&raw_entry, current_project_id, "entry") {
+            return Ok(());
+        }
+        let remote_updated_at = pulled_entry_updated_at(&raw_entry);
+        let row_origin = row_origin_project(&raw_entry).map(str::to_owned);
+        let entry_revision = crate::wire_revision(&raw_entry);
+        let entry_revision_id = raw_entry
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        if let Some(id) = &entry_revision_id {
+            if rebase {
+                if let Ok(mut revisions) = self.incoming_revisions.lock() {
+                    revisions.remove(&(EntityType::Entry.as_str().to_string(), id.clone()));
+                }
+            } else {
+                self.note_incoming_revision(EntityType::Entry, id, &raw_entry);
+            }
+        }
+        let remote_entry: Entry = match deserialize_pulled_entity(raw_entry, "entry") {
+            Ok(e) => e,
+            Err(e) => {
+                result.errors.push(e);
+                return Ok(());
+            }
+        };
+        let remote_updated_at = remote_updated_at
+            .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
+        let remote_entry = self.prepare_pulled_entry(
+            store,
+            remote_entry,
+            remote_updated_at,
+            current_project_id,
+            Some(team_id),
+            row_origin.as_deref(),
+        )?;
+        let remote_entry_id = remote_entry.id.clone();
+        let entry_outcome = self.upsert_entry_lww(
+            store,
+            remote_entry,
+            remote_updated_at,
+            &mut result.memory_fold_conflicts,
+        );
+        if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
+            self.settle_pulled_revision(
+                EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,
+                row_origin.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
+                    && !result.memory_fold_conflicts.contains(&remote_entry_id),
+                rebase,
+                |_| Ok(serde_json::to_string(&store.get(&remote_entry_id)
+                    .or_else(|_| store.get_archived(&remote_entry_id))?)?),
+                result,
+            );
+        }
+        match entry_outcome {
+            Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
+                result.pulled_entries += 1;
+                self.note_pulled_authorship(
+                    EntityType::Entry,
+                    &remote_entry_id,
+                    row_origin.as_deref(),
+                    matches!(outcome, UpsertResult::Created),
+                    current_project_id,
+                    result,
+                );
+            }
+            Ok(UpsertResult::Skipped(_)) => {
+                result.record_local_conflict();
+            }
+            Err(e) if e.is_busy() => return Err(e),
+            Err(e) => {
+                result.errors.push(format!("Entry error: {e}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// GH #2920: Cloud rejected these team entry writes as revision conflicts,
+    /// but the incremental cursor can already be past their rows, so every
+    /// pull answers "nothing newer". Read this project's team entries once
+    /// without `since` and settle only the rejected IDs. The read is partial
+    /// (entries only), so it never moves a pull watermark. A row Cloud omits
+    /// (`omitted_rows`), no longer returns, or sends without a revision stays
+    /// parked and reported, as does any row the merge could not settle.
+    fn recover_team_entry_conflicts(
+        &self,
+        team_id: &str,
+        project_id: &str,
+        store: &dyn Store,
+        result: &mut SyncResult,
+    ) -> Result<(), CasError> {
+        let max_retries = self.config.max_retries;
+        let replay: std::collections::HashSet<String> = self
+            .queue
+            .revision_conflicts(EntityType::Entry, Some(team_id), project_id, max_retries)?
+            .into_iter()
+            .filter_map(|(id, replay)| replay.then_some(id))
+            .collect();
+        if !replay.is_empty() {
+            match self.fetch_collection_snapshot(Some(team_id), project_id, "entries", None) {
+                Ok(rows) => {
+                    for raw in rows {
+                        let Some(id) = raw.get("id").and_then(serde_json::Value::as_str) else {
+                            continue;
+                        };
+                        let Some(revision) = crate::wire_revision(&raw) else {
+                            continue;
+                        };
+                        if !replay.contains(id) {
+                            continue;
+                        }
+                        let rebase = self
+                            .queue
+                            .revision(EntityType::Entry, id)?
+                            .is_some_and(|base| base > revision);
+                        self.apply_team_entry(raw, store, team_id, project_id, rebase, result)?;
+                    }
+                }
+                Err(error) => result
+                    .errors
+                    .push(format!("Team entry revision recovery could not read Cloud: {error}")),
+            }
+        }
+        for (id, _) in self
+            .queue
+            .revision_conflicts(EntityType::Entry, Some(team_id), project_id, max_retries)?
+        {
+            self.queue.park_revision_conflicts(EntityType::Entry, &id, max_retries)?;
+            let diagnostic = revision_reconciliation_required(EntityType::Entry.as_str(), &id);
+            if !result.errors.contains(&diagnostic) {
+                result.errors.push(diagnostic);
+            }
+        }
+        Ok(())
     }
 }

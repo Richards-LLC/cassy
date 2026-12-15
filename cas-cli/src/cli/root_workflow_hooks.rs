@@ -10,7 +10,6 @@ use std::sync::Arc;
 use cas_core::hooks::{ContextScorer, ContextStores, HookInput};
 use cas_types::{Entry, Task};
 
-use crate::factory_build_routing::Application;
 use crate::hooks;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
@@ -23,13 +22,14 @@ use crate::ui::factory::daemon::runtime::{
     queue_and_events,
 };
 
-impl crate::retrieval_eval::RetrievalHooks for Application {
+impl cas_delivery::retrieval_eval::RetrievalHooks for crate::ops::delivery_host::Host {
     fn build_context(&self, input: &HookInput, limit: usize, root: &Path) -> crate::Result<String> {
         hooks::build_context(input, limit, root)
     }
 
-    fn open_scorer(&self, root: &Path) -> crate::Result<impl ContextScorer + 'static> {
+    fn open_scorer(&self, root: &Path) -> crate::Result<Box<dyn ContextScorer>> {
         hooks::HybridContextScorer::open_with_graph(root)
+            .map(|scorer| Box::new(scorer) as Box<dyn ContextScorer>)
     }
 
     fn session_stores<'a>(&self, root: &Path, input: &HookInput) -> ContextStores<'a> {
@@ -111,7 +111,7 @@ pub(crate) fn preview_release(
         .collect())
 }
 
-impl crate::pinned_lane::LaneRepository for Application {
+impl cas_delivery::pinned_lane::LaneRepository for crate::ops::delivery_host::Host {
     fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool {
         repo_context::repo_answers_to(repo, selector)
     }
@@ -121,7 +121,7 @@ impl crate::pinned_lane::LaneRepository for Application {
     }
 }
 
-impl crate::pending_delivery::DeliveryHooks for Application {
+impl cas_delivery::pending_delivery::DeliveryHooks for crate::ops::delivery_host::Host {
     fn delivery_target(
         &self,
         root: &Path,
@@ -147,7 +147,7 @@ impl crate::pending_delivery::DeliveryHooks for Application {
         &self,
         repo: &Path,
         branch: &str,
-        matches: impl Fn(&str, &str) -> bool,
+        matches: &dyn Fn(&str, &str) -> bool,
     ) -> bool {
         let Ok(github) = GhCiTransport::from_project(repo) else {
             return false;
@@ -167,7 +167,7 @@ impl crate::pending_delivery::DeliveryHooks for Application {
     }
 }
 
-impl crate::rule_refs::SpawnBrief for Application {
+impl cas_delivery::rule_refs::SpawnBrief for crate::ops::delivery_host::Host {
     fn latest_spawn_brief<'a>(&self, notes: &'a str) -> Option<&'a str> {
         queue_and_events::latest_spawn_brief(notes)
     }
@@ -187,8 +187,9 @@ impl crate::rapid_response::VerificationCycle for crate::ops::workflow_host::Hos
 #[cfg(test)]
 mod project_hold {
     use super::*;
+    use crate::delivery_app_tests::project_hold::{ProjectHoldHooks, Response};
+    use crate::factory_build_routing::Application;
     use crate::mcp::CasService;
-    use crate::project_hold_tests::{ProjectHoldHooks, Response};
     use rmcp::handler::server::wrapper::Parameters;
     use serde_json::{Value, from_value, json};
 

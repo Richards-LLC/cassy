@@ -1,9 +1,13 @@
-//! Application services consumed by the hub. The application binds them at compile time.
+//! Application services consumed by the hub. The application installs each
+//! host when its library loads, so the hub reaches them only through `dyn`.
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::OnceLock;
 
 use cas_mux::SupervisorCli;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 
@@ -12,61 +16,118 @@ use super::factory_wire::{
     SupervisorCommand, SupervisorCommandPhase,
 };
 
-pub(crate) struct Application;
+/// A host future that crosses the `dyn` boundary.
+pub(crate) type HostFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-pub(crate) trait HubFactoryHooks {
-    fn list_sessions() -> io::Result<Vec<SessionInfo>>;
-    fn sessions_with_ends() -> io::Result<(Vec<SessionInfo>, Vec<EndedSession>)>;
-    fn list_sessions_read_only(home: &Path) -> io::Result<Vec<SessionInfo>>;
-    fn project_worker_names(session: &SessionInfo) -> Vec<String>;
-    fn recorded_birth(session: &str) -> Option<SessionMetadata>;
-    fn daemon_identity_is_live(birth: &SessionMetadata) -> bool;
-    fn command_matches_birth(saved: &Birth, birth: &SessionMetadata) -> bool;
-    fn needs_confirmation(command: SupervisorCommand) -> bool;
-    fn audit_outcome(phase: &SupervisorCommandPhase) -> &'static str;
+static FACTORY: OnceLock<&'static dyn HubFactoryHooks> = OnceLock::new();
+static OPS: OnceLock<&'static dyn HubOpsHooks> = OnceLock::new();
+static BRIDGE: OnceLock<&'static dyn HubBridgeHooks> = OnceLock::new();
+#[cfg(test)]
+static FACTORY_TEST: OnceLock<&'static dyn HubFactoryTestHooks> = OnceLock::new();
 
-    fn relay_token(root: &Path, session: &str) -> Option<String>;
-    fn upstream_request(port: u16, token: Option<&str>) -> anyhow::Result<Request>;
-    fn wake_daemon_after_enqueue(root: &Path);
-    fn secret_turn_kind() -> &'static str;
-    fn valid_secret_name(name: &str) -> bool;
-    fn model_list(cli: SupervisorCli, dir: Option<&Path>) -> Option<ModelList>;
-    fn pick_is_session_only(cli: SupervisorCli) -> bool;
+fn installed<T: ?Sized>(slot: &OnceLock<&'static T>, name: &str) -> &'static T {
+    slot.get()
+        .copied()
+        .unwrap_or_else(|| panic!("Cassy hub {name} host is not installed"))
+}
 
-    fn valid_session_name(name: &str) -> bool;
-    fn generate_session_name() -> String;
-    fn metadata_exists(name: &str) -> bool;
-    fn daemon_log_path(name: &str) -> PathBuf;
+/// Install the factory host. The first install wins.
+pub(crate) fn install_factory_host(host: &'static dyn HubFactoryHooks) {
+    let _ = FACTORY.set(host);
+}
+
+/// Install the operations host. The first install wins.
+pub(crate) fn install_ops_host(host: &'static dyn HubOpsHooks) {
+    let _ = OPS.set(host);
+}
+
+/// Install the bridge host. The first install wins.
+pub(crate) fn install_bridge_host(host: &'static dyn HubBridgeHooks) {
+    let _ = BRIDGE.set(host);
+}
+
+/// Install the factory fixture host. The first install wins.
+#[cfg(test)]
+pub(crate) fn install_factory_test_host(host: &'static dyn HubFactoryTestHooks) {
+    let _ = FACTORY_TEST.set(host);
+}
+
+pub(crate) fn factory_host() -> &'static dyn HubFactoryHooks {
+    installed(&FACTORY, "factory")
+}
+
+pub(crate) fn ops_host() -> &'static dyn HubOpsHooks {
+    installed(&OPS, "operations")
+}
+
+pub(crate) fn bridge_host() -> &'static dyn HubBridgeHooks {
+    installed(&BRIDGE, "bridge")
+}
+
+#[cfg(test)]
+pub(crate) fn factory_test_host() -> &'static dyn HubFactoryTestHooks {
+    installed(&FACTORY_TEST, "factory fixture")
+}
+
+pub(crate) trait HubFactoryHooks: Send + Sync {
+    fn list_sessions(&self) -> io::Result<Vec<SessionInfo>>;
+    fn sessions_with_ends(&self) -> io::Result<(Vec<SessionInfo>, Vec<EndedSession>)>;
+    fn list_sessions_read_only(&self, home: &Path) -> io::Result<Vec<SessionInfo>>;
+    fn project_worker_names(&self, session: &SessionInfo) -> Vec<String>;
+    fn recorded_birth(&self, session: &str) -> Option<SessionMetadata>;
+    fn daemon_identity_is_live(&self, birth: &SessionMetadata) -> bool;
+    fn command_matches_birth(&self, saved: &Birth, birth: &SessionMetadata) -> bool;
+    fn needs_confirmation(&self, command: SupervisorCommand) -> bool;
+    fn audit_outcome(&self, phase: &SupervisorCommandPhase) -> &'static str;
+
+    fn relay_token(&self, root: &Path, session: &str) -> Option<String>;
+    fn upstream_request(&self, port: u16, token: Option<&str>) -> anyhow::Result<Request>;
+    fn wake_daemon_after_enqueue(&self, root: &Path);
+    fn secret_turn_kind(&self) -> &'static str;
+    fn valid_secret_name(&self, name: &str) -> bool;
+    fn model_list(&self, cli: SupervisorCli, dir: Option<&Path>) -> Option<ModelList>;
+    fn pick_is_session_only(&self, cli: SupervisorCli) -> bool;
+
+    fn valid_session_name(&self, name: &str) -> bool;
+    fn generate_session_name(&self) -> String;
+    fn metadata_exists(&self, name: &str) -> bool;
+    fn daemon_log_path(&self, name: &str) -> PathBuf;
     #[cfg(target_os = "linux")]
-    fn create_daemon_scope(name: &str) -> anyhow::Result<PathBuf>;
+    fn create_daemon_scope(&self, name: &str) -> anyhow::Result<PathBuf>;
     #[cfg(target_os = "linux")]
-    fn add_pid(scope: &Path, pid: u32) -> io::Result<()>;
+    fn add_pid(&self, scope: &Path, pid: u32) -> io::Result<()>;
     #[cfg(target_os = "linux")]
-    fn remove_scope(scope: &Path);
+    fn remove_scope(&self, scope: &Path);
 }
 
 #[cfg(test)]
 use super::factory_wire::{ProtocolCapability, SessionEndOutcome};
 
 #[cfg(test)]
-pub(crate) trait HubFactoryTestHooks: HubFactoryHooks {
-    fn daemon_capabilities() -> Vec<ProtocolCapability>;
-    fn mint_relay_token(root: &Path, session: &str) -> anyhow::Result<String>;
-    async fn accept_relay(
-        stream: tokio::net::TcpStream,
-        expected: Option<&str>,
-    ) -> Result<
-        (
-            tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-            bool,
-        ),
-        tokio_tungstenite::tungstenite::Error,
-    >;
+pub(crate) type RelayAccept = Result<
+    (
+        tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+        bool,
+    ),
+    tokio_tungstenite::tungstenite::Error,
+>;
 
-    fn session_manager() -> impl TestSessionManager;
-    fn metadata_path(name: &str) -> PathBuf;
-    fn worker_holds(name: &str) -> Option<std::collections::HashSet<String>>;
+#[cfg(test)]
+pub(crate) trait HubFactoryTestHooks: Send + Sync {
+    fn daemon_capabilities(&self) -> Vec<ProtocolCapability>;
+    fn mint_relay_token(&self, root: &Path, session: &str) -> anyhow::Result<String>;
+    fn accept_relay<'a>(
+        &self,
+        stream: tokio::net::TcpStream,
+        expected: Option<&'a str>,
+    ) -> HostFuture<'a, RelayAccept>;
+
+    fn session_manager(&self) -> Box<dyn TestSessionManager>;
+    fn metadata_path(&self, name: &str) -> PathBuf;
+    fn worker_holds(&self, name: &str) -> Option<std::collections::HashSet<String>>;
+    #[allow(clippy::too_many_arguments)]
     fn create_metadata(
+        &self,
         name: &str,
         pid: u32,
         supervisor: &str,
@@ -92,16 +153,18 @@ pub(crate) trait TestSessionManager {
     fn list_sessions_read_only(&self) -> io::Result<Vec<SessionInfo>>;
 }
 
-pub(crate) trait HubOpsHooks {
-    async fn run_fleet_operation(
+pub(crate) trait HubOpsHooks: Send + Sync {
+    fn run_fleet_operation(
+        &self,
         cas_dir: PathBuf,
         session: String,
         operation: FleetOperation,
         expected: Value,
         attribution: MessageAttribution,
-    ) -> anyhow::Result<Value, FleetOperationError>;
+    ) -> HostFuture<'static, Result<Value, FleetOperationError>>;
 
     fn enqueue_supervisor_receipt(
+        &self,
         cas_dir: &Path,
         session: &str,
         text: &str,
@@ -112,6 +175,7 @@ pub(crate) trait HubOpsHooks {
 
     #[cfg(test)]
     fn request_merge_text(
+        &self,
         task_id: &str,
         title: &str,
         branch: Option<&str>,
@@ -119,14 +183,13 @@ pub(crate) trait HubOpsHooks {
     ) -> String;
 
     #[cfg(test)]
-    fn pinned_epic(session: &str) -> Option<String>;
+    fn pinned_epic(&self, session: &str) -> Option<String>;
 }
 
-pub(crate) trait HubBridgeHooks {
-    type SessionStatus: Serialize + Send;
-
-    fn session_project_root(name: &str) -> anyhow::Result<PathBuf>;
-    fn session_status(name: &str) -> anyhow::Result<Self::SessionStatus>;
+pub(crate) trait HubBridgeHooks: Send + Sync {
+    fn session_project_root(&self, name: &str) -> anyhow::Result<PathBuf>;
+    /// The session's status, serialized by the application.
+    fn session_status(&self, name: &str) -> anyhow::Result<Value>;
 }
 
 pub(crate) enum FleetOperationError {

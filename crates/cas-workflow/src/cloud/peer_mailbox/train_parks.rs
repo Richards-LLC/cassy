@@ -61,11 +61,20 @@ impl Park {
         let train = tasks.get(&self.train).map_err(|e| e.to_string())?;
         Ok(parked(task)?.as_ref() == Some(self) && self.task == task.id && self.epoch > 0
             && crate::cloud::resolve_canonical_id(root).as_deref() == Some(self.project.as_str())
-            && train.epic_verification_owner.as_deref() == Some(self.owner.as_str())
-            && crate::factory_session_scope::train_owner_generation(&train)? == self.generation
+            && self.owned(&train)?
             && tasks.get_parent_epic(&task.id).map_err(|e| e.to_string())?.is_some_and(|parent| parent.id == self.train)
             && task.assignee.as_deref().is_some_and(|id| id == self.name || id == self.worker)
             && task.deliverables.work_target.as_ref().is_some_and(|work| work.target_branch == self.target))
+    }
+
+    fn owned(&self, train: &Task) -> Result<bool, String> {
+        Ok(train.epic_verification_owner.as_deref() == Some(self.owner.as_str())
+            && crate::factory_session_scope::train_owner_generation(train)? == self.generation)
+    }
+
+    /// The same delivery sealed for another owner generation.
+    fn rebinds(&self, other: &Park) -> bool {
+        Park { owner: other.owner.clone(), generation: other.generation.clone(), ..self.clone() } == *other
     }
 
     fn current(&self, root: &Path, task: &Task) -> Result<bool, String> {
@@ -83,9 +92,13 @@ pub fn ingest(root: &Path, recipient: &Agent, message: &ClaimedPeerMessage) -> R
     let Ok(mail) = serde_json::from_str::<TrainMail>(body) else { return reject };
     let park = match &mail { TrainMail::Ready { park } | TrainMail::Result { park, .. } => park };
     if message.scope != PeerScope::Project || message.project_id != park.project { return reject; }
-    let task = crate::store::open_task_store_local(root).map_err(|e| e.to_string())?
-        .get(&park.task).map_err(|e| e.to_string())?;
-    if parked(&task)?.is_none() { return Err("Remote park has not synced yet; admission will retry".into()); }
+    let tasks = crate::store::open_task_store_local(root).map_err(|e| e.to_string())?;
+    let task = tasks.get(&park.task).map_err(|e| e.to_string())?;
+    let Some(latest) = parked(&task)? else { return Err("Remote park has not synced yet; admission will retry".into()) };
+    // G-113: a re-seal for the current owner can arrive before its note replaces the old seal.
+    if latest != *park && park.rebinds(&latest) && park.owned(&tasks.get(&park.train).map_err(|e| e.to_string())?)? {
+        return Err("TRAIN_PARK_RESEAL_PENDING: re-sealed remote park has not synced yet; admission will retry".into());
+    }
     if !park.scope(root, &task)? { return reject; }
     let directory = WorkerDirectory::load(root, &recipient.id)?;
     match mail {
@@ -187,10 +200,33 @@ pub fn require_admitted(root: &Path, task: &Task) -> Result<(), String> {
 }
 
 pub fn publish_ready(root: &Path, task: &Task, worker: &Agent) -> Result<Option<i64>, String> {
+    publish(root, task, worker, None)
+}
+
+/// G-113: re-seal this host's parks for the slot successor that adopted their
+/// train. Only the owner binding changes; a changed delivery is refused.
+pub fn reseal_adopted(root: &Path) -> Vec<String> {
+    let reseal = |task: &Task| -> Result<(), String> {
+        let (Some(prior), Some(worker)) = (parked(task)?, host_worker(root, task)) else { return Ok(()) };
+        if owner_train(root, task)?.is_none_or(|train| train.epic_verification_owner.as_deref() == Some(prior.owner.as_str())) {
+            return Ok(());
+        }
+        publish(root, task, &worker, Some(&prior)).map(drop)
+    };
+    match crate::store::open_task_store_local(root).map_err(|e| e.to_string())
+        .and_then(|tasks| tasks.list(Some(TaskStatus::AwaitingMerge)).map_err(|e| e.to_string())) {
+        Ok(tasks) => tasks.iter().filter_map(|task| reseal(task).err().map(|error| format!("{}: {error}", task.id))).collect(),
+        Err(error) => vec![error],
+    }
+}
+
+fn publish(root: &Path, task: &Task, worker: &Agent, prior: Option<&Park>) -> Result<Option<i64>, String> {
     if worker.role != AgentRole::Worker || !worker.metadata.contains_key("train_owner") { return Ok(None); }
     let host = crate::factory_session_scope::WorkerHost::current(root, worker.factory_session.as_deref())?
         .ok_or("Worker host has no current train binding")?;
-    if worker.metadata.get("train_owner") != Some(&host.owner) || worker.metadata.get("train_owner_generation") != Some(&host.generation) {
+    let registered = |owner: &String| worker.metadata.get("train_owner") == Some(owner)
+        && worker.metadata.get("train_owner_generation") == Some(&crate::factory_session_scope::owner_generation(&host.train, owner));
+    if !registered(&host.owner) && !host.predecessor.as_ref().is_some_and(registered) {
         return Err("Worker registration belongs to a different owner generation".into());
     }
     let tasks = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
@@ -210,11 +246,17 @@ pub fn publish_ready(root: &Path, task: &Task, worker: &Agent) -> Result<Option<
         target:task.deliverables.work_target.as_ref().ok_or("Park target is missing")?.target_branch.clone(), evidence:evidence_key(&task)? };
     let note = format!("{NOTE}{}",serde_json::to_string(&park).map_err(|e| e.to_string())?);
     let mut sealed = task.clone(); sealed.notes.push_str(&format!("\n{note}"));
-    if !park.current(root,&sealed)? { return Err("Park binding no longer matches the worker delivery".into()); }
-    if parked(&task)?.as_ref() != Some(&park) { tasks.append_trusted_note(&task.id,&note).map_err(|e| e.to_string())?; }
+    if !park.current(root,&sealed)? || prior.is_some_and(|prior| !park.rebinds(prior)) {
+        return Err("Park binding no longer matches the worker delivery".into());
+    }
+    let unsealed = parked(&task)?.as_ref() != Some(&park);
     let encoded = serde_json::to_string(&TrainMail::Ready { park:park.clone() }).map_err(|e| e.to_string())?;
     let message = PeerSend { project_id:park.project, sender_agent_id:worker.id.clone(), recipient_agent_id:park.owner,
         body:attach_message_intent(&format!("{TAG}{encoded}"),Some("ready"),false)?, summary:Some(format!("Parked delivery: {}",task.id)),
         in_reply_to:None, dedupe_key:format!("train:{}",hex::encode(Sha256::digest(encoded.as_bytes()))), scope:PeerScope::Project, recipient_project_id:None };
-    outbox::enqueue_notice(root,message,&host.name).map(Some)
+    // Queue before sealing: a committed seal always has its Ready, and a
+    // retry re-queues through the dedupe key (G-113 re-seal skips sealed parks).
+    let id = outbox::enqueue_notice(root,message,&host.name)?;
+    if unsealed { tasks.append_trusted_note(&task.id,&note).map_err(|e| e.to_string())?; }
+    Ok(Some(id))
 }

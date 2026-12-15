@@ -1,5 +1,4 @@
 use super::*;
-use crate::hub::factory_hooks::HubBridgeHooks;
 
 #[path = "../../../tests/hub_cross_layer/session_registration.rs"]
 mod registration;
@@ -223,7 +222,7 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     let session = SessionInfo {
         name: session_name.to_string(),
         // Exactly what every session file on a live machine carries: no workers.
-        metadata: Application::create_metadata(
+        metadata: factory_test_host().create_metadata(
             session_name,
             std::process::id(),
             "supervisor-agent",
@@ -344,7 +343,7 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     init_cas_dir(empty_project.path()).unwrap();
     let empty = SessionInfo {
         name: "hub-roster-empty".to_string(),
-        metadata: Application::create_metadata(
+        metadata: factory_test_host().create_metadata(
             "hub-roster-empty",
             std::process::id(),
             "supervisor-agent",
@@ -365,7 +364,7 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     // With no registry to read, the daemon roster is still better than nothing.
     let unreachable = SessionInfo {
         name: "hub-roster-fallback".to_string(),
-        metadata: Application::create_metadata(
+        metadata: factory_test_host().create_metadata(
             "hub-roster-fallback",
             std::process::id(),
             "supervisor-agent",
@@ -494,7 +493,7 @@ fn e335_catalog_passes_keep_listed_registries_open() {
     let session_name = "hub-pinned-registry";
     let session = SessionInfo {
         name: session_name.to_string(),
-        metadata: Application::create_metadata(
+        metadata: factory_test_host().create_metadata(
             session_name,
             std::process::id(),
             "supervisor-agent",
@@ -651,7 +650,7 @@ async fn launch_refuses_a_gateway_route_without_a_ready_hub_and_launches_nothing
     let mut scopes = control_scopes();
     scopes.insert(Scope::SessionLaunch);
     let fixture = ops_fixture(scopes);
-    let manager = Application::session_manager();
+    let manager = factory_test_host().session_manager();
     for (routing, status, code) in [("gateway", StatusCode::UNPROCESSABLE_ENTITY, "gateway_unavailable"), ("sideways", StatusCode::BAD_REQUEST, "invalid_routing")] {
         let name = format!("gw-refused-{routing}");
         let (got, body) = fixture
@@ -780,21 +779,21 @@ async fn projects_list_live_session_folders_only_to_pairings_that_read_sessions_
 #[test]
 fn idle_minute_of_catalog_and_status_reads_spawns_no_git() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let manager = Application::session_manager();
+    let manager = factory_test_host().session_manager();
     let mut live = Vec::new();
     for project in ["alpha", "beta"] {
         let dir = env.home().join(project);
         std::fs::create_dir_all(&dir).unwrap();
         assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
         crate::store::init_cas_dir(&dir).unwrap();
-        let ended = Application::create_metadata(&format!("{project}-ended"), std::process::id(), "supervisor", &[], None, dir.to_str(), None);
+        let ended = factory_test_host().create_metadata(&format!("{project}-ended"), std::process::id(), "supervisor", &[], None, dir.to_str(), None);
         manager.save_metadata(&ended).unwrap();
         manager.record_ended(&ended.name, SessionEndOutcome {
             at: "2026-12-08T18:00:00Z".into(), reason: "prompt_input_exit".into(),
             workers_stopped: vec![], worker_states: vec![], orphans: vec![], unverified: vec![],
         }).unwrap();
         manager.remove_metadata(&ended.name).unwrap();
-        let session = Application::create_metadata(&format!("{project}-live"), std::process::id(), "supervisor", &[], None, dir.to_str(), Some(4173));
+        let session = factory_test_host().create_metadata(&format!("{project}-live"), std::process::id(), "supervisor", &[], None, dir.to_str(), Some(4173));
         manager.save_metadata(&session).unwrap();
         live.push(session.name);
     }
@@ -804,7 +803,7 @@ fn idle_minute_of_catalog_and_status_reads_spawns_no_git() {
     let heartbeat = || {
         assert_eq!(model.list_sessions().unwrap().len(), 4);
         for name in &live {
-            Application::session_status(name).unwrap();
+            bridge_host().session_status(name).unwrap();
         }
     };
     heartbeat();
@@ -830,7 +829,7 @@ fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
     crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
     let session = SessionInfo {
         name: "badge-session".into(),
-        metadata: Application::create_metadata("badge-session", std::process::id(), "lead", &[], None, project.path().to_str(), Some(4173)),
+        metadata: factory_test_host().create_metadata("badge-session", std::process::id(), "lead", &[], None, project.path().to_str(), Some(4173)),
         is_running: true, socket_exists: true,
     };
     let observed = ServerVersion { name: "lead".into(), role: AgentRole::Supervisor,

@@ -24,18 +24,20 @@ fn standard_codex_recipe() -> (String, String) {
     let registry: toml::Value =
         toml::from_str(include_str!("../../cas-factory/policy/lane-registry.toml"))
             .expect("parse factory lane registry");
-    let candidates = registry["lanes"]["standard"]["candidates"]
-        .as_array()
-        .expect("standard lane candidates");
-    let recipe = candidates
-        .iter()
+    // Standard is Claude-primary (operator decision #8070); its Codex route
+    // is the first active Codex recipe among its candidates and fallbacks.
+    let lane = &registry["lanes"]["standard"];
+    let recipe = ["candidates", "fallbacks"]
+        .into_iter()
+        .filter_map(|key| lane.get(key).and_then(toml::Value::as_array))
+        .flatten()
         .filter_map(toml::Value::as_str)
         .map(|name| &registry["recipes"][name])
         .find(|recipe| {
             recipe["harness"].as_str() == Some("codex")
                 && recipe["status"].as_str() == Some("active")
         })
-        .expect("standard lane must have an active Codex recipe");
+        .expect("standard lane must route to an active Codex recipe");
     (
         recipe["model"].as_str().expect("Codex model").to_owned(),
         recipe["default_effort"]

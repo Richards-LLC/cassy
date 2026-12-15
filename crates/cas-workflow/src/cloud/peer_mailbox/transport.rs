@@ -8,6 +8,8 @@ use crate::cloud::{auth::CloudRequestExt, rate_limit};
 
 /// Per-request cap for mailbox calls.
 pub const MAILBOX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const CLAIM_WAIT: Duration = Duration::from_secs(25);
+const CLAIM_SCOPE_MAX: usize = 50;
 /// Most messages claimed per tick.
 pub const CLAIM_MAX: u32 = 50;
 /// Lease on a claimed message before the cloud redelivers it.
@@ -115,11 +117,12 @@ impl ClaimedPeerMessage {
 
     /// The sender's machine as people see and type it.
     pub fn sender_machine(&self) -> String {
-        self.sender_label
-            .clone()
-            .or_else(|| self.sender_machine_id.clone())
+        self.sender_label.as_deref()
+            .filter(|label| !label.trim().is_empty())
+            .or(self.sender_machine_id.as_deref())
             .filter(|machine| !machine.trim().is_empty())
-            .unwrap_or_else(|| "unknown".to_string())
+            .unwrap_or("unknown")
+            .to_string()
     }
 }
 
@@ -167,6 +170,7 @@ pub trait PeerMailbox: Send + Sync {
                 messages,
                 denied: Vec::new(),
                 errors: Vec::new(),
+                wait_supported: false,
             })
     }
     fn ack(&self, consumer_id: &str, acks: &[(String, PeerAckOutcome)]) -> Result<(), String>;
@@ -284,6 +288,63 @@ impl HttpPeerMailbox {
         self.observe(request.clone().timeout(timeout).cloud_send_json(body))
     }
 
+    pub(super) fn claim_waiting(
+        &self,
+        project_ids: &[String],
+        recipient_ids: &[String],
+        consumer_id: &str,
+    ) -> PeerClaim {
+        self.claim_batches(project_ids, recipient_ids, consumer_id, true)
+    }
+
+    fn claim_batches(
+        &self,
+        project_ids: &[String],
+        recipient_ids: &[String],
+        consumer_id: &str,
+        wait: bool,
+    ) -> PeerClaim {
+        // Waiting on chunked scopes would either delay ready mail in later
+        // chunks or keep already leased messages from reaching admission.
+        let wait = wait && project_ids.len() <= CLAIM_SCOPE_MAX
+            && recipient_ids.len() <= CLAIM_SCOPE_MAX;
+        let timeout = if wait { MAILBOX_TIMEOUT + CLAIM_WAIT } else { MAILBOX_TIMEOUT };
+        let mut combined = PeerClaim {
+            messages: Vec::new(),
+            denied: Vec::new(),
+            errors: Vec::new(),
+            wait_supported: false,
+        };
+        for projects in project_ids.chunks(CLAIM_SCOPE_MAX) {
+            for recipients in recipient_ids.chunks(CLAIM_SCOPE_MAX) {
+                let mut body = serde_json::json!({
+                    "project_ids": projects,
+                    "recipient_agent_ids": recipients,
+                    "consumer_id": consumer_id,
+                    // Older servers also ignore the user-scope extension.
+                    "scopes": ["project", "user"],
+                    "max": CLAIM_MAX,
+                    "lease_secs": LEASE_SECS,
+                });
+                if wait {
+                    body["wait_ms"] = serde_json::json!(CLAIM_WAIT.as_millis() as u64);
+                }
+                let request = self.request("/claim");
+                match Self::read::<PeerClaim>("peer message claim", self.post_with_timeout(&request, body, timeout)) {
+                    Ok(batch) => {
+                        combined.messages.extend(batch.messages);
+                        combined.denied.extend(batch.denied);
+                        combined.wait_supported = wait && batch.wait_supported;
+                    }
+                    Err(error) => combined.errors.push(error),
+                }
+            }
+        }
+        combined.denied.sort();
+        combined.denied.dedup();
+        combined
+    }
+
     pub fn retry_after(&self) -> Option<Duration> {
         self.retry_at
             .lock()
@@ -298,6 +359,8 @@ pub struct PeerClaim {
     pub messages: Vec<ClaimedPeerMessage>,
     #[serde(default)]
     pub denied: Vec<String>,
+    #[serde(default)]
+    pub wait_supported: bool,
     /// Local transport failures from individual claim batches. Successful
     /// batches remain available for admission and ACK even when another fails.
     #[serde(skip)]
@@ -381,32 +444,7 @@ impl PeerMailbox for HttpPeerMailbox {
         recipient_agent_ids: &[String],
         consumer_id: &str,
     ) -> Result<PeerClaim, String> {
-        let mut combined = PeerClaim {
-            messages: Vec::new(),
-            denied: Vec::new(),
-            errors: Vec::new(),
-        };
-        for projects in project_ids.chunks(50) {
-            for recipients in recipient_agent_ids.chunks(50) {
-                let batch = Self::read::<PeerClaim>("peer message claim", self.post("/claim", serde_json::json!({
-                    "project_ids":projects,"recipient_agent_ids":recipients,"consumer_id":consumer_id,
-                    // cas-2a5a: also this user's other projects' supervisors
-                    // (petra-stella-cloud#162); older servers ignore it.
-                    "scopes":["project","user"],
-                    "max":CLAIM_MAX,"lease_secs":LEASE_SECS,
-                })));
-                match batch {
-                    Ok(batch) => {
-                        combined.messages.extend(batch.messages);
-                        combined.denied.extend(batch.denied);
-                    }
-                    Err(error) => combined.errors.push(error),
-                }
-            }
-        }
-        combined.denied.sort();
-        combined.denied.dedup();
-        Ok(combined)
+        Ok(self.claim_batches(project_ids, recipient_agent_ids, consumer_id, false))
     }
 
     fn ack(&self, consumer_id: &str, acks: &[(String, PeerAckOutcome)]) -> Result<(), String> {

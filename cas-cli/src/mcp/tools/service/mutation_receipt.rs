@@ -1,6 +1,5 @@
 //! A commit observed by this request, never inferred from another call's row.
 use std::future::Future;
-use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
 use crate::store::mutation_receipt;
@@ -32,14 +31,6 @@ pub(crate) struct McpReceiptState {
     /// task close), for the note recorded once that work finishes.
     pub followup: std::sync::Mutex<Option<String>>,
     phases: std::sync::Mutex<Vec<(&'static str, std::time::Instant, Option<std::time::Duration>)>>,
-}
-
-impl Deref for Receipt {
-    type Target = McpReceiptState;
-
-    fn deref(&self) -> &Self::Target {
-        &self.details
-    }
 }
 
 pub(crate) fn current() -> Option<Arc<Receipt>> {
@@ -330,7 +321,8 @@ impl Drop for Phase {
     }
 }
 
-impl Receipt {
+// A `Receipt` derefs to these details, so `receipt.timings()` resolves here.
+impl McpReceiptState {
     pub(crate) fn refuse_running_delivery_gate(&self) -> Option<&'static str> {
         let phases = self.phases.lock().ok()?;
         self.close_gate_timeout.get().copied().or_else(|| {

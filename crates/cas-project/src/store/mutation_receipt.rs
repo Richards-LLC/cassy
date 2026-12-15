@@ -45,6 +45,15 @@ impl<T> Receipt<T> {
     }
 }
 
+// Callers reach their typed details through the receipt.
+impl<T> std::ops::Deref for Receipt<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.details
+    }
+}
+
 // The store observes commits from one task-local regardless of which caller
 // owns the receipt details. The caller can recover its typed receipt.
 trait ScopedReceipt: Any + Send + Sync {

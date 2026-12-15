@@ -1,6 +1,6 @@
 use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_WAKE_SOURCE_PREFIX, MCP};
 use super::super::{delivery, queue_and_events};
-use super::{attention_episode_key, page_operator_for_idle_supervisor, route_held_no_delivery_close};
+use super::{attention_episode_key, page_operator_for_idle_supervisor};
 
 /// cas-47d4: an idle-factory wake asks the supervisor to spawn workers, so it
 /// waits for a free machine and project slot. A census that cannot be read
@@ -147,7 +147,7 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
         _ => return WorkerAttentionRelayOutcome::NotApplicable,
     };
     if let Some(task_id) = task_id {
-        match route_held_no_delivery_close(cas_dir, task_id) {
+        match (MCP.route_held_no_delivery_close)(cas_dir, task_id) {
             Ok(true) => return WorkerAttentionRelayOutcome::NotApplicable,
             Ok(false) => {}
             Err(error) => {

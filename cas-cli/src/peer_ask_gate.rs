@@ -16,6 +16,30 @@ use std::path::Path;
 
 use crate::cloud::peer_mailbox::OpenPeerAsk;
 
+pub(crate) struct Application;
+
+pub(crate) trait PeerAskHooks {
+    fn is_local_agent(&self, store: &dyn cas_store::AgentStore, token: &str) -> bool;
+}
+
+#[cfg(test)]
+pub(crate) struct OperatorNotice {
+    pub kind: &'static str,
+    pub summary: String,
+    pub message: String,
+}
+
+#[cfg(test)]
+pub(crate) trait PeerAskTestHooks {
+    fn operator_notice(&self, prompt: &str) -> serde_json::Result<OperatorNotice>;
+    fn merge_core(&self, root: &Path, supervisor: String) -> impl TestMerge;
+}
+
+#[cfg(test)]
+pub(crate) trait TestMerge {
+    async fn merge(&self, branch: &str, task: &str) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
+}
+
 /// Asks older than this no longer hold a merge.
 const ASK_WINDOW_SECS: i64 = 3 * 24 * 60 * 60;
 pub(crate) const OVERRIDE_MARKER: &str = "PEER ASK OVERRIDE";
@@ -205,7 +229,7 @@ pub(crate) fn foreign_owner(
 
 fn live_foreign_owner(cas_root: &Path, self_id: &str, assignee: &str) -> Option<String> {
     let local = crate::store::open_agent_store(cas_root).ok()?;
-    if crate::mcp::tools::core::task::resolve_agent_identity(local.as_ref(), assignee).is_some() {
+    if Application.is_local_agent(local.as_ref(), assignee) {
         return None;
     }
     let config = crate::cloud::CloudConfig::load_from_cas_dir(cas_root).ok()?;
@@ -404,8 +428,8 @@ mod tests {
         crate::supervisor_notices::adopt_operator_notices(&root, "gabber-factory").unwrap();
         let operator = crate::store::open_prompt_queue_store(&root).unwrap()
             .peek_all(10).unwrap().into_iter().find(|row| row.target == "operator").unwrap();
-        let payload: crate::ui::factory::OperatorReplyPayload = serde_json::from_str(&operator.prompt).unwrap();
-        assert_eq!(payload.kind, crate::ui::factory::OperatorTurnKind::Blocker);
+        let payload = Application.operator_notice(&operator.prompt).unwrap();
+        assert_eq!(payload.kind, "blocker");
         assert!(!regex::Regex::new(r"^[a-z0-9_]+$").unwrap().is_match(&payload.summary), "{:?}", payload.summary);
         assert!(!payload.message.contains("ask-4249"), "ask identity stays in machine metadata");
         let notice: serde_json::Value = serde_json::from_str(&notices[0].payload).unwrap();
@@ -512,10 +536,9 @@ mod tests {
             "sup-soundwave".into(), "cosmic-shark-29".into(), cas_types::AgentRole::Supervisor,
         );
         crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing(supervisor.id);
+        let core = Application.merge_core(&root, supervisor.id);
         sent_ask(&conn, "ask-7435", "CAS_MERGE_HOLD {\"task_id\":\"cas-7435\"}\nPlease relay the file boundary for cas-7435 before merging.");
-        let before = core.worktree_merge("factory/missing-worker", false, Some("cas-7435"), false, Some(false), false, None)
+        let before = core.merge("factory/missing-worker", "cas-7435")
             .await.expect_err("the unanswered ask must hold the real MCP merge path");
 
         conn.execute(
@@ -523,7 +546,7 @@ mod tests {
             rusqlite::params!["peer:lively-cheetah-57@prowl", "cosmic-shark-29",
                 "<cas-peer-message v=\"1\" id=\"answer-7435\" from=\"lively-cheetah-57\" from_agent=\"p\" machine=\"prowl\" repo=\"cassy\" kind=\"answer\"/>\nRelayed the file boundary."],
         ).unwrap();
-        let after = core.worktree_merge("factory/missing-worker", false, Some("cas-7435"), false, Some(false), false, None)
+        let after = core.merge("factory/missing-worker", "cas-7435")
             .await.expect_err("the missing source remains subject to normal merge guards");
     }
 

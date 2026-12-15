@@ -118,7 +118,7 @@ fn process_table() -> Option<HashMap<u32, Process>> {
             .filter_map(|entry| {
                 let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
                 let mut process =
-                    parse_proc_stat(&crate::mcp::daemon::read_pid_stat(pid)?, ticks as f64)?;
+                    parse_proc_stat(&cas_runtime::server_signals::read_pid_stat(pid)?, ticks as f64)?;
                 read_linux_identity(&mut process, &entry.path());
                 Some((pid, process))
             })
@@ -133,7 +133,7 @@ fn process_table() -> Option<HashMap<u32, Process>> {
         pids.into_iter()
             .filter_map(|pid| {
                 let pid = u32::try_from(pid).ok().filter(|pid| *pid > 0)?;
-                let info = crate::mcp::daemon::read_pid_taskallinfo(pid)?;
+                let info = cas_runtime::server_signals::read_pid_taskallinfo(pid)?;
                 let name = info.pbsd.pbi_name;
                 let name = if name[0] == 0 {
                     &info.pbsd.pbi_comm[..]

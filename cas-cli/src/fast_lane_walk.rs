@@ -8,6 +8,31 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+pub(crate) struct Application;
+
+pub(crate) trait FastLaneWalkHooks {
+    fn operator_ask_payload(
+        &self,
+        message: String,
+        summary: String,
+        options: Vec<String>,
+    ) -> serde_json::Result<String>;
+    fn delivery_repo_target(
+        &self,
+        root: &Path,
+        target: &cas_types::WorkTarget,
+    ) -> Result<(PathBuf, String), String>;
+    fn return_delivery_for_source_fix(
+        &self,
+        root: &Path,
+        owner: &str,
+        task: &Task,
+        repo: &Path,
+        target: &str,
+        reason: &str,
+    ) -> Result<String, String>;
+}
+
 const WAIT_MINUTES: i64 = 15;
 
 #[derive(Serialize, Deserialize)]
@@ -146,22 +171,13 @@ pub(crate) fn ask(
         task.id
     );
     let summary = format!("Failed hotfix QA walk: {}", task.id);
-    let payload = crate::ui::factory::OperatorReplyPayload {
-        schema_version: 2,
-        reply_to: None,
-        message,
-        summary: summary.clone(),
-        device_id: "*".into(),
-        operator_label: None,
-        kind: crate::ui::factory::OperatorTurnKind::Ask,
-        options: vec!["Revert".into(), "Fix-forward".into()],
-        attachments: Vec::new(),
-        reply_to_session: None,
-        task_id: None,
-    };
     let queue = crate::store::open_prompt_queue_store(root)?;
     let key = format!("fast-lane-walk:{}:{merge}", task.id);
-    let payload = serde_json::to_string(&payload)?;
+    let payload = Application.operator_ask_payload(
+        message,
+        summary.clone(),
+        vec!["Revert".into(), "Fix-forward".into()],
+    )?;
     let ask = queue
         .record_operator_turn(&cas_store::OperatorTurn {
             source: "supervisor",
@@ -227,17 +243,10 @@ fn advance(root: &Path, path: &Path, now: DateTime<Utc>) -> Result<()> {
         return save(path, &decision);
     }
     // Resolve the pinned repository again before any external Git mutation.
-    let context = crate::mcp::tools::core::task::repo_context::resolve_repo_context(
-        root,
-        &decision.work_target,
-    )
-    .map_err(anyhow::Error::msg)?;
-    if context.repo_root.canonicalize()? != decision.repo
-        || context
-            .target_branch
-            .strip_prefix("origin/")
-            .unwrap_or(&context.target_branch)
-            != decision.target
+    let (repo, target) = Application.delivery_repo_target(root, &decision.work_target)
+        .map_err(anyhow::Error::msg)?;
+    if repo.canonicalize()? != decision.repo
+        || target.strip_prefix("origin/").unwrap_or(&target) != decision.target
     {
         bail!("QA decision repository or target changed");
     }
@@ -316,7 +325,7 @@ fn advance(root: &Path, path: &Path, now: DateTime<Utc>) -> Result<()> {
             " Revert PR: {url}. Merge it once its merge checks pass and tell the operator."
         ));
     }
-    let detail = crate::mcp::tools::core::task::lifecycle::merge_close::return_merged_delivery_for_source_fix(
+    let detail = Application.return_delivery_for_source_fix(
         root, &decision.owner, &task, &decision.repo, &decision.target, &reason,
     ).map_err(anyhow::Error::msg)?;
     if detail.is_empty() || tasks.get(&task.id)?.status != TaskStatus::Open {

@@ -16,6 +16,14 @@ use chrono::{DateTime, Utc};
 use crate::bounded_process::Command;
 pub use crate::config::FastLaneConfig;
 
+pub(crate) struct Application;
+
+pub(crate) trait FastLaneHooks {
+    const FINDING_LABEL: &'static str;
+
+    fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String>;
+}
+
 /// A task label that admits non-bug work, such as an operator's demo fix.
 pub const HOTFIX_LABEL: &str = "hotfix";
 /// The decision a task records when its diff touches no journey.
@@ -52,11 +60,11 @@ pub enum Eligibility {
 
 /// All-or-nothing eligibility of one delivery's diff (design rules 1 to 5).
 pub fn evaluate(lane: &FastLaneConfig, task: &Task, changes: &[Change]) -> Eligibility {
-    use crate::mcp::tools::core::task::lifecycle::review_loop::FINDING_LABEL;
-    use crate::mcp::tools::core::task::lifecycle::review_tier::{VerificationTier, tier_for_paths};
     let labelled = |label: &str| task.labels.iter().any(|own| own == label);
     if task.task_type == TaskType::Epic
-        || !(task.task_type == TaskType::Bug || labelled(FINDING_LABEL) || labelled(HOTFIX_LABEL))
+        || !(task.task_type == TaskType::Bug
+            || labelled(Application::FINDING_LABEL)
+            || labelled(HOTFIX_LABEL))
     {
         return Eligibility::Refused(format!(
             "a {} task is plan or phase work; the lane takes bugs, review findings and tasks labelled `{HOTFIX_LABEL}`",
@@ -89,7 +97,7 @@ pub fn evaluate(lane: &FastLaneConfig, task: &Task, changes: &[Change]) -> Eligi
         return Eligibility::Refused(format!("{lines} changed lines exceed the {}-line cap", lane.max_lines));
     }
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    if let Some((VerificationTier::Adversarial, reason)) = tier_for_paths(&paths) {
+    if let Some(reason) = Application.adversarial_tier_reason(&paths) {
         return Eligibility::Refused(format!("Tier 2 delivery: {reason}"));
     }
     Eligibility::Eligible { files, lines }

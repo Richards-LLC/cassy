@@ -1,242 +1,29 @@
-//! Authoritative factory agent liveness (cas-e98e).
-//!
-//! Supervisors previously saw **four disagreeing answers** to "who is alive?":
-//! `worker_status`, `agent_list`, the FACTORY pane, and the OS process table.
-//! cas-3e56 fixed the high-severity Grok false-stale path on `worker_status`.
-//! This module is the **single source of truth** those surfaces should share:
-//!
-//! **Authoritative formula:** an agent is *supervision-live* if either
-//! (a) heartbeat is fresher than [`WORKER_STALE_SECS`] while Active/Idle, or
-//! (b) the OS still has a live harness process for that agent
-//!     (even when heartbeat lagged or the registry row is Stale).
-//!
-//! Shutdown decisions must use this dual signal — never `worker_status`
-//! "None active" alone (see cas-supervisor skill note).
+//! Factory agent liveness, shared with non-MCP consumers through cas-runtime.
 
-use cas_types::{Agent, AgentRole, AgentStatus};
+#[cfg_attr(not(test), allow(unused_imports))]
+pub use cas_runtime::agent_liveness::SupervisionLiveness;
+pub use cas_runtime::agent_liveness::{
+    WORKER_STALE_SECS, agent_heartbeat_age_secs, agent_list_status_label, agent_process_is_alive,
+    agent_process_is_alive_with, evaluate_supervision_liveness, evaluate_supervision_liveness_with,
+    has_live_agent_named, is_live_factory_worker,
+};
+pub(crate) use cas_runtime::agent_liveness::{
+    should_keep_worker_pane_with_table, verifier_is_running,
+};
+// Keep the crate-visible probes available at their original paths.
+#[allow(unused_imports)]
+pub(crate) use cas_runtime::agent_liveness::{
+    agent_process_is_alive_with_table, agent_registration_is_live,
+};
 
-use crate::cli::factory::wedged::{ProcessTable, RealProcessTable};
-
-/// Heartbeat age at which a worker is considered **stale** for supervision
-/// prune / dual-signal (same constant as `factory_ops::WORKER_STALE_SECS`).
-pub const WORKER_STALE_SECS: i64 = 30;
-
-/// Effective liveness for supervisor tooling (cas-e98e).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SupervisionLiveness {
-    /// Registry Active/Idle and heartbeat within [`WORKER_STALE_SECS`].
-    Live,
-    /// Process proves mid-turn despite lagged heartbeat or Stale registry.
-    AliveHeartbeatStale,
-    /// Not live for supervision (no fresh heartbeat, no process).
-    NotLive,
-}
-
-impl SupervisionLiveness {
-    pub fn is_live(self) -> bool {
-        !matches!(self, Self::NotLive)
-    }
-}
-
-/// Seconds since last heartbeat.
-pub fn agent_heartbeat_age_secs(agent: &Agent) -> i64 {
-    (chrono::Utc::now() - agent.last_heartbeat)
-        .num_seconds()
-        .max(0)
-}
-
-/// cas-3e56/cas-e98e: whether this agent still has a live harness process.
-pub fn agent_process_is_alive(agent: &Agent) -> bool {
-    agent_process_is_alive_with_table(agent, &RealProcessTable)
-}
-
-/// A registered verifier keeps its dispatch until it exits. Native children
-/// without a recorded PID retain status-based protection; a recorded process
-/// must still exist with its original fingerprint, independent of heartbeats.
-pub(crate) fn verifier_is_running(agent: &Agent) -> bool {
-    agent_registration_is_live(agent)
-}
-
-/// A registered row proves its agent alive only while its recorded process
-/// still exists: a dead session re-registered as `active` is not live (GH #2074).
-/// Rows without a recorded pid keep status-based protection.
-pub(crate) fn agent_registration_is_live(agent: &Agent) -> bool {
-    agent.is_alive()
-        && (agent.pid.is_none()
-            || agent_process_is_alive_with(
-                agent,
-                crate::mcp::daemon::pid_alive,
-                crate::mcp::daemon::pid_matches_fingerprint,
-            ))
-}
-
-/// Keep the OS process discovery boundary injectable across host platforms.
-pub(crate) fn agent_process_is_alive_with_table(agent: &Agent, table: &dyn ProcessTable) -> bool {
-    if agent_process_is_alive_with(
-        agent,
-        crate::mcp::daemon::pid_alive,
-        crate::mcp::daemon::pid_matches_fingerprint,
-    ) {
-        return true;
-    }
-    // Retirement ends this registration's authority over its display name.
-    // Only its own registered process/fingerprinted parent can still prove
-    // it alive; a same-name process can belong to the next harness session.
-    if agent.status == AgentStatus::Shutdown {
-        return false;
-    }
-    crate::cli::factory::wedged::find_worker_pid(table, &agent.name).is_some()
-}
-
-/// Injected-probe registered-pid check (unit tests).
-///
-/// The registered `pid` is checked first. cas-2a49 (GH #1143): an eagerly
-/// registered row records the `cas serve` MCP child as `pid` and the harness
-/// as `ppid`. When the child is dead, a live `ppid` whose start time matches
-/// [`crate::mcp::daemon::PPID_STARTTIME_KEY`] still proves the harness is
-/// running; the client is restarting its MCP server, not exiting. Without
-/// that fingerprint the `ppid` is never consulted, because a bare parent pid
-/// can be recycled or belong to a reparenting process.
-pub fn agent_process_is_alive_with(
-    agent: &Agent,
-    pid_alive_fn: impl Fn(u32) -> bool,
-    fingerprint_matches_fn: impl Fn(u32, u64) -> bool,
-) -> bool {
-    let Some(pid) = agent.pid else {
-        return false;
-    };
-    let expected_starttime = agent.pid_starttime.or_else(|| {
-        agent
-            .metadata
-            .get(crate::mcp::daemon::PID_STARTTIME_KEY)
-            .and_then(|s| s.parse::<u64>().ok())
-    });
-    let registered_alive = match expected_starttime {
-        Some(st) => fingerprint_matches_fn(pid, st),
-        None => pid_alive_fn(pid),
-    };
-    registered_alive || harness_parent_is_alive(agent, fingerprint_matches_fn)
-}
-
-/// cas-2a49: whether the fingerprinted harness parent of an MCP-registered
-/// row is still the same live process.
-fn harness_parent_is_alive(
-    agent: &Agent,
-    fingerprint_matches_fn: impl Fn(u32, u64) -> bool,
-) -> bool {
-    let Some(ppid) = agent.ppid.filter(|&ppid| ppid > 1) else {
-        return false;
-    };
-    agent
-        .metadata
-        .get(crate::mcp::daemon::PPID_STARTTIME_KEY)
-        .and_then(|s| s.parse::<u64>().ok())
-        .is_some_and(|starttime| fingerprint_matches_fn(ppid, starttime))
-}
-
-/// Evaluate authoritative supervision liveness (`process_alive` injected).
-pub fn evaluate_supervision_liveness_with(
-    agent: &Agent,
-    process_alive: bool,
-    stale_secs: i64,
-) -> SupervisionLiveness {
-    match agent.status {
-        AgentStatus::Shutdown => {
-            if process_alive {
-                SupervisionLiveness::AliveHeartbeatStale
-            } else {
-                SupervisionLiveness::NotLive
-            }
-        }
-        AgentStatus::Stale => {
-            if process_alive {
-                SupervisionLiveness::AliveHeartbeatStale
-            } else {
-                SupervisionLiveness::NotLive
-            }
-        }
-        AgentStatus::Active | AgentStatus::Idle => {
-            let age = agent_heartbeat_age_secs(agent);
-            if age < stale_secs {
-                SupervisionLiveness::Live
-            } else if process_alive {
-                SupervisionLiveness::AliveHeartbeatStale
-            } else {
-                SupervisionLiveness::NotLive
-            }
-        }
-    }
-}
-
-/// Production path.
-pub fn evaluate_supervision_liveness(agent: &Agent) -> SupervisionLiveness {
-    evaluate_supervision_liveness_with(agent, agent_process_is_alive(agent), WORKER_STALE_SECS)
-}
-
-/// Whether any registry row for a visible worker name is supervision-live.
-///
-/// Task assignees persist the worker's display name, while `AgentStore::get`
-/// is keyed by the opaque agent ID.  Keep this name-based resolution beside
-/// the authoritative liveness formula so task-ownership paths cannot confuse
-/// the two identities (cas-2327).
-pub fn has_live_agent_named<'a>(agents: impl IntoIterator<Item = &'a Agent>, name: &str) -> bool {
-    agents
-        .into_iter()
-        .any(|agent| agent.name == name && evaluate_supervision_liveness(agent).is_live())
-}
-
-/// Live factory worker for roster agreement (`worker_status` ↔ `agent_list`).
-pub fn is_live_factory_worker(agent: &Agent) -> bool {
-    agent.role == AgentRole::Worker && evaluate_supervision_liveness(agent).is_live()
-}
-
-/// Whether a worker pane named `name` should remain given registry agents.
-///
-/// cas-e98e AC3 phantom-pane rule: keep when still registering (no rows) or
-/// any matching row is supervision-live; drop when every matching row is
-/// non-live (dead process + stale/shutdown registry).
 #[cfg(test)]
-pub fn should_keep_worker_pane<'a>(
-    name: &str,
-    agents: impl IntoIterator<Item = &'a Agent>,
-) -> bool {
-    should_keep_worker_pane_with_table(name, agents, &RealProcessTable)
-}
-
-pub(crate) fn should_keep_worker_pane_with_table<'a>(
-    name: &str,
-    agents: impl IntoIterator<Item = &'a Agent>,
-    table: &dyn ProcessTable,
-) -> bool {
-    let matching: Vec<&Agent> = agents.into_iter().filter(|a| a.name == name).collect();
-    if matching.is_empty() {
-        return true;
-    }
-    matching.iter().any(|agent| {
-        evaluate_supervision_liveness_with(
-            agent,
-            agent_process_is_alive_with_table(agent, table),
-            WORKER_STALE_SECS,
-        )
-        .is_live()
-    })
-}
-
-/// `agent_list` status token using authoritative liveness.
-pub fn agent_list_status_label(agent: &Agent) -> String {
-    match evaluate_supervision_liveness(agent) {
-        SupervisionLiveness::Live => match agent.status {
-            AgentStatus::Idle => "idle".to_string(),
-            _ => "active".to_string(),
-        },
-        SupervisionLiveness::AliveHeartbeatStale => "active,alive-heartbeat-stale".to_string(),
-        SupervisionLiveness::NotLive => format!("{}", agent.status).to_lowercase(),
-    }
-}
+pub use cas_runtime::agent_liveness::should_keep_worker_pane;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::factory::wedged::ProcessTable;
+    use cas_types::{Agent, AgentRole, AgentStatus};
 
     fn worker(status: AgentStatus, hb_age_secs: i64) -> Agent {
         let mut a = Agent::new("id-1".into(), "w1".into());

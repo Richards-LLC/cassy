@@ -1429,7 +1429,8 @@ def rust_function_chunks(source, first_line):
             while (end + 1 < len(ts) and end + 1 not in assertions
                    and '\n' not in source[ts[end].start:ts[end + 1].start]):
                 end += 1
-        chunk = tuple(t.value for t in ts[start:end + 1])
+        # Raw string values omit delimiters and can equal an identifier.
+        chunk = tuple((t.string, source[t.start:t.end]) for t in ts[start:end + 1])
         yield chunk, range(line, line + source.count('\n', ts[start].start, ts[end].end) + 1), is_assertion
         if end + 1 < len(ts):
             line += source.count('\n', ts[start].start, ts[end + 1].start)

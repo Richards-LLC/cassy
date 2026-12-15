@@ -124,7 +124,8 @@ class Unit:
                 i += 1
                 continue
             if i in self.parent_glob_sites:
-                self.parent_globs.add(scope)
+                # A nested block shares its function's name but not its imports.
+                self.parent_globs.add((a, b))
             if v == '#' and i + 1 < b and self.ts[i + 1].value == '[':
                 end = self.ps[i + 1]
                 attr = ''.join(self.values(i + 2, end))
@@ -185,6 +186,11 @@ class Unit:
             if v == ';':
                 attrs = []
             i += 1
+
+    def imports_parent(self, site=None):
+        if site is None:  # Only module-level imports are visible through self::.
+            return (0, len(self.ts)) in self.parent_globs
+        return any(start <= site < end for start, end in self.parent_globs)
 
     def local_binding(self, f, name, site):
         if id(f) not in self.binding_cache:
@@ -320,9 +326,10 @@ class Analyzer:
     def resolve(self, f, path, site=None):
         if site is not None and '::' not in path and f.unit.local_binding(f, path, site):
             return []
-        key = (id(f), path)
+        parent_glob = '::' not in path and f.unit.imports_parent(site)
+        key = (id(f), path, parent_glob)
         if key not in self.resolve_cache:
-            self.resolve_cache[key] = self._resolve(f, path)
+            self.resolve_cache[key] = self._resolve(f, path, parent_glob)
         return self.resolve_cache[key]
 
     def _parent_helpers(self, unit, name, seen=frozenset()):
@@ -331,13 +338,13 @@ class Analyzer:
             if parent in seen:
                 continue
             local = [x for x in self.by_scope.get((id(parent), scope), ()) if x.name == name]
-            if not local and not scope and () in parent.parent_globs:
+            if not local and not scope and parent.imports_parent():
                 # A second split can inherit the helper through another super::*.
                 local = self._parent_helpers(parent, name, seen | {unit})
             matches.extend(local)
         return matches
 
-    def _resolve(self, f, path):
+    def _resolve(self, f, path, parent_glob=False):
         parts = path.split('::')
         name = parts[-1]
         candidates = self.by_name.get(name, [])
@@ -349,7 +356,7 @@ class Analyzer:
                 return self._parent_helpers(f.unit, name)
             if parts[0] == 'self':
                 local = [x for x in candidates if x.unit is f.unit and not x.scope]
-                if local or () not in f.unit.parent_globs:
+                if local or not f.unit.imports_parent():
                     return local
                 return self._parent_helpers(f.unit, name)
         if len(parts) > 1:
@@ -362,8 +369,7 @@ class Analyzer:
             # Receiver method calls are not guessed from a common method name.
             candidates = [x for x in candidates if x.unit is f.unit or not x.scope or not x.scope[-1][:1].isupper()]
         same_file = [x for x in candidates if x.unit is f.unit]
-        parent_glob = external and (() in f.unit.parent_globs or (f.name,) in f.unit.parent_globs)
-        if len(parts) == 1 and parent_glob and not any(x.scope in ((), (f.name,)) for x in same_file):
+        if external and parent_glob and not any(x.scope in ((), (f.name,)) for x in same_file):
             imported = self._parent_helpers(f.unit, name)
             if imported:
                 return imported

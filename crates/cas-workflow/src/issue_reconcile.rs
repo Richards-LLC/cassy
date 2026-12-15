@@ -427,7 +427,7 @@ pub struct ShippedIssueReport {
 }
 
 /// The delivery commits recorded on `task`, most specific first.
-pub(crate) fn delivery_commits(task: &Task) -> Vec<&str> {
+pub fn delivery_commits(task: &Task) -> Vec<&str> {
     let deliverables = &task.deliverables;
     [
         deliverables.delivery_pr_merge_commit.as_deref(),
@@ -577,7 +577,7 @@ pub fn shipped_open_issues(
 
 /// Result included in a release receipt; a GitHub failure never hides a task close.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub(crate) struct IssueOutcome {
+pub struct IssueOutcome {
     pub issue: String,
     pub action: IssueAction,
     pub comment_or_error: String,
@@ -586,16 +586,16 @@ pub(crate) struct IssueOutcome {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum IssueAction {
+pub enum IssueAction {
     Closed,
     Partial,
     Failed,
     Skipped,
 }
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait IssueReconcileHooks {
+pub trait IssueReconcileHooks {
     type DeliveryClose;
 
     fn blocks_issue_close(&self, close: &Self::DeliveryClose) -> bool;
@@ -605,7 +605,7 @@ type DeliveryClose = <Application as IssueReconcileHooks>::DeliveryClose;
 
 /// Called after release task closes. Re-read status and membership before any
 /// GitHub write; close results alone never prove shipping or current task state.
-pub(crate) fn reconcile_release_issues(
+pub fn reconcile_release_issues(
     root: &Path,
     repo: &Path,
     inventory: &crate::qa_batch::ReleaseInventory,

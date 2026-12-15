@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::factory_build_routing::Application;
 
-pub(crate) trait VerificationCycle {
+pub trait VerificationCycle {
     fn current_cycle(
         &self,
         conn: &rusqlite::Connection,
@@ -399,7 +399,7 @@ pub fn verification_sampled(task_id: &str) -> bool {
 /// A recorded sampling exemption survives the operator closing its window.
 /// Read-only release replay binds it to the delivery's current cycle and
 /// rechecks the content floor; an old skip cannot approve a reopened task.
-pub(crate) fn verification_was_exempted(root: &Path, repo: &Path, task: &Task) -> bool {
+pub fn verification_was_exempted(root: &Path, repo: &Path, task: &Task) -> bool {
     use cas_store::TaskStore;
     let recorded = || -> Option<bool> {
         if verification_sampled(&task.id) || !floor_clear(&recorded_delivery(repo, task)?, &[]) {
@@ -592,7 +592,7 @@ mod tests {
     }
 
     /// An epic on branch `epic/hot` with one delivery of `src/fix.rs`.
-    pub(crate) fn epic_fixture() -> (tempfile::TempDir, PathBuf, std::sync::Arc<dyn cas_store::TaskStore>, Task) {
+    pub fn epic_fixture() -> (tempfile::TempDir, PathBuf, std::sync::Arc<dyn cas_store::TaskStore>, Task) {
         let dir = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
         let store = crate::store::open_task_store(&cas_dir).unwrap();

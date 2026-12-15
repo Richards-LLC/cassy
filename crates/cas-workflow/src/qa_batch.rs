@@ -1,15 +1,15 @@
 //! Validation shared by batch recording and close. No process or polling work.
-pub(crate) mod release_close;
-pub(crate) mod production;
+pub mod release_close;
+pub mod production;
 mod templates;
-pub(crate) mod integration;
+pub mod integration;
 #[cfg(test)]
 mod release_close_tests;
 #[cfg(test)]
 mod templates_tests;
-pub(crate) mod frame_review;
+pub mod frame_review;
 #[cfg(test)]
-pub(crate) mod production_tests;
+pub mod production_tests;
 use integration::{Application, DeliveryContent, DeliveryEvidence, DeliveryRange, ReviewEvidence};
 use cas_store::{QaBatchReceipt, TaskStore};
 use cas_types::Task;
@@ -23,7 +23,7 @@ use crate::bounded_process::Command;
 /// Proof references identify bytes, not approval; the proof consumer validates
 /// author, coverage, content and candidate-to-release mapping separately.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ReleaseScope {
+pub struct ReleaseScope {
     pub project_id: String,
     pub repository: String,
     pub release_id: String,
@@ -43,7 +43,7 @@ pub(crate) struct ReleaseScope {
 
 impl ReleaseScope {
     // gate-audit[evidence_only]: selector Binds report proof metadata; proof validation and acceptance remain with the consumers.
-    pub(crate) fn bind_reports(&mut self, root: &Path) -> Result<(), String> {
+    pub fn bind_reports(&mut self, root: &Path) -> Result<(), String> {
         let tasks = release_close::read_tasks(root)?;
         self.no_code_members.clear();
         for id in &self.included_task_ids {
@@ -61,14 +61,14 @@ impl ReleaseScope {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ReleaseProofKind {
+pub enum ReleaseProofKind {
     Qa,
     Review,
     Report,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ReleaseProofRef {
+pub struct ReleaseProofRef {
     pub kind: ReleaseProofKind,
     pub artifact_id: String,
     pub sha256: String,
@@ -79,7 +79,7 @@ pub(crate) struct ReleaseProofRef {
 
 /// G-32 already records the report reference at park. Freeze its registered
 /// bytes for the release member instead of asking the caller to type them again.
-pub(crate) fn no_code_proofs(root: &Path, scope: &ReleaseScope, task: &Task) -> Result<Vec<ReleaseProofRef>, String> {
+pub fn no_code_proofs(root: &Path, scope: &ReleaseScope, task: &Task) -> Result<Vec<ReleaseProofRef>, String> {
     let reference = task.external_ref.as_deref().ok_or_else(|| format!("RELEASE_NO_CODE_PROOF_MISSING: {}", task.id))?;
     let reference = reference.trim();
     let reference = reference.strip_prefix("artifact:").unwrap_or(reference);
@@ -95,14 +95,14 @@ pub(crate) fn no_code_proofs(root: &Path, scope: &ReleaseScope, task: &Task) -> 
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ReleaseInventory {
+pub struct ReleaseInventory {
     pub scope: ReleaseScope,
     pub deliveries: Vec<ReleaseDelivery>,
     pub exceptions: Vec<ReleaseInventoryException>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ReleaseDelivery {
+pub struct ReleaseDelivery {
     pub task_id: String,
     /// The member's delivery cycle (`delivery_generation`). A new cycle is a
     /// new delivery; an anchor change inside a cycle is checked at close.
@@ -116,7 +116,7 @@ pub(crate) struct ReleaseDelivery {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ReleaseMembership {
+pub enum ReleaseMembership {
     Ancestry,
     SquashTree,
     ExplicitNoCode,
@@ -124,7 +124,7 @@ pub(crate) enum ReleaseMembership {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ReleaseInventoryCode {
+pub enum ReleaseInventoryCode {
     MissingTask,
     ForeignScope,
     NotEpic,
@@ -141,7 +141,7 @@ pub(crate) enum ReleaseInventoryCode {
 }
 
 impl ReleaseInventoryCode {
-    pub(crate) fn close_gate(&self) -> String {
+    pub fn close_gate(&self) -> String {
         match self {
             Self::Reverted => "RELEASE_MEMBER_REVERTED".into(),
             Self::UnprovenContent => "RELEASE_CONTENT_UNPROVEN".into(),
@@ -151,7 +151,7 @@ impl ReleaseInventoryCode {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ReleaseInventoryException {
+pub struct ReleaseInventoryException {
     pub task_id: String,
     pub code: ReleaseInventoryCode,
 }
@@ -161,7 +161,7 @@ pub(crate) struct ReleaseInventoryException {
 /// Epic descendants and live recorded deliveries are discovery candidates.
 /// Only declared tasks or proven shipped work create closeout obligations.
 // gate-audit[evidence_only]: selector Filters delivery inventory by measured terminal outcome; no acceptance bypass.
-pub(crate) fn resolve_release_inventory(
+pub fn resolve_release_inventory(
     root: &Path,
     repo: &Path,
     scope: &ReleaseScope,
@@ -489,7 +489,7 @@ fn release_proof_refs(
     proofs
 }
 
-pub(crate) fn commit(repo: &Path, rev: &str) -> Option<String> {
+pub fn commit(repo: &Path, rev: &str) -> Option<String> {
     let out = Command::new("git")
         .args([
             "rev-parse",
@@ -510,7 +510,7 @@ pub(crate) fn commit(repo: &Path, rev: &str) -> Option<String> {
 /// Prefer an active anchor; otherwise use only the latest recorded history.
 /// An unresolvable newer anchor must never resurrect an older reviewed tip,
 /// and a recorded anchor is a commit id, never a ref name.
-pub(crate) fn delivery_anchor(repo: &Path, task: &Task) -> Option<String> {
+pub fn delivery_anchor(repo: &Path, task: &Task) -> Option<String> {
     delivery_anchor_with(&Application, repo, task)
 }
 
@@ -579,11 +579,11 @@ fn merged_branch_anchor(evidence: &impl DeliveryEvidence, repo: &Path, task: &Ta
 }
 
 /// A release member's generation: its delivery cycle (design rev 3.1 §2.5).
-pub(crate) fn delivery_generation(task: &Task) -> String {
+pub fn delivery_generation(task: &Task) -> String {
     format!("cycle:{}", task.deliverables.delivery_cycle)
 }
 
-pub(crate) fn resolved_delivery_anchor(repo: &Path, task: &Task, target: &str) -> Option<String> {
+pub fn resolved_delivery_anchor(repo: &Path, task: &Task, target: &str) -> Option<String> {
     resolved_delivery_anchor_with(&Application, repo, task, target)
 }
 
@@ -607,7 +607,7 @@ fn resolved_delivery_anchor_with(evidence: &impl DeliveryEvidence, repo: &Path, 
     })
 }
 
-pub(crate) fn ancestor(repo: &Path, from: &str, to: &str) -> Option<bool> {
+pub fn ancestor(repo: &Path, from: &str, to: &str) -> Option<bool> {
     let code = Command::new("git")
         .args(["merge-base", "--is-ancestor", from, to])
         .current_dir(repo)
@@ -622,7 +622,7 @@ pub(crate) fn ancestor(repo: &Path, from: &str, to: &str) -> Option<bool> {
     }
 }
 
-pub(crate) fn integration_state(repo: &Path, head: &str, target: &str) -> Option<bool> {
+pub fn integration_state(repo: &Path, head: &str, target: &str) -> Option<bool> {
     integration_state_with(&Application, repo, head, target)
 }
 
@@ -646,7 +646,7 @@ fn integration_state_with(evidence: &impl DeliveryEvidence, repo: &Path, head: &
 /// An integrated active delivery, or its recorded batch-pending recovery.
 /// A restarted/reused branch is never delivery identity. Genuine new work and
 /// explicit review rejection still hold dependents.
-pub(crate) fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
+pub fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
     let (repo, target) = task_context(root, task).ok()?;
     let anchor = if task.status == cas_types::TaskStatus::AwaitingMerge {
         commit(&repo, task.deliverables.factory_branch_anchor.as_deref()?)?
@@ -676,7 +676,7 @@ pub(crate) fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
 }
 
 /// Use exactly close's target inheritance and repository resolver.
-pub(crate) fn task_context(root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
+pub fn task_context(root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
     task_context_with(&Application, root, task)
 }
 
@@ -717,7 +717,7 @@ fn task_context_with(evidence: &impl DeliveryEvidence, root: &Path, task: &Task)
     Ok((repo, target))
 }
 
-pub(crate) fn validate_ledger(
+pub fn validate_ledger(
     root: &Path,
     artifact_id: &str,
     path: &Path,
@@ -781,14 +781,14 @@ pub(crate) fn validate_ledger(
 /// The operator's recorded override for this task, if any (cas-26ac). Only
 /// the operator-written file counts; task notes never do.
 // gate-audit[forward]: Stored operator approval is returned to receipt admission (G-116); coverage lookups replay evidence and do not mint an override.
-pub(crate) fn author_override(root: &Path, task: &Task) -> Option<String> {
+pub fn author_override(root: &Path, task: &Task) -> Option<String> {
     crate::qa_author_override::for_task(root, &task.id)
 }
 
 /// Every identity that implemented `task` across assignments and deliveries:
 /// audit tables, the assignee, factory branch owners and exact Git actors of
 /// its delivery anchors. Ancestry alone never makes an integrator an implementer.
-pub(crate) fn implementation_lineage(
+pub fn implementation_lineage(
     root: &Path,
     task: &Task,
     repo: &Path,
@@ -877,7 +877,7 @@ fn author_gated(evidence: &impl ReviewEvidence, task: &Task, repo: &Path) -> boo
 
 /// Independent QA evidence for `task` cannot come from its own lineage.
 /// Self-run checks remain the implementer's proof, never independent QA.
-pub(crate) fn author_is_independent(
+pub fn author_is_independent(
     root: &Path,
     task: &Task,
     repo: &Path,
@@ -890,7 +890,7 @@ pub(crate) fn author_is_independent(
     Ok(!in_lineage(&Application, agents.as_ref(), &implementation_lineage(root, task, repo)?, author))
 }
 
-pub(crate) fn author_refusal(task: &str, author: &str) -> String {
+pub fn author_refusal(task: &str, author: &str) -> String {
     format!(
         "ledger author {author} is in {task}'s implementation lineage; the ledger must be walked by a QA reviewer, verifier or a worker that did not deliver it. Self-run checks remain the worker's own proof, not independent QA. Only the operator can override, from their own terminal: `cas qa author-override {task} --note \"<why>\"`"
     )
@@ -899,7 +899,7 @@ pub(crate) fn author_refusal(task: &str, author: &str) -> String {
 /// GH #1655: a supervisor may accept the author of a QA record for release
 /// closeout. This never supplies independent QA or covers product/catalog work.
 /// Measure immutable Git paths, not a no-code declaration or mutable task notes.
-pub(crate) fn release_author_waiver(
+pub fn release_author_waiver(
     root: &Path,
     task: &Task,
     repo: &Path,
@@ -943,7 +943,7 @@ fn report_names(report: &str, task: &str) -> bool {
         .any(|word| word == task)
 }
 
-pub(crate) fn prepare_receipt(
+pub fn prepare_receipt(
     root: &Path,
     recorder: &cas_types::Agent,
     author: &str,
@@ -1138,7 +1138,7 @@ fn prepare_receipt_with(
 /// must contain each named delivery's tree effect; no QA ledger or ledger
 /// author is invented for this evidence.
 // gate[G-117 release-verdict]: Release tag verdict carries each delivery's tree effect
-pub(crate) fn prepare_release_tag_receipt(
+pub fn prepare_release_tag_receipt(
     root: &Path,
     task_ids: &[String],
     tag: &str,
@@ -1201,7 +1201,7 @@ pub(crate) fn prepare_release_tag_receipt(
 
 /// History membership cannot prove shipment: a later revert retains ancestry.
 /// The final tree must preserve the delivery's effect, including ordinary edits.
-pub(crate) fn release_tag_ships_delivery(root: &Path, repo: &Path, task: &Task, anchor: &str, tag_sha: &str) -> bool {
+pub fn release_tag_ships_delivery(root: &Path, repo: &Path, task: &Task, anchor: &str, tag_sha: &str) -> bool {
     let base = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
     release_delivery_effect_for_task(&Application, root, repo, task, base, anchor, tag_sha, None).is_ok()
 }
@@ -1321,7 +1321,7 @@ fn prewalk_release_effects(evidence: &impl DeliveryEvidence, repo: &Path, target
 }
 
 /// The QA receipt covering this delivery.
-pub(crate) fn satisfying_receipt(
+pub fn satisfying_receipt(
     root: &Path,
     task: &Task,
     repo: &Path,
@@ -1332,7 +1332,7 @@ pub(crate) fn satisfying_receipt(
 }
 
 /// The release verdict covering this delivery, bound exactly as a QA receipt is.
-pub(crate) fn satisfying_release_verdict(
+pub fn satisfying_release_verdict(
     root: &Path,
     task: &Task,
     repo: &Path,
@@ -1343,7 +1343,7 @@ pub(crate) fn satisfying_release_verdict(
 }
 
 /// Batch QA remains independent of the merge-time code approval.
-pub(crate) fn satisfying_deferred_receipt(
+pub fn satisfying_deferred_receipt(
     root: &Path, task: &Task, repo: &Path, target: &str, head: &str,
 ) -> Result<Option<QaBatchReceipt>, String> {
     satisfying_receipt(root, task, repo, target, head)
@@ -1480,7 +1480,7 @@ fn walk_receipts(
 }
 
 // gate-audit[author_override]: selector Read-only evidence lookup replays operator authorization; no new approval or delivery accepted.
-pub(crate) fn covering_pass(
+pub fn covering_pass(
     root: &Path,
     task: &Task,
     repo: &Path,
@@ -1521,7 +1521,7 @@ pub(crate) fn covering_pass(
 /// `debt:` line is machine-readable: `anchor=` and `head=` are commits,
 /// `receipt:<id>=` and `qa_pass:<id>=` carry a gap code (see `walk_receipts`,
 /// `pass_gap`), and `supervisor_close=` is the call that clears the debt.
-pub(crate) fn debt_refusal(root: &Path, task: &Task, repo: &Path, target: &str, head: Option<&str>) -> String {
+pub fn debt_refusal(root: &Path, task: &Task, repo: &Path, target: &str, head: Option<&str>) -> String {
     let anchor = resolved_delivery_anchor(repo, task, target);
     let mut evidence = Vec::new();
     if let Some(head) = head {
@@ -1569,7 +1569,7 @@ fn pass_gap(root: &Path, task: &Task, repo: &Path, anchor: Option<&str>, pass: &
 /// outcome and whether the earlier optional evidence gate was reached.
 // gate[G-83 close-after-merge as-of]: Deferred batch QA debt (waiting for batch receipt)
 // gate-audit[forward]: G-83 Deferred-evidence verdict; final close emits its code.
-pub(crate) fn ensure_deferred_close(
+pub fn ensure_deferred_close(
     root: &Path,
     task: &Task,
     receipt: Option<&str>,

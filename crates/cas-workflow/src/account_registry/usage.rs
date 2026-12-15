@@ -10,34 +10,34 @@ use walkdir::WalkDir;
 
 // An observation without a known reset cannot establish capacity indefinitely.
 // Known future windows remain useful after an idle session, with their age shown.
-pub(crate) const CLAUDE_SNAPSHOT_MAX_AGE: i64 = 5 * 60;
-pub(crate) const CLAUDE_SNAPSHOT_FILE: &str = ".cas-claude-usage.json";
+pub const CLAUDE_SNAPSHOT_MAX_AGE: i64 = 5 * 60;
+pub const CLAUDE_SNAPSHOT_FILE: &str = ".cas-claude-usage.json";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub(crate) struct AccountLimit {
-    pub(crate) account: String,
-    pub(crate) provider: String,
-    pub(crate) plan: Option<String>,
-    pub(crate) state: String,
-    pub(crate) source: String,
+pub struct AccountLimit {
+    pub account: String,
+    pub provider: String,
+    pub plan: Option<String>,
+    pub state: String,
+    pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) observed_at: Option<DateTime<Utc>>,
-    pub(crate) windows: Vec<LimitWindow>,
-    pub(crate) detail: Option<String>,
+    pub observed_at: Option<DateTime<Utc>>,
+    pub windows: Vec<LimitWindow>,
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub(crate) struct LimitWindow {
-    pub(crate) name: String,
-    pub(crate) used_percent: Option<f64>,
-    pub(crate) reset_at: Option<String>,
-    pub(crate) spend_dollars: Option<f64>,
+pub struct LimitWindow {
+    pub name: String,
+    pub used_percent: Option<f64>,
+    pub reset_at: Option<String>,
+    pub spend_dollars: Option<f64>,
 }
 
 /// Only documented, non-secret fields from Claude Code's statusline stdin.
 /// Unknown fields are discarded during deserialization and never cached.
 #[derive(Debug, Deserialize)]
-pub(crate) struct ClaudeRateLimits {
+pub struct ClaudeRateLimits {
     five_hour: Option<ClaudeRateWindow>,
     seven_day: Option<ClaudeRateWindow>,
 }
@@ -49,10 +49,10 @@ struct ClaudeRateWindow {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct ClaudeSnapshot {
+pub struct ClaudeSnapshot {
     identity: Option<String>,
-    pub(crate) observed_at: DateTime<Utc>,
-    pub(crate) windows: Vec<LimitWindow>,
+    pub observed_at: DateTime<Utc>,
+    pub windows: Vec<LimitWindow>,
 }
 
 fn claude_snapshot_identity(config_dir: &Path) -> Option<String> {
@@ -71,7 +71,7 @@ fn claude_snapshot_identity(config_dir: &Path) -> Option<String> {
 
 /// Cache only the native binary's documented capacity fields, scoped to the
 /// exact profile that emitted them. This is not an authentication signal.
-pub(crate) fn record_claude_statusline(config_dir: &Path, limits: ClaudeRateLimits) {
+pub fn record_claude_statusline(config_dir: &Path, limits: ClaudeRateLimits) {
     let snapshot = ClaudeSnapshot {
         identity: claude_snapshot_identity(config_dir),
         observed_at: Utc::now(),
@@ -103,11 +103,11 @@ pub(crate) fn record_claude_statusline(config_dir: &Path, limits: ClaudeRateLimi
     };
     let _ = write(); // Status display must still work on read-only profiles.
 }
-pub(crate) fn collect_claude(account: &str, config_dir: &Path) -> AccountLimit {
+pub fn collect_claude(account: &str, config_dir: &Path) -> AccountLimit {
     collect_claude_snapshot(account, config_dir).0
 }
 
-pub(crate) fn collect_claude_snapshot(
+pub fn collect_claude_snapshot(
     account: &str,
     config_dir: &Path,
 ) -> (AccountLimit, Option<DateTime<Utc>>) {
@@ -176,11 +176,11 @@ pub(crate) fn collect_claude_snapshot(
     )
 }
 
-pub(crate) fn collect_codex(account: &str, root: &Path) -> AccountLimit {
+pub fn collect_codex(account: &str, root: &Path) -> AccountLimit {
     collect_codex_snapshot(account, root).0
 }
 
-pub(crate) fn collect_codex_snapshot(
+pub fn collect_codex_snapshot(
     account: &str,
     root: &Path,
 ) -> (AccountLimit, Option<DateTime<Utc>>) {
@@ -210,7 +210,7 @@ pub(crate) fn collect_codex_snapshot(
     )
 }
 
-pub(crate) fn expired(reset: Option<&str>) -> bool {
+pub fn expired(reset: Option<&str>) -> bool {
     reset
         .and_then(|reset| DateTime::parse_from_rfc3339(reset).ok())
         .is_some_and(|reset| reset <= Utc::now())
@@ -218,7 +218,7 @@ pub(crate) fn expired(reset: Option<&str>) -> bool {
 /// Structured account usage for the shared registry. The collector remains
 /// provider-owned and consumes only native harness usage metadata.
 #[derive(Clone)]
-pub(crate) struct AccountUsage {
+pub struct AccountUsage {
     pub observed_at: Option<DateTime<Utc>>,
     pub plan: Option<String>,
     pub windows: Vec<crate::account_registry::UsageWindow>,
@@ -228,14 +228,14 @@ pub(crate) struct AccountUsage {
     pub note: Option<String>,
 }
 
-pub(crate) type UsageCache =
+pub type UsageCache =
     std::sync::Mutex<std::collections::HashMap<(&'static str, std::path::PathBuf), AccountUsage>>;
-pub(crate) fn usage_cache() -> &'static UsageCache {
+pub fn usage_cache() -> &'static UsageCache {
     static CACHE: std::sync::OnceLock<UsageCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
-pub(crate) fn cached_account_usage(
+pub fn cached_account_usage(
     provider: crate::accounts::Provider,
     dir: &Path,
 ) -> Option<AccountUsage> {
@@ -255,7 +255,7 @@ pub(crate) fn cached_account_usage(
 }
 
 /// Structured transcript capacity, when a harness actually published it.
-pub(crate) fn transcript_windows(record: &Value) -> Vec<crate::account_registry::UsageWindow> {
+pub fn transcript_windows(record: &Value) -> Vec<crate::account_registry::UsageWindow> {
     find_rate_limits(record)
         .map(|limits| {
             report_windows(&AccountLimit {
@@ -272,7 +272,7 @@ pub(crate) fn transcript_windows(record: &Value) -> Vec<crate::account_registry:
         .unwrap_or_default()
 }
 
-pub(crate) fn account_usage(provider: crate::accounts::Provider, dir: &Path) -> AccountUsage {
+pub fn account_usage(provider: crate::accounts::Provider, dir: &Path) -> AccountUsage {
     let (limit, observed_at) = match provider {
         crate::accounts::Provider::Claude => collect_claude_snapshot("account", dir),
         crate::accounts::Provider::Codex => collect_codex_snapshot("account", dir),
@@ -309,7 +309,7 @@ pub(crate) fn account_usage(provider: crate::accounts::Provider, dir: &Path) -> 
     usage
 }
 /// Human reset text; the stored/JSON instant stays UTC RFC3339.
-pub(crate) fn format_reset(reset: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
+pub fn format_reset(reset: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
     format_reset_in(reset, now)
 }
 
@@ -348,7 +348,7 @@ fn format_reset_in(reset: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
     format!("resets {stamp} (in {relative})")
 }
 
-pub(crate) fn window_summary(
+pub fn window_summary(
     window: &crate::account_registry::UsageWindow,
     now: DateTime<Utc>,
 ) -> String {
@@ -363,7 +363,7 @@ pub(crate) fn window_summary(
     };
     format!("{} {used}, {reset}", window.name)
 }
-pub(crate) fn report_windows(limit: &AccountLimit) -> Vec<crate::account_registry::UsageWindow> {
+pub fn report_windows(limit: &AccountLimit) -> Vec<crate::account_registry::UsageWindow> {
     limit
         .windows
         .iter()
@@ -379,7 +379,7 @@ pub(crate) fn report_windows(limit: &AccountLimit) -> Vec<crate::account_registr
         })
         .collect()
 }
-pub(crate) fn unavailable(
+pub fn unavailable(
     account: &str,
     provider: &str,
     state: &str,
@@ -452,13 +452,13 @@ fn latest_codex_limits(root: &Path) -> Option<(Option<String>, Vec<LimitWindow>,
     None
 }
 
-pub(crate) fn find_rate_limits(value: &Value) -> Option<&Value> {
+pub fn find_rate_limits(value: &Value) -> Option<&Value> {
     value
         .get("rate_limits")
         .or_else(|| value.pointer("/payload/rate_limits"))
 }
 
-pub(crate) fn parse_codex_limits(limits: &Value) -> Vec<LimitWindow> {
+pub fn parse_codex_limits(limits: &Value) -> Vec<LimitWindow> {
     ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| {
@@ -483,7 +483,7 @@ pub(crate) fn parse_codex_limits(limits: &Value) -> Vec<LimitWindow> {
         .collect()
 }
 
-pub(crate) fn local_unix(timestamp: i64) -> Option<String> {
+pub fn local_unix(timestamp: i64) -> Option<String> {
     Local
         .timestamp_opt(timestamp, 0)
         .single()

@@ -395,7 +395,7 @@ pub fn tick(
     )
 }
 
-pub(crate) fn tick_with_shutdown(
+pub fn tick_with_shutdown(
     coordinator: &CloudCoordinator,
     cas_root: &Path,
     agent: &Agent,

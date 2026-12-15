@@ -3,7 +3,7 @@ use super::*;
 use tree_sitter::{Node, Parser};
 
 #[derive(Clone)]
-pub(crate) struct Test {
+pub struct Test {
     pub identity: Identity,
     pub package: String,
     pub harness: Option<String>,
@@ -16,7 +16,7 @@ pub(crate) struct Test {
 
 #[derive(Debug, thiserror::Error)]
 #[error("STABILITY_TEST_NOT_DISCOVERABLE: {0}::{1}; wire the test into a Cargo target before park")]
-pub(crate) struct MissingTest(String, String);
+pub struct MissingTest(String, String);
 
 fn text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
     &source[node.byte_range()]
@@ -208,7 +208,7 @@ impl Inventory<'_> {
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static CLASSIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static CLASSIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -338,7 +338,7 @@ impl Discovery {
 
 /// GH #2320: the operating systems each of these tests builds on at `head`,
 /// for the tests a `cfg(target_os)` gate restricts. Ungated tests are absent.
-pub(crate) fn platform_gates(repo: &Path, head: &str, tests: &[Identity]) -> Result<BTreeMap<Identity, BTreeSet<String>>> {
+pub fn platform_gates(repo: &Path, head: &str, tests: &[Identity]) -> Result<BTreeMap<Identity, BTreeSet<String>>> {
     let paths = tests.iter().filter(|test| test.path.ends_with(".rs")).map(|test| test.path.clone())
         .collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     if paths.is_empty() { return Ok(BTreeMap::new()); }
@@ -350,7 +350,7 @@ pub(crate) fn platform_gates(repo: &Path, head: &str, tests: &[Identity]) -> Res
 /// cas-fcb1: the package and harness that own each of these tests in the
 /// delivered Cargo inventory (`None` harness is `--lib`). An explicit harness
 /// owns its own file and the modules it imports, whatever their file names.
-pub(crate) fn owners(repo: &Path, head: &str, tests: &[Identity]) -> Result<BTreeMap<Identity, (String, Option<String>)>> {
+pub fn owners(repo: &Path, head: &str, tests: &[Identity]) -> Result<BTreeMap<Identity, (String, Option<String>)>> {
     let paths = tests.iter().filter(|test| test.path.ends_with(".rs")).map(|test| test.path.clone())
         .collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     if paths.is_empty() { return Ok(BTreeMap::new()); }
@@ -362,7 +362,7 @@ pub(crate) fn owners(repo: &Path, head: &str, tests: &[Identity]) -> Result<BTre
     Ok(owners)
 }
 
-pub(crate) fn changed(repo: &Path, base: &str, head: &str, paths: &[String]) -> Result<Vec<Test>> {
+pub fn changed(repo: &Path, base: &str, head: &str, paths: &[String]) -> Result<Vec<Test>> {
     Discovery::default().changed(repo, base, head, paths)
 }
 
@@ -370,7 +370,7 @@ pub(crate) fn changed(repo: &Path, base: &str, head: &str, paths: &[String]) -> 
 /// between `base` (the merge-base with the target) and `head`. Park's
 /// stability requirement and the capped runner's repeat set both read it,
 /// so a delivery edit the target later superseded is owed by neither.
-pub(crate) fn net_changed(repo: &Path, base: &str, head: &str) -> Result<Vec<Test>> {
+pub fn net_changed(repo: &Path, base: &str, head: &str) -> Result<Vec<Test>> {
     let paths = git_paths(repo, &["diff", "--name-only", "--no-renames", "-z", base, head, "--"])
         .context("STABILITY_DIFF_READ")?;
     changed(repo, base, head, &paths)
@@ -378,19 +378,19 @@ pub(crate) fn net_changed(repo: &Path, base: &str, head: &str) -> Result<Vec<Tes
 
 /// The Cargo targets (package, harness; `None` is the library) whose tests a
 /// class filter selects in the crates `paths` touch at `head` (cas-8a5c).
-pub(crate) fn class_targets(repo: &Path, head: &str, paths: &[String], class: &str) -> Result<BTreeSet<(String, Option<String>)>> {
+pub fn class_targets(repo: &Path, head: &str, paths: &[String], class: &str) -> Result<BTreeSet<(String, Option<String>)>> {
     Ok(inventory(repo, head, paths)?.0.into_iter().filter(|test| filter_matches(class, &test.identity.name))
         .map(|test| (test.package, test.harness)).collect())
 }
 
-pub(crate) fn filter_matches(filter: &str, name: &str) -> bool {
+pub fn filter_matches(filter: &str, name: &str) -> bool {
     filter.split('|').any(|union| union.split('&').all(|intersection| {
         let value = intersection.trim().trim_start_matches("test(").trim_end_matches(')');
         value.strip_prefix('=').map_or_else(|| name.contains(value), |exact| name == exact)
     }))
 }
 
-pub(crate) fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest, package_dir: Option<&Path>) -> Result<(Vec<Test>, bool)> {
+pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest, package_dir: Option<&Path>) -> Result<(Vec<Test>, bool)> {
     #[cfg(test)]
     CLASSIFICATIONS.set(CLASSIFICATIONS.get() + 1);
     let (package, _) = package_selector(&test.package).context("test package")?;
@@ -416,7 +416,7 @@ pub(crate) fn selected_inputs(repo: &Path, base: &str, head: &str, test: &Target
 
 /// A broader selection can fail without breaking an owned test's existing
 /// streak. Restore only stability, never a PASS for that failed selection.
-pub(crate) fn restore_passing(cas_root: &Path, repo: &Path, head: &str,
+pub fn restore_passing(cas_root: &Path, repo: &Path, head: &str,
     tests: &[Test], prior: Vec<Proof>, log: &Path) -> Result<()> {
     if prior.is_empty() || clean_head(repo).ok().as_deref() != Some(head) { return Ok(()); }
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]")?;

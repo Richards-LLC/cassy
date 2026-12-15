@@ -3,7 +3,7 @@
 //! (re-route or local), instead of a chat promise that dies with a session.
 use super::*;
 
-pub(crate) const ASK: &str = "CAS_BUILD_ROUTE_V1 ";
+pub const ASK: &str = "CAS_BUILD_ROUTE_V1 ";
 const REFUSED: &str = "CAS_BUILD_ROUTE_REFUSED_V1 ";
 
 #[derive(Serialize, Deserialize)]
@@ -13,7 +13,7 @@ struct RouteTag {
 }
 
 /// The first body line of a routed ask.
-pub(crate) fn ask_tag(key: &str, task: &str) -> String {
+pub fn ask_tag(key: &str, task: &str) -> String {
     format!("{ASK}{}", serde_json::json!({ "key": key, "task": task }))
 }
 
@@ -45,7 +45,7 @@ impl ReceivedAsk {
     }
 }
 
-pub(crate) fn ingest(
+pub fn ingest(
     root: &Path,
     session: &str,
     recipient: &crate::types::Agent,
@@ -92,7 +92,7 @@ pub(crate) fn ingest(
 /// A spawn for `task_id` failed here: refuse the newest routed ask for it back
 /// to its requester, whose daemon re-routes or staffs the task. Returns the
 /// requester (`name@machine`), or `None` when no routed ask for it arrived.
-pub(crate) fn refuse_failed_spawn(root: &Path, task_id: &str, reason: &str) -> Result<Option<String>, String> {
+pub fn refuse_failed_spawn(root: &Path, task_id: &str, reason: &str) -> Result<Option<String>, String> {
     let task_json = serde_json::to_string(task_id).map_err(|error| error.to_string())?;
     let rows: Vec<(String, String)> = {
         let conn = cas_store::shared_db::shared_connection(&root.join("cas.db")).map_err(|error| error.to_string())?;
@@ -128,7 +128,7 @@ pub(crate) fn refuse_failed_spawn(root: &Path, task_id: &str, reason: &str) -> R
 
 /// Spawn request `request_id` failed here: refuse each routed task it carried
 /// (its pre-assigned task and its ordered backlog) back to the requester.
-pub(crate) fn refuse_failed_request(root: &Path, request_id: i64, reason: &str) -> Result<(), String> {
+pub fn refuse_failed_request(root: &Path, request_id: i64, reason: &str) -> Result<(), String> {
     let tasks: Vec<String> = {
         let conn = cas_store::shared_db::shared_connection(&root.join("cas.db")).map_err(|error| error.to_string())?;
         let conn = conn.lock().map_err(|_| "spawn queue lock poisoned".to_string())?;

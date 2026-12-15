@@ -32,7 +32,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
         write(".gitignore", ".cas/\nvisual-qa/\nLEDGER.md\n");
         write(
             "scripts/journeys-for-diff.py",
-            include_str!("../../../scripts/journeys-for-diff.py"),
+            include_str!("../../../../scripts/journeys-for-diff.py"),
         );
         let mut registry = format!(
             "version: 1\nupdated: '2026-12-07'\nselection: {selection}\nkinds: [email, notification, web]\nsurfaces: ['templates/**']\ninvariants:\n  READ: {{statement: Read message, check: Visible message}}\njourneys:\n"
@@ -139,7 +139,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
         );
 
         let png = include_bytes!(
-            "../../../scripts/visual-qa-fixtures/batch-park/pass/127-0-0-1-52391-ranking-expanded-light-390x800.png"
+            "../../../../scripts/visual-qa-fixtures/batch-park/pass/127-0-0-1-52391-ranking-expanded-light-390x800.png"
         );
         let hash = format!("{:x}", Sha256::digest(png));
         let mut shots = Vec::new();

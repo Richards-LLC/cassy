@@ -26,7 +26,7 @@ use serde::Serialize;
 use crate::factory_build_routing::Application;
 
 /// Account discovery and launch use the same profile policy as the CLI.
-pub(crate) trait FinalRootCleanupHooks {
+pub trait FinalRootCleanupHooks {
     type LaunchEnvironment;
 
     fn is_account_profile_name(name: &str) -> bool;
@@ -310,7 +310,7 @@ impl Plan {
 }
 
 /// Whether `name` (after the prefix) looks like a login email.
-pub(crate) fn email_shaped(name: &str) -> bool {
+pub fn email_shaped(name: &str) -> bool {
     name.split_once('@')
         .is_some_and(|(user, domain)| !user.is_empty() && domain.contains('.'))
 }
@@ -331,7 +331,7 @@ pub fn discover(provider: Provider, home: &Path) -> io::Result<Vec<AccountDir>> 
 
 /// Alias-preserving lookup for selection, launch and individual lifecycle commands.
 /// Bulk link/sync callers use `discover` to process each physical target once.
-pub(crate) fn discover_aliases(provider: Provider, home: &Path) -> io::Result<Vec<AccountDir>> {
+pub fn discover_aliases(provider: Provider, home: &Path) -> io::Result<Vec<AccountDir>> {
     let real_dir = |path: &Path| path.is_dir();
     let account = |label: String, path: PathBuf, retiring: bool| AccountDir {
         email: provider.login_email(home, &path),
@@ -393,7 +393,7 @@ pub fn codex_homes(home: &Path, selected: Option<&Path>) -> io::Result<Vec<PathB
 /// when a credential file also exists. Only a confirmed logged-out status
 /// permits relocation; unavailable status must never justify retiring a login.
 /// Use Claude's supported, bounded probe rather than reading credential bytes.
-pub(crate) fn preserve_claude_auth_scope(provider: Provider, home: &Path, folder: &Path) -> bool {
+pub fn preserve_claude_auth_scope(provider: Provider, home: &Path, folder: &Path) -> bool {
     if !cfg!(target_os = "macos") || provider != Provider::Claude {
         return false;
     }
@@ -648,7 +648,7 @@ fn side_by_side(rel: &str, account: &str) -> String {
 /// Every regular file under `root` (or `root` itself), as paths relative to
 /// the account directory: `<item>/<...>`. Symlinks inside an item are
 /// followed only when they point at a regular file.
-pub(crate) fn files_under(root: &Path, item: &str) -> Result<Vec<(String, PathBuf)>> {
+pub fn files_under(root: &Path, item: &str) -> Result<Vec<(String, PathBuf)>> {
     if root.is_file() {
         return Ok(vec![(item.to_string(), root.to_path_buf())]);
     }
@@ -674,7 +674,7 @@ fn digest(path: &Path) -> Result<[u8; 32]> {
     digest_file(path)
 }
 
-pub(crate) fn digest_file(path: &Path) -> Result<[u8; 32]> {
+pub fn digest_file(path: &Path) -> Result<[u8; 32]> {
     use sha2::{Digest as _, Sha256};
     use std::io::Read as _;
     let mut file =
@@ -1043,12 +1043,12 @@ fn restrict(path: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub(crate) fn symlink(target: &Path, path: &Path) -> io::Result<()> {
+pub fn symlink(target: &Path, path: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, path)
 }
 
 #[cfg(not(unix))]
-pub(crate) fn symlink(target: &Path, path: &Path) -> io::Result<()> {
+pub fn symlink(target: &Path, path: &Path) -> io::Result<()> {
     if target.is_dir() {
         std::os::windows::fs::symlink_dir(target, path)
     } else {

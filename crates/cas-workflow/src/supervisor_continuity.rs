@@ -7,7 +7,7 @@ use cas_types::{Agent, AgentRole};
 
 use crate::worker_lifecycle::Application;
 
-pub(crate) trait ContinuityHooks {
+pub trait ContinuityHooks {
     fn owned_by_project(&self, task: &cas_types::Task, root: &Path, project: &str) -> bool;
     fn merge_guard(&self, root: &Path) -> impl Fn(&dyn cas_store::TaskStore, &cas_types::Task) -> bool;
     fn review_path(&self, task: &cas_types::Task, repo: &Path) -> &'static str;
@@ -118,7 +118,7 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
 /// title, counts and receipt paths (including earlier-receipt pointers), drops
 /// the row bodies and the recovery preamble. Every row stays reachable through
 /// the named receipt.
-pub(crate) fn compact_startup(text: &str) -> String {
+pub fn compact_startup(text: &str) -> String {
     text.lines()
         .filter(|line| {
             (!line.starts_with("- ") || line.starts_with(EARLIER_RECEIPT))
@@ -211,7 +211,7 @@ fn codex_handoff_row(row: &serde_json::Value) -> String {
     }
 }
 
-pub(crate) fn record_end(root: &Path, id: &str, reason: Option<&str>) -> anyhow::Result<()> {
+pub fn record_end(root: &Path, id: &str, reason: Option<&str>) -> anyhow::Result<()> {
     let store = SqliteAgentStore::open(root)?;
     store.init()?;
     store.record_session_end(id, reason)?;
@@ -220,7 +220,7 @@ pub(crate) fn record_end(root: &Path, id: &str, reason: Option<&str>) -> anyhow:
 
 /// Claim first, then publish to the durable inbox before marking the handoff
 /// queued. Interrupted publication retries with the same prompt idempotency key.
-pub(crate) fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
+pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
     if successor.role != AgentRole::Supervisor {
         return Ok(());
     }
@@ -344,7 +344,7 @@ pub(crate) fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
 /// `budget`, and past `budget` plus grace startup goes on without it. `Err` is
 /// that timeout's one line, shown inline and not queued, so the next startup
 /// for this registration retries.
-pub(crate) fn bounded_recovery(root: &Path, agent_id: &str, budget: std::time::Duration) -> Result<String, String> {
+pub fn bounded_recovery(root: &Path, agent_id: &str, budget: std::time::Duration) -> Result<String, String> {
     let limit = budget + RECOVERY_GRACE;
     let deadline = std::time::Instant::now() + budget;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
@@ -369,11 +369,11 @@ pub(crate) fn bounded_recovery(root: &Path, agent_id: &str, budget: std::time::D
     )))
 }
 
-pub(crate) fn startup_context(root: &Path, id: &str) -> anyhow::Result<String> {
+pub fn startup_context(root: &Path, id: &str) -> anyhow::Result<String> {
     startup_context_within(root, id, RECOVERY_BUDGET)
 }
 
-pub(crate) fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration) -> anyhow::Result<String> {
+pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration) -> anyhow::Result<String> {
     let agents = crate::store::open_agent_store(root)?;
     let agent = agents.get(id)?;
     resume(root, &agent)?;
@@ -431,7 +431,7 @@ pub(crate) fn startup_context_within(root: &Path, id: &str, budget: std::time::D
 }
 
 /// Local-only history for worker_status and peers, independent of Cloud.
-pub(crate) fn status_section(root: &Path) -> String {
+pub fn status_section(root: &Path) -> String {
     let result = (|| -> anyhow::Result<String> {
         let store = SqliteAgentStore::open(root)?;
         let rows = store.recent_session_ends(&Agent::get_or_generate_machine_id(), 5)?;

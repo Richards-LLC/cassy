@@ -50,7 +50,7 @@ fn commander_delivery_impact(selection: &str, paths: &[&str]) -> (Impact, crate:
         "scripts/journeys-for-diff.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../scripts/journeys-for-diff.py"
+            "/../../scripts/journeys-for-diff.py"
         )),
     );
     write(
@@ -350,7 +350,7 @@ fn qa_impact_legacy_catalog_preserves_qa_pass_selection_at_head() {
         "scripts/journeys-for-diff.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../scripts/journeys-for-diff.py"
+            "/../../scripts/journeys-for-diff.py"
         )),
     );
     write(
@@ -413,7 +413,7 @@ fn qa_impact_registry_preserves_catalog_imports_and_css_hunks() {
         "scripts/journeys-for-diff.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../scripts/journeys-for-diff.py"
+            "/../../scripts/journeys-for-diff.py"
         )),
     );
     let mut catalog =
@@ -568,7 +568,7 @@ fn qa_impact_commander_registry_matches_recent_merge_catalog_selection() {
         Some(crate::config::RegistryEnforcement::Enforce)
     );
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../tests/fixtures/commander-merge-diffs.json")).unwrap();
+        serde_json::from_str(include_str!("../../../cas-cli/tests/fixtures/commander-merge-diffs.json")).unwrap();
     let mut selected_source_merges = 0;
     let mut selected_added_journey = false;
     let mut selections = std::collections::BTreeMap::new();
@@ -790,7 +790,7 @@ fn predicted_impact_is_reused_until_task_tree_registry_or_head_changes_cas_3a2b(
         "scripts/journeys-for-diff.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../scripts/journeys-for-diff.py"
+            "/../../scripts/journeys-for-diff.py"
         )),
     );
     let mut catalog = String::from("## hub-web\n\n");

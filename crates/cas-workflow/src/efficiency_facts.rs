@@ -24,7 +24,7 @@ fn record(db: &Connection, kind: &str, key: &str, at: DateTime<Utc>, payload: Va
     Ok(())
 }
 
-pub(crate) fn tool_succeeded(
+pub fn tool_succeeded(
     root: &Path,
     actor: &str,
     tool: &str,
@@ -66,7 +66,7 @@ pub(crate) fn tool_succeeded(
     }
 }
 
-pub(crate) fn peer_admitted(
+pub fn peer_admitted(
     root: &Path,
     message: &crate::cloud::peer_mailbox::ClaimedPeerMessage,
     at: DateTime<Utc>,
@@ -78,7 +78,7 @@ pub(crate) fn peer_admitted(
     }
 }
 
-pub(crate) fn issue_closed(root: &Path, issue: &str, at: DateTime<Utc>) {
+pub fn issue_closed(root: &Path, issue: &str, at: DateTime<Utc>) {
     let result = connection(root).and_then(|db| {
         record(
             &db,
@@ -93,7 +93,7 @@ pub(crate) fn issue_closed(root: &Path, issue: &str, at: DateTime<Utc>) {
     }
 }
 
-pub(crate) fn finding_reclassified(
+pub fn finding_reclassified(
     root: &Path,
     task: &str,
     before: &[String],
@@ -117,7 +117,7 @@ pub(crate) fn finding_reclassified(
 
 /// One routing attempt while this machine had no build capacity: what each peer machine
 /// advertised then. A peer without a fresh sample carries null slots.
-pub(crate) fn capped_capacity(root: &Path, task: &str, at: DateTime<Utc>, payload: Value) {
+pub fn capped_capacity(root: &Path, task: &str, at: DateTime<Utc>, payload: Value) {
     let result = connection(root).and_then(|db| {
         record(&db, "capped_capacity", &format!("{task}|{}", at.timestamp() / 60), at, payload)
     });

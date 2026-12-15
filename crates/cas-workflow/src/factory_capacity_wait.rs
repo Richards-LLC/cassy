@@ -15,9 +15,9 @@ use crate::store::{open_agent_store, open_task_store};
 use cas_store::AgentStore;
 use cas_types::{Agent, AgentRole, TaskStatus};
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait FactoryCapacityHooks {
+pub trait FactoryCapacityHooks {
     fn task_assignee_matches_agent(
         &self,
         agents: &dyn AgentStore,
@@ -34,7 +34,7 @@ const LOWEST_PRIORITY: i32 = 4;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum CapacityKind {
+pub enum CapacityKind {
     #[default]
     Unclassified,
     Other,
@@ -51,7 +51,7 @@ struct ReclaimableCaches {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct CapacityWait {
+pub struct CapacityWait {
     episode: String,
     pub worker_id: String,
     worker_name: String,
@@ -61,7 +61,7 @@ pub(crate) struct CapacityWait {
     session: Option<String>,
     pub since: DateTime<Utc>,
     pub next_retry: DateTime<Utc>,
-    pub(crate) cause: String,
+    pub cause: String,
     notified: bool,
     #[serde(default)]
     kind: CapacityKind,
@@ -311,14 +311,14 @@ fn binding(root: &Path, repo: &Path, now: DateTime<Utc>) -> Result<Option<Capaci
 
 /// The one in-progress task the live worker owning `repo` holds, if any.
 /// Worker-check files a failed run's evidence under it (GH #2172).
-pub(crate) fn bound_task(root: &Path, repo: &Path) -> Option<String> {
+pub fn bound_task(root: &Path, repo: &Path) -> Option<String> {
     binding(root, repo, Utc::now()).ok().flatten().map(|wait| wait.task_id)
 }
 
 /// Called only for typed admission-capacity refusals, not dirty trees,
 /// compiler/test failures or I/O errors. First refusal survives each retry.
 #[cfg(test)]
-pub(crate) fn record_refusal(
+pub fn record_refusal(
     root: &Path,
     repo: &Path,
     cause: &str,
@@ -327,7 +327,7 @@ pub(crate) fn record_refusal(
     record_refusal_with_kind(root, repo, cause, CapacityKind::Other, now)
 }
 
-pub(crate) fn record_refusal_with_kind(
+pub fn record_refusal_with_kind(
     root: &Path,
     repo: &Path,
     cause: &str,
@@ -355,7 +355,7 @@ pub(crate) fn record_refusal_with_kind(
 
 /// Refuse a lower-ranked retry while a live, higher-ranked waiter is ahead in
 /// the queue. Call while the worker-check admission lock is held.
-pub(crate) fn priority_refusal(
+pub fn priority_refusal(
     root: &Path,
     repo: &Path,
     now: DateTime<Utc>,
@@ -423,7 +423,7 @@ pub(crate) fn priority_refusal(
 
 /// Admission ends this checkout's wait before Cargo starts. Stale identities
 /// are harmless too: a later task must not inherit an earlier deadline.
-pub(crate) fn admitted(root: &Path, repo: &Path) -> Result<()> {
+pub fn admitted(root: &Path, repo: &Path) -> Result<()> {
     if !directory(root).exists() {
         return Ok(());
     }
@@ -453,7 +453,7 @@ pub(crate) fn admitted(root: &Path, repo: &Path) -> Result<()> {
 
 /// Read-only view, including stale-lease rejection, shared by the director's
 /// idle relay (cas-f767), status and tests.
-pub(crate) fn view(root: &Path, worker: &str, now: DateTime<Utc>) -> Result<Option<CapacityWait>> {
+pub fn view(root: &Path, worker: &str, now: DateTime<Utc>) -> Result<Option<CapacityWait>> {
     match read(&path(root, worker))? {
         Some(wait) if admission_current(root, &wait, now)? => Ok(Some(wait)),
         _ => Ok(None),
@@ -468,7 +468,7 @@ fn live_admission(root: &Path) -> String {
     format!("{}; {}", snapshot.receipt_notice(false).trim_start(), snapshot.disk_reading())
 }
 
-pub(crate) fn render(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> String {
+pub fn render(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> String {
     let result = (|| -> Result<String> {
         let mut lines = Vec::new();
         let mut live = None;
@@ -501,7 +501,7 @@ pub(crate) fn render(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> 
 
 /// Explicit blocker messages already queue an immediate supervisor wake.
 /// Consume automatic escalation only after that durable acceptance succeeds.
-pub(crate) fn assistance_queued(
+pub fn assistance_queued(
     root: &Path,
     worker: &str,
     task: Option<&str>,
@@ -537,7 +537,7 @@ pub(crate) fn assistance_queued(
 
 /// Runs on the daemon's existing background reminder-scan lane, even with no
 /// retry or database change. Existing idempotent outbox owns crash recovery.
-pub(crate) fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> Result<usize> {
+pub fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> Result<usize> {
     reconcile_with_inventory(root, session, now, || reclaimable_caches(root))
 }
 

@@ -24,7 +24,7 @@ pub enum PeerSendError {
 #[error("build route peer {0} is in its routing cooldown")]
 struct BuildRouteCooldown(String);
 
-pub(crate) fn build_route_recent_peers(root: &Path, since: i64) -> Result<std::collections::HashSet<String>, String> {
+pub fn build_route_recent_peers(root: &Path, since: i64) -> Result<std::collections::HashSet<String>, String> {
     let read = || -> anyhow::Result<_> {
         let conn = connection(root)?;
         let mut query = conn.prepare("SELECT DISTINCT json_extract(payload,'$.recipient_agent_id') FROM peer_message_outbox WHERE created_at>?1 AND json_valid(payload) AND json_extract(payload,'$.dedupe_key') LIKE 'build-route:%'")?;
@@ -35,7 +35,7 @@ pub(crate) fn build_route_recent_peers(root: &Path, since: i64) -> Result<std::c
 
 /// Accepted asks and active transport leases withhold local dispatch. This is
 /// task-keyed, independent of a replacement source supervisor or peer directory.
-pub(crate) struct BuildRouteOwnership {
+pub struct BuildRouteOwnership {
     pub row_id: i64,
     pub recipient: String,
     pub delivery: String,
@@ -44,7 +44,7 @@ pub(crate) struct BuildRouteOwnership {
     pub recipient_agent_id: String,
 }
 
-pub(crate) fn build_route_ownership(root: &Path, key: &str) -> Result<Option<BuildRouteOwnership>, String> {
+pub fn build_route_ownership(root: &Path, key: &str) -> Result<Option<BuildRouteOwnership>, String> {
     let read = || -> anyhow::Result<_> {
         route_ownership(&connection(root)?, key)
     };
@@ -68,7 +68,7 @@ fn route_ownership(conn: &Connection, key: &str) -> anyhow::Result<Option<BuildR
 /// Retire a routed ask after authoritative peer discovery proves departure
 /// or stale capacity. Keep the accepted Cloud ID as audit history. A live
 /// transport lease cannot be recalled while the send is still in flight.
-pub(crate) fn retire_build_route(root: &Path, key: &str, recipient: &str) -> Result<bool, String> {
+pub fn retire_build_route(root: &Path, key: &str, recipient: &str) -> Result<bool, String> {
     let retire = || -> anyhow::Result<bool> {
         let conn = connection(root)?;
         Ok(conn.execute("UPDATE peer_message_outbox SET state='abandoned',last_error='build route peer unavailable; local admission restored'
@@ -82,7 +82,7 @@ pub(crate) fn retire_build_route(root: &Path, key: &str, recipient: &str) -> Res
 }
 
 /// False means a transport lease or accepted ask won the race with cancellation.
-pub(crate) fn cancel_build_route(root: &Path, sender: &str, key: &str, stale_row: Option<i64>) -> Result<bool, String> {
+pub fn cancel_build_route(root: &Path, sender: &str, key: &str, stale_row: Option<i64>) -> Result<bool, String> {
     let cancel = || -> anyhow::Result<bool> {
         let mut conn = connection(root)?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -152,11 +152,11 @@ pub(super) fn enqueue_and_send(
 
 /// Scheduler feedback uses the existing retry duty without network I/O on the
 /// queue-selection lane. Persist even if credentials need to recover first.
-pub(crate) fn enqueue_feedback(root: &Path, message: PeerSend, recipient: &str) -> Result<SendReceipt, PeerSendError> {
+pub fn enqueue_feedback(root: &Path, message: PeerSend, recipient: &str) -> Result<SendReceipt, PeerSendError> {
     enqueue(root, message, recipient, true, MailboxHooks::APPLICATION.message_committed)
 }
 
-pub(crate) fn enqueue_notice(root: &Path, message: PeerSend, recipient: &str) -> Result<i64, String> {
+pub fn enqueue_notice(root: &Path, message: PeerSend, recipient: &str) -> Result<i64, String> {
     let (sender, key) = (message.sender_agent_id.clone(), message.dedupe_key.clone());
     enqueue_feedback(root, message, recipient).map_err(|error| error.to_string())?;
     let conn = connection(root).map_err(|error| error.to_string())?;

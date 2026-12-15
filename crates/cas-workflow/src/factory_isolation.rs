@@ -756,10 +756,10 @@ pub fn render_worker_binding(
     output
 }
 
-pub(crate) const WORKER_CLEANUP_STAGED: &str = "shutdown_target_cleanup_staged";
+pub const WORKER_CLEANUP_STAGED: &str = "shutdown_target_cleanup_staged";
 
 /// Staging and adoption share one short metadata transition, never target I/O.
-pub(crate) fn worker_cleanup_staging_lock(root: &Path) -> std::io::Result<std::fs::File> {
+pub fn worker_cleanup_staging_lock(root: &Path) -> std::io::Result<std::fs::File> {
     let directory = root.join("worker-cleanups");
     std::fs::create_dir_all(&directory)?;
     if !std::fs::symlink_metadata(&directory)?.file_type().is_dir() {
@@ -792,19 +792,19 @@ fn worker_cleanup_occurrence(agent: &cas_types::Agent, path: &str) -> String {
 
 /// Pending work survives a bounded daemon exit, independently of agent-row deletion.
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct DeferredWorkerCleanup {
-    pub(crate) occurrence: String,
-    pub(crate) agent: cas_types::Agent,
+pub struct DeferredWorkerCleanup {
+    pub occurrence: String,
+    pub agent: cas_types::Agent,
     #[serde(default)]
-    pub(crate) additional_agents: Vec<cas_types::Agent>,
-    pub(crate) tasks: Vec<cas_types::Task>,
-    pub(crate) worktree: Option<(cas_types::Worktree, PathBuf)>,
+    pub additional_agents: Vec<cas_types::Agent>,
+    pub tasks: Vec<cas_types::Task>,
+    pub worktree: Option<(cas_types::Worktree, PathBuf)>,
     #[serde(default)]
-    pub(crate) sweep_candidate_refs: bool,
+    pub sweep_candidate_refs: bool,
     /// None identifies an older incoming intent that still needs one registry
     /// check. New intents record readiness here, away from the control loop DB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) staging_complete: Option<bool>,
+    pub staging_complete: Option<bool>,
 }
 
 impl DeferredWorkerCleanup {
@@ -812,7 +812,7 @@ impl DeferredWorkerCleanup {
         std::iter::once(&self.agent).chain(self.additional_agents.iter())
     }
 
-    pub(crate) fn staging_committed(
+    pub fn staging_committed(
         &self,
         store: &dyn cas_store::AgentStore,
     ) -> std::io::Result<bool> {
@@ -837,16 +837,16 @@ impl DeferredWorkerCleanup {
         Ok(true)
     }
 
-    pub(crate) fn path(&self, root: &Path) -> PathBuf {
+    pub fn path(&self, root: &Path) -> PathBuf {
         root.join("worker-cleanups")
             .join(format!("{}.json", self.occurrence))
     }
 
-    pub(crate) fn persist(&self, root: &Path) -> anyhow::Result<()> {
+    pub fn persist(&self, root: &Path) -> anyhow::Result<()> {
         self.persist_at(&self.path(root))
     }
 
-    pub(crate) fn persist_at(&self, path: &Path) -> anyhow::Result<()> {
+    pub fn persist_at(&self, path: &Path) -> anyhow::Result<()> {
         use std::io::Write;
         let directory = path.parent().unwrap();
         std::fs::create_dir_all(directory)?;
@@ -867,7 +867,7 @@ impl DeferredWorkerCleanup {
 
 /// Stage only metadata on the caller's lane; the daemon reserves each name
 /// before starting these jobs. Capture every ID before shutdown parks bindings.
-pub(crate) fn stage_dead_worker_cleanup(
+pub fn stage_dead_worker_cleanup(
     root: &Path,
     agents: &[cas_types::Agent],
 ) -> std::io::Result<()> {
@@ -983,9 +983,9 @@ pub(crate) fn stage_dead_worker_cleanup(
     Ok(())
 }
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait IsolationHooks {
+pub trait IsolationHooks {
     fn caller_prefix(&self) -> &'static str;
 
     #[cfg(test)]

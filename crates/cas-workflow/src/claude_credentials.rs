@@ -5,7 +5,7 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Hash the NFC selector text, not a canonicalized path. An unscoped process
 /// uses the legacy service; callers must pass `None` for the main profile.
-pub(crate) fn keychain_service(account_dir: Option<&str>) -> String {
+pub fn keychain_service(account_dir: Option<&str>) -> String {
     account_dir
         .filter(|dir| !dir.trim().is_empty())
         .map(|dir| {

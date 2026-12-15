@@ -19,13 +19,13 @@ use cas_types::{Agent, TaskStatus, TaskType};
 /// Agent metadata naming the tasks the running worker's profile grants,
 /// comma-separated. Absent when the worker runs unsandboxed or its launch
 /// could not read its assignment.
-pub(crate) const SANDBOX_TASKS_METADATA: &str = "sandbox_tasks";
+pub const SANDBOX_TASKS_METADATA: &str = "sandbox_tasks";
 
 /// The worker `sandbox` settings block and its launch inputs, or `None` when
 /// this host or the project's `factory.claude.worker_sandbox` leaves workers
 /// unsandboxed. Only macOS is measured (cas-ac77): sandbox-runtime does not
 /// start on the Linux factory host yet.
-pub(crate) fn worker_sandbox_settings(
+pub fn worker_sandbox_settings(
     cas_root: &Path,
     session: Option<&str>,
     worker: &str,
@@ -89,7 +89,7 @@ fn holds_qa_walk(cas_root: &Path, tasks: &[String]) -> bool {
 
 /// The worker's current tasks: running or held work assigned to it by name
 /// or agent id, plus a queue successor it is being relaunched to start.
-pub(crate) fn worker_tasks(cas_root: &Path, session: Option<&str>, worker: &str) -> anyhow::Result<Vec<String>> {
+pub fn worker_tasks(cas_root: &Path, session: Option<&str>, worker: &str) -> anyhow::Result<Vec<String>> {
     let mut owners = vec![worker.to_string()];
     owners.extend(
         crate::store::open_agent_store(cas_root)?
@@ -131,7 +131,7 @@ pub(crate) fn worker_tasks(cas_root: &Path, session: Option<&str>, worker: &str)
 
 /// Record, from the registering harness's environment, which tasks its
 /// launched profile grants.
-pub(crate) fn record_launched_tasks(agent: &mut Agent) {
+pub fn record_launched_tasks(agent: &mut Agent) {
     use cas_mux::worker_sandbox::{SANDBOX_ENV, SHADOW, TASKS_ENV};
     match std::env::var(TASKS_ENV) {
         Ok(tasks) if std::env::var(SANDBOX_ENV).is_ok_and(|mode| mode == SHADOW) => {
@@ -143,7 +143,7 @@ pub(crate) fn record_launched_tasks(agent: &mut Agent) {
     }
 }
 
-pub(crate) fn relaunch_for_started_task(cas_root: &Path, worker: &Agent, task_id: &str) -> anyhow::Result<bool> {
+pub fn relaunch_for_started_task(cas_root: &Path, worker: &Agent, task_id: &str) -> anyhow::Result<bool> {
     let Some(session) = worker.factory_session.as_deref() else {
         return Ok(false);
     };
@@ -176,7 +176,7 @@ pub(crate) fn relaunch_for_started_task(cas_root: &Path, worker: &Agent, task_id
     Ok(true)
 }
 
-pub(crate) fn refresh_worker_launch(cas_root: &Path, worker: &Agent, task_id: &str) -> Option<String> {
+pub fn refresh_worker_launch(cas_root: &Path, worker: &Agent, task_id: &str) -> Option<String> {
     if worker.role != cas_types::AgentRole::Worker || !worker.is_alive() {
         return None;
     }
@@ -194,7 +194,7 @@ pub(crate) fn refresh_worker_launch(cas_root: &Path, worker: &Agent, task_id: &s
 }
 
 #[cfg(test)]
-pub(crate) trait SandboxTestHooks {
+pub trait SandboxTestHooks {
     fn spawn_spec_json(&self, cli: &str) -> Result<String, String>;
     fn apply_worker_metadata(&self, worker: &mut Agent);
     fn register_worker(&self, agents: &dyn cas_store::AgentStore, worker: &Agent) -> cas_store::Result<Agent>;

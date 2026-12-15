@@ -18,10 +18,10 @@ mod web_attribution;
 use discovery::{source_tree, text, title};
 use execution::run_scoped_javascript;
 
-pub(crate) use discovery::{catalogue_specs, changed_tests};
+pub use discovery::{catalogue_specs, changed_tests};
 pub(super) use discovery::{covering_specs, reads_committed_hub_bundle};
-pub(crate) use execution::execute;
-pub(crate) use importers::related_tests;
+pub use execution::execute;
+pub use importers::related_tests;
 
 #[derive(Debug, thiserror::Error)]
 #[error("Worker check requires an isolated worktree or a managed review checkout")]
@@ -77,19 +77,19 @@ pub(super) fn test_match(path: &str, runner: Option<&str>) -> bool {
 
 /// A scoped JavaScript stability command, however the shell names its runner.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Invocation {
-    pub(crate) runner: &'static str,
+pub struct Invocation {
+    pub runner: &'static str,
     /// The runner's `--config` file, relative to the invocation directory.
-    pub(crate) config: Option<String>,
+    pub config: Option<String>,
     /// Test files relative to the invocation directory.
-    pub(crate) files: Vec<String>,
+    pub files: Vec<String>,
 }
 
 pub(super) const SHAPE: &str = "JavaScript stability runs one runner on its test files: `[npx|pnpm exec|yarn|bunx] vitest|jest|playwright [run|test] [--config <file>] <test files>`, `vitest related --run <source files>`, `jest --findRelatedTests <source files>` or `node --test <test files>`; `<package>/package.json` runs that package";
 
 /// Package-manager prefixes and runner subcommands are spelling. The capped
 /// run owns selection, widening caller name filters rather than trusting them.
-pub(crate) fn invocation(args: &[String]) -> Option<Invocation> {
+pub fn invocation(args: &[String]) -> Option<Invocation> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let args = match args.as_slice() {
         ["pnpm" | "yarn" | "npm", "exec", rest @ ..] => rest,
@@ -147,7 +147,7 @@ pub(super) fn names_runner(args: &[String]) -> bool {
 
 /// A file the capped runner cannot parse, located for the person fixing it (cas-6aa9).
 #[derive(Debug)]
-pub(crate) struct ParseError {
+pub struct ParseError {
     path: String,
     line: usize,
     column: usize,
@@ -166,7 +166,7 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) struct ProcessFailed {
+pub struct ProcessFailed {
     runner: String,
     iteration: usize,
     status: String,
@@ -185,7 +185,7 @@ impl std::fmt::Display for ProcessFailed {
 
 #[derive(Debug, thiserror::Error)]
 #[error("{runner} did not run the selected changed test {path} :: {name} (reported {status}): its capped name selection did not match it at runtime, or the source skips it")]
-pub(crate) struct NotRun {
+pub struct NotRun {
     runner: String,
     path: String,
     name: String,
@@ -263,7 +263,7 @@ thread_local! {
 /// the whole config again: cas-9fcc's park made about 1013 Playwright
 /// listings in a 464 s judgement. Both are forgotten when `work` returns, so a
 /// later close sees files written since.
-pub(crate) fn with_listing_cache<T>(work: impl FnOnce() -> T) -> T {
+pub fn with_listing_cache<T>(work: impl FnOnce() -> T) -> T {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -313,7 +313,7 @@ fn jest_config_selects(repo: &Path, dir: &Path, config: &Path, spec: &Path) -> b
 }
 
 /// The repository-relative Jest config that lists `path`, when Jest can be asked.
-pub(crate) fn jest_owner(repo: &Path, path: &str) -> Option<PathBuf> {
+pub fn jest_owner(repo: &Path, path: &str) -> Option<PathBuf> {
     let (dir, config) = runner_root(repo, path, "jest").ok()?;
     let config = config?;
     if !jest_config_selects(repo, &dir, &config, &repo.join(path)) {
@@ -372,7 +372,7 @@ fn playwright_config_selects(repo: &Path, dir: &Path, config: &Path, spec: &Path
 /// Whether the vitest that runs for `path` can transform a `.vue` file: its
 /// config names the Vue plugin, or Nuxt's test config that brings it. With no
 /// config or no plugin `vitest related <file>.vue` crashes (GH #2352).
-pub(crate) fn vitest_loads_vue(repo: &Path, path: &str) -> bool {
+pub fn vitest_loads_vue(repo: &Path, path: &str) -> bool {
     runner_root(repo, path, "vitest").ok().and_then(|(_, config)| config)
         .is_some_and(|config| config_sources(&config).iter()
             .any(|source| ["plugin-vue", "@nuxt/test-utils", "unplugin-vue"].iter().any(|plugin| source.contains(plugin))))
@@ -392,7 +392,7 @@ pub(super) fn config_sources(config: &Path) -> Vec<String> {
 
 /// The repository-relative non-default Playwright config that lists `path`,
 /// when its directory's default config does not (GH #2195).
-pub(crate) fn playwright_owner(repo: &Path, path: &str) -> Option<PathBuf> {
+pub fn playwright_owner(repo: &Path, path: &str) -> Option<PathBuf> {
     let (dir, config) = runner_root(repo, path, "playwright").ok()?;
     let config = config?;
     if runner_config(&dir, "playwright").as_ref() == Some(&config) { return None; }
@@ -408,7 +408,7 @@ fn config_name(name: &str, runner: &str) -> bool {
     }
 }
 
-pub(crate) fn runner_config_file(path: &str) -> bool {
+pub fn runner_config_file(path: &str) -> bool {
     let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or_default();
     !test_match(path, None) && ["jest", "vitest", "playwright"].iter().any(|runner| config_name(name, runner))
 }
@@ -557,7 +557,7 @@ fn imported_runner(path: &str, source: &str) -> Option<&'static str> {
 /// The runner a G-61 refusal names for a changed test file: its runner
 /// import, else the nearest directory with runner evidence. Conflicting or
 /// absent evidence leaves the runner unknown.
-pub(crate) fn runner_hint(repo: &Path, path: &str) -> Option<&'static str> {
+pub fn runner_hint(repo: &Path, path: &str) -> Option<&'static str> {
     if !package_manifest(path)
         && let Ok(source) = std::fs::read_to_string(repo.join(path))
         && let Some(runner) = imported_runner(path, &source)

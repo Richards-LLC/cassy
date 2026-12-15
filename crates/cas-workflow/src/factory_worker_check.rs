@@ -14,16 +14,16 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub(crate) mod stability;
-pub(crate) mod widened;
-pub(crate) mod javascript;
+pub mod stability;
+pub mod widened;
+pub mod javascript;
 mod admission;
 mod lane_lock;
 mod receipts;
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait WorkerCheckHooks {
+pub trait WorkerCheckHooks {
     type Core;
 
     fn cli_core(&self, cas_root: &Path) -> Self::Core;
@@ -36,9 +36,9 @@ pub(crate) trait WorkerCheckHooks {
     fn seed_worker_target_from_baseline(&self, cas_root: &Path, repo: &Path) -> Result<()>;
 }
 
-pub(crate) use admission::*;
-pub(crate) use lane_lock::*;
-pub(crate) use receipts::*;
+pub use admission::*;
+pub use lane_lock::*;
+pub use receipts::*;
 
 #[cfg(unix)]
 static WORKER_WAIT_SIGNAL: AtomicI32 = AtomicI32::new(0);
@@ -265,7 +265,7 @@ fn cargo_selection(args: &[String]) -> Option<(&[String], Option<&Path>)> {
     Some((args, None))
 }
 
-pub(crate) fn valid_package(package: &str) -> bool {
+pub fn valid_package(package: &str) -> bool {
     package
         .bytes()
         .next()
@@ -290,7 +290,7 @@ fn package_selector(package: &str) -> Option<(&str, Option<&str>)> {
 
 /// Deliberately excludes glob/package-ID expressions, aliases, flags that
 /// broaden the scope, and arbitrary Cargo configuration or toolchains.
-pub(crate) fn check_packages(args: &[String]) -> Option<Vec<String>> {
+pub fn check_packages(args: &[String]) -> Option<Vec<String>> {
     let (args, _) = cargo_selection(args)?;
     let mut packages = Vec::new();
     let mut target_selected = None;
@@ -393,7 +393,7 @@ fn unmatched_filter_terms<'a>(filter: &'a str, log: &str) -> Vec<&'a str> {
     terms.into_iter().filter(|term| !names.iter().any(|name| stability::rust::filter_matches(term, name))).collect()
 }
 
-pub(crate) fn named_filter(filter: &str) -> bool {
+pub fn named_filter(filter: &str) -> bool {
     regex::Regex::new(r"^[ \t]*test\(=?[A-Za-z0-9_][A-Za-z0-9_:.-]*\)(?:[ \t]*[|&][ \t]*test\(=?[A-Za-z0-9_][A-Za-z0-9_:.-]*\))*[ \t]*$")
         .is_ok_and(|pattern| pattern.is_match(filter))
 }
@@ -444,7 +444,7 @@ fn admission_refusal(args: &[String]) -> &'static str {
     }
 }
 
-pub(crate) fn allowed_args(args: &[String]) -> bool {
+pub fn allowed_args(args: &[String]) -> bool {
     check_packages(args).is_some() || targeted_test(args).is_some() || javascript::allowed_args(args)
 }
 
@@ -594,7 +594,7 @@ fn same_workspace_package(repo: &Path, left: &str, right: &str) -> bool {
 /// Receipt keys follow the registered worker's actual checkout, including
 /// recovered clones. Reading proof does not require its current branch to
 /// remain the delivered branch; callers validate the task's repository.
-pub(crate) fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Result<PathBuf> {
+pub fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Result<PathBuf> {
     let agents = crate::store::open_agent_store(cas_root)?;
     let worker = task
         .assignee
@@ -613,7 +613,7 @@ pub(crate) fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) 
         .context("assigned worker checkout is unavailable")
 }
 
-pub(crate) fn read_supervisor_test_request(path: &Path) -> Result<String> {
+pub fn read_supervisor_test_request(path: &Path) -> Result<String> {
     let metadata = std::fs::metadata(path).with_context(|| {
         format!(
             "test receipt request file {} is missing; create the JSON evidence file and pass its path to --request",
@@ -627,7 +627,7 @@ pub(crate) fn read_supervisor_test_request(path: &Path) -> Result<String> {
         .with_context(|| format!("failed to read test receipt request file {}", path.display()))
 }
 
-pub(crate) fn record_supervisor_test_from_cli(
+pub fn record_supervisor_test_from_cli(
     cas_root: &Path,
     task_id: &str,
     request: &Path,
@@ -640,7 +640,7 @@ pub(crate) fn record_supervisor_test_from_cli(
 /// Record an existing supervisor-run selection under the assigned worker's
 /// normal receipt key. The authority, task binding and provenance are checked
 /// here so MCP and CLI use exactly the same path.
-pub(crate) fn record_supervisor_test(
+pub fn record_supervisor_test(
     core: &<Application as WorkerCheckHooks>::Core,
     task_id: &str,
     payload: &str,
@@ -1123,7 +1123,7 @@ fn discard_shared_fingerprints(target: &Path) -> Result<()> {
 }
 
 /// The fixed provider credential-free test profile; never an arbitrary env override.
-pub(crate) const ISOLATED_TEST_CREDENTIALS: [&str; 4] = [
+pub const ISOLATED_TEST_CREDENTIALS: [&str; 4] = [
     "NEON_API_KEY",
     "NEON_TOKEN",
     "VERCEL_TOKEN",
@@ -1132,7 +1132,7 @@ pub(crate) const ISOLATED_TEST_CREDENTIALS: [&str; 4] = [
 
 /// Literal child-only test inputs; admission identity, tool selection and build
 /// limits cannot be changed through this metadata. A leading '-' unsets a key.
-pub(crate) fn test_environment_spec(spec: &str) -> Option<(&str, Option<&str>)> {
+pub fn test_environment_spec(spec: &str) -> Option<(&str, Option<&str>)> {
     let (key, value) = match spec.strip_prefix('-') {
         Some(key) => (key, None),
         None => {
@@ -1182,7 +1182,7 @@ fn javascript_test_environment_spec(spec: &str) -> Option<(&str, &str)> {
         .then_some((key, value))
 }
 
-pub(crate) fn execute(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+pub fn execute(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
     execute_at_with_scope_and_environment(
         cas_root,
         args,
@@ -1203,14 +1203,14 @@ pub(crate) fn execute(cas_root: &Path, args: &[String], isolated_test_env: Optio
 /// session is outside that group. Its stdout and stderr both go to this
 /// process's stdout (the shell's log redirect), never the harness pipe.
 #[cfg(unix)]
-pub(crate) fn execute_detached(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+pub fn execute_detached(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
     execute_detached_with(&std::env::current_exe()?, cas_root, args, isolated_test_env, test_env)
 }
 
 /// [`execute_detached`] with the runner's executable named, so a test can
 /// stand in for the `cas` binary (cas-c152).
 #[cfg(unix)]
-pub(crate) fn execute_detached_with(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+pub fn execute_detached_with(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
     if !allowed_args(args) {
         bail!(admission_refusal(args));
     }
@@ -1290,7 +1290,7 @@ exit "$code"
 }
 
 /// This process's stdout when it is a regular file (a foreground check's log).
-pub(crate) fn stdout_log_path() -> Option<PathBuf> {
+pub fn stdout_log_path() -> Option<PathBuf> {
     detached_log_path().filter(|path| path.is_file())
 }
 
@@ -1336,12 +1336,12 @@ fn spawn_detached(mut command: Command) -> std::io::Result<std::process::Child> 
 }
 
 #[cfg(not(unix))]
-pub(crate) fn execute_detached(_cas_root: &Path, _args: &[String], _isolated_test_env: Option<&Path>, _test_env: &[String]) -> Result<()> {
+pub fn execute_detached(_cas_root: &Path, _args: &[String], _isolated_test_env: Option<&Path>, _test_env: &[String]) -> Result<()> {
     bail!("worker-check --detach needs a Unix session; run the check in the foreground")
 }
 
 #[cfg(test)]
-pub(crate) fn execute_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path) -> Result<()> {
+pub fn execute_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path) -> Result<()> {
     execute_at_with_scope(cas_root, args, cwd, cargo, None, None)
 }
 
@@ -1350,7 +1350,7 @@ pub(crate) fn execute_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &P
 /// slot, a private target, the zero-test guard). A verifier otherwise has no
 /// clean checkout of that head under the worktrees root, and fell back to
 /// plain Cargo that no admission saw.
-pub(crate) fn execute_verifier(
+pub fn execute_verifier(
     cas_root: &Path,
     task_id: &str,
     dispatch_id: Option<&str>,
@@ -1409,7 +1409,7 @@ fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Re
     diff_base(repo, target.as_deref())
 }
 
-pub(crate) fn diff_base(repo: &Path, target: Option<&str>) -> Result<String> {
+pub fn diff_base(repo: &Path, target: Option<&str>) -> Result<String> {
     if let Some(target) = target {
         return stability::proof_base(repo, target, "HEAD");
     }
@@ -1659,13 +1659,13 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let cargo = private_cargo.as_deref().unwrap_or(cargo);
     let mut command = if test.is_some() {
         // Embed the shared zero-test guard so projects need no cas-src scripts.
-        let verified = include_str!("../../scripts/run-verified-tests.sh");
+        let verified = include_str!("../../../scripts/run-verified-tests.sh");
         let mut command = if workspace == repo && repo.join("cas-cli/Cargo.toml").is_file()
             && repo.join("scripts/check-test-shape.py").is_file()
         {
             let mut guarded = Command::new("python3");
             guarded.env("PYTHONDONTWRITEBYTECODE", "1");
-            guarded.arg("-c").arg(include_str!("../../scripts/worker-proof-guards.py"))
+            guarded.arg("-c").arg(include_str!("../../../scripts/worker-proof-guards.py"))
                 .arg("--base").arg(proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?)
                 .arg("--verified-script").arg(verified)
                 .arg("--cargo").arg(cargo)
@@ -1902,7 +1902,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
 }
 
 #[cfg(all(test, unix))]
-pub(crate) use tests::WorkerHookTest;
+pub use tests::WorkerHookTest;
 
 #[cfg(test)]
 mod tests;

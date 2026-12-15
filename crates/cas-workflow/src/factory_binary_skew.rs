@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use crate::store::open_agent_store;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ServerVersion {
+pub struct ServerVersion {
     pub name: String,
     pub role: AgentRole,
     pub session: Option<String>,
@@ -29,24 +29,24 @@ pub(crate) struct ServerVersion {
 }
 
 impl ServerVersion {
-    pub(crate) fn front_skew(&self) -> Option<&str> {
+    pub fn front_skew(&self) -> Option<&str> {
         let front = self.front_version.as_deref()?;
         (front != self.version.as_deref()?).then_some(front)
     }
 
-    pub(crate) fn is_installed_build(&self, version: &str, build: Option<&str>) -> bool {
+    pub fn is_installed_build(&self, version: &str, build: Option<&str>) -> bool {
         self.version.as_deref() == Some(version) && self.build.as_deref() == build && self.front_skew().is_none()
     }
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pub installed: String,
     pub servers: Vec<ServerVersion>,
 }
 
 impl Snapshot {
-    pub(crate) fn supervisor_servers(&self, session: &str, name: &str) -> Vec<&ServerVersion> {
+    pub fn supervisor_servers(&self, session: &str, name: &str) -> Vec<&ServerVersion> {
         self.servers.iter().filter(|server| {
             server.role == AgentRole::Supervisor && server.session.as_deref() == Some(session) && server.name == name
         }).collect()
@@ -146,7 +146,7 @@ fn process_identity(_pid: u32) -> Option<(DateTime<Utc>, u32)> {
 }
 
 /// When a live process started: for an MCP backend, when its build loaded.
-pub(crate) fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
+pub fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
     process_identity(pid).map(|(started, _)| started)
 }
 
@@ -161,7 +161,7 @@ fn epoch_live_parent(pid: u32, started_at: &str) -> Option<u32> {
 
 /// The supplied installed version lets tests exercise the real stores and
 /// worker-status handler without modifying the process-global PATH.
-pub(crate) fn snapshot_with_installed(
+pub fn snapshot_with_installed(
     cas_root: &Path,
     installed: &str,
     now: DateTime<Utc>,
@@ -268,11 +268,11 @@ pub(crate) fn snapshot_with_installed(
     })
 }
 
-pub(crate) fn installed_version() -> Option<String> {
+pub fn installed_version() -> Option<String> {
     installed_identity().map(|(version, _)| version)
 }
 
-pub(crate) fn installed_identity() -> Option<(String, Option<String>)> {
+pub fn installed_identity() -> Option<(String, Option<String>)> {
     #[cfg(test)]
     if let Some(version) = INSTALLED_VERSION_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Some((version, INSTALLED_BUILD_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone()));
@@ -299,7 +299,7 @@ fn installed_program_in(path: Option<std::ffi::OsString>, launched_as: Option<st
 
 /// When the installed `cas` was last replaced: its inode change time, which
 /// an install's rename sets and a later read of the file leaves alone.
-pub(crate) fn installed_at() -> Option<DateTime<Utc>> {
+pub fn installed_at() -> Option<DateTime<Utc>> {
     use std::os::unix::fs::MetadataExt;
     let meta = installed_program()?.metadata().ok()?;
     DateTime::from_timestamp(meta.ctime(), u32::try_from(meta.ctime_nsec()).ok()?)
@@ -307,15 +307,15 @@ pub(crate) fn installed_at() -> Option<DateTime<Utc>> {
 
 /// Lib tests may not change process PATH; a fixture names the installed build here.
 #[cfg(test)]
-pub(crate) static INSTALLED_VERSION_FOR_TEST: Mutex<Option<String>> = Mutex::new(None);
+pub static INSTALLED_VERSION_FOR_TEST: Mutex<Option<String>> = Mutex::new(None);
 /// With [`INSTALLED_VERSION_FOR_TEST`] set, the installed build hash.
 #[cfg(test)]
-pub(crate) static INSTALLED_BUILD_FOR_TEST: Mutex<Option<String>> = Mutex::new(None);
+pub static INSTALLED_BUILD_FOR_TEST: Mutex<Option<String>> = Mutex::new(None);
 
 /// The version a restart of this long-lived process (hub or factory daemon)
 /// would run. A service launches it by an absolute (pinned) path, which an
 /// install replaces; a process started as plain `cas` resolves it on PATH.
-pub(crate) fn relaunch_version() -> Option<String> {
+pub fn relaunch_version() -> Option<String> {
     match std::env::args_os()
         .next()
         .filter(|program| Path::new(program).is_absolute())
@@ -326,7 +326,7 @@ pub(crate) fn relaunch_version() -> Option<String> {
 }
 
 /// The binary a restart of this long-lived process would run: see [`relaunch_version`].
-pub(crate) fn relaunch_program() -> Option<std::path::PathBuf> {
+pub fn relaunch_program() -> Option<std::path::PathBuf> {
     std::env::args_os()
         .next()
         .map(std::path::PathBuf::from)
@@ -336,7 +336,7 @@ pub(crate) fn relaunch_program() -> Option<std::path::PathBuf> {
 
 /// The version `program --version` reports, cached per program and PATH
 /// (cas-d786).
-pub(crate) fn installed_version_of(program: &std::ffi::OsStr) -> Option<String> {
+pub fn installed_version_of(program: &std::ffi::OsStr) -> Option<String> {
     installed_identity_of(program).map(|(version, _)| version)
 }
 
@@ -398,7 +398,7 @@ pub struct BuildIdentity {
 }
 
 impl BuildIdentity {
-    pub(crate) fn compiled() -> Self {
+    pub fn compiled() -> Self {
         Self::from((cas_types::CAS_VERSION.into(), option_env!("CAS_GIT_HASH").map(str::to_owned)))
     }
 }
@@ -480,7 +480,7 @@ pub struct SupervisorBuildBadge {
     version: Option<String>,
 }
 
-pub(crate) struct SupervisorRuntime {
+pub struct SupervisorRuntime {
     installed: Option<BuildIdentity>,
     daemon: Option<BuildIdentity>,
     front: Option<BuildIdentity>,
@@ -492,7 +492,7 @@ pub(crate) struct SupervisorRuntime {
 }
 
 impl SupervisorRuntime {
-    pub(crate) fn badge(&self) -> SupervisorBuildBadge {
+    pub fn badge(&self) -> SupervisorBuildBadge {
         let current = !self.deferred && self.installed.is_some() && self.backend == self.installed && self.front.is_some();
         let state = if current {
             SupervisorBuildState::Current
@@ -514,7 +514,7 @@ impl SupervisorRuntime {
         SupervisorBuildBadge { state, version }
     }
 
-    pub(crate) fn render(&self) -> String {
+    pub fn render(&self) -> String {
         let state = match self.badge().state {
             SupervisorBuildState::Current => "current",
             SupervisorBuildState::RestartNeeded => "stale — restart needed",
@@ -562,13 +562,13 @@ fn write_update_marker(path: &Path, marker: &UpdateMarker) {
     }
 }
 
-pub(crate) struct UpdateInFlight {
+pub struct UpdateInFlight {
     path: std::path::PathBuf,
     marker: UpdateMarker,
 }
 
 impl UpdateInFlight {
-    pub(crate) fn begin(version: &str) -> Option<Self> {
+    pub fn begin(version: &str) -> Option<Self> {
         let path = update_marker_path()?;
         let pid = std::process::id();
         let marker = UpdateMarker {
@@ -592,7 +592,7 @@ impl Drop for UpdateInFlight {
 
 /// The version being installed while an update runs on this machine, or ended
 /// within the grace window. A killed update leaves a dead pid and reads as none.
-pub(crate) fn update_in_flight(now: DateTime<Utc>) -> Option<String> {
+pub fn update_in_flight(now: DateTime<Utc>) -> Option<String> {
     let marker: UpdateMarker = serde_json::from_slice(&std::fs::read(update_marker_path()?).ok()?).ok()?;
     let active = match marker.finished_at {
         Some(at) => now.signed_duration_since(at).num_seconds() < UPDATE_GRACE_SECS,
@@ -604,16 +604,16 @@ pub(crate) fn update_in_flight(now: DateTime<Utc>) -> Option<String> {
     active.then_some(marker.version)
 }
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait BinarySkewHooks {
+pub trait BinarySkewHooks {
     fn serving_state(&self, root: &Path, front_pid: u32) -> Option<ServingState>;
 
     #[cfg(test)]
     fn loaded_badge(&self, server: &ServerVersion) -> Option<String>;
 }
 
-pub(crate) struct ServingState {
+pub struct ServingState {
     pub backend_pid: u32,
     pub harness_pid: u32,
     pub backend_version: String,
@@ -628,14 +628,14 @@ pub(crate) struct ServingState {
     pub backend_starttime: u64,
 }
 
-pub(crate) trait SupervisorMetadata {
+pub trait SupervisorMetadata {
     #[cfg(target_os = "linux")]
     fn daemon_process(&self) -> Option<(u32, u64)>;
     fn daemon_build_hash(&self) -> Option<&str>;
     fn supervisor_launch(&self) -> Option<BuildIdentity>;
 }
 
-pub(crate) fn supervisor_runtime(
+pub fn supervisor_runtime(
     root: &Path,
     metadata: &impl SupervisorMetadata,
     server: Option<&ServerVersion>,
@@ -675,12 +675,12 @@ pub(crate) fn supervisor_runtime(
     }
 }
 
-pub(crate) fn snapshot(cas_root: &Path) -> Result<Snapshot, String> {
+pub fn snapshot(cas_root: &Path) -> Result<Snapshot, String> {
     let installed = installed_version().ok_or("installed cas version unavailable")?;
     snapshot_with_installed(cas_root, &installed, Utc::now())
 }
 
-pub(crate) fn render(snapshot: &Snapshot, session: Option<&str>) -> String {
+pub fn render(snapshot: &Snapshot, session: Option<&str>) -> String {
     let mut lines = vec![format!(
         "Factory MCP versions (installed {}):",
         snapshot.installed
@@ -716,7 +716,7 @@ pub(crate) fn render(snapshot: &Snapshot, session: Option<&str>) -> String {
 const FLEET_PICKUP: &str = "Workers pick up the installed build before their next queued task. A Claude supervisor reconnects Cassy itself when its turn ends; any other supervisor needs Reload Cassy in Commander. The updater requests an in-place daemon reload.";
 
 /// cas-2d41: true when this worker's live MCP server is older than `installed`.
-pub(crate) fn agent_mcp_older_than(cas_root: &Path, installed: &str, agent_name: &str) -> bool {
+pub fn agent_mcp_older_than(cas_root: &Path, installed: &str, agent_name: &str) -> bool {
     snapshot_with_installed(cas_root, installed, Utc::now()).is_ok_and(|snapshot| {
         snapshot
             .servers
@@ -726,11 +726,11 @@ pub(crate) fn agent_mcp_older_than(cas_root: &Path, installed: &str, agent_name:
 }
 
 /// True when the worker's live MCP server is older than the installed CLI.
-pub(crate) fn agent_mcp_is_older(cas_root: &Path, agent_name: &str) -> bool {
+pub fn agent_mcp_is_older(cas_root: &Path, agent_name: &str) -> bool {
     installed_version().is_some_and(|installed| agent_mcp_older_than(cas_root, &installed, agent_name))
 }
 
-pub(crate) fn supervisor_banner(cas_root: &Path, session: Option<&str>) -> Option<String> {
+pub fn supervisor_banner(cas_root: &Path, session: Option<&str>) -> Option<String> {
     let snapshot = match snapshot(cas_root) {
         Ok(snapshot) => snapshot,
         Err(reason) => return Some(format!("⚠ Factory MCP versions unavailable: {reason}")),
@@ -782,7 +782,7 @@ fn stale_notice(snapshot: &Snapshot) -> Option<String> {
 
 /// Called by the newly installed post-swap child. Idempotency is per release
 /// and project: a retry cannot spam the supervisor.
-pub(crate) fn notify_after_install(cas_root: &Path, installed: &str) -> Result<usize, String> {
+pub fn notify_after_install(cas_root: &Path, installed: &str) -> Result<usize, String> {
     let snapshot = snapshot_with_installed(cas_root, installed, Utc::now())?;
     let Some(detail) = stale_notice(&snapshot) else {
         return Ok(0);

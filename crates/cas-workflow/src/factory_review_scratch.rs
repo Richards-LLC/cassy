@@ -10,9 +10,9 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait ReviewScratchHooks {
+pub trait ReviewScratchHooks {
     fn repo_root(&self, cas: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;
     fn resolve_agent_identity(
         &self,
@@ -274,7 +274,7 @@ pub fn create(
 }
 
 /// Candidate preparation shares the review checkout's ownership, lease and GC.
-pub(crate) fn create_candidate(cas: &Path, repo: &Path, task_id: &str, head: &str) -> Result<Checkout> {
+pub fn create_candidate(cas: &Path, repo: &Path, task_id: &str, head: &str) -> Result<Checkout> {
     create_inner(cas, repo, task_id, None, head, true)
 }
 
@@ -434,7 +434,7 @@ fn read_owner(cas: &Path, directory: &Path) -> Result<Owner> {
 /// at a dispatch's bound head: its capped verifier-lane checkout (dispatch or
 /// walk run) holds the lane lock, or was (re)entered within `window`. Each
 /// `verifier-test` attempt, including one refused for capacity, refreshes it.
-pub(crate) fn verifier_lane_active(
+pub fn verifier_lane_active(
     cas: &Path,
     task_id: &str,
     dispatch_id: &str,
@@ -460,7 +460,7 @@ pub(crate) fn verifier_lane_active(
     })
 }
 
-pub(crate) fn verifier_progressing(
+pub fn verifier_progressing(
     cas: &Path,
     dispatch: &cas_types::VerificationDispatch,
     child: Option<&cas_types::Agent>,
@@ -484,12 +484,12 @@ pub(crate) fn verifier_progressing(
 }
 
 /// Only marker-verified review paths widen capped admission beyond worker lanes.
-pub(crate) fn is_managed_checkout(cas: &Path, repo: &Path) -> bool {
+pub fn is_managed_checkout(cas: &Path, repo: &Path) -> bool {
     managed_checkout_task(cas, repo).is_some()
 }
 
 /// The task a marker-verified scratch checkout belongs to (cas-c152).
-pub(crate) fn managed_checkout_task(cas: &Path, repo: &Path) -> Option<String> {
+pub fn managed_checkout_task(cas: &Path, repo: &Path) -> Option<String> {
     // Match create's scratch base even when the caller uses an aliased root.
     let cas = cas.canonicalize().ok()?;
     let directory = repo.parent()?;
@@ -528,7 +528,7 @@ fn discard_legacy_seed_stage(directory: &Path, checkout: &Path, lock: &File) -> 
 
 /// Resolve the task's assigned worker rather than another dispatch's output.
 /// Called only inside the review lane's existing build admission and lease.
-pub(crate) fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()> {
+pub fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()> {
     if !is_managed_checkout(cas, checkout) || checkout.join("target/debug").exists() {
         return Ok(());
     }
@@ -709,11 +709,11 @@ fn collector_lock(cas: &Path, wait: bool) -> Result<Option<CollectorLock>> {
 
 /// Accounting only: queued output is not free space, including while a build
 /// lease or collector lock prevents this process from deleting it.
-pub(crate) fn pending_reclaim_bytes(cas: &Path) -> u64 {
+pub fn pending_reclaim_bytes(cas: &Path) -> u64 {
     pending_reclaim_bytes_until(cas, None).unwrap_or(0)
 }
 
-pub(crate) fn pending_reclaim_bytes_until(cas: &Path,
+pub fn pending_reclaim_bytes_until(cas: &Path,
     deadline: Option<std::time::Instant>) -> Option<u64> {
     let mut total = 0u64;
     for directory in entries(&base(cas)).into_iter().flat_map(|task| entries(&task)) {
@@ -1125,7 +1125,7 @@ fn collect_targets(cas: &Path, task_id: Option<&str>) -> u64 {
 
 /// Admission/GC can recover interrupted handoffs. A busy collector leaves the
 /// queued bytes visible; only actual unlinking contributes to reclaimed bytes.
-pub(crate) fn reclaim_targets(cas: &Path, task_id: Option<&str>) -> u64 {
+pub fn reclaim_targets(cas: &Path, task_id: Option<&str>) -> u64 {
     let Ok(cas) = cas.canonicalize() else {
         return 0;
     };
@@ -1137,7 +1137,7 @@ pub(crate) fn reclaim_targets(cas: &Path, task_id: Option<&str>) -> u64 {
 
 /// Await bounded guarded renames, never recursive measurement or deletion.
 /// The detached collector holds no build lane while waiting its global turn.
-pub(crate) async fn reclaim_task_targets(cas: &Path, task_id: &str) {
+pub async fn reclaim_task_targets(cas: &Path, task_id: &str) {
     let Ok(cas) = cas.canonicalize() else {
         return;
     };
@@ -1180,12 +1180,12 @@ pub(crate) async fn reclaim_task_targets(cas: &Path, task_id: &str) {
 }
 
 /// Shared public GC path. Unknown/malformed owners are retained and reported.
-pub(crate) fn render(cas: &Path, clean: bool) -> String {
+pub fn render(cas: &Path, clean: bool) -> String {
     render_until(cas, clean, None)
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct ReviewRow {
+pub struct ReviewRow {
     pub path: PathBuf,
     pub bytes: u64,
     pub reclaimed_bytes: u64,
@@ -1194,7 +1194,7 @@ pub(crate) struct ReviewRow {
 }
 
 #[derive(Default, Debug, Serialize)]
-pub(crate) struct ReviewReport {
+pub struct ReviewReport {
     schema_version: u8,
     pub rows: Vec<ReviewRow>,
     reclaimed_bytes: u64,
@@ -1221,13 +1221,13 @@ impl ReviewReport {
     }
 }
 
-pub(crate) fn render_until(cas: &Path, clean: bool, deadline: Option<std::time::Instant>) -> String {
+pub fn render_until(cas: &Path, clean: bool, deadline: Option<std::time::Instant>) -> String {
     collect_until(cas, clean, deadline).render()
 }
 
 /// Return the same managed outcomes to the host inventory. Build citations
 /// do not protect regenerable outputs; reclaim() retains its ownership guards.
-pub(crate) fn collect_until(
+pub fn collect_until(
     cas: &Path,
     clean: bool,
     deadline: Option<std::time::Instant>,
@@ -1289,7 +1289,7 @@ pub(crate) fn collect_until(
 /// in place plus output already queued for deletion, through the same guarded
 /// inventory as `gc_report` (a walk a guard retains counts nothing). `None`
 /// when the scan budget ran out.
-pub(crate) fn reclaimable_bytes_until(
+pub fn reclaimable_bytes_until(
     cas: &Path,
     deadline: Option<std::time::Instant>,
 ) -> Option<u64> {
@@ -1298,11 +1298,11 @@ pub(crate) fn reclaimable_bytes_until(
 }
 
 /// Inventory-only evidence for the ad-hoc siblings that motivated this GC.
-pub(crate) fn unmanaged_large(cas: &Path) -> String {
+pub fn unmanaged_large(cas: &Path) -> String {
     unmanaged_large_until(cas, None)
 }
 
-pub(crate) fn unmanaged_large_until(cas: &Path, deadline: Option<std::time::Instant>) -> String {
+pub fn unmanaged_large_until(cas: &Path, deadline: Option<std::time::Instant>) -> String {
     let Some(root) = crate::factory_scratch::configured_scratch_root(cas) else {
         return String::new();
     };

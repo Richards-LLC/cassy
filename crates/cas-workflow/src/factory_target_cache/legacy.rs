@@ -172,11 +172,11 @@ fn identity(path: &Path) -> io::Result<(u64, u64)> {
     }
 }
 
-pub(crate) fn fingerprint_alive(agent: &cas_types::Agent) -> bool {
+pub fn fingerprint_alive(agent: &cas_types::Agent) -> bool {
     integration::agent_process_is_alive_with(agent, |_| false, pid_matches_fingerprint)
 }
 
-pub(crate) fn registered_live(agent: &cas_types::Agent) -> bool {
+pub fn registered_live(agent: &cas_types::Agent) -> bool {
     use super::integration::{WORKER_STALE_SECS, agent_heartbeat_age_secs};
     matches!(
         agent.status,
@@ -312,7 +312,7 @@ pub(super) fn owner_gate(
     }
 }
 
-pub(crate) fn lane_target(cas_root: &Path, worktree: &Path, cache: &Path) -> bool {
+pub fn lane_target(cas_root: &Path, worktree: &Path, cache: &Path) -> bool {
     let workers = cas_root.join("worktrees");
     // Equality to canonical paths rejects symlinked intermediate components too.
     workers.canonicalize().ok().as_ref() == Some(&workers)

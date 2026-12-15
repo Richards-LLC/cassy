@@ -82,7 +82,7 @@ pub fn resolve_config_dir(provider: Provider, home: &Path, raw: &str) -> Result<
     Ok(resolve_existing(provider, home, raw)?.folder)
 }
 
-pub(crate) fn resolve_worker_accounts(
+pub fn resolve_worker_accounts(
     specs: &mut [cas_mux::WorkerSpec],
     home: &Path,
 ) -> Result<()> {

@@ -189,7 +189,7 @@ fn collect(ledger: &Path, body: &str, report: &crate::qa_ledger::Report) -> Evid
     }
 }
 
-pub(crate) fn record(
+pub fn record(
     root: &Path,
     receipt: &cas_store::QaBatchReceipt,
     body: &str,
@@ -242,7 +242,7 @@ pub(crate) fn record(
     }
 }
 
-pub(crate) fn for_task(root: &Path, task: &str) -> Vec<Value> {
+pub fn for_task(root: &Path, task: &str) -> Vec<Value> {
     let Some(project) = crate::cloud::resolve_canonical_id(root) else {
         return vec![];
     };
@@ -257,7 +257,7 @@ pub(crate) fn for_task(root: &Path, task: &str) -> Vec<Value> {
     }).collect()
 }
 
-pub(crate) fn for_ledger(ledger: &Path) -> Value {
+pub fn for_ledger(ledger: &Path) -> Value {
     match std::fs::read_to_string(ledger) {
         Ok(body) => {
             serde_json::to_value(collect(ledger, &body, &crate::qa_ledger::check(ledger, 1)))

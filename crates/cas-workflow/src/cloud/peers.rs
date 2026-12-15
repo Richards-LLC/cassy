@@ -631,7 +631,7 @@ pub enum PeerDiscovery {
 /// A plain operator terminal may have no harness session or registered
 /// ancestor PID. Agents registered in this project's own store still belong
 /// to this clone, so none of them are remote peers of the project.
-pub(crate) fn exclude_project_agents(
+pub fn exclude_project_agents(
     cas_root: &Path,
     peers: &mut Vec<Peer>,
 ) -> Result<(), crate::error::CasError> {
@@ -917,7 +917,7 @@ pub fn peers_section(cas_root: &Path, self_id: Option<&str>) -> String {
 /// The caller's own registration state, from the record the daemon keeps
 /// (cas-f707). Empty when the caller is unknown or the project does not
 /// reach Cassy Cloud.
-pub(crate) fn presence_line(cas_root: &Path, self_id: Option<&str>) -> String {
+pub fn presence_line(cas_root: &Path, self_id: Option<&str>) -> String {
     let logged_in = crate::cloud::CloudConfig::load_from_cas_dir(cas_root)
         .is_ok_and(|config| config.is_logged_in());
     if !logged_in || crate::cloud::resolve_canonical_id(cas_root).is_none() {
@@ -987,12 +987,12 @@ fn peers_discovery_section(cas_root: &Path, self_id: Option<&str>) -> String {
 /// After the peers: the epic splits agreed with them (cas-4736), then the
 /// mailbox footer. Both are read fresh from this clone, never cached with
 /// the discovery.
-pub(crate) fn append_mailbox_status(cas_root: &Path, self_id: Option<&str>, section: &mut String) {
+pub fn append_mailbox_status(cas_root: &Path, self_id: Option<&str>, section: &mut String) {
     section.push_str(&crate::cloud::epic_split::render_splits(cas_root));
     append_mailbox_health(cas_root, self_id, section);
 }
 
-pub(crate) fn append_mailbox_health(cas_root: &Path, self_id: Option<&str>, section: &mut String) {
+pub fn append_mailbox_health(cas_root: &Path, self_id: Option<&str>, section: &mut String) {
     let agents = crate::store::open_agent_store(cas_root).ok();
     if let Some(id) = self_id {
         let session = agents

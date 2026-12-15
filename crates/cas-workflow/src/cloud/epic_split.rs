@@ -243,7 +243,7 @@ fn has_store(cas_root: &Path) -> bool {
 /// Shares that can still reserve children in their original epic. Keep raw
 /// list/get and cleanup reads historical: this projection never cancels a
 /// split or releases a claim. Callers still apply their split-state policy.
-pub(crate) fn current_epic_splits(cas_root: &Path) -> Result<Vec<EpicSplit>, String> {
+pub fn current_epic_splits(cas_root: &Path) -> Result<Vec<EpicSplit>, String> {
     projected_epic_splits(cas_root, false)
 }
 
@@ -638,7 +638,7 @@ fn expiry_notice_id(owner: &str, split_id: &str) -> String {
 
 /// The same expiry observed locally and through its authenticated peer is one
 /// queue event. Unrelated senders retain their ordinary message identity.
-pub(crate) fn expiry_notice_key(
+pub fn expiry_notice_key(
     root: &Path, recipient: &Agent, message: &ClaimedPeerMessage,
 ) -> Result<Option<String>, String> {
     let Some(line) = SplitMessage::parse(&message.body).filter(|line| line.kind == SplitKind::Expired)
@@ -842,7 +842,7 @@ fn overlap_refusal(cas_root: &Path, split: &EpicSplit, child: &str) -> String {
 
 /// A Slack work share must come from the receiver's recorded source owner.
 /// Check again on use so historical acceptances cannot bypass source admission.
-pub(crate) fn validate_slack_share_issuer(
+pub fn validate_slack_share_issuer(
     cas_root: &Path,
     task: &crate::types::Task,
     issuer: &str,
@@ -1483,7 +1483,7 @@ pub fn renew_split_claims(cas_root: &Path, claims: &PeerClaims, agent_id: &str, 
 /// Release obsolete split-derived Cloud claims after a task's parent changed.
 /// Both shares are considered because a database may know the moved child as
 /// the peer's share; release is still fenced to the recorded owner in Cloud.
-pub(crate) fn release_obsolete_claims_for_task(
+pub fn release_obsolete_claims_for_task(
     cas_root: &Path,
     task_id: &str,
 ) -> Result<usize, String> {

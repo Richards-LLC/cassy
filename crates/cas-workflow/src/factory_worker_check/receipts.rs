@@ -21,7 +21,7 @@ pub(super) fn check_receipt_path(cas_root: &Path, repo: &Path, head: &str, no_de
 
 /// Close imports every valid compile configuration, without substituting it
 /// for test proof. Missing legacy configuration means Cargo's default features.
-pub(crate) fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<String> {
+pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<String> {
     let repo = repo.canonicalize().ok()?;
     let base = receipt_path(cas_root, &repo, head);
     let mut receipts: Vec<_> = std::fs::read_dir(base.parent()?).ok()?.flatten().filter_map(|entry| {
@@ -61,7 +61,7 @@ pub(super) fn scoped_test_receipt_path(cas_root: &Path, repo: &Path, head: &str,
 /// One close's evidence at an immutable delivery. Construction does no I/O;
 /// package coverage and audit lines share the first read, including its Git
 /// classification work. A new close gets a fresh view of receipt files.
-pub(crate) struct PassingTests<'a> {
+pub struct PassingTests<'a> {
     pub(super) cas_root: &'a Path,
     pub(super) repo: &'a Path,
     pub(super) head: &'a str,
@@ -76,7 +76,7 @@ pub(crate) struct PassingTests<'a> {
 pub(super) type Voided = (String, TestReceipt, Option<Vec<String>>);
 
 impl<'a> PassingTests<'a> {
-    pub(crate) fn new(cas_root: &'a Path, repo: &'a Path, head: &'a str) -> Self {
+    pub fn new(cas_root: &'a Path, repo: &'a Path, head: &'a str) -> Self {
         Self {
             cas_root,
             repo,
@@ -91,13 +91,13 @@ impl<'a> PassingTests<'a> {
     /// machine that ran them. Only a receipt for this exact head, with a
     /// named filter, a non-zero count and a recorded log hash is admitted;
     /// a local receipt for the same test wins.
-    pub(crate) fn with_synced(mut self, synced: &'a [cas_types::PortableTestReceipt]) -> Self {
+    pub fn with_synced(mut self, synced: &'a [cas_types::PortableTestReceipt]) -> Self {
         self.synced = synced;
         self
     }
 
     /// This machine's passing receipts at the head, for the task row.
-    pub(crate) fn portable(&self) -> Vec<cas_types::PortableTestReceipt> {
+    pub fn portable(&self) -> Vec<cas_types::PortableTestReceipt> {
         self.records().iter().filter_map(|(tested_head, package, test)| {
             let passing_run = test.selected_log.as_ref().and_then(|path| std::fs::read_to_string(path).ok())
                 .map(|log| passing_run_lines(&log)).unwrap_or_default();
@@ -119,7 +119,7 @@ impl<'a> PassingTests<'a> {
 
     /// cas-2bdf: judge ancestor receipts against the integration target, so a
     /// merge of that target into the delivery counts only its resolution.
-    pub(crate) fn with_target(mut self, target: &'a str) -> Self {
+    pub fn with_target(mut self, target: &'a str) -> Self {
         self.target = Some(target);
         self
     }
@@ -182,11 +182,11 @@ impl<'a> PassingTests<'a> {
     }
 
     /// cas-bc25: the filters of this tip's passing receipts.
-    pub(crate) fn filters(&self) -> Vec<String> {
+    pub fn filters(&self) -> Vec<String> {
         self.records().iter().map(|(_, _, test)| test.filter.clone()).collect()
     }
 
-    pub(crate) fn receipts(&self) -> Vec<String> {
+    pub fn receipts(&self) -> Vec<String> {
         let mut receipts = self.records().iter()
             .map(|(receipt_head, package, test)| {
                 let head = self.head;
@@ -204,7 +204,7 @@ impl<'a> PassingTests<'a> {
         receipts
     }
 
-    pub(crate) fn packages(&self) -> Vec<String> {
+    pub fn packages(&self) -> Vec<String> {
         let mut packages = self.records().iter()
             .filter_map(|(_, package, test)| {
                 let package = package.as_deref()?;
@@ -223,19 +223,19 @@ impl<'a> PassingTests<'a> {
 }
 
 #[cfg(test)]
-pub(crate) fn passing_test_receipts(cas_root: &Path, repo: &Path, head: &str) -> Vec<String> {
+pub fn passing_test_receipts(cas_root: &Path, repo: &Path, head: &str) -> Vec<String> {
     PassingTests::new(cas_root, repo, head).receipts()
 }
 
 /// cas-b38a: the packages with at least one passing targeted test at `head`
 /// in this worktree, sorted and once each. The close gate counts a delivered
 /// crate as tested when its package is listed here.
-pub(crate) fn passing_test_packages(cas_root: &Path, repo: &Path, head: &str) -> Vec<String> {
+pub fn passing_test_packages(cas_root: &Path, repo: &Path, head: &str) -> Vec<String> {
     PassingTests::new(cas_root, repo, head).packages()
 }
 
 /// [`passing_test_packages`] for a delivery bound for `target` (cas-2bdf).
-pub(crate) fn passing_test_packages_against(
+pub fn passing_test_packages_against(
     cas_root: &Path,
     repo: &Path,
     head: &str,
@@ -500,7 +500,7 @@ pub(super) fn receipt_range_changed_paths(
 /// bundles. Concurrent deliveries all touch them, so neither a conflict-only
 /// repair (cas-2bdf) nor a sibling merge after dispatch (cas-a32c) is a change
 /// to reviewed code.
-pub(crate) fn append_only_or_generated(path: &str) -> bool {
+pub fn append_only_or_generated(path: &str) -> bool {
     matches!(path, "CHANGELOG.md" | ".claude/CODEMAP.md" | "cas-cli/src/builtins/reference-history.json")
         || path.starts_with("changelog.d/") || path.starts_with("hub-web/dist/")
 }
@@ -848,7 +848,7 @@ pub(super) fn normalize_repo_path(base: &str, path: &str) -> Option<String> {
 /// [`record_passing_test_for_tests`] with the selected-test log a capped
 /// run leaves beside its receipt.
 #[cfg(test)]
-pub(crate) fn record_passing_test_with_log_for_tests(
+pub fn record_passing_test_with_log_for_tests(
     cas_root: &Path,
     repo: &Path,
     head: &str,
@@ -871,7 +871,7 @@ pub(crate) fn record_passing_test_with_log_for_tests(
 }
 
 #[cfg(test)]
-pub(crate) fn record_passing_test_for_tests(
+pub fn record_passing_test_for_tests(
     cas_root: &Path,
     repo: &Path,
     head: &str,
@@ -882,7 +882,7 @@ pub(crate) fn record_passing_test_for_tests(
 }
 
 #[cfg(test)]
-pub(crate) fn record_rust_pass_for_tests(
+pub fn record_rust_pass_for_tests(
     cas_root: &Path,
     repo: &Path,
     head: &str,

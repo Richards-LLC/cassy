@@ -1,5 +1,5 @@
 //! Directed supervisor messages use the existing queue selection, claims and transport.
-pub(crate) use crate::state_snapshot::host::{
+pub use crate::state_snapshot::host::{
     record_wake as record, record_wake_started as record_started, report_wakes as report,
     retain_wake_senders as retain_batch_senders, schedule_wakes as schedule,
 };
@@ -15,17 +15,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const QUIET: &str = cas_store::QUIET_MESSAGE_MARKER;
-const DEBOUNCE_DETAIL: &str = "directed supervisor message burst debounce";
+pub const QUIET: &str = cas_store::QUIET_MESSAGE_MARKER;
+pub const DEBOUNCE_DETAIL: &str = "directed supervisor message burst debounce";
 
 // One warning per project per minute, shared across selection job threads.
 // Expired entries are removed on the next failure so retired projects do not
 // accumulate in a long-lived daemon. Suppression never changes delivery.
-const FAILURE_LOG_INTERVAL: Duration = Duration::from_secs(60);
+pub const FAILURE_LOG_INTERVAL: Duration = Duration::from_secs(60);
 static FAILURE_WARNINGS: LazyLock<Mutex<HashMap<PathBuf, Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(crate) fn warn_batching_failure(cas: &Path, error: &anyhow::Error, now: Instant) {
+pub fn warn_batching_failure(cas: &Path, error: &anyhow::Error, now: Instant) {
     let emit = {
         let mut warnings = FAILURE_WARNINGS.lock().unwrap_or_else(|error| error.into_inner());
         warnings.retain(|_, last| now.saturating_duration_since(*last) < FAILURE_LOG_INTERVAL);
@@ -46,7 +46,7 @@ pub(crate) fn warn_batching_failure(cas: &Path, error: &anyhow::Error, now: Inst
 
 /// Conservative acknowledgement vocabulary. Any substantive word or question
 /// retains the wake. Replies are not acknowledgements merely because they reply.
-pub(crate) fn pure_ack(text: &str) -> bool {
+pub fn pure_ack(text: &str) -> bool {
     if text.contains('?') {
         return false;
     }
@@ -82,7 +82,7 @@ pub(crate) fn pure_ack(text: &str) -> bool {
         })
 }
 
-pub(crate) fn quiet(text: &str) -> bool {
+pub fn quiet(text: &str) -> bool {
     let text = text
         .strip_prefix("[CAS reply:")
         .and_then(|s| s.split_once('\n').map(|(_, text)| text))
@@ -96,7 +96,7 @@ pub(crate) fn quiet(text: &str) -> bool {
 }
 
 /// Identity stays on the authenticated queue origin, never the sender's source label.
-fn sender(
+pub fn sender(
     row: &QueuedPrompt, supervisor: &str, agents: &[cas_types::Agent], is_peer_copy: fn(&str) -> bool,
 ) -> Option<String> {
     if row.origin == Some(QueueOrigin::Daemon) && crate::cloud::peer_mailbox::train_parks::ready_wake(&row.source, &row.prompt) { return None; }
@@ -140,11 +140,11 @@ const WAKING_KIND_TAG: &str = "<cas-message-kind kind=\"";
 
 /// cas-922d: carry a local sender's `kind=ask|answer` on its row. Appended,
 /// so an answer that is a pure acknowledgement stays quiet.
-pub(crate) fn attach_waking_kind(message: &str, kind: &str) -> String {
+pub fn attach_waking_kind(message: &str, kind: &str) -> String {
     format!("{message}\n{WAKING_KIND_TAG}{kind}\"/>")
 }
 
-pub(crate) fn is_ask(prompt: &str) -> bool {
+pub fn is_ask(prompt: &str) -> bool {
     prompt.contains(&format!("{WAKING_KIND_TAG}ask\"/>"))
 }
 
@@ -176,7 +176,7 @@ fn wants_wake_text(prompt: &str) -> bool {
 
 /// A daemon-local legacy hold can remove a passenger after QueueSelect.
 /// Charge only the eligible sender pairs still represented in this handoff.
-pub(crate) fn filter_batch_senders(
+pub fn filter_batch_senders(
     senders: &mut Vec<String>, lead: &QueuedPrompt, passengers: &[QueuedPrompt],
     supervisor: &str, agents: &[cas_types::Agent], is_peer_copy: fn(&str) -> bool,
 ) {
@@ -185,7 +185,7 @@ pub(crate) fn filter_batch_senders(
     }));
 }
 
-pub(crate) fn open_ledger(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
+pub fn open_ledger(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
     let connection = Connection::open(cas.join("cas.db"))?;
     connection.busy_timeout(std::time::Duration::from_millis(50))?;
     connection.execute_batch("CREATE TABLE IF NOT EXISTS supervisor_message_wakes (
@@ -203,7 +203,7 @@ pub(crate) fn open_ledger(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> 
 /// One durable row per submitted turn, even if many messages travelled in it.
 /// Injection proves an attempted wake; transcript matching separately proves a
 /// started turn and its usage. Retrying the same handoff never consumes the cap twice.
-pub(crate) fn record_in(
+pub fn record_in(
     db: &Mutex<Connection>,
     lead: i64,
     recipient: &str,
@@ -224,7 +224,7 @@ pub(crate) fn record_in(
     Ok(())
 }
 
-pub(crate) fn record_started_in(
+pub fn record_started_in(
     db: &Mutex<Connection>, lead: i64, recipient: &str, at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let conn = db.lock().map_err(|_| anyhow::anyhow!("wake ledger lock poisoned"))?;
@@ -278,13 +278,13 @@ fn notify_held_sender(
 }
 
 /// QueueSelect's per-row revalidation and the batch data it hands to delivery.
-pub(crate) trait BatchFacts {
+pub trait BatchFacts {
     fn can_batch(&self, id: i64) -> bool;
     fn set_senders(&mut self, id: i64, senders: Vec<String>);
     fn set_batch(&mut self, id: i64, passengers: Vec<QueuedPrompt>, senders: Vec<String>);
 }
 
-pub(crate) struct SelectionServices {
+pub struct SelectionServices {
     pub open_queue: fn(&Path) -> anyhow::Result<Arc<dyn PromptQueueStore>>,
     pub open_ledger: fn(&Path) -> anyhow::Result<Arc<Mutex<Connection>>>,
     pub is_peer_copy: fn(&str) -> bool,
@@ -294,7 +294,7 @@ pub(crate) struct SelectionServices {
 /// batched here; envelopes requiring per-task revalidation retain their own row.
 /// Such action events still use the existing wake slot and pane safety gate.
 // gate[N-06 notice]: Directed-message burst wake
-pub(crate) fn schedule_selection(
+pub fn schedule_selection(
     cas: &Path,
     session: &str,
     supervisor: &str,
@@ -487,7 +487,7 @@ pub(crate) fn schedule_selection(
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Usage {
+pub struct Usage {
     input: u64,
     output: u64,
     started: Option<DateTime<Utc>>,
@@ -515,7 +515,7 @@ fn machine_turn_names(text: &str, id: i64, wake_names: fn(&str) -> Vec<i64>) -> 
 
 /// Bounded tail, read once per status call; unknown/truncated records stay
 /// unmeasured. Claude streaming copies share message.id and count once.
-fn transcript_usage(
+pub fn transcript_usage(
     path: &Path,
     ids: &HashSet<i64>,
     wake_names: fn(&str) -> Vec<i64>,
@@ -655,7 +655,7 @@ fn transcript_usage(
 /// Read-only diagnostic work is charged to the requesting MCP call, never the
 /// 100ms daemon loop. Persist completed measurements so unchanged turns are not
 /// scanned again. A missing harness artifact is explicitly unmeasured.
-pub(crate) fn collect_report(
+pub fn collect_report(
     cas: &Path,
     recipient: &str,
     db: Arc<Mutex<Connection>>,
@@ -723,7 +723,3 @@ pub(crate) fn collect_report(
             .unwrap_or_else(|| "unmeasured".into())
     ))
 }
-
-#[cfg(test)]
-#[path = "../tests/supervisor_state/supervisor_message_wakes.rs"]
-mod tests;

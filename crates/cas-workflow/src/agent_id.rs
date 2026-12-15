@@ -15,7 +15,7 @@ static MCP_FRONT_HARNESS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 /// Only the backend's validated private parent socket establishes this value.
 /// Request fields and inherited environment never override process ownership.
 #[cfg(unix)]
-pub(crate) fn bind_mcp_front_harness(pid: u32) -> anyhow::Result<()> {
+pub fn bind_mcp_front_harness(pid: u32) -> anyhow::Result<()> {
     if pid <= 1 || MCP_FRONT_HARNESS.set(pid).is_err() {
         anyhow::bail!("invalid or already bound MCP front harness");
     }
@@ -96,11 +96,11 @@ pub fn get_parent_of_pid(pid: u32) -> Option<u32> {
     fields.get(1)?.parse().ok()
 }
 
-pub(crate) use cas_runtime::process_liveness::process_commandline;
+pub use cas_runtime::process_liveness::process_commandline;
 #[cfg(unix)]
-pub(crate) use cas_runtime::process_liveness::process_executable;
+pub use cas_runtime::process_liveness::process_executable;
 #[cfg(target_os = "macos")]
-pub(crate) use cas_runtime::process_liveness::macos_bsd_info;
+pub use cas_runtime::process_liveness::macos_bsd_info;
 
 #[cfg(target_os = "macos")]
 pub fn get_parent_of_pid(pid: u32) -> Option<u32> {
@@ -253,7 +253,7 @@ pub fn get_cc_pid_for_mcp() -> u32 {
 /// This is only a process hint: the caller still verifies the registry's
 /// live PID/parent fingerprint and role through the canonical owner gate.
 #[cfg(unix)]
-pub(crate) fn get_harness_pid_for_cli() -> u32 {
+pub fn get_harness_pid_for_cli() -> u32 {
     let parent = std::os::unix::process::parent_id();
     let mut pid = parent;
     for _ in 0..32 {
@@ -269,7 +269,7 @@ pub(crate) fn get_harness_pid_for_cli() -> u32 {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn get_harness_pid_for_cli() -> u32 {
+pub fn get_harness_pid_for_cli() -> u32 {
     std::process::id()
 }
 
@@ -357,7 +357,7 @@ pub fn is_harness_process(_pid: u32) -> bool {
 }
 
 /// Shared name matcher for harness process detection (cas-3e56).
-pub(crate) fn comm_looks_like_harness(comm: &str) -> bool {
+pub fn comm_looks_like_harness(comm: &str) -> bool {
     let c = comm.to_ascii_lowercase();
     // Substring match: covers `claude`, `claude-code`, `grok`, full paths
     // already basenamed by callers, and `codex` / `codex-cli`.

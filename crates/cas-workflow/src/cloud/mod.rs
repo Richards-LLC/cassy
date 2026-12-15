@@ -29,7 +29,7 @@ pub use cas_cloud::*;
 /// (`syncer.is_available()`, `syncer.sync(...)`, etc.) resolve automatically. Downstream code
 /// referencing associated function paths (such as `CloudSyncer::is_available`) should migrate
 /// to closures (`|syncer| syncer.is_available()`) or `cas_cloud::CloudSyncer::<method>`.
-pub struct CloudSyncer(pub(crate) cas_cloud::CloudSyncer);
+pub struct CloudSyncer(pub cas_cloud::CloudSyncer);
 
 impl std::ops::Deref for CloudSyncer {
     type Target = cas_cloud::CloudSyncer;
@@ -40,9 +40,9 @@ impl std::ops::Deref for CloudSyncer {
 }
 
 /// Application services used by peer coordination.
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait CloudWorkflowHooks {
+pub trait CloudWorkflowHooks {
     fn is_slack_source(&self, source: &str) -> bool;
     fn truncate_str(&self, text: &str, max_len: usize) -> String;
     fn caller_prefix(&self) -> &'static str;
@@ -67,7 +67,7 @@ pub(crate) trait CloudWorkflowHooks {
     ) -> (Option<String>, u32);
 }
 
-pub(crate) mod shutdown;
+pub mod shutdown;
 pub mod peer_claims;
 pub mod crown;
 #[cfg(test)]

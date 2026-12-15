@@ -1,4 +1,14 @@
-use super::*;
+//! `supervisor_message_wakes` through the `cas` application: hooks and the factory queue.
+
+use crate::supervisor_message_wakes::*;
+use crate::store;
+use cas_store::PromptQueueStore;
+use chrono::{DateTime, Utc};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use crate::hooks::handlers::handlers_middle::factory_inbox::wake_named_ids;
 use crate::state_snapshot::host::wake_db as db;
 use crate::ui::factory::daemon::runtime::prompt_queue_jobs::QueueSelectRequest;
@@ -6,7 +16,7 @@ use crate::ui::factory::daemon::runtime::queue_and_events::{RowFacts, run_queue_
 use cas_store::QueueOrigin;
 
 fn transcript_usage(path: &Path, ids: &HashSet<i64>) -> anyhow::Result<HashMap<i64, Usage>> {
-    super::transcript_usage(path, ids, wake_named_ids)
+    crate::supervisor_message_wakes::transcript_usage(path, ids, wake_named_ids)
 }
 
 fn setup() -> (tempfile::TempDir, std::path::PathBuf, cas_types::Agent) {

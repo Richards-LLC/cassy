@@ -23,21 +23,21 @@ mod integration;
 mod lane;
 mod named;
 mod unknown;
-pub(crate) mod legacy;
+pub mod legacy;
 #[cfg(unix)]
-pub(crate) mod owner;
-pub(crate) mod parked;
+pub mod owner;
+pub mod parked;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod process_probe;
-pub(crate) mod retirement;
-pub(crate) mod scratch;
-pub(crate) use integration::TargetCacheHooks;
+pub mod retirement;
+pub mod scratch;
+pub use integration::TargetCacheHooks;
 pub use lane::LanePreviewRecord;
 
 const QUARANTINE_PREFIX: &str = ".cas-target-gc-";
 const MANAGED_BRANCH_PREFIXES: [&str; 2] = ["epic/", "release/"];
 const MANAGED_WORKTREE_PREFIXES: [&str; 2] = ["epic-", "release-"];
-pub(crate) const TERMINAL_RECLAIM_COMMAND: &str = "cas factory gc deep-reclaim --target <absolute-path>";
+pub const TERMINAL_RECLAIM_COMMAND: &str = "cas factory gc deep-reclaim --target <absolute-path>";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetCachePolicy {
@@ -201,7 +201,7 @@ pub fn capacity_status(
     capacity_status_with(repo_root, policy, crate::fs_space::fs_space)
 }
 
-pub(crate) fn capacity_status_with(
+pub fn capacity_status_with(
     root: &Path,
     policy: TargetCachePolicy,
     probe: impl FnOnce(&Path) -> io::Result<crate::fs_space::FsSpace>,
@@ -241,13 +241,13 @@ fn inspect_with_probe(
     )
 }
 
-pub(crate) fn inspect_until(cas_root: &Path, policy: TargetCachePolicy,
+pub fn inspect_until(cas_root: &Path, policy: TargetCachePolicy,
     known: &[PathBuf], live: &[PathBuf], deadline: Instant) -> io::Result<TargetCacheReport> {
     inspect_scoped_with_probe(cas_root, policy, known, live, true, false, capacity_status, Some(deadline), None)
 }
 
 /// Inspect one explicitly named retired worker target.
-pub(crate) fn inspect_named(
+pub fn inspect_named(
     cas_root: &Path,
     policy: TargetCachePolicy,
     path: &Path,
@@ -259,7 +259,7 @@ pub(crate) fn inspect_named(
 
 /// Admission reclaims verified relocated worker and resolved review targets. Keep full factory
 /// GC (previews, in-tree caches, traces and artifacts) an explicit operation.
-pub(crate) fn reclaim_scratch_for_admission(
+pub fn reclaim_scratch_for_admission(
     cas_root: &Path,
     policy: TargetCachePolicy,
     probe: impl Fn(&Path, TargetCachePolicy) -> io::Result<FilesystemCapacity>,
@@ -302,11 +302,11 @@ const IDLE_RECLAIM_SECS: u64 = 30 * 60;
 /// does not stop at the low watermark; the newest `retention_count` idle
 /// caches stay warm, and every ownership, lock and process guard of
 /// [`cleanup_selected`] still applies.
-pub(crate) fn reclaim_idle(cas_root: &Path) -> io::Result<TargetCacheReport> {
+pub fn reclaim_idle(cas_root: &Path) -> io::Result<TargetCacheReport> {
     reclaim_idle_at(cas_root, Path::new("/proc"))
 }
 
-pub(crate) fn reclaim_idle_at(cas_root: &Path, proc_root: &Path) -> io::Result<TargetCacheReport> {
+pub fn reclaim_idle_at(cas_root: &Path, proc_root: &Path) -> io::Result<TargetCacheReport> {
     let config = crate::config::Config::load(cas_root)
         .map_err(io::Error::other)?
         .factory();
@@ -577,7 +577,7 @@ pub fn cleanup_selected_with_opt_in(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn deep_reclaim_target(cas_root: &Path, target: &Path) -> io::Result<TargetCacheReport> {
+pub fn deep_reclaim_target(cas_root: &Path, target: &Path) -> io::Result<TargetCacheReport> {
     let config = crate::config::Config::load(cas_root).map_err(io::Error::other)?;
     let policy = TargetCachePolicy::from(config.factory());
     let agents = crate::store::open_agent_store(cas_root).map_err(io::Error::other)?;
@@ -1213,7 +1213,7 @@ fn list_validated_git_worktrees(repo_root: &Path) -> Vec<GitWorktreeCandidate> {
 /// Older factory checkouts can sit directly under .cas as well as worktrees/.
 /// A deleted Git common directory makes them invisible to `git worktree list`.
 /// Inventory only: missing Git metadata does not prove the checkout has no WIP.
-pub(crate) fn missing_gitdir_checkouts(
+pub fn missing_gitdir_checkouts(
     cas_root: &std::path::Path,
 ) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
     let mut found = Vec::new();
@@ -1814,7 +1814,7 @@ fn process_block_at(
 
 /// Private review directories use the same native process probe as retired
 /// worker output. Positive evidence and unavailable process inventory retain it.
-pub(crate) fn review_output_in_use(path: &Path, lease: &fs::File) -> bool {
+pub fn review_output_in_use(path: &Path, lease: &fs::File) -> bool {
     #[cfg(unix)]
     let descriptors = {
         use std::os::fd::AsRawFd;
@@ -1837,7 +1837,7 @@ pub(crate) fn review_output_in_use(path: &Path, lease: &fs::File) -> bool {
 
 /// A retention sweep shares one deadline across all native process probes.
 /// Unavailable or truncated evidence keeps the directory.
-pub(crate) fn review_output_in_use_until(path: &Path, lease: &fs::File, deadline: std::time::Instant) -> bool {
+pub fn review_output_in_use_until(path: &Path, lease: &fs::File, deadline: std::time::Instant) -> bool {
     std::time::Instant::now() >= deadline || review_output_in_use(path, lease)
 }
 
@@ -1896,7 +1896,7 @@ fn run_test_in_lsof_denied_child() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn macos_process_ids() -> io::Result<Vec<libc::pid_t>> {
+pub fn macos_process_ids() -> io::Result<Vec<libc::pid_t>> {
     let mut pids = vec![0 as libc::pid_t; 1024];
     loop {
         // SAFETY: the PID buffer is valid for the supplied byte length.

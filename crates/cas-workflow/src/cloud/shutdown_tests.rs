@@ -191,7 +191,7 @@ fn cas_4ac8_shutdown_health_footer() {
     // pin: operator-facing cleanup counts, named cause and retry/inspection actions.
     assert_eq!(
         format!("{pending}{expired}"),
-        include_str!("../../../docs/design/cli/cloud-shutdown.capture.txt")
+        include_str!("../../../../docs/design/cli/cloud-shutdown.capture.txt")
     );
 }
 

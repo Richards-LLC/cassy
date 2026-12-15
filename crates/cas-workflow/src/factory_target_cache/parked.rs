@@ -19,7 +19,7 @@ fn park_path(cas_root: &Path, worktree: &Path) -> PathBuf {
         .join(format!("{key}.json"))
 }
 
-pub(crate) fn resume(cas_root: &Path, worktree: &Path) -> io::Result<()> {
+pub fn resume(cas_root: &Path, worktree: &Path) -> io::Result<()> {
     match fs::remove_file(park_path(cas_root, worktree)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -47,7 +47,7 @@ fn identity(cas_root: &Path, worktree: &Path) -> Option<ParkedCache> {
 
 /// Called after the delivery parks/closes, never from the critical task write.
 /// It is safe to skip a contended cache; the next park retries the inventory.
-pub(crate) fn park(
+pub fn park(
     cas_root: &Path,
     worktree: &Path,
     retention: usize,

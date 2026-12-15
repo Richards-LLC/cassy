@@ -80,7 +80,7 @@ pub const META_SOURCE_CLAIMS: &str = "cloud_source_claims";
 
 /// GitHub issues and PRs share one numeric namespace, including their subpages.
 /// Other external refs (including no-code proof artifacts) are not ask claims.
-pub(crate) fn github_source_key(source: &str) -> Option<String> {
+pub fn github_source_key(source: &str) -> Option<String> {
     let url = url::Url::parse(source.trim()).ok()?;
     if url.scheme() != "https" || url.host_str()? != "github.com" || !url.username().is_empty() {
         return None;
@@ -110,7 +110,7 @@ pub(crate) fn github_source_key(source: &str) -> Option<String> {
 }
 
 /// Serialize concurrent source additions using the existing local claim fence.
-pub(crate) fn remember_source_claim(root: &Path, agent_id: &str, key: &str) -> Result<(), String> {
+pub fn remember_source_claim(root: &Path, agent_id: &str, key: &str) -> Result<(), String> {
     let _fence = lock_task_claim_release(root, &format!("source-owner-{agent_id}")).map_err(|error| error.to_string())?;
     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
     let mut agent = agents.get(agent_id).map_err(|error| error.to_string())?;
@@ -340,12 +340,12 @@ pub enum Acquire {
 
 /// Durable local SessionEnd evidence survives deletion of the registry row.
 #[derive(Clone)]
-pub(crate) struct RetiredLocalAgent {
+pub struct RetiredLocalAgent {
     pub name: String,
     pub ended_at: DateTime<Utc>,
 }
 
-pub(crate) fn retired_local_agents(cas_root: &Path) -> HashMap<String, RetiredLocalAgent> {
+pub fn retired_local_agents(cas_root: &Path) -> HashMap<String, RetiredLocalAgent> {
     let events = crate::store::open_event_store(cas_root).ok()
         .and_then(|store| store.list_by_type(crate::types::EventType::AgentShutdown, 2000).ok())
         .unwrap_or_default();
@@ -561,7 +561,7 @@ impl PeerClaims {
     /// If renewal fails, re-acquire and renew once within the same budget;
     /// only a confirmed renewal reports Claimed and supplies the snapshot.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn acquire_for_local_lease(
+    pub fn acquire_for_local_lease(
         &self, cas_root: &Path, task_id: &str, kind: ClaimKind,
         agent_id: &str, agent_name: &str, duration_secs: u32,
         is_local: &dyn Fn(&str) -> bool,
@@ -857,7 +857,7 @@ impl PeerClaims {
     /// Staffing a synced card moves its GitHub source, but never an
     /// independent card's claim or a teammate account's lock. The caller
     /// holds the source fence and has authenticated a live supervisor.
-    pub(crate) fn take_source_for_task(
+    pub fn take_source_for_task(
         &self, source: &str, task_id: &str, observed: &PeerHold,
         agent_id: &str, agent_name: &str, duration_secs: u32,
     ) -> Acquire {
@@ -1003,7 +1003,7 @@ impl PeerClaims {
     }
 
     /// Explicitly hand back a GitHub source, including its heartbeat registration.
-    pub(crate) fn release_source_for_handoff(
+    pub fn release_source_for_handoff(
         &self, root: &Path, agent_id: &str, key: &str,
     ) -> Result<bool, String> {
         let _fence = lock_task_claim_release(root, key).map_err(|error| error.to_string())?;
@@ -1151,7 +1151,7 @@ impl PeerClaims {
         self.coordinator(&lock.agent_id)?.release_expecting(&key, lock.epoch, lock.renewal_count)
     }
 
-    pub(crate) fn release_reset_holder(
+    pub fn release_reset_holder(
         &self, task_id: &str, name: &str, registered_ids: &HashSet<String>,
     ) -> Result<bool, CasError> {
         let claims = self.clone().with_budget(PeerBudget::default());
@@ -1503,11 +1503,11 @@ fn read_pending_claim_releases(cas_root: &Path) -> std::collections::BTreeMap<St
 /// this fence before the global records lock; the latter never spans Cloud.
 /// Keep the file persistent: a pre-generation-check caller can already have
 /// opened it, and unlinking would let that caller lock a detached inode.
-pub(crate) struct TaskClaimFence {
+pub struct TaskClaimFence {
     _file: std::fs::File,
 }
 
-pub(crate) fn lock_task_claim_release(cas_root: &Path, task_id: &str) -> std::io::Result<TaskClaimFence> {
+pub fn lock_task_claim_release(cas_root: &Path, task_id: &str) -> std::io::Result<TaskClaimFence> {
     lock_task_claim_release_with(cas_root, task_id, |_| {})
 }
 
@@ -1598,7 +1598,7 @@ pub fn release_task_claim_in_background(cas_root: &Path, task_id: &str) {
     let _ = release_task_claim_in_background_with(PeerClaims::for_project(cas_root), cas_root, task_id);
 }
 
-pub(crate) fn release_task_claim_in_background_with(
+pub fn release_task_claim_in_background_with(
     claims: Option<PeerClaims>,
     cas_root: &Path,
     task_id: &str,
@@ -1622,7 +1622,7 @@ pub(crate) fn release_task_claim_in_background_with(
 /// database. A task holding a live local lease again was started anew here,
 /// so its claim is the new holder's and the record is dropped unreleased;
 /// so is one older than a lease's lifetime, whose claim has run out.
-pub(crate) fn release_pending_task_claims(claims: &PeerClaims, cas_root: &Path) {
+pub fn release_pending_task_claims(claims: &PeerClaims, cas_root: &Path) {
     release_pending_task_claims_with(claims, cas_root, |_| {});
 }
 
@@ -1696,7 +1696,7 @@ pub async fn release_task_claim_off_runtime(cas_root: &Path, task_id: &str) {
     let _ = tokio::task::spawn_blocking(move || release_task_claim(&root, &id)).await;
 }
 
-pub(crate) fn release_retired_worker_claims(cas_root: &Path, retired: &[(String, Vec<String>)]) {
+pub fn release_retired_worker_claims(cas_root: &Path, retired: &[(String, Vec<String>)]) {
     if retired.is_empty() {
         return;
     }
@@ -1716,7 +1716,7 @@ pub(crate) fn release_retired_worker_claims(cas_root: &Path, retired: &[(String,
     }
 }
 
-pub(crate) async fn release_retired_worker_claims_off_runtime(
+pub async fn release_retired_worker_claims_off_runtime(
     cas_root: &Path, retired: Vec<(String, Vec<String>)>,
 ) {
     if !retired.is_empty() {

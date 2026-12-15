@@ -57,7 +57,7 @@ const NODE_TEST_REPORTER: &str = r#"export default async function* (source) {
 }
 "#;
 
-pub(crate) fn execute(cas_root: &Path, args: &[String], cwd: &Path, test_env: &[String]) -> Result<()> {
+pub fn execute(cas_root: &Path, args: &[String], cwd: &Path, test_env: &[String]) -> Result<()> {
     let invocation = invocation(args).context(SHAPE)?;
     if args.iter().any(|arg| arg == "-t" || arg.starts_with("--testNamePattern")) {
         eprintln!("Widening the caller's name filter to the capped changed-test selection");

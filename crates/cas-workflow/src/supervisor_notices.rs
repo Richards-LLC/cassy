@@ -10,7 +10,7 @@ use crate::store::{
     open_agent_store, open_prompt_queue_store, open_supervisor_queue_store, open_task_store,
 };
 
-pub(crate) trait NoticeHooks {
+pub trait NoticeHooks {
     const GATE_HOLD_QUEUED: &'static str;
     fn wake_daemon(&self, root: &Path);
     fn operator_blocker(&self, message: &str, summary: &str) -> serde_json::Result<String>;
@@ -22,7 +22,7 @@ pub(crate) trait NoticeHooks {
     fn cleanup_agent_leases(&self, root: &Path, agent: &str);
 }
 
-pub(crate) fn is_live(agent: &Agent) -> bool {
+pub fn is_live(agent: &Agent) -> bool {
     agent.role == AgentRole::Supervisor
         && agent.is_alive()
         && (chrono::Utc::now() - agent.last_heartbeat).num_seconds()
@@ -31,21 +31,21 @@ pub(crate) fn is_live(agent: &Agent) -> bool {
 
 /// A destination carries its own session, never the ended owner's session.
 #[derive(Debug, Clone)]
-pub(crate) struct Recipient {
+pub struct Recipient {
     pub id: String,
     pub name: String,
     pub session: Option<String>,
 }
 
 impl Recipient {
-    pub(crate) fn operator(session: &str) -> Self {
+    pub fn operator(session: &str) -> Self {
         Self {
             id: "operator".into(),
             name: "operator".into(),
             session: Some(session.to_string()),
         }
     }
-    pub(crate) fn agent(agent: &Agent) -> Self {
+    pub fn agent(agent: &Agent) -> Self {
         Self {
             id: agent.id.clone(),
             name: agent.name.clone(),
@@ -56,7 +56,7 @@ impl Recipient {
 
 /// Same-name successor, then project-local live peer, then operator. `owner`
 /// may be an id or name. All rows came from this project's own agent store.
-pub(crate) fn resolve(agents: &[Agent], owner: Option<&str>, session: Option<&str>) -> Recipient {
+pub fn resolve(agents: &[Agent], owner: Option<&str>, session: Option<&str>) -> Recipient {
     let former = agents
         .iter()
         .filter(|a| a.role == AgentRole::Supervisor)
@@ -94,7 +94,7 @@ pub(crate) fn resolve(agents: &[Agent], owner: Option<&str>, session: Option<&st
 /// successor. `None` when the owner is a supervisor this machine never
 /// registered, or the worker is a peer's: that machine sends its own copy
 /// (GH #2310). `fallback_session` serves a task with no recorded worker.
-pub(crate) fn delivery_recovery_recipient(
+pub fn delivery_recovery_recipient(
     root: &Path,
     task: &cas_types::Task,
     fallback_session: Option<&str>,
@@ -122,7 +122,7 @@ pub(crate) fn delivery_recovery_recipient(
 }
 
 /// Durably enqueue one CAS-authored action. A retry reuses both queue rows.
-pub(crate) fn enqueue(
+pub fn enqueue(
     root: &Path,
     recipient: &Recipient,
     kind: &str,
@@ -133,7 +133,7 @@ pub(crate) fn enqueue(
 }
 
 /// Machine-readable evidence for notices revalidated before delivery.
-pub(crate) fn enqueue_with_context(
+pub fn enqueue_with_context(
     root: &Path,
     recipient: &Recipient,
     kind: &str,
@@ -147,7 +147,7 @@ pub(crate) fn enqueue_with_context(
 
 /// cas-3e412: one notice per `occurrence` whoever the recipient is, so a
 /// supervisor restart or a re-resolved owner does not repeat it.
-pub(crate) fn enqueue_once(
+pub fn enqueue_once(
     root: &Path,
     recipient: &Recipient,
     kind: &str,
@@ -161,12 +161,12 @@ pub(crate) fn enqueue_once(
 
 /// cas-3e412: a merge outcome is reported once per (task, delivered tip,
 /// resulting status); a fail-then-land at one tip still reports the landing.
-pub(crate) fn merge_outcome_occurrence(task: &cas_types::Task) -> Option<String> {
+pub fn merge_outcome_occurrence(task: &cas_types::Task) -> Option<String> {
     let tip = task.deliverables.factory_branch_anchor.as_deref()?;
     Some(format!("{}:{tip}:{}", task.id, task.status))
 }
 
-pub(crate) fn hold_continues_automatically(reason: &str) -> bool {
+pub fn hold_continues_automatically(reason: &str) -> bool {
     matches!(
         reason,
         cas_types::CI_PENDING_RETRY_ARMED
@@ -181,7 +181,7 @@ pub(crate) fn hold_continues_automatically(reason: &str) -> bool {
 /// The one `merge_outcome` publisher: a manual merge that finished after its
 /// caller left, and a merge an approved verdict continued, landed or refused
 /// (GH #2365, GH #2837).
-pub(crate) fn publish_merge_outcome(
+pub fn publish_merge_outcome(
     root: &Path,
     owner: Option<&str>,
     detail: &str,
@@ -196,7 +196,7 @@ pub(crate) fn publish_merge_outcome(
 }
 
 /// Keep routing identity separate from the operator-facing summary.
-pub(crate) fn enqueue_with_summary(
+pub fn enqueue_with_summary(
     root: &Path,
     recipient: &Recipient,
     kind: &str,
@@ -209,7 +209,7 @@ pub(crate) fn enqueue_with_summary(
 }
 
 /// Exactly one notice per caller-owned `key`, whoever the recipient becomes.
-pub(crate) fn enqueue_keyed(
+pub fn enqueue_keyed(
     root: &Path,
     recipient: &Recipient,
     kind: &str,
@@ -271,7 +271,7 @@ fn enqueue_notice(
     Ok(())
 }
 
-pub(crate) fn operator_prompt(
+pub fn operator_prompt(
     message: &str,
     summary: &str,
 ) -> Result<String, crate::error::CasError> {
@@ -281,7 +281,7 @@ pub(crate) fn operator_prompt(
 /// Called by a daemon with a connected Commander, without network or discovery.
 /// Global idempotency admits one destination even if two daemons race. A crash
 /// before the stamps simply retries the same prompt row.
-pub(crate) fn adopt_operator_notices(
+pub fn adopt_operator_notices(
     root: &Path,
     session: &str,
 ) -> Result<(), crate::error::CasError> {
@@ -313,7 +313,7 @@ pub(crate) fn adopt_operator_notices(
 
 /// Explicit orphaning avoids assigning a peer new work without its acceptance.
 /// Queue the notice before clearing ownership or deleting the ending identity.
-pub(crate) fn orphan_epics(root: &Path, ending: &Agent) -> Result<(), crate::error::CasError> {
+pub fn orphan_epics(root: &Path, ending: &Agent) -> Result<(), crate::error::CasError> {
     if ending.role != AgentRole::Supervisor {
         return Ok(());
     }
@@ -383,14 +383,14 @@ pub(crate) fn orphan_epics(root: &Path, ending: &Agent) -> Result<(), crate::err
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReleaseNoticePhase {
+pub enum ReleaseNoticePhase {
     #[allow(dead_code)] // cas-61e0 sends it on publish.
     PostPublish,
     PostPublishFailed,
 }
 
 impl ReleaseNoticePhase {
-    pub(crate) fn kind(self) -> &'static str {
+    pub fn kind(self) -> &'static str {
         match self {
             Self::PostPublish => "release_post_publish",
             Self::PostPublishFailed => "release_post_publish_failed",
@@ -398,7 +398,7 @@ impl ReleaseNoticePhase {
     }
 }
 
-pub(crate) fn release_action(
+pub fn release_action(
     root: &Path,
     train: &cas_types::Task,
     phase: ReleaseNoticePhase,
@@ -408,7 +408,7 @@ pub(crate) fn release_action(
     release_action_with_context(root, train, phase, occurrence, detail, None)
 }
 
-pub(crate) fn release_action_with_context(
+pub fn release_action_with_context(
     root: &Path,
     train: &cas_types::Task,
     phase: ReleaseNoticePhase,
@@ -425,14 +425,14 @@ pub(crate) fn release_action_with_context(
 /// Only CAS-authored rows use this envelope; the daemon checks origin too.
 /// cas-5a84: every notice kind wakes. A kind allowlist here left merge_outcome
 /// out, so an idle supervisor heard of merges only when something else woke it.
-pub(crate) fn is_action_envelope(body: &str) -> bool {
+pub fn is_action_envelope(body: &str) -> bool {
     // Obsolete: one QA round per release, so a queued hourly row left by an
     // older daemon must not start another.
     parse_notice(body).is_some_and(|(kind, _)| kind != "qa_batch_overdue")
 }
 
 /// The kind and detail of a well-formed notice envelope.
-pub(crate) fn parse_notice(body: &str) -> Option<(&str, &str)> {
+pub fn parse_notice(body: &str) -> Option<(&str, &str)> {
     let (tag, detail) = body.split_once('\n')?;
     let kind = tag
         .strip_prefix("<cas-supervisor-notice kind=\"")
@@ -449,7 +449,7 @@ pub(crate) fn parse_notice(body: &str) -> Option<(&str, &str)> {
 }
 
 /// Called after a real focus change, from both the MCP and Commander facade.
-pub(crate) fn integration_overlap(
+pub fn integration_overlap(
     root: &Path,
     focused: &cas_types::Task,
     session: &str,
@@ -529,7 +529,7 @@ pub(crate) fn integration_overlap(
 /// The claim event already supplied the remote holder and its liveness. No
 /// additional discovery is done on a daemon tick or SessionEnd. HTTP is bounded
 /// by MAILBOX_TIMEOUT and runs on a blocking task, outside the factory loop.
-pub(crate) fn remote_focus_conflict(
+pub fn remote_focus_conflict(
     root: &Path,
     sender: &str,
     epic: &str,

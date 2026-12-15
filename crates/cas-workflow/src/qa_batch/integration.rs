@@ -3,22 +3,22 @@
 use cas_types::{Agent, Task, WorkTarget};
 use std::path::{Path, PathBuf};
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) enum DeliveryContent {
+pub enum DeliveryContent {
     Present,
     Dropped(Vec<String>),
     Unknown,
 }
 
-pub(crate) struct DeliveryRange<'a> {
+pub struct DeliveryRange<'a> {
     pub base: Option<&'a str>,
     pub anchor: &'a str,
     pub shipped: &'a str,
     pub task_id: &'a str,
 }
 
-pub(crate) trait DeliveryEvidence {
+pub trait DeliveryEvidence {
     type ReceiptWindow;
 
     fn owns_task(&self, task: &Task, root: &Path, project: Option<&str>) -> bool;
@@ -55,14 +55,14 @@ pub(crate) trait DeliveryEvidence {
     fn regenerated_tree(&self, repo: &Path, base: &str, source: &str) -> Result<String, String>;
 }
 
-pub(crate) trait ReportVerdict {
+pub trait ReportVerdict {
     fn covered(&self) -> bool;
     fn approved(&self) -> bool;
     fn retire_stale(self, root: &Path) -> Result<(), String>;
     fn recheck(&self, conn: &rusqlite::Connection, task: &Task) -> Result<(), &'static str>;
 }
 
-pub(crate) enum MemberClose {
+pub enum MemberClose {
     NotEligible,
     Closed { notice: String },
     AlreadyClosed,
@@ -70,12 +70,12 @@ pub(crate) enum MemberClose {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum DeliveryApproval {
+pub enum DeliveryApproval {
     Current,
     Legacy,
 }
 
-pub(crate) trait ReviewEvidence {
+pub trait ReviewEvidence {
     type Verdict: ReportVerdict;
     type CloseOutcome: Clone;
 
@@ -98,7 +98,7 @@ pub(crate) trait ReviewEvidence {
 }
 
 #[cfg(test)]
-pub(crate) trait BatchTestEvidence: ReviewEvidence {
+pub trait BatchTestEvidence: ReviewEvidence {
     type Candidate: serde::Serialize;
     type CycleStamp: serde::Serialize;
     type Preview: serde::Serialize;

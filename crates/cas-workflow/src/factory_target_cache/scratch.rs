@@ -1,18 +1,18 @@
 //! The same owner/lease protocol powers proof startup and factory GC.
 use super::*;
 
-pub(crate) fn render(cas_root: &Path, clean: bool) -> String {
+pub fn render(cas_root: &Path, clean: bool) -> String {
     render_until(cas_root, clean, None)
 }
 
-pub(crate) fn render_until(cas_root: &Path, clean: bool, deadline: Option<Instant>) -> String {
+pub fn render_until(cas_root: &Path, clean: bool, deadline: Option<Instant>) -> String {
     let Some(repo) = cas_root.parent() else {
         return "\nRelease scratch: unavailable (no project root; none deleted)\n".into();
     };
     let mut command = crate::bounded_process::Command::new("python3");
     command
         .arg("-c")
-        .arg(include_str!("../../../scripts/release_scratch.py"))
+        .arg(include_str!("../../../../scripts/release_scratch.py"))
         .args(release_scratch_args(cas_root, repo, clean));
     let result = if clean {
         command.output().map_err(|error| error.to_string())

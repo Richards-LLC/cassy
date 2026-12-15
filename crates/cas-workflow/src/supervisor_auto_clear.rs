@@ -24,14 +24,14 @@ use serde_json::Value;
 
 use crate::worker_lifecycle::Application;
 
-pub(crate) trait AutoClearHooks {
+pub trait AutoClearHooks {
     type Usage: Copy;
     fn occupancy(&self, usage: Self::Usage) -> (u64, Option<u64>);
     fn worker_states(&self, root: &Path, store: &dyn cas_store::AgentStore, session: Option<&str>, now: DateTime<Utc>)
         -> Result<Vec<(String, &'static str)>, String>;
 }
 
-pub(crate) const SOURCE: &str = "supervisor-auto-clear";
+pub const SOURCE: &str = "supervisor-auto-clear";
 const ROLE: &str = "supervisor";
 /// A turn read back from an old transcript is history, not a wake.
 const FRESH_MINUTES: i64 = 30;
@@ -75,7 +75,7 @@ struct State {
 }
 
 /// One newly recorded supervisor turn, as the scanner saw it.
-pub(crate) struct TurnEnd<'a> {
+pub struct TurnEnd<'a> {
     pub agent: &'a Agent,
     pub cli: cas_mux::SupervisorCli,
     pub factory_session: &'a str,
@@ -129,7 +129,7 @@ fn window_path(root: &Path, harness_session: &str) -> PathBuf {
 }
 
 /// Best effort: a read-only store only loses the window, not the statusline.
-pub(crate) fn record_harness_window(root: &Path, harness_session: &str, window: u64) {
+pub fn record_harness_window(root: &Path, harness_session: &str, window: u64) {
     if harness_window(root, harness_session) == Some(window) {
         return;
     }
@@ -139,11 +139,11 @@ pub(crate) fn record_harness_window(root: &Path, harness_session: &str, window: 
     }
 }
 
-pub(crate) fn harness_window(root: &Path, harness_session: &str) -> Option<u64> {
+pub fn harness_window(root: &Path, harness_session: &str) -> Option<u64> {
     std::fs::read_to_string(window_path(root, harness_session)).ok()?.trim().parse().ok()
 }
 
-pub(crate) fn context_budget(cap: u64, window: Option<u64>) -> u64 {
+pub fn context_budget(cap: u64, window: Option<u64>) -> u64 {
     window
         .filter(|window| *window > 0)
         .map_or(cap, |window| cap.min(window.saturating_mul(80) / 100))
@@ -422,7 +422,7 @@ fn save_handoff(root: &Path, agent: &Agent, state: &State) -> anyhow::Result<()>
 }
 
 /// Advance the state machine for one newly recorded supervisor turn.
-pub(crate) fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>) -> anyhow::Result<bool> {
+pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>) -> anyhow::Result<bool> {
     let mut state = load(root, &turn.agent.id)?;
     if state.as_ref().is_some_and(|s| {
         !s.latest_call || s.harness_session != turn.harness_session

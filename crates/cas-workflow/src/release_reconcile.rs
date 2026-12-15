@@ -11,7 +11,7 @@ use crate::qa_batch::{ReleaseInventory, ReleaseScope};
 
 tokio::task_local! { static RECONCILING: (); }
 
-pub(crate) fn active() -> bool {
+pub fn active() -> bool {
     RECONCILING.try_with(|_| ()).is_ok()
 }
 
@@ -20,7 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 // Keep the same member outcome type across the checkpoint, receipt and issue reconciler.
 type CassyMergeClose = <Application as ReleaseHooks>::MemberOutcome;
 
-pub(crate) trait ReleaseHooks {
+pub trait ReleaseHooks {
     type MemberOutcome;
     type Core;
 
@@ -43,7 +43,7 @@ pub(crate) trait ReleaseHooks {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ReconcileTrigger {
+pub enum ReconcileTrigger {
     Publish { tag: String },
     Promotion { pr: u64, merge_sha: String },
     Installed,
@@ -51,7 +51,7 @@ pub(crate) enum ReconcileTrigger {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct ReleaseReconcileReceipt {
+pub struct ReleaseReconcileReceipt {
     pub key: ReleaseOperationKey,
     #[serde(default)]
     pub reconciler_version: Option<String>,
@@ -75,7 +75,7 @@ pub(crate) struct ReleaseReconcileReceipt {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct ReleaseResidual {
+pub struct ReleaseResidual {
     pub task_id: String,
     pub gate: String,
     pub owner: String,
@@ -83,7 +83,7 @@ pub(crate) struct ReleaseResidual {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct ReleaseNoticeIntent {
+pub struct ReleaseNoticeIntent {
     pub key: String,
     pub recipient: String,
     pub fingerprint: String,
@@ -91,7 +91,7 @@ pub(crate) struct ReleaseNoticeIntent {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ParentOutcome {
+pub enum ParentOutcome {
     Closed,
     Pending {
         dispatch_id: String,
@@ -404,7 +404,7 @@ fn outcome_fingerprint(receipt: &ReleaseReconcileReceipt) -> Result<String> {
 /// Every trusted publish/promotion/recovery adapter uses this operation. The
 /// trigger identifies the event, while #2's validator owns proof authority.
 // gate[G-128 release]: Release reconciler closes shipped work keyed on the release SHA
-pub(crate) async fn reconcile_release(
+pub async fn reconcile_release(
     root: &Path,
     scope: &ReleaseScope,
     inventory: &ReleaseInventory,
@@ -437,13 +437,13 @@ pub(crate) async fn reconcile_release(
 }
 
 /// Preview the exact member decisions without operation, task, outbox or cache writes.
-pub(crate) fn preview_release(
+pub fn preview_release(
     root: &Path, repo: &Path, inventory: &ReleaseInventory,
 ) -> Result<BTreeMap<String, CassyMergeClose>> {
     crate::qa_batch::release_close::reconcile_members(root, repo, inventory, false, &mut |_, _| Ok(()))
 }
 
-pub(crate) fn final_tree(repo: &Path, sha: &str) -> Result<String> {
+pub fn final_tree(repo: &Path, sha: &str) -> Result<String> {
     let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--verify", &format!("{sha}^{{tree}}")])
         .current_dir(repo).output().map_err(|e| e.to_string())?;
@@ -453,7 +453,7 @@ pub(crate) fn final_tree(repo: &Path, sha: &str) -> Result<String> {
 
 /// The sole authoritative completed-operation lookup. Partial/held operations
 /// return None so backfill or promotion can resume them; JSON exports are derived.
-pub(crate) fn completed_operation(
+pub fn completed_operation(
     root: &Path,
     key: &ReleaseOperationKey,
 ) -> Result<Option<ReleaseReconcileReceipt>> {
@@ -464,7 +464,7 @@ pub(crate) fn completed_operation(
 /// one always; for the installer's publish and install triggers also a partial
 /// one a qualified pass finished (notice intent recorded). Its residuals are
 /// reported in the notice, not retried every tick; backfill and promotion still resume it.
-pub(crate) fn reusable_operation(
+pub fn reusable_operation(
     root: &Path,
     key: &ReleaseOperationKey,
     trigger: &ReconcileTrigger,
@@ -553,7 +553,7 @@ fn outcome_residuals(
 
 /// Validate portable artifact identity without interpreting a report as review
 /// approval. Ordinary no-code close still owns all verification/evidence gates.
-pub(crate) fn validate_no_code_proofs(
+pub fn validate_no_code_proofs(
     root: &Path,
     scope: &ReleaseScope,
     task_id: &str,

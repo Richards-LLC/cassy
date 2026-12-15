@@ -2,15 +2,15 @@
 //! Park shares the test receipt's input/ancestry validation; adapters run tests.
 use super::*;
 
-pub(crate) mod rust;
+pub mod rust;
 
-pub(crate) const REQUIRED_PASSES: u32 = 1;
+pub const REQUIRED_PASSES: u32 = 1;
 
 /// The OS lane CI's Rust jobs run on (`.github/workflows/lane.yml` runners).
-pub(crate) const LANE_CI_OS: &str = "linux";
+pub const LANE_CI_OS: &str = "linux";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Identity {
+pub struct Identity {
     pub path: String,
     pub name: String,
     /// The name is a parameterized title template (`it.each`): `%s`-style
@@ -25,12 +25,12 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
-    pub(crate) fn exact(path: impl Into<String>, name: impl Into<String>) -> Self {
+    pub fn exact(path: impl Into<String>, name: impl Into<String>) -> Self {
         Self { path: path.into(), name: name.into(), parameterized: false, environment_gated: false }
     }
 
     /// The runtime-name regex body (unanchored) this identity selects.
-    pub(crate) fn name_pattern(&self) -> String {
+    pub fn name_pattern(&self) -> String {
         if !self.parameterized {
             return regex::escape(&self.name);
         }
@@ -65,7 +65,7 @@ impl Identity {
 
     /// Whether a runtime test (repository-relative path, full name) is one
     /// this identity selects: the exact name, or any row of its template.
-    pub(crate) fn selects(&self, runtime: &Identity) -> bool {
+    pub fn selects(&self, runtime: &Identity) -> bool {
         self.path == runtime.path
             && if self.parameterized {
                 regex::Regex::new(&format!("^(?:{})$", self.name_pattern()))
@@ -77,7 +77,7 @@ impl Identity {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Proof {
+pub struct Proof {
     pub runner: String,
     #[serde(serialize_with = "serialize_changed_tests")]
     pub tests: Vec<Identity>,
@@ -130,7 +130,7 @@ fn records(cas_root: &Path, repo: &Path, head: &str) -> Result<Vec<(PathBuf, Che
     Ok(records)
 }
 
-pub(crate) fn missing(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<Identity> {
+pub fn missing(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<Identity> {
     if tests.is_empty() { return Vec::new(); }
     let covered = passing.records().iter()
         .filter_map(|(_, _, test)| test.stability.as_ref())
@@ -141,7 +141,7 @@ pub(crate) fn missing(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<Ide
 /// GH #2288: earlier five-pass proofs for these tests that this tip could not
 /// carry, each with the changed proof inputs that voided it (`None`: its head
 /// is not an ancestor, or the range is unreadable).
-pub(crate) fn invalidated(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<(String, Option<Vec<String>>)> {
+pub fn invalidated(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<(String, Option<Vec<String>>)> {
     let mut refused = passing.voided().iter()
         .filter(|(_, test, _)| test.stability.as_ref()
             .is_some_and(|proof| valid(proof) && proof.tests.iter().any(|test| tests.contains(test))))
@@ -168,7 +168,7 @@ pub(super) fn prior(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<Proof
 /// ref, or the name itself. A queued successor's stale local ref must not
 /// widen park's changed tests beyond what the runner (and the rebased
 /// delivery) really changed (cas-69a0).
-pub(crate) fn proof_base(repo: &Path, target: &str, head: &str) -> Result<String> {
+pub fn proof_base(repo: &Path, target: &str, head: &str) -> Result<String> {
     let mut best: Option<String> = None;
     let mut failure = None;
     for candidate in [format!("refs/remotes/origin/{target}"), format!("refs/heads/{target}"), target.to_owned()] {
@@ -193,7 +193,7 @@ pub(crate) fn proof_base(repo: &Path, target: &str, head: &str) -> Result<String
 /// the lane and unparseable intermediate commits never count; with delivery
 /// ranges, only lines blamed on the task's own commits count (foreign PR work
 /// on the same branch stays out).
-pub(crate) fn required(repo: &Path, head: &str, target: &str, paths: &[String],
+pub fn required(repo: &Path, head: &str, target: &str, paths: &[String],
     ranges: Option<&[(String, String)]>) -> Result<Vec<Identity>> {
     required_with_discovery(repo, head, target, paths, ranges, &mut rust::Discovery::default())
 }
@@ -234,7 +234,7 @@ fn delivery_commits(repo: &Path, ranges: &[(String, String)]) -> Result<BTreeSet
 
 /// Classify each touched input independently. An uncertain input widens;
 /// identified tests in other files still owe their normal stability proof.
-pub(crate) fn requirements(repo: &Path, head: &str, target: &str, paths: &[String],
+pub fn requirements(repo: &Path, head: &str, target: &str, paths: &[String],
     ranges: Option<&[(String, String)]>) -> Result<(Vec<Identity>, Vec<super::widened::Scope>)> {
     let mut tests = BTreeSet::new();
     let mut widened = BTreeSet::new();
@@ -273,7 +273,7 @@ pub(crate) fn requirements(repo: &Path, head: &str, target: &str, paths: &[Strin
 
 /// The command that proves these changed tests, one per runner (cas-1468).
 /// A file whose runner is unknown gets each valid form as its own command.
-pub(crate) fn rerun_commands(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Vec<String> {
+pub fn rerun_commands(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Vec<String> {
     let command = |runner: &str, files: &str| format!(
         "`cas factory worker-check --cas-root {} -- {runner} {files}`", cas_root.display());
     // Files group by runner and by the config that lists them: Jest (GH #2058),
@@ -328,7 +328,7 @@ pub(crate) fn rerun_commands(cas_root: &Path, repo: &Path, head: &str, tests: &[
 /// A failed rerun may not leave an earlier overlapping five-pass proof usable.
 /// Only the rerun tests lose credit: a receipt that also covered other tests
 /// keeps them under a receipt of their own (cas-69a0).
-pub(crate) fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Result<()> {
+pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Result<()> {
     if tests.is_empty() { return Ok(()); }
     for (path, record) in records(cas_root, repo, head)? {
         let Some(proof) = record.test.and_then(|test| test.stability) else { continue };
@@ -344,7 +344,7 @@ pub(crate) fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Iden
 
 /// Non-Rust adapters use the same envelope without claiming Rust crate proof.
 /// The caller holds the worker lane and capped admission through execution.
-pub(crate) fn record(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result<()> {
+pub fn record(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result<()> {
     if clean_head(repo)? != head || !valid(&proof) {
         bail!("STABILITY_PROOF_INVALID: clean exact tip and nonempty passing test identities required");
     }

@@ -17,7 +17,7 @@ use crate::account_registry::RootAccountHost;
 use crate::backlog_hygiene::TaskWorkflowHooks;
 
 /// Keep the watcher's run and borrowed transport types at the poll boundary.
-pub(crate) trait CiWorkflowHooks {
+pub trait CiWorkflowHooks {
     type Run;
     type Transport<'a>: ?Sized + 'a;
     type ShellGitPush;
@@ -40,14 +40,14 @@ type ShellGitPush = <RootAccountHost as CiWorkflowHooks>::ShellGitPush;
 const STATE_FILE: &str = "ci-deterministic.json";
 const LOCK_FILE: &str = "ci-deterministic.lock";
 /// Decision-note marker on the diagnose task that lifts the hold.
-pub(crate) const OVERRIDE_MARKER: &str = "CI HOLD OVERRIDE:";
+pub const OVERRIDE_MARKER: &str = "CI HOLD OVERRIDE:";
 const ERROR_CAP: usize = 300;
 
 /// What a failed run failed on: the failing test files (jest/vitest `FAIL
 /// <file>`) or Rust test names, and the first error line. The default, with no
 /// files, stands for a red whose log names no failing test; it matches nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Signature {
+pub struct Signature {
     pub files: Vec<String>,
     pub first_error: Option<String>,
 }
@@ -55,7 +55,7 @@ pub(crate) struct Signature {
 impl Signature {
     /// `None` when the log names no failing test: a bare exit code or a
     /// runner error is not evidence of the same failure twice.
-    pub(crate) fn from_log(log: &str) -> Option<Self> {
+    pub fn from_log(log: &str) -> Option<Self> {
         let lines: Vec<String> = log.lines().map(RootAccountHost::log_text).collect();
         let mut files: BTreeSet<String> = RootAccountHost::failing_tests(log).collect();
         for line in &lines {
@@ -111,7 +111,7 @@ struct FailedRun {
 /// A held branch. `run_ids` are the identical red runs reruns may not repeat;
 /// `fixes` are the source commits admitted as its fix, whose merge releases it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Hold {
+pub struct Hold {
     pub branch: String,
     pub signature: Signature,
     pub run_ids: Vec<u64>,
@@ -162,7 +162,7 @@ fn normalize(branch: &str) -> &str {
 /// default branch, the configured integration branch and `epic/` branches. A
 /// worker's own `factory/` lane is excluded: its pushes are its owner's fix
 /// attempts and the red-lane relay already routes them.
-pub(crate) fn observe(cas_dir: &Path, session_name: &str, transport: &CiTransport<'_>, runs: &[CiRun]) {
+pub fn observe(cas_dir: &Path, session_name: &str, transport: &CiTransport<'_>, runs: &[CiRun]) {
     let shared: Vec<String> = [RootAccountHost::integration_branch(cas_dir), RootAccountHost::resolve_default_branch(cas_dir).ok()]
         .into_iter()
         .flatten()
@@ -332,7 +332,7 @@ fn wake_supervisor(cas_dir: &Path, session_name: &str, hold: &Hold, previous: &F
 /// No readable diagnose task means no way out, so the hold fails open. Only a
 /// decision note the notes tool stamped as a live supervisor's overrides; the
 /// note text itself anyone can write.
-pub(crate) fn active_hold(cas_dir: &Path, branch: &str) -> Option<Hold> {
+pub fn active_hold(cas_dir: &Path, branch: &str) -> Option<Hold> {
     let branch = normalize(branch);
     let hold = read_state(cas_dir).entries.into_iter().filter_map(|entry| entry.hold).find(|hold| hold.branch == branch)?;
     let task = crate::store::open_task_store(cas_dir).ok()?.get(&hold.diagnose_task).ok()?;
@@ -348,7 +348,7 @@ pub(crate) fn active_hold(cas_dir: &Path, branch: &str) -> Option<Hold> {
 
 /// Lift every hold that admitted `source_sha` as its fix, once that commit's
 /// merge is published or its PR is seen merged.
-pub(crate) fn release_fix(cas_dir: &Path, source_sha: &str) {
+pub fn release_fix(cas_dir: &Path, source_sha: &str) {
     let fixed = |hold: &Hold| hold.fixes.iter().any(|fix| fix == source_sha);
     if !read_state(cas_dir).entries.iter().filter_map(|entry| entry.hold.as_ref()).any(fixed) {
         return;
@@ -366,7 +366,7 @@ pub(crate) fn release_fix(cas_dir: &Path, source_sha: &str) {
 /// diagnose task, or one whose diff touches a failing file, is the fix: its
 /// source commit is admitted and returned, and lifts the hold only through
 /// [`release_fix`] once its merge lands. CI or a later gate may still refuse it.
-pub(crate) fn merge_admission(
+pub fn merge_admission(
     cas_dir: &Path,
     repo: &Path,
     target: &str,
@@ -419,7 +419,7 @@ const REPEATS: &str = "Another push or rerun will fail the same way.";
 /// G-179 for a shell `git push` that writes a held branch of the CI-watched
 /// repository, or a `gh run rerun` of a held run. While a hold is active, a
 /// push the guard cannot judge is refused too.
-pub(crate) fn shell_refusal(cas_dir: &Path, cwd: &Path, command: &str) -> Option<String> {
+pub fn shell_refusal(cas_dir: &Path, cwd: &Path, command: &str) -> Option<String> {
     let holds: Vec<Hold> = read_state(cas_dir).entries.into_iter()
         .filter_map(|entry| active_hold(cas_dir, &entry.hold?.branch))
         .collect();
@@ -524,7 +524,7 @@ fn identity(url: &str) -> String {
 }
 
 #[cfg(test)]
-pub(crate) use tests::Logs;
+pub use tests::Logs;
 
 #[cfg(test)]
 #[path = "deterministic_red_tests.rs"]

@@ -3,11 +3,11 @@
 use super::integration::{DeliveryApproval, MemberClose, ReportVerdict};
 use super::*;
 
-pub(crate) type CassyMergeClose = <Application as ReviewEvidence>::CloseOutcome;
+pub type CassyMergeClose = <Application as ReviewEvidence>::CloseOutcome;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ReleaseTransformations {
+pub struct ReleaseTransformations {
     pub project_id: String,
     pub release_id: String,
     pub reviewed_sha: String,
@@ -17,7 +17,7 @@ pub(crate) struct ReleaseTransformations {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ReleasePathTransformation {
+pub struct ReleasePathTransformation {
     pub path: String,
     pub input_blobs: Vec<String>,
     pub output_blob: String,
@@ -28,7 +28,7 @@ pub(crate) struct ReleasePathTransformation {
 }
 
 #[derive(Clone)]
-pub(crate) struct ReleaseClose {
+pub struct ReleaseClose {
     root: PathBuf,
     repo: PathBuf,
     pub inventory: ReleaseInventory,
@@ -49,7 +49,7 @@ impl ReleaseClose {
     /// other shipped facts or make the release appear successfully finalized.
     // gate-audit[author_override]: selector Revalidates the release-bound evidence issued under G-116; replay does not mint a new author override.
 // gate-audit[release_author_waiver]: selector Revalidates previously issued release verdict evidence; no new author approval is issued.
-pub(crate) fn prepare(
+pub fn prepare(
         root: &Path,
         repo: &Path,
         inventory: &ReleaseInventory,
@@ -74,7 +74,7 @@ pub(crate) fn prepare(
 
     /// Existing receipt callbacks already validate receipt binding. Keep their
     /// fixed reviewed commit even when no inventory adapter called them yet.
-    pub(crate) fn for_receipt(
+    pub fn for_receipt(
         root: &Path,
         repo: &Path,
         task: &Task,
@@ -126,11 +126,11 @@ pub(crate) fn prepare(
         }
     }
 
-    pub(crate) fn member_error(&self, id: &str) -> Option<&str> {
+    pub fn member_error(&self, id: &str) -> Option<&str> {
         self.member_errors.get(id).map(String::as_str)
     }
 
-    pub(crate) fn ledger_reverts(&self, id: &str, anchor: Option<&str>) -> bool {
+    pub fn ledger_reverts(&self, id: &str, anchor: Option<&str>) -> bool {
         self.reviews.iter().any(|(receipt, body)| {
             receipt.task_heads.get(id).is_some_and(|head| anchor.is_none_or(|anchor| head == anchor))
                 && ledger_marks_reverted(body, id)
@@ -141,14 +141,14 @@ pub(crate) fn prepare(
     /// this delivery, recorded as a NOT A ROUTE row of the release review
     /// ledger bound to the delivery's reviewed head. It is only a claim here:
     /// the caller validates it against the commits with the same check G-56 uses.
-    pub(crate) fn reviewed_drop(&self, id: &str, anchor: Option<&str>) -> Option<String> {
+    pub fn reviewed_drop(&self, id: &str, anchor: Option<&str>) -> Option<String> {
         self.reviews.iter().find_map(|(receipt, body)| {
             receipt.task_heads.get(id).filter(|head| anchor.is_none_or(|anchor| *head == anchor))?;
             reviewed_drop_in_body(body, id)
         })
     }
 
-    pub(crate) async fn scope<F: std::future::Future>(self, future: F) -> F::Output {
+    pub async fn scope<F: std::future::Future>(self, future: F) -> F::Output {
         CURRENT.scope(self, future).await
     }
 
@@ -217,7 +217,7 @@ fn ledger_marks_reverted(body: &str, id: &str) -> bool {
     })
 }
 
-pub(crate) fn parse_manifest(body: &str) -> Result<Option<ReleaseTransformations>, String> {
+pub fn parse_manifest(body: &str) -> Result<Option<ReleaseTransformations>, String> {
     let marker = "```cassy-release-transformations\n";
     let mut blocks = body.split(marker);
     blocks.next();
@@ -250,7 +250,7 @@ fn proof_matches(proof: &ReleaseProofRef, receipt: &QaBatchReceipt) -> bool {
 }
 
 /// Validate before the close's own bookkeeping changes its optimistic token.
-pub(crate) fn validate_task(root: &Path, task: &Task) -> Result<(), String> {
+pub fn validate_task(root: &Path, task: &Task) -> Result<(), String> {
     CURRENT
         .try_with(|context| {
             if context.root != root {
@@ -292,7 +292,7 @@ pub(crate) fn validate_task(root: &Path, task: &Task) -> Result<(), String> {
         .unwrap_or(Ok(()))
 }
 
-pub(crate) fn target(root: &Path, task_id: &str) -> Option<String> {
+pub fn target(root: &Path, task_id: &str) -> Option<String> {
     CURRENT
         .try_with(|context| {
             (context.root == root && (context.delivery(task_id).is_some() || context.parent.as_ref().is_some_and(|p| p.task_id == task_id)))
@@ -302,7 +302,7 @@ pub(crate) fn target(root: &Path, task_id: &str) -> Option<String> {
         .flatten()
 }
 
-pub(crate) fn binding_note(root: &Path, task_id: &str) -> Option<String> {
+pub fn binding_note(root: &Path, task_id: &str) -> Option<String> {
     CURRENT.try_with(|context| {
         (context.root == root && (context.delivery(task_id).is_some() || context.parent.as_ref().is_some_and(|p| p.task_id == task_id))).then(|| format!(
             "Release {}: close evidence fixed at {}; reviewed candidate {}; proof artifacts: {}.",
@@ -313,7 +313,7 @@ pub(crate) fn binding_note(root: &Path, task_id: &str) -> Option<String> {
     }).ok().flatten()
 }
 
-pub(crate) fn receipt_allowed(root: &Path, task: &Task, receipt: &QaBatchReceipt) -> bool {
+pub fn receipt_allowed(root: &Path, task: &Task, receipt: &QaBatchReceipt) -> bool {
     CURRENT
         .try_with(|context| {
             if !context.strict_proofs {
@@ -351,7 +351,7 @@ fn same_repo(repo: &Path, expected: &Path) -> bool {
     matches!((key(repo), key(expected)), (Some(a), Some(b)) if a == b)
 }
 
-pub(crate) fn delivery_base(repo: &Path, anchor: &str, target: &str) -> Option<String> {
+pub fn delivery_base(repo: &Path, anchor: &str, target: &str) -> Option<String> {
     CURRENT
         .try_with(|context| {
             (target == context.inventory.scope.final_release_sha && same_repo(repo, &context.repo))
@@ -371,7 +371,7 @@ pub(crate) fn delivery_base(repo: &Path, anchor: &str, target: &str) -> Option<S
 
 /// Apply only the release review's explicit path receipts. Sources and deletions
 /// cannot borrow a generated-view name, an old output, or a tag's authority.
-pub(crate) fn transformed_paths(
+pub fn transformed_paths(
     repo: &Path,
     anchor: &str,
     target: &str,
@@ -472,7 +472,7 @@ fn transformation_matches(
 /// scaffold and this validator share one type.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct EpicManifest {
+pub struct EpicManifest {
     pub project_id: String,
     pub release_id: String,
     pub reviewed_sha: String,
@@ -482,7 +482,7 @@ pub(crate) struct EpicManifest {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct EpicAcceptance {
+pub struct EpicAcceptance {
     pub task_id: String,
     pub generation: String,
     pub child_ids: Vec<String>,
@@ -491,7 +491,7 @@ pub(crate) struct EpicAcceptance {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum EpicPass { Pass }
+pub enum EpicPass { Pass }
 
 #[derive(Clone)]
 struct ParentReleaseEvidence {
@@ -529,7 +529,7 @@ impl ReleaseClose {
     /// Extend the already validated release context with explicit parent review.
     /// An absent/mismatched block grants no review authority and queues the
     /// ordinary epic verifier; it never turns prose or shipping into acceptance.
-    pub(crate) async fn for_parent(self, task: &Task, children: &[Task]) -> Result<Self, String> {
+    pub async fn for_parent(self, task: &Task, children: &[Task]) -> Result<Self, String> {
         self.for_parent_with(&Application, task, children).await
     }
 
@@ -625,15 +625,15 @@ impl ReleaseClose {
     }
 }
 
-pub(crate) fn parent_review(root: &Path, id: &str) -> Option<String> {
+pub fn parent_review(root: &Path, id: &str) -> Option<String> {
     CURRENT.try_with(|c| (c.root == root).then(|| c.parent.as_ref().filter(|p| p.task_id == id).and_then(|p| p.review.clone())).flatten()).ok().flatten()
 }
 
-pub(crate) fn parent_integration(root: &Path, id: &str) -> Option<String> {
+pub fn parent_integration(root: &Path, id: &str) -> Option<String> {
     CURRENT.try_with(|c| (c.root == root).then(|| c.parent.as_ref().filter(|p| p.task_id == id).and_then(|p| p.integration.clone())).flatten()).ok().flatten()
 }
 
-pub(crate) fn parent_authority(root: &Path, id: &str) -> Option<String> {
+pub fn parent_authority(root: &Path, id: &str) -> Option<String> {
     CURRENT.try_with(|c| {
         (c.root == root && c.parent.as_ref().is_some_and(|p| p.task_id == id)).then(|| {
             let scope = &c.inventory.scope;
@@ -644,7 +644,7 @@ pub(crate) fn parent_authority(root: &Path, id: &str) -> Option<String> {
     }).ok().and_then(Result::ok).flatten()
 }
 
-pub(crate) fn revalidate_parent_children(root: &Path, id: &str) -> Result<(), String> {
+pub fn revalidate_parent_children(root: &Path, id: &str) -> Result<(), String> {
     CURRENT.try_with(|c| {
         if c.root != root { return Ok(()); }
         c.parent.as_ref().filter(|p| p.task_id == id).map(|p| p.validate_children(root)).unwrap_or(Ok(()))
@@ -654,7 +654,7 @@ pub(crate) fn revalidate_parent_children(root: &Path, id: &str) -> Result<(), St
 
 /// A later independent parent review can satisfy only the exact task-only
 /// dispatch at this release SHA. A foreign/newer proof cycle keeps its gate.
-pub(crate) fn parent_dispatch_covered(root: &Path, id: &str) -> bool {
+pub fn parent_dispatch_covered(root: &Path, id: &str) -> bool {
     CURRENT.try_with(|c| {
         c.root == root && c.parent.as_ref().is_some_and(|p| p.task_id == id && p.review.is_some())
             && cas_store::get_latest_verification_dispatch(root, id).is_ok_and(|dispatch| dispatch.is_none_or(|d| {
@@ -667,16 +667,16 @@ pub(crate) fn parent_dispatch_covered(root: &Path, id: &str) -> bool {
 /// Open an existing store without schema initialization, sync repair or cache writes.
 /// A read-only WAL reader keeps normal locking and may create absent `-shm`/`-wal`
 /// sidecars; existing bytes are never changed (GH #1859).
-pub(crate) fn read_connection(root: &Path) -> Result<rusqlite::Connection, String> {
+pub fn read_connection(root: &Path) -> Result<rusqlite::Connection, String> {
     rusqlite::Connection::open_with_flags(root.join("cas.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())
 }
 
-pub(crate) fn read_tasks(root: &Path) -> Result<cas_store::SqliteTaskStore, String> {
+pub fn read_tasks(root: &Path) -> Result<cas_store::SqliteTaskStore, String> {
     Ok(cas_store::SqliteTaskStore::with_connection(std::sync::Arc::new(std::sync::Mutex::new(read_connection(root)?))))
 }
 
-pub(crate) fn read_receipts(root: &Path, project: &str) -> Result<Vec<QaBatchReceipt>, String> {
+pub fn read_receipts(root: &Path, project: &str) -> Result<Vec<QaBatchReceipt>, String> {
     let conn = read_connection(root)?;
     if !conn.table_exists(None, "qa_batch_receipts").map_err(|e| e.to_string())? { return Ok(vec![]); }
     let mut stmt = conn.prepare("SELECT receipt_json FROM qa_batch_receipts WHERE project_id=? ORDER BY recorded_at DESC, id DESC")
@@ -687,7 +687,7 @@ pub(crate) fn read_receipts(root: &Path, project: &str) -> Result<Vec<QaBatchRec
 
 /// Read local or synced portable metadata without initializing the artifact
 /// ledger or fetching bytes into the cache. Revocation wins over synced notes.
-pub(crate) fn read_artifact(root: &Path, id: &str) -> Result<cas_store::PublishedArtifact, String> {
+pub fn read_artifact(root: &Path, id: &str) -> Result<cas_store::PublishedArtifact, String> {
     use cas_store::TaskStore;
     use rusqlite::OptionalExtension;
     let conn = read_connection(root)?;
@@ -737,7 +737,7 @@ pub(super) fn carried_approval(task: &Task, anchor: &str) -> bool {
 }
 
 /// Preview and apply share every decision; only the guarded close write differs.
-pub(crate) fn reconcile_members(
+pub fn reconcile_members(
     root: &Path, repo: &Path, inventory: &ReleaseInventory, write: bool,
     checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<(), String>,
 ) -> Result<BTreeMap<String, CassyMergeClose>, String> {

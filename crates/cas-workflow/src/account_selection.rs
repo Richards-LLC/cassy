@@ -7,18 +7,18 @@ use chrono::{DateTime, Utc};
 use std::path::Path;
 
 /// Shared wording for the login-state exclusion already shown by picker labels.
-pub(crate) const LOGIN_UNAVAILABLE_REASON: &str = "not logged in or login unknown";
+pub const LOGIN_UNAVAILABLE_REASON: &str = "not logged in or login unknown";
 
-pub(crate) const EXHAUSTION_MARKER: &str = ".cas-launch-exhausted-until";
+pub const EXHAUSTION_MARKER: &str = ".cas-launch-exhausted-until";
 
-pub(crate) fn mark_exhausted(folder: &Path, now: DateTime<Utc>) -> anyhow::Result<()> {
+pub fn mark_exhausted(folder: &Path, now: DateTime<Utc>) -> anyhow::Result<()> {
     cas_runtime::fs_stamp::atomic_write(
         &folder.join(EXHAUSTION_MARKER),
         &(now + chrono::Duration::hours(1)).to_rfc3339(),
     )
 }
 
-pub(crate) fn exhausted_until(folder: &Path) -> Option<DateTime<Utc>> {
+pub fn exhausted_until(folder: &Path) -> Option<DateTime<Utc>> {
     std::fs::read_to_string(folder.join(EXHAUSTION_MARKER)).ok()?.parse().ok()
 }
 
@@ -33,25 +33,25 @@ pub struct Selection<'a> {
     pub recommended: Option<Recommendation<'a>>,
     /// Each excluded account and the reason automatic selection cannot use it.
     pub excluded: Vec<(&'a Account, String)>,
-    pub(crate) exhausted: Vec<&'a Account>,
+    pub exhausted: Vec<&'a Account>,
 }
 
 impl Selection<'_> {
-    pub(crate) fn all_exhausted(&self) -> bool {
+    pub fn all_exhausted(&self) -> bool {
         !self.exhausted.is_empty() && self.excluded.iter().all(|(account, _)| {
             account.flags.disabled || account.flags.duplicate_of.is_some()
                 || self.exhausted.iter().any(|full| full.folder == account.folder)
         }) && self.recommended.is_none()
     }
 
-    pub(crate) fn excluded_notice(&self, now: DateTime<Utc>) -> String {
+    pub fn excluded_notice(&self, now: DateTime<Utc>) -> String {
         self.excluded.iter()
             .filter(|(account, _)| account.flags.duplicate_of.is_none())
             .map(|(account, why)| format!("{}: {why}{}", account.folder.display(), evidence(account, now)))
             .collect::<Vec<_>>().join("; ")
     }
 
-    pub(crate) fn exhausted_folder(&self, folder: &Path, now: DateTime<Utc>) -> bool {
+    pub fn exhausted_folder(&self, folder: &Path, now: DateTime<Utc>) -> bool {
         if exhausted_until(folder).is_some_and(|until| until > now) {
             return true;
         }
@@ -67,7 +67,7 @@ impl Selection<'_> {
     }
 }
 
-pub(crate) fn evidence(account: &Account, now: DateTime<Utc>) -> String {
+pub fn evidence(account: &Account, now: DateTime<Utc>) -> String {
     if account.flags.disabled {
         return String::new();
     }
@@ -99,7 +99,7 @@ pub(crate) fn evidence(account: &Account, now: DateTime<Utc>) -> String {
 }
 
 /// A reading's age in one unit: `45s`, `12m`, `3h`, `2d`.
-pub(crate) fn age(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+pub fn age(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let seconds = now.signed_duration_since(at).num_seconds();
     match seconds {
         ..0 => "future".to_string(),
@@ -387,11 +387,11 @@ pub fn load_policy(cas_root: Option<&std::path::Path>) -> AccountsConfig {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use crate::account_registry::{AccountFlags, UsageWindow};
 
-    pub(crate) fn row(
+    pub fn row(
         provider: Provider,
         name: &str,
         hours: i64,

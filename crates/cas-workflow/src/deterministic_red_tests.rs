@@ -6,11 +6,11 @@ use super::RootAccountHost as ci_watch;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-const FIRST: &str = include_str!("../tests/fixtures/ci_deterministic/pr-gate-47416508714.log");
-const LATER: &str = include_str!("../tests/fixtures/ci_deterministic/pr-gate-47428859503.log");
+const FIRST: &str = include_str!("../../../cas-cli/tests/fixtures/ci_deterministic/pr-gate-47416508714.log");
+const LATER: &str = include_str!("../../../cas-cli/tests/fixtures/ci_deterministic/pr-gate-47428859503.log");
 const BRANCH: &str = "epic/epic-agency-mode-roster-opportunities-brief-assess-cas-e1da";
 
-pub(crate) struct Logs(pub(crate) HashMap<u64, String>);
+pub struct Logs(pub HashMap<u64, String>);
 
 type DeliveryPrObservation = <RootAccountHost as CiWorkflowHooks>::DeliveryPrObservation;
 

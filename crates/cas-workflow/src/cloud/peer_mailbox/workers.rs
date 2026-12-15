@@ -7,7 +7,7 @@ use crate::cloud::{CloudConfig, CloudCoordinator, peers, peers_detail};
 use crate::types::{Agent, AgentStatus, LeaseStatus, TaskType};
 use super::*;
 
-pub(crate) struct WorkerDirectory {
+pub struct WorkerDirectory {
     workers: Vec<peers_detail::PeerWorkerRef>,
     owners: BTreeMap<String, BTreeSet<String>>,
     agents: Vec<crate::cloud::AgentInfo>,
@@ -16,7 +16,7 @@ pub(crate) struct WorkerDirectory {
 }
 
 impl WorkerDirectory {
-    pub(crate) fn load(root: &Path, caller: &str) -> Result<Self, String> {
+    pub fn load(root: &Path, caller: &str) -> Result<Self, String> {
         let repo = crate::cloud::resolve_canonical_id(root).ok_or("project has no canonical id")?;
         let aliases = crate::cloud::project_aliases_from_config_toml(root);
         let coordinator = CloudCoordinator::new(CloudConfig::load_from_cas_dir(root).map_err(|e| e.to_string())?)
@@ -76,7 +76,7 @@ impl WorkerDirectory {
         Ok(Self { workers, owners, agents, claims: locks, epics })
     }
 
-    pub(crate) fn matches_local(&self, local: &Agent) -> bool {
+    pub fn matches_local(&self, local: &Agent) -> bool {
         matches!(local.status, AgentStatus::Active | AgentStatus::Idle)
             && self.workers.iter().any(|worker| worker.agent_id == local.id
                 && worker.name == local.name
@@ -85,26 +85,26 @@ impl WorkerDirectory {
     }
 
     /// Lifecycle authority survives a released claim, but never an owner-generation change.
-    pub(crate) fn owner_of(&self, owner: &str, worker: &str) -> bool {
+    pub fn owner_of(&self, owner: &str, worker: &str) -> bool {
         self.owners.get(worker).is_some_and(|ids| ids.contains(owner))
     }
 
-    pub(crate) fn owner_message(&self, message: &ClaimedPeerMessage, worker: &str) -> bool {
+    pub fn owner_message(&self, message: &ClaimedPeerMessage, worker: &str) -> bool {
         self.owner_of(&message.sender_agent_id, worker) && self.sender_matches(message)
     }
 
-    pub(crate) fn sender_matches(&self, message: &ClaimedPeerMessage) -> bool {
+    pub fn sender_matches(&self, message: &ClaimedPeerMessage) -> bool {
         self.agents.iter().any(|agent| agent.id == message.sender_agent_id
             && agent.machine_id == message.sender_machine_id
             && agent.metadata.get(peers::META_FACTORY_SESSION) == message.sender_session.as_ref())
     }
 
-    pub(crate) fn claimed(&self, project: &str, task: &str) -> bool {
+    pub fn claimed(&self, project: &str, task: &str) -> bool {
         let key = crate::cloud::peer_claims::claim_key(project, task);
         self.claims.iter().any(|claim| claim.expires_at > Utc::now() && (claim.task_id == task || claim.task_id == key))
     }
 
-    pub(crate) fn resolve(&self, target: &str) -> Result<Option<&peers_detail::PeerWorkerRef>, String> {
+    pub fn resolve(&self, target: &str) -> Result<Option<&peers_detail::PeerWorkerRef>, String> {
         let found = self.workers.iter().filter(|worker| worker.matches(target)).collect::<Vec<_>>();
         match found.as_slice() {
             [] => Ok(None),
@@ -113,13 +113,13 @@ impl WorkerDirectory {
         }
     }
 
-    pub(crate) fn pair(&self, sender: &str, recipient: &str) -> Result<(&peers_detail::PeerWorkerRef, &peers_detail::PeerWorkerRef), String> {
+    pub fn pair(&self, sender: &str, recipient: &str) -> Result<(&peers_detail::PeerWorkerRef, &peers_detail::PeerWorkerRef), String> {
         self.pair_for_receipt(sender, recipient)?
             .ok_or_else(|| "worker peers require active task claims under the same epic".into())
     }
 
     /// A missing claim observation is retryable on receipt, never permission.
-    pub(crate) fn pair_for_receipt(&self, sender: &str, recipient: &str) -> Result<Option<(&peers_detail::PeerWorkerRef, &peers_detail::PeerWorkerRef)>, String> {
+    pub fn pair_for_receipt(&self, sender: &str, recipient: &str) -> Result<Option<(&peers_detail::PeerWorkerRef, &peers_detail::PeerWorkerRef)>, String> {
         let from = self.workers.iter().find(|w| w.agent_id == sender);
         let to = self.workers.iter().find(|w| w.agent_id == recipient);
         let (Some(from), Some(to)) = (from, to) else { return Err("both worker peers must be live registered workers of your account and repository".into()); };
@@ -136,7 +136,7 @@ impl WorkerDirectory {
     }
 
     // Observe only admitted contracts; stable keys collapse receiver retries.
-    pub(crate) fn copy_to_supervisors(&self, root: &Path, queue: &dyn PromptQueueStore, message: &ClaimedPeerMessage) -> Result<(), String> {
+    pub fn copy_to_supervisors(&self, root: &Path, queue: &dyn PromptQueueStore, message: &ClaimedPeerMessage) -> Result<(), String> {
         let (from, to) = self.pair(&message.sender_agent_id, &message.recipient_agent_id)?;
         // Owner-bound workers report only to their sole owner.
         if self.owners.contains_key(&from.agent_id) || self.owners.contains_key(&to.agent_id) { return Ok(()); }
@@ -181,7 +181,7 @@ pub(super) fn render_worker_prompt(message: &ClaimedPeerMessage) -> String {
 
 /// Direct train authority uses the owner's address even while its pane is offline.
 /// Advisory worker contracts continue through the separate active-claim path.
-pub(crate) fn owned_route(root: &Path, sender: &Agent, target: &str) -> Result<Option<(String, String)>, String> {
+pub fn owned_route(root: &Path, sender: &Agent, target: &str) -> Result<Option<(String, String)>, String> {
     if sender.role == AgentRole::Worker {
         if !target.eq_ignore_ascii_case("supervisor") || !sender.metadata.contains_key("train_owner") { return Ok(None); }
         let host = crate::factory_session_scope::WorkerHost::current(root, sender.factory_session.as_deref())?
@@ -206,7 +206,7 @@ pub(crate) fn owned_route(root: &Path, sender: &Agent, target: &str) -> Result<O
 
 /// Internal notices use the same authenticated route and the existing durable
 /// outbox; their local id remains stable after Cloud has accepted the send.
-pub(crate) fn notice_route(root: &Path, task: &cas_types::Task, target: &str) -> Result<Option<(Agent, String, String)>, String> {
+pub fn notice_route(root: &Path, task: &cas_types::Task, target: &str) -> Result<Option<(Agent, String, String)>, String> {
     let Some(train) = train_parks::owner_train(root, task)? else { return Ok(None) };
     let agents = crate::store::open_agent_store(root).map_err(|e| e.to_string())?;
     let Some(owner) = agents.list(None).map_err(|e| e.to_string())?.into_iter()
@@ -216,7 +216,7 @@ pub(crate) fn notice_route(root: &Path, task: &cas_types::Task, target: &str) ->
     Ok(owned_route(root, &owner, target)?.map(|(recipient, label)| (owner, recipient, label)))
 }
 
-pub(crate) fn worker_notice(root: &Path, task: &cas_types::Task, target: &str, key: &str, prompt: &str, summary: &str) -> Result<Option<i64>, String> {
+pub fn worker_notice(root: &Path, task: &cas_types::Task, target: &str, key: &str, prompt: &str, summary: &str) -> Result<Option<i64>, String> {
     let Some((sender, recipient, label)) = notice_route(root, task, target)? else { return Ok(None) };
     let body = match train_parks::parked(task)? {
         Some(park) if park.worker == recipient => format!("{}{}", train_parks::TAG,

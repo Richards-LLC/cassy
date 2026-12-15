@@ -141,13 +141,13 @@ impl Receipt {
     }
 }
 
-pub(crate) trait PostReleaseHooks {
+pub trait PostReleaseHooks {
     const BATCH_CLOSE_RULE: &'static str;
     fn refusal_key(&self, tasks: &dyn cas_store::TaskStore, task: &Task) -> Result<Option<String>>;
 }
 
 #[cfg(test)]
-pub(crate) trait PostReleaseTestHooks {
+pub trait PostReleaseTestHooks {
     fn stale_claim(&self, root: &Path, session: &str, row: i64, worker: &str) -> bool;
     fn service(&self, root: &Path, agent: &str) -> impl QaService;
     fn surface_inbox(
@@ -166,7 +166,7 @@ pub(crate) trait PostReleaseTestHooks {
 }
 
 #[cfg(test)]
-pub(crate) trait QaService {
+pub trait QaService {
     async fn verify(
         &self,
         request: cas_mcp::VerificationRequest,
@@ -803,7 +803,7 @@ fn recent_override(notes: &str, now: DateTime<Utc>) -> Option<&str> {
 /// Shared by Violet hook/CLI and epic close. Publish/deploy/merge never call it.
 // gate[G-120 epic-close as-of]: Post-release watch before epic close or release notes
 #[cfg(test)]
-pub(crate) fn gate(cas_root: &Path, epic: &Task, release_notes: bool) -> Option<String> {
+pub fn gate(cas_root: &Path, epic: &Task, release_notes: bool) -> Option<String> {
     gate_with_overrides(cas_root, epic, release_notes, &mut Vec::new())
 }
 
@@ -957,7 +957,7 @@ fn run_check(root: &Path, config: &PostReleaseConfig) -> Run {
     }
 }
 /// Each receipt is locked across serve processes. Interrupted windows fail closed.
-pub(crate) fn tick(cas_root: &Path) -> Result<()> {
+pub fn tick(cas_root: &Path) -> Result<()> {
     let Some(config) = configured(cas_root) else {
         return Ok(());
     };
@@ -1043,7 +1043,7 @@ fn project_runner_lease(cas_root: &Path) -> Result<Option<File>> {
     }
 }
 
-pub(crate) fn lock_contention(error: &anyhow::Error) -> bool {
+pub fn lock_contention(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
@@ -1051,7 +1051,7 @@ pub(crate) fn lock_contention(error: &anyhow::Error) -> bool {
     })
 }
 
-pub(crate) fn spawn_runner(cas_root: PathBuf) {
+pub fn spawn_runner(cas_root: PathBuf) {
     let lease = match project_runner_lease(&cas_root) {
         Ok(Some(lease)) => lease,
         Ok(None) => return,
@@ -1151,7 +1151,7 @@ fn premerge_notice_scope(root: &Path, payload: &serde_json::Value, key: Option<&
 /// Recheck CAS-authored batch notices at each read/transport boundary. Old
 /// hourly overdue notices are obsolete; current offers need both current
 /// ownership and outstanding evidence. Unknown state holds rather than routes.
-pub(crate) fn batch_notice_deliverable(root: &Path, queue: &dyn cas_store::PromptQueueStore, row: &cas_store::QueuedPrompt) -> Result<bool> {
+pub fn batch_notice_deliverable(root: &Path, queue: &dyn cas_store::PromptQueueStore, row: &cas_store::QueuedPrompt) -> Result<bool> {
     if row.origin != Some(cas_store::QueueOrigin::Daemon) { return Ok(true); }
     let source_id = if let Some(id) = row.source.strip_prefix("supervisor-notice:") {
         id
@@ -1265,7 +1265,7 @@ pub(crate) fn batch_notice_deliverable(root: &Path, queue: &dyn cas_store::Promp
 /// Inbox drains stamp receipt/transport evidence before returning rows. Retire
 /// obsolete notices before that transaction, not only before rendering bodies.
 /// The supervisor outbox scopes this scan to this recipient's own notices.
-pub(crate) fn refresh_batch_notices(root: &Path, queue: &dyn cas_store::PromptQueueStore, recipient: &str, session: Option<&str>) -> Result<()> {
+pub fn refresh_batch_notices(root: &Path, queue: &dyn cas_store::PromptQueueStore, recipient: &str, session: Option<&str>) -> Result<()> {
     let agents = crate::store::open_agent_store(root)?.list(None)?;
     let notices = crate::store::open_supervisor_queue_store(root)?;
     for agent in agents.iter().filter(|agent| agent.role == cas_types::AgentRole::Supervisor && (agent.name == recipient || agent.id == recipient)) {
@@ -1289,7 +1289,7 @@ pub(crate) fn refresh_batch_notices(root: &Path, queue: &dyn cas_store::PromptQu
 /// recorder and an independent ledger author, so Cassy sends the supervisor
 /// one notice per distinct uncovered delivery set naming the exact call with
 /// the current target tip. Advancing the tip alone stays quiet. Returns notices sent.
-pub(crate) fn offer_batch_receipts(cas_root: &Path) -> Result<usize> {
+pub fn offer_batch_receipts(cas_root: &Path) -> Result<usize> {
     use sha2::{Digest, Sha256};
     let pending = cas_store::pending_qa_batch_deferrals(cas_root)?;
     if pending.is_empty() {
@@ -1384,7 +1384,7 @@ fn git_output(root: &Path, args: &[&str]) -> Result<String> {
 }
 /// Durable branch-contained fallback, armed at the epic's merge request.
 /// Best effort: arming never holds a merge or publication.
-pub(crate) fn arm_on_merge(cas_root: &Path, epic: &Task, owner: &str) -> Result<()> {
+pub fn arm_on_merge(cas_root: &Path, epic: &Task, owner: &str) -> Result<()> {
     let Some(config) = configured(cas_root) else {
         return Ok(());
     };
@@ -1450,7 +1450,7 @@ pub(crate) fn arm_on_merge(cas_root: &Path, epic: &Task, owner: &str) -> Result<
     Ok(())
 }
 /// Before a reminder is marked fired, so a failed start retries.
-pub(crate) fn start_from_reminder(cas_root: &Path, reminder: &cas_store::Reminder) -> Result<()> {
+pub fn start_from_reminder(cas_root: &Path, reminder: &cas_store::Reminder) -> Result<()> {
     if reminder.trigger_event.as_deref() != Some("branch_contained_in")
         || !reminder.message.starts_with("POST-RELEASE AUTO START")
     {

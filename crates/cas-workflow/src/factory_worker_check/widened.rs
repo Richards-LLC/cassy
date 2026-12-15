@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Scope {
+pub enum Scope {
     File(String),
     /// The runner's dependency graph, rooted at this source file, rather than a
     /// package pass that may execute thousands of unrelated tests. A Playwright
@@ -13,7 +13,7 @@ pub(crate) enum Scope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Proof {
+pub struct Proof {
     pub runner: String,
     pub scope: Scope,
     #[serde(default)]
@@ -39,7 +39,7 @@ pub(super) fn valid(proof: &Proof) -> bool {
         }
 }
 
-pub(crate) fn scope(repo: &Path, path: &str) -> Option<Scope> {
+pub fn scope(repo: &Path, path: &str) -> Option<Scope> {
     if javascript::runner_config_file(path) { return None; }
     if javascript::javascript(path) {
         let runner = javascript::runner_hint(repo, path);
@@ -101,7 +101,7 @@ fn package(repo: &Path, path: &str) -> Scope {
 /// GH #2369: the package whose own run proves `path` under `runner` when a
 /// focused run of it selects no test: the directory holding the runner's
 /// config for it, else its nearest manifest.
-pub(crate) fn owning_package(repo: &Path, path: &str, runner: &str) -> Scope {
+pub fn owning_package(repo: &Path, path: &str, runner: &str) -> Scope {
     javascript::runner_root(repo, path, runner).ok()
         .and_then(|(directory, _)| directory.strip_prefix(repo).ok().map(|relative| Scope::Package(relative.to_string_lossy().into())))
         .unwrap_or_else(|| package(repo, path))
@@ -124,7 +124,7 @@ fn owners(repo: &Path, path: &str) -> Vec<Scope> {
 ///
 /// A Rust changed test keeps its five-pass proof unless its named selection
 /// ran zero tests; only that fallback's crate run stands in for it.
-pub(crate) fn package_proves(passing: &PassingTests<'_>, path: &str) -> bool {
+pub fn package_proves(passing: &PassingTests<'_>, path: &str) -> bool {
     let rust = path.ends_with(".rs");
     let hub_vitest = path.starts_with("hub-web/") && javascript::runner_hint(passing.repo, path) == Some("vitest");
     owners(passing.repo, path).iter().any(|owner| passing.records().iter()
@@ -134,14 +134,14 @@ pub(crate) fn package_proves(passing: &PassingTests<'_>, path: &str) -> bool {
 }
 
 /// The recorded reason of a crate run that replaced a zero-test selection.
-pub(crate) const ZERO_SELECTION_REASON: &str = "widened:zero-test selection";
+pub const ZERO_SELECTION_REASON: &str = "widened:zero-test selection";
 
-pub(crate) fn hub_web_playwright(repo: &Path, path: &str) -> bool {
+pub fn hub_web_playwright(repo: &Path, path: &str) -> bool {
     path.starts_with("hub-web/") && !append_only_or_generated(path) && javascript::javascript(path)
         && javascript::runner_hint(repo, path) == Some("playwright")
 }
 
-pub(crate) fn batch_journey_specs(cas_root: &Path, repo: &Path, head: &str) -> BTreeSet<String> {
+pub fn batch_journey_specs(cas_root: &Path, repo: &Path, head: &str) -> BTreeSet<String> {
     let registry = crate::config::Config::load(cas_root).map(|config| config.qa().registry.path)
         .unwrap_or_else(|_| crate::qa_registry::DEFAULT_PATH.into());
     git(repo, &["show", &format!("{head}:{registry}")]).ok()
@@ -160,7 +160,7 @@ fn targets_deployed_host(repo: &Path, spec: &str) -> bool {
 
 /// What resolved for one widened package's changed inputs (GH #2224, #2266).
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Covering {
+pub struct Covering {
     /// The test files that read at least one input, in path order.
     pub specs: Vec<String>,
     /// The inputs no spec reads: their proof is the package's own.
@@ -170,7 +170,7 @@ pub(crate) struct Covering {
 /// The test files covering each widened package's changed inputs that no
 /// runner takes as a target (a JSON catalogue, a SQL migration, a fixture),
 /// with the inputs nothing covers. A package no spec covers at all is absent.
-pub(crate) fn covering(repo: &Path, head: &str, paths: &[String], scopes: &[Scope],
+pub fn covering(repo: &Path, head: &str, paths: &[String], scopes: &[Scope],
     batch_journey: impl Fn(&str) -> bool) -> BTreeMap<Scope, Covering> {
     scopes.iter().filter_map(|scope| {
         let Scope::Package(directory) = scope else { return None };
@@ -195,7 +195,7 @@ fn package_inputs<'a>(repo: &Path, paths: &'a [String], scope: &Scope) -> Vec<&'
 /// A widened scope is proven by its own pass or, for a package, by a
 /// whole-file pass of every spec that covers its inputs, provided those specs
 /// cover every input: a spec reading one input says nothing about another.
-pub(crate) fn missing(passing: &PassingTests<'_>, scopes: &[Scope], covering: &BTreeMap<Scope, Covering>) -> Vec<Scope> {
+pub fn missing(passing: &PassingTests<'_>, scopes: &[Scope], covering: &BTreeMap<Scope, Covering>) -> Vec<Scope> {
     // Records already carry an ancestor's run only when no proof input changed
     // since it (cas-3080), so a documentation-only descendant keeps it.
     let recorded = |wanted: &Scope| passing.records().iter()
@@ -222,7 +222,7 @@ pub(crate) fn missing(passing: &PassingTests<'_>, scopes: &[Scope], covering: &B
     }).cloned().collect()
 }
 
-pub(crate) fn commands(cas_root: &Path, repo: &Path, paths: &[String], scopes: &[Scope],
+pub fn commands(cas_root: &Path, repo: &Path, paths: &[String], scopes: &[Scope],
     covering: &BTreeMap<Scope, Covering>) -> Vec<String> {
     scopes.iter().flat_map(|scope| {
         let found = covering.get(scope);
@@ -278,7 +278,7 @@ pub(crate) fn commands(cas_root: &Path, repo: &Path, paths: &[String], scopes: &
 
 /// Same receipt envelope and immutable-input checks as focused proof; one kind,
 /// with an explicit scope instead of invented source-to-runtime identities.
-pub(crate) fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, count: u64) -> Result<()> {
+pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, count: u64) -> Result<()> {
     if clean_head(repo)? != head || count == 0 { bail!(crate::gates::tag("G-61", "widened run did not prove a nonempty clean delivery")); }
     let key = hex::encode(Sha256::digest(serde_json::to_vec(&proof)?));
     let selection = TargetedTest { package: proof.runner.clone(), harness: None, filter: format!("test(widened_{key})") };
@@ -293,7 +293,7 @@ pub(crate) fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, cou
     Ok(())
 }
 
-pub(crate) fn invalidate(cas_root: &Path, repo: &Path, head: &str, scope: &Scope) -> Result<()> {
+pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, scope: &Scope) -> Result<()> {
     let directory = receipt_path(cas_root, &repo.canonicalize()?, head);
     let Some(directory) = directory.parent().filter(|directory| directory.is_dir()) else { return Ok(()) };
     for entry in std::fs::read_dir(directory)? {

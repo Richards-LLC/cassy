@@ -228,7 +228,7 @@ pub fn snapshot(cas_root: &Path) -> Option<Snapshot> {
     serde_json::from_slice(&std::fs::read(cas_root.join(CACHE_FILE)).ok()?).ok()
 }
 
-pub(crate) fn record(cas_root: &Path, project: &str, holder: &Holder, now: DateTime<Utc>) -> std::io::Result<()> {
+pub fn record(cas_root: &Path, project: &str, holder: &Holder, now: DateTime<Utc>) -> std::io::Result<()> {
     use std::io::Write;
     let snapshot = Snapshot { v: 1, project: project.to_string(), observed_at: now, holder: holder.clone() };
     let mut staging = tempfile::NamedTempFile::new_in(cas_root)?;
@@ -271,7 +271,7 @@ pub fn session_view(cas_root: &Path, factory_session: &str) -> Option<View> {
     Some(view_of(snapshot, supervisor.as_deref()))
 }
 
-pub(crate) fn session_supervisor(cas_root: &Path, factory_session: &str) -> Option<String> {
+pub fn session_supervisor(cas_root: &Path, factory_session: &str) -> Option<String> {
     crate::store::open_agent_store(cas_root)
         .ok()?
         .list(None)
@@ -471,7 +471,7 @@ pub fn other_holder(cas_root: &Path, agent_id: &str) -> Option<Holder> {
     }
 }
 
-pub(crate) fn refusal_from(outcome: Result<Standing, Unverified>, action: &str) -> Option<String> {
+pub fn refusal_from(outcome: Result<Standing, Unverified>, action: &str) -> Option<String> {
     let cause = match outcome {
         Ok(Standing::Held(_)) => return None,
         Ok(Standing::Other(holder)) => format!(
@@ -498,7 +498,7 @@ pub fn bestow_local(cas_root: &Path, target_id: &str) -> Result<Bestowed, Bestow
 }
 
 #[cfg(test)]
-pub(crate) mod test_cloud {
+pub mod test_cloud {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
@@ -511,7 +511,7 @@ pub(crate) mod test_cloud {
     static WIRE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
     /// Make the crown of the project at `cas_root` talk to its configured endpoint.
-    pub(crate) fn use_wire(cas_root: &Path) {
+    pub fn use_wire(cas_root: &Path) {
         WIRE.lock().unwrap().push(cas_root.to_path_buf());
     }
 
@@ -522,7 +522,7 @@ pub(crate) mod test_cloud {
     static OCCUPIED: Mutex<Vec<(PathBuf, Supervisor)>> = Mutex::new(Vec::new());
 
     /// Give the crown of the project at `cas_root` to `holder`, a supervisor on another machine.
-    pub(crate) fn occupy(cas_root: &Path, holder: Supervisor) {
+    pub fn occupy(cas_root: &Path, holder: Supervisor) {
         OCCUPIED.lock().unwrap().push((cas_root.to_path_buf(), holder));
     }
 

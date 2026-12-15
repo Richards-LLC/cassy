@@ -8,8 +8,8 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
-pub(crate) const MIN_REFERENCES: usize = 5;
-pub(crate) const PIPELINES: &[&str] = &["lane_ci", "train_tip_suite", "merge_queue", "release_publish"];
+pub const MIN_REFERENCES: usize = 5;
+pub const PIPELINES: &[&str] = &["lane_ci", "train_tip_suite", "merge_queue", "release_publish"];
 const PIPELINE_WORKFLOWS: &[(&str, &str, &str)] = &[
     ("lane.yml", "push", "lane_ci"),
     ("full-validation.yml", "workflow_dispatch", "train_tip_suite"),
@@ -21,7 +21,7 @@ const PIPELINE_WORKFLOWS: &[(&str, &str, &str)] = &[
 ];
 
 #[derive(Debug, Serialize)]
-pub(crate) struct Estimate {
+pub struct Estimate {
     pub subject_kind: String,
     pub subject: String,
     pub typical_minutes: Option<f64>,
@@ -36,7 +36,7 @@ pub(crate) struct Estimate {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct ActiveEstimate {
+pub struct ActiveEstimate {
     pub observed_at: DateTime<Utc>,
     pub start: Option<ObservedStart>,
     pub typical_finish_at: Option<DateTime<Utc>>,
@@ -44,7 +44,7 @@ pub(crate) struct ActiveEstimate {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct ObservedStart {
+pub struct ObservedStart {
     pub started_at: DateTime<Utc>,
     pub task_id: Option<String>,
     pub run_id: Option<u64>,
@@ -55,7 +55,7 @@ pub(crate) struct ObservedStart {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct TaskReference {
+pub struct TaskReference {
     pub id: String,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
@@ -99,7 +99,7 @@ impl Estimate {
     }
 }
 
-pub(crate) fn percentile(sorted: &[f64], p: f64) -> f64 {
+pub fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[((sorted.len() as f64 * p).ceil() as usize).clamp(1, sorted.len()) - 1]
 }
 
@@ -180,7 +180,7 @@ fn task_minutes(reference: &TaskReference) -> Option<f64> {
     (seconds > 0).then_some(seconds as f64 / 60.0)
 }
 
-pub(crate) fn estimate(
+pub fn estimate(
     root: &Path,
     kind: &str,
     subject: &str,
@@ -359,7 +359,7 @@ pub(crate) fn estimate(
 }
 
 /// The observing path calls this only for a landed subject. Retries share an id.
-pub(crate) fn complete(
+pub fn complete(
     root: &Path,
     kind: &str,
     subject: &str,
@@ -441,7 +441,7 @@ pub(crate) fn complete(
 }
 
 /// Recover facts, never retroactively invent a promise.
-pub(crate) fn backfill_tasks(root: &Path, since: DateTime<Utc>) -> Result<usize> {
+pub fn backfill_tasks(root: &Path, since: DateTime<Utc>) -> Result<usize> {
     let mut inserted = 0;
     for task in crate::store::open_task_store(root)?.list(Some(cas_types::TaskStatus::Closed))? {
         if task.closed_at.is_some_and(|at| at >= since) {
@@ -451,7 +451,7 @@ pub(crate) fn backfill_tasks(root: &Path, since: DateTime<Utc>) -> Result<usize>
     Ok(inserted)
 }
 
-pub(crate) fn task_landed(root: &Path, id: &str) -> Result<usize> {
+pub fn task_landed(root: &Path, id: &str) -> Result<usize> {
     record_task(root, &crate::store::open_task_store(root)?.get(id)?)
 }
 fn record_task(root: &Path, task: &cas_types::Task) -> Result<usize> {
@@ -493,14 +493,14 @@ fn record_task(root: &Path, task: &cas_types::Task) -> Result<usize> {
 }
 
 /// Reusable-workflow jobs are named `<caller job> / <job>`; match the last segment.
-pub(crate) fn is_suite_job(name: &str) -> bool {
+pub fn is_suite_job(name: &str) -> bool {
     let n = name.rsplit(" / ").next().unwrap_or(name);
     n.starts_with("Fast Validation") && n.contains("suite")
 }
 
 /// GitHub's created time includes runner acquisition; job completion, unlike a
 /// run's updated_at, cannot be moved by a later metadata update.
-pub(crate) fn github_history(root: &Path, limit: usize, since: DateTime<Utc>) -> Result<usize> {
+pub fn github_history(root: &Path, limit: usize, since: DateTime<Utc>) -> Result<usize> {
     let Some(repo) = crate::github_issue_attach::default_repo_for(root) else {
         return Ok(0);
     };
@@ -565,7 +565,7 @@ pub(crate) fn github_history(root: &Path, limit: usize, since: DateTime<Utc>) ->
     }
     Ok(inserted)
 }
-pub(crate) fn pending_pipeline_subjects(root: &Path) -> std::collections::HashSet<String> {
+pub fn pending_pipeline_subjects(root: &Path) -> std::collections::HashSet<String> {
     cas_store::quality_open_estimates(root)
         .unwrap_or_default()
         .into_iter()
@@ -584,7 +584,7 @@ pub(crate) fn pending_pipeline_subjects(root: &Path) -> std::collections::HashSe
         .collect()
 }
 
-pub(crate) fn record_pipeline_completion(
+pub fn record_pipeline_completion(
     root: &Path,
     stage: &str,
     id: u64,
@@ -677,7 +677,7 @@ fn active_pipeline_run(
     })
 }
 
-pub(crate) fn run_receipt(root: &Path, id: u64) -> Result<serde_json::Value> {
+pub fn run_receipt(root: &Path, id: u64) -> Result<serde_json::Value> {
     let repo = crate::github_issue_attach::default_repo_for(root).context("GitHub repository unavailable")?;
     let run_path = format!("repos/{repo}/actions/runs/{id}");
     let run = gh_json(&run_path, Duration::from_secs(8))?;

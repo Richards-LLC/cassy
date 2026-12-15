@@ -4,30 +4,30 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) struct RoutingSession {
+pub struct RoutingSession {
     pub name: String,
     pub project_dir: Option<String>,
     pub workers: Vec<(String, Option<u32>)>,
 }
 
-pub(crate) trait BuildRoutingHooks {
+pub trait BuildRoutingHooks {
     fn sessions(&self) -> Result<Vec<RoutingSession>, String>;
     fn worker_spec(&self, root: &Path, recipe: &Recipe) -> Result<String, String>;
     fn worker_tool_prefix(&self, worker: &cas_types::Agent) -> &'static str;
 }
 
-pub(crate) const CAPACITY_META: &str = "build_capacity_v1";
+pub const CAPACITY_META: &str = "build_capacity_v1";
 const ROUTE_MARKER: &str = "BUILD_ROUTE: ";
 const FRESH_SECS: i64 = 90;
-pub(crate) const ROUTE_LIFETIME_SECS: i64 = 15 * 60;
+pub const ROUTE_LIFETIME_SECS: i64 = 15 * 60;
 const EXPIRED_MARKER: &str = "BUILD_ROUTE_EXPIRED: ";
 const UNSTAFFED_CAUSE: &str = "unstaffed_delivery";
 const SPAWN_BRIEF_MARKER: &str = "📌 SPAWN BRIEF ";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct BuildCapacity {
+pub struct BuildCapacity {
     pub observed_at: DateTime<Utc>,
     pub free_slots: usize,
     #[serde(default)]
@@ -46,7 +46,7 @@ pub(crate) struct BuildCapacity {
 }
 
 /// Presence samples the existing guard; pressured hosts advertise no capacity.
-pub(crate) fn publish_capacity(root: &Path, agent: &mut cas_types::Agent) {
+pub fn publish_capacity(root: &Path, agent: &mut cas_types::Agent) {
     if agent.role != cas_types::AgentRole::Supervisor {
         agent.metadata.remove(CAPACITY_META);
         return;
@@ -76,24 +76,24 @@ pub(crate) fn publish_capacity(root: &Path, agent: &mut cas_types::Agent) {
 /// the limit can also say whose workers fill it. Workers whose only task awaits
 /// a merge verdict are idle by design: they are counted apart and fill no slot.
 #[derive(Debug, Default)]
-pub(crate) struct LiveWorkers {
+pub struct LiveWorkers {
     by_project: std::collections::BTreeMap<String, usize>,
     project_workers: usize,
     parked: usize,
 }
 
 impl LiveWorkers {
-    pub(crate) fn total(&self) -> usize {
+    pub fn total(&self) -> usize {
         self.by_project.values().sum()
     }
 
-    pub(crate) fn remaining(&self, config: &crate::config::Config) -> usize {
+    pub fn remaining(&self, config: &crate::config::Config) -> usize {
         config.machine_max_workers().saturating_sub(self.total()).min(
             config.project_max_workers().map_or(usize::MAX, |limit| limit.saturating_sub(self.project_workers)),
         )
     }
 
-    pub(crate) fn refusal(&self, config: &crate::config::Config, requested: usize) -> Option<String> {
+    pub fn refusal(&self, config: &crate::config::Config, requested: usize) -> Option<String> {
         if requested <= self.remaining(config) { return None; }
         let (scope, source) = if self.total().saturating_add(requested) > config.machine_max_workers() {
             ("machine", if config.user_max_workers.is_some() { "user" } else { "default" })
@@ -105,7 +105,7 @@ impl LiveWorkers {
     }
 
     /// Show the machine census and any explicit project cap separately.
-    pub(crate) fn render(&self, config: &crate::config::Config) -> String {
+    pub fn render(&self, config: &crate::config::Config) -> String {
         let projects = self.by_project.iter()
             .map(|(project, count)| format!("{project} {count}"))
             .collect::<Vec<_>>();
@@ -141,7 +141,7 @@ fn live_worker_count(root: &Path) -> Result<usize, String> {
     live_workers(root).map(|workers| workers.total())
 }
 
-pub(crate) fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
+pub fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
     use std::collections::{HashMap, HashSet};
     let sessions = Application.sessions()?;
     let project_root = root.canonicalize().map_err(|error| error.to_string())?;
@@ -196,7 +196,7 @@ pub(crate) fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Recipe {
+pub struct Recipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,7 +208,7 @@ pub(crate) struct Recipe {
 }
 
 impl Recipe {
-    pub(crate) fn from_request(req: &cas_mcp::FactoryRequest) -> Self {
+    pub fn from_request(req: &cas_mcp::FactoryRequest) -> Self {
         Self { cli: req.cli.clone(), model: req.model.clone(), effort: req.effort.clone(), lane: req.lane.clone() }
     }
 
@@ -389,14 +389,14 @@ fn has_route(task: &cas_types::Task) -> bool {
 }
 
 /// The machine a live build route came from (cas-e571).
-pub(crate) fn routed_from(task: &cas_types::Task) -> Option<String> {
+pub fn routed_from(task: &cas_types::Task) -> Option<String> {
     task.notes.lines().rev().find_map(|line| {
         serde_json::from_str::<RoutePlan>(line.strip_prefix(ROUTE_MARKER)?).ok()
     }).map(|plan| plan.source_machine_id)
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct RecipeMismatch {
+pub struct RecipeMismatch {
     pub task_id: String,
     pub field: &'static str,
     pub slot: Option<usize>,
@@ -406,7 +406,7 @@ pub(crate) struct RecipeMismatch {
 }
 
 impl RecipeMismatch {
-    pub(crate) const CODE: &'static str = "routed_recipe_mismatch";
+    pub const CODE: &'static str = "routed_recipe_mismatch";
 }
 
 impl std::fmt::Display for RecipeMismatch {
@@ -421,7 +421,7 @@ impl std::fmt::Display for RecipeMismatch {
     }
 }
 
-pub(crate) fn apply_route_recipe(
+pub fn apply_route_recipe(
     task: &cas_types::Task,
     request: &mut Recipe,
     workers: Option<&str>,
@@ -484,7 +484,7 @@ fn required_platform(task: &cas_types::Task) -> Option<&'static str> {
 
 /// Create/update warning: `risk=platform` without a recognised title prefix
 /// does not pin the task, so a spawn may still route it to another platform.
-pub(crate) fn platform_prefix_warning(title: &str, risks: &[cas_types::TaskRisk]) -> Option<String> {
+pub fn platform_prefix_warning(title: &str, risks: &[cas_types::TaskRisk]) -> Option<String> {
     (risks.contains(&cas_types::TaskRisk::Platform) && title_platform(title).is_none()).then(|| {
         "⚠️ risk=platform does not choose a host: only a \"macOS:\" or \"Linux:\" title prefix pins a task \
          to that platform. This title has none, so spawn_workers may route the task to a peer on another \
@@ -502,7 +502,7 @@ fn platform_refusal(task: &cas_types::Task, required: &str) -> String {
     format!("Task {} requires {platform} and no eligible host is available for this spawn. Retry from a {platform} supervisor with free capacity.", task.id)
 }
 
-pub(crate) fn ensure_local_platform(task: &cas_types::Task) -> Result<(), String> {
+pub fn ensure_local_platform(task: &cas_types::Task) -> Result<(), String> {
     if let Some(required) = required_platform(task)
         && !platform_matches(Some(required), Some(std::env::consts::OS))
     {
@@ -595,7 +595,7 @@ fn reused_receipt(route: &str, delivery: &str, created_at: i64) -> String {
 }
 
 /// Revalidate unsent asks at mailbox duty, independently of another spawn.
-pub(crate) fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) -> Result<bool, String> {
+pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) -> Result<bool, String> {
     let task_id = key.rsplit(':').next().ok_or("build route has no task id")?;
     let tasks = crate::store::open_task_store(root).map_err(|error| error.to_string())?;
     let expected = match tasks.get(task_id) {
@@ -662,7 +662,7 @@ fn retire_unstaffed(
 
 /// Worker slots a new spawn may take now: the same machine/project limit and
 /// host-pressure guard `spawn_workers` admits against. Unknown is full.
-pub(crate) fn free_worker_slots(root: &Path) -> usize {
+pub fn free_worker_slots(root: &Path) -> usize {
     let config = crate::config::Config::load(root).unwrap_or_default();
     if !crate::factory_build_guard::inspect_capacity(root, &config.factory()).violations().is_empty() {
         return 0;
@@ -674,7 +674,7 @@ pub(crate) fn free_worker_slots(root: &Path) -> usize {
 /// receiver's refusal (`refused_by` = refusing agent and the ask it answers).
 /// Retire it, then re-route or queue a local worker; with no slot the task
 /// waits for local admission. False: retry later (project hold).
-pub(crate) fn reclaim(
+pub fn reclaim(
     root: &Path,
     session: &str,
     key: &str,
@@ -942,7 +942,7 @@ fn prepare(
     Ok(Some(plan))
 }
 
-pub(crate) fn route(
+pub fn route(
     root: &Path,
     sender: &cas_types::Agent,
     task_id: &str,

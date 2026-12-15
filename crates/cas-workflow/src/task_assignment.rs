@@ -4,7 +4,7 @@ use crate::factory_build_routing::{Application, BuildRoutingHooks};
 use cas_types::{AgentRole, Task, TaskStatus, TaskType};
 use std::path::Path;
 
-pub(crate) fn ensure_worker_staffing(task: &Task) -> Result<(), String> {
+pub fn ensure_worker_staffing(task: &Task) -> Result<(), String> {
     if task.labels.iter().any(|label| label == "host-operations") {
         return Err(format!(
             "Task {} is labeled host-operations and cannot be staffed to a factory worker. \
@@ -20,7 +20,7 @@ pub(crate) fn ensure_worker_staffing(task: &Task) -> Result<(), String> {
 /// Task staffing never creates verifier authority. Sealed daemon verifiers
 /// receive their dispatch directly, rather than accepting an ordinary task.
 // gate[G-156 assign]: Review assignment requires verdict authority
-pub(crate) fn ensure_review_assignment(
+pub fn ensure_review_assignment(
     dispatch_id: Option<&str>,
     role: Option<AgentRole>,
 ) -> Result<(), String> {
@@ -36,7 +36,7 @@ pub(crate) fn ensure_review_assignment(
 
 /// The one-line form of cas-writing-tests's "Fewest tests" principle, carried once by
 /// every task start (cas-5a52).
-pub(crate) const TEST_PRINCIPLE: &str = "Elegant tests, not copious: write the fewest tests that fail without the change, one per behaviour, \
+pub const TEST_PRINCIPLE: &str = "Elegant tests, not copious: write the fewest tests that fail without the change, one per behaviour, \
      through the real path, replaying the real incident; extend an existing test before adding one, and fix or delete a flaky test \
      instead of retrying it (cas-writing-tests, Fewest tests).";
 
@@ -51,7 +51,7 @@ const TEXT_ASSERTION_CODE: &str = "N-106";
 // gate[N-107 notice]: A brief asks for a test per item
 const PER_ITEM_TEST_CODE: &str = "N-107";
 
-const BRIEF_TEST_PHRASES: &str = include_str!("builtins/skills/cas-writing-tests/references/brief-test-phrases.txt");
+const BRIEF_TEST_PHRASES: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/brief-test-phrases.txt");
 
 /// The phrase file's `[section]` as one case-insensitive pattern.
 fn phrase_section(section: &str) -> regex::Regex {
@@ -78,7 +78,7 @@ static CLAUSE_BOUNDARY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock:
 /// The warning codes `text` earns, each at most once, in the file's order. A
 /// match is forgiven only by a negation in its own clause before it: from the
 /// previous clause boundary to the match start.
-pub(crate) fn test_policy_warnings(text: &str) -> Vec<&'static str> {
+pub fn test_policy_warnings(text: &str) -> Vec<&'static str> {
     let mut codes = Vec::new();
     for sentence in text.split(['.', ';', '\n']) {
         for (code, pattern) in PHRASES.iter() {
@@ -97,7 +97,7 @@ pub(crate) fn test_policy_warnings(text: &str) -> Vec<&'static str> {
 
 /// The warnings appended to a response, empty when `text` complies. Each names
 /// its rule through its code; the request is never refused.
-pub(crate) fn test_policy_note(text: &str) -> String {
+pub fn test_policy_note(text: &str) -> String {
     test_policy_warnings(text)
         .into_iter()
         .map(|code| match code {
@@ -110,7 +110,7 @@ pub(crate) fn test_policy_note(text: &str) -> String {
 // gate[N-108 notice]: Acceptance proof depends on a later delivery stage
 const LATE_ACCEPTANCE_PROOF_CODE: &str = "N-108";
 
-pub(crate) fn acceptance_proof_warning(criteria: &str) -> String {
+pub fn acceptance_proof_warning(criteria: &str) -> String {
     static LATER_STAGE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
             r"(?i)\b(?:post[- ](?:deploy(?:ment)?|merge)|after\s+(?:the\s+)?(?:production\s+)?(?:deploy(?:ment)?|merge)|after\s+deploying\s+to\s+production)\b",
@@ -144,7 +144,7 @@ pub(crate) fn acceptance_proof_warning(criteria: &str) -> String {
 /// Carried by every assignment and spawn brief. It points at the principle
 /// rather than repeating it, since the task start the worker runs next
 /// carries it (cas-d9db).
-pub(crate) const WORKER_ASSIGNMENT_TEST_POLICY: &str = concat!(
+pub const WORKER_ASSIGNMENT_TEST_POLICY: &str = concat!(
     "Fewest tests: cas-writing-tests (task start states the principle). ",
     "Docs-only and no-code tasks prove their acceptance check instead (e.g. ",
     "markdownlint, `cas codemap status`, a published artifact); don't add code tests to them. ",
@@ -153,11 +153,11 @@ pub(crate) const WORKER_ASSIGNMENT_TEST_POLICY: &str = concat!(
 
 /// Queue the assignment once for the current worker in its factory session. This
 /// does not depend on the task appearing in the director's focused snapshot.
-pub(crate) fn enqueue(cas_dir: &Path, task: &Task) -> crate::Result<Option<i64>> {
+pub fn enqueue(cas_dir: &Path, task: &Task) -> crate::Result<Option<i64>> {
     enqueue_with_queue_occurrence(cas_dir, task, None, false, "")
 }
 
-pub(crate) fn enqueue_queued(cas_dir: &Path, task: &Task, occurrence: u64, initial: bool, repair_brief: &str) -> crate::Result<Option<i64>> {
+pub fn enqueue_queued(cas_dir: &Path, task: &Task, occurrence: u64, initial: bool, repair_brief: &str) -> crate::Result<Option<i64>> {
     enqueue_with_queue_occurrence(cas_dir, task, Some(occurrence), initial, repair_brief)
 }
 
@@ -302,14 +302,14 @@ fn enqueue_with_queue_occurrence(cas_dir: &Path, task: &Task, occurrence: Option
 /// Startup, registration repair and ordinary assignment share one durable row.
 /// A queue successor uses its own occurrence key, so a later continuation is
 /// never mistaken for the original launch instruction.
-pub(crate) fn assignment_key(session: &str, worker: &str, task: &str) -> String {
+pub fn assignment_key(session: &str, worker: &str, task: &str) -> String {
     format!("task-assignment:{session}:{worker}:{task}")
 }
 
 /// A launched process is a new recipient even under a reused name. Rows its
 /// predecessor received must not swallow this process's assignment, so the
 /// shared key is scoped to one launch. Call once per launch, after it starts.
-pub(crate) fn release_received_assignment_keys(
+pub fn release_received_assignment_keys(
     cas_dir: &Path, session: &str, worker: &str,
 ) -> crate::Result<usize> {
     Ok(crate::store::open_prompt_queue_store(cas_dir)?.release_received_dedupe_keys(
@@ -317,7 +317,7 @@ pub(crate) fn release_received_assignment_keys(
     )?)
 }
 
-pub(crate) fn enqueue_spawn_message(
+pub fn enqueue_spawn_message(
     cas_dir: &Path, session: &str, worker: &str, task: &str, message: &str,
 ) -> crate::Result<i64> {
     let result = crate::store::open_prompt_queue_store(cas_dir)?.enqueue_idempotent(

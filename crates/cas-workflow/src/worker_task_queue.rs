@@ -9,7 +9,7 @@ use rmcp::ErrorData as McpError;
 use crate::worker_lifecycle::{Application, WorkerHooks};
 
 /// Keep the caller's authority and cached stores throughout a queue operation.
-pub(crate) trait WorkflowContext {
+pub trait WorkflowContext {
     fn root(&self) -> &Path;
     fn agents(&self) -> Result<Arc<dyn cas_store::AgentStore>, McpError>;
     fn tasks(&self) -> Result<Arc<dyn cas_store::TaskStore>, McpError>;
@@ -20,7 +20,7 @@ pub(crate) trait WorkflowContext {
     async fn start_queued(&self, id: &str, principal: QueueStartPrincipal<'_>) -> Result<bool, McpError>;
 }
 
-pub(crate) trait QueueHooks {
+pub trait QueueHooks {
     type Core: WorkflowContext;
     fn queue_context(&self, root: &Path) -> Self::Core;
     fn supervisor_id(&self, agents: &dyn cas_store::AgentStore, session: &str) -> Option<String>;
@@ -29,13 +29,13 @@ pub(crate) trait QueueHooks {
     fn is_repair_hold(&self, cause: &McpError) -> bool;
 }
 
-pub(crate) fn conversation_generation(worker: &Agent) -> String {
+pub fn conversation_generation(worker: &Agent) -> String {
     format!("{}|{}", worker.id, worker.cc_session_id.as_deref().unwrap_or_default())
 }
 
 /// Terminal task state can reach this machine before its lease cleanup.
 /// Reconcile only this worker's exact lease generation before WIP admission.
-pub(crate) fn unfinished_worker_leases(
+pub fn unfinished_worker_leases(
     tasks: &dyn cas_store::TaskStore,
     agents: &dyn cas_store::AgentStore,
     worker: &Agent,
@@ -86,7 +86,7 @@ fn worker_lock_file(root: &Path, worker: &Agent, operation: &str) -> Result<File
 }
 
 /// File locks fence Git and queue mutations across separate MCP processes.
-pub(crate) fn worker_lock(root: &Path, worker: &Agent, operation: &str) -> Result<File, McpError> {
+pub fn worker_lock(root: &Path, worker: &Agent, operation: &str) -> Result<File, McpError> {
     let file = worker_lock_file(root, worker, operation)?;
     file.try_lock_exclusive().map_err(|_| {
         error(format!(
@@ -99,7 +99,7 @@ pub(crate) fn worker_lock(root: &Path, worker: &Agent, operation: &str) -> Resul
 
 /// Plain starts serialize without a queue-specific contention refusal. Keep
 /// the runtime free while waiting for another process's start to finish.
-pub(crate) async fn wait_for_worker_start(root: &Path, worker: &Agent) -> Result<File, McpError> {
+pub async fn wait_for_worker_start(root: &Path, worker: &Agent) -> Result<File, McpError> {
     wait_for_worker_lock(root, worker, "start").await
 }
 
@@ -112,7 +112,7 @@ async fn wait_for_worker_lock(root: &Path, worker: &Agent, operation: &str) -> R
 }
 
 /// Validate an isolated checkout, or prepare a safely available shared root.
-pub(crate) fn ensure_owned_queue_checkout(root: &Path, worker: &Agent, task_id: Option<&str>) -> Result<(), McpError> {
+pub fn ensure_owned_queue_checkout(root: &Path, worker: &Agent, task_id: Option<&str>) -> Result<(), McpError> {
     let checkout = worker.metadata.get("clone_path").ok_or_else(|| {
         error(format!("Worker {} needs an isolated checkout for task queues; respawn with isolate=true", worker.name))
     })?;
@@ -181,7 +181,7 @@ pub(crate) fn ensure_owned_queue_checkout(root: &Path, worker: &Agent, task_id: 
 /// when the move would actually happen, so a same-branch resume is admitted.
 /// A detached proof run still reading the checkout, or uncommitted work in
 /// it, would lose its tree mid-run.
-pub(crate) fn admit_checkout_switch(root: &Path, worker: &Agent, task_id: &str) -> Result<(), McpError> {
+pub fn admit_checkout_switch(root: &Path, worker: &Agent, task_id: &str) -> Result<(), McpError> {
     let Some(busy) = queue_checkout_busy(root, worker) else { return Ok(()) };
     // gate[G-165 start]: Task start waits while the worker's checkout is busy
     Err(error(crate::gates::tag("G-165", format!(
@@ -209,7 +209,7 @@ fn queue_checkout_busy(root: &Path, worker: &Agent) -> Option<&'static str> {
 }
 
 /// Only this module can construct a start principal on behalf of a worker.
-pub(crate) struct QueueStartPrincipal<'a> {
+pub struct QueueStartPrincipal<'a> {
     agent: Agent,
     _start_fence: File,
     queues: &'a SqliteWorkerTaskQueueStore,
@@ -217,11 +217,11 @@ pub(crate) struct QueueStartPrincipal<'a> {
 }
 
 impl QueueStartPrincipal<'_> {
-    pub(crate) fn agent(&self) -> &Agent {
+    pub fn agent(&self) -> &Agent {
         &self.agent
     }
 
-    pub(crate) fn persist_review(&mut self, artifact_id: Option<&str>) -> Result<(), McpError> {
+    pub fn persist_review(&mut self, artifact_id: Option<&str>) -> Result<(), McpError> {
         persist_start_review(self.queues, &self.agent, self.queue, artifact_id)
     }
 }
@@ -240,7 +240,7 @@ fn persist_start_review(
     Ok(())
 }
 
-pub(crate) fn checkpoint_reserved_start_review(
+pub fn checkpoint_reserved_start_review(
     root: &Path, worker: &Agent, task_id: &str, artifact_id: Option<&str>,
 ) -> Result<File, McpError> {
     let lock = worker_lock(root, worker, "queue")?;
@@ -288,7 +288,7 @@ fn assignment_worker(
 
 /// Admit mutation/director assignments once, including the pre-registration
 /// gap. Spawn binding happens first so it cannot overwrite an admitted tail.
-pub(crate) fn admit_assignment(root: &Path, task: &cas_types::Task, live: Option<&Agent>) -> crate::Result<bool> {
+pub fn admit_assignment(root: &Path, task: &cas_types::Task, live: Option<&Agent>) -> crate::Result<bool> {
     if task.status != TaskStatus::Open { return Ok(false); }
     let Some(assignee) = task.assignee.as_deref() else { return Ok(false); };
     let Some((worker, receipt)) = assignment_worker(root, assignee, live)? else { return Ok(false); };
@@ -328,7 +328,7 @@ pub(crate) fn admit_assignment(root: &Path, task: &cas_types::Task, live: Option
     Ok(admitted)
 }
 
-pub(crate) struct WorkerQueue<'a, C>(pub &'a C);
+pub struct WorkerQueue<'a, C>(pub &'a C);
 
 impl<C: WorkflowContext> WorkerQueue<'_, C> {
     // gate-audit[supervisor_only]: selector Restricts the caller to the owning supervisor; when false a worker reads only its own queue. Neither value waives G-162.
@@ -372,7 +372,7 @@ impl<C: WorkflowContext> WorkerQueue<'_, C> {
         Ok(worker)
     }
 
-    pub(crate) fn inspect_worker_task_queue(&self, name: &str) -> Result<String, McpError> {
+    pub fn inspect_worker_task_queue(&self, name: &str) -> Result<String, McpError> {
         let worker = self.queue_worker(name, true)?;
         let session = worker.factory_session.as_deref().expect("validated session");
         let queues = SqliteWorkerTaskQueueStore::open(self.0.root()).map_err(error)?;
@@ -387,7 +387,7 @@ impl<C: WorkflowContext> WorkerQueue<'_, C> {
     }
 
     /// Called after either close or park commits, including immutable receipts.
-    pub(crate) async fn advance_queue_after_delivery(
+    pub async fn advance_queue_after_delivery(
         &self,
         id: &str,
     ) -> Result<Option<String>, McpError> {
@@ -398,7 +398,7 @@ impl<C: WorkflowContext> WorkerQueue<'_, C> {
     /// cas-526e: a release returns work to the pool, so it also leaves the
     /// worker's queue. Left as the cursor, queue repair restarted it at once.
     /// A released cursor advances the queue to its next pending task.
-    pub(crate) async fn drop_released_from_queue(
+    pub async fn drop_released_from_queue(
         &self,
         id: &str,
         worker: &str,
@@ -411,7 +411,7 @@ impl<C: WorkflowContext> WorkerQueue<'_, C> {
 
     /// Hold the queue across assignment persistence and lease cleanup so repair
     /// cannot reclaim the old cursor between unassignment and removal.
-    pub(crate) async fn lock_assignment_queue(
+    pub async fn lock_assignment_queue(
         &self,
         worker: &str,
     ) -> Result<Option<(Agent, File)>, McpError> {
@@ -431,7 +431,7 @@ impl<C: WorkflowContext> WorkerQueue<'_, C> {
         Ok(Some((registration, lock)))
     }
 
-    pub(crate) async fn drop_from_locked_queue(
+    pub async fn drop_from_locked_queue(
         &self,
         id: &str,
         registration: Agent,
@@ -859,7 +859,7 @@ impl<C: WorkflowContext> WorkerQueue<'_, C> {
     }
 }
 
-pub(crate) fn render(
+pub fn render(
     worker: &Agent,
     queue: &WorkerTaskQueue,
     tasks: &dyn cas_store::TaskStore,
@@ -910,7 +910,7 @@ pub(crate) fn render(
 /// spawn head. Called only by the factory daemon on its external job lane.
 /// This core has no model identity: the sealed principal supplies only start's
 /// worker identity after validating the live session and its owning supervisor.
-pub(crate) async fn reconcile_worker_task_queues(
+pub async fn reconcile_worker_task_queues(
     root: &Path,
     session: &str,
 ) -> Result<usize, McpError> {

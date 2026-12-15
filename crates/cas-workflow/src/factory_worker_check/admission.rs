@@ -29,9 +29,9 @@ thread_local! {
 }
 
 /// Queue this thread's admissions for `run` while the guard lives.
-pub(crate) struct QueuedRun(());
+pub struct QueuedRun(());
 impl QueuedRun {
-    pub(crate) fn enter(root: &Path, run: &str) -> Self {
+    pub fn enter(root: &Path, run: &str) -> Self {
         QUEUED_RUN.with(|queued| *queued.borrow_mut() = Some((root.to_path_buf(), run.to_string())));
         Self(())
     }
@@ -160,7 +160,7 @@ pub(super) fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
 
 /// A factory daemon's candidate build takes the same admission and builder slot
 /// as a capped check. Holding the returned file holds the slot.
-pub(crate) fn admit_daemon_build(cas_root: &Path) -> std::result::Result<File, String> {
+pub fn admit_daemon_build(cas_root: &Path) -> std::result::Result<File, String> {
     let admit = || -> Result<std::result::Result<File, String>> {
         let config = crate::config::Config::load(cas_root)?.factory();
         let slots = cas_root.join("worker-check-slots");

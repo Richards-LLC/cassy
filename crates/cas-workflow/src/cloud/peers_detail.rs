@@ -15,7 +15,7 @@ use crate::types::{LeaseStatus, TaskLease};
 #[path = "peers_detail_work.rs"]
 mod work;
 pub use work::{ObservationStatus, PeerPr, PeerSplit, PeerTask, PeerWork, WaitingMerge};
-pub(crate) use work::{local_open_prs, presence_agent, save_pr_snapshot};
+pub use work::{local_open_prs, presence_agent, save_pr_snapshot};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PeerClaim {
@@ -75,7 +75,7 @@ pub enum ClaimsVisibility {
 }
 
 impl ClaimsVisibility {
-    pub(crate) fn visible(self) -> bool {
+    pub fn visible(self) -> bool {
         matches!(self, Self::SameAccount | Self::TeamProject)
     }
 }
@@ -140,7 +140,7 @@ pub struct PeerReport {
 }
 
 impl PeerReport {
-    pub(crate) fn new(cas_root: &Path, self_id: Option<&str>, detail: bool) -> Self {
+    pub fn new(cas_root: &Path, self_id: Option<&str>, detail: bool) -> Self {
         let mut mailbox_status = String::new();
         peers::append_mailbox_health(cas_root, self_id, &mut mailbox_status);
         let now = Utc::now();
@@ -216,7 +216,7 @@ fn heartbeat_age(agent: &AgentInfo, now: DateTime<Utc>) -> Option<i64> {
 
 /// Cloud task keys carry a repository hash. Only unwrap keys from this
 /// identity/alias class; legacy unscoped task IDs retain their spelling.
-pub(crate) fn task_id_for_peer<'a>(key: &'a str, peer: &Peer, aliases: &[String]) -> Option<&'a str> {
+pub fn task_id_for_peer<'a>(key: &'a str, peer: &Peer, aliases: &[String]) -> Option<&'a str> {
     let Some((task_id, suffix)) = key.rsplit_once('~') else {
         return Some(key);
     };

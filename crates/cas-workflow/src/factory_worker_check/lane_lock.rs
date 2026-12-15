@@ -5,7 +5,7 @@ use super::*;
 
 // Shared with parked-cache eviction: a cache cannot be evicted while its
 // capped builder owns the lane, even between process inspection and spawn.
-pub(crate) struct LaneLock {
+pub struct LaneLock {
     pub(super) file: File,
     pub(super) stale_holder: Option<LaneLockHolder>,
 }
@@ -34,7 +34,7 @@ pub(super) enum LaneLockKind {
     CappedRun,
 }
 
-pub(crate) fn try_lock_lane(cas_root: &Path, repo: &Path) -> std::io::Result<Option<LaneLock>> {
+pub fn try_lock_lane(cas_root: &Path, repo: &Path) -> std::io::Result<Option<LaneLock>> {
     try_lock_lane_at(
         &lane_lock_path(cas_root, repo)?,
         "factory lane operation",
@@ -236,7 +236,7 @@ pub(super) fn lane_lock_path(cas_root: &Path, repo: &Path) -> std::io::Result<Pa
 /// executing in this worktree. A leftover lock file is not a running build.
 /// Never take even a shared lock here: it can refuse a concurrent builder.
 #[cfg(target_os = "linux")]
-pub(crate) fn lane_is_busy(cas_root: &Path, repo: &Path) -> std::io::Result<bool> {
+pub fn lane_is_busy(cas_root: &Path, repo: &Path) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let metadata = match std::fs::metadata(lane_lock_path(cas_root, repo)?) {
         Ok(metadata) => metadata,
@@ -267,6 +267,6 @@ pub(super) fn flock_held_on_inode(locks: &str, inode: u64) -> bool {
 /// No passive lock table is available on these platforms. Unknown evidence
 /// leaves the idle signal alone rather than competing for build admission.
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn lane_is_busy(_cas_root: &Path, _repo: &Path) -> std::io::Result<bool> {
+pub fn lane_is_busy(_cas_root: &Path, _repo: &Path) -> std::io::Result<bool> {
     Ok(false)
 }

@@ -38,9 +38,9 @@ pub const WATCHDOG_INTERVAL_SECS: u64 = 5;
 /// A status file not rewritten for this long means the daemon itself is gone.
 pub const STATUS_STALE_SECS: i64 = 30;
 /// Unchanged health refreshes stay below the loop's 30s and mailbox's 90s stale bounds.
-pub(crate) const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+pub const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 
-pub(crate) struct HealthWriteCadence<K> {
+pub struct HealthWriteCadence<K> {
     last_written: Option<(K, Instant)>,
 }
 
@@ -51,13 +51,13 @@ impl<K> Default for HealthWriteCadence<K> {
 }
 
 impl<K: PartialEq> HealthWriteCadence<K> {
-    pub(crate) fn due(&self, key: &K, now: Instant) -> bool {
+    pub fn due(&self, key: &K, now: Instant) -> bool {
         self.last_written.as_ref().is_none_or(|(previous, at)| {
             previous != key || now.saturating_duration_since(*at) >= HEALTH_REFRESH_INTERVAL
         })
     }
 
-    pub(crate) fn write_if_due(
+    pub fn write_if_due(
         &mut self,
         key: K,
         now: Instant,
@@ -290,7 +290,7 @@ pub fn write_status(cas_dir: &Path, status: &DaemonLoopStatus) -> std::io::Resul
     write_atomic(&status_path(cas_dir, &status.session), &bytes)
 }
 
-pub(crate) fn status_write_key(status: &DaemonLoopStatus) -> DaemonLoopStatus {
+pub fn status_write_key(status: &DaemonLoopStatus) -> DaemonLoopStatus {
     // Clock and latency changes refresh on the cadence; retain them in the file.
     let mut key = status.clone();
     key.written_at = DateTime::UNIX_EPOCH;

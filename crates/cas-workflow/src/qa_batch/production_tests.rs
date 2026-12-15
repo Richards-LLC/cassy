@@ -8,7 +8,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-const CAPTURE: &[u8] = include_bytes!("../../../scripts/visual-qa-fixtures/batch-park/pass/127-0-0-1-52391-ranking-expanded-light-390x800.png");
+const CAPTURE: &[u8] = include_bytes!("../../../../scripts/visual-qa-fixtures/batch-park/pass/127-0-0-1-52391-ranking-expanded-light-390x800.png");
 
 /// The file of the frame a sweep records for `state` (`None`: the page at rest) in the walk matrix.
 fn frame_name(state: Option<&str>, width: u64, height: u64, scheme: &str) -> String {
@@ -20,7 +20,7 @@ fn frame_name(state: Option<&str>, width: u64, height: u64, scheme: &str) -> Str
 /// fixture's `[expanded]` capture, which a ledger cites.
 fn sweep_of(dir: &Path, origin: &str, revision: &str, states: &[Option<&str>]) -> String {
     let mut report: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../scripts/visual-qa-fixtures/batch-park/pass/visual-qa.json",
+        "../../../../scripts/visual-qa-fixtures/batch-park/pass/visual-qa.json",
     )).unwrap();
     report["build"]["revision"] = revision.into();
     report["generatedAt"] = chrono::Utc::now().to_rfc3339().into();
@@ -53,7 +53,7 @@ fn sweep_of(dir: &Path, origin: &str, revision: &str, states: &[Option<&str>]) -
 
 /// A strict sweep bundle of build `revision` under `dir` with the walk matrix at rest: its report
 /// and the capture a ledger cites.
-pub(crate) fn write_sweep(dir: &Path, revision: &str) -> String {
+pub fn write_sweep(dir: &Path, revision: &str) -> String {
     sweep_of(dir, "http://127.0.0.1:52391", revision, &[None])
 }
 
@@ -89,7 +89,7 @@ fn publish_text(
 
 /// The ledger the no-code walk task `owner` publishes in `dir` for build `build`, covering
 /// `covering`, with these `rows` (see `walk_text`). Its path and artifact id.
-pub(crate) fn publish_walk(
+pub fn publish_walk(
     artifacts: &cas_store::SqliteArtifactStore, root: &Path, dir: &Path, owner: &Task, covering: &str, build: &str, rows: &[(&str, Option<&str>)],
 ) -> (std::path::PathBuf, String) {
     publish_text(artifacts, root, dir, owner, &walk_text(covering, build, rows))
@@ -1247,7 +1247,7 @@ fn walk_journeys_are_the_live_rendered_main_journeys_the_paths_select() {
     let catalog = "## hub-web\n\n### HUB-J1 · Reply\n\n- **Entry:** `/commander/`\n- **Touches:** `hub-web/src/reply.ts`\n- **Suite:** `hub-web/e2e/reply.journey.ts`\n";
     let legacy = journey("HUB-J1", "live", "/commander/", "'hub-web/src/reply.ts'");
     let (repo, head) = committed(&[
-        ("scripts/journeys-for-diff.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/journeys-for-diff.py"))),
+        ("scripts/journeys-for-diff.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/journeys-for-diff.py"))),
         ("docs/qa/journeys.md", catalog), (crate::qa_registry::DEFAULT_PATH, registry("legacy_catalog", "hub-web/**", "HUB-J1", &legacy).as_str()),
         ("hub-web/src/reply.ts", "export const reply = true;"), ("hub-web/src/new-view.ts", "export const view = true;"),
         ("hub-web/e2e/reply.journey.ts", "test('HUB-J1 reply', () => {});"),

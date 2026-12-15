@@ -25,7 +25,7 @@ use crate::footprint_budget::{
 };
 #[cfg(test)]
 use crate::footprint_budget::THREAD_COUNTS;
-pub(crate) use crate::footprint_budget::{note_spawn, note_write};
+pub use crate::footprint_budget::{note_spawn, note_write};
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(60);
 /// A metric that recovers and goes over again alerts at most this often.
@@ -207,7 +207,7 @@ fn read_published(dir: &Path, table: &HashMap<u32, Process>) -> HashMap<u32, (u6
 
 /// One metric over its budget in one sample.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Reading {
+pub struct Reading {
     pub metric: &'static str,
     pub process: String,
     pub rate: String,
@@ -215,7 +215,7 @@ pub(crate) struct Reading {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Episode {
+pub struct Episode {
     pub since: u64,
     pub process: String,
     pub rate: String,
@@ -230,7 +230,7 @@ struct Descendant {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub(crate) struct State {
+pub struct State {
     sampled_at: u64,
     #[serde(default)]
     github_core_known: bool,
@@ -244,7 +244,7 @@ pub(crate) struct State {
 
 impl State {
     /// Track this sample's over-budget metrics; returns the alerts now due.
-    pub(crate) fn observe(&mut self, now: u64, over: Vec<Reading>) -> Vec<(String, Episode)> {
+    pub fn observe(&mut self, now: u64, over: Vec<Reading>) -> Vec<(String, Episode)> {
         self.sampled_at = now;
         let over: BTreeMap<String, Reading> = over
             .into_iter()
@@ -342,7 +342,7 @@ struct Counts {
 }
 
 /// The sampling half of the watchdog, apart from its lock and thread.
-pub(crate) struct Sampler {
+pub struct Sampler {
     dir: PathBuf,
     state: State,
     previous: HashMap<u32, Counts>,
@@ -356,7 +356,7 @@ fn worst(slot: &mut Option<(f64, String)>, rate: f64, process: String) {
 }
 
 impl Sampler {
-    pub(crate) fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf) -> Self {
         let state = std::fs::read(dir.join("state.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -369,7 +369,7 @@ impl Sampler {
         }
     }
 
-    pub(crate) fn sample(&mut self, now: u64) -> Vec<(String, Episode)> {
+    pub fn sample(&mut self, now: u64) -> Vec<(String, Episode)> {
         let Some(table) = process_table() else {
             return Vec::new();
         };
@@ -488,7 +488,7 @@ fn alert_text(metric: &str, episode: &Episode) -> String {
 /// Start the machine's watchdog thread. Every daemon starts one; only the
 /// holder of the machine lock samples, and another daemon takes over within a
 /// minute of the holder exiting.
-pub(crate) fn spawn(
+pub fn spawn(
     cas_dir: PathBuf,
     session: String,
     shutdown: Arc<AtomicBool>,
@@ -551,7 +551,7 @@ fn notify(cas_dir: &Path, session: &str, metric: &str, episode: &Episode) {
 }
 
 /// `cas doctor`'s line: metrics over budget long enough to have alerted.
-pub(crate) fn doctor_summary() -> (bool, String) {
+pub fn doctor_summary() -> (bool, String) {
     let state: Option<State> = footprint_dir()
         .and_then(|dir| std::fs::read(dir.join("state.json")).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());

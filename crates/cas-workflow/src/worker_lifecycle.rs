@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use cas_types::{Agent, AgentRole, Task, TaskStatus, TaskType};
 
 /// Application bindings for worker and supervisor workflows.
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait WorkerHooks {
+pub trait WorkerHooks {
     fn try_shutdown_guard(&self, root: &Path, worker: &str) -> Result<Option<File>, String>;
     fn transcript_path(&self, root: &Path, worker: &Agent) -> Option<PathBuf>;
     fn worker_cli(&self, worker: &Agent) -> cas_mux::SupervisorCli;
@@ -14,18 +14,18 @@ pub(crate) trait WorkerHooks {
     fn relaunch_spec(&self, worker: &Agent) -> Result<cas_mux::WorkerSpec, cas_factory::RoutingError>;
 }
 
-pub(crate) const INPUT_LIMIT: u64 = 200_000;
+pub const INPUT_LIMIT: u64 = 200_000;
 const TASK_BINDING: &str = "worker_task_id";
 const CHECKPOINT_REQUEST: &str = "worker_checkpoint_requested_at";
 /// The checkpoint's queue row carries no origin; the turn ledger names its wake
 /// by this fixed text in the durable row.
-pub(crate) const CHECKPOINT_NUDGE: &str = "latest-call input tokens (worker limit";
+pub const CHECKPOINT_NUDGE: &str = "latest-call input tokens (worker limit";
 /// A checkpoint whose recycle never came must not hold the worker's close forever.
 const CHECKPOINT_HOLD_MINUTES: i64 = 30;
 
 /// Cassy asked this worker to checkpoint recently. Its close would park partial
 /// work as `awaiting_merge`; the recycle keeps the task `in_progress` instead.
-pub(crate) fn checkpoint_in_flight(worker: &Agent) -> bool {
+pub fn checkpoint_in_flight(worker: &Agent) -> bool {
     worker
         .metadata
         .get(CHECKPOINT_REQUEST)
@@ -36,7 +36,7 @@ pub(crate) fn checkpoint_in_flight(worker: &Agent) -> bool {
         })
 }
 
-pub(crate) fn ensure_assignment(
+pub fn ensure_assignment(
     tasks: &dyn cas_store::TaskStore,
     worker: &Agent,
     task: &Task,
@@ -88,7 +88,7 @@ pub(crate) fn ensure_assignment(
     Ok(())
 }
 
-pub(crate) fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::Result<()> {
+pub fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::Result<()> {
     let agents = crate::store::open_agent_store(root)?;
     let mut worker = agents.get(worker_id)?;
     if worker.role == AgentRole::Worker {
@@ -98,7 +98,7 @@ pub(crate) fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::R
     Ok(())
 }
 
-pub(crate) fn retire_after_delivery(root: &Path, task_id: &str) -> crate::Result<()> {
+pub fn retire_after_delivery(root: &Path, task_id: &str) -> crate::Result<()> {
     let tasks = crate::store::open_task_store(root)?;
     let task = tasks.get(task_id)?;
     if !task.is_terminal() {
@@ -171,7 +171,7 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
     Ok(())
 }
 
-pub(crate) fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
+pub fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
     let agents = crate::store::open_agent_store(root)?;
     let workers: Vec<_> = agents
         .list(None)?
@@ -336,7 +336,7 @@ fn reconcile_context(
 }
 
 #[cfg(test)]
-pub(crate) trait LifecycleTestHooks {
+pub trait LifecycleTestHooks {
     fn test_core(&self, root: &Path, agent: &str) -> impl TestCore;
     fn request_changes(&self, root: &Path, task: &Task, decision: &str, branch: &str) -> Result<i64, String>;
     fn shutdown_guards(&self, root: &Path, worker: &str) -> Result<Vec<File>, String>;
@@ -346,7 +346,7 @@ pub(crate) trait LifecycleTestHooks {
 type ToolResult = Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
 
 #[cfg(test)]
-pub(crate) trait TestCore {
+pub trait TestCore {
     fn service(self) -> impl TestService;
     async fn start(&self, id: &str) -> ToolResult;
     async fn close(&self, request: serde_json::Value) -> ToolResult;
@@ -354,7 +354,7 @@ pub(crate) trait TestCore {
 }
 
 #[cfg(test)]
-pub(crate) trait TestService {
+pub trait TestService {
     async fn task_request(&self, request: serde_json::Value) -> ToolResult;
     async fn factory_request(&self, request: serde_json::Value) -> ToolResult;
 }

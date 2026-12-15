@@ -11,7 +11,7 @@ use cas_types::Task;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn branch(root: &Path, repo: &Path) -> Option<String> {
+pub fn branch(root: &Path, repo: &Path) -> Option<String> {
     branch_with(&Application, root, repo)
 }
 
@@ -38,7 +38,7 @@ fn rendered_paths(
 }
 
 /// Whether `task`'s delivery onto `target` changed a rendered surface; unresolvable reads false.
-pub(crate) fn is_rendered_delivery(root: &Path, repo: &Path, task: &Task, target: &str) -> bool {
+pub fn is_rendered_delivery(root: &Path, repo: &Path, task: &Task, target: &str) -> bool {
     super::resolved_delivery_anchor(repo, task, target)
         .is_some_and(|anchor| rendered_paths(root, repo, task, &anchor, target).is_ok_and(|paths| paths.is_some()))
 }
@@ -174,10 +174,10 @@ fn asset_hash(repo: &Path, qa: &QaConfig, tree: &str) -> Option<String> {
 /// The id of the one rule for a walk journey's evidence. The merge refusal, `cas qa ledger check`
 /// and the verifier's walk review all carry it as `walk_journey_evidence=<id>`, so they cannot drift
 /// into different forms; `Walk::validate` is the single place that enforces it.
-pub(crate) const JOURNEY_EVIDENCE_ID: &str = "native_or_sweep";
+pub const JOURNEY_EVIDENCE_ID: &str = "native_or_sweep";
 
 /// The rule `JOURNEY_EVIDENCE_ID` names, in the words every surface shows a walker or verifier.
-pub(crate) fn journey_evidence_rule() -> String {
+pub fn journey_evidence_rule() -> String {
     format!("walk_journey_evidence={JOURNEY_EVIDENCE_ID}: each walk_journeys entry is a PASS row whose id is the journey and \
         whose evidence is a capture of that journey from one of two sources. NATIVE: the project's journey runner (journey-eval) \
         run on this candidate into the ledger directory; its `{BATCH_JOURNEY_REPORT}` and `journeys/` captures record passing native \
@@ -235,7 +235,7 @@ fn requirements(head: &str, qa: &QaConfig, assets: Option<&str>, owed: Option<&O
 /// deliveries owe (`Owed`). `verification action=batch_receipt`
 /// and `cas qa ledger check` both build and validate it here, so they refuse the same ledgers.
 #[derive(Default)]
-pub(crate) struct Walk {
+pub struct Walk {
     pub(super) candidate: Option<(ProductionCandidate, PathBuf)>,
     pub(super) carry: Option<ProductionCarry>,
     pub(super) owed: Owed,
@@ -386,7 +386,7 @@ fn passing_rows<'a>(dir: &Path, report: &'a Report, captures: &[BatchVisualCaptu
 
 /// `cas qa ledger check --task <owner>`: the refusal `batch_receipt` would return for the
 /// production candidate this ledger's `build:` names, before the ledger is published.
-pub(crate) fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Report) -> Result<(), String> {
+pub fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Report) -> Result<(), String> {
     // An unreadable ledger is already the ledger check's own diagnostic.
     let Ok(ledger) = ledger.canonicalize() else { return Ok(()) };
     let Ok(body) = std::fs::read_to_string(&ledger) else { return Ok(()) };
@@ -436,7 +436,7 @@ fn scope_owed(root: &Path, repo: &Path, scope: &[(String, String)], head: &str) 
     Ok(owed)
 }
 
-pub(crate) fn affected(
+pub fn affected(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
     let target = target.strip_prefix("refs/heads/").unwrap_or(target);
@@ -448,7 +448,7 @@ pub(crate) fn affected(
 }
 
 /// `qa.visual_gate=release`: the release walk, not each delivery's merge, checks rendered changes.
-pub(crate) fn release_owns_visual(root: &Path) -> bool {
+pub fn release_owns_visual(root: &Path) -> bool {
     Config::load(root).is_ok_and(|config| config.qa().visual_gate == crate::config::QaVisualGate::Release)
 }
 
@@ -475,13 +475,13 @@ fn release_owes(root: &Path, repo: &Path, project: &str, id: &str, anchor: &str,
 /// The deliveries a release candidate's walk covers. Under `qa.visual_gate=release` this adds
 /// each rendered delivery that landed since the base's last tag, or ever before the first
 /// release, without a walk of its own, since its merge owed none.
-pub(crate) fn release_deliveries(
+pub fn release_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
     scoped_deliveries(&Application, root, repo, target, base, source, release_owns_visual(root))
 }
 
-pub(crate) fn affected_deliveries(
+pub fn affected_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
     scoped_deliveries(&Application, root, repo, target, base, source, false)
@@ -523,7 +523,7 @@ fn gated_before_merge(root: &Path, repo: &Path, id: &str, anchor: &str) -> Resul
         .iter().any(|pass| commit(repo, &pass.bound_head).as_deref() == Some(anchor)))
 }
 
-pub(crate) fn admit(
+pub fn admit(
     root: &Path, repo: &Path, target: &str, candidate: &ProductionCandidate,
     candidate_sha: Option<&str>, waiver_task: Option<&str>,
 ) -> Result<(), String> {
@@ -563,7 +563,7 @@ fn receipt_drift(repo: &Path, qa: &QaConfig, receipt: &cas_store::QaBatchReceipt
 }
 
 // gate-audit[has_production_waiver]: selector Revalidates the production waiver already issued and logged for this exact source, or for each carried delivery at its own tip, carried across a target that only moved forward under an unchanged delivery diff; does not issue a new waiver.
-pub(crate) fn admit_scoped(
+pub fn admit_scoped(
     root: &Path, repo: &Path, candidate: &ProductionCandidate, candidate_sha: Option<&str>, waiver_task: Option<&str>,
     scope: &[(String, String)],
 ) -> Result<(), String> {
@@ -626,7 +626,7 @@ pub(crate) fn admit_scoped(
 /// Whether a published strict batch walk saw the rendered surface `source` has on `target`: a
 /// receipt covering `task` whose walked build fingerprints the same, with a bundle that meets the
 /// walk rules at that build.
-pub(crate) fn covering_walk(
+pub fn covering_walk(
     root: &Path, repo: &Path, task: &Task, candidate: &str, target: &str, qa: &QaConfig,
 ) -> bool {
     use crate::delivery_identity::DeliveryIdentity;
@@ -653,7 +653,7 @@ pub(crate) fn covering_walk(
 /// supervisor's lands after the worker wrote its checklist; the verifier reads this, not the checklist.
 /// A walk's receipt names the deliveries it walked (`walked_scope`), so the walk task's own is found
 /// through the ledger it published.
-pub(crate) fn task_receipts(root: &Path, task_id: &str) -> Vec<serde_json::Value> {
+pub fn task_receipts(root: &Path, task_id: &str) -> Vec<serde_json::Value> {
     let Some(project) = crate::cloud::resolve_canonical_id(root) else { return Vec::new() };
     let artifacts = cas_store::SqliteArtifactStore::open(root).ok();
     let published_by_task = |ledger_id: &str| artifacts.as_ref()
@@ -699,14 +699,14 @@ fn walked_deliveries(root: &Path, walk: &Task, head: &str) -> Result<Option<(Pat
 
 /// `cas qa ledger init` for a walk task whose build is a production candidate: what that walk
 /// must publish, in the fields of the merge refusal that asked for it.
-pub(crate) fn walk_requirements(root: &Path, walk: &Task, head: &str) -> Option<String> {
+pub fn walk_requirements(root: &Path, walk: &Task, head: &str) -> Option<String> {
     let (repo, scope) = walked_deliveries(root, walk, head).ok()??;
     let qa = Config::load(root).ok()?.qa();
     let assets = asset_hash(&repo, &qa, head);
     Some(requirements(head, &qa, assets.as_deref(), scope_owed(root, &repo, &scope, head).ok().as_ref()))
 }
 
-pub(crate) fn admit_tip(
+pub fn admit_tip(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str, waiver_task: Option<&str>,
 ) -> Result<(), String> {
     let target = target.strip_prefix("refs/heads/").unwrap_or(target);
@@ -721,18 +721,18 @@ pub(crate) fn admit_tip(
     admit_scoped(root, repo, &candidate, Some(source), waiver_task, &scope)
 }
 
-pub(crate) fn merge_tree_candidate(repo: &Path, base: &str, source: &str) -> Result<ProductionCandidate, String> {
+pub fn merge_tree_candidate(repo: &Path, base: &str, source: &str) -> Result<ProductionCandidate, String> {
     let tree = merged_tree(repo, base, source)
         .and_then(|result| result.lines().next().map(str::to_owned))
         .ok_or_else(|| format!("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED candidate_sha={source}"))?;
     Ok(ProductionCandidate { base_sha: base.into(), source_sha: source.into(), tree })
 }
 
-pub(crate) fn listed_tip(root: &Path, repo: &Path, task: &Task) -> Option<String> {
+pub fn listed_tip(root: &Path, repo: &Path, task: &Task) -> Option<String> {
     super::resolved_delivery_anchor(repo, task, &branch(root, repo)?)
 }
 
-pub(crate) fn candidate_for_waiver(
+pub fn candidate_for_waiver(
     root: &Path, repo: &Path, task: &Task, target: &str, source: &str,
 ) -> Result<Option<ProductionCandidate>, String> {
     match standalone_candidate(&Application, root, repo, task, target, source) {
@@ -768,7 +768,7 @@ fn standalone_candidate(
     Ok(Some(ProductionCandidate { source_sha: source.into(), base_sha: base, tree }))
 }
 
-pub(crate) fn validate_landing(
+pub fn validate_landing(
     repo: &Path, candidate: &ProductionCandidate, candidate_sha: &str, landed: &str, base: &str,
 ) -> Result<(), String> {
     let range = format!("{base}..{landed}");
@@ -846,7 +846,7 @@ fn drifted_landing(root: &Path, repo: &Path, receipt: &cas_store::QaBatchReceipt
 /// `line` (`%H %T %P`) merged `source` as its second parent onto a base `accepts`, and its tree is
 /// exactly the clean merge of the two: the merge, or `None`. A base that moved since review is
 /// judged by the caller.
-pub(crate) fn clean_landing(
+pub fn clean_landing(
     repo: &Path, line: &str, source: &str, accepts: impl FnOnce(&str) -> bool,
 ) -> Option<String> {
     let fields: Vec<&str> = line.split_ascii_whitespace().collect();

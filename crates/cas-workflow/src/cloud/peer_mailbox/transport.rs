@@ -284,7 +284,7 @@ impl HttpPeerMailbox {
         self.observe(request.clone().timeout(timeout).cloud_send_json(body))
     }
 
-    pub(crate) fn retry_after(&self) -> Option<Duration> {
+    pub fn retry_after(&self) -> Option<Duration> {
         self.retry_at
             .lock()
             .expect("mailbox retry clock")

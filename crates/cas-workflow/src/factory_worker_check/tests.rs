@@ -4,7 +4,7 @@ mod capacity;
 mod receipt_reuse;
 
 #[cfg(unix)]
-pub(crate) trait WorkerHookTest {
+pub trait WorkerHookTest {
     fn handle_pre_tool_use(
         &self,
         request: &cas_core::hooks::types::HookInput,
@@ -644,8 +644,8 @@ fn worker_proofs_include_fixed_guards_before_an_unrelated_filter() {
     std::fs::write(repo.join("cas-cli/Cargo.toml"), "[package]\nname = \"cas\"\n[[test]]\nname = \"integration_factory\"\npath = \"factory.rs\"\n").unwrap();
     std::fs::write(repo.join("cas-cli/factory.rs"), "// fixture\n").unwrap();
     for (name, source) in [
-        ("check-test-shape.py", include_str!("../../../scripts/check-test-shape.py")),
-        ("rust_test_source.py", include_str!("../../../scripts/rust_test_source.py")),
+        ("check-test-shape.py", include_str!("../../../../scripts/check-test-shape.py")),
+        ("rust_test_source.py", include_str!("../../../../scripts/rust_test_source.py")),
     ] {
         std::fs::write(repo.join("scripts").join(name), source).unwrap();
     }

@@ -129,7 +129,7 @@ pub struct UpkeepItem {
 }
 
 #[path = "qa_impact_io.rs"]
-pub(crate) mod io;
+pub mod io;
 
 pub fn analyze(
     repo: &Path,

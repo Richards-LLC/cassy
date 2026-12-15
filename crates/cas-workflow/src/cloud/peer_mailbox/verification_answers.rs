@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 const NOTE: &str = "PEER_VERIFICATION_QUESTION: ";
 const TAG: &str = "CAS_PEER_VERIFICATION_ANSWER_V1 ";
-pub(crate) const RECOVERY: &str = "A live registered supervisor on the builder can answer this dispatch directly with verification action=add task_id=<task> dispatch_id=<dispatch> status=supervisor_call summary=\"<answer>\". The train's routing owner may also send its answer through authenticated peer mail. Independent review then continues.";
+pub const RECOVERY: &str = "A live registered supervisor on the builder can answer this dispatch directly with verification action=add task_id=<task> dispatch_id=<dispatch> status=supervisor_call summary=\"<answer>\". The train's routing owner may also send its answer through authenticated peer mail. Independent review then continues.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Question {
@@ -61,7 +61,7 @@ fn scope(root: &Path, task: &Task, question: &Question) -> Result<bool, String> 
         && crate::factory_session_scope::train_owner_generation(&train)? == question.generation)
 }
 
-pub(crate) fn publish(
+pub fn publish(
     root: &Path,
     task: &Task,
     dispatch: &VerificationDispatch,
@@ -150,7 +150,7 @@ fn answer_only(req: &VerificationAddRequest) -> bool {
 }
 
 /// The owner has no local dispatch. Queue authority, never fabricate a verdict.
-pub(crate) fn queue_answer(
+pub fn queue_answer(
     root: &Path,
     task: &Task,
     actor: &Agent,
@@ -280,7 +280,7 @@ fn current(root: &Path, task: &Task, actor: &Agent, answer: &Answer) -> Result<b
     )
 }
 
-pub(crate) fn ingest(
+pub fn ingest(
     root: &Path,
     recipient: &Agent,
     message: &ClaimedPeerMessage,

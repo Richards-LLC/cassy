@@ -31,7 +31,7 @@ use crate::factory_supervisor_overlap::live_supervisor_sessions;
 use crate::types::{Agent, AgentRole, Task};
 
 // gate[G-113 merge-admission integrity]: Registered delivery owner and host preconditions
-pub(crate) fn train_owner_generation(epic: &Task) -> Result<String, String> {
+pub fn train_owner_generation(epic: &Task) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let owner = epic.epic_verification_owner.as_deref().filter(|id| !id.trim().is_empty())
         .ok_or_else(|| crate::gates::tag("G-113", format!("Train {} has no owner; assign epic_verification_owner before merging", epic.id)))?;
@@ -48,15 +48,15 @@ pub struct WorkerHost {
     pub machine: String,
 }
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait SessionScopeHooks {
+pub trait SessionScopeHooks {
     type Metadata: SessionMetadata;
     fn decode_metadata(&self, bytes: &[u8]) -> serde_json::Result<Self::Metadata>;
     fn valid_session_name(&self, session: &str) -> bool;
 }
 
-pub(crate) trait SessionMetadata {
+pub trait SessionMetadata {
     fn worker_host(&self) -> Option<&WorkerHost>;
     fn project_dir(&self) -> Option<&str>;
     fn name(&self) -> &str;
@@ -67,7 +67,7 @@ pub(crate) trait SessionMetadata {
 }
 
 impl WorkerHost {
-    pub(crate) fn resolve(root: &Path, train: &str) -> Result<Self, String> {
+    pub fn resolve(root: &Path, train: &str) -> Result<Self, String> {
         use crate::cloud::peers::{PeerDiscovery, discover_peers};
         let epic = crate::store::open_task_store_local(root).map_err(|e| e.to_string())?
             .get(train).map_err(|e| e.to_string())?;
@@ -87,7 +87,7 @@ impl WorkerHost {
         })
     }
 
-    pub(crate) fn current(root: &Path, session: Option<&str>) -> Result<Option<Self>, String> {
+    pub fn current(root: &Path, session: Option<&str>) -> Result<Option<Self>, String> {
         let Some(session) = session else { return Ok(None) };
         let path = cas_runtime::factory_session::metadata_path(session);
         if !path.exists() { return Ok(None); }
@@ -234,7 +234,7 @@ fn project_session_metadata(cas_root: &Path, session: &str) -> Option<impl Sessi
 /// Heartbeats and a transferred epic alone are insufficient: the original
 /// daemon's local, project-scoped PID/start fingerprint must prove it is gone.
 /// Keep the worker's original session intact for its surviving team inbox/hooks.
-pub(crate) fn adopted_worker_supervisor(cas_root: &Path, worker: &Agent) -> Option<Agent> {
+pub fn adopted_worker_supervisor(cas_root: &Path, worker: &Agent) -> Option<Agent> {
     if worker.role != AgentRole::Worker { return None; }
     let session = session_of(worker)?;
     let metadata = project_session_metadata(cas_root, session)?;

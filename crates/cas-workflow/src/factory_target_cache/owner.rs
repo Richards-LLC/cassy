@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
-pub(crate) const MARKER: &str = ".cas-worker-target-owner";
+pub const MARKER: &str = ".cas-worker-target-owner";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Record {
@@ -34,7 +34,7 @@ struct Record {
     failed_handoff_task: Option<String>,
 }
 
-pub(crate) struct Lease {
+pub struct Lease {
     file: fs::File,
     record_path: PathBuf,
     lock_path: PathBuf,
@@ -204,7 +204,7 @@ fn owner_directory(cas_root: &Path, worktree: &Path) -> io::Result<PathBuf> {
     Ok(directory)
 }
 
-pub(crate) fn slot_key(path: &Path) -> Option<&str> {
+pub fn slot_key(path: &Path) -> Option<&str> {
     let name = path.file_name()?.to_str()?;
     if is_target_slot(name) {
         return Some(name);
@@ -240,7 +240,7 @@ pub(super) fn slot_worktree(cas_root: &Path, path: &Path) -> Option<PathBuf> {
     (record.worktree.parent()? == cas_root.join("worktrees")).then_some(record.worktree)
 }
 
-pub(crate) fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> io::Result<()> {
+pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> io::Result<()> {
     let cas_root = cas_root.canonicalize()?;
     let worktree = worktree.canonicalize()?;
     let _allocator = lock_allocation(&cas_root, &worktree)?;
@@ -369,7 +369,7 @@ pub(super) fn displaced_slot_artifact_owner(
     Ok(has_predecessor.then(|| current.task_id.unwrap_or_else(|| "_retired-workers".to_owned())))
 }
 
-pub(crate) fn bind_task(cas_root: &Path, worktree: &Path, task_id: &str) -> io::Result<bool> {
+pub fn bind_task(cas_root: &Path, worktree: &Path, task_id: &str) -> io::Result<bool> {
     let cas_root = cas_root.canonicalize()?;
     if displaced_slot_artifact_owner(&cas_root, worktree, task_id)?.is_some() {
         let worktree = worktree.canonicalize()?;
@@ -415,7 +415,7 @@ pub(super) fn keep_own_slot_after_failed_handoff(
     write_record(&lease.record_path, &lease.record)
 }
 
-pub(crate) fn release_unlaunched_slot(worktree: &Path) -> io::Result<()> {
+pub fn release_unlaunched_slot(worktree: &Path) -> io::Result<()> {
     let Some(root) = cas_types::factory_scratch::managed_worktree_store(worktree) else { return Ok(()) };
     if slot_key(&crate::factory_scratch::worker_target_dir(worktree)).is_some()
         && let Some(mut lease) = for_retirement(root, worktree)?
@@ -427,7 +427,7 @@ pub(crate) fn release_unlaunched_slot(worktree: &Path) -> io::Result<()> {
 }
 
 /// Must precede seed data or Cargo. Existing unmarked targets remain legacy.
-pub(crate) fn acquire(cas_root: &Path, worktree: &Path) -> io::Result<Option<Lease>> {
+pub fn acquire(cas_root: &Path, worktree: &Path) -> io::Result<Option<Lease>> {
     // Review output is owned and collected with its entire disposable checkout.
     if crate::factory_review_scratch::is_managed_checkout(cas_root, worktree) {
         return Ok(None);
@@ -445,13 +445,13 @@ pub(crate) fn acquire(cas_root: &Path, worktree: &Path) -> io::Result<Option<Lea
     Ok(lease)
 }
 
-pub(crate) fn for_retirement(cas_root: &Path, worktree: &Path) -> io::Result<Option<Lease>> {
+pub fn for_retirement(cas_root: &Path, worktree: &Path) -> io::Result<Option<Lease>> {
     open(cas_root, worktree, false)
 }
 
 /// Identify a held lease's original live builder without adopting or changing
 /// its provenance. Inherited survivors alone cannot qualify for a recycle wait.
-pub(crate) fn builder_identity(cas_root: &Path, worktree: &Path) -> io::Result<Option<(u32, u64)>> {
+pub fn builder_identity(cas_root: &Path, worktree: &Path) -> io::Result<Option<(u32, u64)>> {
     let worktree = worktree.canonicalize()?;
     let target = crate::factory_scratch::worker_target_dir(&worktree);
     let (record_path, lock_path) = paths(cas_root, &worktree, &target)?;
@@ -639,7 +639,7 @@ impl Lease {
         write_record(&self.record_path, &self.record)
     }
 
-    pub(crate) fn revalidate(&self, actual_target: &Path) -> io::Result<bool> {
+    pub fn revalidate(&self, actual_target: &Path) -> io::Result<bool> {
         let tree_matches = if self.record.released {
             true
         } else if self.removed_worktree {
@@ -675,12 +675,12 @@ impl Lease {
             && (current_lock.dev(), current_lock.ino()) == (lock.dev(), lock.ino()))
     }
 
-    pub(crate) fn fd(&self) -> i32 {
+    pub fn fd(&self) -> i32 {
         self.file.as_raw_fd()
     }
 
     /// Slot/lane locks stay CLOEXEC; only this output lifetime lease is inherited.
-    pub(crate) fn inherit(&self, command: &mut crate::bounded_process::Command) {
+    pub fn inherit(&self, command: &mut crate::bounded_process::Command) {
         let fd = self.fd();
         // cas-4ad0: name the fd, so the test runner can close it.
         command.env(LEASE_FD_ENV, fd.to_string());
@@ -699,13 +699,13 @@ impl Lease {
 
 /// cas-4ad0: environment variable naming the inherited lease fd, so the
 /// test runner wrapper can close it before a test binary starts.
-pub(crate) const LEASE_FD_ENV: &str = "CAS_TARGET_LEASE_FD";
+pub const LEASE_FD_ENV: &str = "CAS_TARGET_LEASE_FD";
 
 /// cas-4ad0: Cargo's target runner for test binaries in a capped worker
 /// check. Cargo, rustc and build scripts keep the inherited output lease
 /// (cas-f96d); a test binary, and anything it leaks, must not, or a leaked
 /// fake server would lock the worktree out (EAGAIN) until killed.
-pub(crate) const RELEASE_RUNNER: &str = r#"#!/bin/bash
+pub const RELEASE_RUNNER: &str = r#"#!/bin/bash
 # Bash is required here: dash mishandles dynamically selected fds >= 10 in eval.
 # cas-4ad0: close the inherited worker target lease before a test binary runs.
 case "${CAS_TARGET_LEASE_FD:-}" in
@@ -717,11 +717,11 @@ exec "$@"
 "#;
 
 /// cas-4ad0: write [`RELEASE_RUNNER`] into `dir` (0700) and return its path.
-pub(crate) fn write_release_runner(dir: &Path) -> io::Result<PathBuf> {
+pub fn write_release_runner(dir: &Path) -> io::Result<PathBuf> {
     write_executable(dir, "release-target-lease-runner.sh", RELEASE_RUNNER)
 }
 
-pub(crate) fn write_sccache_wrapper(dir: &Path) -> io::Result<PathBuf> {
+pub fn write_sccache_wrapper(dir: &Path) -> io::Result<PathBuf> {
     let entry = r#"if [[ ! -x "$CAS_WORKER_SCCACHE" ]]; then exec "$@"; fi
 if [[ -n "${CAS_WORKER_SANDBOX_SCCACHE_DIR:-}" ]]; then
   export TMPDIR="$CAS_WORKER_SANDBOX_SCCACHE_DIR"
@@ -748,7 +748,7 @@ fn write_executable(dir: &Path, name: &str, content: &str) -> io::Result<PathBuf
 
 /// cas-4ad0: the `CARGO_TARGET_<HOST>_RUNNER` variable for this host, which
 /// Cargo and nextest use to start test binaries (not build scripts).
-pub(crate) fn host_runner_env() -> Option<String> {
+pub fn host_runner_env() -> Option<String> {
     let vendor_os = if cfg!(target_os = "linux") {
         if cfg!(target_env = "musl") {
             "unknown-linux-musl"
@@ -769,7 +769,7 @@ pub(crate) fn host_runner_env() -> Option<String> {
 
 /// cas-4ad0: processes holding an open descriptor on `lock_path` (Linux
 /// `/proc`; elsewhere unknown, so empty).
-pub(crate) fn lease_holders(lock_path: &Path) -> Vec<u32> {
+pub fn lease_holders(lock_path: &Path) -> Vec<u32> {
     let mut holders = Vec::new();
     let wanted = lock_path
         .canonicalize()

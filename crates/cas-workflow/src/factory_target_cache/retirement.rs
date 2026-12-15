@@ -4,19 +4,19 @@
 use super::*;
 use super::integration::process_groups;
 
-pub(crate) fn retire_worker(cas_root: &Path, agent: &cas_types::Agent) -> io::Result<bool> {
+pub fn retire_worker(cas_root: &Path, agent: &cas_types::Agent) -> io::Result<bool> {
     if !agent.metadata.contains_key("clone_path") { return Ok(false); }
     let tasks = snapshot_worker_tasks(cas_root, agent)?;
     retire_worker_with_snapshot(cas_root, agent, &tasks)
 }
 
 /// Capture ownership before shutdown releases task bindings. No Git or target I/O.
-pub(crate) fn snapshot_worker_tasks(cas_root: &Path, agent: &cas_types::Agent) -> io::Result<Vec<cas_types::Task>> {
+pub fn snapshot_worker_tasks(cas_root: &Path, agent: &cas_types::Agent) -> io::Result<Vec<cas_types::Task>> {
     snapshot_workers_tasks(cas_root, std::slice::from_ref(agent))
 }
 
 /// All registrations share the name's retirement safety, even when tasks use IDs.
-pub(crate) fn snapshot_workers_tasks(cas_root: &Path, agents: &[cas_types::Agent]) -> io::Result<Vec<cas_types::Task>> {
+pub fn snapshot_workers_tasks(cas_root: &Path, agents: &[cas_types::Agent]) -> io::Result<Vec<cas_types::Task>> {
     let tasks = crate::store::open_task_store(cas_root).map_err(io::Error::other)?
         .list(None).map_err(io::Error::other)?;
     Ok(tasks.into_iter().filter(|task| task_owned_by(task, agents)).collect())
@@ -24,7 +24,7 @@ pub(crate) fn snapshot_workers_tasks(cas_root: &Path, agents: &[cas_types::Agent
 
 /// The frozen task facts retain safety and evidence ownership even after release.
 /// The existing live registry/task recheck still fences changes during cleanup.
-pub(crate) fn retire_worker_with_snapshot(
+pub fn retire_worker_with_snapshot(
     cas_root: &Path,
     agent: &cas_types::Agent,
     tasks: &[cas_types::Task],
@@ -32,7 +32,7 @@ pub(crate) fn retire_worker_with_snapshot(
     retire_workers_with_snapshot(cas_root, std::slice::from_ref(agent), tasks)
 }
 
-pub(crate) fn retire_workers_with_snapshot(
+pub fn retire_workers_with_snapshot(
     cas_root: &Path,
     agents: &[cas_types::Agent],
     tasks: &[cas_types::Task],
@@ -74,7 +74,7 @@ pub(crate) fn retire_workers_with_snapshot(
 }
 
 #[cfg(unix)]
-pub(crate) fn prepare_recycled_worker_slot(
+pub fn prepare_recycled_worker_slot(
     cas_root: &Path,
     worktree: &Path,
     session: &str,
@@ -122,7 +122,7 @@ pub(crate) fn prepare_recycled_worker_slot(
 }
 
 #[cfg(unix)]
-pub(crate) fn prepare_task_slot_for_launch(
+pub fn prepare_task_slot_for_launch(
     cas_root: &Path,
     worktree: &Path,
     task_id: &str,
@@ -186,7 +186,7 @@ fn retirement_artifacts(cas_root: &Path) -> io::Result<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn deep_reclaim(cas_root: &Path, worker: &str) -> io::Result<bool> {
+pub fn deep_reclaim(cas_root: &Path, worker: &str) -> io::Result<bool> {
     if !matches!((Path::new(worker).components().next(), Path::new(worker).file_name()),
         (Some(std::path::Component::Normal(_)), Some(name)) if name == std::ffi::OsStr::new(worker))
     {

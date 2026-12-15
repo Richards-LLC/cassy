@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) trait WalkHooks {
+pub trait WalkHooks {
     fn session_scope(&self, session: &str) -> (Option<String>, Option<HashSet<String>>);
     fn waiting_for_input(
         &self,
@@ -30,13 +30,13 @@ pub(crate) trait WalkHooks {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Advisory {
+pub struct Advisory {
     pub key: String,
     pub text: String,
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Report {
+pub struct Report {
     pub lines: Vec<String>,
     pub advisories: Vec<Advisory>,
 }
@@ -52,12 +52,12 @@ impl Report {
 }
 
 /// A task whose worker walks a live build: the `qa`, `qa-pass` or `qa-walk` label.
-pub(crate) fn is_qa_walk_task(task: &cas_types::Task) -> bool {
+pub fn is_qa_walk_task(task: &cas_types::Task) -> bool {
     task.labels.iter().any(|label| matches!(label.as_str(), "qa" | "qa-pass" | "qa-walk"))
 }
 
 /// Failure is uncertainty, never an empty/healthy roster. Callers surface it.
-pub(crate) fn read(
+pub fn read(
     cas_dir: &Path,
     session: Option<&str>,
     now: DateTime<Utc>,

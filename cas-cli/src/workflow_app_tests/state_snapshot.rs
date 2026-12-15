@@ -1,4 +1,13 @@
-use super::*;
+//! `state_snapshot` through the `cas` application: hooks, MCP and the factory queue.
+
+use crate::state_snapshot::*;
+use crate::types::{AgentRole, AgentStatus, TaskStatus};
+use crate::{harness_policy, store};
+use anyhow::Context;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox;
 use cas_core::hooks::HookInput;
 use cas_store::QueueOrigin;

@@ -18,7 +18,7 @@ use crate::bounded_process::Command;
 use std::process::Output;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
-pub(crate) enum ContentBoundary {
+pub enum ContentBoundary {
     Delivery,
     Recorded(String),
     AttributedCommit,
@@ -31,8 +31,8 @@ pub struct DeliveryIdentity {
     /// Paths the delivery itself changes.
     pub paths: Vec<String>,
     repo: PathBuf,
-    pub(crate) source: String,
-    pub(crate) target: String,
+    pub source: String,
+    pub target: String,
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {
@@ -54,7 +54,7 @@ impl DeliveryIdentity {
     /// Content gates use the same source boundary as review gates. A task's
     /// attributed first-parent range is already bounded by its caller and must
     /// retain that boundary, including when later task commits replaced it.
-    pub(crate) fn for_content(repo: &Path, source: &str, target: &str, boundary: &ContentBoundary) -> Option<Self> {
+    pub fn for_content(repo: &Path, source: &str, target: &str, boundary: &ContentBoundary) -> Option<Self> {
         let source = git(repo, &["rev-parse", "--verify", &format!("{source}^{{commit}}")])?;
         let target = git(repo, &["rev-parse", "--verify", &format!("{target}^{{commit}}")])?;
         match boundary {
@@ -123,7 +123,7 @@ pub fn merged_tree(repo: &Path, target: &str, source: &str) -> Option<String> {
 }
 
 /// Changed paths between two trees or commits, including deletions.
-pub(crate) fn changed_paths(repo: &Path, before: &str, after: &str) -> Option<Vec<String>> {
+pub fn changed_paths(repo: &Path, before: &str, after: &str) -> Option<Vec<String>> {
     let output = run(repo, &["diff", "--name-only", "--no-renames", "-z", before, after, "--"]).ok()?;
     if !output.status.success() { return None; }
     let diff = String::from_utf8(output.stdout).ok()?;
@@ -167,7 +167,7 @@ fn line_counts(text: &str) -> HashMap<&str, usize> {
 
 /// A positive line-ownership proof cannot retain content while losing a
 /// delivered mode change at its resolved target path.
-pub(crate) fn mode_effect_stands(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str, target_path: &str) -> Result<bool, String> {
+pub fn mode_effect_stands(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str, target_path: &str) -> Result<bool, String> {
     type Key = (PathBuf, String, String, String, String, String);
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<Key, bool>>> = std::sync::OnceLock::new();
     let immutable = [parent, delivery, target].iter().all(|value|
@@ -211,7 +211,7 @@ pub fn effect_stands(repo: &Path, parent: &str, delivery: &str, target: &str, pa
     effect_stands_at(repo, parent, delivery, target, path, path)
 }
 
-pub(crate) fn effect_stands_at(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str, target_path: &str) -> Result<bool, String> {
+pub fn effect_stands_at(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str, target_path: &str) -> Result<bool, String> {
     let (before, delivered, now) = (tree_entry(repo, parent, path)?, tree_entry(repo, delivery, path)?, tree_entry(repo, target, target_path)?);
     let mode = |entry: &Option<(u32, String)>| entry.as_ref().map(|(mode, _)| *mode);
     let mode_changed = before.is_some() && mode(&before) != mode(&delivered);

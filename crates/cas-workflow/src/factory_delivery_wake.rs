@@ -8,9 +8,9 @@ use cas_types::{Agent, Task, TaskStatus, WorkTarget};
 use fs2::FileExt;
 use serde_json::{Value, json};
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait DeliveryWakeHooks {
+pub trait DeliveryWakeHooks {
     fn worker_supervisor_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> Option<String>;
     fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
     fn notice_recipient_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> String;
@@ -42,17 +42,17 @@ pub(crate) trait DeliveryWakeHooks {
     fn reconciler(&self, root: &Path, agent: &Agent) -> Result<impl DeliveryReconciler>;
 }
 
-pub(crate) struct GitProbe {
+pub struct GitProbe {
     pub success: bool,
     pub stdout: String,
 }
 
-pub(crate) struct CloseObservation {
+pub struct CloseObservation {
     pub followup: String,
     pub held_gate: Option<String>,
 }
 
-pub(crate) trait DeliveryReconciler {
+pub trait DeliveryReconciler {
     fn park_observed_delivery(
         &self, writer: &dyn TaskStore, task: &Task, landed: &str, branch: &str, tip: &str,
     ) -> Result<(), String>;
@@ -63,11 +63,11 @@ pub(crate) trait DeliveryReconciler {
     ) -> bool;
 }
 
-pub(crate) trait CiRunEvidence {
+pub trait CiRunEvidence {
     fn delivery_evidence(&self) -> DeliveryCiRun<'_>;
 }
 
-pub(crate) struct DeliveryCiRun<'a> {
+pub struct DeliveryCiRun<'a> {
     pub id: u64,
     pub run_attempt: u64,
     pub name: &'a str,
@@ -78,13 +78,13 @@ pub(crate) struct DeliveryCiRun<'a> {
     pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-pub(crate) const MISSING_WAKE: &str = "DELIVERY_WAKE_MISSING";
+pub const MISSING_WAKE: &str = "DELIVERY_WAKE_MISSING";
 
-pub(crate) fn full_sha(value: &str) -> bool {
+pub fn full_sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub(crate) fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
+pub fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
     let agents = crate::store::open_agent_store(root)?;
     let registered = agents.list(None)?;
     if let Some(holder) = crown_holder_for_delivery(root, task) {
@@ -107,7 +107,7 @@ pub(crate) fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agen
     Ok(Some(supervisor))
 }
 
-pub(crate) fn crown_holder_for_delivery(root: &Path, task: &Task) -> Option<crate::cloud::crown::Holder> {
+pub fn crown_holder_for_delivery(root: &Path, task: &Task) -> Option<crate::cloud::crown::Holder> {
     let holder = crate::cloud::crown::snapshot(root)?.holder;
     if holder.expires_at <= chrono::Utc::now() {
         return None;
@@ -118,7 +118,7 @@ pub(crate) fn crown_holder_for_delivery(root: &Path, task: &Task) -> Option<crat
 }
 
 /// Serialize competing park/message/CI observations before pending-row dedup.
-pub(crate) fn arm_event(
+pub fn arm_event(
     root: &Path, supervisor: &Agent, task: &str, event: &str, filter: &Value, rearm: bool,
 ) -> Result<()> {
     let mut filter = filter.clone();
@@ -148,15 +148,15 @@ pub(crate) fn arm_event(
 /// and git; [`arm_plan`] only persists them, so a caller on the store writer
 /// can decide off it.
 #[derive(Debug, Clone)]
-pub(crate) struct ArmPlan {
+pub struct ArmPlan {
     supervisor: Agent,
-    pub(crate) task: String,
+    pub task: String,
     sha: String,
     target: String,
     ci: bool,
 }
 
-pub(crate) fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan>> {
+pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan>> {
     if task.status != TaskStatus::AwaitingMerge { return Ok(None); }
     let Some(supervisor) = owner(root, task, actor)? else { return Ok(None) };
     let sha = task.deliverables.factory_branch_anchor.as_deref()
@@ -196,7 +196,7 @@ fn delivery_context(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(
     Ok((project, Application.normalize_target(&target).to_string()))
 }
 
-pub(crate) fn arm_plan(root: &Path, plan: &ArmPlan) -> Result<()> {
+pub fn arm_plan(root: &Path, plan: &ArmPlan) -> Result<()> {
     arm_event(root, &plan.supervisor, &plan.task, "branch_contained_in",
         &json!({"commit": plan.sha, "target_branch": plan.target}), false)?;
     if !plan.ci { return Ok(()); }
@@ -204,7 +204,7 @@ pub(crate) fn arm_plan(root: &Path, plan: &ArmPlan) -> Result<()> {
         &json!({"sha": plan.sha, "workflow": "CI"}), false)
 }
 
-pub(crate) fn arm_task(root: &Path, task: &Task, actor: &str) -> Result<()> {
+pub fn arm_task(root: &Path, task: &Task, actor: &str) -> Result<()> {
     match plan_task(root, task, actor)? {
         Some(plan) => arm_plan(root, &plan),
         None => Ok(()),
@@ -220,7 +220,7 @@ fn contained(project: &Path, sha: &str, target: &str) -> bool {
 /// recorded (no anchor or merge commit), read from the local origin ref so no
 /// network call joins a hot path. `None` unless the branch is the task's,
 /// strictly ahead of its start base, and not another task's work.
-pub(crate) fn start_only_tip<'a>(root: &Path, task: &'a Task) -> Option<(&'a str, String)> {
+pub fn start_only_tip<'a>(root: &Path, task: &'a Task) -> Option<(&'a str, String)> {
     use crate::git_evidence::{git_commit_is_ancestor, resolve_branch_sha};
 
     let delivery = &task.deliverables;
@@ -249,7 +249,7 @@ pub(crate) fn start_only_tip<'a>(root: &Path, task: &'a Task) -> Option<(&'a str
         && !Application.commit_claims_another_task(project, &sha, task)).then_some((branch, sha))
 }
 
-pub(crate) fn ready_delivery_contained(root: &Path, tasks: &dyn TaskStore, task: &Task) -> bool {
+pub fn ready_delivery_contained(root: &Path, tasks: &dyn TaskStore, task: &Task) -> bool {
     let delivery = &task.deliverables;
     // A park at the branch's own start base holds no work: that commit belongs
     // to earlier landings, so its containment says nothing about this task.
@@ -298,7 +298,7 @@ const RECONCILE_IN_FLIGHT: usize = 4;
 /// once, and that approval closes the task. A recorded landing is attempted
 /// once; a gate that holds it goes to the supervisor. Uncontained deliveries
 /// are left to G-70 and the ordinary merge path.
-pub(crate) async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
+pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
     use cas_types::VerificationDispatchState;
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
@@ -467,7 +467,7 @@ fn owned_by(root: &Path, task: &Task, supervisor: &Agent) -> bool {
 /// rather than from a close retry nobody makes. The CI and containment watches
 /// follow the branch because the anchor does: advancing it re-arms them for
 /// the new tip and retires the old tip's.
-pub(crate) fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
+pub fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
     let tasks = crate::store::open_task_store_local(root)?;
@@ -506,7 +506,7 @@ const GREEN_UNMERGED_MINUTES: i64 = 5;
 /// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no merge attempt
 /// since (no pre-merge review requested, no merge retry armed). `runs` is the
 /// poll's completed-run read, so this adds no GitHub request.
-pub(crate) fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence]) -> Result<()> {
+pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence]) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
     let tasks = crate::store::open_task_store_local(root)?;
@@ -550,7 +550,7 @@ pub(crate) fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRun
 /// A retried close has committed a new delivery boundary. Establish its
 /// watches before retiring automatic watches for the superseded boundary;
 /// explicit manual reminders keep their own lifecycle.
-pub(crate) fn advance_task(root: &Path, task: &Task, actor: &str, previous: Option<&str>) -> Result<()> {
+pub fn advance_task(root: &Path, task: &Task, actor: &str, previous: Option<&str>) -> Result<()> {
     arm_task(root, task, actor)?;
     let Some(previous) = previous.filter(|old| Some(*old) != task.deliverables.factory_branch_anchor.as_deref()) else { return Ok(()) };
     let lock = std::fs::OpenOptions::new().create(true).truncate(false)
@@ -576,7 +576,7 @@ pub(crate) fn advance_task(root: &Path, task: &Task, actor: &str, previous: Opti
 /// conflict re-park or request-changes reopen). Explicit reminders carry no
 /// `delivery_wake` flag and keep SHA-only meaning; an unreadable task keeps
 /// the watch, so only a retired anchor of the same task drops it.
-pub(crate) fn replaced(tasks: &dyn cas_store::TaskStore, row: &cas_store::Reminder) -> bool {
+pub fn replaced(tasks: &dyn cas_store::TaskStore, row: &cas_store::Reminder) -> bool {
     let (Some(task), Some(filter)) = (row.task_id.as_deref(), row.trigger_filter.as_ref()) else { return false };
     let Some(sha) = filter.get("sha").or_else(|| filter.get("commit")).and_then(Value::as_str) else { return false };
     if filter["delivery_wake"] != true { return false }
@@ -586,7 +586,7 @@ pub(crate) fn replaced(tasks: &dyn cas_store::TaskStore, row: &cas_store::Remind
         && deliverables.historical_factory_branch_anchors.iter().any(|old| old.eq_ignore_ascii_case(sha))
 }
 
-pub(crate) fn arm_task_id(root: &Path, task: &str, actor: &str) {
+pub fn arm_task_id(root: &Path, task: &str, actor: &str) {
     let result = (|| -> Result<()> {
         let task = crate::store::open_task_store_local(root)?.get(task)?;
         arm_task(root, &task, actor)
@@ -598,7 +598,7 @@ pub(crate) fn arm_task_id(root: &Path, task: &str, actor: &str) {
 
 /// A completion already observed on the target needs local follow-up, not a
 /// new external edge. Pending CI or containment watches cover future work.
-pub(crate) fn watched(root: &Path, task: &Task, supervisor: &Agent) -> Result<bool> {
+pub fn watched(root: &Path, task: &Task, supervisor: &Agent) -> Result<bool> {
     let Some(sha) = task.deliverables.factory_branch_anchor.as_deref() else { return Ok(false) };
     let agents = crate::store::open_agent_store(root)?;
     Ok(crate::store::open_reminder_store(root)?.list_for_task(&task.id)?.iter().any(|row| {

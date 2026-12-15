@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::bounded_process::{Deadline, run_command};
 use crate::factory_build_routing::Application;
 
-pub(crate) trait CiRetryHooks {
+pub trait CiRetryHooks {
     fn gate_released(&self, root: &Path, request: &Retry) -> bool;
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus;
     fn rerun(&self, cwd: &Path, repo: &str, run: &str) -> bool;
@@ -26,7 +26,7 @@ pub(crate) trait CiRetryHooks {
     ) -> Result<MergeOutcome>;
 }
 
-pub(crate) enum MergeOutcome {
+pub enum MergeOutcome {
     Pending,
     Held(String),
     Refused(String),
@@ -34,7 +34,7 @@ pub(crate) enum MergeOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Retry {
+pub struct Retry {
     pub task: String,
     pub worktree: String,
     pub branch: String,
@@ -68,13 +68,13 @@ pub(crate) struct Retry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Unparked {
+pub struct Unparked {
     /// The task the merge request named, if any.
     pub task_id: Option<String>,
 }
 
 impl Retry {
-    pub(crate) fn task_id(&self) -> Option<&str> {
+    pub fn task_id(&self) -> Option<&str> {
         match &self.unparked {
             Some(unparked) => unparked.task_id.as_deref(),
             None => Some(self.task.as_str()),
@@ -82,21 +82,21 @@ impl Retry {
     }
 }
 
-pub(crate) const CI_CANCELLED_STOP: &str =
+pub const CI_CANCELLED_STOP: &str =
     "CI was cancelled and no replacement check is running; inspect CI and request the merge again";
-pub(crate) const CI_PENDING: &str = "ci_pending";
-pub(crate) use cas_types::CI_PENDING_RETRY_ARMED;
-pub(crate) const PR_MERGE_QUEUED: &str = "delivery_pr_merge_queued";
+pub const CI_PENDING: &str = "ci_pending";
+pub use cas_types::CI_PENDING_RETRY_ARMED;
+pub const PR_MERGE_QUEUED: &str = "delivery_pr_merge_queued";
 
 fn directory(root: &Path) -> PathBuf {
     root.join(cas_store::MERGE_CI_RETRY_DIR)
 }
 
-pub(crate) fn is_armed(root: &Path, task: &str) -> bool {
+pub fn is_armed(root: &Path, task: &str) -> bool {
     directory(root).join(format!("{task}.json")).exists()
 }
 
-pub(crate) fn arm(root: &Path, request: &Retry) -> Result<()> {
+pub fn arm(root: &Path, request: &Retry) -> Result<()> {
     anyhow::ensure!(
         request
             .task
@@ -134,7 +134,7 @@ pub(crate) fn arm(root: &Path, request: &Retry) -> Result<()> {
 
 /// Minimal result shared with the normal CI admission classifier.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum CiStatus {
+pub enum CiStatus {
     Green,
     Red,
     Pending,
@@ -205,7 +205,7 @@ fn delete_candidate_ci_refs(repo: &Path, refs: &[(String, String)]) -> Result<()
     Ok(())
 }
 
-pub(crate) fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bool) {
+pub fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bool) {
     let Some(prefix) = candidate_branch_prefix(worker) else { return; };
     if !crate::worktree::GitOperations::new(repo.to_path_buf()).has_origin_remote() { return; }
     let result = candidate_ci_refs(repo, &prefix, true).and_then(|mut refs| {
@@ -217,7 +217,7 @@ pub(crate) fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str
     }
 }
 
-pub(crate) fn clean_landed_candidate_ci(repo: &Path, branch: &str, source: &str) {
+pub fn clean_landed_candidate_ci(repo: &Path, branch: &str, source: &str) {
     let Some(worker) = branch.strip_prefix("factory/") else { return; };
     if !has_factory_lane_ci(repo, source) {
         return;

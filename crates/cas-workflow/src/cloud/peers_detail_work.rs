@@ -5,10 +5,10 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 use snapshot::{MAX_PRS, MAX_SNAPSHOT_BYTES, SplitSnapshot};
-pub(crate) use snapshot::PrSnapshot;
+pub use snapshot::PrSnapshot;
 pub use snapshot::{PeerPr, PeerSplit};
 
-pub(crate) const PR_META: &str = "peer_prs_v1";
+pub const PR_META: &str = "peer_prs_v1";
 const SPLIT_META: &str = "peer_splits_v1";
 
 /// A section's evidence age is independent of the supervisor's heartbeat.
@@ -58,7 +58,7 @@ mod snapshot {
     /// The existing CI poll supplies these records. The timestamp never advances
     /// merely because presence heartbeats succeeded. No task locks are published.
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    pub(crate) struct PrSnapshot {
+    pub struct PrSnapshot {
         pub observed_at: DateTime<Utc>,
         pub truncated: bool,
         pub prs: Vec<PeerPr>,
@@ -134,7 +134,7 @@ fn read_snapshot(root: &Path) -> Option<String> {
 
 /// Open and queued PRs from the CI watcher's last poll; empty when none was
 /// observed recently. Reads the local snapshot only.
-pub(crate) fn local_open_prs(root: &Path) -> Vec<PeerPr> {
+pub fn local_open_prs(root: &Path) -> Vec<PeerPr> {
     read_snapshot(root)
         .and_then(|raw| snapshot::decode::<PrSnapshot>(&raw))
         .filter(|snapshot| ObservationStatus::observed(snapshot.observed_at, Utc::now()).state == "ready")
@@ -143,7 +143,7 @@ pub(crate) fn local_open_prs(root: &Path) -> Vec<PeerPr> {
 
 /// Called only from the CI watcher's existing blocking job. Retain actual PR
 /// URLs/head/queue evidence, without adding any remote request to the poll.
-pub(crate) fn save_pr_snapshot(root: &Path, prs: Vec<PeerPr>, now: DateTime<Utc>) {
+pub fn save_pr_snapshot(root: &Path, prs: Vec<PeerPr>, now: DateTime<Utc>) {
     let Some(bytes) = snapshot::encode_prs(prs, now) else {
         return;
     };
@@ -161,7 +161,7 @@ pub(crate) fn save_pr_snapshot(root: &Path, prs: Vec<PeerPr>, now: DateTime<Utc>
 /// Presence already executes on its coalesced blocking worker. Only local
 /// config and the existing CI observation file are read here. Unknown roots
 /// remain unknown; a shared scratch base is explicitly labelled as shared.
-pub(crate) fn presence_agent(root: &Path, agent: &crate::types::Agent) -> crate::types::Agent {
+pub fn presence_agent(root: &Path, agent: &crate::types::Agent) -> crate::types::Agent {
     let mut agent = agent.clone();
     let worktree = agent
         .metadata

@@ -29,14 +29,14 @@ struct Run {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Completion {
+pub struct Completion {
     pub id: String,
     pub at: DateTime<Utc>,
     pub exit_code: Option<i32>,
     pub log: PathBuf,
 }
 impl Completion {
-    pub(crate) fn detail(&self) -> String {
+    pub fn detail(&self) -> String {
         let status = self
             .exit_code
             .map(|code| format!("EXIT {code}"))
@@ -51,7 +51,7 @@ impl Completion {
 }
 
 #[derive(Default)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pub running: bool,
     pub completion: Option<Completion>,
 }
@@ -108,7 +108,7 @@ fn entries(root: &Path) -> Result<Vec<Run>> {
 
 /// Retained run spans as (worker id, worker name, started, finished). `started` includes any
 /// build-admission wait; an unfinished run has no end.
-pub(crate) fn spans(
+pub fn spans(
     root: &Path,
 ) -> Result<Vec<(String, String, DateTime<Utc>, Option<DateTime<Utc>>)>> {
     Ok(entries(root)?
@@ -119,7 +119,7 @@ pub(crate) fn spans(
 
 /// Only a distinct live worker owning this checkout can receive a result.
 /// Standalone capped commands keep their existing log-only behaviour.
-pub(crate) fn register(
+pub fn register(
     root: &Path,
     repo: &Path,
     log: &Path,
@@ -131,7 +131,7 @@ pub(crate) fn register(
 /// cas-22c6: a run its caller is watching (a foreground check or a proof
 /// script). It holds the checkout while `pid` lives and sends no completion
 /// notice; the caller already sees the result.
-pub(crate) fn attend(
+pub fn attend(
     root: &Path,
     repo: &Path,
     log: Option<&Path>,
@@ -240,7 +240,7 @@ fn record(
     Ok(Some(id))
 }
 
-pub(crate) fn bind(root: &Path, id: &str, pid: u32) -> Result<()> {
+pub fn bind(root: &Path, id: &str, pid: u32) -> Result<()> {
     let _lock = lock(root)?;
     let mut run = load(root, id)?;
     run.pid = Some(pid);
@@ -250,7 +250,7 @@ pub(crate) fn bind(root: &Path, id: &str, pid: u32) -> Result<()> {
 
 /// The queue can wait only for this session's current worker and its actual
 /// live producer. An unknown or leaked lease retains the normal refusal.
-pub(crate) fn recycle_waits_for_build(root: &Path, worker: &str, session: &str) -> Result<bool> {
+pub fn recycle_waits_for_build(root: &Path, worker: &str, session: &str) -> Result<bool> {
     let agents = crate::store::open_agent_store(root)?.list(None)?;
     let Some(owner) = agents.iter().filter(|agent| {
         agent.name == worker
@@ -286,12 +286,12 @@ pub(crate) fn recycle_waits_for_build(root: &Path, worker: &str, session: &str) 
 /// only an owner that outlives the hold.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub(crate) struct TransientOwner(pub(crate) String);
+pub struct TransientOwner(pub String);
 
 /// Stop the registered producer before recycle can kill its worker cgroup.
 /// Cargo may be in a sibling scope, so killing only the producer strands its
 /// inherited target lease. The producer's TERM handler drains that tree first.
-pub(crate) async fn stop_before_recycle(root: &Path, workers: &[&cas_types::Agent]) -> Result<()> {
+pub async fn stop_before_recycle(root: &Path, workers: &[&cas_types::Agent]) -> Result<()> {
     let workers: std::collections::HashMap<_, _> = workers
         .iter()
         .map(|worker| {
@@ -366,7 +366,7 @@ fn alive(run: &Run, now: DateTime<Utc>) -> bool {
             },
         )
 }
-pub(crate) fn snapshot(
+pub fn snapshot(
     root: &Path,
     worker: &str,
     task: Option<&str>,
@@ -403,7 +403,7 @@ pub(crate) fn snapshot(
     Ok(result)
 }
 
-pub(crate) fn finish(root: &Path, id: &str, code: i32, now: DateTime<Utc>) -> Result<()> {
+pub fn finish(root: &Path, id: &str, code: i32, now: DateTime<Utc>) -> Result<()> {
     let _lock = lock(root)?;
     let mut run = load(root, id)?;
     if run.finished_at.is_none() {
@@ -426,7 +426,7 @@ fn worker_current(root: &Path, run: &Run) -> Result<bool> {
 
 /// cas-fa0f: a queued run keeps waiting only while its worker can still
 /// receive the completion; otherwise it exits with the refusal.
-pub(crate) fn owner_current(root: &Path, id: &str) -> bool {
+pub fn owner_current(root: &Path, id: &str) -> bool {
     load(root, id).and_then(|run| worker_current(root, &run)).unwrap_or(false)
 }
 
@@ -493,7 +493,7 @@ fn notify(root: &Path, run: &mut Run) -> Result<()> {
 }
 
 /// Executes the same capped producer; notification failure never changes its result.
-pub(crate) fn monitor(root: &Path, id: &str, execute: impl FnOnce() -> Result<()>) -> Result<()> {
+pub fn monitor(root: &Path, id: &str, execute: impl FnOnce() -> Result<()>) -> Result<()> {
     let run = load(root, id)?;
     if std::env::current_dir()?.canonicalize()? != run.repo {
         bail!("detached completion belongs to another checkout");
@@ -509,7 +509,7 @@ pub(crate) fn monitor(root: &Path, id: &str, execute: impl FnOnce() -> Result<()
     result
 }
 
-pub(crate) fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> Result<()> {
+pub fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     // A directory unchanged since a pass found every run finished and
     // notified has nothing left to reconcile.
@@ -564,10 +564,10 @@ pub(crate) fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) 
 }
 
 #[cfg(test)]
-pub(crate) struct Application;
+pub struct Application;
 
 #[cfg(test)]
-pub(crate) trait WorkerCheckCli {
+pub trait WorkerCheckCli {
     fn execute_worker_check(&self, root: &Path, argv: &[&str]) -> anyhow::Result<()>;
 }
 

@@ -6,7 +6,7 @@ use crate::types::{Agent, AgentRole};
 use cas_store::QueueOrigin;
 use std::sync::Mutex;
 
-pub(crate) const REPO: &str = "github.com/acme/widgets";
+pub const REPO: &str = "github.com/acme/widgets";
 
 /// In-memory mailbox: `inbox` is what the next claim returns; claims, acks
 /// and sends are recorded.
@@ -42,7 +42,7 @@ impl PeerMailbox for FakeMailbox {
     }
 }
 
-pub(crate) fn message(id: &str, recipient: &str, project: &str, body: &str) -> ClaimedPeerMessage {
+pub fn message(id: &str, recipient: &str, project: &str, body: &str) -> ClaimedPeerMessage {
     ClaimedPeerMessage {
         id: id.to_string(),
         project_id: project.to_string(),
@@ -61,18 +61,18 @@ pub(crate) fn message(id: &str, recipient: &str, project: &str, body: &str) -> C
     }
 }
 
-pub(crate) struct Machine {
-    pub(crate) _dir: tempfile::TempDir,
-    pub(crate) cas: std::path::PathBuf,
+pub struct Machine {
+    pub _dir: tempfile::TempDir,
+    pub cas: std::path::PathBuf,
 }
 
 impl Machine {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let cas = init_cas_dir(dir.path()).unwrap();
         Self { _dir: dir, cas }
     }
-    pub(crate) fn register(&self, id: &str, name: &str, role: AgentRole, session: &str) {
+    pub fn register(&self, id: &str, name: &str, role: AgentRole, session: &str) {
         let mut agent = Agent::new(id.to_string(), name.to_string());
         agent.role = role;
         agent.factory_session = Some(session.to_string());
@@ -92,7 +92,7 @@ impl Machine {
             "box-a:factory-a",
         )
     }
-    pub(crate) fn rows(&self) -> Vec<cas_store::QueuedPrompt> {
+    pub fn rows(&self) -> Vec<cas_store::QueuedPrompt> {
         let mut rows = open_prompt_queue_store(&self.cas)
             .unwrap()
             .peek_all(100)
@@ -1120,7 +1120,7 @@ async fn train_owner_reaches_worker_host_without_a_local_supervisor_cas_b674() {
     assert!(agents.list(None).unwrap().iter().all(|agent| agent.role != AgentRole::Supervisor));
 }
 
-pub(crate) fn deliver_train_mail(
+pub fn deliver_train_mail(
     root: &Path,
     consumer: &str,
     recipient: &str,

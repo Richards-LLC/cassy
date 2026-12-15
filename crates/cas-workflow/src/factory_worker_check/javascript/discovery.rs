@@ -16,7 +16,7 @@ use super::{ParseError, javascript, runner_config_file, runner_hint, safe_path, 
 /// intermediate commits never count. `owned`, when known, keeps only head
 /// lines blamed on the task's own commits. A base revision that does not
 /// parse has no prior tests to compare. Dynamic titles fail closed.
-pub(crate) fn changed_tests(
+pub fn changed_tests(
     repo: &Path,
     base: &str,
     head: &str,
@@ -461,7 +461,7 @@ fn relative_literals(path: &str, source: &str) -> Result<Vec<PathBuf>> {
     Ok(literal.captures_iter(source).map(|capture| normalize_relative(directory, &capture[1])).collect())
 }
 
-pub(crate) fn catalogue_specs(repo: &Path, base: Option<&str>, head: &str, data: &str) -> Result<Vec<String>> {
+pub fn catalogue_specs(repo: &Path, base: Option<&str>, head: &str, data: &str) -> Result<Vec<String>> {
     let Some(name) = Path::new(data).file_name().and_then(|name| name.to_str()) else { return Ok(Vec::new()) };
     let output = Command::new("git").env("GIT_OPTIONAL_LOCKS", "0").current_dir(repo)
         .args(["grep", "-l", "-F", "-e", name, head]).output()?;

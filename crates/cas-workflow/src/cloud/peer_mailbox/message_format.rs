@@ -109,7 +109,7 @@ pub fn attach_message_intent(
     ))
 }
 
-pub(crate) fn split_message_intent(body: &str) -> (Option<PeerMessageKind>, &str) {
+pub fn split_message_intent(body: &str) -> (Option<PeerMessageKind>, &str) {
     let Some((line, rest)) = body.split_once('\n') else {
         return (None, body);
     };
@@ -162,7 +162,7 @@ pub(super) fn render_envelope_with_ref(envelope: &PeerEnvelope, send_ref: Option
 }
 
 /// Percent-escape the characters that could end an attribute or the line.
-pub(crate) fn escape(value: &str) -> String {
+pub fn escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
@@ -178,7 +178,7 @@ pub(crate) fn escape(value: &str) -> String {
     out
 }
 
-pub(crate) fn unescape(value: &str) -> String {
+pub fn unescape(value: &str) -> String {
     value
         .replace("%22", "\"")
         .replace("%3C", "<")

@@ -8,7 +8,7 @@ use crate::accounts::{self, Provider};
 use anyhow::{Context, Result, bail};
 
 #[derive(Debug)]
-pub(crate) struct Target {
+pub struct Target {
     pub provider: Provider,
     pub name: String,
     pub folder: PathBuf,
@@ -16,7 +16,7 @@ pub(crate) struct Target {
 }
 
 /// Accept a unique alias/email, or `claude:<alias>` / `codex:<alias>`.
-pub(crate) fn resolve(home: &Path, key: &str) -> Result<Target> {
+pub fn resolve(home: &Path, key: &str) -> Result<Target> {
     let (provider, key) = match key.split_once(':') {
         Some(("claude", key)) => (Some(Provider::Claude), key),
         Some(("codex", key)) => (Some(Provider::Codex), key),
@@ -56,7 +56,7 @@ pub(crate) fn resolve(home: &Path, key: &str) -> Result<Target> {
         .ok_or_else(|| anyhow::anyhow!("Unknown account: {key}; run `cas accounts list`"))
 }
 
-pub(crate) fn ensure_idle(target: &Target, home: &Path) -> Result<()> {
+pub fn ensure_idle(target: &Target, home: &Path) -> Result<()> {
     if target.name == "main" {
         bail!("The main account is protected");
     }
@@ -275,7 +275,7 @@ fn read_policy(home: &Path) -> Result<toml::Value> {
     }
 }
 
-pub(crate) fn disabled(home: &Path, folder: &Path) -> bool {
+pub fn disabled(home: &Path, folder: &Path) -> bool {
     read_policy(home)
         .ok()
         .and_then(|v| v.get("accounts")?.get("disabled")?.as_array().cloned())
@@ -287,7 +287,7 @@ pub(crate) fn disabled(home: &Path, folder: &Path) -> bool {
         })
 }
 
-pub(crate) fn set_disabled(home: &Path, folder: &Path, disabled: bool) -> Result<()> {
+pub fn set_disabled(home: &Path, folder: &Path, disabled: bool) -> Result<()> {
     // Store the physical account; legacy alias entries still match on read and
     // are removed together when either spelling is enabled.
     let folder = folder
@@ -343,13 +343,13 @@ pub(crate) fn set_disabled(home: &Path, folder: &Path, disabled: bool) -> Result
     Ok(())
 }
 
-pub(crate) fn remove(target: &Target, home: &Path) -> Result<()> {
+pub fn remove(target: &Target, home: &Path) -> Result<()> {
     remove_with(target, home, cfg!(target_os = "macos"), &mut security)
 }
 
 /// Incoming profile links are part of a physical account's removal plan.
 /// Removing a link itself only unlinks that alias.
-pub(crate) fn removal_aliases(target: &Target, home: &Path) -> Result<Vec<PathBuf>> {
+pub fn removal_aliases(target: &Target, home: &Path) -> Result<Vec<PathBuf>> {
     if target.folder.is_symlink() {
         return Ok(Vec::new());
     }
@@ -433,7 +433,7 @@ fn remove_with(
     }
 }
 
-pub(crate) fn rename(target: &Target, home: &Path, name: &str) -> Result<()> {
+pub fn rename(target: &Target, home: &Path, name: &str) -> Result<()> {
     rename_with_platform(target, home, name, cfg!(target_os = "macos"))
 }
 
@@ -667,7 +667,7 @@ fn open_login_dir(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Sweep abandoned transactions only. A directory flock keeps a still-running
 /// login safe even when the user leaves its auth prompt open for over an hour.
-pub(crate) fn sweep_stale_logins(home: &Path) {
+pub fn sweep_stale_logins(home: &Path) {
     let warn = |folder: &Path, error: anyhow::Error| {
         eprintln!(
             "Warning: stale login cleanup failed; continuing login\nFolder: {}\nCause: {error:#}",
@@ -749,7 +749,7 @@ fn sweep_stale_login(folder: &Path) -> Result<()> {
 
 /// RAII cleanup for every early return, provider failure and cancelled login.
 /// The sibling's .tmp segment is hidden by NON_ACCOUNT_SUFFIXES.
-pub(crate) struct NewLogin {
+pub struct NewLogin {
     home: PathBuf,
     provider: Provider,
     dir: tempfile::TempDir,
@@ -761,7 +761,7 @@ pub(crate) struct NewLogin {
     signals: LoginSignals,
 }
 impl NewLogin {
-    pub(crate) fn begin(home: &Path, provider: Provider, typed: &str) -> Result<Self> {
+    pub fn begin(home: &Path, provider: Provider, typed: &str) -> Result<Self> {
         Self::begin_with_platform(home, provider, typed, cfg!(target_os = "macos"))
     }
 
@@ -802,10 +802,10 @@ impl NewLogin {
             signals,
         })
     }
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         self.dir.path()
     }
-    pub(crate) fn run(&self, command: &mut Command) -> Result<std::process::ExitStatus> {
+    pub fn run(&self, command: &mut Command) -> Result<std::process::ExitStatus> {
         self.signals.check()?;
         let mut child = command.spawn()?;
         let result = (|| {
@@ -825,7 +825,7 @@ impl NewLogin {
         }
         result
     }
-    pub(crate) fn finish(mut self, typed: &str) -> Result<String> {
+    pub fn finish(mut self, typed: &str) -> Result<String> {
         self.signals.check()?;
         let email = self.provider.login_email(&self.home, self.path());
         let name = if self.stable_path { typed } else { email.as_deref().unwrap_or(typed) };

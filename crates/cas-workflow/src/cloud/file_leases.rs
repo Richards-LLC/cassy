@@ -91,7 +91,7 @@ struct Entry {
 /// The whole release of one task's leases waits at most this long.
 const RELEASE_BUDGET: Duration = Duration::from_secs(5);
 
-pub(crate) fn ledger_path(cas_root: &Path, agent_id: &str) -> PathBuf {
+pub fn ledger_path(cas_root: &Path, agent_id: &str) -> PathBuf {
     let safe: String = agent_id
         .chars()
         .map(|c| {
@@ -195,7 +195,7 @@ pub fn claim(
     )
 }
 
-pub(crate) fn claim_with(
+pub fn claim_with(
     claims: &PeerClaims,
     cas_root: &Path,
     agent_id: &str,
@@ -457,7 +457,7 @@ pub fn release_for_task(cas_root: &Path, task_id: &str) {
 
 /// [`release_for_task`] with the given claims; returns the background
 /// thread running the Cloud releases, when there are claims to ask.
-pub(crate) fn release_for_task_with(
+pub fn release_for_task_with(
     claims: Option<PeerClaims>,
     cas_root: &Path,
     task_id: &str,
@@ -490,7 +490,7 @@ pub(crate) fn release_for_task_with(
 /// database, as the agent that took it. Released or no-longer-held leases
 /// leave the record; failures stay for the next attempt. A pending release
 /// older than a lease's lifetime is dropped: the Cloud claim has run out.
-pub(crate) fn release_pending(claims: &PeerClaims, cas_root: &Path) {
+pub fn release_pending(claims: &PeerClaims, cas_root: &Path) {
     let now = chrono::Utc::now().timestamp();
     let lifetime = i64::from(super::peer_claims::lease_duration_secs(cas_root));
     for ledger_file in ledger_files(cas_root) {

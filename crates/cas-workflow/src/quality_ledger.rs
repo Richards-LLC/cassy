@@ -4,7 +4,7 @@
 //! Emission fails open. A ledger write must never fail or delay the action it
 //! measures, so every error stops at a warning.
 
-pub(crate) mod estimates;
+pub mod estimates;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::qa_ledger::Application;
 
-pub(crate) trait QualityHooks {
+pub trait QualityHooks {
     fn receipt_cycle(
         &self,
         connection: &rusqlite::Connection,
@@ -29,20 +29,20 @@ pub(crate) trait QualityHooks {
 
 /// Check id of the `worktree_merge` admission gate; its last row for a task tells
 /// a tool merge from a hand merge.
-pub(crate) const MERGE_GATE_CHECK: &str = "worktree_merge";
+pub const MERGE_GATE_CHECK: &str = "worktree_merge";
 /// Duration sample: a rendered delivery's first park to its merge, read before and after
 /// `qa.visual_gate=release`.
-pub(crate) const RENDERED_PARK_TO_MERGE: &str = "rendered_park_to_merge";
+pub const RENDERED_PARK_TO_MERGE: &str = "rendered_park_to_merge";
 /// A release walk ledger whose FAIL rows held the release, one row per delivery it names.
-pub(crate) const RELEASE_WALK_CHECK: &str = "release_walk";
+pub const RELEASE_WALK_CHECK: &str = "release_walk";
 /// Check id of a delivery PR's merge-queue result.
-pub(crate) const MERGE_QUEUE_CHECK: &str = "merge_queue";
+pub const MERGE_QUEUE_CHECK: &str = "merge_queue";
 
 const INHERITED_VERDICT: &str = "verifier_approval_inherited";
 const INHERITED_APPROVAL_MERGE: &str = "inherited_approval_merge";
 const MAIN_BREAKAGE_AFTER_INHERITANCE: &str = "main_breakage_after_inherited_approval";
 
-pub(crate) fn inherited_verdict(root: &Path, task: &str, verdict: &str, candidate: &str) {
+pub fn inherited_verdict(root: &Path, task: &str, verdict: &str, candidate: &str) {
     check_run(root, Check {
         natural_key: format!("{INHERITED_VERDICT}|{verdict}|{candidate}"),
         check_id: INHERITED_VERDICT,
@@ -56,7 +56,7 @@ pub(crate) fn inherited_verdict(root: &Path, task: &str, verdict: &str, candidat
     });
 }
 
-pub(crate) fn inherited_verdict_landed(root: &Path, task: &str, verdict: &str, landed: &str) {
+pub fn inherited_verdict_landed(root: &Path, task: &str, verdict: &str, landed: &str) {
     check_run(root, Check {
         natural_key: format!("{INHERITED_APPROVAL_MERGE}|{verdict}|{landed}"),
         check_id: INHERITED_APPROVAL_MERGE,
@@ -71,7 +71,7 @@ pub(crate) fn inherited_verdict_landed(root: &Path, task: &str, verdict: &str, l
 }
 
 // Time and ancestry correlate the red run with landed deliveries for the audit.
-pub(crate) fn main_breakage_after_inheritance(
+pub fn main_breakage_after_inheritance(
     root: &Path,
     repo: &Path,
     failed_sha: &str,
@@ -110,7 +110,7 @@ pub(crate) fn main_breakage_after_inheritance(
 }
 
 #[derive(serde::Deserialize)]
-pub(crate) struct QueueEjection {
+pub struct QueueEjection {
     pub task_id: String,
     pub pr_number: u64,
     pub failed_run_id: Option<u64>,
@@ -120,7 +120,7 @@ pub(crate) struct QueueEjection {
 
 /// Live relay and historical recovery share one identity, including the old
 /// queue-exit/merge-group-run aliases for the same failed run.
-pub(crate) fn queue_ejected(root: &Path, ejection: &QueueEjection, at: DateTime<Utc>) -> bool {
+pub fn queue_ejected(root: &Path, ejection: &QueueEjection, at: DateTime<Utc>) -> bool {
     queue_ejected_with_aliases(root, ejection, at, &[queue_ejection_key(ejection, &ejection.occurrence)])
 }
 
@@ -157,7 +157,7 @@ const RESPAWN_WINDOW_HOURS: i64 = 2;
 
 /// The project every event id is scoped to, resolved once per store. An
 /// unresolvable identity only loses the cross-project salt on that row's id.
-pub(crate) fn project_scope(cas_root: &Path) -> String {
+pub fn project_scope(cas_root: &Path) -> String {
     static SCOPES: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     let mut scopes = SCOPES
         .get_or_init(Default::default)
@@ -170,14 +170,14 @@ pub(crate) fn project_scope(cas_root: &Path) -> String {
 }
 
 /// The turn scanner keeps its cursor behind failed writes and retries later.
-pub(crate) fn emit_checked(cas_root: &Path, event: &NewQualityEvent) -> cas_store::Result<bool> {
+pub fn emit_checked(cas_root: &Path, event: &NewQualityEvent) -> cas_store::Result<bool> {
     let mut event = event.clone();
     event.scope = project_scope(cas_root);
     cas_store::record_quality_event(cas_root, &event)
 }
 
 /// Append notice detail for an old turn without counting it as another wake.
-pub(crate) fn emit_turn_checked(root: &Path, original: &NewQualityEvent, aliases: &[String]) -> cas_store::Result<(bool, bool)> {
+pub fn emit_turn_checked(root: &Path, original: &NewQualityEvent, aliases: &[String]) -> cas_store::Result<(bool, bool)> {
     let mut event = original.clone();
     event.scope = project_scope(root);
     for alias in aliases {
@@ -205,7 +205,7 @@ pub(crate) fn emit_turn_checked(root: &Path, original: &NewQualityEvent, aliases
     Ok((false, false))
 }
 
-pub(crate) fn emit(cas_root: &Path, event: &NewQualityEvent) -> bool {
+pub fn emit(cas_root: &Path, event: &NewQualityEvent) -> bool {
     match emit_checked(cas_root, event) {
         Ok(inserted) => inserted,
         Err(error) => {
@@ -223,7 +223,7 @@ fn task_title(cas_root: &Path, task_id: &str) -> Option<String> {
         .map(|task| task.title)
 }
 
-pub(crate) struct Check<'a> {
+pub struct Check<'a> {
     pub natural_key: String,
     pub check_id: &'a str,
     pub stage: CheckStage,
@@ -236,7 +236,7 @@ pub(crate) struct Check<'a> {
 }
 
 /// A merged rendered delivery's park-to-merge minutes. Fails open.
-pub(crate) fn rendered_merged(cas_root: &Path, repo: &Path, task: &cas_types::Task, target: &str, merge_sha: &str) {
+pub fn rendered_merged(cas_root: &Path, repo: &Path, task: &cas_types::Task, target: &str, merge_sha: &str) {
     let parked = cas_store::first_park_at(cas_root, &task.id).ok().flatten()
         .and_then(|at| DateTime::parse_from_rfc3339(&at).ok());
     let Some(parked) = parked else { return };
@@ -261,7 +261,7 @@ pub(crate) fn rendered_merged(cas_root: &Path, repo: &Path, task: &cas_types::Ta
 }
 
 /// A release walk ledger with FAIL rows: one failed `release_walk` check per delivery it names.
-pub(crate) fn release_walk_failed(cas_root: &Path, ledger: &str, build: &str, deliveries: &[String]) {
+pub fn release_walk_failed(cas_root: &Path, ledger: &str, build: &str, deliveries: &[String]) {
     for task in deliveries {
         check_run(cas_root, Check {
             natural_key: format!("{RELEASE_WALK_CHECK}|{ledger}|{task}"),
@@ -277,7 +277,7 @@ pub(crate) fn release_walk_failed(cas_root: &Path, ledger: &str, build: &str, de
     }
 }
 
-pub(crate) fn check_run(cas_root: &Path, check: Check<'_>) {
+pub fn check_run(cas_root: &Path, check: Check<'_>) {
     let mut event = NewQualityEvent::new(
         check.natural_key,
         QualityPayload::CheckRun { review: None,
@@ -305,7 +305,7 @@ pub(crate) fn check_run(cas_root: &Path, check: Check<'_>) {
 
 /// The same emitter serves live verdicts and historical recovery. An immutable
 /// older row gets a companion that supersedes its metrics, never a second check.
-pub(crate) fn verification_recorded(root: &Path, verification: &cas_types::Verification) -> bool {
+pub fn verification_recorded(root: &Path, verification: &cas_types::Verification) -> bool {
     let Some(outcome) = verifier_outcome(verification.status) else { return false };
     let cycle_id = review_cycle(root, verification);
     let provenance = match verification.provenance {
@@ -413,7 +413,7 @@ fn attested_interventions(root: &Path, notes: &str, since: DateTime<Utc>) -> any
 }
 
 /// `reason` is free text: it stays on this machine as `local_note`.
-pub(crate) fn intervention(
+pub fn intervention(
     cas_root: &Path,
     kind: InterventionKind,
     natural_key: String,
@@ -438,7 +438,7 @@ pub(crate) fn intervention(
 /// Every successful task close. An override is an intervention, and a close whose
 /// last merge row is a refusal or an ejection landed some way other than the tools.
 // gate-audit[supervisor_override]: selector Records telemetry about a close already accepted by its policy boundary.
-pub(crate) fn task_closed(
+pub fn task_closed(
     cas_root: &Path,
     task_id: &str,
     actor: Option<&str>,
@@ -484,7 +484,7 @@ pub(crate) fn task_closed(
 }
 
 /// An independent QA verdict, plus one check per PASS or FAIL ledger row.
-pub(crate) fn qa_recorded(
+pub fn qa_recorded(
     cas_root: &Path,
     pass: &cas_types::QaPass,
     verdict: cas_types::QaVerdict,
@@ -527,7 +527,7 @@ pub(crate) fn qa_recorded(
 
 /// A spawn pairs with the newest force shutdown it has not already replaced. The
 /// natural key is that shutdown, so one shutdown counts at most one respawn.
-pub(crate) fn worker_spawned(cas_root: &Path, task_id: Option<&str>, actor: Option<&str>) {
+pub fn worker_spawned(cas_root: &Path, task_id: Option<&str>, actor: Option<&str>) {
     let since = Utc::now() - Duration::hours(RESPAWN_WINDOW_HOURS);
     let shutdowns = cas_store::quality_interventions_since(
         cas_root,
@@ -552,7 +552,7 @@ pub(crate) fn worker_spawned(cas_root: &Path, task_id: Option<&str>, actor: Opti
 
 /// `found-in:vX.Y.Z` on a bug is the tag that makes it an escape; optional
 /// `missed-by:<stage>` names the stage that should have caught it.
-pub(crate) fn bug_labelled(
+pub fn bug_labelled(
     cas_root: &Path,
     task_id: &str,
     title: &str,
@@ -597,7 +597,7 @@ pub(crate) fn bug_labelled(
 
 /// A bug that names a merged rendered delivery is an escape past its visual check,
 /// found in the first release that shipped the delivery (else the target's latest tag).
-pub(crate) fn rendered_escape(cas_root: &Path, bug: &cas_types::Task) {
+pub fn rendered_escape(cas_root: &Path, bug: &cas_types::Task) {
     if bug.task_type != cas_types::TaskType::Bug {
         return;
     }
@@ -636,7 +636,7 @@ pub(crate) fn rendered_escape(cas_root: &Path, bug: &cas_types::Task) {
 
 /// cas-87a2: the Cassy source checkout, where every bug task is a Cassy defect.
 /// In any other project a bug task is that project's bug, not Cassy friction.
-pub(crate) fn is_cassy_source(cas_root: &Path) -> bool {
+pub fn is_cassy_source(cas_root: &Path) -> bool {
     let root = cas_root.parent().unwrap_or(cas_root);
     std::fs::read_to_string(root.join("cas-cli/Cargo.toml"))
         .is_ok_and(|manifest| manifest.lines().any(|line| line.trim() == "name = \"cas\""))
@@ -655,7 +655,7 @@ fn project_slug(cas_root: &Path) -> Option<String> {
 
 /// cas-87a2: filing a bug task in the Cassy repository is the friction write.
 /// Nobody has to remember the ledger; the create path records it.
-pub(crate) fn bug_filed(
+pub fn bug_filed(
     cas_root: &Path,
     task_id: &str,
     title: &str,
@@ -682,7 +682,7 @@ pub(crate) fn bug_filed(
 }
 
 /// cas-87a2: an issue filed on the Cassy tracker, from any project, is friction.
-pub(crate) fn issue_filed(cas_root: &Path, url: &str, title: &str, at: DateTime<Utc>, actor: Option<&str>) -> bool {
+pub fn issue_filed(cas_root: &Path, url: &str, title: &str, at: DateTime<Utc>, actor: Option<&str>) -> bool {
     let Some(issue) = crate::github_issue_attach::parse_issue_refs(url, None).into_iter().next()
     else {
         return false;
@@ -706,7 +706,7 @@ pub(crate) fn issue_filed(cas_root: &Path, url: &str, title: &str, at: DateTime<
 
 /// What a friction backfill found.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct FrictionBackfill {
+pub struct FrictionBackfill {
     pub tasks: usize,
     pub issues: usize,
     /// Why the Cassy tracker was not read, when it was not.
@@ -716,7 +716,7 @@ pub(crate) struct FrictionBackfill {
 /// cas-87a2: record problems filed before the emitters existed. Cassy-source bug
 /// tasks come from the task store; Cassy tracker issues come from a bounded
 /// `gh issue list`. A missing or failing `gh` skips issues and says why.
-pub(crate) fn backfill_friction(
+pub fn backfill_friction(
     cas_root: &Path,
     since: DateTime<Utc>,
     gh_program: &Path,
@@ -803,7 +803,7 @@ fn list_cassy_issues(
 
 /// A verdict from the numbers alone. A supervisor's handoff line can disagree;
 /// the report shows both.
-pub(crate) fn measured_verdict(injected: u64, used: u64) -> FeedbackVerdict {
+pub fn measured_verdict(injected: u64, used: u64) -> FeedbackVerdict {
     const MIN_SAMPLE: u64 = 20;
     if injected < MIN_SAMPLE {
         return if used > 0 { FeedbackVerdict::Helped } else { FeedbackVerdict::Unused };
@@ -870,7 +870,7 @@ fn feature_totals(cas_root: &Path, session_id: &str) -> Vec<(&'static str, (u64,
 }
 
 /// A session ended: report what its injected context measured.
-pub(crate) fn session_ended(cas_root: &Path, session_id: &str, actor: Option<&str>) {
+pub fn session_ended(cas_root: &Path, session_id: &str, actor: Option<&str>) {
     for (feature, (injected, opened, used)) in feature_totals(cas_root, session_id) {
         emit(
             cas_root,
@@ -891,7 +891,7 @@ const FEEDBACK_LINE: &str = "feature_feedback:";
 
 /// One handoff line per feature: `feature_feedback: <feature> <verdict> [note]`.
 /// The note is free text, so it stays local. Returns the verdicts recorded.
-pub(crate) fn handoff_saved(
+pub fn handoff_saved(
     cas_root: &Path,
     entry_id: &str,
     content: &str,
@@ -925,7 +925,7 @@ pub(crate) fn handoff_saved(
 }
 
 /// Live rebinds and retained structured audits identify the same action.
-pub(crate) fn rebind_key(task: &str, branch: &str, tip: &str) -> String {
+pub fn rebind_key(task: &str, branch: &str, tip: &str) -> String {
     format!("rebind|{task}|{branch}|{tip}")
 }
 
@@ -957,7 +957,7 @@ fn retained_rebind_aliases(task: &cas_types::Task) -> HashMap<String, Vec<String
 /// Suppress exact old backfill aliases of a retained rebind, preserving every
 /// stored row. Prefer the live identity even when its timestamp is outside the
 /// report window; unrelated same-minute actions and foreign projects stay apart.
-pub(crate) fn duplicate_rebind_ids(root: &Path, history: &[cas_store::QualityEvent], tasks: &[cas_types::Task]) -> HashSet<String> {
+pub fn duplicate_rebind_ids(root: &Path, history: &[cas_store::QualityEvent], tasks: &[cas_types::Task]) -> HashSet<String> {
     let present: HashSet<_> = history.iter().filter(|event| event.project_id.is_empty())
         .map(|event| event.id.as_str()).collect();
     let mut duplicates = HashSet::new();
@@ -985,7 +985,7 @@ pub(crate) fn duplicate_rebind_ids(root: &Path, history: &[cas_store::QualityEve
 /// nothing a live emitter writes twice, and a rerun inserts nothing new.
 /// Lifetime retrieval totals have no recoverable time scope; only session end
 /// emits measured feature feedback, never a current-dated backfill snapshot.
-pub(crate) fn backfill(cas_root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize> {
+pub fn backfill(cas_root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize> {
     use cas_store::SupervisorQueueStore;
     use crate::store::{open_task_store, open_verification_store};
     let mut inserted = 0usize;
@@ -1082,7 +1082,7 @@ pub(crate) fn backfill(cas_root: &Path, since: DateTime<Utc>) -> anyhow::Result<
 }
 
 /// Non-verdict rows ran no completed check.
-pub(crate) fn verifier_outcome(status: cas_types::VerificationStatus) -> Option<CheckOutcome> {
+pub fn verifier_outcome(status: cas_types::VerificationStatus) -> Option<CheckOutcome> {
     use cas_types::VerificationStatus as Status;
     match status {
         Status::Approved => Some(CheckOutcome::Pass),

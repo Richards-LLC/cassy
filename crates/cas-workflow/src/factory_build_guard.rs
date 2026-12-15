@@ -81,7 +81,7 @@ fn record_admission_gc(cas_root: &Path, reclaimed_bytes: u64, disk: &FilesystemC
 
 /// Shared projected disk admission. GC reserves the configured builder cap so
 /// it can restore headroom before the next capped build is refused.
-pub(crate) fn disk_pressure(disk: &FilesystemCapacity, lanes: usize) -> bool {
+pub fn disk_pressure(disk: &FilesystemCapacity, lanes: usize) -> bool {
     let growth = ESTIMATED_LANE_GROWTH_BYTES.saturating_mul(lanes as u64);
     let available = disk.available_bytes.saturating_sub(growth);
     let reserve =
@@ -91,7 +91,7 @@ pub(crate) fn disk_pressure(disk: &FilesystemCapacity, lanes: usize) -> bool {
 
 /// Linux PSI stall percentages and reclaimable memory, with native macOS memory.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct HostPressure {
+pub struct HostPressure {
     cpu_some_avg10: Option<f64>,
     memory_some_avg10: Option<f64>,
     memory_some_avg60: Option<f64>,
@@ -165,7 +165,7 @@ impl HostPressure {
 
 /// Snapshot used in the spawn receipt and refusal diagnostic.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct BuildGuardSnapshot {
+pub struct BuildGuardSnapshot {
     pub cpu_count: usize,
     pub load_1m: Option<f64>,
     pub live_cargo_workers: usize,
@@ -184,7 +184,7 @@ pub(crate) struct BuildGuardSnapshot {
 }
 
 impl BuildGuardSnapshot {
-    pub(crate) fn build_capacity(&self, observed_at: chrono::DateTime<chrono::Utc>) -> crate::factory_build_routing::BuildCapacity {
+    pub fn build_capacity(&self, observed_at: chrono::DateTime<chrono::Utc>) -> crate::factory_build_routing::BuildCapacity {
         crate::factory_build_routing::BuildCapacity {
             observed_at,
             platform: Some(std::env::consts::OS.into()),
@@ -290,7 +290,7 @@ impl BuildGuardSnapshot {
     }
 
     /// Blocking bounded scan; call it only where a refusal is about to be shown.
-    pub(crate) fn with_reclaimable_dirs(self, cas_root: &Path) -> Self {
+    pub fn with_reclaimable_dirs(self, cas_root: &Path) -> Self {
         self.with_reclaimable(|| {
             crate::artifacts::retention::host::reclaimable_by_size(cas_root, REFUSAL_RECLAIMABLE_SCAN)
         })
@@ -314,7 +314,7 @@ impl BuildGuardSnapshot {
     }
 
     /// Refuse host contention or a projected builder count above the cap.
-    pub(crate) fn violations(&self) -> Vec<String> {
+    pub fn violations(&self) -> Vec<String> {
         self.admission_violations(false)
     }
 
@@ -322,7 +322,7 @@ impl BuildGuardSnapshot {
     /// (cas-f616). A lane proof's second capped step carries its first
     /// step's admission: the load that step raised must not refuse its own
     /// continuation. Disk, memory pressure and the builder cap are never waived.
-    pub(crate) fn admission_violations(&self, load_admitted: bool) -> Vec<String> {
+    pub fn admission_violations(&self, load_admitted: bool) -> Vec<String> {
         if self.disabled {
             return Vec::new();
         }
@@ -415,7 +415,7 @@ impl BuildGuardSnapshot {
         violations
     }
 
-    pub(crate) fn refusal_message(&self) -> String {
+    pub fn refusal_message(&self) -> String {
         let violations = self.violations();
         if let Some(disk) = violations.iter().find(|reason| reason.starts_with("disk ")) {
             let reclaimable = if self.reclaimable.is_empty() {
@@ -462,7 +462,7 @@ impl BuildGuardSnapshot {
 
     /// The disk reading taken with this snapshot, for notices that outlive
     /// the refusal that first measured it.
-    pub(crate) fn disk_reading(&self) -> String {
+    pub fn disk_reading(&self) -> String {
         match &self.disk {
             Some(Ok(disk)) => format!("disk_available={:.2}GiB", disk.available_bytes as f64 / 1024_f64.powi(3)),
             Some(Err(error)) => format!("disk_probe_failed={error}"),
@@ -470,7 +470,7 @@ impl BuildGuardSnapshot {
         }
     }
 
-    pub(crate) fn receipt_notice(&self, forced: bool) -> String {
+    pub fn receipt_notice(&self, forced: bool) -> String {
         let violations = self.violations();
         let state = if self.disabled {
             "disabled by CAS_FACTORY_BUILD_GUARD=off".to_string()
@@ -498,7 +498,7 @@ impl BuildGuardSnapshot {
 /// Evaluate a supplied snapshot. Keeping this pure makes the refusal/force
 /// contract testable without mutating `/proc` or relying on host load.
 #[cfg(test)]
-pub(crate) fn evaluate(
+pub fn evaluate(
     cpu_count: usize,
     load_1m: Option<f64>,
     live_cargo_workers: usize,
@@ -519,7 +519,7 @@ pub(crate) fn evaluate(
 /// Evaluate a spawn with its pre-assigned task's build expectation. Tasks
 /// explicitly marked no-code or docs-only do not consume Cargo builder slots;
 /// all other and unassigned work is counted conservatively.
-pub(crate) fn evaluate_for_task(
+pub fn evaluate_for_task(
     cpu_count: usize,
     load_1m: Option<f64>,
     live_cargo_workers: usize,
@@ -589,7 +589,7 @@ fn task_build_expectation(task: Option<&cas_types::Task>) -> &'static str {
 }
 
 /// Inspect the host and evaluate the requested spawn against the factory cap.
-pub(crate) fn inspect(
+pub fn inspect(
     cas_root: &Path,
     config: &FactoryConfig,
     requested_workers: usize,
@@ -599,7 +599,7 @@ pub(crate) fn inspect(
 
 /// Inspect host pressure while accounting for the pre-assigned task's build
 /// expectation, when one is available.
-pub(crate) fn inspect_for_task(
+pub fn inspect_for_task(
     cas_root: &Path,
     config: &FactoryConfig,
     requested_workers: usize,
@@ -609,7 +609,7 @@ pub(crate) fn inspect_for_task(
 }
 
 /// Heartbeats observe admission without running destructive scratch reclaim.
-pub(crate) fn inspect_capacity(cas_root: &Path, config: &FactoryConfig) -> BuildGuardSnapshot {
+pub fn inspect_capacity(cas_root: &Path, config: &FactoryConfig) -> BuildGuardSnapshot {
     inspect_task(cas_root, config, 1, None, false)
 }
 
@@ -669,7 +669,7 @@ fn inspect_task(
 
 /// Thread-scoped host fixture for one store, cleared when the guard drops.
 #[cfg(test)]
-pub(crate) mod host_fixture {
+pub mod host_fixture {
     use std::cell::RefCell;
     use std::path::{Path, PathBuf};
 
@@ -677,10 +677,10 @@ pub(crate) mod host_fixture {
         static FIXTURE: RefCell<Option<(PathBuf, PathBuf)>> = const { RefCell::new(None) };
     }
 
-    pub(crate) struct HostFixture;
+    pub struct HostFixture;
 
     impl HostFixture {
-        pub(crate) fn new(cas_root: &Path, proc_root: &Path) -> Self {
+        pub fn new(cas_root: &Path, proc_root: &Path) -> Self {
             let root = cas_root.canonicalize().unwrap_or_else(|_| cas_root.to_path_buf());
             FIXTURE.with(|fixture| *fixture.borrow_mut() = Some((root, proc_root.to_path_buf())));
             Self
@@ -810,7 +810,7 @@ fn build_guard_disabled_override() -> bool {
 /// Render the effective worker build settings in the queued spawn receipt.
 /// Numeric config/env overrides are preserved; `auto` follows the same floor
 /// and fleet divisor as cas-pty's worker environment injection.
-pub(crate) fn throttle_notice(
+pub fn throttle_notice(
     config: &FactoryConfig,
     requested_workers: usize,
     guard: &BuildGuardSnapshot,

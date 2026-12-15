@@ -69,7 +69,7 @@ fn write(path: &Path, intent: &Intent, create: bool) -> std::io::Result<()> {
 }
 
 /// Local, atomic and idempotent. A repeated SessionEnd does not reset the TTL.
-pub(crate) fn enqueue(
+pub fn enqueue(
     root: &Path,
     agent: &Agent,
     session: &str,
@@ -94,7 +94,7 @@ pub(crate) fn enqueue(
     )
 }
 
-pub(crate) fn enqueue_supervisor_exit(root: &Path, agent: &Agent) {
+pub fn enqueue_supervisor_exit(root: &Path, agent: &Agent) {
     if agent.role != AgentRole::Supervisor {
         return;
     }
@@ -114,7 +114,7 @@ fn supersedes(intent: &Intent, agent: &Agent) -> bool {
 
 /// Parsed once per presence pass, including failures scoped to their file.
 /// A failed directory listing does not take every unrelated agent offline.
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     files: std::collections::BTreeMap<PathBuf, Result<Intent, String>>,
     listing_failed: bool,
     generation: Option<DirectoryGeneration>,
@@ -129,7 +129,7 @@ struct DirectoryGeneration {
 }
 
 impl Snapshot {
-    pub(crate) fn load(root: &Path) -> Self {
+    pub fn load(root: &Path) -> Self {
         Self::from_observation(directory_generation(root))
     }
 
@@ -166,14 +166,14 @@ impl Snapshot {
     /// Call only after acquiring the shared presence lease. Compare intent
     /// names as well as mtime, so coarse timestamps cannot hide a late fence.
     /// Reuse the observed listing on reload instead of walking it twice.
-    pub(crate) fn refresh_after_lease(&mut self, root: &Path) {
+    pub fn refresh_after_lease(&mut self, root: &Path) {
         let current = directory_generation(root);
         if self.listing_failed || self.generation.as_ref() != current.as_ref().ok() {
             *self = Self::from_observation(current);
         }
     }
 
-    pub(crate) fn is_ended(
+    pub fn is_ended(
         &mut self,
         root: &Path,
         agent: &Agent,
@@ -270,7 +270,7 @@ fn missing(error: &std::io::Error) -> bool {
 }
 
 /// NULL-session automatic reinsertion stays fenced regardless of PID ancestry.
-pub(crate) fn is_ended(root: &Path, agent: &Agent) -> Result<bool, String> {
+pub fn is_ended(root: &Path, agent: &Agent) -> Result<bool, String> {
     Snapshot::load(root).is_ended(root, agent, Utc::now())
 }
 
@@ -322,7 +322,7 @@ fn retain_expired(root: &Path, file: &Path, intent: &Intent) -> std::io::Result<
 
 /// Local status includes failed and expired intents even after the ended
 /// agent row is gone. Expired failures remain visible and are never retried.
-pub(crate) fn health(root: &Path, now: DateTime<Utc>) -> String {
+pub fn health(root: &Path, now: DateTime<Utc>) -> String {
     let status = || -> std::io::Result<String> {
         let mut pending = 0;
         let mut expired = 0;
@@ -419,14 +419,14 @@ fn lease(root: &Path, exclusive: bool) -> Result<Option<File>, String> {
     }
 }
 
-pub(crate) fn presence_lease(root: &Path) -> Result<Option<File>, String> {
+pub fn presence_lease(root: &Path) -> Result<Option<File>, String> {
     lease(root, false)
 }
 
 /// One nonblocking lease per project prevents concurrent daemons from sending
 /// the same cleanup. The entire off-loop pass, including retries, gets 5s.
 #[cfg(test)]
-pub(crate) fn drain(
+pub fn drain(
     root: &Path,
     coordinator: &CloudCoordinator,
     now: DateTime<Utc>,
@@ -434,7 +434,7 @@ pub(crate) fn drain(
     drain_snapshot(root, coordinator, now, &mut Snapshot::load(root))
 }
 
-pub(crate) fn drain_snapshot(
+pub fn drain_snapshot(
     root: &Path,
     coordinator: &CloudCoordinator,
     now: DateTime<Utc>,

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use cas_types::{FindingReach, FindingSeverity, FindingTriage, Priority, Task};
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait FindingTriageHooks {
+pub trait FindingTriageHooks {
     fn task_metadata_repo(&self, root: &Path, task: &Task) -> Result<PathBuf, String>;
 }
 
@@ -32,7 +32,7 @@ fn main_journeys(root: &Path, task: Option<&Task>) -> BTreeSet<String> {
     }).unwrap_or_default()
 }
 
-pub(crate) fn normalize_finding(root: &Path, triage: &mut FindingTriage) -> bool {
+pub fn normalize_finding(root: &Path, triage: &mut FindingTriage) -> bool {
     let main = triage.journey.as_ref().is_some_and(|id| main_journeys(root, None).contains(id));
     triage.normalize(main);
     main
@@ -43,17 +43,17 @@ fn label_value(labels: &[String], key: &str) -> Option<String> {
 }
 
 /// Resolve declared main journeys from the same checkout used for task impact.
-pub(crate) fn main_journeys_for_task(root: &Path, task: &Task) -> BTreeSet<String> {
+pub fn main_journeys_for_task(root: &Path, task: &Task) -> BTreeSet<String> {
     main_journeys(root, Some(task))
 }
 
 /// Validate merged axes before normalization could discard requested main reach.
-pub(crate) fn has_undeclared_main_reach(main: &BTreeSet<String>, labels: &[String]) -> bool {
+pub fn has_undeclared_main_reach(main: &BTreeSet<String>, labels: &[String]) -> bool {
     label_value(labels, "reach:").as_deref() == Some("main")
         && label_value(labels, "journey:").is_none_or(|id| !main.contains(&id))
 }
 
-pub(crate) fn finding_labels(labels: &mut Vec<String>, triage: &FindingTriage) {
+pub fn finding_labels(labels: &mut Vec<String>, triage: &FindingTriage) {
     labels.retain(|l| !l.starts_with("severity:") && !l.starts_with("reach:") && !l.starts_with("journey:"));
     let severity = serde_json::to_value(triage.severity).expect("severity serializes");
     let reach = serde_json::to_value(triage.reach).expect("reach serializes");
@@ -67,7 +67,7 @@ pub(crate) fn finding_labels(labels: &mut Vec<String>, triage: &FindingTriage) {
 
 /// Unclassified legacy findings are theoretical too. Ordinary untriaged work
 /// retains its existing priority. A caller's manual priority never wins over axes.
-pub(crate) fn normalize_labels(main_journeys: &BTreeSet<String>, labels: &mut Vec<String>, notes: &str) -> Option<Priority> {
+pub fn normalize_labels(main_journeys: &BTreeSet<String>, labels: &mut Vec<String>, notes: &str) -> Option<Priority> {
     if !labels.iter().any(|l| l == "from-finding" || l.starts_with("severity:") || l.starts_with("reach:")) {
         return None;
     }
@@ -93,7 +93,7 @@ pub(crate) fn normalize_labels(main_journeys: &BTreeSet<String>, labels: &mut Ve
 
 /// GH #1636: a requested priority that the axes override is reported, never
 /// claimed as applied.
-pub(crate) fn priority_not_applied(labels: &[String], requested: Priority, derived: Priority, current: Priority) -> Option<String> {
+pub fn priority_not_applied(labels: &[String], requested: Priority, derived: Priority, current: Priority) -> Option<String> {
     (requested != derived).then(|| format!(
         "{}: derived from severity:{} × reach:{}; change the labels to change it",
         if derived == current { format!("priority unchanged (P{})", derived.0) }
@@ -103,7 +103,7 @@ pub(crate) fn priority_not_applied(labels: &[String], requested: Priority, deriv
     ))
 }
 
-pub(crate) fn apply(root: &Path, task: &mut Task) {
+pub fn apply(root: &Path, task: &mut Task) {
     if !task.labels.iter().any(|l| l == "from-finding" || l.starts_with("severity:") || l.starts_with("reach:")) {
         return;
     }
@@ -111,13 +111,13 @@ pub(crate) fn apply(root: &Path, task: &mut Task) {
     if let Some(priority) = normalize_labels(&main, &mut task.labels, &task.notes) { task.priority = priority; }
 }
 
-pub(crate) fn focus_brief(root: &Path) -> String {
+pub fn focus_brief(root: &Path) -> String {
     crate::config::Config::load(root).ok().and_then(|c| c.factory().focus_mode)
         .filter(|s| !s.trim().is_empty()).map(|s| format!("\n\nOperator focus: {}", s.trim())).unwrap_or_default()
 }
 
 /// Advisory on the existing spawn receipt: it does not hold the spawn.
-pub(crate) fn staffing_notice(root: &Path, ids: &[String]) -> String {
+pub fn staffing_notice(root: &Path, ids: &[String]) -> String {
     let Ok(store) = crate::store::open_task_store_cached(root) else { return String::new(); };
     let Ok(mut tasks) = store.list(None) else { return String::new(); };
     for task in &mut tasks { apply(root, task); }

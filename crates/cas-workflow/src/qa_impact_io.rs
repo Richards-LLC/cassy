@@ -5,7 +5,7 @@ use crate::qa_registry::Registry;
 use anyhow::{Context, anyhow, ensure};
 use crate::bounded_process::Command;
 
-pub(crate) trait ImpactHooks {
+pub trait ImpactHooks {
     fn codemap_drift(&self, repo: &Path, head: Option<&str>) -> Option<(usize, String)>;
 
     #[cfg(test)]
@@ -23,12 +23,12 @@ const LEGACY_SELECTOR_PATH: &str = "scripts/journeys-for-diff.py";
 #[error(
     "legacy selector returned journey {journey} missing from {registry}; align the catalog and registry"
 )]
-pub(crate) struct CatalogDrift {
+pub struct CatalogDrift {
     journey: String,
     registry: String,
 }
 
-pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<String> {
+pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git")
         .args(args)
         .current_dir(repo)
@@ -43,7 +43,7 @@ pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<String> {
     String::from_utf8(out.stdout).context("Git paths/output must be UTF-8")
 }
 
-pub(crate) fn resolve_ref(repo: &Path, reference: &str) -> Result<String> {
+pub fn resolve_ref(repo: &Path, reference: &str) -> Result<String> {
     Ok(git(
         repo,
         &[
@@ -57,7 +57,7 @@ pub(crate) fn resolve_ref(repo: &Path, reference: &str) -> Result<String> {
     .to_owned())
 }
 
-pub(crate) fn changes_for_diff(repo: &Path, base: &str, head: Option<&str>) -> Result<Vec<Change>> {
+pub fn changes_for_diff(repo: &Path, base: &str, head: Option<&str>) -> Result<Vec<Change>> {
     let mut args = vec!["diff", "--name-status", "-z", "-M", base];
     if let Some(head) = head {
         args.push(head);
@@ -89,7 +89,7 @@ pub(crate) fn changes_for_diff(repo: &Path, base: &str, head: Option<&str>) -> R
     Ok(changes)
 }
 
-pub(crate) fn untracked(repo: &Path) -> Result<Vec<Change>> {
+pub fn untracked(repo: &Path) -> Result<Vec<Change>> {
     Ok(
         git(repo, &["ls-files", "-z", "--others", "--exclude-standard"])?
             .split('\0')
@@ -108,7 +108,7 @@ pub(crate) fn untracked(repo: &Path) -> Result<Vec<Change>> {
 /// and selector. Unstaged source edits and remote-tracking refs (the CODEMAP
 /// staleness count) refresh with the next change to one of these. Read without
 /// starting Git; `None` when `repo` is not a repository root.
-pub(crate) fn prediction_inputs(repo: &Path, registry: &str) -> Option<Vec<std::path::PathBuf>> {
+pub fn prediction_inputs(repo: &Path, registry: &str) -> Option<Vec<std::path::PathBuf>> {
     let dot_git = repo.join(".git");
     let git_dir = if dot_git.is_dir() {
         dot_git
@@ -155,7 +155,7 @@ pub(crate) fn prediction_inputs(repo: &Path, registry: &str) -> Option<Vec<std::
 /// through working-tree source, so an unstaged edit, or a file added beside
 /// tracked ones, must miss. Untracked subdirectories are not walked. `None`
 /// while an entry is unsettled or unreadable.
-pub(crate) fn tree_stamps(
+pub fn tree_stamps(
     repo: &Path,
     tracked: &[&str],
 ) -> Option<Vec<(std::path::PathBuf, cas_types::fs_stamp::Stamp)>> {

@@ -27,7 +27,7 @@ use chrono::{DateTime, Utc};
 use crate::account_registry::RootAccountHost;
 use crate::types::{Dependency, DependencyType, Task, TaskType};
 
-pub(crate) trait TaskWorkflowHooks {
+pub trait TaskWorkflowHooks {
     fn message_references_task(message: &str, task_id: &str) -> bool;
     fn resolve_default_branch(repo: &Path) -> Result<String, String>;
     fn integration_branch(root: &Path) -> Option<String>;
@@ -38,7 +38,7 @@ pub(crate) trait TaskWorkflowHooks {
 }
 
 /// A task untouched this long is reported as idle.
-pub(crate) const IDLE_DAYS: i64 = 14;
+pub const IDLE_DAYS: i64 = 14;
 
 /// Commits read from the default branch, newest first. Bounds the scan on
 /// very long histories; the `--since` floor normally ends it much sooner.
@@ -46,7 +46,7 @@ const MAX_COMMITS: usize = 20_000;
 
 /// One non-merge commit on the default branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CommitRecord {
+pub struct CommitRecord {
     pub sha: String,
     pub committed_at: DateTime<Utc>,
     pub subject: String,
@@ -54,7 +54,7 @@ pub(crate) struct CommitRecord {
 
 /// Kind 1: an open task delivered on the default branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DeliveredOpen {
+pub struct DeliveredOpen {
     pub task_id: String,
     pub title: String,
     pub status: String,
@@ -65,7 +65,7 @@ pub(crate) struct DeliveredOpen {
 
 /// Kind 2: an open epic whose children have all ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FinishedEpic {
+pub struct FinishedEpic {
     pub epic_id: String,
     pub title: String,
     pub children: usize,
@@ -74,7 +74,7 @@ pub(crate) struct FinishedEpic {
 
 /// Kind 3: an open task untouched for [`IDLE_DAYS`] or more.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct IdleOpen {
+pub struct IdleOpen {
     pub task_id: String,
     pub title: String,
     pub status: String,
@@ -84,14 +84,14 @@ pub(crate) struct IdleOpen {
 
 /// What a cited piece of code is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CitationKind {
+pub enum CitationKind {
     File,
     Symbol,
 }
 
 /// One cited path or symbol that the default branch no longer has.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GoneCitation {
+pub struct GoneCitation {
     pub kind: CitationKind,
     /// The path, or the symbol as the task wrote it.
     pub cited: String,
@@ -103,7 +103,7 @@ pub(crate) struct GoneCitation {
 
 /// Kind 4: an open task whose every dated citation is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaleCitations {
+pub struct StaleCitations {
     pub task_id: String,
     pub title: String,
     pub status: String,
@@ -114,7 +114,7 @@ pub(crate) struct StaleCitations {
 /// `grep`; each symbol's removal date is a `git log -S` bounded to the task's
 /// lifetime, and those are capped and timed.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CitationBudget {
+pub struct CitationBudget {
     /// Open tasks whose text is read for citations.
     pub max_tasks: usize,
     /// `git log -S` lookups for removed symbols.
@@ -125,13 +125,13 @@ pub(crate) struct CitationBudget {
 
 impl CitationBudget {
     /// `cas doctor`: thorough.
-    pub(crate) const DOCTOR: Self = Self {
+    pub const DOCTOR: Self = Self {
         max_tasks: 500,
         max_symbol_lookups: 40,
         lookup_deadline: std::time::Duration::from_secs(10),
     };
     /// A supervisor's SessionStart: a fraction of the hook's budget.
-    pub(crate) const SESSION_START: Self = Self {
+    pub const SESSION_START: Self = Self {
         max_tasks: 200,
         max_symbol_lookups: 6,
         lookup_deadline: std::time::Duration::from_millis(1_500),
@@ -140,7 +140,7 @@ impl CitationBudget {
 
 /// What one scan found.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct BacklogReport {
+pub struct BacklogReport {
     /// The ref kind 1 was measured against, e.g. `origin/main`.
     pub default_ref: Option<String>,
     /// Why kind 1 could not be measured, when it could not.
@@ -158,7 +158,7 @@ pub(crate) struct BacklogReport {
 }
 
 impl BacklogReport {
-    pub(crate) fn is_clean(&self) -> bool {
+    pub fn is_clean(&self) -> bool {
         self.delivered.is_empty()
             && self.reverted.is_empty()
             && self.finished_epics.is_empty()
@@ -171,7 +171,7 @@ impl BacklogReport {
 /// File paths (with at least one directory) and qualified symbols cited in
 /// `text`, each once, in order of first mention. A `:line` suffix is dropped;
 /// URLs and absolute paths are not citations of the tree.
-pub(crate) fn extract_citations(text: &str) -> (Vec<String>, Vec<String>) {
+pub fn extract_citations(text: &str) -> (Vec<String>, Vec<String>) {
     use std::sync::LazyLock;
     // A path starts after a delimiter, so the middle of a URL or an absolute
     // path never matches; it needs a directory and an extension.
@@ -252,7 +252,7 @@ fn dated_commit(repo: &Path, reference: &str, args: &[&str]) -> Option<(String, 
 /// citation git never saw, such as code a task plans to write, is set aside
 /// rather than called gone. Returns the findings and how many open tasks the
 /// budget left unchecked.
-pub(crate) fn stale_citations(
+pub fn stale_citations(
     repo: &Path,
     reference: &str,
     tasks: &[Task],
@@ -358,7 +358,7 @@ pub(crate) fn stale_citations(
 }
 
 /// One kind-4 line: the task and each removal, with a call to review.
-pub(crate) fn stale_citation_line(finding: &StaleCitations) -> String {
+pub fn stale_citation_line(finding: &StaleCitations) -> String {
     const SHOWN: usize = 3;
     let mut removals: Vec<String> = finding
         .gone
@@ -389,7 +389,7 @@ pub(crate) fn stale_citation_line(finding: &StaleCitations) -> String {
 /// first). Only a commit SUBJECT that names the task as a whole token counts:
 /// workers commit `fix(cas-1234): …`, while a body that mentions a task as
 /// context does not deliver it. Epics are kind 2's.
-pub(crate) fn delivered_open(tasks: &[Task], commits: &[CommitRecord]) -> Vec<DeliveredOpen> {
+pub fn delivered_open(tasks: &[Task], commits: &[CommitRecord]) -> Vec<DeliveredOpen> {
     let mut found: Vec<DeliveredOpen> = tasks
         .iter()
         .filter(|task| task.is_open() && task.task_type != TaskType::Epic)
@@ -554,7 +554,7 @@ fn verify_delivery_trees(
 /// Kind 2 over every task and dependency. An epic counts only when it has
 /// children and every one of them is closed or cancelled; a child the store
 /// does not hold is not known to have ended, so its epic is left alone.
-pub(crate) fn finished_open_epics(tasks: &[Task], deps: &[Dependency]) -> Vec<FinishedEpic> {
+pub fn finished_open_epics(tasks: &[Task], deps: &[Dependency]) -> Vec<FinishedEpic> {
     let by_id: std::collections::HashMap<&str, &Task> =
         tasks.iter().map(|task| (task.id.as_str(), task)).collect();
     let mut found: Vec<FinishedEpic> = tasks
@@ -588,7 +588,7 @@ pub(crate) fn finished_open_epics(tasks: &[Task], deps: &[Dependency]) -> Vec<Fi
 
 /// Kind 3 at `now`: open non-epic tasks untouched for [`IDLE_DAYS`] or more,
 /// longest idle first. An epic waits on its children by design.
-pub(crate) fn idle_open(tasks: &[Task], now: DateTime<Utc>) -> Vec<IdleOpen> {
+pub fn idle_open(tasks: &[Task], now: DateTime<Utc>) -> Vec<IdleOpen> {
     let mut found: Vec<IdleOpen> = tasks
         .iter()
         .filter(|task| task.is_open() && task.task_type != TaskType::Epic)
@@ -610,12 +610,12 @@ pub(crate) fn idle_open(tasks: &[Task], now: DateTime<Utc>) -> Vec<IdleOpen> {
 /// Scan the project whose store is `cas_root`. Kinds 2 and 3 need only the
 /// task store; kind 1 also reads the default branch of the project's git
 /// repository (the store's parent directory), and says why when it cannot.
-pub(crate) fn scan(cas_root: &Path, now: DateTime<Utc>) -> Result<BacklogReport, String> {
+pub fn scan(cas_root: &Path, now: DateTime<Utc>) -> Result<BacklogReport, String> {
     scan_with(cas_root, now, CitationBudget::DOCTOR)
 }
 
 /// [`scan`] with kind 4 bounded by `budget`.
-pub(crate) fn scan_with(
+pub fn scan_with(
     cas_root: &Path,
     now: DateTime<Utc>,
     budget: CitationBudget,
@@ -739,7 +739,7 @@ fn clip(text: &str, max: usize) -> String {
 
 /// The call that closes a kind-1 finding through the ordinary close gates:
 /// the commit receipt is validated against the target there, not here.
-pub(crate) fn delivered_close_call(finding: &DeliveredOpen, default_ref: &str) -> String {
+pub fn delivered_close_call(finding: &DeliveredOpen, default_ref: &str) -> String {
     format!(
         "task action=close id={} commit_receipt={} reason=\"delivered on {default_ref} in {}\"",
         finding.task_id,
@@ -749,7 +749,7 @@ pub(crate) fn delivered_close_call(finding: &DeliveredOpen, default_ref: &str) -
 }
 
 /// The call that closes a kind-2 finding through the ordinary epic close gates.
-pub(crate) fn epic_close_call(finding: &FinishedEpic) -> String {
+pub fn epic_close_call(finding: &FinishedEpic) -> String {
     format!(
         "task action=close id={} reason=\"all {} children closed\"",
         finding.epic_id, finding.children
@@ -761,7 +761,7 @@ fn short(sha: &str) -> &str {
 }
 
 /// `1 delivered but open, 2 finished epics open, 3 idle 14+ days`.
-pub(crate) fn summary_line(report: &BacklogReport) -> String {
+pub fn summary_line(report: &BacklogReport) -> String {
     format!(
         "{} delivered but open, {} finished epic{} open, {} idle {IDLE_DAYS}+ days, {} citing removed code, {} delivered then reverted",
         report.delivered.len(),
@@ -774,7 +774,7 @@ pub(crate) fn summary_line(report: &BacklogReport) -> String {
 }
 
 /// One kind-1 line: the task, the commit that delivered it, and its close.
-pub(crate) fn delivered_line(finding: &DeliveredOpen, default_ref: &str) -> String {
+pub fn delivered_line(finding: &DeliveredOpen, default_ref: &str) -> String {
     format!(
         "{} ({}) \"{}\": on {default_ref} as {} {} ({}){}. Close: {}",
         finding.task_id,
@@ -791,7 +791,7 @@ pub(crate) fn delivered_line(finding: &DeliveredOpen, default_ref: &str) -> Stri
     )
 }
 
-pub(crate) fn reverted_line(finding: &DeliveredOpen, default_ref: &str) -> String {
+pub fn reverted_line(finding: &DeliveredOpen, default_ref: &str) -> String {
     format!(
         "{} ({}) \"{}\": delivered then reverted on {default_ref}; evidence {} {}. Needs review before re-delivery.",
         finding.task_id, finding.status, clip(&finding.title, 50),
@@ -800,7 +800,7 @@ pub(crate) fn reverted_line(finding: &DeliveredOpen, default_ref: &str) -> Strin
 }
 
 /// One kind-2 line: the epic, its ended children, and its close.
-pub(crate) fn epic_line(finding: &FinishedEpic) -> String {
+pub fn epic_line(finding: &FinishedEpic) -> String {
     format!(
         "{} \"{}\": all {} children closed{}. Close: {}",
         finding.epic_id,
@@ -815,7 +815,7 @@ pub(crate) fn epic_line(finding: &FinishedEpic) -> String {
 }
 
 /// One kind-3 line: the task and how long it has sat.
-pub(crate) fn idle_line(finding: &IdleOpen) -> String {
+pub fn idle_line(finding: &IdleOpen) -> String {
     format!(
         "{} ({}{}) \"{}\": untouched {} days",
         finding.task_id,
@@ -834,7 +834,7 @@ pub(crate) fn idle_line(finding: &IdleOpen) -> String {
 /// report is clean. The full form shows a few entries of each kind with their
 /// evidence and close call, bounded by [`SESSION_START_CAP_BYTES`]; the rest
 /// are counted and `cas doctor` lists them all.
-pub(crate) fn session_start_block(report: &BacklogReport) -> Option<(String, String)> {
+pub fn session_start_block(report: &BacklogReport) -> Option<(String, String)> {
     if report.is_clean() {
         return None;
     }
@@ -878,7 +878,7 @@ pub(crate) fn session_start_block(report: &BacklogReport) -> Option<(String, Str
 
 /// The SessionStart block for `role`: supervisors only, from a fresh scan.
 /// A scan that fails adds nothing; `cas doctor` reports the failure.
-pub(crate) fn session_start_block_for_role(
+pub fn session_start_block_for_role(
     role: Option<&str>,
     cas_root: &Path,
     now: DateTime<Utc>,
@@ -893,7 +893,7 @@ pub(crate) fn session_start_block_for_role(
 }
 
 /// The SessionStart block's byte cap.
-pub(crate) const SESSION_START_CAP_BYTES: usize = 1_500;
+pub const SESSION_START_CAP_BYTES: usize = 1_500;
 
 #[cfg(test)]
 #[path = "backlog_hygiene_tests.rs"]

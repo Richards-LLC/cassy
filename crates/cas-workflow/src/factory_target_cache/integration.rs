@@ -9,7 +9,7 @@ pub(super) use cas_runtime::agent_liveness::{
     evaluate_supervision_liveness,
 };
 
-pub(crate) trait TargetCacheHooks {
+pub trait TargetCacheHooks {
     type ProcessGroup;
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     type Core;
@@ -51,16 +51,16 @@ pub(super) mod process_groups {
 
     type Group = <Application as TargetCacheHooks>::ProcessGroup;
 
-    pub(crate) fn list(root: &Path) -> io::Result<Vec<Group>> {
+    pub fn list(root: &Path) -> io::Result<Vec<Group>> {
         Application::process_groups(root)
     }
 
-    pub(crate) fn may_be_live(record: &Group) -> bool {
+    pub fn may_be_live(record: &Group) -> bool {
         Application::group_may_be_live(record)
     }
 
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-    pub(crate) fn track(root: &Path, worker: &str, session: &str, pgid: u32) -> io::Result<Group> {
+    pub fn track(root: &Path, worker: &str, session: &str, pgid: u32) -> io::Result<Group> {
         Application::track_group(root, worker, session, pgid)
     }
 }

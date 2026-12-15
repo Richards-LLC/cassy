@@ -13,7 +13,7 @@ const EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "c
 /// another runner's test does: that helper keeps its other proof. Only
 /// relative specifiers resolve, so an alias-only import finds no importer and
 /// the helper keeps its package proof.
-pub(crate) fn related_tests(repo: &Path, path: &str) -> Option<(&'static str, Vec<String>)> {
+pub fn related_tests(repo: &Path, path: &str) -> Option<(&'static str, Vec<String>)> {
     let target = normalize(&repo.join(path));
     let mut package = target.clone();
     while package.pop() && package.starts_with(repo) && !package.join("package.json").is_file() {}
@@ -66,7 +66,7 @@ thread_local! {
 /// GH #2331: while `work` runs, each package's import graph is read once. A
 /// close asks about every changed file, and each fresh read walks and parses
 /// the whole package, built bundles included.
-pub(crate) fn with_graph_cache<T>(work: impl FnOnce() -> T) -> T {
+pub fn with_graph_cache<T>(work: impl FnOnce() -> T) -> T {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {

@@ -6,8 +6,8 @@
 
 mod login;
 mod resolve;
-pub(crate) mod usage;
-pub(crate) use resolve::resolve_worker_accounts;
+pub mod usage;
+pub use resolve::resolve_worker_accounts;
 pub use resolve::{resolve_config_dir, resolve_existing};
 
 use std::path::{Path, PathBuf};
@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{self, Provider};
 
 /// Application bindings shared by the account workflows.
-pub(crate) struct RootAccountHost;
+pub struct RootAccountHost;
 
-pub(crate) trait AccountWorkflowHooks {
+pub trait AccountWorkflowHooks {
     type SharedQuota: Send;
     type DaemonResponse;
 
@@ -219,7 +219,7 @@ fn codex_rollout_account(folder: &Path) -> Option<String> {
     string_at(&meta, "/payload/creator_account_id")
 }
 
-pub(crate) fn account(provider: Provider, home: &Path, folder: PathBuf) -> Account {
+pub fn account(provider: Provider, home: &Path, folder: PathBuf) -> Account {
     let label = folder
         .file_name()
         .and_then(|name| name.to_str())
@@ -370,13 +370,13 @@ pub fn collect_for(
 
 /// The one usage reader for accounts built outside `collect`: the gateway's
 /// numbers (or none) when it's on; untouched when it's off.
-pub(crate) fn apply_usage_source(home: &Path, accounts: &mut [Account]) {
+pub fn apply_usage_source(home: &Path, accounts: &mut [Account]) {
     RootAccountHost::shared_quota(home).apply(accounts);
 }
 
 /// One account through the same reader; `None` when the gateway is off and
 /// the caller reads this machine's own sources.
-pub(crate) fn gateway_reading(home: &Path, provider: Provider, folder: &Path) -> Option<Account> {
+pub fn gateway_reading(home: &Path, provider: Provider, folder: &Path) -> Option<Account> {
     let mut accounts = [account(provider, home, folder.to_path_buf())];
     apply_usage_source(home, &mut accounts);
     let [account] = accounts;

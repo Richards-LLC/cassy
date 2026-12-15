@@ -3,11 +3,11 @@ use super::*;
 use cas_types::{Agent, Task, TaskStatus};
 use sha2::{Digest, Sha256};
 
-pub(crate) const NOTE: &str = "TRAIN_PARK: ";
-pub(crate) const TAG: &str = "CAS_TRAIN_V1 ";
+pub const NOTE: &str = "TRAIN_PARK: ";
+pub const TAG: &str = "CAS_TRAIN_V1 ";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Park {
+pub struct Park {
     pub project: String,
     pub train: String,
     pub owner: String,
@@ -27,25 +27,25 @@ pub(crate) struct Park {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum TrainMail {
+pub enum TrainMail {
     Ready { park: Park },
     Result { park: Park, cycle: u32, status: TaskStatus, occurrence: String, body: String },
 }
 
-pub(crate) fn evidence_key(task: &Task) -> Result<String, String> {
+pub fn evidence_key(task: &Task) -> Result<String, String> {
     let manifest = task.notes.lines().rev().find_map(|line| line.strip_prefix("EVIDENCE_SYNC: "))
         .ok_or("Remote park requires a complete evidence manifest")?;
     serde_json::from_str::<serde_json::Value>(manifest).map_err(|e| e.to_string())?;
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(&(manifest, &task.deliverables.test_receipts)).map_err(|e| e.to_string())?)))
 }
 
-pub(crate) fn queue_key(message: &ClaimedPeerMessage) -> Option<String> {
+pub fn queue_key(message: &ClaimedPeerMessage) -> Option<String> {
     let (_, body) = split_message_intent(&message.body);
     let mail: TrainMail = serde_json::from_str(body.strip_prefix(TAG)?).ok()?;
     Some(format!("train:{}", hex::encode(Sha256::digest(serde_json::to_vec(&mail).ok()?))))
 }
 
-pub(crate) fn parked(task: &Task) -> Result<Option<Park>, String> {
+pub fn parked(task: &Task) -> Result<Option<Park>, String> {
     task.notes.lines().rev().find_map(|line| line.strip_prefix(NOTE))
         .map(|line| serde_json::from_str(line).map_err(|e| e.to_string())).transpose()
 }
@@ -76,7 +76,7 @@ impl Park {
     }
 }
 
-pub(crate) fn ingest(root: &Path, recipient: &Agent, message: &ClaimedPeerMessage) -> Result<Option<PeerAckOutcome>, String> {
+pub fn ingest(root: &Path, recipient: &Agent, message: &ClaimedPeerMessage) -> Result<Option<PeerAckOutcome>, String> {
     let (_, body) = split_message_intent(&message.body);
     let Some(body) = body.strip_prefix(TAG) else { return Ok(None) };
     let reject = Ok(Some(PeerAckOutcome::Rejected));
@@ -120,7 +120,7 @@ pub(crate) fn ingest(root: &Path, recipient: &Agent, message: &ClaimedPeerMessag
     Ok(None)
 }
 
-pub(crate) fn prompt(message: &ClaimedPeerMessage) -> Option<String> {
+pub fn prompt(message: &ClaimedPeerMessage) -> Option<String> {
     let (kind, body) = split_message_intent(&message.body);
     let mail: TrainMail = serde_json::from_str(body.strip_prefix(TAG)?).ok()?;
     let (body, ready) = match mail {
@@ -137,12 +137,12 @@ pub(crate) fn prompt(message: &ClaimedPeerMessage) -> Option<String> {
     })
 }
 
-pub(crate) fn ready_wake(source: &str, prompt: &str) -> bool {
+pub fn ready_wake(source: &str, prompt: &str) -> bool {
     source.starts_with("lifecycle-wake:train:")
         && crate::prompt_revalidation::parse_worker_action_envelope(prompt).is_some()
 }
 
-pub(crate) fn admitted(root: &Path, task: &Task, branch: &str, tip: &str) -> bool {
+pub fn admitted(root: &Path, task: &Task, branch: &str, tip: &str) -> bool {
     let Ok(Some(park)) = parked(task) else { return false };
     let fresh = crate::store::open_task_store_local(root).ok().and_then(|tasks| tasks.get(&task.id).ok());
     task.status == crate::types::TaskStatus::AwaitingMerge
@@ -152,7 +152,7 @@ pub(crate) fn admitted(root: &Path, task: &Task, branch: &str, tip: &str) -> boo
             .and_then(|bytes| serde_json::from_slice::<Park>(&bytes).ok()).as_ref() == Some(&park)
 }
 
-pub(crate) fn host_worker(root: &Path, task: &Task) -> Option<Agent> {
+pub fn host_worker(root: &Path, task: &Task) -> Option<Agent> {
     let agents = crate::store::open_agent_store(root).ok()?;
     let assignee = task.assignee.as_deref()?;
     agents.get(assignee).ok().or_else(|| agents.list(None).ok()?.into_iter()
@@ -160,12 +160,12 @@ pub(crate) fn host_worker(root: &Path, task: &Task) -> Option<Agent> {
         .filter(|agent| agent.role == AgentRole::Worker && agent.metadata.contains_key("train_owner"))
 }
 
-pub(crate) fn owner_train(root: &Path, task: &Task) -> Result<Option<Task>, String> {
+pub fn owner_train(root: &Path, task: &Task) -> Result<Option<Task>, String> {
     Ok(crate::store::open_task_store_local(root).map_err(|e| e.to_string())?
         .get_parent_epic(&task.id).map_err(|e| e.to_string())?.filter(|train| train.epic_verification_owner.is_some()))
 }
 
-pub(crate) fn authorize(root: &Path, task: &Task, actor: &Agent) -> Result<(), String> {
+pub fn authorize(root: &Path, task: &Task, actor: &Agent) -> Result<(), String> {
     // Release parent bookkeeping already binds independent acceptance and
     // shipped children in a task-local context; it is not worker publication.
     if task.task_type == cas_types::TaskType::Epic
@@ -176,7 +176,7 @@ pub(crate) fn authorize(root: &Path, task: &Task, actor: &Agent) -> Result<(), S
     Ok(())
 }
 
-pub(crate) fn require_admitted(root: &Path, task: &Task) -> Result<(), String> {
+pub fn require_admitted(root: &Path, task: &Task) -> Result<(), String> {
     if let Some(park) = parked(task)? {
         if !admitted(root, task, &park.branch, &park.tip) {
             return Err(crate::gates::tag("G-113", "Remote delivery is not a current admitted owner park"));
@@ -186,7 +186,7 @@ pub(crate) fn require_admitted(root: &Path, task: &Task) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn publish_ready(root: &Path, task: &Task, worker: &Agent) -> Result<Option<i64>, String> {
+pub fn publish_ready(root: &Path, task: &Task, worker: &Agent) -> Result<Option<i64>, String> {
     if worker.role != AgentRole::Worker || !worker.metadata.contains_key("train_owner") { return Ok(None); }
     let host = crate::factory_session_scope::WorkerHost::current(root, worker.factory_session.as_deref())?
         .ok_or("Worker host has no current train binding")?;

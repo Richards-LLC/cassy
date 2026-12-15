@@ -242,14 +242,14 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
         tasks.record_merge_admission(id, &merge, cas_types::MergeCiAdmission::Green).unwrap();
         anchors.insert(id.to_string(), anchor);
     }
-    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let tag = format!("v{}", cas_types::CAS_VERSION);
     git(&["revert", "--no-edit", foreign.as_deref().unwrap()]);
     // One real release compile consumes the retained member's fragments.
     // A deletion in the same release without folded bytes stays a loss.
     git(&["rm", "docs/product-overview.d/cas-unfolded.md", "docs/qa/bug-families/cas-unfolded.yaml"]);
     std::fs::write(repo.join("hub-web/dist/app.js"), "bundle(release rebuild)\n").unwrap();
     let compile = Command::new("python3")
-        .args(["-c", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/doc-fragments.py"))])
+        .args(["-c", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/doc-fragments.py"))])
         .args(["compile", "--root"]).arg(&repo).output().unwrap();
     assert!(compile.status.success(), "{compile:?}");
     git(&["add", "-A"]);
@@ -563,7 +563,7 @@ fn unregistered_reconcile_queues_parent_review_cas_d47d() {
     )).unwrap();
     let scope = ReleaseScope {
         project_id: "parent-fixture".into(), repository: "example/parent-fixture".into(),
-        release_id: format!("v{}", env!("CARGO_PKG_VERSION")),
+        release_id: format!("v{}", cas_types::CAS_VERSION),
         reviewed_sha: published.clone(), final_release_sha: published,
         promotion_pr: None, release_tag: None, constituent_epic_ids: vec![parent.id.clone()],
         included_task_ids: vec![child.id.clone()], no_code_members: BTreeMap::new(), proof_refs: vec![],
@@ -678,7 +678,7 @@ fn published_train_closes_members_independently_cas_734b() {
     std::fs::write(repo.join("app.rs"), "fn shipped() {}\nfn later() {}\n").unwrap();
     git(&["commit", "-am", "release changes after review"]);
     let published = git(&["rev-parse", "HEAD"]);
-    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let tag = format!("v{}", cas_types::CAS_VERSION);
     git(&["tag", &tag]);
     let tasks = crate::store::open_task_store(&root).unwrap();
     assert!(crate::config::Config::load(&root).unwrap().verification_enabled());

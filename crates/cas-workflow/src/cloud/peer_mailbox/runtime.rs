@@ -78,7 +78,7 @@ pub struct PeerMailboxRuntime {
 }
 
 impl PeerMailboxRuntime {
-    pub(crate) fn with_hooks(
+    pub fn with_hooks(
         cas_dir: &Path,
         factory_session: &str,
         hooks: &'static MailboxHooks,

@@ -24,23 +24,23 @@ use crate::cloud::peers::Peer;
 use crate::store::{AgentStore, PromptQueueStore};
 use crate::types::{AgentRole, AgentStatus};
 
-pub(crate) mod build_routes;
+pub mod build_routes;
 mod message_format;
 mod outbox;
 mod runtime;
-pub(crate) mod train_parks;
+pub mod train_parks;
 pub mod transcript;
 mod transport;
-pub(crate) mod verification_answers;
+pub mod verification_answers;
 mod workers;
 
 use message_format::{parse_envelope_with_ref, render_envelope_with_ref, reply_summary, summary_parts};
-pub(crate) use message_format::{escape, split_message_intent, unescape};
+pub use message_format::{escape, split_message_intent, unescape};
 pub use message_format::{
     PeerAttachment, PeerEnvelope, PeerMessageKind, attach_message_intent, attach_pointers,
     parse_envelope, render_envelope, split_attachments,
 };
-pub(crate) use outbox::{enqueue_feedback, enqueue_notice};
+pub use outbox::{enqueue_feedback, enqueue_notice};
 pub use outbox::{
     OUTBOX_TTL_SECS, OpenPeerAsk, PeerSendError, open_asks, outbox_status_text, retry_peer_send,
 };
@@ -49,16 +49,16 @@ pub use transport::{
     CLAIM_MAX, ClaimedPeerMessage, HttpPeerMailbox, LEASE_SECS, MAILBOX_TIMEOUT, PeerAckOutcome,
     PeerClaim, PeerMailbox, PeerMessageStatus, PeerScope, PeerSend, SendReceipt,
 };
-pub(crate) use workers::{WorkerDirectory, notice_route, owned_route, worker_notice};
+pub use workers::{WorkerDirectory, notice_route, owned_route, worker_notice};
 
 /// Host operations used by the daemon and the standalone mailbox entry points.
-pub(crate) struct MailboxHooks {
-    pub(crate) legacy_approval: fn(&ClaimedPeerMessage) -> bool,
-    pub(crate) is_live: fn(&cas_types::Agent, i64) -> bool,
-    pub(crate) message_committed: fn(&str),
-    pub(crate) transcript:
+pub struct MailboxHooks {
+    pub legacy_approval: fn(&ClaimedPeerMessage) -> bool,
+    pub is_live: fn(&cas_types::Agent, i64) -> bool,
+    pub message_committed: fn(&str),
+    pub transcript:
         fn(&cas_types::Agent, &str) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>,
-    pub(crate) redact_secrets: fn(String) -> String,
+    pub redact_secrets: fn(String) -> String,
 }
 
 /// How often the factory daemon claims peer messages.
@@ -611,7 +611,7 @@ fn live_supervisor(agent: &crate::types::Agent, hooks: &MailboxHooks) -> bool {
 
 /// Reuse the mailbox's machine/session/retirement checks for owner restart.
 /// A matching name or a dead heartbeat alone never transfers authority.
-pub(crate) fn owns_recipient(root: &Path, actor: &crate::types::Agent, recipient: &str) -> bool {
+pub fn owns_recipient(root: &Path, actor: &crate::types::Agent, recipient: &str) -> bool {
     if actor.id == recipient {
         return true;
     }
@@ -1155,7 +1155,7 @@ pub fn send_to_peer(
     )
 }
 
-pub(crate) fn send_raw(
+pub fn send_raw(
     cas_root: &Path,
     sender_agent_id: &str,
     recipient_agent_id: &str,
@@ -1178,18 +1178,18 @@ pub(crate) fn send_raw(
 }
 
 /// Cassy Cloud's peer-message body limit, in characters.
-pub(crate) const CLOUD_BODY_MAX_CHARS: usize = 64_000;
+pub const CLOUD_BODY_MAX_CHARS: usize = 64_000;
 
 /// Build overflow uses a task-stable key in the existing durable outbox.
-pub(crate) fn send_build_route(root: &Path, message: PeerSend, label: &str) -> Result<SendReceipt, PeerSendError> {
+pub fn send_build_route(root: &Path, message: PeerSend, label: &str) -> Result<SendReceipt, PeerSendError> {
     outbox::enqueue_and_send(root, message, label)
 }
 
-pub(crate) use outbox::{BuildRouteOwnership, build_route_ownership, build_route_recent_peers, cancel_build_route, retire_build_route};
+pub use outbox::{BuildRouteOwnership, build_route_ownership, build_route_recent_peers, cancel_build_route, retire_build_route};
 
 /// One durable logical expiry notice, reused if reconciliation restarts after
 /// Cloud acceptance but before its split work flag is settled.
-pub(crate) fn send_split_expiry(
+pub fn send_split_expiry(
     root: &Path, sender: &str, recipient: &str, body: &str, split_id: &str,
 ) -> Result<SendReceipt, PeerSendError> {
     let project_id = crate::cloud::resolve_canonical_id(root)
@@ -1374,7 +1374,7 @@ pub fn http_mailbox(cas_root: &Path) -> Option<HttpPeerMailbox> {
 
 #[cfg(test)]
 #[path = "peer_mailbox_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;
 
 #[cfg(test)]
 #[path = "peer_mailbox_user_scope_tests.rs"]

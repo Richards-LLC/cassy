@@ -11,9 +11,9 @@ use crate::types::{AgentRole, AgentStatus, TaskStatus};
 use cas_project::store;
 use cas_runtime::harness_policy;
 
-pub(crate) use host::{enabled, for_pane, render, reset, shown_whole, surface};
+pub use host::{enabled, for_pane, render, reset, shown_whole, surface};
 
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pub text: String,
     pub hash: String,
 }
@@ -33,7 +33,7 @@ fn short(text: &str, cap: usize) -> String {
         .collect()
 }
 
-fn line(label: &str, rows: &[(String, String)], cap: usize) -> String {
+pub fn line(label: &str, rows: &[(String, String)], cap: usize) -> String {
     if rows.is_empty() {
         return format!("{label}: none");
     }
@@ -421,7 +421,7 @@ fn render_snapshot(
     Ok(Snapshot { text, hash })
 }
 
-fn receipt_path(root: &Path, session: &str, recipient: &str) -> PathBuf {
+pub fn receipt_path(root: &Path, session: &str, recipient: &str) -> PathBuf {
     let key = format!(
         "{:x}",
         Sha256::digest(format!("{session}\0{recipient}").as_bytes())
@@ -429,7 +429,7 @@ fn receipt_path(root: &Path, session: &str, recipient: &str) -> PathBuf {
     root.join("state-snapshot").join(key)
 }
 
-fn reset_path(root: &Path, receipt: &Path) -> PathBuf {
+pub fn reset_path(root: &Path, receipt: &Path) -> PathBuf {
     root.join(format!(
         "state-snapshot-reset-{}",
         receipt.file_name().unwrap().to_string_lossy()
@@ -490,7 +490,7 @@ fn surface_result(
     Ok(Some(snapshot.stamped_text(&clock())))
 }
 
-pub(crate) fn blocker(row: &cas_store::QueuedPrompt) -> bool {
+pub fn blocker(row: &cas_store::QueuedPrompt) -> bool {
     matches!(
         row.kind.as_deref(),
         Some(
@@ -525,7 +525,7 @@ fn is_shown_whole(row: &cas_store::QueuedPrompt, session_brief_sources: &[&str])
 
 /// cas-7aca: the one-line wake (at most 120 chars) that replaces a row's body
 /// in a supervisor pane; the body stays readable by its handle.
-pub(crate) fn wake_line(row: &cas_store::QueuedPrompt) -> String {
+pub fn wake_line(row: &cas_store::QueuedPrompt) -> String {
     if row.origin == Some(cas_store::QueueOrigin::Daemon)
         && let Some(event) = cas_types::parse_lifecycle_envelope(&row.prompt)
         && let Some(kind @ ("task_started" | "task_closed")) = event.transition.as_deref()
@@ -570,14 +570,14 @@ fn notice_wake_line(kind: &str, detail: &str, id: i64) -> String {
     }
 }
 
-pub(crate) fn fired_reminder(row: &cas_store::QueuedPrompt) -> bool {
+pub fn fired_reminder(row: &cas_store::QueuedPrompt) -> bool {
     row.origin == Some(cas_store::QueueOrigin::Daemon)
         && cas_store::parse_reminder_delivery_id(&row.prompt).is_some()
 }
 
 /// The hook's compact rendering: typed wakes become their wake line; legacy
 /// untyped mail keeps its body.
-pub(crate) fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
+pub fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
     if matches!(
         row.origin,
         Some(cas_store::QueueOrigin::PairedDevice { .. })
@@ -596,7 +596,7 @@ pub(crate) fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
 }
 
 /// Wire the snapshot and wake decisions to the hook, daemon and MCP services.
-pub(crate) mod host {
+pub mod host {
     use super::{
         Path, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
         surface_result, unavailable,
@@ -612,7 +612,7 @@ pub(crate) mod host {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    pub(crate) trait SnapshotHooks {
+    pub trait SnapshotHooks {
         type RowFacts;
 
         const STALL_WINDOWS: &'static [(&'static str, i64)];
@@ -630,7 +630,7 @@ pub(crate) mod host {
 
     type RowFacts = <Application as SnapshotHooks>::RowFacts;
 
-    pub(crate) fn render(root: &Path, session: &str, recipient: &str) -> anyhow::Result<Snapshot> {
+    pub fn render(root: &Path, session: &str, recipient: &str) -> anyhow::Result<Snapshot> {
         render_snapshot(
             root,
             session,
@@ -641,19 +641,19 @@ pub(crate) mod host {
     }
 
     /// cas-7aca: the snapshot text a pane wake carries, or why it is unavailable.
-    pub(crate) fn for_pane(root: &Path, session: &str, recipient: &str) -> String {
+    pub fn for_pane(root: &Path, session: &str, recipient: &str) -> String {
         super::render(root, session, recipient).map_or_else(unavailable, |snapshot| {
             snapshot.stamped_text(&Application::operator_clock())
         })
     }
 
-    pub(crate) fn enabled(input: &HookInput) -> bool {
+    pub fn enabled(input: &HookInput) -> bool {
         harness_policy::is_supervisor(input)
             && harness_policy::own_harness_from_env() == cas_mux::SupervisorCli::Claude
             && Application::owns_factory_inbox(input)
     }
 
-    pub(crate) fn reset(root: &Path, input: &HookInput) -> Option<String> {
+    pub fn reset(root: &Path, input: &HookInput) -> Option<String> {
         if !enabled(input) {
             return None;
         }
@@ -661,7 +661,7 @@ pub(crate) mod host {
         reset_receipt(root, &input.session_id, &recipient)
     }
 
-    pub(crate) fn surface(root: &Path, input: &HookInput) -> Option<String> {
+    pub fn surface(root: &Path, input: &HookInput) -> Option<String> {
         if !enabled(input) {
             return None;
         }
@@ -674,18 +674,18 @@ pub(crate) mod host {
         .unwrap_or_else(|error| Some(unavailable(error)))
     }
 
-    pub(crate) fn shown_whole(row: &QueuedPrompt) -> bool {
+    pub fn shown_whole(row: &QueuedPrompt) -> bool {
         is_shown_whole(
             row,
             &[Application::STARTUP_SOURCE, supervisor_auto_clear::SOURCE],
         )
     }
 
-    pub(crate) fn wake_db(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
+    pub fn wake_db(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
         Application::wake_ledger(cas)
     }
 
-    pub(crate) fn record_wake(
+    pub fn record_wake(
         cas: &Path,
         lead: i64,
         recipient: &str,
@@ -703,7 +703,7 @@ pub(crate) mod host {
         )
     }
 
-    pub(crate) fn record_wake_started(
+    pub fn record_wake_started(
         cas: &Path,
         lead: i64,
         recipient: &str,
@@ -712,7 +712,7 @@ pub(crate) mod host {
         supervisor_message_wakes::record_started_in(wake_db(cas)?.as_ref(), lead, recipient, at)
     }
 
-    pub(crate) fn schedule_wakes(
+    pub fn schedule_wakes(
         cas: &Path,
         session: &str,
         supervisor: &str,
@@ -737,7 +737,7 @@ pub(crate) mod host {
         )
     }
 
-    pub(crate) fn retain_wake_senders(
+    pub fn retain_wake_senders(
         senders: &mut Vec<String>,
         lead: &QueuedPrompt,
         passengers: &[QueuedPrompt],
@@ -754,7 +754,7 @@ pub(crate) mod host {
         );
     }
 
-    pub(crate) fn report_wakes(cas: &Path, recipient: &str) -> anyhow::Result<String> {
+    pub fn report_wakes(cas: &Path, recipient: &str) -> anyhow::Result<String> {
         supervisor_message_wakes::collect_report(
             cas,
             recipient,
@@ -764,7 +764,3 @@ pub(crate) mod host {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/supervisor_state/state_snapshot.rs"]
-mod tests;

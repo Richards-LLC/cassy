@@ -528,6 +528,7 @@ pub(crate) fn checkpoint_worker_before_compaction(
         Ok(agent) if agent.role == crate::types::AgentRole::Worker => agent,
         Ok(_) | Err(_) => return Ok(None),
     };
+    let read = agent.clone();
     let Some(task_id) = resolve_worker_active_task(&input.session_id, cas_root)? else {
         return Ok(None);
     };
@@ -566,7 +567,7 @@ pub(crate) fn checkpoint_worker_before_compaction(
         "context_checkpoint_at".to_string(),
         chrono::Utc::now().to_rfc3339(),
     );
-    agent_store.update(&agent)?;
+    agent_store.update_if_current(&read, &agent)?;
 
     let message = format!(
         "compacting, will resume task {task_id} on branch {branch}. Checkpoint: cwd={}, intent={intent}.",

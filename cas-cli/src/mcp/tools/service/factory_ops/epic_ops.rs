@@ -310,7 +310,9 @@ impl CasService {
         // this one is told when such a peer already works it. Never refused.
         let pinned_epic = (!clear).then(|| epic_id.map(str::to_string)).flatten();
         let cas_root = self.inner.cas_root.clone();
-        let agent_id = self.inner.get_agent_id().ok();
+        // The caller's registration, read once: a later reload by ID could
+        // publish or claim for a successor that reused it.
+        let registration = self.inner.registration();
         let focus_root = self.inner.cas_root.clone();
         let focus_session = factory_session.clone();
         let focus_id = pinned_epic.clone();
@@ -335,7 +337,7 @@ impl CasService {
         // cas-f707: peers see the new focus now, not at the next heartbeat.
         // In the background: a slow cloud never delays the focus reply, and
         // the daemon's heartbeat carries a focus change it missed.
-        if let Some(agent) = agent_id.clone() {
+        if let Some(agent) = registration.clone() {
             let cas_root = cas_root.clone();
             drop(tokio::task::spawn_blocking(move || {
                 crate::cloud::presence::push_agent(&cas_root, &agent)
@@ -345,7 +347,7 @@ impl CasService {
         // renews it while the focus stands; clearing the focus releases it.
         // Both run off the async runtime within a budget.
         let budget = crate::cloud::peer_claims::PeerBudget::default();
-        let shared = match (pinned_epic, agent_id) {
+        let shared = match (pinned_epic, registration) {
             (Some(epic), Some(agent)) => {
                 use crate::cloud::peer_claims::Acquire;
                 let claimed = {
@@ -361,7 +363,7 @@ impl CasService {
                 match claimed {
                     Ok(Some(Acquire::PeerHolds(hold))) => {
                         drop(crate::supervisor_notices::remote_focus_conflict(
-                            &cas_root, &agent, &epic, &hold,
+                            &cas_root, &agent.id, &epic, &hold,
                         ));
                         hold.shared_epic_note(
                             &epic,

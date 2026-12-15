@@ -410,7 +410,10 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         assert_eq!(store.get(me).unwrap().registered_at, resumed.registered_at);
         assert_eq!(resumed.cc_session_id.as_deref(), Some("after-clear"));
         assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
-        assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Registered);
+        // A push carries the registration it was asked for: the replaced
+        // one is refused even though its ID names a live successor.
+        assert_eq!(presence::push_agent(&fx.cas_root, &original).unwrap().state, PresenceState::Failing);
+        assert_eq!(presence::push_agent(&fx.cas_root, &resumed).unwrap().state, PresenceState::Registered);
 
         let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
         let mut unrelated = original.clone();
@@ -605,7 +608,7 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
                     result.unwrap();
                     let current = store.get(&id).unwrap();
                     assert_eq!(current.cc_session_id, Some(format!("clear-{id}")));
-                    assert_eq!(presence::push_agent(&fx.cas_root, &id).unwrap().state, PresenceState::Registered);
+                    assert_eq!(presence::push_agent(&fx.cas_root, &current).unwrap().state, PresenceState::Registered);
                     assert!(record_harness_end(&fx.cas_root, &format!("clear-{id}"), None, exit).unwrap().is_some());
                     assert!(!registry.current_supervisor_registration(&current).unwrap());
                     continue;
@@ -636,8 +639,13 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         release_front_session(&fx.cas_root, id, prior.pid.unwrap(), prior.pid_starttime).unwrap();
         let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
         core.register_agent(id.into(), id.into(), None).unwrap();
+        let recovered = store.get(id).unwrap();
+        assert!(recovered.metadata.contains_key("recovered_session_end"));
         session_start(&daemon, id, id).await;
         assert!(record_harness_end(&fx.cas_root, id, Some(&prior), exit).unwrap().is_none());
+        // Nor may an end still in flight for the recovered epoch.
+        assert!(store.get(id).unwrap().registered_at > recovered.registered_at);
+        assert!(record_harness_end(&fx.cas_root, id, Some(&recovered), exit).unwrap().is_none());
         assert!(registry.current_supervisor_registration(&store.get(id).unwrap()).unwrap());
         assert!(fx.cloud.state().agents.contains_key(id));
 
@@ -663,7 +671,8 @@ async fn cas_f707_focus_epic_refreshes_the_registered_focus() {
     McpHost::focus_epic(&fx.cas_root, SESSION, Some("cas-new-epic"), None).unwrap();
 
     // focus_epic's own push (the MCP handler's path) ...
-    let pushed = presence::push_agent(&fx.cas_root, me).unwrap();
+    let owner = crate::store::open_agent_store(&fx.cas_root).unwrap().get(me).unwrap();
+    let pushed = presence::push_agent(&fx.cas_root, &owner).unwrap();
     assert_eq!(pushed.focus.as_deref(), Some("cas-new-epic"));
     // ... and the daemon heartbeat, which catches a focus change made
     // elsewhere (the Commander hub): pin back and tick.
@@ -675,7 +684,7 @@ async fn cas_f707_focus_epic_refreshes_the_registered_focus() {
 
     let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
     registry.record_session_end(me, Some("exit")).unwrap();
-    assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Failing);
+    assert_eq!(presence::push_agent(&fx.cas_root, &owner).unwrap().state, PresenceState::Failing);
 
     let state = fx.cloud.state();
     let focuses: Vec<Option<String>> = state
@@ -815,7 +824,8 @@ async fn cas_f707_auto_sync_false_opts_out_of_presence_and_says_so() {
     let me = "sup-f707-optout";
     session_start(&daemon, me, "private-sup").await;
     heartbeat_tick(&daemon).await;
-    assert!(presence::push_agent(&fx.cas_root, me).is_none());
+    let owner = crate::types::Agent::new(me.into(), "private-sup".into());
+    assert!(presence::push_agent(&fx.cas_root, &owner).is_none());
     {
         let state = fx.cloud.state();
         assert!(state.registrations.is_empty(), "{:?}", state.registrations);

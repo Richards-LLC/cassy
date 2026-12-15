@@ -173,7 +173,7 @@ impl CasService {
                 .ok_or_else(|| Self::error(ErrorCode::INVALID_REQUEST,
                     "GitHub source handoff requires Cassy Cloud login for this project."))?;
             let root = self.inner.cas_root.clone();
-            let registration = agent.id.clone();
+            let registration = agent.clone();
             let budget = crate::cloud::peer_claims::PeerBudget::default();
             let released = budget.run(move || {
                 claims.with_budget(budget).release_source_for_handoff(&root, &registration, &key)

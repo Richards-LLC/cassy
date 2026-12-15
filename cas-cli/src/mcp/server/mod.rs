@@ -128,6 +128,17 @@ impl CasCore {
         Ok(())
     }
 
+    /// The registration this core acts as, for writes that must land on it
+    /// and on no successor that reuses the ID: the daemon's bound heartbeat
+    /// owner, else the stored row as it is now.
+    pub(crate) fn registration(&self) -> Option<crate::types::Agent> {
+        let id = self.get_agent_id().ok()?;
+        match self.daemon.as_ref().and_then(|daemon| daemon.heartbeat_owner()) {
+            Some(owner) if owner.id == id => Some((*owner).clone()),
+            _ => self.open_agent_store().ok()?.get(&id).ok(),
+        }
+    }
+
     pub(crate) fn has_server_internal_identity(&self, agent_id: &str) -> bool {
         self.agent_id
             .get()
@@ -769,12 +780,20 @@ impl CasCore {
                     return Ok(());
                 }
                 let supervisor = agent.role == crate::types::AgentRole::Supervisor;
-                if supervisor && (!repair
+                // A cached ID does not prove this core still owns the row: a
+                // successor under another live harness may have reused it.
+                let foreign = agent.ppid
+                    .filter(|&parent| parent > 1 && parent != crate::agent_id::get_cc_pid_for_mcp())
+                    .is_some_and(|parent| crate::mcp::daemon::pid_alive(parent)
+                        && agent.metadata.get(crate::mcp::daemon::PPID_STARTTIME_KEY)
+                            .and_then(|start| start.parse::<u64>().ok())
+                            .is_none_or(|start| crate::mcp::daemon::pid_matches_fingerprint(parent, start)));
+                if supervisor && (!repair || foreign
                     || !crate::mcp::daemon::same_factory_session(agent.factory_session.as_deref()))
                 {
                     return Err(Self::ended_supervisor_error());
                 }
-                let observed = supervisor.then(|| agent.clone());
+                let read = agent.clone();
                 if repair {
                     let pid = std::process::id();
                     agent.pid = Some(pid);
@@ -786,16 +805,16 @@ impl CasCore {
                         crate::mcp::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
                     }
                 }
-                if let Some(prior) = observed {
+                if supervisor {
                     if !agent.is_alive() {
                         agent.status = crate::types::AgentStatus::Active;
                         agent.last_heartbeat = chrono::Utc::now();
                     }
-                    agent = agent_store.register_mcp(&agent, Some(&prior), None, None, false)
+                    agent = agent_store.register_mcp(&agent, Some(&read), None, None, false)
                         .map_err(Self::registration_error)?;
                 } else {
                     if repair {
-                        agent_store.update(&agent).map_err(Self::registration_error)?;
+                        agent_store.update_if_current(&read, &agent).map_err(Self::registration_error)?;
                     }
                     if agent.is_alive() {
                         return Ok(());
@@ -1447,6 +1466,15 @@ mod role_registration_tests {
             ).expect("workers can still resolve the supervisor after its heartbeat");
             assert_eq!(owner.agent_id, id);
             assert_eq!(repaired.cc_session_id, corrupted.cc_session_id);
+
+            // A successor under another live harness reused the cached ID.
+            let mut successor = agents.get(&id).unwrap();
+            successor.pid = Some(i32::MAX as u32);
+            successor.ppid = Some(std::process::id());
+            successor.metadata.remove(crate::mcp::daemon::PPID_STARTTIME_KEY);
+            agents.update(&successor).unwrap();
+            assert!(core.get_agent_id().is_err(), "old core repaired a foreign successor: {status}");
+            assert_eq!(agents.get(&id).unwrap().ppid, successor.ppid);
         }
     }
 

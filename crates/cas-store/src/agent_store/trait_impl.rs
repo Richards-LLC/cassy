@@ -23,7 +23,10 @@ impl AgentStore for SqliteAgentStore {
         self.agent_get(id)
     }
     fn update(&self, agent: &Agent) -> Result<()> {
-        self.agent_update(agent)
+        self.agent_update(agent, None)
+    }
+    fn update_if_current(&self, read: &Agent, next: &Agent) -> Result<()> {
+        self.agent_update(next, Some(read))
     }
     fn unregister(&self, id: &str) -> Result<()> {
         self.agent_unregister(id, None)

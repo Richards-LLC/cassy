@@ -107,6 +107,39 @@ fn test_agent_factory_session_round_trips_through_register_and_update() {
     );
 }
 
+/// A writer that read a row may change it only while that registration
+/// stands: not after a backend swap, and not to revive an ended session.
+#[test]
+fn later_writers_land_only_on_the_registration_they_read_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    store.register(&Agent::new("writer".to_string(), "writer".to_string())).unwrap();
+    let read = store.get("writer").unwrap();
+    let mut next = read.clone();
+    next.metadata.insert("note".into(), "kept".into());
+    store.update_if_current(&read, &next).unwrap();
+    assert_eq!(store.patch_metadata(&read, "focus", Some("cas-1")).unwrap(), Some(None));
+
+    let mut swapped = store.get("writer").unwrap();
+    swapped.pid = Some(swapped.pid.unwrap_or(1) + 1);
+    store.update(&swapped).unwrap();
+    let mut late = read.clone();
+    late.metadata.insert("note".into(), "rolled back".into());
+    assert!(store.update_if_current(&read, &late).is_err());
+    assert_eq!(store.patch_metadata(&read, "focus", Some("cas-2")).unwrap(), None);
+    let current = store.get("writer").unwrap();
+    assert_eq!(current.pid, swapped.pid);
+    assert_eq!(current.metadata.get("note").map(String::as_str), Some("kept"));
+    assert_eq!(current.metadata.get("focus").map(String::as_str), Some("cas-1"));
+
+    let mut ended = current.clone();
+    ended.status = AgentStatus::Shutdown;
+    store.update(&ended).unwrap();
+    assert!(store.update_if_current(&current, &current).is_err());
+    assert_eq!(store.patch_metadata(&current, "focus", None).unwrap(), None);
+    assert_eq!(store.get("writer").unwrap().status, AgentStatus::Shutdown);
+}
+
 #[test]
 fn test_agent_factory_session_stamps_from_env_and_survives_absent_reregister() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

@@ -558,16 +558,13 @@ pub fn project_coordinator(cas_root: &Path) -> Option<CloudCoordinator> {
     )
 }
 
-/// Re-push `agent_id`'s registration now, e.g. after `focus_epic` changed
-/// what it registers. `None` when the project is not logged in or the
-/// agent is unknown.
-pub fn push_agent(cas_root: &Path, agent_id: &str) -> Option<PresenceRecord> {
+/// Re-push `owner`'s registration now, e.g. after `focus_epic` changed what
+/// it registers. `owner` is the row the caller was authenticated as: a
+/// reload by ID here could publish a successor that reused the ID. `None`
+/// when the project is not logged in.
+pub fn push_agent(cas_root: &Path, owner: &Agent) -> Option<PresenceRecord> {
     let coordinator = project_coordinator(cas_root)?;
-    let agent = crate::store::open_agent_store(cas_root)
-        .ok()?
-        .get(agent_id)
-        .ok()?;
-    Some(register_now(&coordinator, cas_root, &agent, Utc::now()))
+    Some(register_now(&coordinator, cas_root, owner, Utc::now()))
 }
 
 fn age(secs: i64) -> String {

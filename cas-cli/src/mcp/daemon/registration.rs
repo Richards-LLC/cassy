@@ -339,8 +339,9 @@ pub(crate) fn register_with_role_reconciliation(
             || (matches!(role, AgentRole::Supervisor | AgentRole::Director)
                 && persisted.agent_type != AgentType::Primary))
     {
+        let read = persisted.clone();
         apply_agent_role(&mut persisted, role);
-        store.update(&persisted)?;
+        store.update_if_current(&read, &persisted)?;
     }
     Ok(persisted)
 }
@@ -521,11 +522,13 @@ pub(super) fn register_session_start_identity(
     if !reused {
         agent.name = name;
     }
-    if agent.status == AgentStatus::Shutdown {
+    // An explicit start ends the epoch a transport recovery carried over,
+    // so a SessionEnd still in flight for that epoch cannot retire this one.
+    let recovered = agent.metadata.remove("recovered_session_end").is_some();
+    if agent.status == AgentStatus::Shutdown || recovered {
         agent.registered_at = Utc::now();
     }
     agent.status = AgentStatus::Active;
-    agent.metadata.remove("recovered_session_end");
     agent.pid = Some(cc_pid);
     agent.ppid = None;
     agent.metadata.remove(PPID_STARTTIME_KEY);
@@ -557,7 +560,8 @@ pub(super) fn register_session_start_identity(
     // A failed delete/shutdown, revive, or automatic upsert can leave an
     // active row for an ended incarnation. Its status is not a resume receipt.
     let ended = if let Ok(prior) = store.get(&agent.id) {
-        supervisor_session_ended(cas_root, &prior)?
+        recovered || prior.metadata.contains_key("recovered_session_end")
+            || supervisor_session_ended(cas_root, &prior)?
             || (prior.role != AgentRole::Supervisor
                 && prior.cc_session_id.as_deref().is_none_or(|id| id == session_id)
                 && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false))
@@ -566,8 +570,9 @@ pub(super) fn register_session_start_identity(
     };
     let mut persisted = register_with_role_reconciliation(store, &agent, configured_role)?;
     if ended && persisted.registered_at < agent.registered_at {
+        let read = persisted.clone();
         persisted.registered_at = Utc::now();
-        store.update(&persisted)?;
+        store.update_if_current(&read, &persisted)?;
     }
     recover_supervisor_verification_dispatches(cas_root, store, &persisted);
     Ok((persisted, reused))

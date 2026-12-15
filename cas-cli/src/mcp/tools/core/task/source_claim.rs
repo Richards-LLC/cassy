@@ -214,7 +214,7 @@ impl CasCore {
                     // Existing agent metadata projects these claims into the usual
                     // heartbeat; no independent source lease table or protocol.
                     if let Err(error) =
-                        crate::cloud::peer_claims::remember_source_claim(&root, &actor.id, &key)
+                        crate::cloud::peer_claims::remember_source_claim(&root, &actor, &key)
                     {
                         return (
                             Acquire::Unavailable(format!(

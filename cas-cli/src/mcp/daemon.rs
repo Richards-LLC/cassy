@@ -250,6 +250,11 @@ impl EmbeddedDaemon {
         self.heartbeat_owner.lock().expect("heartbeat owner")
     }
 
+    /// The registration this daemon heartbeats for, as it was committed.
+    pub(super) fn heartbeat_owner(&self) -> Option<Arc<Agent>> {
+        self.owner().clone()
+    }
+
     /// Bind synchronously before service activation. An older core cannot
     /// steal the hook's binding after /clear or publish a shutdown placeholder.
     pub(super) fn bind_heartbeat(self: &Arc<Self>, agent: Agent) {

@@ -1445,6 +1445,18 @@ pub fn render_split_list(splits: &[EpicSplit], now: DateTime<Utc>) -> String {
 /// binding split it is party to. Renew only: a child a worker took keeps the
 /// worker's claim, and a lapsed claim is not re-acquired.
 pub fn renew_split_claims(cas_root: &Path, claims: &PeerClaims, agent_id: &str, duration: u32) -> usize {
+    renew_split_claims_while(cas_root, claims, agent_id, duration, &|| true)
+}
+
+/// As [`renew_split_claims`], asking `owns` before each Cloud call: a queued
+/// renewal can outlive the registration it was started for.
+pub fn renew_split_claims_while(
+    cas_root: &Path,
+    claims: &PeerClaims,
+    agent_id: &str,
+    duration: u32,
+    owns: &dyn Fn() -> bool,
+) -> usize {
     if !has_store(cas_root) {
         return 0;
     }
@@ -1475,8 +1487,8 @@ pub fn renew_split_claims(cas_root: &Path, claims: &PeerClaims, agent_id: &str, 
         .filter(|split| split.local_agent_id == agent_id && split.is_binding(now))
         .flat_map(|split| split.mine.iter())
         .filter(|id| !task_leases.contains(*id))
-        .filter(|id| claims.holder(id).ok().flatten().as_deref() == Some(agent_id))
-        .filter(|id| claims.renew(id, agent_id, duration).is_ok())
+        .filter(|id| owns() && claims.holder(id).ok().flatten().as_deref() == Some(agent_id))
+        .filter(|id| owns() && claims.renew(id, agent_id, duration).is_ok())
         .count()
 }
 
@@ -1785,6 +1797,14 @@ mod tests {
         ));
 
         let claims = PeerClaims::for_project(dir.path()).unwrap();
+        // cas-7a27: a pass whose registration was replaced renews nothing,
+        // whether it lost it before the holder was read or while it was.
+        for held_until in [0, 1] {
+            let asked = std::cell::Cell::new(0);
+            let owns = || asked.replace(asked.get() + 1) < held_until;
+            assert_eq!(renew_split_claims_while(dir.path(), &claims, "split-owner", 600, &owns), 0);
+            assert_eq!(renewals.load(Ordering::SeqCst), 0, "ownership lost after {held_until} checks");
+        }
         assert_eq!(renew_split_claims(dir.path(), &claims, "split-owner", 600), 1);
         assert_eq!(releases.load(Ordering::SeqCst), 0, "the replacement split still justifies the claim");
         assert_eq!(renewals.load(Ordering::SeqCst), 1);

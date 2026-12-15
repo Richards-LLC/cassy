@@ -217,6 +217,11 @@ pub trait AgentStore: Send + Sync {
     /// Update an agent
     fn update(&self, agent: &Agent) -> Result<()>;
 
+    /// Write `next` only while the row is still the registration `read` was
+    /// loaded as and has not left the liveness it had then. A replaced,
+    /// ended or revived registration is an error and nothing is written.
+    fn update_if_current(&self, read: &Agent, next: &Agent) -> Result<()>;
+
     /// Remove an agent (and release all its leases)
     fn unregister(&self, id: &str) -> Result<()>;
 

@@ -632,8 +632,9 @@ impl CasService {
                 Ok(Some(cas_store::MessageStatus::Confirmed))
             )
         {
+            let read = agent.clone();
             clear_halt_metadata(&mut agent.metadata);
-            if let Err(error) = agent_store.update(&agent) {
+            if let Err(error) = agent_store.update_if_current(&read, &agent) {
                 tracing::warn!(
                     agent_id = %agent_id,
                     prompt_id = notification_id,

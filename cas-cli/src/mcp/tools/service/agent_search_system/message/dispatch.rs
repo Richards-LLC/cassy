@@ -1625,6 +1625,7 @@ impl CasService {
                         else {
                             continue;
                         };
+                        let read = agent.clone();
                         halt_compensation.push((agent.id.clone(), agent.metadata.clone()));
                         apply_halt_metadata(&mut agent.metadata, halt_generation);
                         if let Some(task_id) = assignment_task_id.as_deref() {
@@ -1634,12 +1635,13 @@ impl CasService {
                                 task_id,
                             );
                         }
-                        if let Err(e) = agent_store.update(&agent) {
+                        if let Err(e) = agent_store.update_if_current(&read, &agent) {
                             // Compensate any prior successful writes.
                             for (id, prev) in halt_compensation.drain(..) {
-                                if let Ok(mut a) = agent_store.get(&id) {
+                                if let Ok(read) = agent_store.get(&id) {
+                                    let mut a = read.clone();
                                     a.metadata = prev;
-                                    let _ = agent_store.update(&a);
+                                    let _ = agent_store.update_if_current(&read, &a);
                                 }
                             }
                             return Err(Self::error(
@@ -1795,9 +1797,10 @@ impl CasService {
                             use crate::store::open_agent_store;
                             if let Ok(agent_store) = open_agent_store(&self.inner.cas_root) {
                                 for (id, prev) in halt_compensation.drain(..) {
-                                    if let Ok(mut a) = agent_store.get(&id) {
+                                    if let Ok(read) = agent_store.get(&id) {
+                                        let mut a = read.clone();
                                         a.metadata = prev;
-                                        let _ = agent_store.update(&a);
+                                        let _ = agent_store.update_if_current(&read, &a);
                                     }
                                 }
                             }
@@ -1909,12 +1912,13 @@ impl CasService {
                     let Ok(mut agent) = agent_store.get(agent_id) else {
                         continue;
                     };
+                    let read = agent.clone();
                     if bind_halt_to_prompt_if_generation(
                         &mut agent.metadata,
                         *generation,
                         message_id,
                     ) {
-                        if let Err(error) = agent_store.update(&agent) {
+                        if let Err(error) = agent_store.update_if_current(&read, &agent) {
                             tracing::warn!(
                                 agent_id,
                                 message_id,
@@ -2069,8 +2073,9 @@ impl CasService {
                     .flatten()
                     .is_some_and(|report| reply_discharges_halt(&report, reply_enqueued_at))
             {
+                let read = agent.clone();
                 clear_halt_metadata(&mut agent.metadata);
-                if let Err(error) = agent_store.update(&agent) {
+                if let Err(error) = agent_store.update_if_current(&read, &agent) {
                     tracing::warn!(
                         agent_id = %source,
                         prompt_id,

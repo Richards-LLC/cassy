@@ -2403,8 +2403,9 @@ impl CasCore {
                     let stored_gen = stale_close_guard::halt_generation(&agent.metadata);
                     if stale_close_guard::should_clear_halt_at_generation(stored_gen, clear_ceiling)
                     {
+                        let read = agent.clone();
                         stale_close_guard::clear_halt_metadata(&mut agent.metadata);
-                        let _ = agent_store.update(&agent);
+                        let _ = agent_store.update_if_current(&read, &agent);
                     }
                 }
             }

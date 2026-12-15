@@ -1492,7 +1492,7 @@ async fn delayed_retry_and_focus_releases_keep_same_agent_restart_cas_0760() {
         }
         if entry == "focus" {
             assert!(matches!(cas::cloud::peer_claims::claim_epic_focus(
-                &alpha.cas_dir, task, &alpha.agent_id,
+                &alpha.cas_dir, task, &open_agent_store(&alpha.cas_dir).unwrap().get(&alpha.agent_id).unwrap(),
             ), Some(cas::cloud::peer_claims::Acquire::Claimed)));
         } else {
             start(&alpha.core, task, false).await.unwrap();
@@ -1511,12 +1511,12 @@ async fn delayed_retry_and_focus_releases_keep_same_agent_restart_cas_0760() {
             state.async_release_done = Some(done);
         }
         let root = alpha.cas_dir.clone();
-        let agent = alpha.agent_id.clone();
+        let agent = open_agent_store(&alpha.cas_dir).unwrap().get(&alpha.agent_id).unwrap();
         let mut releasing = Some(std::thread::spawn(move || {
             if entry == "focus" {
                 assert_eq!(cas::cloud::peer_claims::release_epic_focus(&root, &agent).as_deref(), Some(task));
             } else {
-                cas::cloud::peer_claims::renew_agent_claims(&root, &agent);
+                cas::cloud::peer_claims::renew_agent_claims(&root, &agent.id);
             }
         }));
         reached.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
@@ -2050,20 +2050,27 @@ async fn cas_50713_successor_focus_moves_the_ended_local_supervisors_claim() {
     let cloud = FakeCloud::start();
     let old = machine(&cloud.url, PROJECT, "predecessor");
     old.put_task("cas-focus", TaskType::Epic);
+    let agents = open_agent_store(&old.cas_dir).unwrap();
+    let owner = agents.get(&old.agent_id).unwrap();
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &old.agent_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &owner),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
-    let agents = open_agent_store(&old.cas_dir).unwrap();
     let mut ended = agents.get(&old.agent_id).unwrap();
     ended.status = cas::types::AgentStatus::Shutdown;
     ended.pid = None;
     ended.last_heartbeat = Utc::now() - Duration::minutes(20);
     agents.register(&ended).unwrap();
+    // cas-7a27: the ended registration can no longer record or move a focus.
+    let recorded = agents.get(&old.agent_id).unwrap().metadata;
+    assert_eq!(cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-late", &owner), None);
+    assert_eq!(cas::cloud::peer_claims::release_epic_focus(&old.cas_dir, &owner), None);
+    assert_eq!(agents.get(&old.agent_id).unwrap().metadata, recorded);
+    assert_eq!(cloud.active_lock("cas-focus").unwrap().1.agent_id, old.agent_id);
     old.second_agent("successor");
     let new_id = format!("successor-session-{}", std::process::id());
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &new_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &agents.get(&new_id).unwrap()),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
     assert_eq!(cloud.active_lock("cas-focus").unwrap().1.agent_id, new_id);
@@ -2104,11 +2111,11 @@ async fn cas_50713_successor_focus_recognizes_an_unregistered_local_predecessor(
     let cloud = FakeCloud::start();
     let old = machine(&cloud.url, PROJECT, "predecessor");
     old.put_task("cas-focus", TaskType::Epic);
+    let agents = open_agent_store(&old.cas_dir).unwrap();
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &old.agent_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &agents.get(&old.agent_id).unwrap()),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
-    let agents = open_agent_store(&old.cas_dir).unwrap();
     let mut ended = agents.get(&old.agent_id).unwrap();
     ended.status = cas::types::AgentStatus::Shutdown;
     ended.pid = None;
@@ -2117,7 +2124,7 @@ async fn cas_50713_successor_focus_recognizes_an_unregistered_local_predecessor(
     old.second_agent("successor");
     let new_id = format!("successor-session-{}", std::process::id());
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &new_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &agents.get(&new_id).unwrap()),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
     assert_eq!(cloud.active_lock("cas-focus").unwrap().1.agent_id, new_id);

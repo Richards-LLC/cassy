@@ -304,7 +304,12 @@ impl SqliteAgentStore {
                 && prior.is_none_or(|row| row.role != AgentRole::Supervisor
                     || (row.cc_session_id == agent.cc_session_id
                         && !row.metadata.contains_key("recovered_session_end")));
-            let reconcile = agent.is_alive() && !fresh;
+            // Repairing the caller's own incarnation takes over no lane.
+            let in_place = prior.is_some_and(|row| row.role == AgentRole::Supervisor
+                && row.registered_at == agent.registered_at && row.name == agent.name
+                && row.factory_session == agent.factory_session
+                && row.machine_id == agent.machine_id);
+            let reconcile = agent.is_alive() && !fresh && !in_place;
             super::continuity::check_mcp_registration(&tx, agent, prior, retired, reconcile)?;
             upsert_agent(&tx, agent, reconcile)?;
             if let (Some(previous), Some(role)) = (prior, configured_role)
@@ -338,11 +343,21 @@ impl SqliteAgentStore {
             Self::agent_from_row,
         ).optional()?)
     }
-    pub(crate) fn agent_update(&self, agent: &Agent) -> Result<()> {
+    pub(crate) fn agent_update(&self, agent: &Agent, read: Option<&Agent>) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = ImmediateTx::new(&conn)?;
             let conn = &*tx;
+            // A whole-row write restores every column of its snapshot, so it
+            // may only land on the registration and status that were read.
+            if let Some(read) = read
+                && !Self::get_with_conn(conn, &agent.id)?.is_some_and(|row| {
+                    (row.status == read.status || (row.is_alive() && read.is_alive()))
+                        && super::continuity::same_registration(read, &row)
+                })
+            {
+                return Err(StoreError::Other(format!("Registration changed for {}", agent.id)));
+            }
             // cas-ea31 (N1): a rename gets the registration namespace check.
             let stored_name: Option<String> = conn
                 .query_row("SELECT name FROM agents WHERE id = ?1", params![agent.id], |row| row.get(0))

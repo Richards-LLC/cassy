@@ -347,6 +347,10 @@ impl Store for SyncingEntryStore {
         // Note: We don't queue for sync on mark_indexed as it's a local-only flag
     }
 
+    fn mark_entries_indexed(&self, indexed: &[Entry]) -> Result<()> {
+        self.inner.mark_entries_indexed(indexed)
+    }
+
     fn mark_index_pending_batch(&self, ids: &[&str]) -> Result<()> {
         self.inner.mark_index_pending_batch(ids)
         // Index state is local-only and must not enter the cloud sync queue.

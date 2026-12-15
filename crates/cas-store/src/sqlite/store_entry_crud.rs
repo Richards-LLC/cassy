@@ -188,6 +188,7 @@ impl SqliteStore {
              memory_tier = ?17, importance = ?18, valid_from = ?19, valid_until = ?20, review_after = ?21,
              last_reviewed = ?22, pending_embedding = ?23, belief_type = ?24, confidence = ?25, domain = ?26, branch = ?27,
              updated_at = COALESCE(?28, updated_at), scope = ?29, share = ?30, source_ids = ?31,
+             indexed_at = CASE WHEN ?28 IS NULL THEN indexed_at END,
              origin_project = COALESCE(?33, origin_project)
              WHERE id = ?32",
             params![
@@ -259,7 +260,7 @@ impl SqliteStore {
     /// access, decay, tier, review and pending-work flags. Every other written
     /// field is an edit, including the share, scope and archive changes cloud
     /// conflict resolution orders by this timestamp.
-    fn edited_fields_differ(current: &Entry, next: &Entry) -> bool {
+    pub(super) fn edited_fields_differ(current: &Entry, next: &Entry) -> bool {
         current.entry_type != next.entry_type
             || current.tags != next.tags
             || current.content != next.content
@@ -311,7 +312,7 @@ impl SqliteStore {
             tx.execute(
                 "UPDATE entries SET type = ?1, tags = ?2, content = ?3, title = ?4,
                  importance = ?5, valid_from = ?6, valid_until = ?7,
-                 pending_embedding = 1, updated_at = ?8
+                 pending_embedding = 1, updated_at = ?8, indexed_at = NULL
                  WHERE id = ?9",
                 params![
                     entry.entry_type.to_string(),

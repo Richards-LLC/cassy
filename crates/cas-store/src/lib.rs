@@ -566,6 +566,13 @@ pub trait Store: Send + Sync {
     /// Mark multiple entries as indexed in a single transaction
     fn mark_indexed_batch(&self, ids: &[&str]) -> Result<()>;
 
+    /// Acknowledge entries from [`Store::list_pending_index`] as indexed in
+    /// the form they were read. SQLite leaves a row edited since then pending.
+    fn mark_entries_indexed(&self, indexed: &[Entry]) -> Result<()> {
+        let ids: Vec<&str> = indexed.iter().map(|entry| entry.id.as_str()).collect();
+        self.mark_indexed_batch(&ids)
+    }
+
     /// Re-queue multiple entries for indexing by clearing their indexed time.
     fn mark_index_pending_batch(&self, ids: &[&str]) -> Result<()>;
 

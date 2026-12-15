@@ -1,7 +1,9 @@
-use super::*;
 use crate::mcp::tools::core::task::lifecycle::supervisor_push::occurrence_from_updated_at;
+use crate::prompt_revalidation::{LifecyclePromptDecision, revalidate_lifecycle_prompt};
 use crate::types::Task;
 use cas_store::{SqliteTaskStore, TaskStore};
+use cas_types::TaskStatus;
+use chrono::Utc;
 
 fn started_prompt(task_id: &str, occurrence: &str) -> String {
     format!(

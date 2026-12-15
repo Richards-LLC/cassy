@@ -8,7 +8,9 @@
 
 use crate::ui::factory::protocol::{AgentInfo, SessionMetadata};
 use cas_delivery::factory_wire::session::{is_process_running, same_session_birth};
-pub(crate) use cas_delivery::factory_wire::session::{EndedSession, supervisor_end_is_current};
+pub(crate) use cas_delivery::factory_wire::session::{
+    EndedSession, daemon_identity_is_live, supervisor_end_is_current,
+};
 pub use cas_delivery::factory_wire::session::{SessionEndOutcome, SessionInfo};
 use cas_runtime::process_liveness;
 use chrono::Utc;
@@ -627,15 +629,6 @@ impl Default for SessionManager {
     fn default() -> Self {
         Self::new()
     }
-}
-
-pub(crate) fn daemon_identity_is_live(metadata: &SessionMetadata) -> bool {
-    is_process_running(metadata.daemon_pid)
-        && metadata.daemon_pid_starttime.is_none_or(|expected| {
-            // An unreadable identity is ambiguous, rather than evidence of death.
-            process_liveness::read_pid_starttime(metadata.daemon_pid)
-                .is_none_or(|actual| actual == expected)
-        })
 }
 
 /// One filename component, shared by the CLI registry and the hub's session operations.

@@ -2,6 +2,8 @@ use super::protocol::SessionMetadata;
 use cas_factory::{SessionState, SessionSummary, SessionType};
 use cas_project::store::{find_cas_root_from, open_agent_store, project_cas_root};
 use cas_runtime::process_liveness;
+use cas_workflow::factory_binary_skew::{BuildIdentity, SupervisorMetadata};
+use cas_workflow::factory_session_scope::{self, WorkerHost};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -64,6 +66,46 @@ pub struct SessionEndOutcome {
 pub struct EndedSession {
     pub metadata: SessionMetadata,
     pub ended: SessionEndOutcome,
+}
+
+impl SupervisorMetadata for SessionMetadata {
+    #[cfg(target_os = "linux")]
+    fn daemon_process(&self) -> Option<(u32, u64)> {
+        self.daemon_pid_starttime
+            .map(|stamp| (self.daemon_pid, stamp))
+    }
+
+    fn daemon_build_hash(&self) -> Option<&str> {
+        self.daemon_build_hash.as_deref()
+    }
+
+    fn supervisor_launch(&self) -> Option<BuildIdentity> {
+        self.supervisor_launch.clone()
+    }
+}
+
+impl factory_session_scope::SessionMetadata for SessionMetadata {
+    fn worker_host(&self) -> Option<&WorkerHost> {
+        self.worker_host.as_ref()
+    }
+    fn project_dir(&self) -> Option<&str> {
+        self.project_dir.as_deref()
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn daemon_pid(&self) -> u32 {
+        self.daemon_pid
+    }
+    fn daemon_pid_starttime(&self) -> Option<u64> {
+        self.daemon_pid_starttime
+    }
+    fn daemon_identity_is_live(&self) -> bool {
+        daemon_identity_is_live(self)
+    }
+    fn supervisor_name(&self) -> &str {
+        &self.supervisor.name
+    }
 }
 
 pub fn same_session_birth(a: &SessionMetadata, b: &SessionMetadata) -> bool {
@@ -249,6 +291,15 @@ impl SessionInfo {
             agent_states: HashMap::new(),
         }
     }
+}
+
+pub fn daemon_identity_is_live(metadata: &SessionMetadata) -> bool {
+    is_process_running(metadata.daemon_pid)
+        && metadata.daemon_pid_starttime.is_none_or(|expected| {
+            // An unreadable identity is ambiguous, rather than evidence of death.
+            process_liveness::read_pid_starttime(metadata.daemon_pid)
+                .is_none_or(|actual| actual == expected)
+        })
 }
 
 /// Check if a process is running by PID

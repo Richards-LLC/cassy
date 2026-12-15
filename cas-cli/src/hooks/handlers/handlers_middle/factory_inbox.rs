@@ -1481,14 +1481,10 @@ mod tests {
 
     #[test]
     fn wake_named_ids_reads_the_daemons_pointer_wake() {
-        let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload(
-            "supervisor",
-            Some(4182255),
-        );
+        let wake = integration::pointer_wake_payload("supervisor", Some(4182255));
         assert_eq!(wake_named_ids(&wake), vec![4182255]);
         assert_eq!(wake_named_ids(&format!("{wake}\n  {wake}")), vec![4182255]);
-        let anonymous =
-            crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", None);
+        let anonymous = integration::pointer_wake_payload("supervisor", None);
         assert!(wake_named_ids(&anonymous).is_empty());
         assert!(wake_named_ids("please read CAS wake: message 7 later").is_empty());
         // cas-7aca: a typed wake line, as Claude wraps a pasted turn.

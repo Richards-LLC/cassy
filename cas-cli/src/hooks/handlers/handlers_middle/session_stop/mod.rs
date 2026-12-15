@@ -740,7 +740,7 @@ mod tests_b3 {
     /// This is a compile-time assertion; if it compiles, the contract holds.
     #[test]
     fn worker_git_status_struct_is_pub_crate_from_factory_ops() {
-        use crate::mcp::tools::service::factory_ops::{WorkerGitStatus, WorkerPrUrl};
+        use crate::hooks::integration::{WorkerGitStatus, WorkerPrUrl};
         // Constructing it proves visibility — no runtime behavior needed.
         let _ = WorkerGitStatus {
             branch: "factory/x".to_string(),

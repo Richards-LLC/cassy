@@ -345,7 +345,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_audit_keeps_the_merge_floor_and_a_repeat_costs_no_calls_cas_852b() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_TEST_GH_BUDGET", "1");
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);

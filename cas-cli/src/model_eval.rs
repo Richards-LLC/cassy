@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn model_eval_receipt_binds_dataset_model_measurements_and_run_log() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("eval");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();

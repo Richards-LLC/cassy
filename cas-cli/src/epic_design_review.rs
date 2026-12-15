@@ -362,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn nth_stakeholder_bug_pauses_only_its_epic() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
         let core = CasCore::with_daemon(root.clone(), None, None);

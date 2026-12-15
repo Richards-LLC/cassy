@@ -2,6 +2,7 @@
 //! passes. Flag, allow and the logged operator override through the real
 //! PreToolUse handler.
 use crate::hooks::handlers::handle_pre_tool_use;
+use crate::hooks::integration;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
@@ -33,13 +34,16 @@ fn held(output: HookOutput) -> bool {
 fn focus_epic(env: &mut TestEnvGuard, root: &std::path::Path, epic: &str) {
     let session = "publication-gate-session";
     env.set("CAS_FACTORY_SESSION", session);
-    let path = crate::ui::factory::metadata_path(session);
+    let path = integration::metadata_path(session);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let metadata = crate::ui::factory::create_metadata(
+    let metadata = integration::create_metadata(
         session, 1, "supervisor", &[], Some(epic), root.to_str(), None,
     );
     std::fs::write(path, serde_json::to_vec(&metadata).unwrap()).unwrap();
-    assert_eq!(crate::ui::factory::preferred_epic_id_from_session_metadata().as_deref(), Some(epic));
+    assert_eq!(
+        integration::preferred_epic_id_from_session_metadata().as_deref(),
+        Some(epic)
+    );
 }
 
 /// An epic with one open verification task and one ordinary closed child.

@@ -430,7 +430,7 @@ pub(crate) mod tests {
     fn project_policy_merges_only_present_fields() {
         let temp = tempfile::tempdir().unwrap();
         let config_home = temp.path().join("config");
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "XDG_CONFIG_HOME",
             config_home.to_str().unwrap(),
         )]);

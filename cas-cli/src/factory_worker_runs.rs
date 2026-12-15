@@ -567,8 +567,8 @@ pub(crate) fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) 
 mod tests {
     use super::*;
 
-    fn fixture() -> (crate::test_support::TestEnvGuard, PathBuf, PathBuf, PathBuf) {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+    fn fixture() -> (crate::test_env_guard::TestEnvGuard, PathBuf, PathBuf, PathBuf) {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = env.home().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let root = crate::store::init_cas_dir(&repo).unwrap();

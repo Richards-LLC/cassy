@@ -23,6 +23,7 @@ mod process_cleanup;
 mod worker_sync;
 mod worker_activity;
 mod transcripts;
+pub(crate) mod transcript_evidence;
 mod liveness_rows;
 mod context_tracking;
 mod worker_git;
@@ -1600,7 +1601,7 @@ impl CasService {
                 };
                 reset::ResetWatch::agy(state, clone_path)
             } else if cli == cas_mux::SupervisorCli::Grok {
-                use crate::cli::factory::wedged::{ProcessTable, RealProcessTable, find_worker_pid};
+                use cas_runtime::agent_liveness::{ProcessTable, RealProcessTable, find_worker_pid};
                 let Some(pid) = find_worker_pid(&RealProcessTable, &agent.name) else {
                     refusals.push(format!(
                         "{}: no running Grok process found for this worker, so Cassy could not \
@@ -1978,7 +1979,7 @@ mod tests {
         use cas_store::SpawnQueueStore;
         use cas_types::TaskType;
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().expect("temp project");
         let cas_root = crate::store::init_cas_dir(project.path()).expect("CAS root");
         let tasks = crate::store::open_task_store(&cas_root).expect("open task store");
@@ -2076,12 +2077,12 @@ mod tests {
     fn adopted_fleet_gh1362(
         caller: &str,
     ) -> (
-        crate::test_support::TestEnvGuard,
+        crate::test_env_guard::TestEnvGuard,
         CasService,
         cas_types::Agent,
     ) {
         use cas_types::{Dependency, DependencyType, Task, TaskType};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "adopter-session");
         env.set("CAS_AGENT_NAME", "adopter");
         env.set("CAS_AGENT_ROLE", "supervisor");
@@ -2189,7 +2190,7 @@ mod tests {
         }
     }
 
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_types::AgentRole;
 
     /// Session id used across the glob tests. Stable UUID shape, unique

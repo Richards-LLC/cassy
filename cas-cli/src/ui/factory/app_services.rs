@@ -18,6 +18,12 @@ use crate::mcp::tools::{
 
 pub(crate) struct CliHost;
 
+impl super::model_catalog::ModelSource for CliHost {
+    fn agy_models_text() -> Option<String> {
+        crate::cli::limits::agy_models_text()
+    }
+}
+
 impl Host for CliHost {
     type Observation = service::worker_liveness::Observation;
 

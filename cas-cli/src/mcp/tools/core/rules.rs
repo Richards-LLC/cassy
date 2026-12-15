@@ -1598,7 +1598,7 @@ mod tests {
     use crate::store::init_cas_dir;
 
     async fn promote_with_sources(tags: &[&str], sources: &[&str], repeat: bool) -> Vec<Task> {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().expect("temporary project");
         let cas_root = init_cas_dir(temp.path()).expect("initialize isolated project");
         let core = CasCore::with_daemon(cas_root, None, None);
@@ -1682,7 +1682,7 @@ mod tests {
     #[tokio::test]
     async fn rule_list_labels_store_repo_and_held_sources_cas_83c3() {
         use crate::store::RuleStore as _;
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join(".cas");
         std::fs::create_dir(&root).unwrap();
@@ -1743,7 +1743,7 @@ mod tests {
     #[tokio::test]
     async fn encode_chores_require_operator_authority_for_every_write() {
         use crate::types::AgentRole::{Director, Standard, Supervisor, Worker};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         for (identity, role, factory, factory_env, allowed) in [
             ("worker", Some(Worker), true, false, false),
             ("supervisor", Some(Supervisor), true, false, false),
@@ -1866,7 +1866,7 @@ mod tests {
 
     #[tokio::test]
     async fn tagging_legacy_draft_files_once_even_after_chore_closes() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_temp, core) = isolated_core();
         register_rule_author(&core, crate::types::AgentRole::Standard, false);
         let mut rule = Rule::new("legacy-rule".into(), "Check parser grammar".into());
@@ -1988,7 +1988,7 @@ mod tests {
 
     #[tokio::test]
     async fn retired_harmful_and_unknown_mechanisms_do_not_file() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_temp, core) = isolated_core();
         register_rule_author(&core, crate::types::AgentRole::Standard, false);
         let mut rule = Rule::new("example".into(), "Check parser grammar".into());

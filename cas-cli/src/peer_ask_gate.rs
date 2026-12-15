@@ -367,7 +367,7 @@ mod tests {
     /// override lets it through only with a reason the operator sees.
     #[test]
     fn a_merge_waits_on_the_supervisors_unanswered_peer_ask_cas_bddf9() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         crate::store::open_prompt_queue_store(&root).unwrap();
@@ -422,8 +422,8 @@ mod tests {
         assert!(merge(4251).is_none(), "a peer reply answers the ask");
     }
 
-    fn fixture() -> (crate::test_support::TestEnvGuard, tempfile::TempDir, std::path::PathBuf, rusqlite::Connection) {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+    fn fixture() -> (crate::test_env_guard::TestEnvGuard, tempfile::TempDir, std::path::PathBuf, rusqlite::Connection) {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         crate::store::open_prompt_queue_store(&root).unwrap();

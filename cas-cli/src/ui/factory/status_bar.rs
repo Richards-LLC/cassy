@@ -1275,7 +1275,7 @@ mod tests {
 
     #[test]
     fn render_status_bar_tracks_requester_supervisor_and_non_claude_focus_cas_fa64() {
-        let _env = crate::test_support::TestEnvGuard::new();
+        let _env = crate::test_env_guard::TestEnvGuard::new();
         let mut app = crate::ui::factory::app::FactoryApp::for_test();
         for (name, kind, harness) in [
             ("inherited-worker", PaneKind::Worker, SupervisorCli::Claude),

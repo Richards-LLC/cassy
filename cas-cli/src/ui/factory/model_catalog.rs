@@ -8,6 +8,10 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
+pub(super) trait ModelSource {
+    fn agy_models_text() -> Option<String>;
+}
+
 const EFFORT_ORDER: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const AGY_REFRESH: Duration = Duration::from_secs(600);
 const AGY_RETRY: Duration = Duration::from_secs(60);
@@ -74,7 +78,7 @@ pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<Mode
         SupervisorCli::Claude => claude_models(&home, &key.1).map(|models| (models, "Cassy lane registry and the account's saved options")),
         SupervisorCli::Codex => read_json(&key.1.join("models_cache.json")).map(|json| (codex_models(&json), "Codex models cache")),
         SupervisorCli::Grok => read_json(&key.1.join("models_cache.json")).map(|json| (grok_models(&json), "Grok models cache")),
-        SupervisorCli::Agy => crate::cli::limits::agy_models_text().map(|text| (agy_models(&text), "agy models")),
+        SupervisorCli::Agy => super::AppHost::agy_models_text().map(|text| (agy_models(&text), "agy models")),
         SupervisorCli::OpenCode => return None,
     }
     .filter(|(models, _)| !models.is_empty());
@@ -246,7 +250,7 @@ mod tests {
 
     #[test]
     fn each_harness_reads_its_own_source_and_a_failed_read_keeps_the_last_list() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         let codex = home.join(".codex");
         let grok = home.join(".grok");

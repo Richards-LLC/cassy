@@ -33,7 +33,7 @@ fn text(result: rmcp::model::CallToolResult) -> String {
 
 #[test]
 fn project_hold_is_first_and_hides_ready_tasks_at_session_start() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.remove("CAS_CLONE_PATH");
     env.remove("CAS_AGENT_NAME");
@@ -68,7 +68,7 @@ fn project_hold_is_first_and_hides_ready_tasks_at_session_start() {
 
 #[tokio::test]
 async fn project_hold_suppresses_ready_and_awaiting_merge_queries_until_lifted() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_project, root) = held_project();
     let core = CasCore::with_daemon(root.clone(), None, None);
     let ready = || serde_json::from_value(serde_json::json!({})).unwrap();
@@ -104,7 +104,7 @@ async fn project_hold_suppresses_ready_and_awaiting_merge_queries_until_lifted()
 
 #[tokio::test]
 async fn project_hold_refuses_merge_even_with_overrides_and_leaves_tasks_untouched() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_project, root) = held_project();
     let core = CasCore::with_daemon(root.clone(), None, None);
     let error = core
@@ -147,7 +147,7 @@ async fn project_hold_refuses_merge_even_with_overrides_and_leaves_tasks_untouch
 
 #[tokio::test]
 async fn project_hold_refuses_spawn_before_it_can_queue_a_worker() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_project, root) = held_project();
     let core = CasCore::with_daemon(root.clone(), None, None);
     #[cfg(feature = "mcp-proxy")]

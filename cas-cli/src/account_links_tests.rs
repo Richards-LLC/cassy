@@ -6,8 +6,8 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-fn logged_out_claude() -> crate::test_support::TestEnvGuard {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+fn logged_out_claude() -> crate::test_env_guard::TestEnvGuard {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let client = env.home().join("claude");
     crate::test_paths::warm_stub(&client, "#!/bin/sh\nprintf '%s' '{\"loggedIn\":false}'\n");
     env.set("CAS_TEST_CLAUDE_BIN", &client);

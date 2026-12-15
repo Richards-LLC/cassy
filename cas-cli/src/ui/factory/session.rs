@@ -9,6 +9,7 @@
 use crate::store::{find_cas_root_from, open_agent_store};
 use crate::ui::factory::protocol::{AgentInfo, SessionMetadata};
 use cas_factory::{SessionState, SessionSummary, SessionType};
+use cas_runtime::process_liveness;
 use chrono::Utc;
 use std::collections::HashMap;
 use std::fs;
@@ -779,7 +780,7 @@ impl SessionInfo {
             .iter()
             .filter(|agent| {
                 agent.factory_session.as_deref() == Some(self.name.as_str())
-                    && crate::mcp::tools::service::agent_liveness::is_live_factory_worker(agent)
+                    && cas_runtime::agent_liveness::is_live_factory_worker(agent)
             })
             .map(|agent| agent.name.clone())
             .collect();
@@ -837,7 +838,7 @@ impl SessionInfo {
 /// Check if a process is running by PID
 fn is_process_running(pid: u32) -> bool {
     // Never let an invalid PID turn kill(0) into a process-group query.
-    if pid == 0 || pid > i32::MAX as u32 || !crate::mcp::daemon::pid_alive(pid) {
+    if pid == 0 || pid > i32::MAX as u32 || !process_liveness::pid_alive(pid) {
         return false;
     }
     #[cfg(target_os = "linux")]
@@ -856,7 +857,7 @@ pub(crate) fn daemon_identity_is_live(metadata: &SessionMetadata) -> bool {
     is_process_running(metadata.daemon_pid)
         && metadata.daemon_pid_starttime.is_none_or(|expected| {
             // An unreadable identity is ambiguous, rather than evidence of death.
-            crate::mcp::daemon::read_pid_starttime(metadata.daemon_pid)
+            process_liveness::read_pid_starttime(metadata.daemon_pid)
                 .is_none_or(|actual| actual == expected)
         })
 }
@@ -921,7 +922,7 @@ pub fn create_metadata(
         daemon_pid,
         daemon_build_hash: Some(option_env!("CAS_GIT_HASH").unwrap_or("unknown").to_string()),
         supervisor_launch: Some(crate::factory_binary_skew::BuildIdentity::compiled()),
-        daemon_pid_starttime: crate::mcp::daemon::read_pid_starttime(daemon_pid),
+        daemon_pid_starttime: process_liveness::read_pid_starttime(daemon_pid),
         socket_path: socket_path(session_name).to_string_lossy().to_string(),
         ws_port,
         log_dir: Some(log_dir.to_string_lossy().to_string()),
@@ -964,13 +965,41 @@ pub fn create_metadata(
     }
 }
 
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+pub(crate) mod session_fixtures {
+    use super::*;
+
+    pub(crate) fn stale_socket(path: &Path) {
+        drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn recorded_session(name: &str, pid: u32) -> SessionManager {
+        let manager = SessionManager::new();
+        manager
+            .save_metadata(&create_metadata(
+                name,
+                pid,
+                "supervisor",
+                &[],
+                None,
+                None,
+                None,
+            ))
+            .unwrap();
+        manager
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    use super::session_fixtures::*;
     use crate::ui::factory::session::*;
 
     #[test]
     fn cec1_end_reason_matches_owned_process_even_when_registration_precedes_metadata() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let mut metadata = create_metadata("session-a", 100, "supervisor-a", &[], None, None, None);
         metadata.created_at = "2026-10-28T18:41:32.004138274Z".into();
         metadata.daemon_pid_starttime = Some(54141857);
@@ -988,7 +1017,7 @@ mod tests {
 
     #[test]
     fn stale_removal_retains_end_evidence() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         let old = create_metadata("crashed", i32::MAX as u32, "supervisor", &[], None, None, None);
         manager.save_metadata(&old).unwrap();
@@ -1018,7 +1047,7 @@ mod tests {
 
     #[test]
     fn session_names_reread_only_on_change_and_retry_a_torn_record() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         let mut seen = None;
         let names = |seen: &mut _| manager.names_if_changed(seen).unwrap().map(|mut names| { names.sort(); names });
@@ -1044,7 +1073,7 @@ mod tests {
 
     #[test]
     fn end_receipts_reread_only_when_the_ended_directory_changes() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         let ended = manager.sessions_dir.join("ended");
         let settle = || fs::File::open(&ended).unwrap()
@@ -1071,7 +1100,7 @@ mod tests {
 
     #[test]
     fn failed_end_receipt_keeps_stale_metadata_for_retry() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.save_metadata(&create_metadata("crashed", i32::MAX as u32, "supervisor", &[], None, None, None)).unwrap();
         let blocked = manager.sessions_dir.join("ended");
@@ -1090,7 +1119,7 @@ mod tests {
     /// `save_daemon_metadata`, which always records the store.
     #[test]
     fn daemon_metadata_names_the_daemons_store() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let store = tempfile::tempdir().unwrap();
         let manager = SessionManager::new();
         manager
@@ -1103,32 +1132,10 @@ mod tests {
         assert_eq!(saved.cas_root.as_deref(), store.path().to_str());
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn stale_socket(path: &Path) {
-        drop(std::os::unix::net::UnixListener::bind(path).unwrap());
-    }
-
-    #[cfg(target_os = "linux")]
-    fn recorded_session(name: &str, pid: u32) -> SessionManager {
-        let manager = SessionManager::new();
-        manager
-            .save_metadata(&create_metadata(
-                name,
-                pid,
-                "supervisor",
-                &[],
-                None,
-                None,
-                None,
-            ))
-            .unwrap();
-        manager
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn dead_cleanup_removes_both_sockets_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("dead", i32::MAX as u32);
         stale_socket(&socket_path("dead"));
         stale_socket(&gui_socket_path("dead"));
@@ -1141,7 +1148,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn orphan_cleanup_preserves_live_listener_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.ensure_dir().unwrap();
         let live =
@@ -1158,7 +1165,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn dead_record_cannot_unlink_live_listener_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("replaced", i32::MAX as u32);
         let main = std::os::unix::net::UnixListener::bind(socket_path("replaced")).unwrap();
         let gui = std::os::unix::net::UnixListener::bind(gui_socket_path("replaced")).unwrap();
@@ -1171,7 +1178,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn live_pid_preserves_even_unheld_sockets_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("alive", std::process::id());
         stale_socket(&socket_path("alive"));
         stale_socket(&gui_socket_path("alive"));
@@ -1183,23 +1190,8 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn kill_stale_session_removes_gui_socket_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
-        recorded_session("killed", i32::MAX as u32);
-        stale_socket(&socket_path("killed"));
-        stale_socket(&gui_socket_path("killed"));
-        assert_eq!(
-            crate::cli::factory::end_session_by_name("killed").unwrap(),
-            crate::cli::factory::EndSessionOutcome::CleanedStale
-        );
-        assert!(!socket_path("killed").exists());
-        assert!(!gui_socket_path("killed").exists());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
     fn cleanup_refuses_symlinks_regular_files_and_bad_receipts_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.ensure_dir().unwrap();
         let outside = tempfile::tempdir().unwrap();
@@ -1222,62 +1214,8 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn kill_waits_for_exit_and_removes_both_sockets_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
-        let mut child = crate::bounded_process::Command::new("sleep")
-            .arg("30")
-            .spawn()
-            .unwrap();
-        recorded_session("terminating", child.id());
-        stale_socket(&socket_path("terminating"));
-        stale_socket(&gui_socket_path("terminating"));
-        let outcome = crate::cli::factory::end_session_by_name("terminating");
-        // Always reap our child, even if the assertion fails.
-        let _ = child.kill();
-        child.wait().unwrap();
-        assert_eq!(
-            outcome.unwrap(),
-            crate::cli::factory::EndSessionOutcome::Ended
-        );
-        assert!(!metadata_path("terminating").exists());
-        assert!(!socket_path("terminating").exists());
-        assert!(!gui_socket_path("terminating").exists());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn reused_pid_never_signalled_or_unlinked_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
-        let manager = recorded_session("recycled", std::process::id());
-        let mut metadata = manager
-            .find_session(Some("recycled"))
-            .unwrap()
-            .unwrap()
-            .metadata;
-        metadata.daemon_pid_starttime = Some(metadata.daemon_pid_starttime.unwrap() + 1);
-        manager.save_metadata(&metadata).unwrap();
-        stale_socket(&socket_path("recycled"));
-        stale_socket(&gui_socket_path("recycled"));
-        assert_eq!(
-            manager
-                .find_session(Some("recycled"))
-                .unwrap()
-                .unwrap()
-                .status_label(),
-            "dead"
-        );
-        assert_eq!(
-            crate::cli::factory::end_session_by_name("recycled").unwrap(),
-            crate::cli::factory::EndSessionOutcome::CleanedStale
-        );
-        assert!(socket_path("recycled").exists());
-        assert!(gui_socket_path("recycled").exists());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
     fn readonly_discovery_retains_stale_sockets_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("inspect", i32::MAX as u32);
         stale_socket(&socket_path("inspect"));
         assert!(!manager.list_sessions_read_only().unwrap()[0].is_running);
@@ -1299,7 +1237,7 @@ mod tests {
         let home = tempfile::tempdir_in("/tmp").unwrap();
         let spaced_home = home.path().join("home with spaces");
         fs::create_dir(&spaced_home).unwrap();
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "HOME",
             spaced_home.to_str().unwrap(),
         )]);
@@ -1370,28 +1308,15 @@ mod tests {
 
     #[test]
     fn remove_absent_metadata_is_idempotent_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         SessionManager::new().remove_metadata("absent").unwrap();
         assert!(!sessions_dir().exists());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn cli_kill_cleans_main_and_gui_cas_c636() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
-        recorded_session("cli-dead", i32::MAX as u32);
-        stale_socket(&socket_path("cli-dead"));
-        stale_socket(&gui_socket_path("cli-dead"));
-        crate::cli::factory::execute_kill(Some("cli-dead"), true, false).unwrap();
-        assert!(!metadata_path("cli-dead").exists());
-        assert!(!socket_path("cli-dead").exists());
-        assert!(!gui_socket_path("cli-dead").exists());
     }
 
     #[test]
     fn create_metadata_preserves_only_same_session_roster_holds_cas_60dd() {
         let home = tempfile::tempdir().unwrap();
-        let _guard = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _guard = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "HOME",
             home.path().to_str().unwrap(),
         )]);
@@ -1446,7 +1371,7 @@ mod tests {
 
     #[test]
     fn test_generate_session_name_without_project() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(None);
         // Should be adjective-noun-number format (e.g., "swift-falcon-42")
         let parts: Vec<&str> = name.split('-').collect();
@@ -1455,7 +1380,7 @@ mod tests {
 
     #[test]
     fn test_generate_session_name_with_project() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = generate_session_name(Some("/home/user/my-project"));
         // Should be project-adjective-noun-number (e.g., "my-project-swift-falcon-42")
         assert!(
@@ -1466,7 +1391,7 @@ mod tests {
 
     #[test]
     fn test_session_paths() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = "test-session";
         let sock = socket_path(name);
         let meta = metadata_path(name);
@@ -1477,7 +1402,7 @@ mod tests {
 
     #[test]
     fn test_create_metadata() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let meta = create_metadata(
             "test-session",
             12345,
@@ -1500,7 +1425,7 @@ mod tests {
 
     #[test]
     fn test_find_session_for_project() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
 
         // When no sessions exist, should return None
@@ -1518,7 +1443,7 @@ mod tests {
         use crate::store::{AgentStore, SqliteAgentStore, init_cas_dir};
         use cas_types::{AgentRole, AgentStatus, AgentType};
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let cas_root = init_cas_dir(project.path()).unwrap();
         // `worker_names` resolves with RootOverride::Honor, so CAS_ROOT decides
@@ -1617,7 +1542,7 @@ mod tests {
     /// cas-cef2: a session's pinned provisioner is removed with its metadata.
     #[test]
     fn removing_session_metadata_removes_its_pinned_provisioner_cas_cef2() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
         manager.ensure_dir().unwrap();
         let session = "pinned-session-cef2";

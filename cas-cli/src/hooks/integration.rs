@@ -45,6 +45,26 @@ pub(super) use crate::ui::factory::{
     record_supervisor_mcp_call, supervisor_progress_from_session_metadata_named,
 };
 
+#[cfg(test)]
+pub(super) use crate::cli::config::operator_ops::set_project_write_roots;
+#[cfg(test)]
+pub(super) use crate::cli::{Cli, run as run_cli};
+#[cfg(test)]
+pub(super) use crate::mcp::tools::service::factory_ops::{WorkerGitStatus, WorkerPrUrl};
+#[cfg(all(test, feature = "mcp-proxy"))]
+pub(super) use crate::mcp::{ProxySnapshotCache, ProxySnapshotState, proxy_config_fingerprint};
+#[cfg(test)]
+pub(super) use crate::ui::factory::create_metadata;
+#[cfg(test)]
+pub(super) use crate::ui::factory::daemon::runtime::delivery::{
+    claude_teams_inbox_text, pointer_wake_payload, prepare_pty_machine_delivery,
+};
+#[cfg(test)]
+pub(super) use crate::ui::factory::server_registry::{
+    RegisteredServer, ServerState, find as find_registered_server,
+    write_record as write_server_record,
+};
+
 pub(super) fn integrations_banner_text(repo_root: &Path) -> Option<String> {
     use crate::cli::integrate::doctor::{collect_reports, session_start_banner_text};
 

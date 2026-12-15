@@ -1820,6 +1820,8 @@ mod tests {
     /// as EADDRINUSE later.
     #[test]
     fn orphan_banner_names_dead_session_leftovers_and_never_kills() {
+        use cas_runtime::process_liveness::{pid_alive, read_pid_starttime};
+
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         fs::create_dir_all(&cas_root).unwrap();
@@ -1827,7 +1829,7 @@ mod tests {
         // A registration owned by a session that is not running, whose process
         // is this test process (so it reads as genuinely live).
         let self_pid = std::process::id();
-        let record = crate::ui::factory::server_registry::RegisteredServer {
+        let record = integration::RegisteredServer {
             id: "srv-banner".to_string(),
             name: "vite".to_string(),
             command: "npm run dev".to_string(),
@@ -1835,7 +1837,7 @@ mod tests {
             pid: self_pid,
             pgid: None,
             process_group_scope: None,
-            pid_starttime: crate::mcp::daemon::read_pid_starttime(self_pid),
+            pid_starttime: read_pid_starttime(self_pid),
             expected_port: Some(5173),
             owner_task: None,
             owner_worker: None,
@@ -1846,11 +1848,11 @@ mod tests {
             log_path: None,
             docker: None,
             started_at: chrono::Utc::now(),
-            state: crate::ui::factory::server_registry::ServerState::Running,
+            state: integration::ServerState::Running,
             ended_at: None,
             ended_detail: None,
         };
-        crate::ui::factory::server_registry::write_record(&cas_root, &record).unwrap();
+        integration::write_server_record(&cas_root, &record).unwrap();
 
         let banner = build_session_start_orphan_banner(&cas_root)
             .expect("leftover from a dead session must be surfaced");
@@ -1863,12 +1865,9 @@ mod tests {
         );
 
         // Visibility only: the banner must not have signalled anything.
+        assert!(pid_alive(self_pid), "building a banner must never kill");
         assert!(
-            crate::mcp::daemon::pid_alive(self_pid),
-            "building a banner must never kill"
-        );
-        assert!(
-            crate::ui::factory::server_registry::find(&cas_root, &record.id)
+            integration::find_registered_server(&cas_root, &record.id)
                 .unwrap()
                 .is_some(),
             "and must never clear records"

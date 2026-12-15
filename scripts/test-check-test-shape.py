@@ -4,6 +4,7 @@ import ast
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 import shutil
 
@@ -805,7 +806,7 @@ fn old_contract() {
 }
 '''
             error_pin = '''
-fn old_error() {
+#[cfg(test)] fn old_error() {
     assert!(
         stderr
             .contains("missing inventory")
@@ -834,13 +835,15 @@ fn added_reasoned_contract() {
             self.assertNotIn('src/tests.rs:3:', clean.stdout)
             self.assertIn('src/tests.rs:18:', clean.stdout)
 
-            # A changed legacy line is in scope, including when only one part
-            # of the string literal's text changes.
-            modified = baseline.replace('first result', 'original result') + reasoned_pin
+            # Changes to prose and to the receiver of a multiline assertion
+            # both bring the assertion into scope.
+            modified = (baseline.replace('first result', 'original result')
+                        .replace('        stderr\n', '        stdout\n') + reasoned_pin)
             path.write_text(modified)
             changed = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(changed.returncode, 1, changed.stdout)
             self.assertIn('src/tests.rs:3:', changed.stdout)
+            self.assertIn('src/tests.rs:9:', changed.stdout)
 
             # The pin rule still rejects a new unreasoned exact-text pin.
             new_unreasoned = '''
@@ -914,6 +917,80 @@ fn added_unreasoned_contract() {
             retained_copy = subprocess.run(command, cwd=root, capture_output=True, text=True)
             self.assertEqual(retained_copy.returncode, 1, retained_copy.stdout)
             self.assertIn('src/tests/contract.rs:3:', retained_copy.stdout)
+
+    def test_cli_changed_since_scopes_inline_rust_test_split(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True)
+
+            git('init', '-q', '-b', 'main')
+            git('config', 'diff.algorithm', 'myers')
+            git('config', 'user.email', 'fixture@example.test')
+            git('config', 'user.name', 'fixture')
+            path = root / 'src/cli.rs'
+            path.parent.mkdir()
+            opening = '#[cfg(test)]\nmod tests {\n'
+            declarations = '''    use super::*;
+    use std::io;
+    mod contract_tests;
+    mod diagnostics_tests;
+'''
+            moved = '''#[test]
+fn old_contract() {
+    assert_eq!(prompt, "When a test fails, name the responsible boundary and preserve its first result.");
+}
+'''
+            helper = '''fn old_error() {
+    assert!(stderr.contains("missing inventory"));
+}
+'''
+            retained = '''    #[test]
+    fn retained() {
+        assert!(stdout.contains("missing task details"));
+    }
+'''
+            baseline = (opening + textwrap.indent(moved, '    ') + '    mod nested {\n'
+                        + textwrap.indent(helper, '        ') + '    }\n' + retained
+                        + '}\nmod obsolete {\n' + declarations + '}\n')
+            path.write_text(baseline)
+            git('add', '.')
+            git('commit', '-qm', 'inline legacy tests')
+            command = ['python3', str(Path(shape.__file__).resolve()), '--changed-since', 'HEAD']
+            child = path.with_suffix('') / 'tests'
+            child.mkdir(parents=True)
+            contract = child / 'contract_tests.rs'
+            diagnostics = child / 'diagnostics_tests.rs'
+            contract.write_text(moved)
+            diagnostics.write_text(helper)
+            split = opening + declarations + retained + '}\n'
+            path.write_text(split)
+            git('add', '.')
+
+            # Git aligns the declarations with the deleted module and reports
+            # the entire retained assertion as an addition.
+            diff = git('diff', '--unified=0', 'HEAD', '--', 'src/cli.rs')
+            self.assertIn('+' + retained.splitlines()[2], diff)
+            clean = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+            assertion = retained.splitlines(keepends=True)[2]
+            edited = assertion.replace('missing task details', 'missing new task details')
+            path.write_text(split.replace(assertion, assertion + edited + assertion))
+            contract.write_text(moved.replace('first result', 'last result'))
+            diagnostics.write_text(helper + 'mod copy {\n' + textwrap.indent(helper, '    ') + '}\n')
+            (child / 'extra_tests.rs').write_text(moved)
+            git('add', '.')
+            invalid = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            findings = [line.split(': ', 1)[0] for line in invalid.stdout.splitlines()
+                        if line.startswith('src/')]
+            self.assertEqual(invalid.returncode, 1, invalid.stdout + invalid.stderr)
+            self.assertEqual(findings, ['src/cli.rs:10', 'src/cli.rs:11',
+                                        'src/cli/tests/contract_tests.rs:3',
+                                        'src/cli/tests/diagnostics_tests.rs:2',
+                                        'src/cli/tests/diagnostics_tests.rs:6',
+                                        'src/cli/tests/extra_tests.rs:3'])
 
 
 class SyncMergeScope(unittest.TestCase):

@@ -8,8 +8,9 @@ crates/*/tests must resolve Cargo binaries at runtime rather than through
 env!("CARGO_BIN_EXE_<name>"); this archive-portability rule cannot be exempted.
 Text-pin checks cover changed test files, so legacy pins do not block unrelated
 work. With --changed-since, only added or modified lines are checked for text
-pins. Whole-file moves and test functions split into child modules retain their
-unchanged text. Without --changed-since, changed test files are scanned in full.
+pins. Whole-file moves, tests split into child modules and retained test
+functions keep their unchanged text. Without --changed-since, changed test
+files are scanned in full.
 --changed-since uses
 merge-base(ref, HEAD), including working changes, excluding files imported only
 by a released-trunk sync merge or restored exactly to a recorded task target.
@@ -1355,39 +1356,47 @@ def task_target_delta(base, paths):
 
 
 def rust_module_functions(source, test_file):
-    """Find named functions at file module scope, including retained helpers."""
+    """Find module-level tests and test helpers by unambiguous file-wide name."""
     ts = tokens(source)
     ps = pairs(ts)
     functions = {}
-    i = first = 0
-    while i < len(ts):
-        token = ts[i]
-        if (token.value == 'fn' and i + 2 < len(ts)
-                and re.fullmatch(r'[A-Za-z_]\w*', ts[i + 1].value)
-                and ts[i + 2].value in ('(', '<')):
-            body = i + 2
-            while body < len(ts) and ts[body].value not in ('{', ';'):
-                body = ps.get(body, body) + 1
-            if body in ps and ts[body].value == '{':
-                name = ts[i + 1].value
-                function = None
+
+    def visit(begin, end, in_tests):
+        i = first = begin
+        while i < end:
+            token = ts[i]
+            if (not token.string and token.value in ('fn', 'mod') and i + 2 < end
+                    and not ts[i + 1].string and re.fullmatch(r'[A-Za-z_]\w*', ts[i + 1].value)
+                    and not ts[i + 2].string):
                 attrs = ''.join(t.value for t in ts[first:i] if not t.string)
-                if name not in functions and (test_file or re.search(r'#\[(?:\w+::)*test(?:\([^\]]*\))?\]', attrs)):
-                    last = ps[body]
-                    start, end = ts[first].start, ts[last].end
-                    first_line = source.count('\n', 0, start) + 1
-                    shared_lines = set()
-                    if first and '\n' not in source[ts[first - 1].end:start]:
-                        shared_lines.add(first_line)
-                    if last + 1 < len(ts) and '\n' not in source[end:ts[last + 1].start]:
-                        shared_lines.add(first_line + source.count('\n', start, end))
-                    function = source[start:end], first_line, shared_lines
-                functions[name] = function
-                i = body
-                token = ts[i]
-        i = ps.get(i, i) + 1
-        if token.value in ('{', ';'):
-            first = i
+                body = i + 2
+                if token.value == 'mod' and ts[body].value == '{':
+                    visit(body + 1, ps[body], in_tests or '#[cfg(test)]' in attrs)
+                    i = body
+                elif token.value == 'fn' and ts[body].value in ('(', '<'):
+                    while body < end and (ts[body].string or ts[body].value not in ('{', ';')):
+                        body = ps.get(body, body) + 1
+                    if body < end and ts[body].value == '{':
+                        name = ts[i + 1].value
+                        function = None
+                        if name not in functions and (
+                                in_tests or re.search(r'#\[(?:\w+::)*test(?:\([^\]]*\))?\]', attrs)):
+                            last = ps[body]
+                            start, stop = ts[first].start, ts[last].end
+                            first_line = source.count('\n', 0, start) + 1
+                            shared_lines = set()
+                            if first and '\n' not in source[ts[first - 1].end:start]:
+                                shared_lines.add(first_line)
+                            if last + 1 < len(ts) and '\n' not in source[stop:ts[last + 1].start]:
+                                shared_lines.add(first_line + source.count('\n', start, stop))
+                            function = source[start:stop], first_line, shared_lines
+                        functions[name] = function
+                        i = body
+            i = ps.get(i, i) + 1
+            if not ts[i - 1].string and ts[i - 1].value in ('}', ';'):
+                first = i
+
+    visit(0, len(ts), test_file)
     return functions
 
 
@@ -1414,20 +1423,21 @@ def rust_function_chunks(source, first_line):
     start = 0
     line = first_line
     while start < len(ts):
+        is_assertion = start in assertions
         end = assertions.get(start, start)
-        if start not in assertions:
+        if not is_assertion:
             while (end + 1 < len(ts) and end + 1 not in assertions
                    and '\n' not in source[ts[end].start:ts[end + 1].start]):
                 end += 1
         chunk = tuple(t.value for t in ts[start:end + 1])
-        yield chunk, range(line, line + source.count('\n', ts[start].start, ts[end].end) + 1)
+        yield chunk, range(line, line + source.count('\n', ts[start].start, ts[end].end) + 1), is_assertion
         if end + 1 < len(ts):
             line += source.count('\n', ts[start].start, ts[end + 1].start)
         start = end + 1
 
 
 def scope_split_test_lines(base, added, originals, changed_lines):
-    """Spend each removed test once, within the original Rust module family."""
+    """Spend each original test once, in place or within its Rust module family."""
     @cache
     def module_functions(path, ref=None):
         try:
@@ -1437,7 +1447,41 @@ def scope_split_test_lines(base, added, originals, changed_lines):
         except (OSError, ValueError, subprocess.CalledProcessError):
             return None
 
+    def credit(path, original, function):
+        changed = changed_lines[path]
+        body, first_line, shared_lines = function
+        if changed.isdisjoint(range(first_line, first_line + body.count('\n') + 1)):
+            return
+        remaining = Counter(chunk for chunk, _, _ in rust_function_chunks(*original[:2]))
+        matched, unmatched = set(), set(shared_lines)
+        changed_assertions = set()
+        # Account for occurrences Git already left out of scope before
+        # crediting added lines. An inserted duplicate cannot borrow theirs.
+        chunks = sorted(rust_function_chunks(body, first_line),
+                        key=lambda chunk: not changed.isdisjoint(chunk[1]))
+        for chunk, lines, is_assertion in chunks:
+            if remaining[chunk]:
+                matched.update(lines)
+                remaining[chunk] -= 1
+            else:
+                unmatched.update(lines)
+                # Prose checks inspect literal lines. A changed receiver on
+                # another line still makes the whole assertion a changed one.
+                if is_assertion and not changed.isdisjoint(lines):
+                    changed_assertions.update(lines)
+        changed.difference_update(matched - unmatched)
+        changed.update(changed_assertions)
+
     spent = set()
+    for parent, path in originals.items():
+        if parent != path or not parent.endswith('.rs') or not changed_lines[path]:
+            continue
+        previous = module_functions(parent, base) or {}
+        for name, function in (module_functions(path) or {}).items():
+            if function is not None and (original := previous.get(name)) is not None:
+                spent.add((parent, name))
+                credit(path, original, function)
+
     for path in sorted(added):
         child = Path(path)
         if child.suffix != '.rs':
@@ -1460,16 +1504,7 @@ def scope_split_test_lines(base, added, originals, changed_lines):
             if current is None or name in current or (parent, name) in spent:
                 continue
             spent.add((parent, name))
-            remaining = Counter(chunk for chunk, _ in rust_function_chunks(*original[:2]))
-            body, first_line, shared_lines = function
-            matched, unmatched = set(), set(shared_lines)
-            for chunk, lines in rust_function_chunks(body, first_line):
-                if remaining[chunk]:
-                    matched.update(lines)
-                    remaining[chunk] -= 1
-                else:
-                    unmatched.update(lines)
-            changed_lines[path].difference_update(matched - unmatched)
+            credit(path, original, function)
 
 
 def main():

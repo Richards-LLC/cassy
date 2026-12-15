@@ -10,7 +10,7 @@ use super::{
     HubState, artifact_proxy, authorize, generic_not_found, internal_error, unauthorized,
     unauthorized_for, with_cors,
 };
-use crate::hub::factory_hooks::{Application, HubBridgeHooks};
+use crate::hub::factory_hooks::bridge_host;
 use crate::hub::{HubAction, Scope, SessionReadModel};
 
 /// A short-lived signed URL for viewing an artifact the session published
@@ -37,7 +37,7 @@ pub(super) async fn artifact_view_url<R: SessionReadModel>(
         return with_cors(unauthorized_for(&error), &headers);
     }
     let outcome = tokio::task::spawn_blocking(move || {
-        let root = Application::session_project_root(&session)?;
+        let root = bridge_host().session_project_root(&session)?;
         let store = cas_store::SqliteArtifactStore::open(&root)?;
         let client = crate::artifacts::cloud_client(&root);
         Ok::<_, anyhow::Error>(crate::artifacts::signed_view(

@@ -8,13 +8,14 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{AppliedTheme, ThemeChoice};
-use crate::theme::ops::{Host, ThemeFixyHost};
+use crate::host::Application;
+use crate::theme::ops::ThemeFixyHost;
 use cas_cloud::{CloudConfig, mutation_request};
 
 pub(super) fn config_path(hub_root: &Path) -> Option<PathBuf> {
     // The machine hub and its user-level Cloud configuration live together.
     // Explicit hub roots use their own credentials, including disposable hubs.
-    if Host::default_hub_root().is_ok_and(|root| root == hub_root) {
+    if Application.default_hub_root().is_ok_and(|root| root == hub_root) {
         CloudConfig::user_config_path()
     } else {
         hub_root.parent().map(|root| root.join("cloud.json"))
@@ -70,7 +71,7 @@ fn send_report(
         .map_err(|_| anyhow::anyhow!("invalid Cloud endpoint"))?
         .pop_if_empty()
         .extend(["api", "me", "commander-theme"]);
-    body["machine_id"] = json!(Host::machine_id(hub_root)?);
+    body["machine_id"] = json!(Application.machine_id(hub_root)?);
 
     let authorization = format!("Bearer {token}");
     let request = mutation_request("PUT", url.as_str())

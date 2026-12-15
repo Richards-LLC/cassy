@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 const STAGING_PREFIX: &str = "cas-aut-";
 
-pub(in crate::theme) fn is_staging_name(name: &str) -> bool {
+pub fn is_staging_name(name: &str) -> bool {
     name.strip_prefix(STAGING_PREFIX)
         .is_some_and(|id| id.len() == 32 && Uuid::parse_str(id).is_ok())
 }

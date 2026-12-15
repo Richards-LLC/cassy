@@ -26,10 +26,11 @@ use std::time::{Duration, Instant, SystemTime};
 use cas_runtime::bounded_process::Command;
 use serde::{Deserialize, Serialize};
 
-use super::ops::{Host, ThemeFixyHost};
+use super::ops::ThemeFixyHost;
 use super::render::{self, Line};
 use super::store::ThemeChoice;
 use super::{PairCheck, PairKind, Scheme, skin};
+use crate::host::Application;
 
 /// Preview folders kept under `previews/`, newest first.
 pub const KEEP_PREVIEWS: usize = 20;
@@ -41,11 +42,11 @@ const UNREADABLE: &str = "unreadable.json";
 /// How long the listener holds a `preview-settle` request. The browser's
 /// virtual clock waits for a pending request, so each one lets real frames pass.
 const SETTLE: Duration = Duration::from_millis(100);
-const SPECIMEN: &str = "theme-specimen.html";
+pub const SPECIMEN: &str = "theme-specimen.html";
 const FIX_BROWSER: &str = "run `npx playwright install chromium-headless-shell`, or set CAS_THEME_BROWSER to a Chrome or Chromium executable";
 
 /// What the hub serves under `/commander/`: bytes and content type by name.
-type Assets = fn(&str) -> Option<(&'static [u8], &'static str)>;
+pub type Assets = fn(&str) -> Option<(&'static [u8], &'static str)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,7 +123,7 @@ fn unavailable(why: impl Into<String>, fix: impl Into<String>) -> CapturesUnavai
 /// where the theme needs one and the verdict measured the views it needs, is returned as it is.
 pub fn capture(previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
     let browser = BrowserSearch::from_env().find()?;
-    run(&browser, Host::commander_capture_asset, previews_dir, choice)
+    run(&browser, |name| Application.commander_capture_asset(name), previews_dir, choice)
 }
 
 /// `unreadable.json`: the views it measured beyond the specimen, so a verdict from before a part had a view is measured again.
@@ -442,24 +443,24 @@ fn playwright_headless_shell(root: &Path) -> Option<PathBuf> {
     })
 }
 
-struct Served {
-    assets: Assets,
-    theme: Option<Vec<u8>>,
-    background: Option<(Vec<u8>, String)>,
+pub struct Served {
+    pub assets: Assets,
+    pub theme: Option<Vec<u8>>,
+    pub background: Option<(Vec<u8>, String)>,
     /// The theme's scene, served as the hub serves one: see [`respond`].
-    scene: Option<Vec<u8>>,
+    pub scene: Option<Vec<u8>>,
 }
 
 /// A loopback HTTP listener on an ephemeral port that serves [`Served`] under
 /// `/commander/` and nothing else. It lives only while a capture runs.
-struct SpecimenServer {
-    addr: SocketAddr,
+pub struct SpecimenServer {
+    pub addr: SocketAddr,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
 }
 
 impl SpecimenServer {
-    fn start(served: Served) -> std::io::Result<Self> {
+    pub fn start(served: Served) -> std::io::Result<Self> {
         let served = Arc::new(served);
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
@@ -509,7 +510,7 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
     let head = String::from_utf8_lossy(&request);
     let target = head.lines().next().and_then(|line| line.strip_prefix("GET ")).and_then(|rest| rest.split(' ').next()).unwrap_or_default();
     let name = target.split('?').next().and_then(|path| path.strip_prefix("/commander/")).unwrap_or_default();
-    let wrapper = Host::scene_wrapper();
+    let wrapper = Application.scene_wrapper();
     let framed = head.lines().filter_map(|line| line.split_once(':')).any(|(name, value)| name.eq_ignore_ascii_case("sec-fetch-dest") && value.trim() == "iframe");
     let asset: Option<(&[u8], &str)> = match name {
         "preview-settle" => {
@@ -526,9 +527,9 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
         Some((bytes, content_type)) => {
             // A scene runs script, so it gets the sandbox the hub gives it: no network, no Commander, framed only by this page.
             let policy = if name == "preview-scene/wrapper" {
-                format!("content-security-policy: {}\r\n", Host::scene_wrapper_csp(&format!("http://{}", stream.local_addr()?)))
+                format!("content-security-policy: {}\r\n", Application.scene_wrapper_csp(&format!("http://{}", stream.local_addr()?)))
             } else if name == "preview-scene/scene" {
-                format!("content-security-policy: {}\r\n", Host::scene_csp(&format!("http://{} 'self'", stream.local_addr()?)))
+                format!("content-security-policy: {}\r\n", Application.scene_csp(&format!("http://{} 'self'", stream.local_addr()?)))
             } else {
                 String::new()
             };
@@ -696,32 +697,6 @@ mod tests {
         assert_eq!((shots.captures.len(), shots.unreadable.len()), (4, 0), "{:?}", shots.unreadable);
         let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
         assert_eq!(runs.lines().count(), 20, "four captures, then an ink and a ground shot of each, with the scene and without");
-    }
-
-    #[test]
-    fn listener_serves_only_the_assets_under_commander() {
-        let server = SpecimenServer::start(Served { assets: stub_assets, theme: Some(b"{}".to_vec()), background: None, scene: Some(b"<p>scene</p>".to_vec()) }).unwrap();
-        let get = |target: &str| {
-            let mut stream = TcpStream::connect(server.addr).unwrap();
-            write!(stream, "GET {target} HTTP/1.1\r\nhost: x\r\nsec-fetch-dest: iframe\r\n\r\n").unwrap();
-            let mut reply = String::new();
-            stream.read_to_string(&mut reply).unwrap();
-            reply
-        };
-        let found = get("/commander/theme-specimen.html?scheme=dark");
-        assert!(found.starts_with("HTTP/1.1 200") && found.ends_with("<!doctype html>"), "{found}");
-        assert!(get("/commander/preview-theme.json").ends_with("{}"));
-        assert!(get("/commander/preview-background").starts_with("HTTP/1.1 404"));
-        // Only the scene carries a policy, and it is the sandbox with scripts and no way back to the page.
-        assert!(!found.contains("content-security-policy"), "{found}");
-        let wrapper = get("/commander/preview-scene/wrapper");
-        assert!(wrapper.contains("script-src 'sha256-") && wrapper.contains("frame-src 'self'"));
-        assert!(wrapper.ends_with(&Host::scene_wrapper()));
-        let scene = get("/commander/preview-scene/scene");
-        let policy = scene.lines().find(|line| line.starts_with("content-security-policy: ")).unwrap_or_default();
-        assert!(scene.ends_with("<p>scene</p>") && policy.contains("sandbox allow-scripts;") && !policy.contains("allow-same-origin") && policy.ends_with(&format!("frame-ancestors http://{} 'self'", server.addr)), "{scene}");
-        assert!(get("/commander/../etc/passwd").starts_with("HTTP/1.1 404"));
-        assert!(get("/theme-specimen.html").starts_with("HTTP/1.1 404"));
     }
 
     /// No browser, a wrong CAS_THEME_BROWSER and no specimen page each say why

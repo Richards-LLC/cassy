@@ -3,7 +3,7 @@ use base64::Engine as _;
 use super::{Refusal, RefusalCode};
 
 pub(super) const MAX_CSS_CHARS: usize = 100_000;
-pub(super) const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 const SVG_MOVES_OR_LOADS: [&str; 7] = ["animat", "<set", "keyframes", "transition", "<image", "<feimage", "<foreignobject"];
 

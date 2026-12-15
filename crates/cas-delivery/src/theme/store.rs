@@ -15,6 +15,7 @@ use super::{Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
 
 mod report;
 pub(super) mod autosave;
+pub use autosave::is_staging_name;
 use autosave::{SaveJob, SaveStatus, SavedLink};
 
 /// Applied themes kept for revert and re-apply, newest first.

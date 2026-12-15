@@ -8,67 +8,48 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use crate::hub::{self, HubRuntimePaths, MachineIdentityStore};
-use crate::theme::ops::{Host, ThemeFixyHost, Themes};
+use crate::theme::ops::Themes;
 use crate::theme::store::Author;
 
-impl ThemeFixyHost for Host {
-    fn find_saved_secret(cas_dir: &Path, project: &Path, name: &str) -> Result<Option<PathBuf>> {
+impl cas_delivery::theme::ops::ThemeFixyHost for crate::ops::delivery_host::Host {
+    fn find_saved_secret(&self, cas_dir: &Path, project: &Path, name: &str) -> Result<Option<PathBuf>> {
         hub::find_saved_secret(cas_dir, project, name)
     }
 
-    fn save_secret(cas_dir: &Path, project: &Path, name: &str, value: &str) -> Result<PathBuf> {
+    fn save_secret(&self, cas_dir: &Path, project: &Path, name: &str, value: &str) -> Result<PathBuf> {
         hub::save_secret(cas_dir, project, name, value)
     }
 
-    fn default_hub_root() -> Result<PathBuf> {
+    fn default_hub_root(&self) -> Result<PathBuf> {
         Ok(HubRuntimePaths::default_for_user()?.root().to_owned())
     }
 
-    fn hub_running(root: &Path) -> bool {
+    fn hub_running(&self, root: &Path) -> bool {
         !HubRuntimePaths::new(root).lock_holders().is_empty()
     }
 
-    fn paired_browsers(root: &Path, now: DateTime<Utc>) -> Option<usize> {
+    fn paired_browsers(&self, root: &Path, now: DateTime<Utc>) -> Option<usize> {
         hub::paired_browsers(root, now)
     }
 
-    fn machine_id(root: &Path) -> Result<String> {
+    fn machine_id(&self, root: &Path) -> Result<String> {
         Ok(MachineIdentityStore::new(root).load_or_create()?.id)
     }
 
-    fn commander_capture_asset(name: &str) -> Option<(&'static [u8], &'static str)> {
+    fn commander_capture_asset(&self, name: &str) -> Option<(&'static [u8], &'static str)> {
         hub::commander_capture_asset(name)
     }
 
-    fn scene_wrapper() -> String {
+    fn scene_wrapper(&self) -> String {
         hub::scene_wrapper()
     }
 
-    fn scene_wrapper_csp(frame_ancestor: &str) -> String {
+    fn scene_wrapper_csp(&self, frame_ancestor: &str) -> String {
         hub::scene_wrapper_csp(frame_ancestor)
     }
 
-    fn scene_csp(frame_ancestor: &str) -> String {
+    fn scene_csp(&self, frame_ancestor: &str) -> String {
         hub::scene_csp(frame_ancestor)
-    }
-}
-
-#[cfg(test)]
-impl crate::theme::ops::ThemeFixyTestHost for Host {
-    type CasCore = crate::mcp::CasCore;
-    type CasService = crate::mcp::CasService;
-    type IdRequest = crate::mcp::tools::IdRequest;
-    type TaskCloseRequest = crate::mcp::tools::TaskCloseRequest;
-    type FixyCommands = super::fixy_cmd::FixyCommands;
-    type HubRuntimePaths = HubRuntimePaths;
-
-    fn run_fixy(
-        command: &Self::FixyCommands,
-        cas_root: &Path,
-        json: bool,
-        confirm: &dyn Fn(&str) -> Result<bool>,
-    ) -> Result<()> {
-        super::fixy_cmd::run(command, cas_root, json, confirm)
     }
 }
 

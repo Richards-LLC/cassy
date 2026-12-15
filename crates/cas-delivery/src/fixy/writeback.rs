@@ -29,7 +29,7 @@ const STATE_FILE: &str = "fixy-writeback.json";
 const UNMAPPED_FILE: &str = "fixy-unmapped.json";
 const MAX_NOTE: usize = 1500;
 /// Marks each failure note left on a task.
-pub(super) const FAILED_MARKER: &str = "marker=fixy-writeback-failed";
+pub const FAILED_MARKER: &str = "marker=fixy-writeback-failed";
 const REPORT_MIME: &str = "application/pdf";
 
 /// One push at a time per process; across processes a rare duplicate status
@@ -194,7 +194,7 @@ pub fn push(
     push_at(make_client, store, cas_dir, only, Utc::now())
 }
 
-pub(super) fn push_at(
+pub fn push_at(
     make_client: &dyn Fn() -> anyhow::Result<FixyClient>,
     store: &dyn TaskStore,
     cas_dir: &Path,

@@ -21,7 +21,8 @@ pub use resource::{Child, Created, ItemRef, create_item, edit_item, mime_of, mov
 pub use sync::{Mapping, SyncReport, resolve_mapping, sync};
 pub use writeback::{PushReport, after_task_change, push, queue_report};
 
-use crate::theme::ops::{Host, ThemeFixyHost};
+use crate::host::Application;
+use crate::theme::ops::ThemeFixyHost;
 use cas_runtime::config::Config;
 
 pub const KEY_NAME: &str = "FIXY_API_KEY";
@@ -66,7 +67,7 @@ fn read_key(path: &Path) -> anyhow::Result<String> {
 
 /// A client using the saved key.
 pub fn client(cas_dir: &Path, config: &Config) -> anyhow::Result<FixyClient> {
-    let path = Host::find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)?
+    let path = Application.find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)?
         .context("no Fixy key is saved; run `cas fixy connect`")?;
     FixyClient::new(&base_url(config), &read_key(&path)?)
 }
@@ -83,7 +84,7 @@ pub struct Connection {
 /// `enter` returns and save it where Commander saves this project's
 /// secrets; a key Fixy refuses is never saved.
 pub fn connect(cas_dir: &Path, config: &Config, enter: impl FnOnce() -> anyhow::Result<String>) -> anyhow::Result<Connection> {
-    if let Some(key_path) = Host::find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)? {
+    if let Some(key_path) = Application.find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)? {
         let me = FixyClient::new(&base_url(config), &read_key(&key_path)?)?
             .me()
             .with_context(|| format!("checking the key saved in {}", key_path.display()))?;
@@ -93,9 +94,13 @@ pub fn connect(cas_dir: &Path, config: &Config, enter: impl FnOnce() -> anyhow::
     let key = key.trim();
     anyhow::ensure!(!key.is_empty(), "no key entered");
     let me = FixyClient::new(&base_url(config), key)?.me().context("checking the key; nothing saved")?;
-    let key_path = Host::save_secret(cas_dir, project_dir(cas_dir), KEY_NAME, key)?;
+    let key_path = Application.save_secret(cas_dir, project_dir(cas_dir), KEY_NAME, key)?;
     Ok(Connection { me, key_path, saved: true })
 }
 
-#[cfg(test)]
-mod tests;
+/// Write-back internals for `cas`'s Fixy tests, which run through the
+/// application's MCP and command paths.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    pub use super::writeback::{FAILED_MARKER, push_at};
+}

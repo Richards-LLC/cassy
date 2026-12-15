@@ -229,10 +229,12 @@ pub use ops::{ensure_delivery_host_installed, install_factory_ops_host, install_
 mod delivery_app_tests {
     mod epic_design_review;
     mod fast_lane;
+    mod fixy;
     mod peer_ask_gate;
     pub(crate) mod project_hold;
     mod qa_seed;
     mod qa_traffic;
+    mod theme;
 }
 
 /// Tests that drive `cas_workflow` through this application host.

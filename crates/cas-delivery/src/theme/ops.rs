@@ -21,39 +21,21 @@ use super::{
     ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
     ThemeSpec, colourways, contrast, default_colourway, solve, surface,
 };
+use crate::host::Application;
 
-/// Application services used by themes and Fixy, bound at compile time by the CLI.
-pub struct Host;
-
+/// Application services used by themes and Fixy, provided by the CLI through
+/// [`crate::host::Application`].
 pub trait ThemeFixyHost {
-    fn find_saved_secret(cas_dir: &Path, project: &Path, name: &str) -> anyhow::Result<Option<PathBuf>>;
-    fn save_secret(cas_dir: &Path, project: &Path, name: &str, value: &str) -> anyhow::Result<PathBuf>;
-    fn default_hub_root() -> anyhow::Result<PathBuf>;
-    fn hub_running(root: &Path) -> bool;
-    fn paired_browsers(root: &Path, now: DateTime<Utc>) -> Option<usize>;
-    fn machine_id(root: &Path) -> anyhow::Result<String>;
-    fn commander_capture_asset(name: &str) -> Option<(&'static [u8], &'static str)>;
-    fn scene_wrapper() -> String;
-    fn scene_wrapper_csp(frame_ancestor: &str) -> String;
-    fn scene_csp(frame_ancestor: &str) -> String;
-}
-
-/// Keep integration tests on the real MCP and command paths.
-#[cfg(test)]
-pub trait ThemeFixyTestHost {
-    type CasCore;
-    type CasService;
-    type IdRequest;
-    type TaskCloseRequest;
-    type FixyCommands;
-    type HubRuntimePaths;
-
-    fn run_fixy(
-        command: &Self::FixyCommands,
-        cas_root: &Path,
-        json: bool,
-        confirm: &dyn Fn(&str) -> anyhow::Result<bool>,
-    ) -> anyhow::Result<()>;
+    fn find_saved_secret(&self, cas_dir: &Path, project: &Path, name: &str) -> anyhow::Result<Option<PathBuf>>;
+    fn save_secret(&self, cas_dir: &Path, project: &Path, name: &str, value: &str) -> anyhow::Result<PathBuf>;
+    fn default_hub_root(&self) -> anyhow::Result<PathBuf>;
+    fn hub_running(&self, root: &Path) -> bool;
+    fn paired_browsers(&self, root: &Path, now: DateTime<Utc>) -> Option<usize>;
+    fn machine_id(&self, root: &Path) -> anyhow::Result<String>;
+    fn commander_capture_asset(&self, name: &str) -> Option<(&'static [u8], &'static str)>;
+    fn scene_wrapper(&self) -> String;
+    fn scene_wrapper_csp(&self, frame_ancestor: &str) -> String;
+    fn scene_csp(&self, frame_ancestor: &str) -> String;
 }
 
 /// A preview is good for this long, then `set` wants a fresh one.
@@ -151,14 +133,14 @@ pub struct Themes {
 }
 
 #[derive(Serialize)]
-pub(crate) struct LibraryRename {
+pub struct LibraryRename {
     pub theme: LibraryTheme,
     pub state: Option<ThemeState>,
     pub warning: Option<String>,
 }
 
 #[derive(Serialize)]
-pub(crate) struct LibraryDelete {
+pub struct LibraryDelete {
     pub deleted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<ThemeState>,
@@ -173,7 +155,7 @@ impl Themes {
 
     /// This user's machine hub: `~/.cas/hub`.
     pub fn for_user() -> Result<Self, Refusal> {
-        Ok(Self::new(&Host::default_hub_root().map_err(unwritable)?))
+        Ok(Self::new(&Application.default_hub_root().map_err(unwritable)?))
     }
 
     pub fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
@@ -269,6 +251,19 @@ impl Themes {
             .map(|image| library.download_image(image))
             .transpose()?;
         self.preview_solved(theme.spec, solved, image, now, shoot)
+    }
+
+    /// [`Self::preview_library_with`], for `cas`'s theme tests, which run
+    /// through the application's hub services.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn preview_library_with_for_test(
+        &self,
+        library: &ThemeLibrary,
+        theme: LibrarySpec,
+        now: DateTime<Utc>,
+        shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
+    ) -> Result<Preview, Refusal> {
+        self.preview_library_with(library, theme, now, shoot)
     }
 
     fn preview_solved(
@@ -457,7 +452,7 @@ impl Themes {
         // repainted, is not known here, so neither is claimed.
         applied["applied"] = json!({
             "hubs_written": 1,
-            "browsers_paired": Host::paired_browsers(&self.hub_root, now),
+            "browsers_paired": Application.paired_browsers(&self.hub_root, now),
         });
         if let Some(captured) = captured {
             applied["seen_captures"] = json!(captured);
@@ -565,7 +560,7 @@ impl Themes {
     }
 
     fn hub_running(&self) -> bool {
-        Host::hub_running(&self.hub_root)
+        Application.hub_running(&self.hub_root)
     }
 }
 
@@ -604,7 +599,7 @@ fn describe_entry(applied: &AppliedTheme) -> Value {
     value
 }
 
-const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::after {
+pub const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::after {
   content: ""; position: fixed; z-index: -1; left: 0; bottom: 0;
   width: 200%; height: 44%; pointer-events: none;
   background: var(--bg-active);
@@ -620,12 +615,12 @@ const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::af
 /// small person chasing it, all CSS transform animation. It is the example a
 /// preview can start from, and the file Commander's scene rails are written
 /// against (hub-web/src/scene-layer.ts).
-const BLUSTERY_DAY_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hub-web/scenes/claw-clip.html"));
+pub const BLUSTERY_DAY_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hub-web/scenes/claw-clip.html"));
 
 /// The second scene: a person with a red umbrella walking into slanted rain and
 /// hopping puddles, drawn on a canvas, so it is the example that reports honest
 /// `work` in its pong.
-const RAIN_WALK_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hub-web/scenes/rain-walk.html"));
+pub const RAIN_WALK_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hub-web/scenes/rain-walk.html"));
 
 /// Panels a scene can show through: the theme's own css makes them translucent,
 /// since Commander paints nothing over a scene that the theme did not open.
@@ -639,7 +634,7 @@ const SKIN_SEAL: &str = "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/
 
 /// Where each role paints, the bounds a spec must keep, and the pairs the
 /// solver guarantees, so a spec can be written without guessing.
-fn vocabulary() -> Value {
+pub fn vocabulary() -> Value {
     let role = |role: Role| match role {
         Role::Canvas => "the page (--bg-root)",
         Role::Mark => "hovered rows (--bg-hover)",
@@ -780,14 +775,10 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
-    use crate::theme::{PairCheck, PairKind, Scheme};
+    use crate::theme::{PairCheck, Scheme};
 
     fn at(minute: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 6, 17, minute, 0).unwrap()
-    }
-
-    fn agent(role: &str) -> Author {
-        Author { name: "agile-hawk-33".into(), role: role.into() }
     }
 
     /// What a finished capture run hands back: the four captures capture.rs plans, one per viewport and scheme.
@@ -808,90 +799,6 @@ mod tests {
         })
     }
 
-    fn requested(preview_id: &str) -> SetRequest {
-        SetRequest { preview_id: Some(preview_id.into()), intent: Some("requested".into()), ..SetRequest::default() }
-    }
-
-    fn code(result: Result<Value, Refusal>) -> RefusalCode {
-        result.unwrap_err().code
-    }
-
-    /// A hub's `auth.json` holding one browser it still accepts, one it
-    /// revoked and one idle for over 30 days.
-    fn pair_browsers(hub_root: &Path) {
-        let browser = |id: &str, last_used: &str, revoked_at: Option<&str>| {
-            json!({
-                "device_id": id, "credential_id": id, "device_label": "Chrome", "operator_label": "Daniel",
-                "controller_origin": "https://hub.example", "scopes": ["machine-read"],
-                "issued_at": "2026-10-01T12:00:00Z", "last_used_at": last_used, "expires_at": "2027-01-01T12:00:00Z",
-                "revoked_at": revoked_at, "credential_hash": id, "public_key_thumbprint": id,
-                "public_key": {"kty": "EC", "crv": "P-256", "x": id, "y": id},
-            })
-        };
-        let devices = [
-            browser("live", "2026-12-05T12:00:00Z", None),
-            browser("revoked", "2026-12-05T12:00:00Z", Some("2026-12-06T12:00:00Z")),
-            browser("idle", "2026-10-02T12:00:00Z", None),
-        ];
-        std::fs::write(hub_root.join("auth.json"), json!({"devices": devices}).to_string()).unwrap();
-    }
-
-    /// Without a browser the preview still returns its report and says why it
-    /// could not look; a supervisor may set from it once, inside 30 minutes.
-    #[test]
-    fn set_only_from_a_preview_inside_thirty_minutes() {
-        let temp = tempfile::tempdir().unwrap();
-        let themes = Themes::new(temp.path());
-        pair_browsers(temp.path());
-        let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
-        let waves = || {
-            let mut spec = forest();
-            spec["css"] = json!(ROSE_WAVES);
-            spec
-        };
-        let looked = |unreadable: Vec<PairCheck>| move |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(unreadable));
-
-        assert_eq!(code(themes.set(agent("supervisor"), SetRequest { spec: true, ..requested("") }, at(0))), RefusalCode::PreviewRequired);
-        assert_eq!(code(themes.set(agent("supervisor"), requested("0123456789abcdef"), at(0))), RefusalCode::PreviewRequired);
-
-        let preview = themes.preview_with(forest(), at(0), no_browser).unwrap();
-        assert_eq!(preview.summary()["theme"]["surface"], forest()["surface"]);
-        assert!(preview.captures.is_err());
-        assert_eq!(preview.report.pairs.iter().filter(|pair| !pair.pass).count(), 0);
-
-        assert_eq!(code(themes.set(agent("worker"), requested(&preview.preview_id), at(1))), RefusalCode::RoleRefused);
-        assert_eq!(code(themes.set(agent("supervisor"), requested(&preview.preview_id), at(31))), RefusalCode::PreviewExpired);
-
-        let set = themes.set(agent("supervisor"), requested(&preview.preview_id), at(30)).unwrap();
-        assert_eq!(set["id"], preview.preview_id);
-        assert_eq!(set["author"]["name"], "agile-hawk-33");
-        assert_eq!(set["intent"], "requested");
-        assert_eq!(set["seen_captures"], false);
-        assert_eq!(set["applied"]["hubs_written"], 1);
-        assert_eq!(set["applied"]["browsers_paired"], 1);
-
-        let read = themes.read(at(30)).unwrap();
-        assert_eq!(read["current"]["id"], preview.preview_id);
-        assert_eq!(read["owner"], "operator");
-        assert_eq!(read["history"][0]["name"], "Harbour");
-        assert_eq!(read["current"]["choice"]["custom"]["surface"], forest()["surface"]);
-        assert_eq!(read["current"]["choice"]["custom"]["parts"], forest()["parts"]);
-
-        let unseen = themes.preview_with(waves(), at(32), no_browser).unwrap();
-        assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(33))), RefusalCode::PreviewRequired);
-        let line = PairCheck { kind: PairKind::Contrast, fg: "p Gate run failed".into(), bg: "the page (phone, dark)".into(), scheme: Scheme::Dark, ratio: 1.67, floor: 4.5, pass: false };
-        let unreadable = themes.preview_with(waves(), at(34), looked(vec![line.clone()])).unwrap_err();
-        assert_eq!((unreadable.code, unreadable.pairs), (RefusalCode::RenderUnreadable, vec![line]));
-        assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(35))), RefusalCode::PreviewRequired);
-        let seen = themes.preview_with(waves(), at(36), looked(Vec::new())).unwrap();
-        assert_eq!(seen.preview_id, unseen.preview_id);
-        assert_eq!(seen.captures.as_ref().map(Vec::len), Ok(4));
-        assert_eq!(code(themes.set(agent("worker"), requested(&seen.preview_id), at(37))), RefusalCode::RoleRefused);
-        let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(37)).unwrap();
-        assert_eq!(set["seen_captures"], true);
-        assert_eq!(themes.read(at(37)).unwrap()["current"]["choice"]["custom"]["css"], ROSE_WAVES);
-    }
-
     /// Every example the vocabulary hands an agent is a spec the solver accepts,
     /// and the surface text lists what the table holds.
     #[test]
@@ -903,71 +810,6 @@ mod tests {
         }
         let surface = vocabulary["surface"].as_str().unwrap();
         assert!(surface.contains("radius.pill") && surface.contains("badge.unread") && surface.contains("typewriter"), "{surface}");
-    }
-
-    /// Both scenes the vocabulary offers are specs that preview as written, and
-    /// like css each is set only from a preview that was photographed.
-    #[test]
-    fn the_example_scenes_preview_as_written_and_are_never_set_unseen() {
-        let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
-        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
-
-        for (key, scene) in [("example_with_scene", BLUSTERY_DAY_SCENE), ("example_with_weather", RAIN_WALK_SCENE)] {
-            let temp = tempfile::tempdir().unwrap();
-            let themes = Themes::new(temp.path());
-            let example = vocabulary()[key].clone();
-
-            let unseen = themes.preview_with(example.clone(), at(0), no_browser).unwrap();
-            assert_eq!(unseen.summary()["theme"]["scene"], format!("{} bytes, as sent", scene.len()), "{key}");
-            assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(1))), RefusalCode::PreviewRequired, "{key}");
-
-            let seen = themes.preview_with(example, at(2), looked).unwrap();
-            assert_eq!(seen.preview_id, unseen.preview_id, "{key}");
-            let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(3)).unwrap();
-            assert_eq!(set["seen_captures"], true, "{key}");
-            assert_eq!(themes.read(at(3)).unwrap()["current"]["choice"]["custom"]["scene"], scene, "{key}");
-        }
-    }
-
-    #[test]
-    fn library_apply_requires_a_matching_preview_on_this_machine() {
-        let source_dir = tempfile::tempdir().unwrap();
-        let target_dir = tempfile::tempdir().unwrap();
-        let source = Themes::new(source_dir.path());
-        let target = Themes::new(target_dir.path());
-        let without_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
-        let preview = source.preview_with(forest(), at(0), without_browser).unwrap();
-        let spec = source.library_spec(Some(&preview.preview_id)).unwrap();
-        assert_eq!(spec, serde_json::from_value::<ThemeSpec>(forest()).unwrap());
-
-        let apply = |spec: ThemeSpec, id: &str| {
-            target.set_from_library(
-                agent("supervisor"),
-                LibrarySpec {
-                    spec,
-                    background_image: None,
-                },
-                None,
-                id.into(),
-                Some("requested".into()),
-                at(1),
-            )
-        };
-        assert_eq!(code(apply(spec.clone(), &preview.preview_id)), RefusalCode::PreviewRequired);
-
-        let local = target.preview_with(json!(spec), at(0), without_browser).unwrap();
-        let mut changed = spec.clone();
-        changed.css = Some(ROSE_WAVES.into());
-        assert_eq!(code(apply(changed.clone(), &local.preview_id)), RefusalCode::PreviewRequired);
-        let unseen = target.preview_with(json!(changed), at(0), without_browser).unwrap();
-        assert_eq!(code(apply(changed, &unseen.preview_id)), RefusalCode::PreviewRequired);
-        assert_eq!(target.read(at(1)).unwrap()["revision"], 0);
-        assert_eq!(apply(spec.clone(), &local.preview_id).unwrap()["id"], local.preview_id);
-        assert_eq!(target.library_spec(None).unwrap(), spec);
-
-        std::fs::remove_file(local.report_path).unwrap();
-        let restored = solve(&target.library_spec(None).unwrap()).unwrap();
-        assert_eq!(restored.theme, local.theme);
     }
 
     #[test]
@@ -993,23 +835,5 @@ mod tests {
 
         assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
         assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
-    }
-
-    /// A worker cannot revert either; the operator at a terminal can, and a
-    /// revert returns to the theme before.
-    #[test]
-    fn revert_goes_back_one_step_for_everyone_but_workers() {
-        let temp = tempfile::tempdir().unwrap();
-        let themes = Themes::new(temp.path());
-        let by = |key: &str| SetRequest { colourway: Some(key.into()), intent: Some("requested".into()), ..SetRequest::default() };
-        themes.set(agent("standard"), by("petrol"), at(0)).unwrap();
-        themes.set(agent("standard"), by("moss"), at(1)).unwrap();
-
-        assert_eq!(code(themes.revert(agent("worker"), None, at(2))), RefusalCode::RoleRefused);
-        let back = themes.revert(Author::operator(), None, at(2)).unwrap();
-        assert_eq!(back["name"], "petrol");
-        let home = themes.revert(Author::operator(), Some("default"), at(3)).unwrap();
-        assert_eq!(home["name"], default_colourway());
-        assert_eq!(code(themes.revert(agent("supervisor"), Some("sideways"), at(4))), RefusalCode::OutOfBounds);
     }
 }

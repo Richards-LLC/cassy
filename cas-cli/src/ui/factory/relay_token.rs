@@ -1,3 +1,13 @@
+//! The Commander relay token lives in `cas_factory_runtime`; this half binds
+//! the hub's factory hooks to the factory runtime.
+pub use cas_factory_runtime::factory::relay_token::*;
+
+use std::path::{Path, PathBuf};
+
+use super::daemon::runtime::supervisor_commands::Birth;
+use super::model_catalog::{self, ModelList};
+use super::supervisor_commands::{SupervisorCommand, SupervisorCommandPhase};
+use super::{EndedSession, SessionInfo, SessionManager, SessionMetadata};
 use crate::hub::factory_hooks::HubFactoryHooks;
 use cas_mux::SupervisorCli;
 use std::io;
@@ -217,39 +227,20 @@ impl TestSessionManager for SessionManager {
 }
 
 #[cfg(test)]
-pub(super) mod worker_tests {
+pub(crate) mod worker_tests {
     use std::path::Path;
 
+    use cas_factory_runtime::factory::relay_token::worker_tests::{EpicWorkerTestHooks, Reply};
     use cas_mcp::{CoordinationRequest, FactoryRequest, TaskRequest};
     use cas_types::Agent;
     use rmcp::handler::server::wrapper::Parameters;
-    use rmcp::model::CallToolResult;
 
     use crate::mcp::tools::{IdRequest, TaskStartRequest, service};
     use crate::mcp::{CasCore, CasService};
     use crate::store::AgentStore;
 
-    type Reply = Result<CallToolResult, rmcp::ErrorData>;
-
     /// Keep a real service per agent across the worker takeover and recovery steps.
     pub(crate) struct WorkerMcp(CasService);
-
-    pub(crate) trait EpicWorkerTestHooks: Sized {
-        fn new(root: &Path, agent: &str) -> Self;
-        fn retire_dead_worker(root: &Path, name: &str) -> crate::Result<Option<usize>>;
-        fn recover_worker_vanished(
-            root: &Path,
-            agents: &dyn AgentStore,
-            agent: &Agent,
-            tasks: &[String],
-            reason: &str,
-        );
-        async fn start(root: &Path, agent: &str, task: &str, brief: Option<bool>) -> Reply;
-        async fn task(&self, request: Parameters<TaskRequest>) -> Reply;
-        async fn coordination(&self, request: Parameters<CoordinationRequest>) -> Reply;
-        async fn factory(&self, request: Parameters<CoordinationRequest>) -> Reply;
-        async fn factory_request(&self, request: Parameters<FactoryRequest>) -> Reply;
-    }
 
     fn core(root: &Path, agent: &str) -> CasCore {
         let core = CasCore::with_daemon(root.to_owned(), None, None);
@@ -278,6 +269,23 @@ pub(super) mod worker_tests {
             reason: &str,
         ) {
             service::orphan_recovery::recover_worker_vanished(root, agents, agent, tasks, reason);
+        }
+
+        fn project_syncer(
+            cas_dir: &Path,
+            config: crate::cloud::CloudConfig,
+            project_id: &str,
+        ) -> cas_cloud::CloudSyncer {
+            let queue = std::sync::Arc::new(crate::cloud::SyncQueue::open(cas_dir).unwrap());
+            queue.init().unwrap();
+            crate::cloud::CloudSyncer::new_for_project(
+                queue,
+                config,
+                crate::cloud::CloudSyncerConfig::default(),
+                project_id.into(),
+                cas_dir,
+            )
+            .0
         }
 
         async fn start(root: &Path, agent: &str, task: &str, brief: Option<bool>) -> Reply {

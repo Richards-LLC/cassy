@@ -20,10 +20,15 @@ mcp-proxy = [
     "cas-factory-ops/mcp-proxy",
     "cas-workflow/mcp-proxy",
 ]
-# Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
-# dependent crates' tests; enabled only through their dev-dependencies, never
-# in a release build.
+# Fixtures, test seams and the factory app tests
+# (`cfg(any(test, feature = "test-support"))`). `cas` enables it only through
+# its dev-dependency and runs the app tests through its own wrappers; never in
+# a release build.
 test-support = [
+    "dep:cas-tui-test",
+    "dep:filetime",
+    "dep:wiremock",
+    "tokio/test-util",
     "cas-runtime/test-support",
     "cas-project/test-support",
     "cas-factory-ops/test-support",
@@ -86,6 +91,10 @@ ureq = { version = "2.12", features = ["json", "tls"] }
 uuid = { version = "1.11", features = ["v4"] }
 walkdir = "2.5"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+# Used only by the app tests and fixtures under `test-support`.
+cas-tui-test = { path = "../cas-tui-test", optional = true }
+filetime = { version = "0.2", optional = true }
+wiremock = { version = "0.6", optional = true }
 
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }

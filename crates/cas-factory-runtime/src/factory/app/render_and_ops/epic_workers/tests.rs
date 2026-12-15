@@ -1,5 +1,5 @@
 use super::*;
-use crate::factory::relay_token::worker_tests::{EpicWorkerTestHooks, WorkerMcp};
+use crate::factory::relay_token::worker_tests::EpicWorkerTestHooks;
 use crate::factory_isolation::WORKER_CLEANUP_STAGED;
 use cas_types::{Task, TaskStatus};
 use tempfile::TempDir;
@@ -138,7 +138,7 @@ async fn idle_cleanup_queue_is_not_reopened_every_tick() {
 }
 
 #[tokio::test]
-async fn restart_replays_deferred_cleanup_intent_cas_af63() {
+async fn restart_replays_deferred_cleanup_intent_cas_af63<W: EpicWorkerTestHooks>() {
     use crate::bounded_process::Command;
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("project");
@@ -217,12 +217,12 @@ async fn restart_replays_deferred_cleanup_intent_cas_af63() {
             let saved = root.join("worker-cleanups/saved");
             std::fs::rename(&incoming, &saved).unwrap();
             std::fs::write(&incoming, "not a directory").unwrap();
-            let failed = WorkerMcp::retire_dead_worker(&root, name);
+            let failed = W::retire_dead_worker(&root, name);
             std::fs::remove_file(&incoming).unwrap();
             std::fs::rename(saved, &incoming).unwrap();
             assert!(failed.is_err(), "an undurable snapshot must fail shutdown");
             assert_eq!(tasks.get(&task.id).unwrap().assignee, task.assignee, "failed staging retains WIP bindings");
-            WorkerMcp::retire_dead_worker(&root, name).unwrap();
+            W::retire_dead_worker(&root, name).unwrap();
             assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 2, "partial retry stages each registration once");
             let mut before: serde_json::Value = serde_json::from_slice(&captured).unwrap();
             let mut after: serde_json::Value = serde_json::from_slice(&std::fs::read(original).unwrap()).unwrap();
@@ -257,7 +257,7 @@ async fn restart_replays_deferred_cleanup_intent_cas_af63() {
             std::fs::write(&proof, "preserve").unwrap();
             let mut app = FactoryApp::for_test_at(root.clone());
             if disposition == "staged" {
-                WorkerMcp::retire_dead_worker(&root, name).unwrap();
+                W::retire_dead_worker(&root, name).unwrap();
                 assert_eq!(std::fs::read_dir(root.join("worker-cleanups/incoming")).unwrap().count(), 1,
                     "registrations sharing one checkout must stage one cleanup with all owner facts");
                 let parked = crate::store::open_task_store_cached(&root).unwrap().get(&task.id).unwrap();
@@ -464,7 +464,7 @@ async fn held_worktree_cleanup_leaves_control_and_reserves_name_cas_f9f7() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cas_50713_stale_reset_releases_cloud_then_replacement_starts_without_claim_lost() {
+async fn cas_50713_stale_reset_releases_cloud_then_replacement_starts_without_claim_lost<W: EpicWorkerTestHooks>() {
     use std::sync::{Arc, Mutex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     for (initial_owner, unregistered) in [("old-session", false), ("old-session", true),
@@ -574,7 +574,7 @@ async fn cas_50713_stale_reset_releases_cloud_then_replacement_starts_without_cl
                 .notes
                 .contains("Prior WIP must survive reset")
         );
-        WorkerMcp::start(&cas_dir, "new-session", &task.id, Some(true)).await.unwrap();
+        W::start(&cas_dir, "new-session", &task.id, Some(true)).await.unwrap();
         assert_eq!(holder.lock().unwrap().as_deref(), Some("new-session"));
         let root = cas_dir.clone();
         let report = tokio::task::spawn_blocking(move || {
@@ -719,7 +719,7 @@ fn assert_pending_qa(cas_dir: &std::path::Path, before: &cas_types::QaPass) {
 }
 
 #[tokio::test]
-async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172() {
+async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172<W: EpicWorkerTestHooks>() {
     use cas_store::SpawnQueueStore;
     use rmcp::handler::server::wrapper::Parameters;
     let mut guard = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -750,7 +750,7 @@ async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172() {
             cas_types::AgentRole::Supervisor,
         ))
         .unwrap();
-    let service = WorkerMcp::new(&cas_dir, "supervisor-id");
+    let service = W::new(&cas_dir, "supervisor-id");
     let req = serde_json::from_value(serde_json::json!({"action":"spawn_workers", "task_id":"cas-qa3172", "count":1, "cli":"codex"})).unwrap();
     service.factory_request(Parameters(req)).await.expect("MCP accepts replacement spawn");
     let queue = crate::store::open_spawn_queue_store(&cas_dir).unwrap();
@@ -773,7 +773,7 @@ async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172() {
             cas_types::AgentRole::Worker,
         ))
         .unwrap();
-    WorkerMcp::start(&cas_dir, "replacement-id", "cas-qa3172", None)
+    W::start(&cas_dir, "replacement-id", "cas-qa3172", None)
         .await
         .expect("replacement starts same round now, not at deadline");
     let pass = cas_store::latest_qa_pass(&cas_dir, &before.task_id, chrono::Utc::now())
@@ -1474,7 +1474,7 @@ fn recycle_retirement_keeps_every_task_binding_cas_a622() {
 }
 
 #[test]
-fn recycle_retirement_preserves_reassigned_snapshot_cas_35af() {
+fn recycle_retirement_preserves_reassigned_snapshot_cas_35af<W: EpicWorkerTestHooks>() {
     let (_temp, cas_dir) = seeded_cas_dir();
     seed_wise_raven_tasks(&cas_dir);
     let agent = retired_worker(&cas_dir);
@@ -1489,7 +1489,7 @@ fn recycle_retirement_preserves_reassigned_snapshot_cas_35af() {
     assert_eq!(settle_retired_worker_bindings(
         &cas_dir, agents.as_ref(), &agent, &snapshot, WorkerRetirement::Recycle,
     ), 0);
-    WorkerMcp::recover_worker_vanished(
+    W::recover_worker_vanished(
         &cas_dir, agents.as_ref(), &agent, &snapshot, "late exit after recycle",
     );
     let after = tasks.get("cas-e0be").unwrap();
@@ -2147,10 +2147,9 @@ fn resolve_live_worker_harness_falls_back_on_unknown_harness_string() {
 /// Exercise the daemon's real force-release/preassign seam, then the MCP
 /// recovery route through park and merge. No PTY or host factory is needed.
 #[tokio::test]
-async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
+async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6<W: EpicWorkerTestHooks>() {
     for queued in [true, false] {
     use crate::cloud::CloudConfig;
-    use crate::factory::app_services::project_syncer;
     use cas_project::task_audit as audit;
     use crate::store::{
         init_cas_dir, open_rule_store_local, open_skill_store_local, open_store_local,
@@ -2289,7 +2288,7 @@ async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
         let owner_dir = tempfile::tempdir().unwrap();
         let owner_root = init_cas_dir(owner_dir.path()).unwrap();
         std::fs::copy(root.join("config.toml"), owner_root.join("config.toml")).unwrap();
-        let syncer = |cas_dir: &Path| project_syncer(cas_dir, config.clone(), project_id);
+        let syncer = |cas_dir: &Path| W::project_syncer(cas_dir, config.clone(), project_id);
         let peer = syncer(&root);
         let owner = syncer(&owner_root);
         let owner_entries = open_store_local(&owner_root).unwrap();
@@ -2396,7 +2395,7 @@ async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
         reassigned.deliverables.factory_branch_start,
         task.deliverables.factory_branch_start
     );
-    let service = |id: &str| WorkerMcp::new(&root, id);
+    let service = |id: &str| W::new(&root, id);
     let worker = service("replacement-id");
     let supervisor = service("supervisor-id");
     let request = |value| Parameters(serde_json::from_value(value).unwrap());

@@ -1364,6 +1364,9 @@ fn merged_in_window(
 /// Paths whose change alters how work is gated or guided, and what to call it.
 const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/builtins/skills/", "skill"),
+    // Every hook module, its HooksHost seam (integration.rs) and cas-cli's host.
+    ("crates/cas-hooks/src/", "guard"),
+    // Its path before the cas-hooks crate, for release ranges that span the move.
     ("cas-cli/src/hooks/", "guard"),
     ("cas-cli/src/ops/hooks_adapter.rs", "guard"),
     ("cas-cli/src/ops/factory_ops_host.rs", "guard"),
@@ -1771,6 +1774,14 @@ mod tests {
         for (path, expected) in [
             ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", Some("guard porcelain")),
             ("cas-cli/src/ops/hooks_adapter.rs", Some("guard hooks_adapter")),
+            ("crates/cas-hooks/src/integration.rs", Some("guard integration")),
+            ("crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs", Some("guard pre_tool")),
+            ("crates/cas-hooks/src/handlers/handlers_events/pre_tool/workspace_contract.rs", Some("guard workspace_contract")),
+            ("crates/cas-hooks/src/handlers/handlers_events/publication_gate.rs", Some("guard publication_gate")),
+            ("crates/cas-hooks/src/handlers/handlers_events/worker_denied_tools.rs", Some("guard worker_denied_tools")),
+            ("crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs", Some("guard stop_flow")),
+            ("cas-cli/src/hooks/handlers.rs", Some("guard handlers")),
+            ("cas-cli/src/hooks_app_tests/mod.rs", None),
             ("cas-cli/src/ops/workflow_host.rs", Some("guard workflow_host")),
             ("crates/cas-workflow/src/host.rs", Some("guard host")),
             ("crates/cas-workflow/src/qa_batch/release_close.rs", Some("close gate")),

@@ -103,6 +103,7 @@ class Selection(unittest.TestCase):
             allowlist = 'hub-web/visual-qa-allowlist.json'
             paths = {*inputs.values(), *(f'scripts/{name}' for name in inputs),
                      'docs/unrelated.md', 'scripts/crate-architecture-policy.toml',
+                     'crates/cas-factory-ops/build.rs',
                      transition, clean, allowlist}
             for path in paths:
                 file = repo / path
@@ -139,6 +140,7 @@ class Selection(unittest.TestCase):
             self.assertIn('would run python3 scripts/test-check-crate-architecture.py',
                           selected(['scripts/crate-architecture-policy.toml'], ['--base', 'HEAD^']))
             release_test = 'scripts/test-release-breakup-contracts.py'
+            self.assertIn(f'would run python3 {release_test}', selected(['crates/cas-factory-ops/build.rs']))
             output = selected(['cas-cli/build.rs'], ['--base', 'HEAD^'])
             self.assertIn(f'DEFERRED {release_test}', output)
             self.assertNotIn(f'would run python3 {release_test}', output)

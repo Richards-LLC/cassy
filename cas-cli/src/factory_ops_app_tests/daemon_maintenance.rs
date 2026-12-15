@@ -5,11 +5,13 @@
 use chrono::{Duration, Utc};
 
 use crate::daemon::{DaemonConfig, run_maintenance, run_once};
+use crate::test_env_guard::TestEnvGuard;
 
 #[test]
 fn test_maintenance_cycle_runs_pruning_and_checkpoint() {
     use tempfile::TempDir;
 
+    let _env = TestEnvGuard::temp_home();
     let temp = TempDir::new().unwrap();
     let cas_root = temp.path().to_path_buf();
 
@@ -42,6 +44,46 @@ fn test_maintenance_cycle_runs_pruning_and_checkpoint() {
     );
 }
 
+#[test]
+fn maintenance_leaves_other_registered_projects_untouched_in_unit_tests() {
+    use crate::artifacts::retention::host;
+    use crate::store::{init_cas_dir, known_repos};
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    let env = TestEnvGuard::temp_home();
+    known_repos::ensure_host_schema().unwrap();
+    let cas_root = init_cas_dir(&env.home().join("current")).unwrap();
+    let other = env.home().join("other");
+    let root = init_cas_dir(&other).unwrap();
+    fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'other'\n").unwrap();
+    known_repos::register_repo_strict(&other).unwrap();
+
+    let scratch = root.join("scratch/expired");
+    fs::create_dir_all(&scratch).unwrap();
+    let payload = scratch.join("inventory");
+    fs::write(&payload, b"keep").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(2 * 86400);
+    for path in [&payload, &scratch] {
+        fs::File::open(path).unwrap().set_times(fs::FileTimes::new().set_modified(old)).unwrap();
+    }
+    // Prove the other project is visible and eligible for deletion before the cycle.
+    let candidates = host::reclaimable_by_size(&cas_root, Duration::from_secs(20));
+    assert!(candidates.iter().any(|(path, _)| path == &scratch), "{candidates:?}");
+
+    run_once(&DaemonConfig {
+        cas_root,
+        process_observations: false,
+        consolidate_memories: false,
+        apply_decay: false,
+        index_bm25: false,
+        update_entity_summaries: false,
+        ..DaemonConfig::default()
+    }).unwrap();
+    assert_eq!(fs::read(payload).unwrap(), b"keep");
+    assert!(host::last_report().is_none());
+}
+
 /// cas-9d8a: the maintenance cycle runs prompt-queue retention on the same
 /// schedule as the dead-agent purge, with the default 7-day window, and a
 /// project can disable it with factory.prompt_retention_days = 0.
@@ -49,6 +91,7 @@ fn test_maintenance_cycle_runs_pruning_and_checkpoint() {
 fn maintenance_cycle_prunes_aged_terminal_prompts_with_the_dead_agent_purge_cas_9d8a() {
     use tempfile::TempDir;
 
+    let _env = TestEnvGuard::temp_home();
     let temp = TempDir::new().unwrap();
     let cas_root = temp.path().to_path_buf();
     let _store = crate::store::open_store(&cas_root).unwrap();
@@ -106,6 +149,7 @@ fn maintenance_cycle_prunes_aged_telemetry_events_without_auto_prune_cas_e193() 
     use cas_types::{Event, EventEntityType, EventType};
     use tempfile::TempDir;
 
+    let _env = TestEnvGuard::temp_home();
     let temp = TempDir::new().unwrap();
     let cas_root = temp.path().to_path_buf();
     let _store = crate::store::open_store(&cas_root).unwrap();
@@ -165,6 +209,7 @@ fn test_maintenance_archives_old_events() {
     use std::io::Read;
     use tempfile::TempDir;
 
+    let _env = TestEnvGuard::temp_home();
     let temp = TempDir::new().unwrap();
     let cas_root = init_cas_dir(temp.path()).unwrap();
     let event_store = open_event_store(&cas_root).unwrap();
@@ -238,6 +283,7 @@ fn test_maintenance_enforces_trace_archive_size_cap() {
     use cas_types::{Event, EventEntityType, EventType};
     use tempfile::TempDir;
 
+    let _env = TestEnvGuard::temp_home();
     let temp = TempDir::new().unwrap();
     let cas_root = init_cas_dir(temp.path()).unwrap();
     let event_store = open_event_store(&cas_root).unwrap();
@@ -277,7 +323,7 @@ fn test_maintenance_enforces_trace_archive_size_cap() {
 fn maintenance_retires_unpromoted_drafts_and_keeps_history() {
     use crate::store::{RuleStore, open_rule_store};
     use cas_types::{Rule, RuleStatus};
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut env = TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     env.set("CAS_ROOT", &root);
@@ -325,6 +371,7 @@ fn maintenance_keeps_named_account_codex_worker_with_live_env_identity() {
     use crate::store::{init_cas_dir, open_agent_store};
     use crate::bounded_process::Command;
 
+    let _env = TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().expect("temp CAS root");
     let cas_root = init_cas_dir(temp.path()).expect("initialize CAS root");
     let worker_name = format!("cas-66fd-live-{}", std::process::id());

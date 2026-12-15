@@ -2,17 +2,40 @@ use super::spawn_verification::enqueue_spawn_outcome_notice;
 
 #[test]
 fn spawn_binding_retries_one_wait_budget_miss_gh1640() {
-    let miss = || cas_store::wait_budget::budget_exhausted_store_error("shared SQLite connection held by another thread");
+    use super::spawn_verification::retry_once_on_contention;
+    use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    let queues = SqliteWorkerTaskQueueStore::open(&root).unwrap();
+    let request = crate::store::open_spawn_queue_store(&root).unwrap().enqueue_spawn_with_task_queue(
+        1, &["worker".into()], false, None, Some("session"), Some("first"),
+        None, None, &["first".into(), "second".into()],
+    ).unwrap();
+    let writer = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let _spent = cas_store::wait_budget::bound_waits_for(std::time::Duration::ZERO);
+    let mut attempts = 0;
+    retry_once_on_contention(|| {
+        attempts += 1;
+        let result = queues.bind_spawn(request, "session", "worker");
+        if attempts == 1 {
+            assert!(result.is_err(), "the competing transaction must block binding");
+            writer.execute_batch("ROLLBACK").unwrap();
+        }
+        result
+    }).unwrap();
+    assert_eq!(attempts, 2);
+    assert!(cas_store::wait_budget::wait_budget_exhausted());
+    let bound = queues.get("session", "worker").unwrap();
+    assert_eq!(bound.revision, 1);
+    assert_eq!(bound.current_task.as_deref(), Some("first"));
+    assert_eq!(bound.pending, ["second"]);
+
     let mut calls = 0;
-    let ok = super::spawn_verification::retry_once_on_wait_budget_miss(|| {
+    let err = retry_once_on_contention::<()>(|| {
         calls += 1;
-        if calls == 1 { Err(miss()) } else { Ok(calls) }
-    });
-    assert_eq!((ok.unwrap(), calls), (2, 2));
-    let mut calls = 0;
-    let err = super::spawn_verification::retry_once_on_wait_budget_miss::<()>(|| {
-        calls += 1;
-        Err(miss())
+        Err(cas_store::wait_budget::budget_exhausted_store_error("shared SQLite connection held by another thread"))
     });
     assert!(err.is_err());
     assert_eq!(calls, 2, "only one retry");

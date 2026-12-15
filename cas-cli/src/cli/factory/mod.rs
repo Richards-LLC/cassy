@@ -2301,7 +2301,7 @@ mod tests {
         let now = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_5"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_5_xhigh"], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Unavailable,
                 now,
@@ -2309,7 +2309,7 @@ mod tests {
             .with_reason("Claude Opus account unavailable"),
         );
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_fable_high"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes["claude_fable_5_2_medium"], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Available,
                 now,
@@ -2325,8 +2325,8 @@ mod tests {
             &snapshot,
         )
         .expect("supervisor fallback should resolve");
-        assert_eq!(specs[0].model.as_deref(), Some("claude-fable-5-1"));
-        assert_eq!(specs[0].effort, Some(cas_mux::Effort::High));
+        assert_eq!(specs[0].model.as_deref(), Some("claude-fable-5-2"));
+        assert_eq!(specs[0].effort, Some(cas_mux::Effort::Medium));
     }
 
     // EPIC cas-8888 (cas-964a, Phase 3): resolve_cli_choice's Grok arm.
@@ -2915,15 +2915,13 @@ mod workflow_bindings {
     use cas_types::{Agent, Task, Verification, VerificationDispatch, WorkTarget};
 
     use crate::factory_autostaff;
-    use crate::factory_binary_skew::{
-        BinarySkewHooks, BuildIdentity, ServingState, SupervisorMetadata,
-    };
+    use crate::factory_binary_skew::{BinarySkewHooks, ServingState};
     use crate::factory_candidate_queue;
     use crate::factory_delivery_wake::{
         CiRunEvidence, CloseObservation, DeliveryCiRun, DeliveryReconciler, DeliveryWakeHooks,
         GitProbe,
     };
-    use crate::factory_session_scope::{self, SessionScopeHooks, WorkerHost};
+    use crate::factory_session_scope::{self, SessionScopeHooks};
     use crate::factory_standby;
     use crate::mcp::tools::core::task::{
         self,
@@ -3161,22 +3159,6 @@ mod workflow_bindings {
         }
     }
 
-    impl SupervisorMetadata for SessionMetadata {
-        #[cfg(target_os = "linux")]
-        fn daemon_process(&self) -> Option<(u32, u64)> {
-            self.daemon_pid_starttime
-                .map(|stamp| (self.daemon_pid, stamp))
-        }
-
-        fn daemon_build_hash(&self) -> Option<&str> {
-            self.daemon_build_hash.as_deref()
-        }
-
-        fn supervisor_launch(&self) -> Option<BuildIdentity> {
-            self.supervisor_launch.clone()
-        }
-    }
-
     impl SessionScopeHooks for Host {
         fn decode_metadata(
             &self,
@@ -3187,30 +3169,6 @@ mod workflow_bindings {
 
         fn valid_session_name(&self, session: &str) -> bool {
             ui::valid_session_name(session)
-        }
-    }
-
-    impl factory_session_scope::SessionMetadata for SessionMetadata {
-        fn worker_host(&self) -> Option<&WorkerHost> {
-            self.worker_host.as_ref()
-        }
-        fn project_dir(&self) -> Option<&str> {
-            self.project_dir.as_deref()
-        }
-        fn name(&self) -> &str {
-            &self.name
-        }
-        fn daemon_pid(&self) -> u32 {
-            self.daemon_pid
-        }
-        fn daemon_pid_starttime(&self) -> Option<u64> {
-            self.daemon_pid_starttime
-        }
-        fn daemon_identity_is_live(&self) -> bool {
-            ui::daemon_identity_is_live(self)
-        }
-        fn supervisor_name(&self) -> &str {
-            &self.supervisor.name
         }
     }
 
@@ -3237,7 +3195,12 @@ mod workflow_bindings {
     }
 
     impl factory_autostaff::AutostaffHooks for crate::ops::delivery_host::Host {
-        fn spawner(&self, root: &Path, session: &str) -> Box<dyn factory_autostaff::WorkerSpawner> {
+        fn spawner(
+            &self,
+            _pass: &factory_autostaff::PolicyPass,
+            root: &Path,
+            session: &str,
+        ) -> Box<dyn factory_autostaff::WorkerSpawner> {
             let core = CasCore::with_daemon(root.to_path_buf(), None, None);
             let service = CasService::new(
                 core,
@@ -3266,21 +3229,6 @@ mod workflow_bindings {
     }
 
     impl factory_standby::StandbyResumer for crate::ops::delivery_host::Host {
-        fn resume_as_operator(&self, root: &Path, session: &str) -> factory_standby::ResumeFuture<'_> {
-            let (root, session) = (root.to_path_buf(), session.to_owned());
-            Box::pin(async move {
-                let ctx = crate::ops::fleet::FleetContext::operator(&session);
-                let core = CasCore::with_daemon(root, None, None);
-                CasService::new(
-                    core,
-                    #[cfg(feature = "mcp-proxy")]
-                    None,
-                )
-                .standby_resume(&ctx, &session, None)
-                .await
-            })
-        }
-
         fn resume_from_env(&self, root: PathBuf, session: &str) -> factory_standby::ResumeFuture<'_> {
             let session = session.to_owned();
             Box::pin(async move {

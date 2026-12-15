@@ -220,8 +220,8 @@ pub mod ui;
 pub use cas_factory_ops::worktree;
 
 pub use ops::{
-    ensure_delivery_host_installed, ensure_hooks_host_installed, install_factory_ops_host,
-    install_workflow_host,
+    ensure_delivery_host_installed, ensure_hooks_host_installed,
+    ensure_hub_and_mcp_hosts_installed, install_factory_ops_host, install_workflow_host,
 };
 
 /// Tests that drive `cas_delivery` through this application host.

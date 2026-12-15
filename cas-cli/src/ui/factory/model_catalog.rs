@@ -4,8 +4,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use cas_mux::SupervisorCli;
-use chrono::{DateTime, Utc};
-use serde::Serialize;
+pub use cas_delivery::factory_wire::model_catalog::{ModelList, ModelOption, ModelSpeed};
+use chrono::Utc;
 use serde_json::Value;
 
 pub(super) trait ModelSource {
@@ -16,30 +16,6 @@ const EFFORT_ORDER: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "m
 const AGY_REFRESH: Duration = Duration::from_secs(600);
 const AGY_RETRY: Duration = Duration::from_secs(60);
 const REGISTRY_SOURCE: &str = "Cassy lane registry";
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ModelSpeed {
-    pub id: String,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ModelOption {
-    pub id: String,
-    pub label: String,
-    #[serde(skip)]
-    pub group: String,
-    pub efforts: Vec<String>,
-    pub speeds: Vec<ModelSpeed>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelList {
-    pub models: Vec<ModelOption>,
-    pub source: &'static str,
-    pub read_at: DateTime<Utc>,
-    pub stale: bool,
-}
 
 struct Entry {
     list: Option<ModelList>,
@@ -277,7 +253,7 @@ mod tests {
         assert_eq!(ids(&grok_list), [("grok-4.5", owned(&["low", "high"]).as_slice())]);
         let claude_list = model_list(SupervisorCli::Claude, None).unwrap();
         let claude_ids: Vec<_> = claude_list.models.iter().map(|model| model.id.as_str()).collect();
-        assert!(claude_ids.contains(&"claude-sonnet-5-5") && claude_ids.contains(&"claude-fable-5-2[1m]"), "{claude_ids:?}");
+        assert!(claude_ids.contains(&"claude-fable-5-2") && claude_ids.contains(&"claude-fable-5-2[1m]"), "{claude_ids:?}");
         assert!(!claude_ids.iter().any(|id| id.contains("haiku")));
         assert_eq!(claude_list.models.iter().find(|model| model.id == "claude-opus-5-5").unwrap().label, "Opus 5.5");
 

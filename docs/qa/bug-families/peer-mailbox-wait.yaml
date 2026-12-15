@@ -1,4 +1,0 @@
-title: Cloud peer mail waits for the next daemon poll
-statement: A held claim admits new mail promptly while local work and mailbox maintenance continue. Older endpoints retain the normal polling cadence.
-tasks: [cas-62de]
-journeys: [FACTORY-SUPERVISE]

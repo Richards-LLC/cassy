@@ -11,7 +11,7 @@ use crate::capability::{BinaryObservation, probe_harness};
 
 #[cfg(unix)]
 #[test]
-fn codex_registered_accounts_enable_standard_lane_cas_cba9() {
+fn codex_registered_accounts_enable_light_lane_cas_cba9() {
     use std::os::unix::fs::PermissionsExt;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let bin = env.home().join("bin");
@@ -36,7 +36,7 @@ fi
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "delivery_app_tests::capability::codex_registered_accounts_enable_standard_lane_cas_cba9",
+                "delivery_app_tests::capability::codex_registered_accounts_enable_light_lane_cas_cba9",
                 "--nocapture",
             ])
             .env("PATH", &bin)
@@ -46,7 +46,7 @@ fi
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         crate::test_child::assert_passed(
             &String::from_utf8_lossy(&output.stdout),
-            "delivery_app_tests::capability::codex_registered_accounts_enable_standard_lane_cas_cba9",
+            "delivery_app_tests::capability::codex_registered_accounts_enable_light_lane_cas_cba9",
         );
         return;
     }
@@ -67,7 +67,7 @@ fi
         let mut snapshot = CapabilitySnapshot::default();
         let (identity, evidence) = probe_harness(
             Harness::CodexCli,
-            &registry.recipes["codex_sol_6_2"].model,
+            &registry.recipes["codex_sol_6_2_medium"].model,
             None,
             &BinaryObservation::Observed("fixture".into()),
             None,
@@ -87,7 +87,7 @@ fi
         }
         snapshot.record(identity, evidence);
         assert_eq!(
-            cas_factory::resolve_lane("standard", &snapshot).is_ok(),
+            cas_factory::resolve_lane("light", &snapshot).is_ok(),
             authenticated
         );
         if explicit {

@@ -137,7 +137,7 @@ pub(crate) fn collect_runtime_receipt(
     let boot_prerequisites = boot_prerequisites(home);
     RuntimeReceipt {
         schema_version: 1,
-        binary_version: env!("CARGO_PKG_VERSION"),
+        binary_version: cas_types::CAS_VERSION,
         probe_window_started_at: probe_window_started_at.to_rfc3339(),
         observed_at: chrono::Utc::now().to_rfc3339(),
         collection_duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,

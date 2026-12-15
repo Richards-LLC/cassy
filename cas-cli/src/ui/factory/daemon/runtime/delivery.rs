@@ -915,6 +915,14 @@ pub(crate) trait DeliveryHost {
 
     fn operator_stamp(attribution: &MessageAttribution) -> cas_store::OperatorStamp;
 
+    /// Resume `session` from standby with operator authority. Only the
+    /// Commander dispatch calls this, for the live send the hub relay just
+    /// verified, so no stored row or notification id can authorize a resume.
+    fn resume_standby_as_operator(
+        cas_dir: &Path,
+        session: &str,
+    ) -> crate::factory_standby::ResumeFuture<'static>;
+
     #[cfg(test)]
     type BridgeStatus;
 
@@ -1176,7 +1184,7 @@ impl FactoryDaemon {
                     && in_reply_to.is_none()
                     && crate::factory_standby::active(self.app.cas_dir(), &self.session_name)
                 {
-                    match crate::factory_standby::resume_for_commander(self.app.cas_dir(), &self.session_name).await {
+                    match DaemonHost::resume_standby_as_operator(self.app.cas_dir(), &self.session_name).await {
                         Ok(report) => tracing::info!(target: "cas::commander", %report),
                         Err(error) => tracing::warn!(target: "cas::commander", session = %self.session_name, %error, "Commander could not resume standby"),
                     }

@@ -17,14 +17,17 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-pub use crate::host::Application;
+use crate::host::Application;
 
 /// The resume [`StandbyResumer`] runs: the report, or the MCP error.
 pub type ResumeFuture<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, rmcp::ErrorData>> + Send + 'a>>;
 
+/// The supervisor hook's resume. It runs with the caller's own fleet context,
+/// so this crate holds no operator resume: only the factory daemon resumes
+/// with operator authority, for the live Commander send its hub relay just
+/// verified.
 pub trait StandbyResumer {
-    fn resume_as_operator(&self, root: &Path, session: &str) -> ResumeFuture<'_>;
     fn resume_from_env(&self, root: PathBuf, session: &str) -> ResumeFuture<'_>;
 }
 
@@ -103,11 +106,6 @@ pub fn try_resume_lock(cas_root: &Path, session: &str) -> io::Result<Option<File
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-/// Resume the session owned by the daemon that accepted the verified send.
-pub async fn resume_for_commander(cas_root: &Path, session: &str) -> Result<String, rmcp::ErrorData> {
-    Application.resume_as_operator(cas_root, session).await
 }
 
 /// The supervisor's current handoff, the one resume tells it to reload.

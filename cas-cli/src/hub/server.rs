@@ -820,7 +820,7 @@ async fn machine<R: SessionReadModel>(
         Json(MachineResponse {
             schema_version: super::HUB_SCHEMA_VERSION,
             machine_id: state.machine.id,
-            version: env!("CARGO_PKG_VERSION"),
+            version: cas_types::CAS_VERSION,
             installed_version,
             capabilities: &[
                 "session_index",

@@ -426,9 +426,8 @@ impl CasService {
     pub(in crate::mcp::tools::service) async fn system_version(
         &self,
     ) -> Result<CallToolResult, McpError> {
-        let version = env!("CARGO_PKG_VERSION");
-        let git_hash = option_env!("CAS_GIT_HASH").unwrap_or("unknown");
-        let build_date = option_env!("CAS_BUILD_DATE").unwrap_or("unknown");
+        let version = cas_types::CAS_VERSION;
+        let (git_hash, build_date) = cas_factory_ops::host::host().build_identity();
 
         let response = serde_json::json!({
             "version": version,
@@ -734,7 +733,7 @@ impl CasService {
             })?;
         let fingerprint_line = format!("{}\n", fingerprint.marker());
 
-        let version = env!("CARGO_PKG_VERSION");
+        let version = cas_types::CAS_VERSION;
         let os_info = std::env::consts::OS;
         let arch = std::env::consts::ARCH;
 

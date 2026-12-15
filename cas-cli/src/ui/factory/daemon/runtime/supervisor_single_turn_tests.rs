@@ -6,6 +6,11 @@ use crate::ui::factory::daemon::FactoryDaemon;
 use cas_store::SurfacingSource;
 use std::time::{Duration, Instant};
 
+pub(super) fn known_build_hash() -> Option<&'static str> {
+    let hash = crate::ui::factory::session::build_hash();
+    (hash != "unknown").then_some(hash)
+}
+
 /// GH #2264: successor mail can be polled after a transport job took its
 /// claim but before the control loop uses the returned selection.
 #[tokio::test(flavor = "current_thread")]
@@ -109,7 +114,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     agent.pid = Some(std::process::id());
     cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
     agents.update(&agent).unwrap();
-    let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
+    let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), known_build_hash());
     epoch.pid = Some(std::process::id().into());
     cas_store::SqliteHistoryStore::open(&cas).unwrap().record_epoch(&epoch).unwrap();
     let projects = dirs::home_dir().unwrap().join(".claude/projects/fixture");
@@ -1964,7 +1969,7 @@ async fn cas_9594c_operator_message_reaches_idle_supervisor_when_claims_outlast_
     cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
     agents.update(&agent).unwrap();
     let now = chrono::Utc::now();
-    let mut epoch = crate::history::epochs::current_daemon_epoch(&now.to_rfc3339(), option_env!("CAS_GIT_HASH"));
+    let mut epoch = crate::history::epochs::current_daemon_epoch(&now.to_rfc3339(), known_build_hash());
     epoch.pid = Some(std::process::id().into());
     use cas_store::HistoryStore;
     cas_store::SqliteHistoryStore::open(&cas).unwrap().record_epoch(&epoch).unwrap();

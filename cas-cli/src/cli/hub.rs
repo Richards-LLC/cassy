@@ -1710,6 +1710,14 @@ struct HubApplicationHost;
 
 static HUB_APPLICATION_HOST: HubApplicationHost = HubApplicationHost;
 
+/// Install this application as the hub's operations and bridge host.
+/// Loading the library already did on Linux and macOS.
+pub(crate) fn install_hub_application_host() {
+    use crate::hub::factory_hooks;
+    factory_hooks::install_ops_host(&HUB_APPLICATION_HOST);
+    factory_hooks::install_bridge_host(&HUB_APPLICATION_HOST);
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod hub_host_load_time_install {
     // The loader calls this before `main` and before any test thread.
@@ -1719,9 +1727,7 @@ mod hub_host_load_time_install {
     static INIT: extern "C" fn() = install;
 
     extern "C" fn install() {
-        use crate::hub::factory_hooks;
-        factory_hooks::install_ops_host(&super::HUB_APPLICATION_HOST);
-        factory_hooks::install_bridge_host(&super::HUB_APPLICATION_HOST);
+        super::install_hub_application_host();
     }
 }
 

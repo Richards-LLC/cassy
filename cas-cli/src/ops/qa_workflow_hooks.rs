@@ -1,14 +1,12 @@
-//! Bind QA workflows to factory sessions, delivery gates and Commander usage.
-use std::any::Any;
-use std::collections::{BTreeMap, HashSet};
+//! Bind QA workflows to factory sessions and delivery gates.
+use std::collections::HashSet;
 use std::path::Path;
 
 use cas_types::{Agent, Task, VerificationDispatch};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 
 use super::workflow_host::Host;
 use crate::hooks::handlers::handlers_events::{codemap, docs_freshness::Measurement};
-use crate::hub::usage;
 use crate::mcp::tools::core::task::{close_refusal, lifecycle};
 use crate::mcp::tools::service::{factory_ops, worker_liveness};
 use crate::qa_impact::io::ImpactHooks;
@@ -69,21 +67,6 @@ impl WalkHooks for Host {
             observed.state,
             Liveness::WaitingForInput | Liveness::AwaitingFirstPrompt
         )
-    }
-}
-
-impl cas_delivery::qa_traffic::TrafficHooks for crate::ops::delivery_host::Host {
-    fn journey_totals(
-        &self,
-        ledger: &dyn Any,
-        today: NaiveDate,
-        window_days: u32,
-    ) -> BTreeMap<String, u64> {
-        // `qa_traffic::report` passes on the hub ledger its caller read.
-        let ledger = ledger
-            .downcast_ref::<usage::UsageLedger>()
-            .expect("qa_traffic::report takes the hub usage ledger");
-        usage::journey_totals(ledger, today, window_days)
     }
 }
 

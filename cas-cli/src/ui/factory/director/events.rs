@@ -214,31 +214,7 @@ pub(crate) fn merge_target_for_task(data: &DirectorData, task: &TaskSummary) -> 
     })
 }
 
-/// Persistable per-factory-session accounting for supervisor stalls.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct SupervisorStallTracker {
-    /// Completed time spent under the full detector predicate.
-    #[serde(default)]
-    pub actionable_idle_secs: u64,
-    /// Start of the currently-active detector predicate, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actionable_idle_started_at: Option<DateTime<Utc>>,
-    /// Last wake accepted for delivery in this session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_wake_at: Option<DateTime<Utc>>,
-    /// Last supervisor activity timestamp consumed by the detector. A newer
-    /// tool call starts a fresh actionable-idle span even when the same item
-    /// remains actionable in the next snapshot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_supervisor_activity_at: Option<DateTime<Utc>>,
-    /// Stable key of the wake-once state most recently delivered: a merged
-    /// delivery or an idle factory's ready-task set. A changed anchor or set
-    /// may wake after the rate limit, while an unchanged one must not refire
-    /// the same demand every ten minutes. A due release verdict shares this
-    /// one-wake record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_merged_close_blocked_key: Option<String>,
-}
+pub use cas_delivery::factory_wire::session::SupervisorStallTracker;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SupervisorStallObservation {
@@ -249,11 +225,24 @@ pub(crate) struct SupervisorStallObservation {
     pub operator_page_episode: Option<DateTime<Utc>>,
 }
 
-impl SupervisorStallTracker {
+pub(crate) trait SupervisorStallDetector {
+    fn observe(
+        &mut self,
+        actionable: Option<SupervisorActionableState>,
+        last_supervisor_mcp_call_at: Option<DateTime<Utc>>,
+        covering_reminder: bool,
+        now: DateTime<Utc>,
+        stall_after_secs: u64,
+    ) -> SupervisorStallObservation;
+
+    fn release_undelivered_idle_wake(&mut self) -> bool;
+}
+
+impl SupervisorStallDetector for SupervisorStallTracker {
     /// Advance one detector sample. The metric counts only while the complete
     /// predicate is true: eligible work and no covering reminder. A wake also
     /// requires supervisor silence and a full observed actionable interval.
-    pub(crate) fn observe(
+    fn observe(
         &mut self,
         actionable: Option<SupervisorActionableState>,
         last_supervisor_mcp_call_at: Option<DateTime<Utc>>,
@@ -337,7 +326,7 @@ impl SupervisorStallTracker {
     /// worker slot, a supervisor that acted first). Only a delivered wake
     /// keeps its ready-set key, so forget it: the same set wakes again one
     /// refire interval after the dropped wake. Returns whether a key was held.
-    pub(crate) fn release_undelivered_idle_wake(&mut self) -> bool {
+    fn release_undelivered_idle_wake(&mut self) -> bool {
         let idle_key = self
             .last_merged_close_blocked_key
             .as_deref()
@@ -346,16 +335,6 @@ impl SupervisorStallTracker {
             self.last_merged_close_blocked_key = None;
         }
         idle_key
-    }
-
-    pub fn actionable_idle_minutes_at(&self, now: DateTime<Utc>) -> u64 {
-        self.actionable_idle_secs
-            .saturating_add(
-                self.actionable_idle_started_at
-                    .map(|started_at| (now - started_at).num_seconds().max(0) as u64)
-                    .unwrap_or(0),
-            )
-            / 60
     }
 }
 

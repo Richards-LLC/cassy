@@ -3,7 +3,7 @@ use crate::ui::factory::daemon::mcp_hooks::MCP;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+pub(crate) use cas_delivery::factory_wire::supervisor_commands::{Birth, SavedRecord};
 use crate::store::supervisor_commands as durable;
 use crate::ui::factory::{MessageAttribution, DaemonMessage};
 use crate::ui::factory::model_catalog::{ModelOption, model_list};
@@ -113,41 +113,14 @@ struct Record {
     reload_restart: bool,
 }
 
-/// A daemon process: same-PID reexec keeps both fields; a new launch under a
-/// reused session and supervisor name does not.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
-pub(crate) struct Birth { pub(crate) daemon_pid: u32, pub(crate) daemon_pid_starttime: Option<u64> }
-impl Birth {
-    pub(crate) fn of(metadata: &crate::ui::factory::SessionMetadata) -> Self {
-        Birth { daemon_pid: metadata.daemon_pid, daemon_pid_starttime: metadata.daemon_pid_starttime }
-    }
-    fn current() -> Self {
-        static CURRENT: std::sync::OnceLock<Birth> = std::sync::OnceLock::new();
-        *CURRENT.get_or_init(|| {
-            let daemon_pid = std::process::id();
-            Birth { daemon_pid, daemon_pid_starttime: cas_runtime::process_liveness::read_pid_starttime(daemon_pid) }
-        })
-    }
-    /// A missing start time cannot tell a reused PID apart, so it never matches.
-    pub(crate) fn matches(&self, other: &Birth) -> bool {
-        self.daemon_pid_starttime.is_some() && self == other
-    }
-    fn is_current(&self) -> bool { self.matches(&Self::current()) }
+fn current_birth() -> Birth {
+    static CURRENT: std::sync::OnceLock<Birth> = std::sync::OnceLock::new();
+    *CURRENT.get_or_init(|| {
+        let daemon_pid = std::process::id();
+        Birth { daemon_pid, daemon_pid_starttime: cas_runtime::process_liveness::read_pid_starttime(daemon_pid) }
+    })
 }
 
-/// One stored command receipt. The hub reads the same shape after teardown.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct SavedRecord {
-    pub(crate) receipt: Receipt,
-    at: DateTime<Utc>,
-    before: String,
-    before_command: String,
-    reload_before: Option<u32>,
-    pub(crate) birth: Birth,
-    /// A panel walk was in flight, so a restarted daemon closes the panel if it is still up.
-    #[serde(default)]
-    panel: bool,
-}
 impl Record {
     fn saved(&self) -> anyhow::Result<serde_json::Value> {
         Ok(serde_json::to_value(SavedRecord { receipt: self.receipt.clone(), at: self.at,
@@ -221,7 +194,7 @@ impl FactoryDaemon {
                 Err(error) => { tracing::warn!(%error, "skipping unreadable Commander command receipt"); continue; },
             };
             // Another daemon's queue ended with it; never type it into this one.
-            if saved.receipt.phase == Phase::Queued && !saved.birth.is_current() {
+            if saved.receipt.phase == Phase::Queued && !saved.birth.matches(&current_birth()) {
                 saved.receipt.phase = Phase::Refused;
                 saved.receipt.detail = "Command not sent: its factory session ended before it could be typed.".into();
                 saved.at = Utc::now();
@@ -1123,7 +1096,7 @@ impl FactoryDaemon {
     fn record_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>, phase: Phase, detail: String) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
-        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: Birth::current(), shell: None, menu: None, reload_restart: false };
+        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: current_birth(), shell: None, menu: None, reload_restart: false };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
         self.supervisor_commands.records.insert(owner.clone(), record);
         if queued {
@@ -1271,10 +1244,10 @@ impl FactoryDaemon {
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
             let receipt = Receipt { device_id: device.to_owned(), client_ref: client_ref.clone(), command: *command, phase: Phase::Submitted,
                 detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false };
-            let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: Birth::current(), panel: false })?;
+            let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: current_birth(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
             let write = pane.inject_prompt_tracked(&text)?;
-            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: Birth::current(), shell: shell_input, menu: None, reload_restart: false });
+            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: current_birth(), shell: shell_input, menu: None, reload_restart: false });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
         anyhow::ensure!(self.supervisor_commands.records.contains_key(&owner), "The original command receipt is unavailable. Do not resend an uncertain command.");
@@ -1434,6 +1407,7 @@ impl FactoryDaemon {
 #[cfg(test)]
 mod tests {
     use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
+    use super::super::supervisor_single_turn_tests::known_build_hash;
     use super::*;
 
     #[test]
@@ -1489,7 +1463,7 @@ mod tests {
         agent.pid = Some(pid);
         cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, pid);
         store.update(&agent).unwrap();
-        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
+        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), known_build_hash());
         epoch.pid = Some(pid.into()); epoch.version = version.map(str::to_owned);
         cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch).unwrap();
     }
@@ -1594,7 +1568,7 @@ mod tests {
         // cas-8c4f: proof is the installed build, so the fixture names one.
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
         // The fixture servers record this test binary's own build hash.
-        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
         let command: Command = serde_json::from_str("\"mcp\"").unwrap();
         let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
         for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
@@ -1728,7 +1702,7 @@ mod tests {
                 other.execute_batch("COMMIT").unwrap();
             });
             release.recv().unwrap();
-            let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
+            let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), known_build_hash());
             epoch.pid = Some(replacement.0.id().into()); epoch.version = Some("9.99.2".into());
             let _ = cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch);
             writer.join().unwrap();
@@ -1856,7 +1830,7 @@ mod tests {
         if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
-        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Claude).await;
         let name = daemon.app.supervisor_name().to_owned();
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();

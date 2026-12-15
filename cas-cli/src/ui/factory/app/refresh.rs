@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::factory::director::SupervisorStallDetector;
 
 impl FactoryApp {
     pub(super) fn filter_director_agents_to_current_session(&mut self) {

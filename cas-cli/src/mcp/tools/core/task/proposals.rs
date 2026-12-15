@@ -215,6 +215,7 @@ impl CasCore {
             "proof_targets": proof_targets,
         });
         let client_request_id = validate_proposal_attempt_id(proposal_attempt_id)?;
+        let (client_build, _) = cas_factory_ops::host::host().build_identity();
         let request = CreateTaskProposalRequest {
             client_request_id,
             origin_project_canonical_id: origin_project,
@@ -226,8 +227,8 @@ impl CasCore {
             origin_agent_id: agent.id.clone(),
             origin_agent_name: Some(agent.name.clone()),
             origin_agent_role: agent.role.to_string(),
-            client_version: env!("CARGO_PKG_VERSION").to_string(),
-            client_build: option_env!("CAS_GIT_HASH").unwrap_or("unknown").to_string(),
+            client_version: cas_types::CAS_VERSION.to_string(),
+            client_build: client_build.to_string(),
             task,
             blocks_origin_task_id: blocks_origin_task_id.map(ToString::to_string),
         };

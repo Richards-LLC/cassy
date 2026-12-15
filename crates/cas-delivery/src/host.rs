@@ -24,7 +24,6 @@ pub trait DeliveryHost:
     + crate::peer_ask_gate::PeerAskHooks
     + crate::pending_delivery::DeliveryHooks
     + crate::pinned_lane::LaneRepository
-    + crate::qa_traffic::TrafficHooks
     + crate::retrieval_eval::RetrievalHooks
     + crate::rule_refs::SpawnBrief
     + crate::sentry::SentryHooks
@@ -34,9 +33,10 @@ pub trait DeliveryHost:
 }
 
 /// The installed application. Each module's `Application` is this handle;
-/// method calls on it reach the host's hooks.
+/// method calls on it reach the host's hooks. It stays inside this crate,
+/// so only the delivery module that owns a hook calls it, after its checks.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Application;
+pub(crate) struct Application;
 
 impl std::ops::Deref for Application {
     type Target = dyn DeliveryHost;
@@ -59,7 +59,7 @@ pub fn install(host: &'static dyn DeliveryHost) {
 ///
 /// When no host is installed: a `cas_delivery` unit test reached an
 /// application service.
-pub fn host() -> &'static dyn DeliveryHost {
+pub(crate) fn host() -> &'static dyn DeliveryHost {
     match HOST.get() {
         Some(host) => *host,
         None => panic!(

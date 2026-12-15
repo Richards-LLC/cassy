@@ -103,7 +103,7 @@ pub(crate) fn record(
         factory_session: factory_session.to_string(),
         pid,
         pid_starttime: cas_runtime::process_liveness::read_pid_starttime(pid),
-        build: option_env!("CAS_GIT_HASH").unwrap_or("unknown").to_string(),
+        build: crate::ui::factory::session::build_hash().to_string(),
         started_at: Utc::now(),
         wake_enabled_at_start,
         consumer_id: consumer_id.map(str::to_owned),

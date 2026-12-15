@@ -168,6 +168,8 @@ pub use protocol::{
     WorkChangedFile, WorkChangedFiles, WorkLineCounts, daemon_capabilities, valid_secret_name,
 };
 pub use renderer::{FactoryViewMode, MissionControlFocus};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use session::session_fixtures;
 pub use session::{
     SessionInfo, SessionManager, SessionEndOutcome, create_metadata, daemon_log_path, daemon_trace_log_path,
     generate_session_name, metadata_path, panic_log_path, provisioner_pin_path, session_log_dir,

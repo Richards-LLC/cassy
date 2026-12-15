@@ -19,6 +19,8 @@ pub(crate) mod probe_comm;
 mod queries;
 pub(crate) mod reexec;
 mod remote_attach;
+#[cfg(test)]
+mod session_tests;
 // cas-728b: pub(crate) (not private) so the director's stall-detection
 // confirmation step (ui/factory/director/events.rs) can call
 // resolve_worker/transcript_mtime_age directly — the same transcript-mtime

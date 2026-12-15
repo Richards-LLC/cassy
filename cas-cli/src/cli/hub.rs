@@ -10,11 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bridge::server::session;
-use crate::bridge::server::types::StatusJson;
 use crate::cli::Cli;
 use crate::config::{Config, HubTransportMode};
 use crate::hub::factory_hooks::{
-    Application, FleetOperation, FleetOperationError, HubBridgeHooks, HubOpsHooks,
+    FleetOperation, FleetOperationError, HostFuture, HubBridgeHooks, HubOpsHooks,
 };
 use crate::hub::{
     AuthStore, DEFAULT_HUB_PORT, HubLockHolder, HubProcessRecord, HubRuntimePaths,
@@ -1707,25 +1706,56 @@ fn actual_serve_target(handlers: &[(String, String)]) -> Option<String> {
     })
 }
 
-impl HubOpsHooks for Application {
-    async fn run_fleet_operation(
+struct HubApplicationHost;
+
+static HUB_APPLICATION_HOST: HubApplicationHost = HubApplicationHost;
+
+/// Install this application as the hub's operations and bridge host.
+/// Loading the library already did on Linux and macOS.
+pub(crate) fn install_hub_application_host() {
+    use crate::hub::factory_hooks;
+    factory_hooks::install_ops_host(&HUB_APPLICATION_HOST);
+    factory_hooks::install_bridge_host(&HUB_APPLICATION_HOST);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod hub_host_load_time_install {
+    // The loader calls this before `main` and before any test thread.
+    #[used]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+    static INIT: extern "C" fn() = install;
+
+    extern "C" fn install() {
+        super::install_hub_application_host();
+    }
+}
+
+impl HubOpsHooks for HubApplicationHost {
+    fn run_fleet_operation(
+        &self,
         cas_dir: PathBuf,
         session: String,
         operation: FleetOperation,
         expected: Value,
         attribution: MessageAttribution,
-    ) -> Result<Value, FleetOperationError> {
-        run_fleet_operation(cas_dir, session, operation, expected, attribution)
-            .await
-            .map_err(|error| match error {
-                fleet::OperationError::Stale(current) => FleetOperationError::Stale(current),
-                fleet::OperationError::NotFound(detail) => FleetOperationError::NotFound(detail),
-                fleet::OperationError::Invalid(detail) => FleetOperationError::Invalid(detail),
-                fleet::OperationError::Failed(detail) => FleetOperationError::Failed(detail),
-            })
+    ) -> HostFuture<'static, Result<Value, FleetOperationError>> {
+        Box::pin(async move {
+            run_fleet_operation(cas_dir, session, operation, expected, attribution)
+                .await
+                .map_err(|error| match error {
+                    fleet::OperationError::Stale(current) => FleetOperationError::Stale(current),
+                    fleet::OperationError::NotFound(detail) => {
+                        FleetOperationError::NotFound(detail)
+                    }
+                    fleet::OperationError::Invalid(detail) => FleetOperationError::Invalid(detail),
+                    fleet::OperationError::Failed(detail) => FleetOperationError::Failed(detail),
+                })
+        })
     }
 
     fn enqueue_supervisor_receipt(
+        &self,
         cas_dir: &Path,
         session: &str,
         text: &str,
@@ -1747,6 +1777,7 @@ impl HubOpsHooks for Application {
 
     #[cfg(test)]
     fn request_merge_text(
+        &self,
         task_id: &str,
         title: &str,
         branch: Option<&str>,
@@ -1756,23 +1787,22 @@ impl HubOpsHooks for Application {
     }
 
     #[cfg(test)]
-    fn pinned_epic(session: &str) -> Option<String> {
+    fn pinned_epic(&self, session: &str) -> Option<String> {
         fleet::pinned_epic(session)
     }
 }
 
-impl HubBridgeHooks for Application {
-    type SessionStatus = StatusJson;
-
-    fn session_project_root(name: &str) -> Result<PathBuf> {
+impl HubBridgeHooks for HubApplicationHost {
+    fn session_project_root(&self, name: &str) -> Result<PathBuf> {
         let session = session::resolve_session_by_name(name)?;
         session::cas_root_for_session_with_fallback(&session, None)
     }
 
-    fn session_status(name: &str) -> Result<Self::SessionStatus> {
+    fn session_status(&self, name: &str) -> Result<Value> {
         let session = session::resolve_session_by_name(name)?;
         let root = session::cas_root_for_session_with_fallback(&session, None)?;
-        session::build_status_json(&session, &root, 20)
+        let status = session::build_status_json(&session, &root, 20)?;
+        Ok(serde_json::to_value(status)?)
     }
 }
 

@@ -1,7 +1,7 @@
 //! Reserve generated worker identities before task/queue binding. Names keep
 //! N1 (cas-dc08): no new worker shares another's `factory/` namespace. All Git and
 //! store reads run off the MCP executor, never on the daemon's render loop.
-use super::{Application, FactoryOpsUiHooks};
+use super::Application;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

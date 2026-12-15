@@ -540,7 +540,7 @@ pub(super) fn factory_provision_build_compatibility(
         Ok(raw) => raw,
         Err(_) => return FactoryProvisionBuildCheck::Skipped("session build metadata unavailable"),
     };
-    let metadata = match serde_json::from_str::<SessionMetadata>(&raw) {
+    let metadata = match Application::decode_session_metadata(&raw) {
         Ok(metadata) => metadata,
         Err(_) => return FactoryProvisionBuildCheck::Skipped("session build metadata invalid"),
     };

@@ -11,7 +11,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 use super::*;
-use super::factory_hooks::{HubFactoryTestHooks, TestSessionManager};
+use super::factory_hooks::{bridge_host, factory_test_host, ops_host};
 use super::factory_wire::{
     ClientMessage, DaemonMessage, PROTOCOL_VERSION, PaneBootstrap, PaneInfo, PaneKind,
     SessionState, WORK_EVENT_SCHEMA_VERSION, WorkEvent,
@@ -1216,9 +1216,9 @@ async fn end_session_writes_audit_row() {
 
     // cas-1ce3: names accepted by the CLI's real session registry must also
     // pass the hub's launch/attach validation and reach End session cleanup.
-    let manager = Application::session_manager();
+    let manager = factory_test_host().session_manager();
     for name in ["q", "q2", "build_dev.v1"] {
-        let metadata = Application::create_metadata(
+        let metadata = factory_test_host().create_metadata(
             name,
             i32::MAX as u32, // A dead PID: cleanup must never signal a real process.
             "supervisor",
@@ -1457,8 +1457,8 @@ fn cec1_session_end_projection_survives_cleanup_without_ending_a_replacement() {
         ("supervisor_account_dir".into(), account.to_string_lossy().into_owned()),
     ]);
     agents.register(&agent).unwrap();
-    let manager = Application::session_manager();
-    let mut metadata = Application::create_metadata("ended-session", std::process::id(), "supervisor-a", &[], None, project.to_str(), Some(4173));
+    let manager = factory_test_host().session_manager();
+    let mut metadata = factory_test_host().create_metadata("ended-session", std::process::id(), "supervisor-a", &[], None, project.to_str(), Some(4173));
     metadata.created_at = "2026-10-28T15:00:00Z".into();
     manager.save_metadata(&metadata).unwrap();
     let outcome = SessionEndOutcome {
@@ -1535,8 +1535,8 @@ mod retained_command_receipts {
     /// Record one birth of `name`. An orderly teardown keeps its end receipt
     /// and unlinks metadata while its PID still runs; a crash leaves metadata.
     fn birth(f: &Fixture, name: &str, pid: u32, starttime: Option<u64>, ended: bool) -> serde_json::Value {
-        let manager = Application::session_manager();
-        let mut metadata = Application::create_metadata(name, pid, "lead", &[], None, f.project.to_str(), None);
+        let manager = factory_test_host().session_manager();
+        let mut metadata = factory_test_host().create_metadata(name, pid, "lead", &[], None, f.project.to_str(), None);
         metadata.daemon_pid_starttime = starttime;
         manager.save_daemon_metadata(metadata, &f.root).unwrap();
         if ended {
@@ -1653,9 +1653,9 @@ mod retained_command_receipts {
         let earlier = birth(&f, "reused", dead_pid(), Some(7), true);
         command(&f, "reused", "cmd-earlier", "refused", earlier);
         let pid = std::process::id();
-        let mut replacement = Application::create_metadata("reused", pid, "lead-2", &[], None, f.project.to_str(), None);
+        let mut replacement = factory_test_host().create_metadata("reused", pid, "lead-2", &[], None, f.project.to_str(), None);
         replacement.daemon_pid_starttime = cas_runtime::server_signals::read_pid_starttime(pid);
-        Application::session_manager().save_daemon_metadata(replacement, &f.root).unwrap();
+        factory_test_host().session_manager().save_daemon_metadata(replacement, &f.root).unwrap();
         assert_eq!(get(&f, 0, "/v1/sessions/reused/commands/cmd-earlier").await.0, StatusCode::NOT_FOUND);
     }
 }

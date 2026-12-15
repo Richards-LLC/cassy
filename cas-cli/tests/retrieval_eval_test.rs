@@ -628,7 +628,7 @@ fn the_production_selector_is_hermetic_to_home_cas_and_cloud() {
 #[test]
 // pin: The retrieval evaluation procedure documents unreplicated inputs and its public rebaseline switch alongside runtime coverage.
 fn the_production_runner_documents_its_unreplicated_surface() {
-    let module = include_str!("../src/retrieval_eval.rs");
+    let module = include_str!("../../crates/cas-delivery/src/retrieval_eval.rs");
     for behavior in [
         "rule/skill/knowledge/agent stores",
         "host-constraints/cloud/mcp-tools sections",

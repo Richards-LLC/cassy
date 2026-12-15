@@ -1377,6 +1377,16 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-workflow/src/host.rs", "guard"),
     ("crates/cas-workflow/src/qa_batch/release_close.rs", "close gate"),
     ("crates/cas-workflow/src/factory_worker_check.rs", "guard"),
+    // The cas-delivery host every delivery hook goes through, and its handle.
+    ("cas-cli/src/ops/delivery_host.rs", "guard"),
+    ("crates/cas-delivery/src/host.rs", "guard"),
+    // Explicit peer merge holds.
+    ("crates/cas-delivery/src/peer_ask_gate.rs", "merge gate"),
+    // Phase outcomes and model proof bind close and merge; design review pauses staffing.
+    ("crates/cas-delivery/src/phase_outcome.rs", "close gate"),
+    ("crates/cas-delivery/src/model_eval.rs", "close gate"),
+    ("crates/cas-delivery/src/epic_design_review.rs", "guard"),
+    ("cas-cli/src/epic_design_review.rs", "guard"),
     (".claude/rules/", "rule"),
     // Git treats a directory pathspec and its sibling Rust file separately.
     ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", "close gate"),
@@ -1767,6 +1777,14 @@ mod tests {
             ("crates/cas-workflow/src/factory_worker_check.rs", Some("guard factory_worker_check")),
             ("crates/cas-workflow/src/account_selection.rs", None),
             ("cas-cli/src/ops/factory_ops_host.rs", Some("guard factory_ops_host")),
+            ("cas-cli/src/ops/delivery_host.rs", Some("guard delivery_host")),
+            ("crates/cas-delivery/src/host.rs", Some("guard host")),
+            ("crates/cas-delivery/src/peer_ask_gate.rs", Some("merge gate")),
+            ("crates/cas-delivery/src/phase_outcome.rs", Some("close gate")),
+            ("crates/cas-delivery/src/model_eval.rs", Some("close gate")),
+            ("crates/cas-delivery/src/epic_design_review.rs", Some("guard epic_design_review")),
+            ("cas-cli/src/epic_design_review.rs", Some("guard epic_design_review")),
+            ("crates/cas-delivery/src/epic_eta.rs", None),
             ("crates/cas-factory-ops/build.rs", Some("guard build")),
             ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),
             ("crates/cas-factory-ops/src/worktree/git/branch_ops.rs", None),

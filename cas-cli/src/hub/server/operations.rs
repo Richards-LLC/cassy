@@ -10,9 +10,7 @@ use super::{
     HubState, authorize, generic_not_found, internal_error, launch_error, unauthorized,
     unauthorized_for, valid_session_name, verified_attribution, with_cors,
 };
-use crate::hub::factory_hooks::{
-    Application, FleetOperation, FleetOperationError, HubFactoryHooks, HubOpsHooks,
-};
+use crate::hub::factory_hooks::{FleetOperation, FleetOperationError, factory_host, ops_host};
 use crate::hub::factory_wire::MessageAttribution;
 use crate::hub::{HubAction, Scope, SessionReadModel};
 
@@ -326,7 +324,7 @@ pub(super) async fn session_operation<R: SessionReadModel>(
     let attribution = verified_attribution(&context);
     let operation_session = session.clone();
     let expected = request.expected;
-    let outcome = Application::run_fleet_operation(
+    let outcome = ops_host().run_fleet_operation(
         cas_dir.clone(),
         operation_session,
         operation,
@@ -532,7 +530,7 @@ pub(super) async fn session_write_grant<R: SessionReadModel>(
         };
         // The receipt row in the conversation: a verified operator turn.
         let summary = format!("Write access {} for {}", if grant { "granted" } else { "revoked" }, request.task);
-        if let Ok(outcome) = Application::enqueue_supervisor_receipt(
+        if let Ok(outcome) = ops_host().enqueue_supervisor_receipt(
             &cas_dir,
             &blocking_session,
             &receipt,
@@ -541,7 +539,7 @@ pub(super) async fn session_write_grant<R: SessionReadModel>(
             &attribution,
         ) && matches!(outcome, cas_store::EnqueueOutcome::Created(_))
         {
-            Application::wake_daemon_after_enqueue(&cas_dir);
+            factory_host().wake_daemon_after_enqueue(&cas_dir);
         }
         Ok(body)
     })

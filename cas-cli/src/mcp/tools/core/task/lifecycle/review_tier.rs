@@ -100,6 +100,13 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.starts_with("crates/cas-factory-ops/src/gates/")
         || path == "crates/cas-factory-ops/src/worktree/git/porcelain.rs"
         || path == "cas-cli/src/ops/workflow_host.rs"
+        || path == "cas-cli/src/ops/delivery_host.rs"
+        || path == "crates/cas-delivery/src/host.rs"
+        || path == "crates/cas-delivery/src/peer_ask_gate.rs"
+        || path == "crates/cas-delivery/src/phase_outcome.rs"
+        || path == "crates/cas-delivery/src/model_eval.rs"
+        || path == "crates/cas-delivery/src/epic_design_review.rs"
+        || path == "cas-cli/src/epic_design_review.rs"
         || path == "crates/cas-workflow/src/host.rs"
         || path == "crates/cas-workflow/src/qa_batch/release_close.rs"
         || path == "crates/cas-workflow/src/factory_worker_check.rs"
@@ -230,6 +237,7 @@ mod tests {
             "cas-cli/src/mcp/tools/core/workflow/worktree_ops_extra/merge.rs",
             "cas-cli/src/cli/hub/server.rs",
             "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
+            "crates/cas-delivery/src/epic_eta.rs",
             "crates/cas-workflow/src/account_selection.rs",
             "cas-cli/src/builtins/skills/cas-worker.md",
             "AGENTS.md",
@@ -256,6 +264,13 @@ mod tests {
             "crates/cas-workflow/src/qa_batch/release_close.rs",
             "crates/cas-workflow/src/factory_worker_check.rs",
             "cas-cli/src/ops/factory_ops_host.rs",
+            "cas-cli/src/ops/delivery_host.rs",
+            "crates/cas-delivery/src/host.rs",
+            "crates/cas-delivery/src/peer_ask_gate.rs",
+            "crates/cas-delivery/src/phase_outcome.rs",
+            "crates/cas-delivery/src/model_eval.rs",
+            "crates/cas-delivery/src/epic_design_review.rs",
+            "cas-cli/src/epic_design_review.rs",
             "crates/cas-factory-ops/build.rs",
             "crates/cas-factory-ops/src/gates/declarations.rs",
             "crates/cas-factory-ops/src/worktree/git/porcelain.rs",

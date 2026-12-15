@@ -28,20 +28,100 @@ pub use service::CasService;
 /// Application bindings supplied by the factory host.
 pub(crate) struct Application;
 
-pub(crate) trait SupervisorBuildHooks {
-    fn supervisor_build(root: &std::path::Path, session: &str, name: &str) -> Option<String>;
+/// A host value the MCP layer carries back to the host without reading it.
+#[derive(Clone)]
+pub(crate) struct HostValue(std::sync::Arc<dyn std::any::Any + Send + Sync>);
+
+impl HostValue {
+    pub(crate) fn new<T: std::any::Any + Send + Sync>(value: T) -> Self {
+        Self(std::sync::Arc::new(value))
+    }
+
+    pub(crate) fn get<T: std::any::Any>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+}
+
+impl std::fmt::Debug for HostValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HostValue(..)")
+    }
+}
+
+pub(crate) trait SupervisorBuildHooks: Send + Sync {
+    fn supervisor_build(&self, root: &std::path::Path, session: &str, name: &str)
+    -> Option<String>;
+}
+
+static SUPERVISOR_BUILD_HOST: std::sync::OnceLock<&'static dyn SupervisorBuildHooks> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn install_supervisor_build_hooks(host: &'static dyn SupervisorBuildHooks) {
+    let _ = SUPERVISOR_BUILD_HOST.set(host);
+}
+
+impl Application {
+    pub(crate) fn supervisor_build(
+        root: &std::path::Path,
+        session: &str,
+        name: &str,
+    ) -> Option<String> {
+        SUPERVISOR_BUILD_HOST
+            .get()
+            .expect("Cassy supervisor build host is not installed")
+            .supervisor_build(root, session, name)
+    }
 }
 
 #[cfg(test)]
-pub(crate) trait FactoryTestHooks {
-    const WORKER_PRE_PUSH_HOOK: &'static str;
-    fn assert_blocker_wake(prompt: &cas_store::QueuedPrompt, name: &str);
-    fn assign_worker(root: &std::path::Path, task_id: &str, worker: &str);
+pub(crate) trait FactoryTestHooks: Send + Sync {
+    fn worker_pre_push_hook(&self) -> &'static str;
+    fn assert_blocker_wake(&self, prompt: &cas_store::QueuedPrompt, name: &str);
+    fn assign_worker(&self, root: &std::path::Path, task_id: &str, worker: &str);
     fn settle_shutdown(
+        &self,
         root: &std::path::Path,
         agents: &dyn cas_store::AgentStore,
         agent: &cas_types::Agent,
     ) -> usize;
+}
+
+#[cfg(test)]
+static FACTORY_TEST_HOST: std::sync::OnceLock<&'static dyn FactoryTestHooks> =
+    std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn install_factory_test_hooks(host: &'static dyn FactoryTestHooks) {
+    let _ = FACTORY_TEST_HOST.set(host);
+}
+
+#[cfg(test)]
+impl Application {
+    fn factory_test_host() -> &'static dyn FactoryTestHooks {
+        *FACTORY_TEST_HOST
+            .get()
+            .expect("Cassy factory test host is not installed")
+    }
+
+    pub(crate) fn worker_pre_push_hook() -> &'static str {
+        Self::factory_test_host().worker_pre_push_hook()
+    }
+
+    pub(crate) fn assert_blocker_wake(prompt: &cas_store::QueuedPrompt, name: &str) {
+        Self::factory_test_host().assert_blocker_wake(prompt, name);
+    }
+
+    pub(crate) fn assign_worker(root: &std::path::Path, task_id: &str, worker: &str) {
+        Self::factory_test_host().assign_worker(root, task_id, worker);
+    }
+
+    pub(crate) fn settle_shutdown(
+        root: &std::path::Path,
+        agents: &dyn cas_store::AgentStore,
+        agent: &cas_types::Agent,
+    ) -> usize {
+        Self::factory_test_host().settle_shutdown(root, agents, agent)
+    }
 }
 
 pub(crate) mod traffic_limits;

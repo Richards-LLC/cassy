@@ -1,4 +1,4 @@
-use super::subdir_test_hooks::TEST;
+use super::subdir_test_hooks::subdir_hooks;
 use super::{
     PaneWakeState, SILENCE_FOR_ACTIVE_RECIPIENT_WAKE, SILENCE_FOR_IDLE_RECIPIENT_WAKE,
     SupervisorWakeClass, ToolCallEvidence, WakeOutcome, WakeSender, is_exact_agent_name_match,
@@ -498,7 +498,7 @@ fn a_daemon_row_without_a_known_envelope_still_does_not_wake() {
 fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
-    let source = (TEST.awaiting_merge_source)(77);
+    let source = subdir_hooks().awaiting_merge_source(77);
 
     // Eligible, but the operator has an unsubmitted draft in the composer.
     let refused = FactoryDaemon::supervisor_wake_decision(
@@ -775,7 +775,7 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
         }).unwrap();
     }
     let name = daemon.app.supervisor_name().to_string();
-    let lifecycle = (TEST.awaiting_merge_source)(41);
+    let lifecycle = subdir_hooks().awaiting_merge_source(41);
     let denied = |sender: &WakeSender, source: &str, prompt: &str| {
         daemon.standby_denies(sender, source, prompt)
     };
@@ -886,7 +886,7 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
 fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
-    let source = (TEST.awaiting_merge_source)(41);
+    let source = subdir_hooks().awaiting_merge_source(41);
 
     assert!(
         FactoryDaemon::delivery_should_nudge_pane(
@@ -910,7 +910,7 @@ fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
 #[test]
 fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
     let now = chrono::Utc::now();
-    let source = (TEST.awaiting_merge_source)(44);
+    let source = subdir_hooks().awaiting_merge_source(44);
     let data = director_data_with(vec![agent_summary(
         "cosmic-bear-43",
         Some("cas-0290"), // supervisor owns the epic
@@ -1015,7 +1015,7 @@ fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
         "a caller-settable source must not by itself buy a PTY write into the supervisor pane"
     );
 
-    let fyi = (TEST.closed_source)(42);
+    let fyi = subdir_hooks().closed_source(42);
     assert!(
         !FactoryDaemon::delivery_should_nudge_pane(
             &data,
@@ -1037,7 +1037,7 @@ fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
 #[test]
 fn supervisor_wake_respects_every_pane_level_veto() {
     let now = chrono::Utc::now();
-    let source = (TEST.awaiting_merge_source)(43);
+    let source = subdir_hooks().awaiting_merge_source(43);
     let body = awaiting_merge_payload("cas-f02b");
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
 
@@ -1085,7 +1085,7 @@ fn supervisor_wake_respects_every_pane_level_veto() {
 /// not acquire wake bookkeeping (cas-1e7e2).
 #[test]
 fn the_throttle_only_covers_genuine_lifecycle_wake_rows() {
-    let wake_source = (TEST.awaiting_merge_source)(3109);
+    let wake_source = subdir_hooks().awaiting_merge_source(3109);
 
     assert!(
         FactoryDaemon::row_is_supervisor_wake(
@@ -1153,7 +1153,7 @@ fn worker_nudge_behavior_is_unchanged_by_the_supervisor_wake() {
 /// actually woken the supervisor.
 #[test]
 fn wake_rows_are_identifiable_for_retry_regardless_of_pane_state() {
-    let source = (TEST.awaiting_merge_source)(41);
+    let source = subdir_hooks().awaiting_merge_source(41);
     assert!(FactoryDaemon::row_is_supervisor_wake(
         &WakeSender::Daemon,
         "cosmic-bear-43",
@@ -1363,7 +1363,7 @@ fn a_recipient_with_unreadable_transcript_evidence_is_still_woken_when_parked() 
 fn a_supervisor_lifecycle_wake_survives_unreadable_transcript_evidence() {
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
-    let source = (TEST.awaiting_merge_source)(41);
+    let source = subdir_hooks().awaiting_merge_source(41);
 
     let decision = FactoryDaemon::delivery_wake_decision(
         &data,

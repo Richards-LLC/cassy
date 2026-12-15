@@ -107,7 +107,7 @@ pub fn worker_liveness_for_agent(
 /// freshest scoped dirty-file or HEAD commit age, using the same probe as
 /// is-wedged. Only this registered worker's checkout is read.
 /// `None` when the worker is unknown.
-pub(crate) fn worker_stall_evidence(
+pub fn worker_stall_evidence(
     cas_root: &std::path::Path,
     worker: &str,
     now: chrono::DateTime<chrono::Utc>,

@@ -7,7 +7,7 @@
 //! SQLite connections. `flock` locks belong to the open file description and
 //! SQLite locks to the connection, so the daemon code waits on them exactly
 //! as it waits on another process.
-use super::test_mcp_hooks::TEST_HOOKS;
+use super::test_mcp_hooks::test_hooks;
 use super::super::imports::*;
 use crate::ui::factory::app::task_dialog_load::TaskDialogLoad;
 use cas_store::wait_budget;
@@ -497,7 +497,7 @@ fn flv2_no_blocking_call_on_lanes() {
             }
         }),
         (BlockingKind::Transcript, &|| {
-            let _ = (TEST_HOOKS.transcript_has_in_flight_tool_call)(
+            let _ = test_hooks().transcript_has_in_flight_tool_call(
                 &transcript,
                 cas_mux::SupervisorCli::Claude,
             );

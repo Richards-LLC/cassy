@@ -4,7 +4,7 @@
 //! deliberately queried only once a minute.  That is at most sixty REST calls
 //! per hour for the run list plus the occasional failed-run detail lookup.
 
-use crate::ui::factory::daemon::mcp_hooks::MCP;
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -278,13 +278,13 @@ pub(crate) fn ci_completed_runs(
             .into_iter()
             .filter(|check| suite_of(check).is_some_and(|suite| suites.contains(&suite)))
             .collect();
-        if (MCP.check_runs_still_running)(&ours) {
+        if mcp().check_runs_still_running(&ours) {
             return Ok(None);
         }
         for run in runs.iter_mut().filter(|run| run.conclusion.as_deref() == Some("cancelled")) {
             let own: Vec<serde_json::Value> =
                 ours.iter().filter(|check| suite_of(*check) == run.check_suite_id).cloned().collect();
-            if (MCP.check_suite_passed)(&own) {
+            if mcp().check_suite_passed(&own) {
                 run.conclusion = Some("success".to_string());
             }
         }
@@ -1333,7 +1333,7 @@ pub(crate) fn read_github(
                         && current.deliverables.parked_branch == task.deliverables.parked_branch
                         && current.deliverables.factory_branch_anchor == task.deliverables.factory_branch_anchor)
                 {
-                    (MCP.record_failing_tests)(cas_dir, &task.id, &names);
+                    mcp().record_failing_tests(cas_dir, &task.id, &names);
                 }
             },
             Err(error) => tracing::debug!(run = failure.run_id, %error, "lane class-audit evidence unavailable"),
@@ -1355,7 +1355,7 @@ pub(crate) fn read_github(
         .map(|mut ejection| {
             let job = lookups.failing_job(&transport, ejection.failed_run_id);
             // cas-bc25: keep the failing tests as data, so the repair verdict must name their class.
-            (MCP.record_failing_tests)(
+            mcp().record_failing_tests(
                 cas_dir, &ejection.task_id, &lookups.failing_test_names(ejection.failed_run_id));
             let group_mate = lookups.ahead_may_be_cause(&transport, ejection.failed_run_id, ejection.ahead);
             ejection.infra_cause = lookups.infra_cause(&transport, &ejection);

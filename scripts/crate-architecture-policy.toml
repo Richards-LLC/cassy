@@ -112,5 +112,5 @@ version-packages = ["cas", "cas-types"]
 "crates/cas-runtime/src/builtins.rs" = 9429
 "crates/cas-store/src/history_store.rs" = 5786
 "crates/cas-store/src/knowledge_store.rs" = 3324
-"crates/cas-store/src/prompt_queue_store.rs" = 23698
+"crates/cas-store/src/prompt_queue_store.rs" = 22045
 "crates/cas-store/src/verification_store.rs" = 6563

@@ -804,11 +804,11 @@ fn test_7e85_no_in_flight_call_does_not_suppress_genuine_stall() {
 /// independent of the DirectorEventDetector plumbing above.
 #[test]
 fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
-    use integration::TRANSCRIPT_FRESH_WINDOW;
+    let transcript_fresh_window = integration::host().transcript_fresh_window();
     assert!(
         !transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(5)),
-            TRANSCRIPT_FRESH_WINDOW,
+            transcript_fresh_window,
             false,
         ),
         "fresh age must NOT confirm the stall (i.e. suppress it)"
@@ -818,14 +818,14 @@ fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
     assert!(
         transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(200)),
-            TRANSCRIPT_FRESH_WINDOW,
+            transcript_fresh_window,
             false,
         ),
         "stale age must confirm (proceed with) the stall verdict"
     );
     // cas-de95: unknown age is missing evidence, not a stall confirmation.
     assert!(
-        !transcript_confirms_stall_for_age(None, TRANSCRIPT_FRESH_WINDOW, false),
+        !transcript_confirms_stall_for_age(None, transcript_fresh_window, false),
         "unknown age (no telemetry) must NOT confirm stall — absence ≠ starvation"
     );
     // cas-7e85 AC1: an in-flight tool call suppresses unconditionally, even
@@ -833,7 +833,7 @@ fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
     assert!(
         !transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(10 * 60)),
-            TRANSCRIPT_FRESH_WINDOW,
+            transcript_fresh_window,
             true,
         ),
         "an in-flight tool call must suppress the stall verdict regardless of age"
@@ -844,11 +844,11 @@ fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
 /// transcript parsing has already recorded `in-flight tool call: false`.
 #[test]
 fn test_058e_background_process_suppresses_director_stall_alarm() {
-    use integration::TRANSCRIPT_FRESH_WINDOW;
+    let transcript_fresh_window = integration::host().transcript_fresh_window();
     assert!(
         !transcript_confirms_stall_for_age_with_background(
             Some(std::time::Duration::from_secs(10 * 60)),
-            TRANSCRIPT_FRESH_WINDOW,
+            transcript_fresh_window,
             false,
             true,
         ),
@@ -862,33 +862,30 @@ fn test_058e_background_process_suppresses_director_stall_alarm() {
 /// Claude 60s window the same age confirms.
 #[test]
 fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
-    use integration::{
-        CODEX_TRANSCRIPT_FRESH_WINDOW, GROK_TRANSCRIPT_FRESH_WINDOW, TRANSCRIPT_FRESH_WINDOW,
-        activity_fresh_window,
-    };
     use cas_mux::SupervisorCli;
+    let host = integration::host();
 
     // Pin the shared helper the production path uses.
     assert_eq!(
-        activity_fresh_window(SupervisorCli::Codex),
-        CODEX_TRANSCRIPT_FRESH_WINDOW
+        host.activity_fresh_window(SupervisorCli::Codex),
+        host.codex_transcript_fresh_window()
     );
     assert_eq!(
-        activity_fresh_window(SupervisorCli::Claude),
-        TRANSCRIPT_FRESH_WINDOW
+        host.activity_fresh_window(SupervisorCli::Claude),
+        host.transcript_fresh_window()
     );
     // cas-7e85: Grok kept at its own (unwidened) constant — deliberately NOT
     // the same value as Claude's TRANSCRIPT_FRESH_WINDOW anymore.
     assert_eq!(
-        activity_fresh_window(SupervisorCli::Grok),
-        GROK_TRANSCRIPT_FRESH_WINDOW
+        host.activity_fresh_window(SupervisorCli::Grok),
+        host.grok_transcript_fresh_window()
     );
 
     let mid_codex_window = std::time::Duration::from_secs(120); // past 60s, under 5m
     assert!(
         !transcript_confirms_stall_for_age(
             Some(mid_codex_window),
-            activity_fresh_window(SupervisorCli::Codex),
+            host.activity_fresh_window(SupervisorCli::Codex),
             false,
         ),
         "Codex transcript active within 5m window must NOT confirm stall"
@@ -899,7 +896,7 @@ fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
     assert!(
         transcript_confirms_stall_for_age(
             Some(past_claude_window),
-            activity_fresh_window(SupervisorCli::Claude),
+            host.activity_fresh_window(SupervisorCli::Claude),
             false,
         ),
         "Claude transcript at 200s (past the widened 3min window) must confirm stall"
@@ -907,7 +904,7 @@ fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
     assert!(
         transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(6 * 60)),
-            activity_fresh_window(SupervisorCli::Codex),
+            host.activity_fresh_window(SupervisorCli::Codex),
             false,
         ),
         "Codex transcript past 5m window must confirm stall"
@@ -918,7 +915,7 @@ fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
 /// director stall nudge even when checkpoint activity is long past threshold.
 #[test]
 fn test_ab80_codex_mid_window_transcript_suppresses_stall_alert() {
-    use integration::CODEX_TRANSCRIPT_FRESH_WINDOW;
+    let codex_transcript_fresh_window = integration::host().codex_transcript_fresh_window();
 
     let base_utc = chrono::Utc::now();
     let t0 = std::time::Instant::now();
@@ -932,7 +929,7 @@ fn test_ab80_codex_mid_window_transcript_suppresses_stall_alert() {
     )]));
     detector.set_transcript_window_override(HashMap::from([(
         "lively-crow".to_string(),
-        CODEX_TRANSCRIPT_FRESH_WINDOW,
+        codex_transcript_fresh_window,
     )]));
 
     let data = stalled_data_for(make_agent_working_stalled(
@@ -1412,7 +1409,7 @@ fn stall_confirmation_real_codex_open_call_suppresses_then_cold_closed_call_reco
     let cold = std::time::SystemTime::now() - Duration::from_secs(1800);
     std::fs::write(&rollout, format!("{meta}\n{call}\n")).unwrap();
     std::fs::File::open(&rollout).unwrap().set_modified(cold).unwrap();
-    integration::assert_codex_rollout(&root, &worker, &rollout);
+    integration::host().assert_codex_rollout(&root, &worker, &rollout);
     let mut data = stalled_data_for(make_agent_working_stalled(&worker.id, &worker.name, "cas-real", 0, Some(1800), now));
     let mut detector = DirectorEventDetector::new(vec![worker.name.clone()], "supervisor".into());
     detector.set_cas_root(root.path().into());

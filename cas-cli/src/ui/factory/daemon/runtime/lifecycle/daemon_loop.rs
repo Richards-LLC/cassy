@@ -1,6 +1,6 @@
-use crate::ui::factory::daemon::mcp_hooks::MCP;
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::{DAEMON_REFRESH_INTERVAL, delivery_ci::persist_ci_watch_results};
-use crate::ui::factory::daemon::{HOOKS, imports::*, runtime};
+use crate::ui::factory::daemon::{hooks, imports::*, runtime};
 use std::future::poll_fn;
 use std::task::Poll;
 
@@ -262,7 +262,7 @@ impl FactoryDaemon {
         // cas-ca22: mint this run's Commander relay token into the hub's
         // private directory; only the hub relay presenting it may carry
         // operator_verified. Without it every client is stored unverified.
-        match (HOOKS.hub_root)().and_then(|root| {
+        match hooks().hub_root().and_then(|root| {
             crate::ui::factory::relay_token::mint(&root, &self.session_name)
         }) {
             Ok(token) => self.relay_token = Some(token),
@@ -1349,7 +1349,7 @@ impl FactoryDaemon {
 
         // cas-ca22: retire this run's Commander relay token.
         if self.relay_token.take().is_some()
-            && let Ok(root) = (HOOKS.hub_root)()
+            && let Ok(root) = hooks().hub_root()
         {
             crate::ui::factory::relay_token::remove(&root, &self.session_name);
         }
@@ -1397,7 +1397,7 @@ impl FactoryDaemon {
                 && agent.factory_session.as_deref() == Some(self.session_name.as_str())).collect();
             let state = rows.iter().max_by_key(|agent| agent.last_heartbeat)
                 .map(|agent| {
-                    let state = (MCP.worker_shutdown_state)(self.app.cas_dir(), agent);
+                    let state = mcp().worker_shutdown_state(self.app.cas_dir(), agent);
                     match agent.metadata.get("clone_path").and_then(|path| git_head(std::path::Path::new(path))) {
                         Some(tip) => format!("{state}; tip={tip}"),
                         None => state,
@@ -1524,7 +1524,7 @@ fn drain_lifecycle_outbox_once(cas_dir: &std::path::Path) {
     let Ok(agents) = crate::store::open_agent_store(cas_dir) else {
         return;
     };
-    match (MCP.drain_lifecycle_outbox_with_agents)(
+    match mcp().drain_lifecycle_outbox_with_agents(
         sq.as_ref(),
         pq.as_ref(),
         agents.as_ref(),

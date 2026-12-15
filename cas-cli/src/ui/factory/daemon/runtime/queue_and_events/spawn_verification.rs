@@ -1,11 +1,12 @@
 use crate::ui::factory::daemon::mcp_hooks::{
-    DeathRelay, LIFECYCLE_WAKE_SOURCE_PREFIX, MCP, SPAWN_BOOT_VERIFICATION_WINDOW_SECS,
+    DeathRelay, mcp,
 };
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
-use crate::ui::factory::daemon::{FactoryDaemon, HOOKS, PendingSpawn, SpawnVerification};
+use crate::ui::factory::daemon::{FactoryDaemon, hooks, PendingSpawn, SpawnVerification};
 use crate::ui::factory::session::{daemon_log_path, daemon_trace_log_path};
+use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
 use std::time::{Duration, Instant};
 
 const SPAWN_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -14,9 +15,9 @@ const SPAWN_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 /// harness accepted the selected model. Keep watching the pane for this long
 /// after registration so a boot-time model rejection cannot remain a false
 /// `registered` lifecycle result.
-const SPAWN_BOOT_VERIFICATION_WINDOW: Duration = Duration::from_secs(
-    SPAWN_BOOT_VERIFICATION_WINDOW_SECS as u64,
-);
+fn spawn_boot_verification_window() -> Duration {
+    Duration::from_secs(mcp().spawn_boot_verification_window_secs() as u64)
+}
 
 /// Operator-facing detail for a worker that launched but never registered.
 ///
@@ -80,7 +81,7 @@ fn boot_output_tail(text: Option<&str>) -> Option<String> {
     let text = text?.trim();
     if text.is_empty() { return None; }
     let text = ASSIGNMENT.replace_all(text, "[REDACTED SECRET]");
-    let text = (HOOKS.redact_secrets)(text.into_owned());
+    let text = hooks().redact_secrets(text.into_owned());
     Some(bounded_tail_text(&crate::ai_enrichment::redact_string(&text)))
 }
 
@@ -217,10 +218,22 @@ pub(super) fn deliver_worker_task_brief(
     worker_cli: cas_mux::SupervisorCli,
     review: Option<&str>,
 ) -> anyhow::Result<i64> {
-    let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
-    let id = crate::task_assignment::enqueue_spawn_message(
-        cas_dir, factory_session, worker_name, task_id, &message,
-    )?;
+    let key = crate::task_assignment::assignment_key(factory_session, worker_name, task_id);
+    let enqueue = || -> crate::Result<i64> {
+        let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
+        Ok(open_prompt_queue_store(cas_dir)?.enqueue_spawn_brief(
+            worker_name, factory_session, task_id, &message, &key,
+        )?)
+    };
+    let id = match enqueue() {
+        Err(error) if error.is_busy() => {
+            let _grant = cas_store::wait_budget::grant_waits_for(
+                super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
+            );
+            enqueue()?
+        }
+        result => result?,
+    };
     super::super::delivery::wake_daemon_after_enqueue(cas_dir);
     Ok(id)
 }
@@ -239,7 +252,7 @@ pub(crate) fn worker_spawn_prompt(
         test_policy = crate::task_assignment::WORKER_ASSIGNMENT_TEST_POLICY,
     );
     if let Some(review) = review {
-        message.push_str(&(MCP.mismatch_brief)(review));
+        message.push_str(&mcp().mismatch_brief(review));
     }
     // cas-ee68: the supervisor's spawn brief reaches the worker in this
     // message, before it can start the task.
@@ -893,7 +906,7 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     let prefix = crate::store::open_agent_store(cas_dir)
         .ok()
         .and_then(|agents| {
-            let supervisor = (MCP.resolve_owning_supervisor)(agents.as_ref(), Some(factory_session))?;
+            let supervisor = mcp().resolve_owning_supervisor(agents.as_ref(), Some(factory_session))?;
             if supervisor_name != crate::harness_policy::SUPERVISOR_ALIAS
                 && supervisor_name != supervisor.name
             {
@@ -908,7 +921,7 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
         .map(|id| id.to_string())
         .unwrap_or_else(|| "direct".to_string());
     let source =
-        format!("{LIFECYCLE_WAKE_SOURCE_PREFIX}spawn-preassign-failed:{request}:{worker_name}");
+        format!("{}spawn-preassign-failed:{request}:{worker_name}", mcp().lifecycle_wake_source_prefix());
     let body = format!(
         "<spawn-preassign-failed task_id=\"{task_id}\" worker_name=\"{worker_name}\" notification_id=\"{request}\">\n\
          Factory spawn pre-assignment failed: {detail}\n\
@@ -933,14 +946,13 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     Ok(id)
 }
 
-/// GH #1640: a spawn's task-queue binding can miss the loop pass's store wait
-/// budget while an in-place upgrade holds the shared connection. Retry once
-/// under a fresh bounded budget; a second miss, or any other error, fails.
-pub(super) fn retry_once_on_wait_budget_miss<T>(
+/// Both a spent shared-connection budget and a foreign SQLite writer
+/// surface as SQLITE_BUSY. Only replay the idempotent store operation.
+pub(super) fn retry_once_on_contention<T>(
     mut attempt: impl FnMut() -> Result<T, cas_store::StoreError>,
 ) -> Result<T, cas_store::StoreError> {
     match attempt() {
-        Err(error) if error.to_string().contains("wait budget") => {
+        Err(cas_store::StoreError::Database(error)) if cas_store::shared_db::is_busy_error(&error) => {
             let _grant = cas_store::wait_budget::grant_waits_for(
                 super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
             );
@@ -951,6 +963,18 @@ pub(super) fn retry_once_on_wait_budget_miss<T>(
 }
 
 impl FactoryDaemon {
+    pub(super) fn bind_spawn_queue(
+        &self,
+        request_id: i64,
+        worker: &str,
+    ) -> cas_store::Result<SqliteWorkerTaskQueueStore> {
+        retry_once_on_contention(|| {
+            let queues = SqliteWorkerTaskQueueStore::open(self.app.cas_dir())?;
+            queues.bind_spawn(request_id, &self.session_name, worker)?;
+            Ok(queues)
+        })
+    }
+
     /// cas-0f5b: hold a respawned or recycled worker to the same boot
     /// verification as a fresh spawn, so its hook canary is checked.
     ///
@@ -1077,7 +1101,7 @@ impl FactoryDaemon {
                     let boot_window_elapsed = verification.registered_at.is_some_and(
                         |registered_at| {
                             now.saturating_duration_since(registered_at)
-                                >= SPAWN_BOOT_VERIFICATION_WINDOW
+                                >= spawn_boot_verification_window()
                         },
                     );
                     // Registration can precede Claude's first successful CAS
@@ -1119,9 +1143,9 @@ impl FactoryDaemon {
                             && !active_agents.iter().filter(|agent| agent.name == *worker
                                 && agent.factory_session.as_deref() == Some(self.session_name.as_str()))
                                 .any(|agent| {
-                                    let Some(path) = (MCP.worker_transcript_path_for_agent)(
+                                    let Some(path) = mcp().worker_transcript_path_for_agent(
                                         self.app.cas_dir(), agent) else { return false };
-                                    (MCP.claude_turn_activity_since)(
+                                    mcp().claude_turn_activity_since(
                                         &path, chrono::DateTime::<chrono::Utc>::from(verification.launched_wall))
                                 });
                         if awaiting_first_prompt {
@@ -1140,7 +1164,7 @@ impl FactoryDaemon {
                     }
                 } else if let Some(registered_at) = verification.registered_at {
                     if now.saturating_duration_since(registered_at)
-                        >= SPAWN_BOOT_VERIFICATION_WINDOW
+                        >= spawn_boot_verification_window()
                     {
                         return Some((
                             worker.clone(),
@@ -1299,11 +1323,9 @@ impl FactoryDaemon {
         // Ordered spawn queues use the same selector/start/brief transaction
         // as successors. Do not independently preassign a stale spawn head.
         if let Some(request_id) = request_id {
-            match cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
-                .and_then(|queues| {
-                    queues.bind_spawn(request_id, &self.session_name, worker)?;
-                    queues.get(&self.session_name, worker)
-                }) {
+            match self.bind_spawn_queue(request_id, worker)
+                .and_then(|queues| queues.get(&self.session_name, worker))
+            {
                 Ok(queue) if queue.revision > 0 => return, // daemon repair is durable and off-loop
                 Ok(_) => {},
                 Err(error) => {
@@ -1314,15 +1336,6 @@ impl FactoryDaemon {
         }
         match ensure_worker_preassignment(self.app.cas_dir(), task_id, worker) {
             Ok((title, review)) => {
-                if let Some(request_id) = request_id {
-                    let bound = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
-                        .and_then(|queues| queues.bind_spawn(request_id, &self.session_name, worker));
-                    if let Err(error) = bound {
-                        tracing::error!(%worker, %error, "spawn task queue binding failed; retry registration repair");
-                        return;
-                    }
-                }
-
                 tracing::info!(
                     worker = %worker,
                     task_id = %task_id,

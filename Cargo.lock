@@ -634,7 +634,7 @@ checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
 
 [[package]]
 name = "cas"
-version = "4.98.0"
+version = "4.98.1"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -653,6 +653,7 @@ dependencies = [
  "cas-factory-protocol",
  "cas-hooks",
  "cas-mcp",
+ "cas-mcp-server",
  "cas-mux",
  "cas-operator-crypto",
  "cas-project",
@@ -819,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "cas-core"
-version = "4.98.0"
+version = "4.98.1"
 dependencies = [
  "cas-store",
  "cas-types",
@@ -1045,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "cas-mcp"
-version = "4.98.0"
+version = "4.98.1"
 dependencies = [
  "cas-core",
  "cas-store",
@@ -1056,6 +1057,69 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "cas-mcp-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "cas-cloud",
+ "cas-code",
+ "cas-core",
+ "cas-delivery",
+ "cas-factory",
+ "cas-factory-ops",
+ "cas-mcp",
+ "cas-mux",
+ "cas-project",
+ "cas-pty",
+ "cas-runtime",
+ "cas-search",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "code-mode-mcp",
+ "dirs",
+ "filetime",
+ "flate2",
+ "fs2",
+ "futures",
+ "glob",
+ "hex",
+ "hostname",
+ "libc",
+ "pulldown-cmark",
+ "rand 0.9.2",
+ "regex",
+ "rmcp",
+ "rusqlite",
+ "schemars",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "shell-words",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tiny_http",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "ureq",
+ "url",
+ "urlencoding",
+ "uuid",
+ "walkdir",
+ "wiremock",
+ "zip",
 ]
 
 [[package]]
@@ -1232,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "cas-search"
-version = "4.98.0"
+version = "4.98.1"
 dependencies = [
  "anyhow",
  "cas-code",
@@ -1254,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "cas-store"
-version = "4.98.0"
+version = "4.98.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1295,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "cas-types"
-version = "4.98.0"
+version = "4.98.1"
 dependencies = [
  "chrono",
  "glob",

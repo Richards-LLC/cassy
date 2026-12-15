@@ -857,7 +857,7 @@ impl FactoryApp {
         // would. A refusal keeps the fresh branch, notes why on the task and has
         // the worker block with that reason.
         let adoption = match (&review, task_id.as_deref(), &expected_branch) {
-            (Ok(_), Some(id), Some(_)) if !queued_spawn => (SERVICES.adopt_delivery)(
+            (Ok(_), Some(id), Some(_)) if !queued_spawn => services().adopt_delivery(
                 self.cas_dir(), id, &worker_name, &cwd, &self.supervisor_name,
             ),
             _ => None,

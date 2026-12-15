@@ -2149,7 +2149,8 @@ fn resolve_live_worker_harness_falls_back_on_unknown_harness_string() {
 #[tokio::test]
 async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
     for queued in [true, false] {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
+    use crate::cloud::CloudConfig;
+    use crate::ui::factory::app_services::project_syncer;
     use cas_project::task_audit as audit;
     use crate::store::{
         init_cas_dir, open_rule_store_local, open_skill_store_local, open_store_local,
@@ -2288,17 +2289,7 @@ async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
         let owner_dir = tempfile::tempdir().unwrap();
         let owner_root = init_cas_dir(owner_dir.path()).unwrap();
         std::fs::copy(root.join("config.toml"), owner_root.join("config.toml")).unwrap();
-        let syncer = |cas_dir: &Path| {
-            let queue = Arc::new(SyncQueue::open(cas_dir).unwrap());
-            queue.init().unwrap();
-            CloudSyncer::new_for_project(
-                queue,
-                config.clone(),
-                CloudSyncerConfig::default(),
-                project_id.into(),
-                cas_dir,
-            )
-        };
+        let syncer = |cas_dir: &Path| project_syncer(cas_dir, config.clone(), project_id);
         let peer = syncer(&root);
         let owner = syncer(&owner_root);
         let owner_entries = open_store_local(&owner_root).unwrap();

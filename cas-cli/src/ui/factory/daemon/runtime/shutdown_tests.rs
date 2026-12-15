@@ -5,12 +5,11 @@
 //! "this thread's store wait budget is spent", and the shutdown bailed before
 //! it signalled the pane. These tests drive the real queue row, the real
 //! pending-spawn consumer and real PTY processes under that condition.
-use super::test_mcp_hooks::{DaemonTestMcpHooks, TEST_HOOKS, TestApp};
-use super::super::mcp_hooks::MCP;
+use super::test_mcp_hooks::test_hooks;
+use super::super::mcp_hooks::mcp;
 use super::super::imports::*;
-use super::delivery::DeliveryHost;
+use super::delivery::delivery_host;
 use super::provisioning_tests::daemon;
-use crate::ui::factory::DaemonHost;
 use cas_store::{SpawnLifecycleState, SpawnQueueStore};
 
 const SESSION: &str = "provision-test";
@@ -704,7 +703,7 @@ async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_bb34(
         task.assignee = Some(name.into());
         task.status = cas_types::TaskStatus::Closed;
         tasks.add(&task).unwrap();
-        let close = (TEST_HOOKS.shutdown_guards)(
+        let close = test_hooks().shutdown_guards(
             &root, [worker.id.as_str()],
         ).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();
@@ -1156,6 +1155,8 @@ async fn recycle_retries_shared_connection_contention_cas_aea9() {
     let agents = open_agent_store(&cas_dir).unwrap();
     let mut old = agents.get(&format!("agent-{name}")).unwrap();
     old.factory_session = Some(SESSION.into());
+    // A clone schedules cleanup, leaving one pass with no pane before relaunch.
+    old.metadata.insert("clone_path".into(), dir.path().display().to_string());
     agents.update(&old).unwrap();
     let pane = idle_worker_pane(name, cas_mux::SupervisorCli::Codex);
     let old_pid = pane.process_group_id().unwrap();
@@ -1165,6 +1166,30 @@ async fn recycle_retries_shared_connection_contention_cas_aea9() {
         model: Some("gpt-6.1-sol".into()),
         ..cas_mux::WorkerSpec::builtin_default()
     };
+    let tasks = crate::store::open_task_store_local(&cas_dir).unwrap();
+    let mut task = cas_types::Task::new("cas-held".into(), "Retain started work".into());
+    task.status = cas_types::TaskStatus::InProgress;
+    task.assignee = Some(name.into());
+    tasks.add(&task).unwrap();
+    agents.try_claim(&task.id, &old.id, 1800, None).unwrap();
+    assert_eq!(agents.get_lease(&task.id).unwrap().unwrap().agent_id, old.id);
+    let spawns = open_spawn_queue_store(&cas_dir).unwrap();
+    let original = spawns.enqueue_spawn_with_task_queue(
+        1, &[name.into()], false, None, Some(SESSION), Some(&task.id), None, None,
+        &[task.id.clone(), "cas-next".into(), "cas-last".into()],
+    ).unwrap();
+    assert_eq!(spawns.poll(SESSION, 1).unwrap()[0].id, original);
+    let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&cas_dir).unwrap();
+    queues.bind_spawn(original, SESSION, name).unwrap();
+    let mut started = queues.get(SESSION, name).unwrap();
+    started.current_started = true;
+    queues.save(SESSION, name, &mut started).unwrap();
+    spawns.record_spawn_state(original, SpawnLifecycleState::Registered, Some(name), None).unwrap();
+    let past = Instant::now() - Duration::from_secs(61);
+    daemon.spawn_verifications.insert(name.into(), super::super::SpawnVerification {
+        request_id: Some(original), launched_at: past, registered_at: Some(past),
+        task_id: Some(task.id.clone()), launched_wall: std::time::SystemTime::now(),
+    });
     let request = open_spawn_queue_store(&cas_dir).unwrap().enqueue_recycle(
         name, Some(&serde_json::to_string(&spec).unwrap()), Some(SESSION),
     ).unwrap();
@@ -1195,6 +1220,14 @@ async fn recycle_retries_shared_connection_contention_cas_aea9() {
 
     daemon.process_pending_spawns().await;
     assert!(!alive(old_pid), "the next pass stops the predecessor");
+    assert!(daemon.app.mux.get(name).is_none(), "cleanup defers the relaunch");
+    daemon.reconcile_spawn_verifications().await;
+    assert!(!daemon.dead_workers.contains(name));
+    assert_eq!(shutdown_row_state(&cas_dir, original).0.as_deref(),
+        Some(SpawnLifecycleState::Registered.as_str()));
+    assert!(agents.list_agent_leases(&old.id).unwrap().is_empty());
+    daemon.app.join_worker_worktree_cleanups();
+    daemon.process_pending_spawns().await;
     assert_ne!(daemon.app.mux.pane_process_group_id(name), Some(old_pid));
     assert_eq!(daemon.spawn_verifications.get(name).unwrap().request_id, Some(request));
     let mut replacement = cas_types::Agent::new_with_role(
@@ -1207,6 +1240,12 @@ async fn recycle_retries_shared_connection_contention_cas_aea9() {
     assert!(wait_until(Duration::from_secs(15), ||
         shutdown_row_state(&cas_dir, request).0.as_deref()
             == Some(SpawnLifecycleState::Registered.as_str())));
+    assert_eq!(queues.get(SESSION, name).unwrap(), started);
+    let held = tasks.get(&task.id).unwrap();
+    assert_eq!(held.assignee.as_deref(), Some(name));
+    assert_eq!(held.status, cas_types::TaskStatus::InProgress);
+    agents.try_claim(&task.id, &replacement.id, 1800, None).unwrap();
+    assert_eq!(agents.get_lease(&task.id).unwrap().unwrap().agent_id, replacement.id);
 }
 
 /// cas-8a12: recycle requests met steady-tiger-3's pending close, and each
@@ -1240,7 +1279,7 @@ async fn recycle_waits_silently_for_a_pending_close_cas_8a12() {
             ..cas_mux::WorkerSpec::builtin_default()
         };
         // The worker's close holds its lock shared until CLOSE_OUTCOME.
-        let close = (TEST_HOOKS.shutdown_guards)(
+        let close = test_hooks().shutdown_guards(
             &cas_dir, [old.id.as_str()],
         ).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();
@@ -1304,6 +1343,10 @@ async fn recycle_with_a_refused_recipe_keeps_the_worker_running_cas_033a() {
         .expect("the PTY child leads its group");
     daemon.app.adopt_worker_pane_for_test(pane);
 
+    daemon.spawn_verifications.insert(name.into(), super::super::SpawnVerification {
+        request_id: None, launched_at: Instant::now(), registered_at: Some(Instant::now()),
+        task_id: None, launched_wall: std::time::SystemTime::now(),
+    });
     let refused = cas_mux::WorkerSpec {
         cli: cas_mux::SupervisorCli::Codex,
         model: Some("claude-opus-5-5".to_string()),
@@ -1338,6 +1381,7 @@ async fn recycle_with_a_refused_recipe_keeps_the_worker_running_cas_033a() {
         "the recycle row names its failure: {:?}",
         shutdown_row_state(&cas_dir, request_id)
     );
+    assert!(daemon.spawn_verifications.contains_key(name), "the live boot watch survives refusal");
     assert!(alive(pid), "a refused recipe must not stop the worker");
     assert!(
         daemon
@@ -1723,9 +1767,9 @@ async fn dead_recycle_refuses_unregistered_live_replacement_cas_35f6() {
     task.assignee = Some(name.into());
     task.status = cas_types::TaskStatus::InProgress;
     tasks.add(&task).unwrap();
-    let core = (TEST_HOOKS.core)(cas.clone());
-    let service = (TEST_HOOKS.service)(core);
-    TestApp::factory_request(&service, rmcp::handler::server::wrapper::Parameters(
+    let core = test_hooks().core(cas.clone());
+    let service = core.service();
+    service.factory_request(rmcp::handler::server::wrapper::Parameters(
         serde_json::from_value(serde_json::json!({"action":"recycle_worker", "target":name})).unwrap()))
         .await.unwrap();
     let request = open_spawn_queue_store(&cas).unwrap().peek(10).unwrap().remove(0).id;
@@ -1935,11 +1979,11 @@ async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>, ow
         ..cas_mux::WorkerSpec::builtin_default()
     };
     if recycle {
-        let core = (TEST_HOOKS.core)(cas.clone());
-        let service = (TEST_HOOKS.service)(core);
+        let core = test_hooks().core(cas.clone());
+        let service = core.service();
         let action = if ownership == "lost-package-run" { "clear_context" } else { "recycle_worker" };
         let req = serde_json::from_value(serde_json::json!({"action":action, "target":name})).unwrap();
-        TestApp::factory_request(&service, rmcp::handler::server::wrapper::Parameters(req))
+        service.factory_request(rmcp::handler::server::wrapper::Parameters(req))
             .await.expect("supervisor can recycle a worker whose unpublished work is committed");
         daemon.enqueue_spawn_requests().unwrap();
         let request_id = match daemon.pending_spawns.front().unwrap() {
@@ -2437,7 +2481,7 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
     if register_replacement && cli == cas_mux::SupervisorCli::Codex {
         // SessionStart runs while the predecessor's lease has been released,
         // before the replacement can register or re-take it.
-        assert_eq!((TEST_HOOKS.cleanup_orphaned_tasks)(&cas_dir), 0);
+        assert_eq!(test_hooks().cleanup_orphaned_tasks(&cas_dir), 0);
         assert_eq!(tasks.get("cas-recycled-held").unwrap().status, cas_types::TaskStatus::InProgress);
     }
 
@@ -2562,15 +2606,15 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
             let boundary = crate::factory_context_reset::worker_recycle_boundary(&cas_dir, &factory_session, NAME).unwrap();
             let retired_at: std::time::SystemTime = (boundary - chrono::Duration::seconds(10)).into();
             std::fs::File::open(&rollout).unwrap().set_modified(retired_at).unwrap();
-            let path = (MCP.worker_transcript_path_for_agent)(&cas_dir, &replacement).unwrap();
-            assert_eq!((TEST_HOOKS.worker_context_usage)(&cas_dir, &replacement, &path), None);
+            let path = mcp().worker_transcript_path_for_agent(&cas_dir, &replacement).unwrap();
+            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path), None);
             // Valid current-session usage can precede CAS registration.
             write_usage(427372);
             let current_at: std::time::SystemTime = (boundary + (replacement.registered_at - boundary) / 2).into();
             std::fs::File::open(&rollout).unwrap().set_modified(current_at).unwrap();
-            assert_eq!((TEST_HOOKS.worker_context_usage)(&cas_dir, &replacement, &path).unwrap().input_tokens, 427372);
+            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 427372);
             write_usage(28000);
-            assert_eq!((TEST_HOOKS.worker_context_usage)(&cas_dir, &replacement, &path).unwrap().input_tokens, 28000);
+            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 28000);
         }
         open_agent_store(&cas_dir)
             .unwrap()
@@ -2639,11 +2683,11 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
         let mut names: Vec<_> = session.metadata.workers.iter().map(|worker| worker.name.as_str()).collect();
         names.sort();
         assert_eq!(names, vec![NAME, "roster-peer"]);
-        let status = DaemonHost::build_bridge_status(&session, &cas_dir, 20).unwrap();
+        let status = delivery_host().build_bridge_status(&session, &cas_dir, 20).unwrap();
         assert_eq!(
-            status.session.workers.len(), 2,
+            status["session"]["workers"].as_array().map(Vec::len), Some(2),
             "Team status retains both lanes; observed={:?}, metadata={names:?}",
-            status.session.workers,
+            status["session"]["workers"],
         );
 
         // A teardown of this actual generation must still reap it and

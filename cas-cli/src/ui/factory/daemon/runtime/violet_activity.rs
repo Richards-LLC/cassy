@@ -33,7 +33,7 @@
 //! Relay".
 
 #[cfg(feature = "mcp-proxy")]
-use crate::ui::factory::daemon::mcp_hooks::{Application, DaemonMcpHooks};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,7 +43,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "mcp-proxy")]
-use crate::ui::factory::daemon::{HOOKS, VioletError};
+use crate::ui::factory::daemon::{hooks, services::VioletFailure};
 
 /// The only envelope schema this consumer understands.
 pub(crate) const ACTIVITY_SCHEMA: &str = "violet.slack_activity/v1";
@@ -2024,13 +2024,13 @@ impl ProxyChannelReader {
     /// credentials file, so the daemon never rewrites its own environment.
     pub(crate) async fn connect(cas_dir: &Path, caller: cmcp_core::ProxyCaller) -> Result<Self, String> {
         use cmcp_core::config::{ServerConfig, VIOLET_SERVER};
-        let mut config = Application::load_proxy_config_for_process(cas_dir)
+        let mut config = mcp().load_proxy_config_for_process(cas_dir)
             .map_err(|e| format!("proxy config: {e}"))?;
         let mut server = config
             .servers
             .remove(VIOLET_SERVER)
             .ok_or("Violet is not configured; run `cas integrate violet`")?;
-        let machine = (HOOKS.violet_credentials)();
+        let machine = hooks().violet_credentials();
         let resolve = |value: &mut String| -> Result<(), String> {
             if let Some(name) = value.strip_prefix("env:").filter(|n| !n.is_empty()) {
                 *value = cmcp_core::config::violet_credential_value(name, |candidate| {
@@ -2055,7 +2055,7 @@ impl ProxyChannelReader {
         let engine = cmcp_core::ProxyEngine::from_configs(config.servers.clone())
             .await
             .map_err(|e| format!("could not connect to Violet: {e}"))?;
-        Application::install_proxy_policy(&engine, &config).await;
+        mcp().install_proxy_policy(&engine, &config).await;
         Ok(Self { engine: std::sync::Arc::new(engine), caller })
     }
 
@@ -2067,17 +2067,17 @@ impl ProxyChannelReader {
     }
 
     /// Fixed reaction-only port; source status never gains message/reply access.
-    pub(crate) async fn source_status(&self, tool: &str, args: serde_json::Value) -> Result<serde_json::Value, VioletError> {
+    pub(crate) async fn source_status(&self, tool: &str, args: serde_json::Value) -> Result<serde_json::Value, VioletFailure> {
         if tool != "violet_read" && (tool != "violet_post" || args["kind"] != "reaction") {
-            return Err((HOOKS.violet_error)("invalid_status_call", "Source status permits only reads and reactions", false));
+            return Err(VioletFailure { code: "invalid_status_call", message: "Source status permits only reads and reactions", retryable: false });
         }
         self.engine.call_tool(&self.caller, cmcp_core::config::VIOLET_SERVER, tool, args.as_object().cloned())
             .await.map_err(|error| {
                 let description = cmcp_core::describe_upstream_call_error(&error);
                 if description.contains("proxy policy denied") {
-                    (HOOKS.violet_error)("denied_by_policy", "Violet source status is denied by proxy policy", false)
+                    VioletFailure { code: "denied_by_policy", message: "Violet source status is denied by proxy policy", retryable: false }
                 } else {
-                    (HOOKS.violet_error)("violet_unavailable", "Violet source status call failed", true)
+                    VioletFailure { code: "violet_unavailable", message: "Violet source status call failed", retryable: true }
                 }
             })
     }

@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::{MCP, UsageLimitEvidence};
+use crate::ui::factory::daemon::mcp_hooks::{mcp, UsageLimitEvidence};
 use super::{
     NormalDeliveryTurnEvidence,
     RecipientActivity,
@@ -70,7 +70,7 @@ impl FactoryDaemon {
                         (
                             agent.id.clone(),
                             agent.name.clone(),
-                            (MCP.worker_usage_limit_evidence)(
+                            mcp().worker_usage_limit_evidence(
                                 &cas_dir, agent,
                             ),
                         )
@@ -147,14 +147,14 @@ impl FactoryDaemon {
                     }
                 }
                 UsageLimitEvidence::Limited { first_evidence } => {
-                    let occurrence = (MCP.usage_limit_episode_key)(&self.session_name, &worker, &first_evidence);
+                    let occurrence = mcp().usage_limit_episode_key(&self.session_name, &worker, &first_evidence);
                     if self.reported_unavailable_workers.get(&agent_id) == Some(&occurrence) {
                         continue;
                     }
                     let cas_dir = self.app.cas_dir().to_path_buf();
                     let key = format!("usage-limit:{agent_id}");
                     self.relay_jobs.submit_write(&mut self.queue_jobs, &key, Some(basis), move || {
-                        let detail = match (MCP.record_usage_limit)(&cas_dir, &agent_id, &occurrence) {
+                        let detail = match mcp().record_usage_limit(&cas_dir, &agent_id, &occurrence) {
                             Ok(detail) => detail,
                             Err(error) => {
                                 tracing::warn!(%error, worker, "usage-limit report failed; notifying supervisor");
@@ -620,7 +620,7 @@ impl FactoryDaemon {
                     })
                     .map(|agent| {
                         let evidence =
-                            (MCP.worker_auth_failure_evidence)(
+                            mcp().worker_auth_failure_evidence(
                                 &cas_dir, &agent,
                             );
                         (agent, evidence)
@@ -666,9 +666,9 @@ impl FactoryDaemon {
             let supervisor = self.app.supervisor_name().to_string();
             let key = format!("auth-failure:{}", agent.id);
             self.relay_jobs.submit_write(&mut self.queue_jobs, &key, Some(basis), move || {
-                let cli = (MCP.worker_cli_from_agent)(&agent);
+                let cli = mcp().worker_cli_from_agent(&agent);
                 let account_dir =
-                    (MCP.worker_account_dir)(&agent);
+                    mcp().worker_account_dir(&agent);
                 let detail = crate::factory_auth_health::auth_failure_detail(
                     &agent.name,
                     cli,

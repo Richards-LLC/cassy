@@ -30,8 +30,8 @@ use crate::ui::theme::ActiveTheme;
 use crate::ui::widgets::TreeItemType;
 use crate::worktree::WorktreeManager;
 
-const SERVICES: services::AppServices = <super::AppHost as services::Host>::SERVICES;
-type Observation = <super::AppHost as services::Host>::Observation;
+use services::services;
+type Observation = super::director::Observation;
 
 mod epic_focus;
 mod refresh;
@@ -519,7 +519,7 @@ fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
 }
 
 pub(crate) fn epic_branch_name(title: &str, epic_id: &str) -> String {
-    (SERVICES.epic_branch_name)(title, epic_id)
+    services().epic_branch_name(title, epic_id)
 }
 
 impl FactoryApp {

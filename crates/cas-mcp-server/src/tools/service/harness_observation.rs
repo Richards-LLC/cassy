@@ -41,7 +41,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ArtifactObservation {
+pub struct ArtifactObservation {
     pub at: DateTime<Utc>,
     pub evidence: String,
 }

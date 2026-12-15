@@ -8,8 +8,18 @@ pub use cas_delivery::factory_wire::model_catalog::{ModelList, ModelOption, Mode
 use chrono::Utc;
 use serde_json::Value;
 
-pub(super) trait ModelSource {
-    fn agy_models_text() -> Option<String>;
+pub(super) trait ModelSource: Send + Sync {
+    fn agy_models_text(&self) -> Option<String>;
+}
+
+static SOURCE: OnceLock<&'static dyn ModelSource> = OnceLock::new();
+
+pub(super) fn install(source: &'static dyn ModelSource) {
+    let _ = SOURCE.set(source);
+}
+
+fn model_source() -> &'static dyn ModelSource {
+    *SOURCE.get().expect("Cassy model source is not installed")
 }
 
 const EFFORT_ORDER: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -54,7 +64,7 @@ pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<Mode
         SupervisorCli::Claude => claude_models(&home, &key.1).map(|models| (models, "Cassy lane registry and the account's saved options")),
         SupervisorCli::Codex => read_json(&key.1.join("models_cache.json")).map(|json| (codex_models(&json), "Codex models cache")),
         SupervisorCli::Grok => read_json(&key.1.join("models_cache.json")).map(|json| (grok_models(&json), "Grok models cache")),
-        SupervisorCli::Agy => super::AppHost::agy_models_text().map(|text| (agy_models(&text), "agy models")),
+        SupervisorCli::Agy => model_source().agy_models_text().map(|text| (agy_models(&text), "agy models")),
         SupervisorCli::OpenCode => return None,
     }
     .filter(|(models, _)| !models.is_empty());

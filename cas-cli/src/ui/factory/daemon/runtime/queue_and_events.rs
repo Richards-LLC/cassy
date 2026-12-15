@@ -242,52 +242,78 @@ pub(crate) mod subdir_test_hooks {
     use cas_store::{ObservationStatus, PromptQueueStore, QueuedPrompt, WakeAttempt};
     use cas_types::Agent;
     use chrono::{DateTime, Utc};
+    use std::future::Future;
     use std::path::Path;
+    use std::pin::Pin;
+    use std::sync::OnceLock;
 
-    pub(crate) struct SubdirTestApp;
+    static HOST: OnceLock<&'static dyn SubdirTestMcpHooks> = OnceLock::new();
 
-    pub(crate) trait SubdirTestMcpHooks {
-        type Service;
-        const CALLBACKS: SubdirTestCallbacks;
-
-        async fn publish_test_review(root: &Path, task_id: &str, supervisor_id: &str) -> String;
-        fn queue_inspector(root: &Path, supervisor_id: String) -> impl Fn(&str) -> String;
-        fn service_for_owner(root: &Path, owner: &Agent) -> Self::Service;
-        async fn coordination(service: &Self::Service, request: serde_json::Value);
+    pub(crate) fn install(host: &'static dyn SubdirTestMcpHooks) {
+        let _ = HOST.set(host);
     }
 
-    pub(crate) const TEST: SubdirTestCallbacks = SubdirTestApp::CALLBACKS;
+    pub(crate) fn subdir_hooks() -> &'static dyn SubdirTestMcpHooks {
+        *HOST.get().expect("Cassy subdirectory test host is not installed")
+    }
 
-    pub(crate) struct SubdirTestCallbacks {
-        pub awaiting_merge_source: fn(i64) -> String,
-        pub closed_source: fn(i64) -> String,
-        pub verification_dispatch_source_prefix: &'static str,
-        pub emit_verification_dispatch_handoff: fn(
-            &Path,
-            &dyn PromptQueueStore,
-            &str,
-            &str,
-            &str,
-            DateTime<Utc>,
-            &str,
-            Option<&str>,
-            Option<&str>,
-            Option<&str>,
-        ) -> Result<(), String>,
-        pub apply_factory_worker_metadata: fn(&mut Agent, Option<&str>),
-        pub register_agent: fn(&Path, &str, &str),
-        pub session_agent_models:
-            fn(&crate::ui::factory::SessionInfo) -> Vec<crate::agent_model::AgentModel>,
-        pub queued_message_provenance: fn(&QueuedPrompt) -> String,
-        pub peer_copy_text: fn(&str, &str, &str) -> String,
-        pub wake_attempt_narrative: fn(WakeAttempt, ObservationStatus) -> String,
-        pub consume_provenance: fn(&Path, &str, &str) -> Option<MachinePromptProvenance>,
-        pub render_surfaced: fn(&[QueuedPrompt]) -> String,
-        pub handle_user_prompt_submit:
-            fn(&HookInput, Option<&Path>) -> Result<HookOutput, cas_runtime::error::MemError>,
-        pub execute_is_wedged: fn(Option<&Path>, &str, bool) -> anyhow::Result<()>,
-        pub execute_debug: fn(Option<&Path>, &str, usize) -> anyhow::Result<()>,
-        pub execute_worker_hook: fn(&str) -> anyhow::Result<()>,
+    /// One registered owner's coordination tool; requests are its JSON arguments.
+    pub(crate) trait SubdirTestService {
+        fn coordination(&self, request: serde_json::Value)
+        -> Pin<Box<dyn Future<Output = ()> + '_>>;
+    }
+
+    pub(crate) trait SubdirTestMcpHooks: Send + Sync {
+        fn publish_test_review<'a>(
+            &'a self,
+            root: &'a Path,
+            task_id: &'a str,
+            supervisor_id: &'a str,
+        ) -> Pin<Box<dyn Future<Output = String> + 'a>>;
+        fn queue_inspector(&self, root: &Path, supervisor_id: String) -> Box<dyn Fn(&str) -> String>;
+        fn service_for_owner(&self, root: &Path, owner: &Agent) -> Box<dyn SubdirTestService>;
+
+        fn awaiting_merge_source(&self, id: i64) -> String;
+        fn closed_source(&self, id: i64) -> String;
+        fn verification_dispatch_source_prefix(&self) -> &'static str;
+        #[allow(clippy::too_many_arguments)]
+        fn emit_verification_dispatch_handoff(
+            &self,
+            root: &Path,
+            queue: &dyn PromptQueueStore,
+            dispatch_id: &str,
+            task_id: &str,
+            owner_agent_id: &str,
+            deadline: DateTime<Utc>,
+            worker: &str,
+            close_reason: Option<&str>,
+            bound_head: Option<&str>,
+            approved_verdict_id: Option<&str>,
+        ) -> Result<(), String>;
+        fn apply_factory_worker_metadata(&self, agent: &mut Agent, session: Option<&str>);
+        fn register_agent(&self, root: &Path, id: &str, name: &str);
+        fn session_agent_models(
+            &self,
+            session: &crate::ui::factory::SessionInfo,
+        ) -> Vec<crate::agent_model::AgentModel>;
+        fn queued_message_provenance(&self, message: &QueuedPrompt) -> String;
+        fn peer_copy_text(&self, from: &str, to: &str, message: &str) -> String;
+        fn wake_attempt_narrative(&self, attempt: WakeAttempt, wake: ObservationStatus) -> String;
+        fn consume_provenance(
+            &self,
+            root: &Path,
+            recipient: &str,
+            payload: &str,
+        ) -> Option<MachinePromptProvenance>;
+        fn render_surfaced(&self, rows: &[QueuedPrompt]) -> String;
+        fn handle_user_prompt_submit(
+            &self,
+            input: &HookInput,
+            root: Option<&Path>,
+        ) -> Result<HookOutput, cas_runtime::error::MemError>;
+        fn execute_is_wedged(&self, root: Option<&Path>, worker: &str, json: bool) -> anyhow::Result<()>;
+        fn execute_debug(&self, root: Option<&Path>, worker: &str, tail: usize) -> anyhow::Result<()>;
+        fn execute_worker_hook(&self, event: &str) -> anyhow::Result<()>;
     }
 }
 

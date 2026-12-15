@@ -40,6 +40,7 @@ rand = "0.9.2"
 regex = "1.11"
 regex-syntax = "0.8"
 rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+semver = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"

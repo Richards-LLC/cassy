@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::wire::deserialize_pulled_entity;
 use super::{EntityType, QueuedSync, SyncOperation, SyncQueue};
 use crate::error::CasError;
 
@@ -402,7 +403,6 @@ pub(super) fn pull_echo_reason(
     cloud_tasks: &[serde_json::Value],
     live_edges: &std::collections::BTreeMap<String, Option<DateTime<Utc>>>,
 ) -> &'static str {
-    use crate::cloud::syncer::pull::deserialize_pulled_entity;
     use crate::types::Task;
     let payload = item.payload.as_deref().unwrap_or_default();
     if item.entity_type == EntityType::Task {

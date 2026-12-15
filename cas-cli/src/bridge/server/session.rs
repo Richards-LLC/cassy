@@ -3,11 +3,12 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use cas_factory::DirectorData;
+use cas_project::store::{open_prompt_queue_store, project_cas_root};
 use cas_store::{EventStore, SqliteEventStore};
 use cas_types::{Agent, Event, Task, WorkTarget};
 
+use super::{BridgeServerHooks, BridgeServerHost, SessionInfo};
 use crate::ops::bridge::build_status_json_within;
-use crate::store::{open_prompt_queue_store, project_cas_root};
 
 use crate::bridge::server::types::{
     AgentLatestActivityJson, AgentSummaryJson, AgentTrailJson, EpicCountsJson, EpicProgressJson,
@@ -15,12 +16,8 @@ use crate::bridge::server::types::{
     TaskSummaryJson, session_json,
 };
 
-pub(crate) fn resolve_session_by_name(
-    session_name: &str,
-) -> Result<crate::ui::factory::SessionInfo> {
-    let manager = crate::ui::factory::SessionManager::new();
-    manager
-        .find_session(Some(session_name))?
+pub(crate) fn resolve_session_by_name(session_name: &str) -> Result<SessionInfo> {
+    BridgeServerHost::find_session(session_name)?
         .ok_or_else(|| anyhow::anyhow!("Session '{session_name}' not found"))
 }
 
@@ -29,7 +26,7 @@ pub(crate) fn resolve_session_by_name(
 /// project. An explicit fallback applies only without a resolvable project.
 /// This policy covers queue, activity, status, SSE and artifact consumers alike.
 pub(crate) fn cas_root_for_session_with_fallback(
-    session: &crate::ui::factory::SessionInfo,
+    session: &SessionInfo,
     fallback: Option<&std::path::Path>,
 ) -> Result<std::path::PathBuf> {
     if let Some(project_dir) = session.metadata.project_dir.as_ref() {
@@ -69,7 +66,7 @@ pub(crate) fn filter_events_for_session_agents(
 }
 
 pub(crate) fn allowed_agent_names(
-    session: &crate::ui::factory::SessionInfo,
+    session: &SessionInfo,
 ) -> std::collections::HashSet<String> {
     let mut s = std::collections::HashSet::new();
     s.insert(session.metadata.supervisor.name.clone());
@@ -127,11 +124,11 @@ pub(crate) fn task_summary_json(
 fn status_task_store(
     cas_root: &std::path::Path,
 ) -> Option<std::sync::Arc<dyn cas_store::TaskStore>> {
-    crate::store::open_task_store_cached(cas_root).ok()
+    cas_project::store::open_task_store_cached(cas_root).ok()
 }
 
 pub(crate) fn build_status_json(
-    session: &crate::ui::factory::SessionInfo,
+    session: &SessionInfo,
     cas_root: &std::path::Path,
     activity_limit: usize,
 ) -> Result<StatusJson> {
@@ -176,7 +173,7 @@ pub(crate) struct StatusServices<T> {
 }
 
 pub(crate) fn read_status<T: Clone>(
-    session: &crate::ui::factory::SessionInfo,
+    session: &SessionInfo,
     cas_root: &std::path::Path,
     activity_limit: usize,
     budget: DeliveryBudget,
@@ -220,7 +217,7 @@ pub(crate) fn read_status<T: Clone>(
     let mut status = StatusJson {
         schema_version: 1,
         release_scope: None,
-        supervisor_phase: crate::ui::factory::daemon::runtime::work_events::supervisor_phase_for_session(
+        supervisor_phase: BridgeServerHost::supervisor_phase_for_session(
             cas_root,
             std::path::Path::new(session.metadata.project_dir.as_deref().unwrap_or(".")),
             &session.name,
@@ -274,14 +271,14 @@ fn epic_counts(
 /// CAS_FACTORY_SESSION. Reuse worker_status's authoritative registrations,
 /// task-store identity matching, and bounded harness liveness classifier.
 fn session_agents<T>(
-    session: &crate::ui::factory::SessionInfo,
+    session: &SessionInfo,
     root: &std::path::Path,
     tasks: &dyn cas_store::TaskStore,
     held: &[&cas_factory::TaskSummary],
     services: &StatusServices<T>,
 ) -> Result<Vec<AgentSummaryJson>> {
     use cas_types::{AgentRole, TaskStatus};
-    let registrations: Vec<_> = crate::store::open_agent_store(root)?
+    let registrations: Vec<_> = cas_project::store::open_agent_store(root)?
         .list(None)?
         .into_iter()
         .filter(|agent| {
@@ -293,7 +290,7 @@ fn session_agents<T>(
         .collect();
     let (agents, _) = (services.dedupe_agents)(registrations.clone());
     let events = SqliteEventStore::open(root)?;
-    let stall_secs = crate::config::Config::load(root)
+    let stall_secs = cas_runtime::config::Config::load(root)
         .unwrap_or_default()
         .factory()
         .stall_threshold_secs as i64;
@@ -435,7 +432,7 @@ fn worker_task_facts(
     }
     // A verdict from an earlier task cycle cannot verify the current work.
     if let Some(started) = started
-        && let Ok(store) = crate::store::open_verification_store(root)
+        && let Ok(store) = cas_project::store::open_verification_store(root)
         && let Ok(Some(verdict)) = store.get_latest_for_task(&task.id)
         && verdict.status == VerificationStatus::Approved
         && verdict.created_at >= started.created_at
@@ -509,7 +506,7 @@ fn status_repo_context<T>(
 fn status_canonical_id(cas_root: &std::path::Path) -> Option<String> {
     static IDS: std::sync::LazyLock<TimedAnswers<std::path::PathBuf, Option<String>>> =
         std::sync::LazyLock::new(Default::default);
-    remembered(&IDS, cas_root.to_path_buf(), within_identity_ttl, || crate::cloud::resolve_canonical_id(cas_root))
+    remembered(&IDS, cas_root.to_path_buf(), within_identity_ttl, || cas_cloud::resolve_canonical_id(cas_root))
 }
 
 /// How long branch tips serve refreshes while ref storage looks unchanged.
@@ -846,9 +843,7 @@ pub(crate) fn wait_for_supervisor_ack(
                     .as_ref()
                     .and_then(|m| m.get("status"))
                     .and_then(|v| v.as_str())
-                    .is_some_and(
-                            crate::ui::factory::daemon::runtime::queue_and_events::injection_status_reached_transport,
-                        )
+                    .is_some_and(BridgeServerHost::injection_status_reached_transport)
                 && e.entity_type == cas_types::EventEntityType::Agent
         });
         if let Some(ev) = found {
@@ -863,15 +858,16 @@ pub(crate) fn wait_for_supervisor_ack(
 #[cfg(test)]
 mod focused_epic_tests {
     use super::*;
+    use super::super::BridgeServerTestHooks;
 
     fn fixture() -> (
         tempfile::TempDir,
         std::path::PathBuf,
-        crate::ui::factory::SessionInfo,
+        SessionInfo,
     ) {
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
-        let metadata = crate::ui::factory::create_metadata(
+        let metadata = BridgeServerHost::create_metadata(
             "selected-session",
             std::process::id(),
             "supervisor",
@@ -880,7 +876,7 @@ mod focused_epic_tests {
             Some(project.path().to_str().unwrap()),
             None,
         );
-        let session = crate::ui::factory::SessionInfo {
+        let session = SessionInfo {
             name: "selected-session".into(),
             metadata,
             is_running: true,
@@ -923,7 +919,7 @@ mod focused_epic_tests {
         use cas_store::NotificationPriority;
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_project, root, session) = fixture();
-        crate::ui::factory::SessionManager::new().save_metadata(&session.metadata).unwrap();
+        BridgeServerHost::save_metadata(&session.metadata).unwrap();
         let other = tempfile::tempdir().unwrap();
         let other_root = crate::store::init_cas_dir(other.path()).unwrap();
         env.set("CAS_ROOT", other_root.to_str().unwrap());
@@ -968,7 +964,7 @@ mod focused_epic_tests {
         home.set("CAS_FACTORY_WORKER_CLI", "codex");
         home.set("CAS_FACTORY_WORKER_MODEL", "gpt-6.1");
         home.set(cas_mux::gateway::TRANSPORT_ENV, "direct (gateway fallback: hub unreachable (ConnectionFailed))");
-        crate::mcp::daemon::apply_factory_worker_metadata(&mut worker, None);
+        BridgeServerHost::apply_factory_worker_metadata(&mut worker, None);
         crate::store::open_agent_store(&root)
             .unwrap()
             .register(&worker)
@@ -1011,7 +1007,7 @@ mod focused_epic_tests {
             projected["recent_trail"],
             serde_json::json!([{"step":"started", "at": started.to_rfc3339(), "reference": format!("event:{}", event.id)}])
         );
-        let expected = crate::mcp::tools::service::factory_ops::worker_liveness_for_agent(
+        let expected = BridgeServerHost::worker_liveness_for_agent(
             &root,
             &worker,
             chrono::Utc::now(),
@@ -1021,7 +1017,7 @@ mod focused_epic_tests {
         assert_eq!(projected["liveness"], "dead");
         home.remove("CAS_FACTORY_WORKER_MODEL");
         worker.metadata.remove("worker_model");
-        crate::mcp::daemon::apply_factory_worker_metadata(&mut worker, None);
+        BridgeServerHost::apply_factory_worker_metadata(&mut worker, None);
         crate::store::open_agent_store(&root).unwrap().update(&worker).unwrap();
         let status = build_status_json(&session, &root, 20).unwrap();
         let projected = status.agents.iter().find(|agent| agent.id == worker.id).unwrap();
@@ -1177,9 +1173,7 @@ mod focused_epic_tests {
     fn status_measures_the_staffed_epic_before_history_and_projects_merges_cas_9d2a() {
         use cas_store::AgentStore;
         use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
-        use crate::mcp::tools::core::task::lifecycle::close_ops::{
-            EpicStatusOptions, collect_epic_branch_statuses_with_options,
-        };
+        type EpicStatusOptions = <BridgeServerHost as BridgeServerTestHooks>::EpicStatusOptions;
         let mut home = crate::test_env_guard::TestEnvGuard::temp_home();
         let (project, root, session) = fixture();
         let git = |args: &[&str]| {
@@ -1275,7 +1269,7 @@ mod focused_epic_tests {
             (status, first_read, gits)
         };
         let measure = || {
-            crate::mcp::tools::core::task::lifecycle::close_ops::forget_commit_facts();
+            BridgeServerHost::forget_commit_facts();
             let (status, first_read, _) = refresh();
             (status, first_read.expect("status must collect real Git delivery evidence"))
         };
@@ -1312,7 +1306,7 @@ mod focused_epic_tests {
         assert!(first_read.contains(&pending), "parked staffing keeps its place ahead of history: {first_read}");
         assert_eq!(task(&parked, "cas-landed")["delivery_state"], "merged", "{parked:#}");
         // Read-only live verdicts cannot authorize a close-gate decision.
-        let gate = collect_epic_branch_statuses_with_options(
+        let gate = BridgeServerHost::collect_epic_branch_statuses_with_options(
             &store.get_subtasks(&epic.id).unwrap(),
             "main",
             project.path(),
@@ -1338,7 +1332,7 @@ mod focused_epic_tests {
         let project = tempfile::tempdir_in(parent).unwrap();
         let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
         let name = "factory-focus-9b08";
-        let metadata = crate::ui::factory::create_metadata(
+        let metadata = BridgeServerHost::create_metadata(
             name,
             std::process::id(),
             "supervisor",
@@ -1347,10 +1341,10 @@ mod focused_epic_tests {
             Some(project.path().to_str().unwrap()),
             None,
         );
-        let path = crate::ui::factory::metadata_path(name);
+        let path = BridgeServerHost::metadata_path(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, serde_json::to_string(&metadata).unwrap()).unwrap();
-        let session = crate::ui::factory::SessionInfo {
+        let session = SessionInfo {
             name: name.to_string(),
             metadata,
             is_running: true,
@@ -1417,7 +1411,7 @@ mod focused_epic_tests {
             "{status}"
         );
 
-        crate::ui::factory::persist_session_metadata_pinned_epic_id_at(
+        BridgeServerHost::persist_session_metadata_pinned_epic_id_at(
             &path,
             Some("cas-epic-9b08"),
         )

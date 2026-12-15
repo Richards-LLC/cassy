@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 
+use super::{BridgeServerHooks, BridgeServerHost};
 use crate::bridge::server::http::{error_response, json_response};
 use crate::bridge::server::types::{StartFactoryRequest, StartFactoryResponse};
 
@@ -7,7 +8,7 @@ pub(crate) fn handle_factory_start(
     start: StartFactoryRequest,
     cors_allow_origin: Option<&str>,
 ) -> Result<tiny_http::Response<std::io::Cursor<Vec<u8>>>> {
-    use crate::bounded_process::Command;
+    use cas_runtime::bounded_process::Command;
     use std::process::Stdio;
 
     let project_dir = std::path::PathBuf::from(start.project_dir.clone());
@@ -22,8 +23,8 @@ pub(crate) fn handle_factory_start(
 
     // Default behavior: reuse an existing attachable session for this project if present.
     if start.reuse_existing {
-        if let Ok(Some(existing)) = crate::ui::factory::SessionManager::new()
-            .find_session_for_project(None, &project_dir.to_string_lossy())
+        if let Ok(Some(existing)) =
+            BridgeServerHost::find_session_for_project(&project_dir.to_string_lossy())
         {
             if existing.can_attach() {
                 let sj = crate::bridge::server::types::session_json(&existing);
@@ -64,9 +65,10 @@ pub(crate) fn handle_factory_start(
     }
 
     let workers = start.workers.unwrap_or(0).min(6);
-    let session_name = start.name.clone().unwrap_or_else(|| {
-        crate::ui::factory::generate_session_name(Some(&project_dir.to_string_lossy()))
-    });
+    let session_name = start
+        .name
+        .clone()
+        .unwrap_or_else(|| BridgeServerHost::generate_session_name(&project_dir.to_string_lossy()));
     let supervisor_cli = start
         .supervisor_cli
         .clone()
@@ -118,11 +120,9 @@ pub(crate) fn handle_factory_start(
 
     // Wait briefly for session metadata + socket to appear.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let mut found: Option<crate::ui::factory::SessionInfo> = None;
+    let mut found = None;
     while std::time::Instant::now() < deadline {
-        if let Ok(Some(s)) =
-            crate::ui::factory::SessionManager::new().find_session(Some(&session_name))
-        {
+        if let Ok(Some(s)) = BridgeServerHost::find_session(&session_name) {
             if s.socket_exists && s.is_running {
                 found = Some(s);
                 break;

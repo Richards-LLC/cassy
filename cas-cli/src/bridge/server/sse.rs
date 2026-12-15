@@ -2,9 +2,11 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use cas_project::store::open_supervisor_queue_store;
 use cas_store::{EventStore, SqliteEventStore};
 use tiny_http::StatusCode;
 
+use super::SessionInfo;
 use crate::bridge::server::http::{
     error_response, parse_bool_query, parse_string_query, parse_u64_query, write_chunked,
     write_chunked_end,
@@ -14,11 +16,10 @@ use crate::bridge::server::session::{
     filter_events_for_session_agents, resolve_session_by_name,
 };
 use crate::bridge::server::types::{ActivityJson, InboxPollJson, session_json};
-use crate::store::open_supervisor_queue_store;
 
 struct SseSessionStream {
     cas_root: std::path::PathBuf,
-    session: crate::ui::factory::SessionInfo,
+    session: SessionInfo,
     inbox_id: String,
     shutdown: Arc<AtomicBool>,
     poll_ms: u64,
@@ -47,7 +48,7 @@ impl SseSessionStream {
     #[allow(clippy::too_many_arguments)]
     fn new(
         cas_root: std::path::PathBuf,
-        session: crate::ui::factory::SessionInfo,
+        session: SessionInfo,
         inbox_id: String,
         shutdown: Arc<AtomicBool>,
         poll_ms: u64,

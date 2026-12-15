@@ -1,5 +1,6 @@
 //! Inventory fields for the existing peer projection. No network or registry writes.
 use super::*;
+use crate::cloud::{Application, CloudWorkflowHooks};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -206,13 +207,7 @@ pub(crate) fn presence_agent(root: &Path, agent: &crate::types::Agent) -> crate:
     // GH #1319: a supervisor whose harness is logged out still heartbeats,
     // so peers would read it as live and their mail as delivered. Publish the
     // harness's own refusal; its next answered turn clears it.
-    let auth_failure =
-        match crate::mcp::tools::service::factory_ops::supervisor_auth_failure_evidence(
-            root, &agent,
-        ) {
-            crate::factory_auth_health::AuthFailureEvidence::Failed { message, .. } => message,
-            _ => String::new(),
-        };
+    let auth_failure = Application.supervisor_auth_failure_message(root, &agent);
     agent.metadata.insert(
         crate::cloud::peers::META_HARNESS_AUTH_FAILED.into(),
         auth_failure,

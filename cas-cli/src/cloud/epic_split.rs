@@ -31,6 +31,9 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
+use cas_runtime::agent_liveness::{
+    WORKER_STALE_SECS, agent_heartbeat_age_secs, evaluate_supervision_liveness,
+};
 use cas_store::{
     EpicSplit, SplitDirection, SplitState, decide_epic_split, get_epic_split, insert_epic_split,
     list_epic_splits, decide_epic_split_by, finish_epic_split_work,
@@ -38,6 +41,7 @@ use cas_store::{
     pending_epic_split_work,
 };
 
+use super::{Application, CloudWorkflowHooks};
 use crate::cloud::peer_claims::{Acquire, ClaimKind, PeerClaims};
 use crate::cloud::peer_mailbox::{self, ClaimedPeerMessage};
 use crate::cloud::peers::{PeerDiscovery, discover_peers};
@@ -844,7 +848,7 @@ pub(crate) fn validate_slack_share_issuer(
     issuer: &str,
 ) -> Result<(), String> {
     let Some(source) = task.external_ref.as_deref()
-        .filter(|source| crate::mcp::tools::core::task::source_claim::is_slack_source(source))
+        .filter(|source| Application.is_slack_source(source))
     else {
         return Ok(());
     };
@@ -1225,10 +1229,7 @@ pub fn cancel(
             .get(&caller.id)
             .map_err(|_| format!("{id} can only be superseded by a registered supervisor"))?;
         if registered_caller.role != crate::types::AgentRole::Supervisor
-            || !crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(
-                &registered_caller,
-            )
-            .is_live()
+            || !evaluate_supervision_liveness(&registered_caller).is_live()
         {
             return Err(format!(
                 "{id} can only be superseded by a live registered supervisor of this project"
@@ -1246,21 +1247,16 @@ pub fn cancel(
                 owner.id
             ));
         }
-        let heartbeat_age =
-            crate::mcp::tools::service::agent_liveness::agent_heartbeat_age_secs(&owner);
-        let owner_live = crate::mcp::tools::service::agent_liveness::
-            evaluate_supervision_liveness(&owner)
-            .is_live();
-        if owner_live {
+        let heartbeat_age = agent_heartbeat_age_secs(&owner);
+        if evaluate_supervision_liveness(&owner).is_live() {
             return Err(format!(
                 "{id} belongs to live supervisor {} ({}); only that supervisor may cancel it",
                 owner.name, owner.id
             ));
         }
-        let stale_secs = crate::mcp::tools::service::agent_liveness::WORKER_STALE_SECS;
-        if heartbeat_age <= stale_secs {
+        if heartbeat_age <= WORKER_STALE_SECS {
             return Err(format!(
-                "{id} cannot be superseded yet: supervisor {}'s heartbeat is {heartbeat_age}s old; it must exceed the {stale_secs}s stale threshold",
+                "{id} cannot be superseded yet: supervisor {}'s heartbeat is {heartbeat_age}s old; it must exceed the {WORKER_STALE_SECS}s stale threshold",
                 owner.name
             ));
         }
@@ -1285,8 +1281,8 @@ pub fn cancel(
             caller.id,
             owner.name,
             owner.id,
-            crate::mcp::tools::service::agent_liveness::agent_heartbeat_age_secs(owner),
-            crate::mcp::tools::service::agent_liveness::WORKER_STALE_SECS,
+            agent_heartbeat_age_secs(owner),
+            WORKER_STALE_SECS,
         );
         if let Some(reason) = reason {
             audit.push_str(&format!("; reason: {reason}"));
@@ -1436,7 +1432,7 @@ fn render_split_list(splits: &[EpicSplit], now: DateTime<Utc>) -> String {
         let reason = split
             .reason
             .as_deref()
-            .map(|reason| crate::mcp::tools::truncate_str(reason, 120));
+            .map(|reason| Application.truncate_str(reason, 120));
         let tail = [when, reason].into_iter().flatten().collect::<Vec<_>>();
         if !tail.is_empty() {
             out.push_str(&wrap(&tail.join(" | "), 4));

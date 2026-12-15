@@ -1,4 +1,0 @@
-### Changed — Factory
-
-- **Claude-primary model lanes** — Was: standard work ran on Codex gpt-6.2-sol/xhigh with a Claude Sonnet 5.5 fallback, heavy work on Claude Opus 5.5/xhigh and light work on Codex gpt-6.2-sol/low. Now: standard and supervisor run on Claude Opus 5.5/xhigh, taste and heavy on Claude Fable 5.2/high, and light on Codex gpt-6.2-sol/medium; standard falls back to Codex gpt-6.3-astra/high, heavy to Opus 5.5/max then gpt-6.3-astra/max, and no lane routes to Sonnet 5.5.
-- **Cross-provider automatic verifier** — Was: every delivery was reviewed by Codex gpt-6.1-sol/high, falling back to Claude Opus 5.5/high. Now: a Claude delivery is reviewed by Codex gpt-6.3-astra/high and a Codex delivery by Claude Opus 5.5/xhigh, each falling back to the other provider; a Codex catalogue without gpt-6.3-astra uses the stock gpt-6.1-sol, then its registry fallbacks.

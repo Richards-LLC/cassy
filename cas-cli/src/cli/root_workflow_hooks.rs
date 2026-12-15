@@ -313,18 +313,6 @@ impl crate::factory_target_cache::TargetCacheHooks for crate::ops::workflow_host
     }
 }
 
-impl crate::factory_target_cache::ProcessGroup
-    for crate::ui::factory::process_groups::TrackedProcessGroup
-{
-    fn worker_name(&self) -> &str {
-        &self.worker_name
-    }
-
-    fn may_be_live(&self) -> bool {
-        crate::ui::factory::process_groups::may_be_live(self)
-    }
-}
-
 mod snapshot {
     use super::*;
     use crate::hooks::handlers::handlers_middle::factory_inbox;

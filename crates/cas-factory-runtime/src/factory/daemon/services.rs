@@ -8,14 +8,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
+static HOST: crate::host_slot::Slot<dyn Host> = OnceLock::new();
 
-pub fn install(host: &'static dyn Host) {
-    crate::host_slot::install(&HOST, host);
+pub fn install<H: Host + 'static>(host: &'static H) {
+    crate::host_slot::install(&HOST, host as &'static dyn Host, std::any::TypeId::of::<H>());
 }
 
 pub fn hooks() -> &'static dyn Host {
-    *HOST.get().expect("Cassy daemon runtime host is not installed")
+    crate::host_slot::get(&HOST).expect("Cassy daemon runtime host is not installed")
 }
 
 /// A Violet source-status failure; the host converts it to its own error.

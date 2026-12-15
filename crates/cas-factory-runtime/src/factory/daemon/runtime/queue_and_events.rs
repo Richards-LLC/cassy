@@ -247,14 +247,14 @@ pub mod subdir_test_hooks {
     use std::pin::Pin;
     use std::sync::OnceLock;
 
-    static HOST: OnceLock<&'static dyn SubdirTestMcpHooks> = OnceLock::new();
+    static HOST: crate::host_slot::Slot<dyn SubdirTestMcpHooks> = OnceLock::new();
 
-    pub fn install(host: &'static dyn SubdirTestMcpHooks) {
-        crate::host_slot::install(&HOST, host);
+    pub fn install<H: SubdirTestMcpHooks + 'static>(host: &'static H) {
+        crate::host_slot::install(&HOST, host as &'static dyn SubdirTestMcpHooks, std::any::TypeId::of::<H>());
     }
 
     pub fn subdir_hooks() -> &'static dyn SubdirTestMcpHooks {
-        *HOST.get().expect("Cassy subdirectory test host is not installed")
+        crate::host_slot::get(&HOST).expect("Cassy subdirectory test host is not installed")
     }
 
     /// One registered owner's coordination tool; requests are its JSON arguments.

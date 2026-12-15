@@ -897,14 +897,14 @@ pub(super) fn commander_control_from_message(
     }
 }
 
-static HOST: std::sync::OnceLock<&'static dyn DeliveryHost> = std::sync::OnceLock::new();
+static HOST: crate::host_slot::Slot<dyn DeliveryHost> = std::sync::OnceLock::new();
 
-pub fn install(host: &'static dyn DeliveryHost) {
-    crate::host_slot::install(&HOST, host);
+pub fn install<H: DeliveryHost + 'static>(host: &'static H) {
+    crate::host_slot::install(&HOST, host as &'static dyn DeliveryHost, std::any::TypeId::of::<H>());
 }
 
 pub fn delivery_host() -> &'static dyn DeliveryHost {
-    *HOST.get().expect("Cassy delivery host is not installed")
+    crate::host_slot::get(&HOST).expect("Cassy delivery host is not installed")
 }
 
 pub trait DeliveryHost: Send + Sync {

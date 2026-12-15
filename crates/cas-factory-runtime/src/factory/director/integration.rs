@@ -12,14 +12,14 @@ use chrono::{DateTime, Utc};
 
 pub(super) use cas_runtime::worker_process::BackgroundProcessState;
 
-static HOST: OnceLock<&'static dyn DirectorHost> = OnceLock::new();
+static HOST: crate::host_slot::Slot<dyn DirectorHost> = OnceLock::new();
 
-pub fn install(host: &'static dyn DirectorHost) {
-    crate::host_slot::install(&HOST, host);
+pub fn install<H: DirectorHost + 'static>(host: &'static H) {
+    crate::host_slot::install(&HOST, host as &'static dyn DirectorHost, std::any::TypeId::of::<H>());
 }
 
 pub(super) fn host() -> &'static dyn DirectorHost {
-    *HOST.get().expect("Cassy director host is not installed")
+    crate::host_slot::get(&HOST).expect("Cassy director host is not installed")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

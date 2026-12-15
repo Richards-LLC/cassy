@@ -12,14 +12,14 @@ pub trait ModelSource: Send + Sync {
     fn agy_models_text(&self) -> Option<String>;
 }
 
-static SOURCE: OnceLock<&'static dyn ModelSource> = OnceLock::new();
+static SOURCE: crate::host_slot::Slot<dyn ModelSource> = OnceLock::new();
 
-pub fn install(source: &'static dyn ModelSource) {
-    crate::host_slot::install(&SOURCE, source);
+pub fn install<H: ModelSource + 'static>(source: &'static H) {
+    crate::host_slot::install(&SOURCE, source as &'static dyn ModelSource, std::any::TypeId::of::<H>());
 }
 
 fn model_source() -> &'static dyn ModelSource {
-    *SOURCE.get().expect("Cassy model source is not installed")
+    crate::host_slot::get(&SOURCE).expect("Cassy model source is not installed")
 }
 
 const EFFORT_ORDER: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];

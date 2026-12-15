@@ -2,14 +2,14 @@ use crate::factory::daemon::mcp_hooks::mcp;
 use crate::factory::daemon::imports::*;
 use std::path::Path;
 
-static HOST: std::sync::OnceLock<&'static dyn DaemonLifecycleHooks> = std::sync::OnceLock::new();
+static HOST: crate::host_slot::Slot<dyn DaemonLifecycleHooks> = std::sync::OnceLock::new();
 
-pub fn install(host: &'static dyn DaemonLifecycleHooks) {
-    crate::host_slot::install(&HOST, host);
+pub fn install<H: DaemonLifecycleHooks + 'static>(host: &'static H) {
+    crate::host_slot::install(&HOST, host as &'static dyn DaemonLifecycleHooks, std::any::TypeId::of::<H>());
 }
 
 pub fn lifecycle_host() -> &'static dyn DaemonLifecycleHooks {
-    *HOST.get().expect("Cassy daemon lifecycle host is not installed")
+    crate::host_slot::get(&HOST).expect("Cassy daemon lifecycle host is not installed")
 }
 
 pub trait DaemonLifecycleHooks: Send + Sync {
@@ -17,17 +17,16 @@ pub trait DaemonLifecycleHooks: Send + Sync {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-static TEST_HOST: std::sync::OnceLock<&'static dyn DaemonLifecycleTestHooks> =
-    std::sync::OnceLock::new();
+static TEST_HOST: crate::host_slot::Slot<dyn DaemonLifecycleTestHooks> = std::sync::OnceLock::new();
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn install_test_hooks(host: &'static dyn DaemonLifecycleTestHooks) {
-    crate::host_slot::install(&TEST_HOST, host);
+pub fn install_test_hooks<H: DaemonLifecycleTestHooks + 'static>(host: &'static H) {
+    crate::host_slot::install(&TEST_HOST, host as &'static dyn DaemonLifecycleTestHooks, std::any::TypeId::of::<H>());
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn lifecycle_test_hooks() -> &'static dyn DaemonLifecycleTestHooks {
-    *TEST_HOST.get().expect("Cassy daemon lifecycle test host is not installed")
+    crate::host_slot::get(&TEST_HOST).expect("Cassy daemon lifecycle test host is not installed")
 }
 
 /// Exercise the application's real handlers and parser in daemon integration tests.

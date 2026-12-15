@@ -8,14 +8,14 @@ use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
+static HOST: crate::host_slot::Slot<dyn Host> = OnceLock::new();
 
-pub fn install(host: &'static dyn Host) {
-    crate::host_slot::install(&HOST, host);
+pub fn install<H: Host + 'static>(host: &'static H) {
+    crate::host_slot::install(&HOST, host as &'static dyn Host, std::any::TypeId::of::<H>());
 }
 
 pub fn services() -> &'static dyn Host {
-    *HOST.get().expect("Cassy factory app host is not installed")
+    crate::host_slot::get(&HOST).expect("Cassy factory app host is not installed")
 }
 
 pub struct SpawnAdoption {

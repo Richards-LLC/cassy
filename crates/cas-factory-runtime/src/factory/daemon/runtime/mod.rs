@@ -108,14 +108,14 @@ pub mod test_mcp_hooks {
     /// One tool call in flight, borrowing the handle that made it.
     pub type ToolFuture<'a> = Pin<Box<dyn Future<Output = ToolResult> + 'a>>;
 
-    static TEST_HOST: OnceLock<&'static dyn DaemonTestMcpHooks> = OnceLock::new();
+    static TEST_HOST: crate::host_slot::Slot<dyn DaemonTestMcpHooks> = OnceLock::new();
 
-    pub fn install(host: &'static dyn DaemonTestMcpHooks) {
-        crate::host_slot::install(&TEST_HOST, host);
+    pub fn install<H: DaemonTestMcpHooks + 'static>(host: &'static H) {
+        crate::host_slot::install(&TEST_HOST, host as &'static dyn DaemonTestMcpHooks, std::any::TypeId::of::<H>());
     }
 
     pub fn test_hooks() -> &'static dyn DaemonTestMcpHooks {
-        *TEST_HOST.get().expect("Cassy daemon test MCP host is not installed")
+        crate::host_slot::get(&TEST_HOST).expect("Cassy daemon test MCP host is not installed")
     }
 
     /// A lifecycle transition pushed to the owning supervisor.

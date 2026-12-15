@@ -33,6 +33,16 @@ pub struct TrackedProcessGroup {
     pub recorded_at: DateTime<Utc>,
 }
 
+impl crate::factory_target_cache::ProcessGroup for TrackedProcessGroup {
+    fn worker_name(&self) -> &str {
+        &self.worker_name
+    }
+
+    fn may_be_live(&self) -> bool {
+        may_be_live(self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReapOutcome {
     Reaped,

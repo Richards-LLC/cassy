@@ -19,14 +19,14 @@ use serde_json::Value;
 
 pub(super) use crate::factory::director::Liveness;
 
-static HOST: OnceLock<&'static dyn DaemonMcpHooks> = OnceLock::new();
+static HOST: crate::host_slot::Slot<dyn DaemonMcpHooks> = OnceLock::new();
 
-pub fn install(host: &'static dyn DaemonMcpHooks) {
-    crate::host_slot::install(&HOST, host);
+pub fn install<H: DaemonMcpHooks + 'static>(host: &'static H) {
+    crate::host_slot::install(&HOST, host as &'static dyn DaemonMcpHooks, std::any::TypeId::of::<H>());
 }
 
 pub fn mcp() -> &'static dyn DaemonMcpHooks {
-    *HOST.get().expect("Cassy daemon MCP host is not installed")
+    crate::host_slot::get(&HOST).expect("Cassy daemon MCP host is not installed")
 }
 
 /// One step of an agy transcript.

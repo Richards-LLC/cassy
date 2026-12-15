@@ -1,7 +1,7 @@
 use crate::Store;
 use crate::sqlite::SqliteStore;
 use cas_types::{Entry, MemoryTier, Scope, ShareScope};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use tempfile::TempDir;
 
 // Imports used only by the per-entity round-trip tests below.
@@ -500,19 +500,127 @@ fn test_recent_resurfaces_an_old_entry_updated_later() {
     store.conn.lock().unwrap().execute(
         "UPDATE entries SET updated_at = created", [],
     ).unwrap();
+    // Each ranked id with the time it was ranked by, read together.
+    let ranked = || {
+        store
+            .recent_ranked(2)
+            .unwrap()
+            .into_iter()
+            .map(|(at, entry)| (entry.id, at))
+            .collect::<Vec<_>>()
+    };
+    let newer_at = store.recent_timestamp(&newer).unwrap();
+
+    // GH #2919: a decay/access sweep rewrites the row but is not an edit.
+    let mut swept_old = store.get(&old.id).unwrap();
+    let revision = store.recent_timestamp(&swept_old).unwrap();
+    swept_old.stability = 0.1;
+    swept_old.memory_tier = MemoryTier::Cold;
+    swept_old.access_count += 1;
+    swept_old.last_accessed = Some(Utc::now());
+    store.update(&swept_old).unwrap();
+    assert_eq!(
+        ranked(),
+        vec![("p-newer-memory".to_string(), newer_at), ("p-old-handoff".to_string(), revision)]
+    );
+    // Cloud conflict resolution still sees the sweep as this machine's write.
+    assert!(store.conflict_timestamp(&swept_old).unwrap() > newer_at);
+
     let mut updated_old = store.get(&old.id).unwrap();
     updated_old.content.push_str(" with latest session notes");
     store.update(&updated_old).unwrap();
-
-    let recent = store.recent(2).unwrap();
+    let edited_at = store.recent_timestamp(&updated_old).unwrap();
+    assert!(edited_at > revision);
     assert_eq!(
-        recent
-            .iter()
-            .map(|entry| entry.id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["p-old-handoff", "p-newer-memory"]
+        ranked(),
+        vec![("p-old-handoff".to_string(), edited_at), ("p-newer-memory".to_string(), newer_at)]
     );
-    assert!(store.recent_timestamp(&recent[0]).unwrap() > recent[0].created);
+
+    // An unshare is an edit too.
+    updated_old.share = Some(ShareScope::Private);
+    store.update(&updated_old).unwrap();
+    assert!(store.recent_timestamp(&updated_old).unwrap() > edited_at);
+
+    // A caller holding the pre-edit revision is still refused.
+    updated_old.content = "stale overwrite".to_string();
+    assert!(store.update_if_unmodified(&updated_old, revision).unwrap().is_none());
+}
+
+#[test]
+fn test_recent_ranks_mixed_timestamp_encodings_by_instant() {
+    let temp = TempDir::new().unwrap();
+    let store = SqliteStore::open(temp.path()).unwrap();
+    store.init().unwrap();
+
+    // As text these sort a, b, c, d; as instants c is newest and d ties a.
+    let edits = [
+        ("p-a", "2026-08-09T12:00:00Z"),
+        ("p-b", "2026-08-09T12:00:00.5+00:00"),
+        ("p-c", "2026-08-09T08:00:01-05:00"),
+        ("p-d", "2026-08-09 12:00:00"),
+    ];
+    for (id, edited_at) in edits {
+        store
+            .add(&Entry {
+                id: id.to_string(),
+                created: "2026-07-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap(),
+                content: id.to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE entries SET updated_at = ?1 WHERE id = ?2", [edited_at, id])
+            .unwrap();
+    }
+
+    let ranked = store.recent_ranked(3).unwrap();
+    assert_eq!(
+        ranked
+            .iter()
+            .map(|(at, entry)| (entry.id.as_str(), at.to_rfc3339()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("p-c", "2026-08-09T13:00:01+00:00".to_string()),
+            ("p-b", "2026-08-09T12:00:00.500+00:00".to_string()),
+            ("p-d", "2026-08-09T12:00:00+00:00".to_string()),
+        ]
+    );
+    assert_eq!(store.recent_timestamp(&ranked[0].1).unwrap(), ranked[0].0);
+}
+
+#[test]
+fn test_edits_advance_a_future_dated_revision() {
+    let temp = TempDir::new().unwrap();
+    let store = SqliteStore::open(temp.path()).unwrap();
+    store.init().unwrap();
+
+    // Created on a machine whose clock runs ahead of this one.
+    let future = Entry {
+        id: "p-future".to_string(),
+        created: Utc::now() + Duration::days(1),
+        content: "draft".to_string(),
+        ..Default::default()
+    };
+    store.add(&future).unwrap();
+    let mut merge = store.get(&future.id).unwrap();
+    let read = store.recent_timestamp(&merge).unwrap();
+
+    merge.content = "merged".to_string();
+    let (merged_at, persisted) = store.update_if_unmodified(&merge, read).unwrap().unwrap();
+    assert!(merged_at > read);
+    assert_eq!(persisted.content, "merged");
+    assert_eq!(store.recent_timestamp(&persisted).unwrap(), merged_at);
+
+    merge.content = "stale overwrite".to_string();
+    assert!(store.update_if_unmodified(&merge, read).unwrap().is_none());
+    assert_eq!(store.get(&future.id).unwrap().content, "merged");
+
+    merge.content = "edited".to_string();
+    store.update(&merge).unwrap();
+    assert!(store.recent_timestamp(&merge).unwrap() > merged_at);
 }
 
 #[test]

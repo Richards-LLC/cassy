@@ -2354,6 +2354,10 @@ async fn push_to_parked_branch_rebinds_candidate_and_wakes_supervisor_cas_30c2()
     let (f, supervisor, tasks) = parked_for(&mut env, "main").await;
     let repo = f.dir.path();
     let root = repo.join(".cas");
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "--bare", "-q"]);
+    git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    git(&f.worker_path, &["push", "-q", "origin", "main", BRANCH]);
     // The review candidate is built with `git commit-tree`, which needs an identity.
     git(repo, &["config", "user.name", "Fixture"]);
     git(repo, &["config", "user.email", "fixture@example.invalid"]);
@@ -2374,9 +2378,11 @@ async fn push_to_parked_branch_rebinds_candidate_and_wakes_supervisor_cas_30c2()
 
     git(&f.worker_path, &["reset", "-q", "--hard", &f.final_tip]);
     let repair = commit_file(&f.worker_path, "repair.py", "fix(cas-c6e1-fixture): repair after review");
-    publish(&repair);
+    git(&f.worker_path, &["push", "-q", "origin", BRANCH]);
     crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
     assert_eq!(anchor(), repair);
+    assert_eq!(tasks.get(TASK).unwrap().deliverables.published_delivery.as_ref()
+        .expect("the daemon follows a real published correction").commit, repair);
     let second = cas_store::get_latest_verification_dispatch(&root, TASK).unwrap().unwrap();
     assert_ne!(second.id, first.id, "the review stayed on the superseded tip");
     let candidate = crate::mcp::tools::core::workflow::premerge_verification::candidate_for_dispatch(&root, &second)

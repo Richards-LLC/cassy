@@ -17,6 +17,7 @@ import { syncContextRail } from '../src/context-rail';
 import { installAttentionObjects, renderAskObject, renderBlockerObject } from '../src/attention-objects';
 import { installAttachmentSheet } from '../src/attachment-sheet';
 import type { ArtifactRef } from '../src/types';
+import type { ProgressTask } from '../src/progress-model';
 import { inlineAttachment } from '../src/rich-attachment';
 import { sentAttachmentReference } from '../src/sent-attachments';
 import { ComposerUploads } from '../src/composer-uploads';
@@ -337,6 +338,15 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     reply(62, 61, ['## Pass two is green', '', '**All 14 targets passed** with *one recorded flake*.', '', '- `cargo check` stayed green', '- Review the [receipt](https://example.com/reports/pass-two).', '  - No retry was needed', '', '1. Tagged gabber-studio v2.4.1', '2. Pushed the release branch.', '', 'Every pack:', '', '| pack | cases | result |', '| --- | --- | --- |', '| core | 412 | pass |', '| ui | 388 | pass |', '| net | 211 | pass |', '| store | 174 | pass |', '| hooks | 96 | pass |', '| mcp | 143 | pass |', '| hub | 260 | pass |', '| cli | 318 | 1 flake |'].join('\n'), 'answer', at(9, 30));
     reply(63, 61, 'Tagged gabber-studio v2.4.1 and pushed.', 'receipt', at(9, 31));
     working = true;
+  } else if (state === 'conversation-task-links') {
+    // cas-239c: inline task references in prose, a warning callout and a table
+    // whose cells carry several references beside punctuation.
+    history.submit('start', supervisor, 'Start the release train.', at(9, 20));
+    history.acknowledge({ client_ref: 'start', notification_id: 78, target: supervisor, stamped: true });
+    reply(79, 78, 'Train started. Four lanes are staffed and the gate runs after each merge.\n\nI will post the board when the first lane parks.', 'answer', at(9, 21));
+    history.submit('board', supervisor, 'Where does the release stand?', at(9, 40));
+    history.acknowledge({ client_ref: 'board', notification_id: 80, target: supervisor, stamped: true });
+    reply(81, 80, ['## Release board', '', 'The gate waits on [Restyle task tags](task:cas-239c) and [Hub restart](task:cas-c393); [Disk reclaim](task:cas-ee92) already landed.', '', '> [!WARNING]', '> [Hooks extraction](task:cas-28f9) still blocks the tag.', '', '| task | depends on | status |', '| --- | --- | --- |', '| cas-239c | ([Hub restart](task:cas-c393), [Disk reclaim](task:cas-ee92)) | open |', '| cas-28f9 | [Hub restart](task:cas-c393) + [Restyle task tags](task:cas-239c) | in progress |', '| cas-c393 | none | in progress |'].join('\n'), 'answer', at(9, 42));
   } else if (state === 'conversation-code-frames') {
     reply(91, null, '# Source ready to copy\n\nThe source stays literal. Turn on Wrap to read long lines here.\n\n```ts src/example.ts\n// Literal source stays selectable\nconst message = "<script>&amp;雪 ' + 'long_source_'.repeat(18) + '";  \n\tconsole.log(message);\n```\n\n~~~unknown\nUnknown languages stay readable.\n~~~', 'answer', at(9, 44));
   } else if (state === 'conversation-rich-content') {
@@ -467,7 +477,8 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   };
   // Fixture respond: record the chip as an operator send answering the ask, exactly as main.ts does after the hub accepts it.
   const sessionFixture = state === 'conversation-sessions';
-  const view = new ConversationView(document, history, { supervisor, machine: machine.label, project: machine.project, header: false, working: () => working, echo: () => echo, ...(state === 'conversation-empty' ? { harness: () => 'claude' } : {}), ...(sessionFixture || state === 'conversation-empty-long-machine' ? { activity: () => ({ at: Date.now() - 120_000, label: 'supervisor → bright-robin-85' }) } : {}), hasEarlier: () => loadingEarlier, loadingEarlier: () => loadingEarlier, loadingHistory: () => state === 'conversation-opening', openingSince: () => Date.now() - 5_000, editMessage: () => {}, ...(showWork ? { work: () => workStream.events, workRows } : {}), retryMessage: (send) => { history.discardRefused(send.id); history.submit(`retry-${send.id}`, supervisor, send.text, Date.now(), send.replyTo); view.update(); }, respond: (ask, text) => { history.submit(`quick-${ask.notification_id}`, supervisor, text, Date.now(), ask.notification_id); view.update(); syncContextRail(app, { history, progress: false, attention: 0 }); } });
+  const taskLinks = state === 'conversation-task-links' ? { tasks: () => FIXTURE_TASKS, openTask: () => {} } : {};
+  const view = new ConversationView(document, history, { ...taskLinks, supervisor, machine: machine.label, project: machine.project, header: false, working: () => working, echo: () => echo, ...(state === 'conversation-empty' ? { harness: () => 'claude' } : {}), ...(sessionFixture || state === 'conversation-empty-long-machine' ? { activity: () => ({ at: Date.now() - 120_000, label: 'supervisor → bright-robin-85' }) } : {}), hasEarlier: () => loadingEarlier, loadingEarlier: () => loadingEarlier, loadingHistory: () => state === 'conversation-opening', openingSince: () => Date.now() - 5_000, editMessage: () => {}, ...(showWork ? { work: () => workStream.events, workRows } : {}), retryMessage: (send) => { history.discardRefused(send.id); history.submit(`retry-${send.id}`, supervisor, send.text, Date.now(), send.replyTo); view.update(); }, respond: (ask, text) => { history.submit(`quick-${ask.notification_id}`, supervisor, text, Date.now(), ask.notification_id); view.update(); syncContextRail(app, { history, progress: false, attention: 0 }); } });
   const paneSlot = app.querySelector<HTMLElement>('#conversation-pane-slot')!;
   if (state === 'connection-failed-retry' || state === 'connection-fatal-browser') renderConnectionStage(paneSlot, view, state);
   else paneSlot.append(view.element);
@@ -512,6 +523,8 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   }
   // The dismissed-messages chip sits at the top of the composer region, as main.ts places it.
   if (!view.unsent.hidden) slot.prepend(view.unsent);
+  // Jump to latest takes its own row above the composer, as main.ts mounts it.
+  slot.prepend(view.jump);
   if (state === 'conversation-keyboard') {
     // A phone keyboard on a browser that ignores interactive-widget: the visual
     // viewport is 300px shorter than the layout one; the shell follows it and
@@ -570,6 +583,12 @@ function fixtureActionReasons(state: string, host: string): { rawOutput?: string
   return {};
 }
 
+const FIXTURE_TASKS: readonly ProgressTask[] = [
+  { id: 'cas-239c', title: 'Restyle task tags', status: 'open' },
+  { id: 'cas-c393', title: 'Hub restart', status: 'in_progress' },
+  { id: 'cas-ee92', title: 'Disk reclaim', status: 'closed', delivery_state: 'merged' },
+  { id: 'cas-28f9', title: 'Hooks extraction', status: 'blocked' },
+];
 const FATAL_BROWSER_REASON = 'This browser is missing AbortSignal.timeout, which Cassy Cloud needs. Update to Chrome 103, Edge 103, Firefox 100, or Safari 16 or newer.';
 
 /**

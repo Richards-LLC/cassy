@@ -5,9 +5,10 @@
 use super::*;
 
 /// The branch and tip a worker has published for `task`'s delivery. Read from
-/// local refs (a worktree's push updates the project's `origin/<branch>`), so
-/// the daemon's pass makes no network call. `None` while the lane's local and
-/// published tips differ: the pre-merge verifier reads the local branch.
+/// local refs (a worktree's push updates the project's `origin/<branch>`).
+/// Discovery makes no network call; anchor advance separately observes live
+/// origin before recording publication evidence. `None` while the lane's local
+/// and published tips differ: the pre-merge verifier reads the local branch.
 pub fn published_tip(repo: &std::path::Path, task: &Task) -> Option<(String, String)> {
     let lane = task_delivery_branch(repo, task)?;
     let branch = remote_branch_name(&lane);

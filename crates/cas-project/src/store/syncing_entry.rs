@@ -62,39 +62,44 @@ impl SyncingEntryStore {
         self
     }
 
-    fn queue_upsert(&self, entry: &Entry) {
+    /// Queue the row as committed, whether or not it is archived by now.
+    fn queue_persisted(&self, id: &str) -> Result<()> {
+        let persisted = self
+            .inner
+            .get(id)
+            .or_else(|_| self.inner.get_archived(id))?;
+        self.queue_upsert(&persisted);
+        Ok(())
+    }
+
+    /// The queues an entry's upsert goes to ("" is personal), or `None` when
+    /// it stays local and its queued pushes are dropped. A team-only project
+    /// never runs the personal push, so a personal row there would wait
+    /// forever (GH #2920): entries the team may not see stay local.
+    fn queue_route(&self, entry: &Entry) -> Option<Vec<&str>> {
         if is_user_prompt(entry) {
+            return None;
+        }
+        let personal = (!self.team_only).then_some("");
+        let team = self
+            .team_id
+            .as_deref()
+            .filter(|_| eligible_for_team_entry(entry));
+        Some(personal.into_iter().chain(team).collect())
+    }
+
+    /// Every enqueue is best-effort (historical behaviour).
+    fn queue_upsert(&self, entry: &Entry) {
+        let Some(queues) = self.queue_route(entry) else {
             let _ = self
                 .queue
                 .drop_queued_pushes_for(EntityType::Entry.as_str(), &entry.id);
             return;
-        }
-        // Serialise once — both enqueues share the same payload.
-        let payload = match serde_json::to_string(entry) {
-            Ok(p) => p,
-            Err(_) => return, // Best-effort: skip on serialisation failure.
         };
-
-        // Personal enqueue is best-effort (historical behaviour). A team-only
-        // project never runs the personal push, so a personal row there would
-        // wait forever (GH #2920): entries the team may not see stay local.
-        if !self.team_only {
-            let _ = self.queue.enqueue(
-                EntityType::Entry,
-                &entry.id,
-                SyncOperation::Upsert,
-                Some(&payload),
-            );
-        }
-
-        // Team enqueue: opt-in, predicate-gated. Best-effort (let _ = ...)
-        // matches the personal path's historical contract — a SQLite
-        // failure here silently drops the team row, same as it silently
-        // drops the personal row. Symmetric. Propagating the error would
-        // require changing the Store trait signature; out of scope.
-        if let Some(team_id) = self.team_id.as_deref()
-            && eligible_for_team_entry(entry)
-        {
+        let Ok(payload) = serde_json::to_string(entry) else {
+            return;
+        };
+        for team_id in queues {
             let _ = self.queue.enqueue_for_team(
                 EntityType::Entry,
                 &entry.id,
@@ -103,6 +108,21 @@ impl SyncingEntryStore {
                 team_id,
             );
         }
+    }
+
+    /// On SQLite the merge queues the stored row only while it is still the
+    /// revision the merge wrote, so a later write keeps what it queued.
+    fn queue_merge(&self, revision: chrono::DateTime<chrono::Utc>, persisted: &Entry) {
+        if !self.inner.entries_in_cas_db() || self.queue.cas_dir() != self.inner.cas_dir() {
+            self.queue_upsert(persisted);
+            return;
+        }
+        let _ = self.queue.enqueue_entry_if_current(
+            &persisted.id,
+            revision,
+            persisted.archived,
+            |current| self.queue_route(current),
+        );
     }
 
     fn queue_delete(&self, id: &str, team_eligible: bool) {
@@ -184,16 +204,23 @@ impl Store for SyncingEntryStore {
             .is_ok_and(|before| is_access_metadata_only_update(&before, entry));
         self.inner.update(entry)?;
         if !access_metadata_only {
-            // The write may have archived the row. Active-only reads exclude
-            // it and would report an error after the local mutation committed.
-            let persisted = if entry.archived {
-                self.inner.get_archived(&entry.id)?
-            } else {
-                self.inner.get(&entry.id)?
-            };
-            self.queue_upsert(&persisted);
+            self.queue_persisted(&entry.id)?;
         }
         Ok(())
+    }
+
+    fn update_if_unmodified(
+        &self,
+        entry: &Entry,
+        expected_updated_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<(chrono::DateTime<chrono::Utc>, Entry)>> {
+        let written = self
+            .inner
+            .update_if_unmodified(entry, expected_updated_at)?;
+        if let Some((revision, persisted)) = &written {
+            self.queue_merge(*revision, persisted);
+        }
+        Ok(written)
     }
 
     fn delete(&self, id: &str) -> Result<()> {
@@ -229,8 +256,16 @@ impl Store for SyncingEntryStore {
         self.inner.list_by_scope_and_tag(scope, tag)
     }
 
-    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
-        self.inner.recent(n)
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(chrono::DateTime<chrono::Utc>, Entry)>> {
+        self.inner.recent_ranked(n)
+    }
+
+    fn recent_timestamp(&self, entry: &Entry) -> Result<chrono::DateTime<chrono::Utc>> {
+        self.inner.recent_timestamp(entry)
+    }
+
+    fn conflict_timestamp(&self, entry: &Entry) -> Result<chrono::DateTime<chrono::Utc>> {
+        self.inner.conflict_timestamp(entry)
     }
 
     fn archive(&self, id: &str) -> Result<()> {
@@ -311,6 +346,10 @@ impl Store for SyncingEntryStore {
         // Note: We don't queue for sync on mark_indexed as it's a local-only flag
     }
 
+    fn mark_entries_indexed(&self, indexed: &[Entry]) -> Result<()> {
+        self.inner.mark_entries_indexed(indexed)
+    }
+
     fn mark_index_pending_batch(&self, ids: &[&str]) -> Result<()> {
         self.inner.mark_index_pending_batch(ids)
         // Index state is local-only and must not enter the cloud sync queue.
@@ -318,6 +357,10 @@ impl Store for SyncingEntryStore {
 
     fn cas_dir(&self) -> &Path {
         self.inner.cas_dir()
+    }
+
+    fn entries_in_cas_db(&self) -> bool {
+        self.inner.entries_in_cas_db()
     }
 
     fn close(&self) -> Result<()> {
@@ -329,6 +372,7 @@ impl Store for SyncingEntryStore {
 mod tests {
     use crate::store::SqliteStore;
     use crate::store::syncing_entry::*;
+    use cas_types::MemoryTier;
     use tempfile::TempDir;
 
     fn create_test_store() -> (TempDir, SyncingEntryStore) {
@@ -426,6 +470,78 @@ mod tests {
                 .unwrap()
                 .contains("Updated content")
         );
+
+        // GH #2919: the wrapper reports and enforces the inner revision, and a
+        // conditional merge is queued only when it lands.
+        let revision = store.recent_timestamp(&entry).unwrap();
+        assert!(revision > entry.created);
+        queue.clear().unwrap();
+        entry.content = "Stale content".to_string();
+        assert!(
+            store
+                .update_if_unmodified(&entry, entry.created)
+                .unwrap()
+                .is_none()
+        );
+        assert!(queue.pending(10, 5).unwrap().is_empty());
+        entry.content = "Merged content".to_string();
+        let (merged_at, _) = store
+            .update_if_unmodified(&entry, revision)
+            .unwrap()
+            .unwrap();
+        let pending = queue.pending(10, 5).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(
+            pending[0]
+                .payload
+                .as_ref()
+                .unwrap()
+                .contains("Merged content")
+        );
+        assert_eq!(store.recent_timestamp(&entry).unwrap(), merged_at);
+        assert_eq!(store.recent_ranked(1).unwrap()[0].0, merged_at);
+
+        // A tier change keeps the revision but is queued, and the wrapper
+        // reports the conflict clock the write advanced.
+        queue.clear().unwrap();
+        entry.memory_tier = MemoryTier::Cold;
+        store.update(&entry).unwrap();
+        assert_eq!(store.recent_timestamp(&entry).unwrap(), merged_at);
+        assert!(store.conflict_timestamp(&entry).unwrap() > merged_at);
+        assert_eq!(queue.pending(10, 5).unwrap().len(), 1);
+
+        // An archive landing as the merge commits: the wrapper queues the row
+        // the write returned rather than failing an active-only reload.
+        rusqlite::Connection::open(temp.path().join("cas.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER archive_on_merge AFTER UPDATE OF content ON entries
+                 BEGIN UPDATE entries SET archived = 1 WHERE id = NEW.id; END",
+            )
+            .unwrap();
+        queue.clear().unwrap();
+        entry.content = "Merged as archived".to_string();
+        let (archived_at, persisted) = store
+            .update_if_unmodified(&entry, merged_at)
+            .unwrap()
+            .unwrap();
+        assert!(persisted.archived);
+        let pending = queue.pending(10, 5).unwrap();
+        let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
+        assert!(payload.archived);
+        assert_eq!(payload.content, "Merged as archived");
+
+        // A merge from a caller that read the row active is now a conflict,
+        // and nothing is queued.
+        queue.clear().unwrap();
+        entry.content = "Merged after archive".to_string();
+        assert!(
+            store
+                .update_if_unmodified(&entry, archived_at)
+                .unwrap()
+                .is_none()
+        );
+        assert!(queue.pending(10, 5).unwrap().is_empty());
     }
 
     #[test]
@@ -466,6 +582,96 @@ mod tests {
         let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
         assert!(payload.archived);
         assert_eq!(payload.content, archived.content);
+    }
+
+    #[test]
+    fn delayed_merge_enqueue_keeps_what_a_later_write_queued() {
+        type Later = fn(&SyncingEntryStore, &str) -> Result<()>;
+        type Queued = Option<fn(&Entry) -> bool>;
+        let (temp, store) = create_test_store();
+        let queue = SyncQueue::open(temp.path()).unwrap();
+        let later: [(&str, &[&str], Later, Queued); 4] = [
+            (
+                "merge-then-archive",
+                &[],
+                |s, id| s.archive(id),
+                Some(|e| e.archived),
+            ),
+            ("merge-then-delete", &[], |s, id| s.delete(id), None),
+            (
+                "merge-then-helpful",
+                &[],
+                |s, id| {
+                    let mut entry = s.get(id)?;
+                    entry.helpful_count += 1;
+                    s.update(&entry)
+                },
+                Some(|e| e.helpful_count == 1 && e.content == "Merged"),
+            ),
+            (
+                "prompt-merge-then-untag",
+                &["user-prompt"],
+                |s, id| {
+                    let mut entry = s.get(id)?;
+                    entry.tags.clear();
+                    s.update(&entry)
+                },
+                Some(|e| e.tags.is_empty() && e.content == "Merged"),
+            ),
+        ];
+        for (id, tags, commit_later, queued) in later {
+            let mut entry = Entry::new(id.into(), "Original".into());
+            entry.tags = tags.iter().map(|tag| tag.to_string()).collect();
+            store.add(&entry).unwrap();
+            queue.clear().unwrap();
+
+            entry.content = "Merged".into();
+            let read_at = store.recent_timestamp(&entry).unwrap();
+            let (merged_at, merged) = store
+                .inner
+                .update_if_unmodified(&entry, read_at)
+                .unwrap()
+                .unwrap();
+            commit_later(&store, id).unwrap();
+            store.queue_merge(merged_at, &merged);
+
+            let pending = queue.pending(10, 5).unwrap();
+            assert_eq!(pending.len(), 1, "{id}");
+            match queued {
+                None => assert_eq!(pending[0].operation, SyncOperation::Delete, "{id}"),
+                Some(expected) => {
+                    let payload = pending[0].payload.as_deref().unwrap();
+                    assert!(expected(&serde_json::from_str(payload).unwrap()), "{id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_merge_on_markdown_store_is_queued() {
+        let temp = TempDir::new().unwrap();
+        let inner = crate::store::MarkdownStore::open(temp.path()).unwrap();
+        inner.init().unwrap();
+        let queue = Arc::new(SyncQueue::open(temp.path()).unwrap());
+        queue.init().unwrap();
+        SqliteStore::open(temp.path()).unwrap().init().unwrap();
+        let store = SyncingEntryStore::new(Arc::new(inner), queue.clone());
+
+        let mut entry = Entry::new("markdown-merge".into(), "Original".into());
+        store.add(&entry).unwrap();
+        queue.clear().unwrap();
+        entry.content = "Merged".into();
+        let read_at = store.recent_timestamp(&entry).unwrap();
+        assert!(
+            store
+                .update_if_unmodified(&entry, read_at)
+                .unwrap()
+                .is_some()
+        );
+
+        let pending = queue.pending(10, 5).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].payload.as_deref().unwrap().contains("Merged"));
     }
 
     #[test]

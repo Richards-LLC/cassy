@@ -554,6 +554,16 @@ pub struct EpicBranchOrigin {
     pub device_id: Option<String>,
 }
 
+/// Live origin observation for one delivery; branch identity alone is not a push receipt.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PublishedDelivery {
+    pub branch: String,
+    pub commit: String,
+    pub work_target: Option<WorkTarget>,
+    pub delivery_cycle: u32,
+    pub observed_at: DateTime<Utc>,
+}
+
 /// CI evidence under which a published factory merge was admitted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -782,6 +792,10 @@ pub struct TaskDeliverables {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_branch: Option<String>,
 
+    /// Successful live origin read at park. Missing or mismatched evidence is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_delivery: Option<PublishedDelivery>,
+
     /// cas-e33f (GH #1004): `factory/<assignee>` branches of the agents that
     /// held this task before a transfer or reassignment, oldest first. The
     /// close gate measures the current assignee's own branch; after a
@@ -976,6 +990,8 @@ struct TaskDeliverablesObject {
     #[serde(default)]
     parked_branch: Option<String>,
     #[serde(default)]
+    published_delivery: Option<PublishedDelivery>,
+    #[serde(default)]
     handoff_branches: Vec<String>,
     #[serde(default)]
     merge_conflicted: bool,
@@ -1027,6 +1043,7 @@ impl From<TaskDeliverablesObject> for TaskDeliverables {
             delivery_cycle: value.delivery_cycle,
             premerge_repair: value.premerge_repair,
             parked_branch: value.parked_branch,
+            published_delivery: value.published_delivery,
             handoff_branches: value.handoff_branches,
             merge_conflicted: value.merge_conflicted,
             parked_close_reason: value.parked_close_reason,
@@ -1443,6 +1460,7 @@ impl TaskDeliverables {
     }
 
     pub fn clear_target_proof(&mut self) {
+        self.published_delivery = None;
         self.merge_conflicted = false;
         self.premerge_approval = None;
         self.merge_ci_admission = None;

@@ -410,6 +410,8 @@ pub fn post_spawn_assertion_fails_for_main_checkout() {
 
 // app-test #[test]
 pub fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidance() {
+    use cas_mux::SupervisorCli::{Claude, Codex};
+
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
@@ -438,7 +440,7 @@ pub fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidan
             parent_branch: "main".to_string(),
             base_ref: None,
             repo_root: repo,
-            cas_dir,
+            cas_dir: cas_dir.clone(),
         }),
         warnings: Vec::new(),
         base_provenance: None,
@@ -450,9 +452,25 @@ pub fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidan
         !result.cwd.join("node_modules").exists(),
         "spawn must not link dependencies whose lockfile/native artifacts may belong to another branch"
     );
-    let instruction = crate::worktree::node_modules_setup_instruction(&result.cwd)
-        .expect("a Node worktree without dependencies must have setup guidance");
-    assert!(instruction.contains("`npm ci`"), "{instruction}");
+    let setup = |cli| {
+        crate::worktree::node_modules_setup_instruction(&result.cwd, &cas_dir, cli)
+            .expect("a Node worktree without dependencies must have setup guidance")
+    };
+    assert!(setup(Claude).contains("`npm ci`"));
+    std::fs::rename(result.cwd.join("package-lock.json"), result.cwd.join("pnpm-lock.yaml")).unwrap();
+    assert!(setup(Codex).contains("`pnpm install --frozen-lockfile`"));
+    if cfg!(target_os = "macos") {
+        let scratch = tmp.path().join("private scratch");
+        let config = cas_dir.join("config.toml");
+        std::fs::write(&config, format!("[factory]\nscratch_root = \"{}\"\n", scratch.display())).unwrap();
+        let instruction = setup(Claude);
+        let own = crate::factory_scratch::test_tmp_dir(&cas_dir, &result.cwd);
+        assert!(own.join(".cas-owner.json").is_file());
+        assert!(instruction.contains("pnpm install --frozen-lockfile"));
+        assert!(instruction.contains(&format!("--virtual-store-dir='{}/pnpm'", own.display())));
+        std::fs::write(config, "[factory.claude]\nworker_sandbox = 'off'\n").unwrap();
+    }
+    assert_eq!(setup(Claude), setup(Codex));
 }
 
 #[cfg(unix)]

@@ -276,7 +276,7 @@ pub fn worker_spawn_prompt(
                 .and_then(|agent| agent.metadata.get("clone_path").cloned())
         })
         && let Some(instruction) =
-            crate::worktree::node_modules_setup_instruction(std::path::Path::new(&clone_path))
+            crate::worktree::node_modules_setup_instruction(std::path::Path::new(&clone_path), cas_dir, worker_cli)
     {
         message.push_str("\n\n");
         message.push_str(&instruction);

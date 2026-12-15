@@ -287,6 +287,7 @@ mod m310_sync_conflicts_discarded_body_digest;
 mod m311_memory_revisions;
 mod m312_memory_sync;
 mod m313_memory_recall;
+mod m314_entries_add_changed_at;
 pub(super) use m303_entries_purge_session_noise::purge_queue as purge_session_noise_queue;
 pub use m262_tasks_normalize_proof_targets::normalize_legacy_proof_targets;
 
@@ -621,6 +622,7 @@ pub const MIGRATIONS: &[Migration] = &[
     m311_memory_revisions::MIGRATION,
     m312_memory_sync::MIGRATION,
     m313_memory_recall::MIGRATION,
+    m314_entries_add_changed_at::MIGRATION,
 ];
 
 #[cfg(test)]

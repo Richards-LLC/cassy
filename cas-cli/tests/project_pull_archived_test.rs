@@ -75,8 +75,8 @@ impl Store for RaceStore {
         self.inner.list()
     }
 
-    fn recent(&self, n: usize) -> cas::store::Result<Vec<Entry>> {
-        self.inner.recent(n)
+    fn recent_ranked(&self, n: usize) -> cas::store::Result<Vec<(DateTime<Utc>, Entry)>> {
+        self.inner.recent_ranked(n)
     }
 
     fn recent_timestamp(&self, entry: &Entry) -> cas::store::Result<DateTime<Utc>> {

@@ -440,19 +440,20 @@ pub trait Store: Send + Sync {
     }
 
     /// Update an entry only if its current lifecycle timestamp still equals
-    /// `expected_updated_at`. SQLite overrides this with a single conditional
-    /// write; the legacy fallback preserves the precondition for backends
-    /// without update metadata.
+    /// `expected_updated_at`. On success, returns the new revision with the
+    /// row as written; `None` is an optimistic-concurrency conflict. SQLite
+    /// overrides this with a single conditional write; the legacy fallback
+    /// preserves the precondition for backends without update metadata.
     fn update_if_unmodified(
         &self,
         entry: &Entry,
         expected_updated_at: DateTime<Utc>,
-    ) -> Result<bool> {
+    ) -> Result<Option<(DateTime<Utc>, Entry)>> {
         if self.recent_timestamp(entry)? != expected_updated_at {
-            return Ok(false);
+            return Ok(None);
         }
         self.update(entry)?;
-        Ok(true)
+        Ok(Some((self.recent_timestamp(entry)?, entry.clone())))
     }
 
     /// Delete an entry
@@ -497,14 +498,28 @@ pub trait Store: Send + Sync {
             .collect())
     }
 
+    /// The N most recent entries, each with the timestamp it was ranked by.
+    /// Both come from one read, so a concurrent edit cannot pair an entry's
+    /// position with a later timestamp.
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(DateTime<Utc>, Entry)>>;
+
     /// Get the N most recent entries
-    fn recent(&self, n: usize) -> Result<Vec<Entry>>;
+    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
+        Ok(self.recent_ranked(n)?.into_iter().map(|(_, entry)| entry).collect())
+    }
 
     /// Timestamp used to rank an entry returned by [`Store::recent`].
     ///
     /// Stores that do not track updates fall back to the creation time.
     fn recent_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
         Ok(entry.created)
+    }
+
+    /// The clock cloud conflict resolution compares with a remote snapshot.
+    /// Unlike [`Store::recent_timestamp`], every local write advances it,
+    /// including feedback, review and tier changes.
+    fn conflict_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
+        self.recent_timestamp(entry)
     }
 
     /// Archive an entry
@@ -550,11 +565,24 @@ pub trait Store: Send + Sync {
     /// Mark multiple entries as indexed in a single transaction
     fn mark_indexed_batch(&self, ids: &[&str]) -> Result<()>;
 
+    /// Acknowledge entries from [`Store::list_pending_index`] as indexed in
+    /// the form they were read. SQLite leaves a row edited since then pending.
+    fn mark_entries_indexed(&self, indexed: &[Entry]) -> Result<()> {
+        let ids: Vec<&str> = indexed.iter().map(|entry| entry.id.as_str()).collect();
+        self.mark_indexed_batch(&ids)
+    }
+
     /// Re-queue multiple entries for indexing by clearing their indexed time.
     fn mark_index_pending_batch(&self, ids: &[&str]) -> Result<()>;
 
     /// Get the .cas directory path
     fn cas_dir(&self) -> &std::path::Path;
+
+    /// Whether entries are rows of `cas.db` in [`Store::cas_dir`], so another
+    /// connection to that database can read them inside its own transaction.
+    fn entries_in_cas_db(&self) -> bool {
+        false
+    }
 
     /// Close the store
     fn close(&self) -> Result<()>;

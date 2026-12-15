@@ -171,7 +171,7 @@ impl CloudSyncer {
                 (row.title != incoming.title
                     || row.content != incoming.content
                     || row.archived != incoming.archived)
-                    && remote_updated_at > store.recent_timestamp(row)?
+                    && remote_updated_at > store.conflict_timestamp(row)?
             }
         };
         if recovered.is_none() {

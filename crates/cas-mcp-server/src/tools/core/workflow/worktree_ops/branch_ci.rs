@@ -179,8 +179,8 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, sha: &st
         return CiStatus::Stopped(format!("CI evidence moved to {}; request a fresh exact-SHA merge", state.sha()));
     }
     match state {
-        BranchCiState::Green { .. } => CiStatus::Green,
-        BranchCiState::Red { .. } => CiStatus::Red,
+        BranchCiState::Green { sha, .. } => CiStatus::Green { sha },
+        BranchCiState::Red { sha, .. } => CiStatus::Red { sha },
         BranchCiState::Pending { waiting_for_rerun: true, ref sha, .. }
         | BranchCiState::CodePending { waiting_for_rerun: true, ref sha, .. } => {
             let binary = crate::github_repo::gh_binary();

@@ -143,9 +143,7 @@ impl BackgroundIndexer {
         // Index all entries with single commit
         let count = self.index.index_entries_batch_and_merge(entries)?;
 
-        // Mark all entries as indexed
-        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-        store.mark_indexed_batch(&ids)?;
+        store.mark_entries_indexed(entries)?;
 
         Ok(count)
     }
@@ -156,8 +154,7 @@ impl BackgroundIndexer {
         // error must not reintroduce one permanent segment per entry.
         self.index.index_entries_batch_and_merge(std::slice::from_ref(entry))?;
 
-        // Mark as indexed
-        store.mark_indexed(&entry.id)?;
+        store.mark_entries_indexed(std::slice::from_ref(entry))?;
 
         Ok(())
     }
@@ -291,6 +288,52 @@ mod tests {
         drop(migrated);
         let _again = SearchIndex::open(&current_dir).expect("reopen migrated index");
         assert!(!legacy_dir.exists());
+    }
+
+    /// A future-dated memory's edit advances past its future revision. Acking
+    /// with the wall clock left it pending forever, first in every batch, so it
+    /// starved the rest. An edit made after the read must stay pending.
+    #[test]
+    fn indexed_future_dated_edit_leaves_the_queue_and_a_later_edit_stays_pending() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let cas_root = temp.path().join(".cas");
+        std::fs::create_dir_all(&cas_root).expect("create .cas");
+        let queue = std::sync::Arc::new(crate::cloud::SyncQueue::open(&cas_root).expect("queue"));
+        queue.init().expect("init queue");
+        let store = crate::store::SyncingEntryStore::new(
+            crate::store::open_store_local(&cas_root).expect("store"),
+            queue,
+        );
+        let older = Entry::new("older".into(), "older memory waiting".into());
+        store.add(&older).expect("add older");
+        let mut future = Entry::new("future".into(), "future dated memory".into());
+        future.created = chrono::Utc::now() + chrono::Duration::days(30);
+        store.add(&future).expect("add future");
+        future.content = "future dated memory edited".into();
+        store.update(&future).expect("edit future");
+
+        let indexer = BackgroundIndexer::in_memory().expect("indexer");
+        let one = IndexingConfig {
+            batch_size: 1,
+            max_per_run: 1,
+        };
+        // Read for indexing, then a newer edit lands before the ack.
+        let read = store.list_pending_index(1).expect("read pending");
+        assert_eq!(read[0].id, "future");
+        future.content = "future dated memory edited again".into();
+        store.update(&future).expect("concurrent edit");
+        store.mark_entries_indexed(&read).expect("ack stale read");
+        assert_eq!(indexer.pending_count(&store).expect("pending"), 2);
+
+        for _ in 0..2 {
+            let pass = indexer.process_pending(&store, &one).expect("index pass");
+            assert_eq!((pass.indexed, pass.errors.len()), (1, 0));
+        }
+        assert_eq!(indexer.pending_count(&store).expect("pending"), 0);
+        assert_eq!(
+            indexer.process_pending(&store, &one).expect("idle").indexed,
+            0
+        );
     }
 
     #[test]

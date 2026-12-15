@@ -858,18 +858,24 @@ fn project_support_config(repo_root: &Path, worktree_path: &Path, worker: Option
 /// an install during worktree creation would also put network and package-cache
 /// contention on the concurrent spawn path. Instead, the worker receives this
 /// branch-local command in its task brief before it starts work.
-pub fn node_modules_setup_instruction(worktree_path: &Path) -> Option<String> {
+pub fn node_modules_setup_instruction(
+    worktree_path: &Path,
+    cas_dir: &Path,
+    worker_cli: cas_mux::SupervisorCli,
+) -> Option<String> {
     if !worktree_path.join("package.json").is_file() || worktree_path.join("node_modules").exists()
     {
         return None;
     }
 
+    let pnpm;
     let command = if worktree_path.join("package-lock.json").is_file()
         || worktree_path.join("npm-shrinkwrap.json").is_file()
     {
         "npm ci"
     } else if worktree_path.join("pnpm-lock.yaml").is_file() {
-        "pnpm install --frozen-lockfile"
+        pnpm = sandboxed_pnpm_install(worktree_path, cas_dir, worker_cli);
+        pnpm.as_deref().unwrap_or("pnpm install --frozen-lockfile")
     } else if worktree_path.join("yarn.lock").is_file() {
         if worktree_path.join(".yarnrc.yml").is_file() {
             "yarn install --immutable"
@@ -902,6 +908,30 @@ pub fn node_modules_setup_instruction(worktree_path: &Path) -> Option<String> {
          node_modules. Before running any JS/TS test or build command, run `{command}` in this \
          worktree. Cassy intentionally does not share node_modules across worktrees because each \
          branch may require lockfile- and path-specific dependencies."
+    ))
+}
+
+// Seatbelt denies **/.idea/** beneath the checkout, including package metadata.
+// Both reflink and copy need a virtual store outside that tree.
+// pnpm 12 also puts its operation locks in /tmp unless given a private runtime dir.
+fn sandboxed_pnpm_install(
+    worktree: &Path,
+    cas_dir: &Path,
+    worker_cli: cas_mux::SupervisorCli,
+) -> Option<String> {
+    if !cfg!(target_os = "macos") || worker_cli != cas_mux::SupervisorCli::Claude
+        || crate::config::Config::load(cas_dir).ok()?.factory().claude.worker_sandbox
+            == cas_types::factory_claude::WorkerSandbox::Off
+    {
+        return None;
+    }
+    let tmp = crate::factory_scratch::prepare_test_tmp(cas_dir, worktree)
+        .inspect_err(|error| tracing::warn!(%error, "cannot prepare private pnpm scratch"))
+        .ok()?;
+    let dir = tmp.to_str()?.replace('\'', "'\\''");
+    Some(format!(
+        "XDG_RUNTIME_DIR='{dir}' pnpm install --frozen-lockfile \
+         --store-dir='{dir}/store' --virtual-store-dir='{dir}/pnpm'"
     ))
 }
 

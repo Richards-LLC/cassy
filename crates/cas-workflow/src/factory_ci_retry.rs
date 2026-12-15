@@ -140,8 +140,8 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
 /// Minimal result shared with the normal CI admission classifier.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CiStatus {
-    Green,
-    Red,
+    Green { sha: String },
+    Red { sha: String },
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
     /// `repo`, their commit, and the ids of the cancelled `checks` they hold.
@@ -259,16 +259,16 @@ fn source_matches(request: &Retry) -> Result<bool> {
     Ok(true)
 }
 
-fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: bool) -> Result<()> {
+fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: Option<&str>) -> Result<()> {
     if let Some(task) = request.task_id() {
-        let reason = if red {
+        let reason = if red.is_some() {
             cas_store::DeliveryReason::CiRed
         } else {
             cas_store::DeliveryReason::held("merge_stopped")
         };
-        cas_store::note_delivery_reason(root, task, &reason, Some(detail), &request.supervisor);
+        cas_store::note_delivery_reason(root, task, &reason, Some(red.unwrap_or(detail)), &request.supervisor);
     }
-    let key = if red {
+    let key = if red.is_some() {
         // Share the existing CI watcher's key: polling order and daemon restarts
         // must not produce a second red-CI supervisor turn for the same lane SHA.
         format!("ci-red-run:{}:{}", request.branch, request.sha)
@@ -620,7 +620,7 @@ async fn attempt(
             } else {
                 "the authorizing supervisor no longer exists"
             };
-            notice(detail, false)?;
+            notice(detail, None)?;
             return Ok(true);
         };
         supervisor
@@ -630,7 +630,7 @@ async fn attempt(
         let task = match tasks.get(&request.task) {
             Ok(task) => task,
             Err(cas_store::StoreError::NotFound(_)) => {
-                notice("the parked task no longer exists", false)?;
+                notice("the parked task no longer exists", None)?;
                 return Ok(true);
             }
             Err(error) => return Err(error.into()),
@@ -651,7 +651,7 @@ async fn attempt(
     if expired(request) {
         notice(
             "the two-hour CI wait expired (or its start time is unknown); inspect CI and request the exact merge again",
-            false,
+            None,
         )?;
         return Ok(true);
     }
@@ -659,7 +659,7 @@ async fn attempt(
     if matches!(source, Ok(false)) {
         notice(
             "the parked lane moved or was reopened; re-park and request its new SHA",
-            false,
+            None,
         )?;
         return Ok(true);
     }
@@ -697,7 +697,7 @@ async fn attempt(
                         mark_rerun(root, request, &checks)?;
                         return Ok(false);
                     }
-                    notice(&format!("candidate CI for {sha} could not be published ({})", outcome.push_state_label()), false)?;
+                    notice(&format!("candidate CI for {sha} could not be published ({})", outcome.push_state_label()), None)?;
                     return Ok(true);
                 }
                 if !mark_rerun(root, request, &checks)? {
@@ -709,21 +709,21 @@ async fn attempt(
             } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {
                 return Ok(false);
             }
-            notice(CI_CANCELLED_STOP, false)?;
+            notice(CI_CANCELLED_STOP, None)?;
             return Ok(true);
         }
         CiStatus::Stopped(detail) => {
-            notice(&detail, false)?;
+            notice(&detail, None)?;
             return Ok(true);
         }
-        CiStatus::Red => {
-            notice("CI completed red", true)?;
+        CiStatus::Red { sha } => {
+            notice("CI completed red", Some(sha.as_str()))?;
             return Ok(true);
         }
-        CiStatus::Green => {
+        CiStatus::Green { sha } => {
             if let Some(task) = request.task_id() {
                 cas_store::note_delivery_reason(
-                    root, task, &cas_store::DeliveryReason::CiGreen, Some(&request.ci_sha), &request.supervisor,
+                    root, task, &cas_store::DeliveryReason::CiGreen, Some(&sha), &request.supervisor,
                 );
             }
         }
@@ -731,7 +731,7 @@ async fn attempt(
     if let Err(error) = source {
         notice(&format!(
             "CI passed but the exact source could not be verified ({error}); check origin access and retry the parked merge"
-        ), false)?;
+        ), None)?;
         return Ok(true);
     }
     match Application.merge_checked(root, request, &supervisor, gate_released).await? {
@@ -742,7 +742,7 @@ async fn attempt(
             Ok(false)
         }
         MergeOutcome::Refused(message) => {
-            notice(&message, false)?;
+            notice(&message, None)?;
             Ok(true)
         }
         MergeOutcome::Accepted { queued, close_held } => {
@@ -757,7 +757,7 @@ async fn attempt(
             {
                 notice(&format!(
                     "CI passed but the exact delivery is absent from {target_ref}; inspect the target and retry the parked merge"
-                ), false)?;
+                ), None)?;
                 return Ok(true);
             }
             let Some(task_id) = request.task_id() else { return Ok(true) };

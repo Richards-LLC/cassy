@@ -167,7 +167,7 @@ impl MarkdownStore {
             }
         }
 
-        entries.sort_by(|a, b| b.created.cmp(&a.created));
+        entries.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
         Ok(entries)
     }
 }
@@ -240,10 +240,10 @@ impl Store for MarkdownStore {
         self.list_dir(&self.entries_dir)
     }
 
-    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(DateTime<Utc>, Entry)>> {
         let mut entries = self.list()?;
         entries.truncate(n);
-        Ok(entries)
+        Ok(entries.into_iter().map(|entry| (entry.created, entry)).collect())
     }
 
     fn archive(&self, id: &str) -> Result<()> {
@@ -652,6 +652,27 @@ mod tests {
         let saved = store.get(&entry.id).unwrap();
         assert_eq!(saved.valid_from, entry.valid_from);
         assert_eq!(saved.valid_until, entry.valid_until);
+    }
+
+    #[test]
+    fn recent_breaks_equal_times_by_descending_id_before_truncating() {
+        let temp = TempDir::new().unwrap();
+        let store = MarkdownStore::open(temp.path()).unwrap();
+        store.init().unwrap();
+        let created = Utc::now();
+        for id in ["mem-b", "mem-d", "mem-a", "mem-e", "mem-c"] {
+            let mut entry = Entry::new(id.into(), format!("{id} body"));
+            entry.created = created;
+            store.add(&entry).unwrap();
+        }
+        let ranked = store.recent_ranked(3).unwrap();
+        let ids: Vec<_> = ranked.iter().map(|(_, entry)| entry.id.as_str()).collect();
+        assert_eq!(ids, ["mem-e", "mem-d", "mem-c"]);
+        assert!(
+            ranked
+                .iter()
+                .all(|(at, entry)| *at == created && entry.created == created)
+        );
     }
 
     #[test]

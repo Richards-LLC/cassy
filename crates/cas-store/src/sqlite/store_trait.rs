@@ -46,7 +46,7 @@ impl Store for SqliteStore {
         &self,
         entry: &Entry,
         expected_updated_at: DateTime<Utc>,
-    ) -> Result<bool> {
+    ) -> Result<Option<(DateTime<Utc>, Entry)>> {
         self.store_update_if_unmodified(entry, expected_updated_at)
     }
 
@@ -70,12 +70,16 @@ impl Store for SqliteStore {
         self.store_list_prunable(stability_threshold)
     }
 
-    fn recent(&self, n: usize) -> Result<Vec<Entry>> {
-        self.store_recent(n)
+    fn recent_ranked(&self, n: usize) -> Result<Vec<(DateTime<Utc>, Entry)>> {
+        self.store_recent_ranked(n)
     }
 
     fn recent_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
         self.store_recent_timestamp(entry)
+    }
+
+    fn conflict_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
+        self.store_conflict_timestamp(entry)
     }
 
     fn archive(&self, id: &str) -> Result<()> {
@@ -134,12 +138,20 @@ impl Store for SqliteStore {
         self.store_mark_indexed_batch(ids)
     }
 
+    fn mark_entries_indexed(&self, indexed: &[Entry]) -> Result<()> {
+        self.store_mark_entries_indexed(indexed)
+    }
+
     fn mark_index_pending_batch(&self, ids: &[&str]) -> Result<()> {
         self.store_mark_index_pending_batch(ids)
     }
 
     fn cas_dir(&self) -> &Path {
         self.store_cas_dir()
+    }
+
+    fn entries_in_cas_db(&self) -> bool {
+        true
     }
 
     fn close(&self) -> Result<()> {

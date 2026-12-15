@@ -1246,7 +1246,7 @@ impl CloudSyncer {
         // Re-check after the get→add race too: a recovery key must never
         // overwrite a concurrent insert belonging to another creation.
         super::entry_identity::verify_recovery_birth(&local, &remote)?;
-        let local_time = store.recent_timestamp(&local)?;
+        let local_time = store.conflict_timestamp(&local)?;
         let action = self.resolve_conflict(
             "entry",
             &remote.id,

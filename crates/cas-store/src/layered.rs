@@ -142,15 +142,14 @@ impl LayeredEntryStore {
                 }
             }
             ScopeFilter::All => {
-                // Get more than n from each to ensure good coverage
-                let mut entries = self.global.recent(n)?;
-                if let Some(ref project) = self.project {
-                    entries.extend(project.recent(n)?);
+                // Merge on each tier's own ranking key, newest first, ties by id.
+                let mut ranked = Vec::new();
+                for store in std::iter::once(&self.global).chain(self.project.as_ref()) {
+                    ranked.extend(store.recent_ranked(n)?);
                 }
-                // Sort by creation date descending and take top n
-                entries.sort_by(|a, b| b.created.cmp(&a.created));
-                entries.truncate(n);
-                Ok(entries)
+                ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
+                ranked.truncate(n);
+                Ok(ranked.into_iter().map(|(_, entry)| entry).collect())
             }
         }
     }

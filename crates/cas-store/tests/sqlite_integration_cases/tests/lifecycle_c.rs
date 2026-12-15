@@ -43,6 +43,14 @@ fn test_layered_store_with_sqlite() {
     // Get by ID works across both
     assert!(layered.get("g-001").is_ok());
     assert!(layered.get("p-001").is_ok());
+
+    // recent(All) merges both tiers on their ranking time, not creation.
+    let mut edited = layered.get("g-001").unwrap();
+    edited.content.push_str(" edited");
+    layered.update(&edited).unwrap();
+    let recent = layered.recent(2, ScopeFilter::All).unwrap();
+    let ids: Vec<_> = recent.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, vec!["g-001", "p-001"]);
 }
 
 // =============================================================================

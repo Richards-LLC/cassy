@@ -1,6 +1,26 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Zig 0.15.2 discovers the macOS SDK with `xcrun --sdk macosx`, which
+/// follows DEVELOPER_DIR even when SDKROOT already points at the right SDK.
+pub fn local_macos_developer_dir(
+    applications: &Path,
+    env: impl Fn(&'static str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    if env("CI").is_some() || env("DEVELOPER_DIR").is_some() {
+        return None;
+    }
+    let sdkroot = env("SDKROOT").map(PathBuf::from);
+    // Match release-prebuild.yml's self-hosted and hosted Xcode layouts.
+    ["Xcode-26.3.0.app", "Xcode_26.3.app"]
+        .into_iter()
+        .map(|app| applications.join(app).join("Contents/Developer"))
+        .find(|developer| {
+            let sdk = developer.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.2.sdk");
+            sdkroot.as_ref().is_none_or(|root| root == &sdk) && sdk.is_dir()
+        })
+}
+
 /// Map every supported Cargo target to an explicit Zig baseline.
 ///
 /// Native targets are intentionally mapped too: omitting `-Dtarget` makes Zig

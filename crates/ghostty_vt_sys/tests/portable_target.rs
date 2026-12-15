@@ -29,6 +29,33 @@ fn supported_cross_targets_keep_their_abi() {
 }
 
 #[test]
+fn local_macos_zig_respects_caller_and_ci_toolchains() {
+    use build_support::local_macos_developer_dir;
+
+    let apps = tempfile::tempdir().unwrap();
+    let default = || local_macos_developer_dir(apps.path(), |_| None);
+    let developer = apps.path().join("Xcode-26.3.0.app/Contents/Developer");
+    let alias = apps.path().join("Xcode_26.3.app/Contents/Developer");
+    let sdk = "Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.2.sdk";
+    std::fs::create_dir_all(&developer).unwrap();
+    assert_eq!(default(), None);
+    std::fs::create_dir_all(alias.join(sdk)).unwrap();
+    assert_eq!(default(), Some(alias));
+    std::fs::create_dir_all(developer.join(sdk)).unwrap();
+    assert_eq!(default().as_ref(), Some(&developer));
+
+    for key in ["DEVELOPER_DIR", "SDKROOT", "CI"] {
+        let selected =
+            local_macos_developer_dir(apps.path(), |name| (name == key).then(|| "/custom".into()));
+        assert_eq!(selected, None, "{key}");
+    }
+    let matching_sdk = local_macos_developer_dir(apps.path(), |name| {
+        (name == "SDKROOT").then(|| developer.join(sdk).into_os_string())
+    });
+    assert_eq!(matching_sdk, Some(developer));
+}
+
+#[test]
 fn unknown_targets_fail_closed_with_actionable_diagnostics() {
     let error = rust_target_to_zig("riscv64gc-unknown-linux-gnu").unwrap_err();
 

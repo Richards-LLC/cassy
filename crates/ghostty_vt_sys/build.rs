@@ -1,4 +1,7 @@
-#![allow(clippy::disallowed_methods, reason = "build-time tool invocation, outside the Cassy runtime")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "build-time tool invocation, outside the Cassy runtime"
+)]
 //! Build script for ghostty_vt_sys
 //!
 //! This script:
@@ -122,6 +125,22 @@ fn main() {
     let zig_target =
         build_support::rust_target_to_zig(&target).unwrap_or_else(|message| panic!("{message}"));
     cmd.arg(format!("-Dtarget={zig_target}"));
+
+    if cfg!(target_os = "macos") && target.ends_with("-apple-darwin") {
+        for key in ["CI", "DEVELOPER_DIR", "SDKROOT"] {
+            println!("cargo:rerun-if-env-changed={key}");
+        }
+        if let Some(developer) =
+            build_support::local_macos_developer_dir("/Applications".as_ref(), env::var_os)
+        {
+            println!(
+                "Ghostty: {} DEVELOPER_DIR={}",
+                zig.display(),
+                developer.display()
+            );
+            cmd.env("DEVELOPER_DIR", developer);
+        }
+    }
 
     let status = cmd.status().expect("Failed to execute zig build");
 

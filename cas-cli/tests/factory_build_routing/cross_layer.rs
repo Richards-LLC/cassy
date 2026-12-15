@@ -97,7 +97,7 @@
             std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
             let paths = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
                 std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
-            let name = "factory_build_routing::tests::cas_d1fe_only_spawn_routes_and_receiver_preserves_spawn_recipe_gh_2419";
+            let name = "workflow_app_tests::factory_build_routing::cas_d1fe_only_spawn_routes_and_receiver_preserves_spawn_recipe_gh_2419";
             let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", name, "--nocapture"])
                 .env("PATH", paths).env("ROUTED_RECIPE_CHILD", "1").output().unwrap();

@@ -1,6 +1,11 @@
 //! CLI bindings for workflow operations that need live hooks, task lifecycle or CI.
 
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
 
 use cas_core::hooks::{ContextScorer, ContextStores, HookInput};
 use cas_types::{Entry, Task};
@@ -8,9 +13,11 @@ use cas_types::{Entry, Task};
 use crate::factory_build_routing::Application;
 use crate::hooks;
 use crate::mcp::CasCore;
+use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
 use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
 use crate::qa_batch::ReleaseInventory;
-use crate::release_reconcile::{ParentOutcome, ReleaseHooks};
+use crate::qa_batch::integration::MemberClose;
+use crate::release_reconcile::{ParentOutcome, ReleaseCore, ReleaseHooks};
 use crate::ui::factory::daemon::runtime::{
     ci_watch::{CiTransport, GhCiTransport},
     queue_and_events,
@@ -41,41 +48,67 @@ impl crate::retrieval_eval::RetrievalHooks for Application {
     }
 }
 
-impl ReleaseHooks for Application {
-    type MemberOutcome = task::lifecycle::merge_close::CassyMergeClose;
-    type Core = CasCore;
-
+impl ReleaseHooks for crate::ops::workflow_host::Host {
     fn release_repo(&self, root: &Path) -> Result<PathBuf, String> {
         close_ops::resolve_close_gate_repo_root(root)
     }
 
-    fn release_core(&self, root: &Path) -> Self::Core {
-        CasCore::for_cli(root.into())
+    fn release_core(&self, root: &Path) -> ReleaseCore {
+        Arc::new(CasCore::for_cli(root.into()))
     }
 
     fn owns_proof(&self, owner: &Task, root: &Path, project_id: &str) -> bool {
         task::task_owned_by_project(owner, root, Some(project_id))
     }
 
-    async fn close_members(
+    // `CasCore::close_release_inventory_with_checkpoint` without its async
+    // wrapper: the member close is synchronous and checkpoints each outcome.
+    fn close_members(
         &self,
-        core: &Self::Core,
+        core: &(dyn Any + Send + Sync),
         inventory: &ReleaseInventory,
-        checkpoint: &mut impl FnMut(&str, Self::MemberOutcome) -> Result<(), String>,
+        checkpoint: &mut dyn FnMut(&str, MemberClose) -> Result<(), String>,
     ) -> Result<(), String> {
-        core.close_release_inventory_with_checkpoint(inventory, checkpoint)
-            .await?;
+        let core = release_cas_core(core);
+        let repo = core.cas_root.parent().unwrap_or(&core.cas_root);
+        crate::qa_batch::release_close::reconcile_members(
+            &core.cas_root,
+            repo,
+            inventory,
+            true,
+            &mut |id: &str, outcome: MemberClose| checkpoint(id, outcome),
+        )?;
         Ok(())
     }
 
-    async fn close_parent(
+    fn close_parent(
         &self,
-        core: &Self::Core,
-        inventory: &ReleaseInventory,
-        id: &str,
-    ) -> ParentOutcome {
-        core.close_release_parent(inventory, id).await
+        core: ReleaseCore,
+        inventory: ReleaseInventory,
+        id: String,
+    ) -> Pin<Box<dyn Future<Output = ParentOutcome>>> {
+        Box::pin(async move { release_cas_core(&*core).close_release_parent(&inventory, &id).await })
     }
+}
+
+/// The core `release_core` built; release reconciliation hands it back unchanged.
+fn release_cas_core(core: &(dyn Any + Send + Sync)) -> &CasCore {
+    core.downcast_ref::<CasCore>()
+        .expect("the release core is the CasCore this host built")
+}
+
+/// `crate::release_reconcile::preview_release` in this application's
+/// merge-close outcome, for callers that read `CassyMergeClose`.
+pub(crate) fn preview_release(
+    root: &Path,
+    repo: &Path,
+    inventory: &ReleaseInventory,
+) -> Result<BTreeMap<String, CassyMergeClose>, String> {
+    let members = cas_workflow::release_reconcile::preview_release(root, repo, inventory)?;
+    Ok(members
+        .into_iter()
+        .map(|(id, outcome)| (id, CassyMergeClose::from(outcome)))
+        .collect())
 }
 
 impl crate::pinned_lane::LaneRepository for Application {
@@ -140,7 +173,7 @@ impl crate::rule_refs::SpawnBrief for Application {
     }
 }
 
-impl crate::rapid_response::VerificationCycle for Application {
+impl crate::rapid_response::VerificationCycle for crate::ops::workflow_host::Host {
     fn current_cycle(
         &self,
         conn: &rusqlite::Connection,
@@ -229,62 +262,65 @@ impl super::init::StyledColors for crate::test_env_guard::TestEnvGuard {
     }
 }
 
-impl crate::accounts::FinalRootCleanupHooks for Application {
-    type LaunchEnvironment = crate::hub::launch_env::LaunchEnvironment;
-
-    fn is_account_profile_name(name: &str) -> bool {
+impl cas_workflow::accounts::FinalRootCleanupHooks for crate::ops::workflow_host::Host {
+    fn is_account_profile_name(&self, name: &str) -> bool {
         super::account_picker::is_account_profile_name(name)
     }
 
-    fn claude_login_state(profile: &str, folder: &Path) -> crate::account_registry::LoginState {
+    fn claude_login_state(&self, profile: &str, folder: &Path) -> crate::account_registry::LoginState {
         super::claude::probe_login_state(profile, folder)
     }
 
     fn launch_environment(
+        &self,
         cli: cas_mux::SupervisorCli,
         profile: &str,
         root: &Path,
-    ) -> Result<Self::LaunchEnvironment, String> {
-        crate::hub::launch_env::resolve_for_project(cli, Some(profile), Some(root))
-            .map_err(|error| error.to_string())
+    ) -> Result<crate::accounts::LaunchEnvironment, String> {
+        let environment = crate::hub::launch_env::resolve_for_project(cli, Some(profile), Some(root))
+            .map_err(|error| error.to_string())?;
+        Ok(crate::accounts::LaunchEnvironment {
+            executable: environment.executable,
+            set: environment.set,
+            remove: environment.remove,
+        })
     }
 }
 
-impl crate::factory_target_cache::TargetCacheHooks for Application {
-    type ProcessGroup = crate::ui::factory::process_groups::TrackedProcessGroup;
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-    type Core = CasCore;
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-    type Service = crate::mcp::CasService;
-
+impl crate::factory_target_cache::TargetCacheHooks for crate::ops::workflow_host::Host {
     #[cfg(target_os = "macos")]
     fn live_target_cache_worktrees(
+        &self,
         agents: &dyn cas_store::AgentStore,
         root: &Path,
     ) -> Vec<PathBuf> {
         crate::mcp::tools::service::factory_ops::live_target_cache_worktrees(agents, root)
     }
 
-    fn shutdown_worktree_safety(path: &Path, local: bool, targets: &[String]) -> (String, bool) {
+    fn shutdown_worktree_safety(&self, path: &Path, local: bool, targets: &[String]) -> (String, bool) {
         crate::mcp::tools::service::factory_ops::shutdown_worktree_safety(path, local, targets)
     }
 
-    fn process_groups(root: &Path) -> std::io::Result<Vec<Self::ProcessGroup>> {
-        crate::ui::factory::process_groups::list(root)
-    }
-
-    fn group_may_be_live(group: &Self::ProcessGroup) -> bool {
-        crate::ui::factory::process_groups::may_be_live(group)
-    }
-
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-    fn track_group(
+    fn process_groups(
+        &self,
         root: &Path,
-        worker: &str,
-        session: &str,
-        pgid: u32,
-    ) -> std::io::Result<Self::ProcessGroup> {
-        crate::ui::factory::process_groups::track(root, worker, session, pgid)
+    ) -> std::io::Result<Vec<Box<dyn crate::factory_target_cache::ProcessGroup>>> {
+        Ok(crate::ui::factory::process_groups::list(root)?
+            .into_iter()
+            .map(|group| Box::new(group) as Box<dyn crate::factory_target_cache::ProcessGroup>)
+            .collect())
+    }
+}
+
+impl crate::factory_target_cache::ProcessGroup
+    for crate::ui::factory::process_groups::TrackedProcessGroup
+{
+    fn worker_name(&self) -> &str {
+        &self.worker_name
+    }
+
+    fn may_be_live(&self) -> bool {
+        crate::ui::factory::process_groups::may_be_live(self)
     }
 }
 
@@ -292,43 +328,46 @@ mod snapshot {
     use super::*;
     use crate::hooks::handlers::handlers_middle::factory_inbox;
     use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
-    use crate::supervisor_message_wakes::{self, BatchFacts};
+    use crate::supervisor_message_wakes::{self, RowBatchFacts};
     use crate::ui::factory::daemon::runtime::{
         progress_watchdog, prompt_queue_jobs, queue_and_events::RowFacts,
     };
     use cas_store::QueuedPrompt;
-    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    impl crate::state_snapshot::host::SnapshotHooks for Application {
-        type RowFacts = RowFacts;
+    impl crate::state_snapshot::host::SnapshotHooks for crate::ops::workflow_host::Host {
+        fn stall_windows(&self) -> &'static [(&'static str, i64)] {
+            const STALL_WINDOWS: &[(&str, i64)] = &[
+                (
+                    "supervisor_stalled",
+                    crate::ui::factory::SUPERVISOR_STALL_REFIRE_SECS,
+                ),
+                ("progress_stalled", progress_watchdog::QUIET_SECS),
+            ];
+            STALL_WINDOWS
+        }
 
-        const STALL_WINDOWS: &'static [(&'static str, i64)] = &[
-            (
-                "supervisor_stalled",
-                crate::ui::factory::SUPERVISOR_STALL_REFIRE_SECS,
-            ),
-            ("progress_stalled", progress_watchdog::QUIET_SECS),
-        ];
-        const STARTUP_SOURCE: &'static str = queue_and_events::SUPERVISOR_STARTUP_SOURCE;
+        fn startup_source(&self) -> &'static str {
+            queue_and_events::SUPERVISOR_STARTUP_SOURCE
+        }
 
-        fn answered_blocker_alert(root: &Path, row: &QueuedPrompt) -> bool {
+        fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool {
             task::block_hold::answered_blocker_alert(root, row)
         }
 
-        fn operator_clock() -> String {
+        fn operator_clock(&self) -> String {
             message::operator_clock_at(chrono::Utc::now())
         }
 
-        fn owns_factory_inbox(input: &HookInput) -> bool {
+        fn owns_factory_inbox(&self, input: &HookInput) -> bool {
             factory_inbox::owns_factory_inbox(input)
         }
 
-        fn is_peer_copy(prompt: &str) -> bool {
+        fn is_peer_copy(&self, prompt: &str) -> bool {
             message::parse_peer_copy(prompt).is_some()
         }
 
-        fn wake_ledger(root: &Path) -> anyhow::Result<Arc<Mutex<rusqlite::Connection>>> {
+        fn wake_ledger(&self, root: &Path) -> anyhow::Result<Arc<Mutex<rusqlite::Connection>>> {
             prompt_queue_jobs::job_thread_store(
                 "supervisor_message_wakes",
                 root,
@@ -336,37 +375,34 @@ mod snapshot {
             )
         }
 
-        fn prompt_queue(root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>> {
+        fn prompt_queue(&self, root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>> {
             prompt_queue_jobs::job_thread_prompt_queue(root)
         }
 
-        fn transcript_path(root: &Path, agent: &cas_types::Agent) -> Option<PathBuf> {
+        fn wake_transcript_path(&self, root: &Path, agent: &cas_types::Agent) -> Option<PathBuf> {
             factory_ops::worker_transcript_path_for_agent(root, agent)
         }
 
-        fn wake_named_ids(prompt: &str) -> Vec<i64> {
+        fn wake_named_ids(&self, prompt: &str) -> Vec<i64> {
             factory_inbox::wake_named_ids(prompt)
         }
     }
 
-    impl BatchFacts for HashMap<i64, RowFacts> {
-        fn can_batch(&self, id: i64) -> bool {
-            self.get(&id).is_some_and(|fact| {
-                fact.assignment_stale.is_none()
-                    && fact.deferred_inbox.is_none()
-                    && fact.lifecycle_task.is_none()
-                    && fact.merge_request.is_none()
-            })
+    impl RowBatchFacts for RowFacts {
+        fn can_batch(&self) -> bool {
+            self.assignment_stale.is_none()
+                && self.deferred_inbox.is_none()
+                && self.lifecycle_task.is_none()
+                && self.merge_request.is_none()
         }
 
-        fn set_senders(&mut self, id: i64, senders: Vec<String>) {
-            self.entry(id).or_default().message_senders = senders;
+        fn set_senders(&mut self, senders: Vec<String>) {
+            self.message_senders = senders;
         }
 
-        fn set_batch(&mut self, id: i64, passengers: Vec<QueuedPrompt>, senders: Vec<String>) {
-            let fact = self.get_mut(&id).unwrap();
-            fact.message_batch = passengers;
-            fact.message_senders = senders;
+        fn set_batch(&mut self, passengers: Vec<QueuedPrompt>, senders: Vec<String>) {
+            self.message_batch = passengers;
+            self.message_senders = senders;
         }
     }
 }

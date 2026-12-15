@@ -1,0 +1,1907 @@
+//! Capped compile and targeted-test evidence. The runner serializes admission
+//! and holds OS slot/lane locks until Cargo exits; descendants never inherit them.
+//! A separate target lifetime lease is inherited to protect surviving children.
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
+use crate::bounded_process::Command;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use anyhow::{Context, Result, bail};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub mod stability;
+pub mod widened;
+pub mod javascript;
+mod admission;
+mod lane_lock;
+mod receipts;
+
+pub use crate::host::Application;
+
+pub trait WorkerCheckHooks {
+    fn cli_core(&self, cas_root: &Path) -> Box<dyn std::any::Any>;
+    fn resolve_agent_identity(
+        &self,
+        agents: &dyn cas_store::AgentStore,
+        assignee: &str,
+    ) -> Option<cas_types::Agent>;
+    fn seed_worker_target_from_baseline(&self, cas_root: &Path, repo: &Path) -> Result<()>;
+}
+
+pub use admission::*;
+pub use lane_lock::*;
+pub use receipts::*;
+
+#[cfg(unix)]
+static WORKER_WAIT_SIGNAL: AtomicI32 = AtomicI32::new(0);
+#[cfg(unix)]
+static WORKER_WAIT_HANDLER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(unix)]
+extern "C" fn record_worker_wait_signal(signum: libc::c_int) {
+    WORKER_WAIT_SIGNAL.store(signum, Ordering::Relaxed);
+}
+
+/// Signal handling applies only while this worker Cargo command is owned.
+#[cfg(unix)]
+struct WorkerWaitSignals {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+#[cfg(unix)]
+impl WorkerWaitSignals {
+    fn install() -> std::io::Result<Self> {
+        let mut guard = Self {
+            _lock: WORKER_WAIT_HANDLER_LOCK.lock().unwrap_or_else(|error| error.into_inner()),
+            previous: Vec::new(),
+        };
+        WORKER_WAIT_SIGNAL.store(0, Ordering::Relaxed);
+        for signum in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+            let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+            action.sa_sigaction = record_worker_wait_signal as *const () as libc::sighandler_t;
+            unsafe { libc::sigemptyset(&mut action.sa_mask) };
+            if unsafe { libc::sigaction(signum, &action, &mut previous) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            guard.previous.push((signum, previous));
+        }
+        Ok(guard)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for WorkerWaitSignals {
+    fn drop(&mut self) {
+        for (signum, previous) in self.previous.iter().rev() {
+            unsafe { libc::sigaction(*signum, previous, std::ptr::null_mut()) };
+        }
+        WORKER_WAIT_SIGNAL.store(0, Ordering::Relaxed);
+    }
+}
+
+#[cfg(unix)]
+pub fn worker_group_has_live_members(group: libc::pid_t) -> bool {
+    let Ok(output) = Command::new("ps").args(["-A", "-o", "pgid=,stat="]).output() else {
+        return true;
+    };
+    if !output.status.success() {
+        return true;
+    }
+    String::from_utf8_lossy(&output.stdout).lines().any(|row| {
+        let mut fields = row.split_whitespace();
+        fields.next().and_then(|value| value.parse::<libc::pid_t>().ok()) == Some(group)
+            && fields.next().is_some_and(|state| !state.starts_with('Z'))
+    })
+}
+
+#[cfg(unix)]
+fn wait_for_worker_command(child: &mut std::process::Child) -> Result<std::process::ExitStatus> {
+    use std::time::{Duration, Instant};
+
+    let group = child.id() as libc::pid_t;
+    loop {
+        let signum = WORKER_WAIT_SIGNAL.swap(0, Ordering::Relaxed);
+        if signum != 0 {
+            // The group leader remains unreaped through both signals, so its
+            // PGID cannot be reused while its Python supervisor clears Cargo.
+            unsafe { libc::killpg(group, signum) };
+            let grace_deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < grace_deadline && worker_group_has_live_members(group) {
+                // try_wait would reap the group leader before the final KILL.
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            bail!("worker command PID {group} did not exit after SIGKILL");
+        }
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CheckReceipt {
+    pub head: String,
+    pub repo: PathBuf,
+    pub packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    #[serde(default)]
+    pub no_default_features: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<TestReceipt>,
+}
+
+impl CheckReceipt {
+    fn check_note(&self) -> String {
+        format!("check: PASS {} packages={} no_default_features={}{}",
+            self.head, self.packages.join(","), self.no_default_features, workspace_note(self.workspace.as_deref()))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TestReceipt {
+    pub filter: String,
+    pub harness: Option<String>,
+    pub count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stability: Option<stability::Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widened: Option<widened::Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_log: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_path_opt_out: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor_recorded: Option<SupervisorRecordedProof>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SupervisorRecordedProof {
+    supervisor_id: String,
+    task_id: String,
+    tested_repo: PathBuf,
+    cargo_args: Vec<String>,
+    log_path: PathBuf,
+    log_sha256: String,
+    /// cas-763f: logs of repeats 2..=5 behind a recorded stability proof.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repeat_logs: Vec<(PathBuf, String)>,
+    recorded_at: String,
+}
+
+/// An authenticated supervisor attests the exit code of an existing run;
+/// recording never starts Cargo or relaxes worker admission.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SupervisorTestEvidence {
+    head: String,
+    repo: PathBuf,
+    cargo_args: Vec<String>,
+    log_path: PathBuf,
+    exit_code: i32,
+    /// cas-763f: a peer machine's capped repeats 2..=5 of the changed tests.
+    #[serde(default)]
+    repeat_log_paths: Vec<PathBuf>,
+}
+
+impl TestReceipt {
+    fn path_note(&self) -> String {
+        let mut note = self
+            .host_path_opt_out
+            .as_ref()
+            .map(|reason| format!(" [host PATH opt-out: {reason}]"))
+            .unwrap_or_default();
+        note.push_str(&workspace_note(self.workspace.as_deref()));
+        if let Some(proof) = &self.supervisor_recorded {
+            note.push_str(&format!(
+                " [supervisor-recorded by {} for {}; log sha256={}]",
+                proof.supervisor_id, proof.task_id, proof.log_sha256
+            ));
+        }
+        if let Some(log) = &self.selected_log {
+            note.push_str(&format!(" [selected log: {}]", log.display()));
+        }
+        if let Some(proof) = &self.stability {
+            note.push_str(&format!(" [stability: {} consecutive passes; changed_tests={}; runner={}; elapsed_ms={}]",
+                proof.consecutive_passes, proof.tests.len(), proof.runner, proof.elapsed_ms));
+            if !proof.inactive.is_empty() {
+                note.push_str(&format!(" [environment-gated changed tests inactive, not run: {}]",
+                    proof.inactive.iter().map(|test| format!("{} :: {}", test.path, test.name)).collect::<Vec<_>>().join("; ")));
+            }
+        }
+        if let Some(proof) = &self.widened {
+            note.push_str(&format!(" [widened: {:?}; runner={}; passes=1]", proof.scope, proof.runner));
+        }
+        note
+    }
+}
+
+#[derive(Debug)]
+pub struct TargetedTest {
+    package: String,
+    harness: Option<String>,
+    filter: String,
+}
+
+fn workspace_note(workspace: Option<&Path>) -> String {
+    workspace.map(|path| format!(" [workspace: {}]", path.display())).unwrap_or_default()
+}
+
+fn relative_cargo_path(path: &Path) -> bool {
+    !path.as_os_str().is_empty() && path.components().all(|component| matches!(component,
+        std::path::Component::Normal(_) | std::path::Component::CurDir))
+}
+
+fn cargo_selection(args: &[String]) -> Option<(&[String], Option<&Path>)> {
+    if let [selection @ .., flag, manifest] = args
+        && flag == "--manifest-path"
+    {
+        let path = Path::new(manifest);
+        return (relative_cargo_path(path) && path.file_name().is_some_and(|name| name == "Cargo.toml")
+            && manifest.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/_.-".contains(&byte)))
+            .then_some((selection, Some(path)));
+    }
+    Some((args, None))
+}
+
+pub fn valid_package(package: &str) -> bool {
+    package
+        .bytes()
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && package
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// Targeted tests may disambiguate duplicate crate names with an exact version.
+/// Keep URLs, partial versions, ranges and shell syntax outside the capped lane.
+fn package_selector(package: &str) -> Option<(&str, Option<&str>)> {
+    let (name, version) = match package.split_once('@') {
+        Some((name, version)) => {
+            semver::Version::parse(version).ok()?;
+            (name, Some(version))
+        }
+        None => (package, None),
+    };
+    valid_package(name).then_some((name, version))
+}
+
+/// Deliberately excludes glob/package-ID expressions, aliases, flags that
+/// broaden the scope, and arbitrary Cargo configuration or toolchains.
+pub fn check_packages(args: &[String]) -> Option<Vec<String>> {
+    let (args, _) = cargo_selection(args)?;
+    let mut packages = Vec::new();
+    let mut target_selected = None;
+    let mut no_default_features = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "-p" if args.get(index + 1).is_some_and(|arg| valid_package(arg)) => {
+                packages.push(args[index + 1].clone());
+                index += 2;
+            }
+            "--lib" | "--tests" if target_selected.is_none() => {
+                target_selected = Some(args[index].as_str());
+                index += 1;
+            }
+            "--no-default-features" if !no_default_features => {
+                no_default_features = true;
+                index += 1;
+            }
+            _ => return None,
+        }
+    }
+    (target_selected.is_some() && !packages.is_empty()
+        && (!no_default_features || target_selected == Some("--lib"))).then_some(packages)
+}
+
+/// Only positive named-test selectors may be joined by union/intersection.
+/// Exclude all(), negation, regex/globs and predicates that select a whole binary.
+/// The single nextest summary of a selected-test log, when every executed
+/// test passed. Shared by supervisor-recorded and carried receipts.
+fn passing_summary_count(log: &str) -> Result<u64> {
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]")?;
+    let log = ansi.replace_all(log, "");
+    let summary = regex::Regex::new(
+        r"(?m)^ *Summary +\[[^\r\n]*\] +([0-9]+) tests? run: ([0-9]+) passed(?:, [^\r\n]*)?$",
+    )?;
+    let summaries = summary.captures_iter(&log).collect::<Vec<_>>();
+    if summaries.len() != 1 {
+        // cas-e751: worker-check's producer log also holds the guard phase's
+        // summary; only its "Selected test log" isolates the requested run.
+        bail!("log must contain exactly one selected nextest summary; pass the \"Selected test log\" path worker-check prints, not its full output");
+    }
+    let run: u64 = summaries[0][1].parse()?;
+    let count: u64 = summaries[0][2].parse()?;
+    if count == 0 || count != run {
+        bail!("log must show a nonzero selection with every executed test passed");
+    }
+    Ok(count)
+}
+
+/// cas-289b: a selected-test log's nextest PASS and Summary lines.
+fn passing_run_lines(log: &str) -> String {
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI pattern");
+    let log = ansi.replace_all(log, "");
+    log.lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            line.starts_with("PASS [") || line.starts_with("Summary [")
+        })
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// cas-289b: whether carried run lines prove `count` passing tests, each of
+/// `package` (and `harness`) and selected by `filter`.
+/// cas-289b: digest of a carried run bound to the filter that minted it.
+fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>) -> String {
+    let mut digest = Sha256::new();
+    digest.update(format!("{filter}\n{passing_run}"));
+    if let Some(workspace) = workspace {
+        digest.update(b"\0");
+        digest.update(workspace.as_os_str().as_encoded_bytes());
+    }
+    hex::encode(digest.finalize())
+}
+
+fn passing_run_proves(run: &str, package: &str, harness: Option<&str>, filter: &str, count: u64) -> bool {
+    let Some((name, _)) = package_selector(package) else { return false };
+    let binary = match harness {
+        Some(harness) => format!("{name}::{harness}"),
+        None => name.to_string(),
+    };
+    let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +\( *[0-9]+/ *[0-9]+\) +(\S+) +(\S+)$").expect("PASS line");
+    let passes = run.lines().filter_map(|text| line.captures(text)).collect::<Vec<_>>();
+    passing_summary_count(run).ok() == Some(count)
+        && passes.len() as u64 == count
+        && passes.iter().all(|pass| pass[1] == binary && stability::rust::filter_matches(filter, &pass[2]))
+}
+
+/// cas-2517: the union terms of a selected filter that no PASS line matched.
+fn unmatched_filter_terms<'a>(filter: &'a str, log: &str) -> Vec<&'a str> {
+    let terms = filter.split('|').map(str::trim).collect::<Vec<_>>();
+    if terms.len() < 2 {
+        return Vec::new();
+    }
+    let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?\S+ +(\S+)$").expect("PASS line");
+    let run = passing_run_lines(log);
+    let names = run.lines().filter_map(|text| line.captures(text)).map(|pass| pass[1].to_string()).collect::<Vec<_>>();
+    terms.into_iter().filter(|term| !names.iter().any(|name| stability::rust::filter_matches(term, name))).collect()
+}
+
+pub fn named_filter(filter: &str) -> bool {
+    regex::Regex::new(r"^[ \t]*test\(=?[A-Za-z0-9_][A-Za-z0-9_:.-]*\)(?:[ \t]*[|&][ \t]*test\(=?[A-Za-z0-9_][A-Za-z0-9_:.-]*\))*[ \t]*$")
+        .is_ok_and(|pattern| pattern.is_match(filter))
+}
+
+pub fn targeted_test(args: &[String]) -> Option<TargetedTest> {
+    let (args, _) = cargo_selection(args)?;
+    if args.get(..3)? != ["nextest", "run", "-p"] {
+        return None;
+    }
+    let package = args.get(3)?.clone();
+    if package_selector(&package).is_none() {
+        return None;
+    }
+    let mut index = 4;
+    let harness = match args.get(index)?.as_str() {
+        "--lib" => {
+            index += 1;
+            None
+        }
+        "--test" => {
+            let name = args.get(index + 1)?;
+            if !valid_package(name) {
+                return None;
+            }
+            index += 2;
+            Some(name.clone())
+        }
+        _ => None,
+    };
+    if args.get(index)? != "-E" || args.len() != index + 2 {
+        return None;
+    }
+    let filter = args[index + 1].clone();
+    named_filter(&filter).then_some(TargetedTest {
+        package,
+        harness,
+        filter,
+    })
+}
+
+/// The refusal for a Cargo command outside the package-scoped grammar.
+pub const CARGO_SHAPE: &str =
+    "Only package-scoped cargo check or nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)' is allowed";
+
+/// The refusal names the shape the caller was attempting: a JavaScript
+/// runner command is never answered with the Cargo-only grammar.
+fn admission_refusal(args: &[String]) -> &'static str {
+    if javascript::names_runner(args) {
+        javascript::SHAPE
+    } else {
+        CARGO_SHAPE
+    }
+}
+
+pub fn allowed_args(args: &[String]) -> bool {
+    check_packages(args).is_some() || targeted_test(args).is_some() || javascript::allowed_args(args)
+}
+
+fn cargo_workspace(repo: &Path, cwd: &Path, manifest: Option<&Path>, cargo: &Path) -> Result<PathBuf> {
+    let cwd = cwd.canonicalize()?;
+    let relative = cwd.strip_prefix(repo).context("Cargo directory is outside the worktree")?;
+    let explicit = manifest.is_some();
+    let manifest = match manifest {
+        Some(path) => cwd.join(path),
+        None => relative.ancestors().map(|directory| repo.join(directory).join("Cargo.toml"))
+            .find(|path| path.is_file()).unwrap_or_else(|| repo.join("Cargo.toml")),
+    };
+    let root_manifest = repo.join("Cargo.toml");
+    if !explicit && manifest == root_manifest && !manifest.exists() && cwd == repo {
+        return Ok(repo.to_path_buf());
+    }
+    let bounded_manifest = |path: &Path| -> Result<PathBuf> {
+        let path = path.canonicalize().context("Cargo manifest is unavailable")?;
+        let relative = path.strip_prefix(repo).context("Cargo manifest is outside the worktree")?;
+        if path.file_name().is_none_or(|name| name != "Cargo.toml") || !path.is_file() {
+            bail!("Cargo manifest must select a Cargo.toml inside the worktree");
+        }
+        git(repo, &["cat-file", "-e", &format!("HEAD:{}", relative.display())])
+            .context("Cargo manifest must be tracked at the delivery commit")?;
+        Ok(path)
+    };
+    let manifest = bounded_manifest(&manifest)?;
+    if !explicit && manifest == root_manifest {
+        return Ok(repo.to_path_buf());
+    }
+    let output = Command::new(cargo).current_dir(manifest.parent().context("Cargo manifest directory")?)
+        .args(["locate-project", "--workspace", "--message-format", "plain", "--manifest-path"])
+        .arg(&manifest).output().context("locating the selected Cargo workspace")?;
+    if !output.status.success() {
+        bail!("Could not locate the selected Cargo workspace: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    let workspace_manifest = bounded_manifest(Path::new(std::str::from_utf8(&output.stdout)?.trim()))?;
+    Ok(workspace_manifest.parent().context("Cargo workspace directory")?.to_path_buf())
+}
+
+fn nested_workspace<'a>(repo: &Path, workspace: &'a Path) -> Option<&'a Path> {
+    workspace.strip_prefix(repo).ok().filter(|path| !path.as_os_str().is_empty())
+}
+
+fn nested_package(repo: &Path, workspace: &Path, package: &str) -> Result<Option<PathBuf>> {
+    nested_workspace(repo, workspace).map(|_| {
+        let (manifest, _) = package_manifest(workspace, package)?;
+        let manifest = manifest.canonicalize()?;
+        let directory = manifest.parent().context("Cargo package directory")?;
+        directory.strip_prefix(repo).map(Path::to_path_buf).context("Cargo package is outside the worktree")
+    }).transpose()
+}
+
+/// Use the same explicit [[test]] name/path inventory as cas-test-targets.py;
+/// auto-discovered suites and source-module aliases are not harness names.
+fn validate_harness(repo: &Path, test: &TargetedTest) -> Result<()> {
+    let Some(harness) = &test.harness else {
+        return Ok(());
+    };
+    let (path, value) = package_manifest(repo, &test.package)?;
+    let found = value
+        .get("test")
+        .and_then(toml::Value::as_array)
+        .is_some_and(|targets| {
+            targets.iter().any(|target| {
+                target.get("name").and_then(toml::Value::as_str) == Some(harness.as_str())
+                    && target
+                        .get("path")
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|source| {
+                            path.parent().is_some_and(|dir| dir.join(source).is_file())
+                        })
+            })
+        });
+    // Cargo auto-discovers tests/<name>.rs and tests/<name>/main.rs as harnesses
+    // unless the package turns autotests off (cas-cli does, to avoid per-suite binaries).
+    let autotests = value
+        .get("package")
+        .and_then(|package| package.get("autotests"))
+        .and_then(toml::Value::as_bool)
+        != Some(false);
+    let discovered = autotests
+        && path.parent().is_some_and(|dir| {
+            !harness.contains(['/', '\\'])
+                && (dir.join("tests").join(format!("{harness}.rs")).is_file()
+                    || dir.join("tests").join(harness).join("main.rs").is_file())
+        });
+    if !found && !discovered {
+        bail!(
+            "Worker test refused: {harness} is not an explicit test harness in {} (cas-test-targets.py inventory)",
+            test.package
+        );
+    }
+    Ok(())
+}
+
+fn package_manifest(repo: &Path, package: &str) -> Result<(PathBuf, toml::Value)> {
+    let (name, version) = package_selector(package).context("invalid package selector")?;
+    let root = repo.join("Cargo.toml");
+    let manifest: toml::Value = toml::from_str(&std::fs::read_to_string(&root)?)?;
+    let mut manifests = vec![root];
+    if let Some(members) = manifest
+        .get("workspace")
+        .and_then(|w| w.get("members"))
+        .and_then(toml::Value::as_array)
+    {
+        for member in members.iter().filter_map(toml::Value::as_str) {
+            manifests.extend(
+                glob::glob(&repo.join(member).join("Cargo.toml").to_string_lossy())?
+                    .collect::<std::result::Result<Vec<_>, _>>()?,
+            );
+        }
+    }
+    for path in manifests {
+        let value: toml::Value = toml::from_str(&std::fs::read_to_string(&path)?)?;
+        if value
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+            == Some(name)
+        {
+            if let Some(version) = version {
+                let declared = value.get("package").and_then(|p| p.get("version"));
+                let resolved = declared.and_then(toml::Value::as_str).or_else(|| {
+                    declared
+                        .and_then(|v| v.get("workspace"))
+                        .and_then(toml::Value::as_bool)
+                        .filter(|inherited| *inherited)
+                        .and_then(|_| manifest.get("workspace")?.get("package")?.get("version")?.as_str())
+                });
+                if resolved != Some(version) {
+                    continue;
+                }
+            }
+            return Ok((path, value));
+        }
+    }
+    bail!("Worker test refused: package {package} not found in workspace")
+}
+
+fn same_workspace_package(repo: &Path, left: &str, right: &str) -> bool {
+    left == right || (package_selector(left).map(|(name, _)| name) == package_selector(right).map(|(name, _)| name)
+        && package_manifest(repo, left).ok().zip(package_manifest(repo, right).ok())
+            .is_some_and(|((left, _), (right, _))| left == right))
+}
+
+/// Receipt keys follow the registered worker's actual checkout, including
+/// recovered clones. Reading proof does not require its current branch to
+/// remain the delivered branch; callers validate the task's repository.
+pub fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Result<PathBuf> {
+    let agents = crate::store::open_agent_store(cas_root)?;
+    let worker = task
+        .assignee
+        .as_deref()
+        .and_then(|assignee| WorkerCheckHooks::resolve_agent_identity(&*Application, agents.as_ref(), assignee))
+        .filter(|agent| agent.role == cas_types::AgentRole::Worker)
+        .context("task must be assigned to a registered worker")?;
+    // Same metadata/convention precedence as the factory worker roster.
+    worker
+        .metadata
+        .get("clone_path")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(|| cas_root.join("worktrees").join(&worker.name))
+        .canonicalize()
+        .context("assigned worker checkout is unavailable")
+}
+
+pub fn read_supervisor_test_request(path: &Path) -> Result<String> {
+    let metadata = std::fs::metadata(path).with_context(|| {
+        format!(
+            "test receipt request file {} is missing; create the JSON evidence file and pass its path to --request",
+            path.display()
+        )
+    })?;
+    if metadata.len() > 512 * 1024 {
+        bail!("supervisor evidence payload exceeds 512 KiB");
+    }
+    std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read test receipt request file {}", path.display()))
+}
+
+pub fn record_supervisor_test_from_cli(
+    cas_root: &Path,
+    task_id: &str,
+    request: &Path,
+) -> Result<String> {
+    let payload = read_supervisor_test_request(request)?;
+    let core = Application.cli_core(cas_root);
+    record_supervisor_test(&*core, task_id, &payload)
+}
+
+/// Record an existing supervisor-run selection under the assigned worker's
+/// normal receipt key. The authority, task binding and provenance are checked
+/// here so MCP and CLI use exactly the same path.
+pub fn record_supervisor_test(
+    core: &dyn std::any::Any,
+    task_id: &str,
+    payload: &str,
+) -> Result<String> {
+    let (cas_root, supervisor_id) = Application
+        .supervisor_context(core)
+        .context("record_test_receipt requires a live registered supervisor")?;
+    if payload.len() > 512 * 1024 {
+        bail!("supervisor evidence payload exceeds 512 KiB");
+    }
+    let evidence: SupervisorTestEvidence = serde_json::from_str(payload)
+        .context("payload must contain head, repo, cargo_args, log_path and exit_code")?;
+    if !valid_git_oid(&evidence.head) {
+        bail!("head must be the full tested commit SHA");
+    }
+    if !evidence.repo.is_absolute() || !evidence.log_path.is_absolute() {
+        bail!("repo and log_path must be absolute paths");
+    }
+    let test = targeted_test(&evidence.cargo_args).context(
+        "cargo_args must be nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)'",
+    )?;
+    let root = cas_root.canonicalize()?;
+    let tasks = crate::store::open_task_store(&root)?;
+    let task = tasks.get(task_id)?;
+    if task.status == cas_types::TaskStatus::Closed {
+        bail!("cannot record new test evidence for a closed task");
+    }
+    let repo = assigned_worker_checkout(&root, &task)?;
+    let tested_repo = evidence
+        .repo
+        .canonicalize()
+        .context("tested checkout is unavailable")?;
+    for checkout in [&repo, &tested_repo] {
+        if PathBuf::from(git(checkout, &["rev-parse", "--show-toplevel"])?).canonicalize()?
+            != *checkout
+            || clean_head(checkout)? != evidence.head
+        {
+            bail!(
+                "task worker checkout and tested checkout must both be clean at {}",
+                evidence.head
+            );
+        }
+    }
+    let (_, manifest) = cargo_selection(&evidence.cargo_args).context("invalid Cargo manifest path")?;
+    let workspace = cargo_workspace(&repo, &repo, manifest, Path::new("cargo"))?;
+    let tested_workspace = cargo_workspace(&tested_repo, &tested_repo, manifest, Path::new("cargo"))?;
+    let workspace_id = nested_workspace(&repo, &workspace);
+    if workspace_id != nested_workspace(&tested_repo, &tested_workspace) {
+        bail!("task checkout and tested checkout selected different Cargo workspaces");
+    }
+    package_manifest(&workspace, &test.package)?;
+    validate_harness(&workspace, &test)?;
+    let package_dir = nested_package(&repo, &workspace, &test.package)?;
+    let _lane = lock_supervisor_receipt_lane(&root, &repo)?;
+    let path = scoped_test_receipt_path(&root, &repo, &evidence.head, &test, workspace_id);
+    // Just like an executed retry, failed evidence invalidates only this
+    // exact command's earlier receipt, never another selection's proof.
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    // cas-763f: as for a worker rerun, any recording of changed tests
+    // withdraws overlapping stability proof until this evidence passes.
+    let config = crate::config::Config::load(&root)?.factory();
+    let target = task.deliverables.work_target.as_ref()
+        .map(|work| work.target_branch.clone()).or(config.epic_base_branch);
+    let (owned, _) = stability::rust::selected_inputs(&repo, &diff_base(&repo, target.as_deref())?, &evidence.head, &test, package_dir.as_deref())?;
+    stability::invalidate(&root, &repo, &evidence.head,
+        &owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>())?;
+    if evidence.exit_code != 0 {
+        bail!(
+            "supervisor test exited {}; no PASS receipt recorded",
+            evidence.exit_code
+        );
+    }
+    let (log_path, bytes, log, count) = read_selected_log(&evidence.log_path)?;
+    let mut repeat_logs = Vec::new();
+    let stability = if evidence.repeat_log_paths.is_empty() { None } else {
+        if owned.is_empty() {
+            bail!("this selection owns no changed tests; no stability evidence is needed");
+        }
+        // nextest names a test by binary id (package, or package::harness)
+        // and full path; a same-named test elsewhere is not this test.
+        let names_passed = |log: &str| owned.iter().all(|test| {
+            let binary = test.harness.as_ref()
+                .map_or_else(|| test.package.clone(), |harness| format!("{}::{harness}", test.package));
+            let suffix = format!(" {binary} {}", test.identity.name);
+            log.lines().any(|line| {
+                let line = line.trim_end();
+                line.trim_start().starts_with("PASS [") && line.ends_with(&suffix)
+            })
+        });
+        if !names_passed(&log) {
+            bail!("selected log does not show every changed test passing");
+        }
+        let mut seen = vec![(log_path.clone(), hex::encode(Sha256::digest(&bytes)))];
+        for path in &evidence.repeat_log_paths {
+            let (path, bytes, log, count) = read_selected_log(path)?;
+            let hash = hex::encode(Sha256::digest(&bytes));
+            if seen.iter().any(|(seen_path, seen_hash)| *seen_path == path || *seen_hash == hash) {
+                bail!("each repeat must be its own run log");
+            }
+            if count != owned.len() as u64 || !names_passed(&log) {
+                bail!("each repeat log must show exactly the changed tests passing");
+            }
+            seen.push((path, hash));
+        }
+        repeat_logs = seen.split_off(1);
+        Some(stability::Proof {
+            runner: "nextest".into(),
+            tests: owned.into_iter().map(|test| test.identity).collect(),
+            consecutive_passes: (evidence.repeat_log_paths.len() + 1) as u32,
+            elapsed_ms: 0,
+            inactive: Vec::new(),
+        })
+    };
+    // A receipt is not transferable across ownership or source mutations
+    // while the log was read. The worker lane lock also fences capped writers.
+    if tasks.get(task_id)?.assignee != task.assignee
+        || clean_head(&repo)? != evidence.head
+        || clean_head(&tested_repo)? != evidence.head
+    {
+        bail!("task assignment or checkout changed while recording; no PASS receipt recorded");
+    }
+    let provenance = SupervisorRecordedProof {
+        supervisor_id,
+        task_id: task_id.to_string(),
+        tested_repo,
+        cargo_args: evidence.cargo_args,
+        log_path,
+        log_sha256: hex::encode(Sha256::digest(&bytes)),
+        repeat_logs,
+        recorded_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let record = CheckReceipt {
+        no_default_features: false,
+        workspace: None,
+        head: evidence.head,
+        repo,
+        packages: vec![test.package],
+        test: Some(TestReceipt {
+            filter: test.filter,
+            harness: test.harness,
+            count,
+            workspace: workspace_id.map(Path::to_path_buf),
+            stability,
+            widened: None,
+            selected_log: Some(provenance.log_path.clone()),
+            host_path_opt_out: None,
+            supervisor_recorded: Some(provenance),
+        }),
+    };
+    let proof = record.test.as_ref().expect("test receipt");
+    let receipt = format!(
+        "test: PASS {} {} {} {}{}",
+        record.head,
+        record.packages[0],
+        proof.filter,
+        proof.count,
+        proof.path_note()
+    );
+    tasks.append_note(
+        task_id,
+        &format!(
+            "[{}] SUPERVISOR-RECORDED TEST: {}; provenance={}",
+            chrono::Utc::now().to_rfc3339(),
+            receipt,
+            serde_json::to_string(&proof.supervisor_recorded)?
+        ),
+    )?;
+    std::fs::create_dir_all(path.parent().context("receipt directory")?)?;
+    std::fs::write(path, serde_json::to_vec(&record)?)?;
+    Ok(receipt)
+}
+
+/// One selected nextest run: its canonical path, bytes, ANSI-free text and
+/// passing count. Exactly one summary with every executed test passed.
+fn read_selected_log(path: &Path) -> Result<(PathBuf, Vec<u8>, String, u64)> {
+    let log_path = path.canonicalize()?;
+    if !std::fs::metadata(&log_path)?.is_file() {
+        bail!("supervisor log must be a regular file");
+    }
+    let mut log_file = File::open(&log_path)?;
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    (&mut log_file)
+        .take(25 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
+        bail!("supervisor log must be non-empty and at most 25 MiB");
+    }
+    let log = std::str::from_utf8(&bytes).context("supervisor log must be UTF-8")?;
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]")?;
+    let log = ansi.replace_all(log, "").into_owned();
+    let count = passing_summary_count(&log).map_err(|error| anyhow::anyhow!("supervisor {error}"))?;
+    Ok((log_path, bytes, log, count))
+}
+
+pub fn lock_file(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A compiler-cache daemon may outlive Cargo. Keep all admission,
+        // lane and slot descriptors in this runner, never in descendants.
+        options.custom_flags(libc::O_CLOEXEC);
+    }
+    Ok(options.open(path)?)
+}
+
+pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
+    // cas-39f3: the runner only reads git state. `git status` otherwise
+    // rewrites a stat-dirty index under the worker's `index.lock`, and a git
+    // killed during that write strands a zero-byte lock that blocks commits.
+    let output = Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args)
+        .current_dir(repo)
+        .output()?;
+    if !output.status.success() {
+        bail!("git {} failed", args.join(" "));
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
+}
+
+pub fn executable(path: &Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+pub const HOST_PATH_OPT_OUT: &str = "CAS_WORKER_TEST_ALLOW_HOST_PATH";
+const HEADFUL_FILTER: &str = "test(=e2e::factory_tui_headful::factory_tui_headful_reuse_window)";
+
+/// Compose the existing explicit opt-ins rather than weakening default test isolation.
+fn live_headful_mode(test: Option<&TargetedTest>, isolated_test_env: Option<&Path>, host_reason: Option<&str>) -> Result<bool> {
+    if std::env::var_os("CAS_HEADFUL_E2E").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return Ok(false);
+    }
+    if !test.is_some_and(|test| test.package == "cas"
+        && test.harness.as_deref() == Some("e2e_test") && test.filter == HEADFUL_FILTER)
+    {
+        bail!("Live headful requires the exact e2e_test selection {HEADFUL_FILTER} in package cas");
+    }
+    if host_reason.is_none() {
+        bail!("Live headful requires CAS_WORKER_TEST_ALLOW_HOST_PATH with a single-line reason; run from the operator's own terminal");
+    }
+    if isolated_test_env.is_some() {
+        bail!("Live headful cannot use the credential-free isolated-test-env profile; retain the selected Claude account environment");
+    }
+    if !cfg!(target_os = "macos") {
+        bail!("Live headful requires macOS with Terminal.app; no live test was executed");
+    }
+    Ok(true)
+}
+
+fn host_path_opt_out() -> Result<Option<String>> {
+    let Some(reason) = std::env::var_os(HOST_PATH_OPT_OUT) else {
+        return Ok(None);
+    };
+    let reason = reason
+        .to_str()
+        .context("host PATH opt-out reason must be Unicode")?
+        .trim();
+    if reason.is_empty() || reason.chars().any(char::is_control) {
+        bail!("{HOST_PATH_OPT_OUT} requires a nonempty, single-line reason");
+    }
+    Ok(Some(reason.to_string()))
+}
+
+#[cfg(unix)]
+fn isolated_test_path(
+    cargo: &Path,
+    cwd: &Path,
+    slots: &Path,
+) -> Result<(tempfile::TempDir, std::ffi::OsString)> {
+    let started = std::time::Instant::now();
+    let bin = tempfile::tempdir_in(slots)?;
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    let mut resolve_dirs = std::env::split_paths(&search).collect::<Vec<_>>();
+    if let Some(cargo_home) = std::env::var_os("CARGO_HOME") {
+        resolve_dirs.push(PathBuf::from(cargo_home).join("bin"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        resolve_dirs.push(PathBuf::from(home).join(".cargo").join("bin"));
+    }
+    let resolve = |name: &Path| {
+        let candidates = if name.is_absolute() || name.components().count() > 1 {
+            vec![name.to_path_buf()]
+        } else {
+            resolve_dirs
+                .iter()
+                .map(|dir| dir.join(name))
+                .collect()
+        };
+        candidates
+            .into_iter()
+            .map(|path| {
+                if path.is_absolute() {
+                    path
+                } else {
+                    cwd.join(path)
+                }
+            })
+            .find(|path| executable(path))
+    };
+    let resolved_cargo =
+        resolve(cargo).context("cannot resolve Cargo before isolating test PATH")?;
+    let rustup = resolve(Path::new("rustup")).or_else(|| {
+        resolved_cargo.canonicalize().ok().filter(|path| path.file_name().is_some_and(|name| name == "rustup"))
+    });
+    let concrete = |name: &str, tool: PathBuf| -> Result<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        let tool = tool.canonicalize()?;
+        let proxy = rustup.as_ref().is_some_and(|rustup| {
+            tool.metadata().ok().zip(rustup.metadata().ok())
+                .is_some_and(|(tool, rustup)| tool.dev() == rustup.dev() && tool.ino() == rustup.ino())
+        });
+        if !proxy || name == "rustup" {
+            return Ok(tool);
+        }
+        // Rustup proxies prepend CARGO_HOME/bin when dispatching. Resolve their
+        // actual toolchain binary before constructing the isolated environment.
+        use crate::bounded_process::{Deadline, run_command};
+        let budget = std::time::Duration::from_secs(2);
+        let mut command = Command::new(rustup.as_ref().unwrap());
+        command.args(["which", name]).current_dir(cwd);
+        let output = run_command(&mut command, Deadline::after(budget), budget)
+            .map_err(|_| anyhow::anyhow!("cannot resolve concrete {name} through rustup"))?;
+        if !output.status.success() {
+            bail!("rustup cannot resolve concrete {name}: {}", String::from_utf8_lossy(&output.stderr));
+        }
+        let direct = PathBuf::from(String::from_utf8(output.stdout)?.trim());
+        if !direct.is_absolute() || !executable(&direct) || direct.canonicalize()? == tool {
+            bail!("rustup did not resolve a concrete executable for {name}");
+        }
+        Ok(direct)
+    };
+    let concrete_cargo = concrete("cargo", resolved_cargo)?.canonicalize()?;
+    let toolchain_bin = concrete_cargo.parent();
+    std::os::unix::fs::symlink(&concrete_cargo, bin.path().join("cargo"))?;
+    for name in ["rustc", "rustdoc", "rustup", "cargo-nextest"] {
+        let tool = toolchain_bin
+            .map(|directory| directory.join(name))
+            .filter(|path| executable(path))
+            .or_else(|| resolve(Path::new(name)));
+        if let Some(tool) = tool {
+            std::os::unix::fs::symlink(concrete(name, tool)?, bin.path().join(name))?;
+        }
+    }
+    // cas-1c4b: hide the host harness binaries, not their directories.
+    // Dropping a whole directory (e.g. /opt/homebrew/bin, which holds codex
+    // and claude) silently swapped in Apple's /usr/bin/git. A directory that
+    // holds a harness binary is replaced in place by a private mirror of its
+    // other entries, minus rustup proxies: dispatching one would prepend
+    // $CARGO_HOME/bin and restore the hidden binaries.
+    const HARNESS: [&str; 3] = ["cas", "codex", "claude"];
+    let rustup_proxy = |path: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        rustup.as_ref().is_some_and(|rustup| {
+            path.metadata().ok().zip(rustup.metadata().ok())
+                .is_some_and(|(tool, rustup)| tool.dev() == rustup.dev() && tool.ino() == rustup.ino())
+        })
+    };
+    let mirrors = bin.path().join("harness-free");
+    let mut retained = Vec::new();
+    for (index, dir) in std::env::split_paths(&search)
+        .map(|dir| if dir.is_absolute() { dir } else { cwd.join(dir) })
+        .enumerate()
+    {
+        if !HARNESS.iter().any(|name| dir.join(name).is_file()) {
+            retained.push(dir);
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mirror = mirrors.join(index.to_string());
+        std::fs::create_dir_all(&mirror)?;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let source = entry.path();
+            if HARNESS.iter().any(|harness| name == *harness) || rustup_proxy(&source) {
+                continue;
+            }
+            std::os::unix::fs::symlink(&source, mirror.join(&name))?;
+        }
+        retained.push(mirror);
+    }
+    let path = std::env::join_paths(std::iter::once(bin.path()).chain(retained.iter().map(PathBuf::as_path)))?;
+    println!(
+        "Worker test PATH: concrete Rust tools + PATH with host harness binaries hidden; setup={:.3}ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok((bin, path))
+}
+
+pub fn clean_head(repo: &Path) -> Result<String> {
+    if !git(repo, &["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
+        bail!("Commit the worker change before checking; worker PASS must name a clean commit");
+    }
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+fn require_unchanged_head(repo: &Path, head: &str) -> Result<()> {
+    let current = clean_head(repo)?;
+    if current != head {
+        bail!("Worker checkout moved from {head} to {current}; rerun from the intended commit");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn worker_sccache() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::var("CAS_FACTORY_DISABLE_SCCACHE").as_deref() == Ok("1") {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).filter(|dir| dir.is_absolute()).map(|dir| dir.join("sccache"))
+        .find(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0))
+}
+
+#[cfg(unix)]
+fn discard_shared_fingerprints(target: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    if !target.exists() {
+        return Ok(());
+    }
+    // Old seeders shared mutable freshness records. Their contents may already
+    // describe another lane's rebuild, so copying them now would preserve a
+    // poisoned cache. Drop only affected fingerprint directories; Cargo will
+    // rebuild those units and keep unrelated private metadata/artifacts.
+    // Profiles live under target/<profile> or target/<triple>/<profile>.
+    let mut roots = Vec::new();
+    for entry in walkdir::WalkDir::new(target)
+        .max_depth(3)
+        .follow_links(false)
+    {
+        let entry = entry?;
+        if entry.file_type().is_dir() && entry.file_name() == ".fingerprint" {
+            roots.push(entry.into_path());
+        }
+    }
+    for root in roots {
+        for unit in std::fs::read_dir(root)? {
+            let unit = unit?;
+            if !unit.file_type()?.is_dir() {
+                continue;
+            }
+            let mut shared = false;
+            for record in std::fs::read_dir(unit.path())? {
+                let record = record?;
+                if record.file_type()?.is_file() && record.metadata()?.nlink() > 1 {
+                    shared = true;
+                    break;
+                }
+            }
+            if shared {
+                std::fs::remove_dir_all(unit.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The fixed provider credential-free test profile; never an arbitrary env override.
+pub const ISOLATED_TEST_CREDENTIALS: [&str; 4] = [
+    "NEON_API_KEY",
+    "NEON_TOKEN",
+    "VERCEL_TOKEN",
+    "VERCEL_API_TOKEN",
+];
+
+/// Literal child-only test inputs; admission identity, tool selection and build
+/// limits cannot be changed through this metadata. A leading '-' unsets a key.
+pub fn test_environment_spec(spec: &str) -> Option<(&str, Option<&str>)> {
+    let (key, value) = match spec.strip_prefix('-') {
+        Some(key) => (key, None),
+        None => {
+            let (key, value) = spec.split_once('=')?;
+            (key, Some(value))
+        }
+    };
+    matches!(key, "HOME" | "CARGO_HOME" | "RUSTUP_HOME" | "CI"
+        | "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM" | "GIT_CONFIG_NOSYSTEM"
+        | "GIT_AUTHOR_NAME" | "GIT_AUTHOR_EMAIL" | "GIT_COMMITTER_NAME" | "GIT_COMMITTER_EMAIL"
+        // cas-3751a: the sandbox-runtime binary the worker sandbox corpus test runs through.
+        | "CAS_SRT_BIN")
+        .then_some((key, value))
+}
+
+pub fn validate_test_environment(args: &[String], test_env: &[String]) -> Result<()> {
+    if javascript::allowed_args(args) {
+        if test_env.iter().any(|spec| javascript_test_environment_spec(spec).is_none()) {
+            bail!("JavaScript test inputs require TEST_DATABASE_URL or *_TEST_DATABASE_URL with a password-free loopback PostgreSQL URL and no query or fragment");
+        }
+        return Ok(());
+    }
+    if !test_env.is_empty()
+        && (targeted_test(args).is_none() || test_env.iter().any(|spec| test_environment_spec(spec).is_none()))
+    {
+        bail!("Test environment overrides require named targeted tests and allowlisted HOME, Rust home, Git identity/config or CI inputs");
+    }
+    Ok(())
+}
+
+/// Explicit local fixture inputs for JavaScript children, never runner identity
+/// or provider credentials. Preserve the caller's exact bytes after validation.
+pub fn javascript_test_environment_spec(spec: &str) -> Option<(&str, &str)> {
+    let (key, value) = spec.split_once('=')?;
+    if !(key == "TEST_DATABASE_URL" || key.ends_with("_TEST_DATABASE_URL"))
+        || !key.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    (matches!(url.scheme(), "postgres" | "postgresql") && loopback
+        && url.password().is_none() && url.query().is_none() && url.fragment().is_none())
+        .then_some((key, value))
+}
+
+pub fn execute(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+    execute_at_with_scope_and_environment(
+        cas_root,
+        args,
+        &std::env::current_dir()?,
+        Path::new("cargo"),
+        cfg!(target_os = "linux").then_some(Path::new("systemd-run")),
+        isolated_test_env,
+        test_env,
+    )
+}
+
+/// Run the capped runner in its own session and return once it has started
+/// (cas-3d04). The worker guard routes a backgrounded `... > log 2>&1 &` here
+/// instead of keeping the shell's `&`: Codex `exec_command` SIGKILLs the
+/// shell's whole process group as soon as the shell exits
+/// (codex-rs/utils/pty `kill_process_group` via `UnifiedExecProcess::drop`),
+/// so a `&` job died before writing a byte and the call still exited 0. A new
+/// session is outside that group. Its stdout and stderr both go to this
+/// process's stdout (the shell's log redirect), never the harness pipe.
+#[cfg(unix)]
+pub fn execute_detached(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+    execute_detached_with(&std::env::current_exe()?, cas_root, args, isolated_test_env, test_env)
+}
+
+/// [`execute_detached`] with the runner's executable named, so a test can
+/// stand in for the `cas` binary (cas-c152).
+#[cfg(unix)]
+pub fn execute_detached_with(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+    if !allowed_args(args) {
+        bail!(admission_refusal(args));
+    }
+    validate_test_environment(args, test_env)?;
+    let repo = std::env::current_dir()?;
+    let log = detached_log_path().context("detached worker-check requires a regular output log")?;
+    let run = crate::factory_worker_runs::register(cas_root, &repo, &log, chrono::Utc::now())?;
+    let command = detached_runner_command_with_run(
+        executable, cas_root, args, isolated_test_env, run.as_deref(), test_env,
+    );
+    let mut child = match spawn_detached(command).context("starting the detached worker-check runner") {
+        Ok(child) => child,
+        Err(error) => {
+            if let Some(id) = &run { let _ = crate::factory_worker_runs::finish(cas_root, id, 1, chrono::Utc::now()); }
+            return Err(error);
+        }
+    };
+    if let Some(id) = run
+        && let Err(error) = crate::factory_worker_runs::bind(cas_root, &id, child.id())
+    {
+        // The unreaped session leader is ours, so its PID/PGID cannot be reused.
+        unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL); }
+        let _ = child.wait();
+        return Err(error.context("registering the detached runner PID"));
+    }
+    println!(
+        "worker-check: detached pid {} in its own session; this log receives its output and receipt",
+        child.id()
+    );
+    Ok(())
+}
+
+/// The detached runner, ending its log with `worker-check: EXIT <code>` so a
+/// refused or failed run is distinguishable from one still running (cas-6591).
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub fn detached_runner_command(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>) -> Command {
+    detached_runner_command_with_run(executable, cas_root, args, isolated_test_env, None, &[])
+}
+
+#[cfg(unix)]
+pub fn detached_runner_command_with_run(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, run: Option<&str>, test_env: &[String]) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", r#"
+runner=
+interrupted=
+forward_signal() {
+    interrupted=$1
+    if [ -n "$runner" ]; then kill -"$1" "$runner" 2>/dev/null || :; fi
+}
+trap 'forward_signal TERM' TERM
+trap 'forward_signal INT' INT
+trap 'forward_signal HUP' HUP
+"$0" "$@" &
+runner=$!
+if [ -n "$interrupted" ]; then forward_signal "$interrupted"; fi
+while :; do
+    interrupted=
+    wait "$runner"
+    code=$?
+    # A trapped signal interrupts wait before the producer drains its groups.
+    [ -n "$interrupted" ] || break
+done
+echo "worker-check: EXIT $code"
+exit "$code"
+"#])
+        .arg(executable)
+        .args(["factory", "worker-check", "--cas-root"])
+        .arg(cas_root);
+    if let Some(directory) = isolated_test_env {
+        command.arg("--isolated-test-env").arg(directory);
+    }
+    for spec in test_env { command.arg("--test-env").arg(spec); }
+    if let Some(id) = run { command.arg("--completion-id").arg(id); }
+    command.arg("--").args(args);
+    command
+}
+
+/// This process's stdout when it is a regular file (a foreground check's log).
+pub fn stdout_log_path() -> Option<PathBuf> {
+    detached_log_path().filter(|path| path.is_file())
+}
+
+/// Resolve the actual redirected file, rather than interpreting shell text.
+#[cfg(target_os = "linux")]
+fn detached_log_path() -> Option<PathBuf> {
+    std::fs::read_link("/proc/self/fd/1").ok().filter(|path| path.is_absolute() && path.is_file())
+}
+
+#[cfg(target_os = "macos")]
+fn detached_log_path() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buffer = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes to this buffer.
+    if unsafe { libc::fcntl(libc::STDOUT_FILENO, libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 { return None; }
+    let length = buffer.iter().position(|byte| *byte == 0)?;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(buffer[..length].to_vec())))
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn detached_log_path() -> Option<PathBuf> { None }
+
+/// Spawn `command` as a new session leader with stdin closed and both output
+/// streams on this process's stdout.
+#[cfg(unix)]
+pub fn spawn_detached(mut command: Command) -> std::io::Result<std::process::Child> {
+    use std::os::fd::AsFd;
+    let log = std::io::stdout().as_fd().try_clone_to_owned()?;
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    // SAFETY: setsid is async-signal-safe and touches no parent state.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command.spawn()
+}
+
+#[cfg(not(unix))]
+pub fn execute_detached(_cas_root: &Path, _args: &[String], _isolated_test_env: Option<&Path>, _test_env: &[String]) -> Result<()> {
+    bail!("worker-check --detach needs a Unix session; run the check in the foreground")
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn execute_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path) -> Result<()> {
+    execute_at_with_scope(cas_root, args, cwd, cargo, None, None)
+}
+
+/// cas-d95c: run a task's named tests at a verification's bound head under the
+/// same admission as a worker check (PSI and builder cap, a counted builder
+/// slot, a private target, the zero-test guard). A verifier otherwise has no
+/// clean checkout of that head under the worktrees root, and fell back to
+/// plain Cargo that no admission saw.
+pub fn execute_verifier(
+    cas_root: &Path,
+    task_id: &str,
+    dispatch_id: Option<&str>,
+    head: &str,
+    args: &[String],
+) -> Result<()> {
+    execute_verifier_at(
+        cas_root,
+        task_id,
+        dispatch_id,
+        head,
+        args,
+        &std::env::current_dir()?,
+        Path::new("cargo"),
+        cfg!(target_os = "linux").then_some(Path::new("systemd-run")),
+    )
+}
+
+pub fn execute_verifier_at(
+    cas_root: &Path,
+    task_id: &str,
+    dispatch_id: Option<&str>,
+    head: &str,
+    args: &[String],
+    cwd: &Path,
+    cargo: &Path,
+    scope_runner: Option<&Path>,
+) -> Result<()> {
+    if targeted_test(args).is_none() {
+        bail!(
+            "Verifier tests run named tests only: `nextest run -p <crate> [--lib|--test <harness>] -E 'test(module::name)'`"
+        );
+    }
+    let checkout =
+        crate::factory_review_scratch::create(cas_root, cwd, task_id, dispatch_id, head)?;
+    execute_at_with_scope(cas_root, args, &checkout.path, cargo, scope_runner, None)
+}
+
+/// Prefer the active task's declared integration target, never the pushed
+/// worker branch's upstream (which would erase the task diff after a push).
+fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Result<String> {
+    let mut target = configured.map(str::to_string);
+    if let Ok(session) = std::env::var("CAS_SESSION_ID") {
+        let agents = crate::store::open_agent_store(cas_root)?;
+        if let Ok(agent) = agents.get(&session) {
+            let tasks = crate::store::open_task_store(cas_root)?;
+            for lease in agents.list_agent_leases(&agent.id)? {
+                let task = tasks.get(&lease.task_id)?;
+                if task.status == crate::types::TaskStatus::InProgress {
+                    target = task.deliverables.work_target.map(|work| work.target_branch).or(target);
+                    break;
+                }
+            }
+        }
+    }
+    diff_base(repo, target.as_deref())
+}
+
+pub fn diff_base(repo: &Path, target: Option<&str>) -> Result<String> {
+    if let Some(target) = target {
+        return stability::proof_base(repo, target, "HEAD");
+    }
+    // Standalone checkouts and hermetic fixtures have no factory assignment.
+    git(repo, &["merge-base", "refs/remotes/origin/HEAD", "HEAD"])
+        .or_else(|_| git(repo, &["rev-parse", "HEAD^"]))
+        .or_else(|_| git(repo, &["rev-parse", "HEAD"]))
+}
+
+pub fn execute_at_with_scope(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>) -> Result<()> {
+    execute_at_with_scope_and_environment(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, &[])
+}
+
+/// Runs changed-test classification, which happens before build admission, while
+/// writing a progress line to `emit` every `interval` so the wait is never silent
+/// (GH #2121, #2082).
+fn with_classification_progress<T>(interval: std::time::Duration, package: &str, emit: impl Fn(&str) + Send, classify: impl FnOnce() -> T) -> T {
+    std::thread::scope(|scope| {
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let heartbeat = scope.spawn(move || {
+            let started = std::time::Instant::now();
+            while stopped.recv_timeout(interval) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                emit(&format!(
+                    "worker-check: still classifying changed tests for {package} before build admission ({}s elapsed)",
+                    started.elapsed().as_secs()));
+            }
+        });
+        let result = classify();
+        drop(stop);
+        let _ = heartbeat.join();
+        result
+    })
+}
+
+/// A named Rust selection that ran zero tests (verified-test guard status 4).
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct ZeroSelection(String);
+
+/// The verified-test guard's exit status for a selection that ran no test.
+const ZERO_SELECTION_STATUS: i32 = 4;
+
+/// cas-fcb1: a named selection that runs zero tests is no failure; the capped
+/// runner runs the owning crate once instead, and park accepts that crate
+/// receipt for the selection's changed tests. A failing run still fails.
+pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+    match execute_selection_at(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, test_env, false) {
+        Err(error) if error.downcast_ref::<ZeroSelection>().is_some() => {
+            eprintln!("{error:#}; running the owning crate once instead");
+            execute_selection_at(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, test_env, true)
+        }
+        result => result,
+    }
+}
+
+// gate-audit[crate_run]: selector Runs the owning crate once after a named selection ran zero tests; admission, the zero-test guard and every refusal still apply, and a failing crate run still fails.
+#[allow(clippy::too_many_arguments)]
+fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>, test_env: &[String], crate_run: bool) -> Result<()> {
+    if javascript::allowed_args(args) {
+        validate_test_environment(args, test_env)?;
+        if isolated_test_env.is_some() {
+            bail!("JavaScript stability commands do not accept Rust child environment profiles");
+        }
+        return javascript::execute(cas_root, args, cwd, test_env);
+    }
+    validate_test_environment(args, test_env)?;
+    let original_args = args;
+    let (args, manifest) = cargo_selection(args).with_context(|| admission_refusal(args))?;
+    let test = targeted_test(original_args);
+    if let Some(directory) = isolated_test_env {
+        if test.is_none() || !directory.is_absolute() || !directory.is_dir() {
+            bail!("Isolated worker test environment needs a named targeted test and an existing absolute private XDG_CONFIG_HOME directory");
+        }
+    }
+    let packages = match &test {
+        Some(test) => vec![test.package.clone()],
+        None => check_packages(original_args).with_context(|| admission_refusal(original_args))?,
+    };
+    let repo = PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"])?).canonicalize()?;
+    let cas_root = cas_root.canonicalize()?;
+    // Check only isolated, seeded worker caches; never use a shared target.
+    if !repo.starts_with(cas_root.join("worktrees"))
+        && !crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo) {
+        bail!(
+            "Worker check requires an isolated worktree under {}",
+            cas_root.join("worktrees").display()
+        );
+    }
+    let head = clean_head(&repo)?;
+    let workspace = cargo_workspace(&repo, cwd, manifest, cargo)?;
+    let workspace_id = nested_workspace(&repo, &workspace);
+    let package_dir = if let Some(test) = &test {
+        validate_harness(&workspace, test)?;
+        nested_package(&repo, &workspace, &test.package)?
+    } else { None };
+    let config = crate::config::Config::load(&cas_root)?.factory();
+    let mut widened_proof = None;
+    let mut owned_tests = if let Some(test) = &test {
+        admit(&queue_command(&cas_root, original_args), || capacity_preflight(&cas_root, &repo, &config, &cas_root.join("worker-check-slots")))?;
+        let base = proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?;
+        let classified = with_classification_progress(
+            std::time::Duration::from_secs(30),
+            &test.package,
+            |line| eprintln!("{line}"),
+            || stability::rust::selected_inputs(&repo, &base, &head, test, package_dir.as_deref()));
+        match classified {
+            Ok((tests, uncertain)) => {
+                if uncertain {
+                    let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
+                    widened::invalidate(&cas_root, &repo, &head, &scope)?;
+                    widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: "widened:unclassified-rust-input".into(), configs: Default::default() });
+                }
+                tests
+            },
+            Err(error) if error.downcast_ref::<stability::rust::MissingTest>().is_some() => {
+                bail!(crate::gates::tag("G-61", format!("CHANGED_TEST_DISCOVERY_FAILED: {error:#}")));
+            }
+            Err(error) => {
+                eprintln!("Changed-test classification uncertain ({error:#}); widening to crate {} for one capped pass", test.package);
+                let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
+                widened::invalidate(&cas_root, &repo, &head, &scope)?;
+                widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: format!("widened:{error:#}"), configs: Default::default() });
+                Vec::new()
+            }
+        }
+    } else { Vec::new() };
+    if crate_run && let Some(test) = &test {
+        let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
+        widened::invalidate(&cas_root, &repo, &head, &scope)?;
+        widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: widened::ZERO_SELECTION_REASON.into(), configs: Default::default() });
+        owned_tests.clear();
+    }
+    let slots = cas_root.join("worker-check-slots");
+    // One check per lane also prevents concurrent PASS/FAIL receipts at the
+    // same commit from overwriting one another.
+    let lane_key = hex::encode(Sha256::digest(repo.as_os_str().as_encoded_bytes()));
+    let lane_path = lane_lock_path(&cas_root, &repo)?;
+    let _lane = try_lock_lane_with_command(&cas_root, &repo, &worker_check_command(original_args))?
+        .ok_or_else(|| lane_lock_refusal(&lane_path))?;
+    let owned_identities = owned_tests.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
+    let prior_stability = stability::prior(&PassingTests::new(&cas_root, &repo, &head), &owned_identities);
+    stability::invalidate(&cas_root, &repo, &head, &owned_identities)?;
+    if let Some(stale) = &_lane.stale_holder {
+        eprintln!("{}", stale_lane_holder_notice(stale, chrono::Utc::now()));
+    }
+    crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
+    let receipt = match &test {
+        Some(test) => scoped_test_receipt_path(&cas_root, &repo, &head, test, workspace_id),
+        None => check_receipt_path(&cas_root, &repo, &head, args.iter().any(|arg| arg == "--no-default-features"), workspace_id),
+    };
+    // A failed retry must not leave an earlier PASS at this SHA.
+    match std::fs::remove_file(&receipt) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let host_path_opt_out = if test.is_some() { host_path_opt_out()? } else { None };
+    let live_headful = live_headful_mode(test.as_ref(), isolated_test_env, host_path_opt_out.as_deref())?;
+    if live_headful {
+        println!("Live headful: enabled; host PATH and Claude credentials inherited");
+        println!("Factory launch remains operator-only; normal build caps apply");
+    } else if test.as_ref().is_some_and(|test| test.harness.as_deref() == Some("e2e_test")
+        && test.filter.contains("factory_tui_headful")) {
+        println!("Live headful: NOT EXERCISED (CAS_HEADFUL_E2E=1 not set)");
+    }
+    let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args), || {
+        let admission = lock_file(&slots.join("admission.lock"))?;
+        admission.lock_exclusive()?;
+        let snapshot = crate::factory_build_guard::inspect(&cas_root, &config, 1);
+        let violations = snapshot.violations();
+        if !violations.is_empty() {
+            return Err(violation_refusal(&cas_root, &repo, &snapshot, &violations));
+        }
+        // OS locks close the snapshot-to-spawn race, even when the soft guard's
+        // environment override is set. No force/disable option bypasses the cap.
+        let available_slots = available_slot_count(&slots, config.max_concurrent_builders)?;
+        match crate::factory_capacity_wait::priority_refusal(
+            &cas_root,
+            &repo,
+            chrono::Utc::now(),
+            available_slots,
+        ) {
+            Ok(Some(cause)) => {
+                return Err(recorded_refusal(&cas_root, &repo, &cause, crate::factory_capacity_wait::CapacityKind::PriorityQueue));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    checkout = %repo.display(),
+                    "capacity priority lookup failed; continuing build admission"
+                );
+            }
+        }
+        match acquire_slot(&slots, config.max_concurrent_builders) {
+            Ok(slot) => Ok((admission, slot, snapshot)),
+            Err(error) => match error.downcast_ref::<CapacityRefusal>() {
+                Some(refusal) => Err(recorded_refusal(&cas_root, &repo, &refusal.0, crate::factory_capacity_wait::CapacityKind::Other)),
+                None => Err(error),
+            },
+        }
+    })?;
+    report_disabled_admission(&cas_root, &snapshot);
+    if let Err(error) = crate::factory_capacity_wait::admitted(&cas_root, &repo) {
+        tracing::warn!(%error, "capacity wait clear failed; continuing admitted build");
+    }
+    // A parked target may contain proof logs but no debug artifacts. Seed only
+    // missing children from the published immutable baseline under the lane lock.
+    if let Err(error) = Application.seed_worker_target_from_baseline(&cas_root, &repo) {
+        tracing::warn!(%error, "worker target re-seed skipped; Cargo will rebuild privately");
+    }
+    if let Err(error) = crate::factory_review_scratch::seed_target_from_worker(&cas_root, &repo) {
+        tracing::warn!(%error, "review worker seed skipped; Cargo will rebuild privately");
+    }
+    #[cfg(unix)]
+    let target_lease = crate::factory_target_cache::owner::acquire(&cas_root, &repo)?;
+    // cas-3f93: the private target, relocated when `[factory] scratch_root` is set.
+    let target_dir = crate::factory_scratch::worker_target_dir(&repo);
+    #[cfg(unix)]
+    discard_shared_fingerprints(&target_dir)?;
+    let count_file = slots.join(format!("count-{lane_key}"));
+    let selected_log = if test.is_some() {
+        let directory = receipt.parent().context("receipt directory")?.join("logs");
+        #[cfg(unix)]
+        let directory = stdout_log_path()
+            .and_then(|log| log.canonicalize().ok())
+            .filter(|log| !log.starts_with(&repo))
+            .and_then(|log| log.parent().map(Path::to_path_buf))
+            .unwrap_or(directory);
+        std::fs::create_dir_all(&directory)?;
+        let file = tempfile::Builder::new()
+            .prefix(if test.is_some() { "selected-tests-" } else { "compile-check-" }).suffix(".log")
+            .tempfile_in(directory)?;
+        if test.is_some() { println!("Selected test log: {}", file.path().display()); }
+        Some(file)
+    } else { None };
+    if let Some(reason) = &host_path_opt_out {
+        println!("Worker test PATH: host opt-out: {reason}");
+    }
+    #[cfg(unix)]
+    let test_path = if test.is_some() && host_path_opt_out.is_none() {
+        Some(isolated_test_path(cargo, cwd, &slots)?)
+    } else { None };
+    #[cfg(unix)]
+    let private_cargo = test_path.as_ref().map(|(bin, _)| bin.path().join("cargo"));
+    #[cfg(unix)]
+    let cargo = private_cargo.as_deref().unwrap_or(cargo);
+    let mut command = if test.is_some() {
+        // Embed the shared zero-test guard so projects need no cas-src scripts.
+        let verified = include_str!("../../../scripts/run-verified-tests.sh");
+        let mut command = if workspace == repo && repo.join("cas-cli/Cargo.toml").is_file()
+            && repo.join("scripts/check-test-shape.py").is_file()
+        {
+            let mut guarded = Command::new("python3");
+            guarded.env("PYTHONDONTWRITEBYTECODE", "1");
+            guarded.arg("-c").arg(include_str!("../../../scripts/worker-proof-guards.py"))
+                .arg("--base").arg(proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?)
+                .arg("--verified-script").arg(verified)
+                .arg("--cargo").arg(cargo)
+                .arg("--count-file").arg(&count_file)
+                .arg("--");
+            guarded
+        } else {
+            let mut plain = Command::new("bash");
+            plain.arg("-c").arg(verified).arg("worker-verified-tests");
+            plain
+        };
+        command
+            .env("VERIFIED_TEST_REPO_ROOT", &workspace)
+            .env("VERIFIED_TEST_COUNT_FILE", &count_file)
+            .env("VERIFIED_TEST_LOG", selected_log.as_ref().expect("targeted test log").path())
+            .env("CARGO", cargo);
+        command.env("CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS", "120");
+        command
+    } else {
+        let mut command = if let Some(log) = &selected_log {
+            let mut capture = Command::new("bash");
+            capture.args(["-c", r#""$@" 2>&1 | tee "$VERIFIED_TEST_LOG"; exit "${PIPESTATUS[0]}""#, "worker-compile"])
+                .arg(cargo).env("VERIFIED_TEST_LOG", log.path());
+            capture
+        } else { Command::new(cargo) };
+        command.arg("check");
+        // cas-edeb: a nested check must not reuse an outer test's lease runner.
+        if let Some(variable) = crate::factory_target_cache::owner::host_runner_env() {
+            command.env_remove(variable);
+        }
+        command
+    };
+    #[cfg(unix)]
+    if test.is_some()
+        && target_lease.is_none()
+        && let Some(variable) = crate::factory_target_cache::owner::host_runner_env()
+    {
+        // Managed review checkouts have no lease-aware runner to replace this value.
+        command.env_remove(variable);
+    }
+    #[cfg(unix)]
+    if let Some((_, path)) = &test_path {
+        command.env("PATH", path);
+    }
+    let mut cargo_args = if widened_proof.is_some() {
+        // Scope matching uses the crate name; Cargo retains the caller's
+        // version selector so duplicate names still resolve to the right crate.
+        let package = &test.as_ref().expect("widened targeted test").package;
+        vec!["nextest".into(), "run".into(), "-p".into(), package.clone(), "--retries".into(), "0".into()]
+    } else { args.to_vec() };
+    if live_headful {
+        cargo_args.extend(["--success-output".into(), "immediate".into()]);
+    }
+    // An omitted harness means library tests; do not build every test binary.
+    if test.as_ref().is_some_and(|test| test.harness.is_none())
+        && cargo_args.get(4).is_some_and(|arg| arg == "-E")
+    {
+        cargo_args.insert(4, "--lib".into());
+    }
+    // Native retries must not turn a failing invocation into stability proof.
+    if !owned_tests.is_empty() && widened_proof.is_none() {
+        cargo_args.extend(["--retries".into(), "0".into()]);
+    }
+    command
+        .args(&cargo_args)
+        .current_dir(&workspace)
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env("RUSTC_WRAPPER", "")
+        .env("RUSTC_WORKSPACE_WRAPPER", "");
+    // A separate short namespace leaves room for Unix socket fixture names.
+    let temporary = crate::factory_scratch::prepare_test_tmp(&cas_root, &repo)?;
+    for key in ["TMPDIR", "TMP", "TEMP"] {
+        command.env(key, &temporary);
+    }
+    #[cfg(unix)]
+    {
+        use cas_mux::worker_sandbox::{SANDBOX_ENV, SCCACHE_DIR_ENV, SHADOW, sccache_dir};
+        let sandboxed = cfg!(target_os = "macos") && std::env::var(SANDBOX_ENV).as_deref() == Ok(SHADOW);
+        let private_cache = sandboxed.then(|| sccache_dir(&temporary)).flatten().filter(|dir| {
+            std::env::var_os(SCCACHE_DIR_ENV).as_deref() == Some(dir.as_os_str())
+        });
+        command.env_remove(SCCACHE_DIR_ENV);
+        if (!sandboxed || private_cache.is_some())
+            && crate::factory_target_cache::owner::slot_key(&target_dir).is_some()
+            && let Some(cache) = worker_sccache()
+        {
+            let wrapper_dir = if let Some(dir) = private_cache.as_deref() {
+                std::fs::create_dir_all(dir)?;
+                command.env(SCCACHE_DIR_ENV, dir);
+                dir
+            } else {
+                &slots
+            };
+            command.env("RUSTC_WRAPPER", crate::factory_target_cache::owner::write_sccache_wrapper(wrapper_dir)?)
+                .env("CAS_WORKER_SCCACHE", cache)
+                .env("SCCACHE_IGNORE_SERVER_IO_ERROR", "1");
+        }
+    }
+    for spec in test_env {
+        let (key, value) = test_environment_spec(spec).expect("validated test environment");
+        match value {
+            Some(value) => { command.env(key, value); }
+            None => { command.env_remove(key); }
+        }
+    }
+    // Bootstrap/admission keep their inherited identity and credentials. Only
+    // the final Cargo/test child receives this fixed isolation profile.
+    if let Some(directory) = isolated_test_env {
+        for key in ISOLATED_TEST_CREDENTIALS { command.env_remove(key); }
+        command.env("XDG_CONFIG_HOME", directory);
+        println!("Worker test environment: provider credentials removed; private XDG_CONFIG_HOME");
+    }
+    let scope_directory = tempfile::tempdir_in(&slots)?;
+    let high = crate::factory_build_memory::memory_high(
+        config.worker_memory_high_gib,
+        config.max_concurrent_builders,
+        &std::fs::read_to_string("/proc/meminfo").unwrap_or_default(),
+    );
+    let mut command = crate::factory_build_memory::scope_command(
+        command, scope_runner, high, &scope_directory.path().join("started"),
+    );
+    #[cfg(unix)]
+    if let Some(lease) = &target_lease {
+        lease.inherit(&mut command);
+        // cas-4ad0: test binaries start through a runner that closes the
+        // inherited lease, so a test's leaked child cannot hold the worktree.
+        if test.is_some()
+            && let Some(variable) = crate::factory_target_cache::owner::host_runner_env()
+        {
+            let runner = crate::factory_target_cache::owner::write_release_runner(&slots)?;
+            command.env(variable, runner);
+        }
+    }
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
+    #[cfg(unix)]
+    let worker_signals = WorkerWaitSignals::install()?;
+    require_unchanged_head(&repo, &head)?;
+    let started = std::time::Instant::now();
+    let mut child = command
+        .spawn()
+        .context("start capped worker Cargo command")?;
+    FileExt::unlock(&admission)?;
+    drop(admission);
+    #[cfg(unix)]
+    let status = wait_for_worker_command(&mut child)?;
+    #[cfg(not(unix))]
+    let status = child.wait()?;
+    #[cfg(unix)]
+    drop(worker_signals);
+    drop(slot);
+    let inputs = require_unchanged_head(&repo, &head);
+    if inputs.is_err() || !status.success() {
+        if let Some(log) = selected_log {
+            if test.is_some() {
+                if inputs.is_ok() {
+                    stability::rust::restore_passing(&cas_root, &repo, &head, &owned_tests, prior_stability, log.path())?;
+                }
+                log.keep()?;
+            }
+        }
+        inputs?;
+        if test.is_some() && !crate_run && status.code() == Some(ZERO_SELECTION_STATUS) {
+            bail!(ZeroSelection(crate::gates::tag("G-61", format!("test: ZERO {head}: the selection ran no test"))));
+        }
+        bail!(crate::gates::tag("G-61", format!(
+            "{}: FAIL {head} ({status})",
+            if test.is_some() { "test" } else { "check" }
+        )));
+    }
+    let test_record = match test {
+        Some(test) => {
+            let count: u64 = std::fs::read_to_string(&count_file)
+                .context("missing verified-test count")?
+                .trim()
+                .parse()?;
+            std::fs::remove_file(&count_file)?;
+            if count == 0 && !crate_run {
+                bail!(ZeroSelection("Worker test executed zero tests; no PASS receipt recorded".into()));
+            }
+            if count == 0 {
+                bail!("Worker test executed zero tests; no PASS receipt recorded");
+            }
+            let selected_log = selected_log.expect("targeted test log").keep()?.1;
+            // cas-2517: a nonzero union count cannot hide a term that ran nothing.
+            let empty = if widened_proof.is_none() {
+                unmatched_filter_terms(&test.filter, &std::fs::read_to_string(&selected_log)?)
+            } else { Vec::new() };
+            if !empty.is_empty() {
+                bail!(crate::gates::tag("G-61", format!(
+                    "EMPTY_FILTER_TERM: test: FAIL {head}: {} matched no executed test; no PASS receipt recorded ({})",
+                    empty.join(", "), selected_log.display())));
+            }
+            Some(TestReceipt {
+                filter: test.filter,
+                harness: test.harness,
+                count,
+                workspace: workspace_id.map(Path::to_path_buf),
+                stability: (!owned_identities.is_empty()).then(|| stability::Proof {
+                    runner: "nextest".into(), tests: owned_identities,
+                    consecutive_passes: stability::REQUIRED_PASSES,
+                    elapsed_ms: started.elapsed().as_millis(),
+                    inactive: Vec::new(),
+                }),
+                widened: widened_proof,
+                selected_log: Some(selected_log),
+                host_path_opt_out,
+                supervisor_recorded: None,
+            })
+        }
+        None => None,
+    };
+    let record = CheckReceipt {
+        no_default_features: args.iter().any(|arg| arg == "--no-default-features"),
+        head: head.clone(),
+        repo,
+        packages,
+        workspace: if test_record.is_none() { workspace_id.map(Path::to_path_buf) } else { None },
+        test: test_record,
+    };
+    std::fs::create_dir_all(receipt.parent().context("receipt directory")?)?;
+    std::fs::write(&receipt, serde_json::to_vec(&record)?)?;
+    if let Some(test) = record.test.as_ref() {
+        println!(
+            "test: PASS {head} {} {} {}{}",
+            record.packages[0], test.filter, test.count, test.path_note()
+        );
+    } else {
+        println!("{}", record.check_note());
+    }
+    Ok(())
+}
+
+
+#[cfg(test)]
+mod tests;

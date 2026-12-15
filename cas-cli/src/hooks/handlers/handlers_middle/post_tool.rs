@@ -77,7 +77,7 @@ fn handle_post_tool_use_with_guardrail(
             entity_id: extract_activity_entity_id(tool_name, input),
         };
         // Best-effort send - don't block hook on daemon availability
-        let _ = integration::send_event(cas_root, &event);
+        let _ = integration::send_event(cas_root, event);
     }
 
     let guardrail_tool = should_run_tmpfs_guardrail(tool_name);
@@ -1104,22 +1104,14 @@ mod post_tool_wiring_tests {
         env.set("CAS_FACTORY_SESSION", "post-tool-supervisor");
         env.set("CAS_AGENT_NAME", "supervisor");
 
-        let metadata_path = integration::metadata_path("post-tool-supervisor");
-        std::fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
-        let metadata = integration::create_metadata(
-            "post-tool-supervisor",
-            std::process::id(),
-            "supervisor",
-            &[],
-            None,
-            Some("/tmp/project"),
-            None,
-        );
-        std::fs::write(
-            &metadata_path,
-            serde_json::to_string_pretty(&metadata).unwrap(),
-        )
-        .unwrap();
+        integration::host()
+            .write_session_metadata(
+                "post-tool-supervisor",
+                std::process::id(),
+                None,
+                Some("/tmp/project"),
+            )
+            .unwrap();
 
         let input = HookInput {
             session_id: "post-tool-supervisor-session".to_string(),
@@ -1134,12 +1126,10 @@ mod post_tool_wiring_tests {
         })
         .unwrap();
 
-        let updated: integration::SessionMetadata = serde_json::from_str(
-            &std::fs::read_to_string(metadata_path).unwrap(),
-        )
-        .unwrap();
         assert!(
-            updated.last_supervisor_mcp_call_at.is_some(),
+            integration::host()
+                .session_has_supervisor_mcp_call("post-tool-supervisor")
+                .unwrap(),
             "a supervisor Read PostToolUse event must refresh factory progress"
         );
     }

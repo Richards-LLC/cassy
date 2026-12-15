@@ -58,7 +58,7 @@ mod release_precheck;
 pub(crate) mod release_adapters;
 pub(crate) mod release_automation;
 mod release_notice_failure;
-mod root_workflow_hooks;
+pub(crate) mod root_workflow_hooks;
 pub mod deliverable;
 mod sweep;
 mod worktree;

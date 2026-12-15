@@ -2916,12 +2916,12 @@ mod workflow_bindings {
 
     use crate::factory_autostaff::{self, AutostaffHooks};
     use crate::factory_binary_skew::{
-        self, BinarySkewHooks, BuildIdentity, ServingState, SupervisorMetadata,
+        BinarySkewHooks, BuildIdentity, ServingState, SupervisorMetadata,
     };
     use crate::factory_candidate_queue::{self, CandidateQueueHooks};
     use crate::factory_delivery_wake::{
-        self, CiRunEvidence, CloseObservation, DeliveryCiRun, DeliveryReconciler,
-        DeliveryWakeHooks, GitProbe,
+        CiRunEvidence, CloseObservation, DeliveryCiRun, DeliveryReconciler, DeliveryWakeHooks,
+        GitProbe,
     };
     use crate::factory_session_scope::{self, SessionScopeHooks, WorkerHost};
     use crate::factory_standby::{self, StandbyResumer};
@@ -2931,10 +2931,11 @@ mod workflow_bindings {
         repo_context,
     };
     use crate::mcp::{CasCore, CasService};
+    use crate::ops::workflow_host::Host;
     use crate::ui::factory::daemon::runtime::{ci_watch, teams};
     use crate::ui::factory::{self as ui, SessionMetadata};
 
-    impl DeliveryWakeHooks for factory_delivery_wake::Application {
+    impl DeliveryWakeHooks for Host {
         fn worker_supervisor_id(
             &self,
             agents: &dyn AgentStore,
@@ -3010,8 +3011,8 @@ mod workflow_bindings {
             task::retired_trains::is_release_train(epic)
         }
 
-        fn normalize_target<'a>(&self, target: &'a str) -> &'a str {
-            ci_watch::normalize_external_target_branch(target)
+        fn normalize_target(&self, target: &str) -> String {
+            ci_watch::normalize_external_target_branch(target).to_string()
         }
 
         fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool {
@@ -3045,7 +3046,7 @@ mod workflow_bindings {
                 .is_some_and(|verdict| verdict.status == cas_types::VerificationStatus::Approved))
         }
 
-        fn reconciler(&self, root: &Path, agent: &Agent) -> Result<impl DeliveryReconciler> {
+        fn reconciler(&self, root: &Path, agent: &Agent) -> Result<Box<dyn DeliveryReconciler>> {
             use crate::mcp::daemon::{EmbeddedDaemon, EmbeddedDaemonConfig};
             // The embedded daemon supplies the automatic verifier for a reconciled delivery.
             let daemon = EmbeddedDaemon::new(EmbeddedDaemonConfig {
@@ -3060,7 +3061,7 @@ mod workflow_bindings {
                 crate::mcp::AgentIdentitySource::ServerInternal,
             )
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-            Ok(core)
+            Ok(Box::new(core))
         }
     }
 
@@ -3076,27 +3077,34 @@ mod workflow_bindings {
             CasCore::park_observed_delivery(self, writer, task, landed, branch, tip)
         }
 
-        async fn close_contained(&self, task_id: &str, landed: &str) -> CloseObservation {
-            let outcome =
-                close_ops::as_contained_reconcile_close(self.close_after_published_merge(
-                    task_id,
-                    landed,
-                    cas_types::MergeCiAdmission::Advisory,
-                    None,
-                ))
-                .await;
-            CloseObservation {
-                followup: outcome.followup(task_id),
-                held_gate: match outcome {
-                    CassyMergeClose::Held(gate) => Some(gate),
-                    _ => None,
-                },
-            }
+        fn close_contained(
+            &self,
+            task_id: &str,
+            landed: &str,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CloseObservation> + Send + '_>> {
+            let (task_id, landed) = (task_id.to_owned(), landed.to_owned());
+            Box::pin(async move {
+                let outcome =
+                    close_ops::as_contained_reconcile_close(self.close_after_published_merge(
+                        &task_id,
+                        &landed,
+                        cas_types::MergeCiAdmission::Advisory,
+                        None,
+                    ))
+                    .await;
+                CloseObservation {
+                    followup: outcome.followup(&task_id),
+                    held_gate: match outcome {
+                        CassyMergeClose::Held(gate) => Some(gate),
+                        _ => None,
+                    },
+                }
+            })
         }
 
         fn follow_parked_push(
             &self,
-            supervisor: &Self,
+            supervisor: &dyn DeliveryReconciler,
             writer: &dyn TaskStore,
             task: &Task,
             project: &Path,
@@ -3104,9 +3112,17 @@ mod workflow_bindings {
             branch: &str,
             tip: &str,
         ) -> bool {
+            // `Host::reconciler` builds every reconciler as a `CasCore`.
+            let Some(supervisor) = supervisor.as_any().downcast_ref::<CasCore>() else {
+                return false;
+            };
             CasCore::follow_parked_push(
                 self, supervisor, writer, task, project, target, branch, tip,
             )
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
         }
     }
 
@@ -3125,7 +3141,7 @@ mod workflow_bindings {
         }
     }
 
-    impl BinarySkewHooks for factory_binary_skew::Application {
+    impl BinarySkewHooks for Host {
         fn serving_state(&self, root: &Path, front_pid: u32) -> Option<ServingState> {
             let state = crate::mcp::serving_state(root, front_pid)?;
             Some(ServingState {
@@ -3142,11 +3158,6 @@ mod workflow_bindings {
                 #[cfg(target_os = "linux")]
                 backend_starttime: state.backend_starttime,
             })
-        }
-
-        #[cfg(test)]
-        fn loaded_badge(&self, server: &factory_binary_skew::ServerVersion) -> Option<String> {
-            ui::daemon::runtime::supervisor_commands::loaded_badge(server)
         }
     }
 
@@ -3166,11 +3177,12 @@ mod workflow_bindings {
         }
     }
 
-    impl SessionScopeHooks for factory_session_scope::Application {
-        type Metadata = SessionMetadata;
-
-        fn decode_metadata(&self, bytes: &[u8]) -> serde_json::Result<Self::Metadata> {
-            serde_json::from_slice(bytes)
+    impl SessionScopeHooks for Host {
+        fn decode_metadata(
+            &self,
+            bytes: &[u8],
+        ) -> serde_json::Result<Box<dyn factory_session_scope::SessionMetadata>> {
+            Ok(Box::new(serde_json::from_slice::<SessionMetadata>(bytes)?))
         }
 
         fn valid_session_name(&self, session: &str) -> bool {
@@ -3326,18 +3338,6 @@ mod workflow_bindings {
         }
     }
 
-    #[cfg(test)]
-    impl crate::factory_worker_runs::WorkerCheckCli for crate::factory_worker_runs::Application {
-        fn execute_worker_check(&self, root: &Path, argv: &[&str]) -> Result<()> {
-            use clap::Parser;
-            let cli = crate::cli::Cli::try_parse_from(argv.iter().copied()).unwrap();
-            let Some(crate::cli::Commands::Factory(args)) = &cli.command else {
-                panic!("factory command");
-            };
-            super::execute(args, &cli, Some(root))
-        }
-    }
-
     impl crate::factory_permission_relay::PermissionRelayHooks
         for crate::factory_permission_relay::Application
     {
@@ -3354,17 +3354,9 @@ mod workflow_bindings {
         }
     }
 
-    impl crate::factory_isolation::IsolationHooks for crate::factory_isolation::Application {
+    impl crate::factory_isolation::IsolationHooks for Host {
         fn caller_prefix(&self) -> &'static str {
             crate::mcp::tools::core::guidance::caller_prefix()
-        }
-
-        #[cfg(test)]
-        fn worker_hook_templates(&self) -> [&'static str; 2] {
-            [
-                teams::TeamsManager::WORKER_PRE_COMMIT_HOOK,
-                teams::TeamsManager::WORKER_PRE_PUSH_HOOK,
-            ]
         }
     }
 

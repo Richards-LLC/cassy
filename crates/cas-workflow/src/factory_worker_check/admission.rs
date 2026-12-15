@@ -1,0 +1,242 @@
+//! Build admission: the serialized admission lock, capped builder slots,
+//! capacity refusals and the queue a detached run waits in for a slot.
+
+use super::*;
+
+pub(super) fn waiting_for_admission(reason: &str) -> String {
+    format!("Waiting for build admission: {reason}.\nCapacity wait: keep the task in_progress and retain its lease. Do not set blocked, page the supervisor or arm retry reminders for capacity: a backgrounded run queues for a builder slot, starts when one frees and wakes you once with its result. Priority queues stay quiet, while disk waits share a supervisor notice after 20 minutes that updates only when waiting workers or reclaimable bytes change. Report an actual need for assistance immediately.")
+}
+
+/// A typed capacity refusal: retryable without rerunning anything before it.
+#[derive(Debug)]
+pub(super) struct AdmissionWait(pub(super) String);
+impl std::fmt::Display for AdmissionWait {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for AdmissionWait {}
+
+/// A queued run's admission retry interval; short in any unit-test process.
+pub(super) fn admission_poll() -> std::time::Duration {
+    if cas_runtime::in_unit_test_process() {
+        std::time::Duration::from_millis(50)
+    } else {
+        std::time::Duration::from_secs(10)
+    }
+}
+
+thread_local! {
+    /// cas-fa0f: the detached run this thread produces; it owes its worker one
+    /// completion wake, so it queues for admission instead of exiting.
+    static QUEUED_RUN: std::cell::RefCell<Option<(PathBuf, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Queue this thread's admissions for `run` while the guard lives.
+pub struct QueuedRun(());
+impl QueuedRun {
+    pub fn enter(root: &Path, run: &str) -> Self {
+        QUEUED_RUN.with(|queued| *queued.borrow_mut() = Some((root.to_path_buf(), run.to_string())));
+        Self(())
+    }
+}
+impl Drop for QueuedRun {
+    fn drop(&mut self) {
+        QUEUED_RUN.with(|queued| *queued.borrow_mut() = None);
+    }
+}
+
+/// Retry `attempt` while it refuses for capacity and a queued run's worker is
+/// still there to receive its completion. Each refusal refreshes the durable
+/// capacity wait, which keeps the run's priority position and escalation.
+/// A foreground refusal names `command`, the backgrounded form that queues.
+pub(super) fn admit<T>(command: &str, mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut queued_since = None;
+    loop {
+        match attempt() {
+            Err(error) if error.downcast_ref::<AdmissionWait>().is_some()
+                && QUEUED_RUN.with(|queued| queued.borrow().as_ref()
+                    .is_some_and(|(root, run)| crate::factory_worker_runs::owner_current(root, run))) =>
+            {
+                if queued_since.is_none() {
+                    queued_since = Some(std::time::Instant::now());
+                    println!("worker-check: queued for build admission; this run starts when capacity frees and wakes its worker once.\n{error}");
+                }
+                std::thread::sleep(admission_poll());
+            }
+            Err(error) if queued_since.is_none() && error.downcast_ref::<AdmissionWait>().is_some() => {
+                return Err(AdmissionWait(format!("{error}\nQueue it instead: {command}")).into());
+            }
+            result => {
+                if let Some(since) = queued_since && result.is_ok() {
+                    println!("worker-check: admitted after {}s in the build queue", since.elapsed().as_secs());
+                }
+                return result;
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct CapacityRefusal(pub(super) String);
+impl std::fmt::Display for CapacityRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&waiting_for_admission(&self.0))
+    }
+}
+impl std::error::Error for CapacityRefusal {}
+
+/// The exact backgrounded form of this capped command, which the worker
+/// guard routes to a detached, queued run.
+pub(super) fn queue_command(cas_root: &Path, args: &[String]) -> String {
+    let quote = |arg: &String| if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_@.+/=:,-".contains(&byte)) {
+        arg.clone()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\"'\"'"))
+    };
+    let words = args.iter().map(quote).collect::<Vec<_>>().join(" ");
+    if javascript::allowed_args(args) {
+        // Only Cargo shapes are rewritten by the guard; name the detached runner.
+        format!("cas factory worker-check --cas-root {} --detach -- {words} > target/worker-tests.log 2>&1",
+            quote(&cas_root.display().to_string()))
+    } else if args.first().is_some_and(|arg| arg == "nextest") {
+        format!("cargo {words} > target/worker-tests.log 2>&1 &")
+    } else {
+        format!("cargo check {words} > target/worker-check.log 2>&1 &")
+    }
+}
+
+pub(super) fn recorded_refusal(root: &Path, repo: &Path, cause: &str, kind: crate::factory_capacity_wait::CapacityKind) -> anyhow::Error {
+    let message = match crate::factory_capacity_wait::record_refusal_with_kind(root, repo, cause, kind, chrono::Utc::now()) {
+        Ok(Some(wait)) => format!("{}\nCapacity wait recorded for {}.", waiting_for_admission(&wait.cause), wait.task_id),
+        Ok(None) => waiting_for_admission(cause),
+        Err(error) => format!("{}\nCapacity wait could not be recorded: {error}. Report storage/ownership assistance if needed.", waiting_for_admission(cause)),
+    };
+    AdmissionWait(message).into()
+}
+
+#[derive(Debug)]
+pub struct BuilderSlot {
+    pub(super) file: Option<File>,
+    pub(super) index: usize,
+    pub(super) root: PathBuf,
+}
+
+impl BuilderSlot {
+    pub(super) fn audit(&self, event: &str) {
+        use std::io::Write;
+        // Never panic in Drop if a caller closes its log stream.
+        let _ = writeln!(std::io::stdout().lock(), "worker-check slot: {}", serde_json::json!({
+            "event": event,
+            "utc": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "slot": self.index,
+            "pid": std::process::id(),
+            "root": self.root,
+        }));
+    }
+}
+
+impl Drop for BuilderSlot {
+    fn drop(&mut self) {
+        // Record while still locked: another holder's admission must follow
+        // this release record, including on early error returns.
+        self.audit("released");
+        drop(self.file.take());
+    }
+}
+
+pub fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
+    std::fs::create_dir_all(root)?;
+    for index in 0..cap {
+        let slot = lock_file(&root.join(format!("slot-{index}.lock")))?;
+        match slot.try_lock_exclusive() {
+            Ok(()) => {
+                let slot = BuilderSlot { file: Some(slot), index, root: root.to_path_buf() };
+                slot.audit("admitted");
+                return Ok(slot);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(CapacityRefusal(format!("max_concurrent_builders={cap} slots are occupied")).into())
+}
+
+/// A factory daemon's candidate build takes the same admission and builder slot
+/// as a capped check. Holding the returned file holds the slot.
+pub fn admit_daemon_build(cas_root: &Path) -> std::result::Result<File, String> {
+    let admit = || -> Result<std::result::Result<File, String>> {
+        let config = crate::config::Config::load(cas_root)?.factory();
+        let slots = cas_root.join("worker-check-slots");
+        std::fs::create_dir_all(&slots)?;
+        let admission = lock_file(&slots.join("admission.lock"))?;
+        admission.lock_exclusive()?;
+        let snapshot = crate::factory_build_guard::inspect(cas_root, &config, 1);
+        let violations = snapshot.violations();
+        if !violations.is_empty() {
+            return Ok(Err(violations.join("; ")));
+        }
+        for index in 0..config.max_concurrent_builders {
+            let slot = lock_file(&slots.join(format!("slot-{index}.lock")))?;
+            if slot.try_lock_exclusive().is_ok() {
+                report_disabled_admission(cas_root, &snapshot);
+                return Ok(Ok(slot));
+            }
+        }
+        Ok(Err(format!(
+            "max_concurrent_builders={} slots are occupied",
+            config.max_concurrent_builders
+        )))
+    };
+    admit().unwrap_or_else(|error| Err(format!("{error:#}")))
+}
+
+// gate-audit[forward]: A completed admission can suppress the soft capacity policy through the operator env setting; hard slots have already been acquired.
+pub(super) fn report_disabled_admission(root: &Path, snapshot: &crate::factory_build_guard::BuildGuardSnapshot) {
+    if snapshot.disabled {
+        let tag = crate::gates::override_tag("G-135", "Build admission accepted with CAS_FACTORY_BUILD_GUARD=off");
+        crate::gates::facts::observe_cli_output(root, &tag);
+        eprintln!("{tag}");
+    }
+}
+
+pub(super) fn violation_refusal(root: &Path, repo: &Path, snapshot: &crate::factory_build_guard::BuildGuardSnapshot, violations: &[String]) -> anyhow::Error {
+    let disk_wait = snapshot.disk.as_ref().and_then(|disk| disk.as_ref().ok()).is_some_and(|disk|
+        crate::factory_build_guard::disk_pressure(disk, snapshot.live_cargo_workers.saturating_add(snapshot.requested_builders)));
+    let kind = if disk_wait { crate::factory_capacity_wait::CapacityKind::Disk }
+        else { crate::factory_capacity_wait::CapacityKind::Other };
+    recorded_refusal(root, repo, &violations.join("; "), kind)
+}
+
+/// cas-45cd (GH #2165): changed-test classification costs minutes and its result
+/// is thrown away when admission refuses. Refuse an obviously saturated host
+/// (soft guard such as memory PSI, or every builder slot held) before
+/// classifying, without taking any lock or slot. The authoritative check still
+/// runs under the admission lock after classification.
+pub(super) fn capacity_preflight(root: &Path, repo: &Path, config: &crate::config::FactoryConfig, slots: &Path) -> Result<()> {
+    let snapshot = crate::factory_build_guard::inspect(root, config, 1);
+    let violations = snapshot.violations();
+    if !violations.is_empty() {
+        return Err(violation_refusal(root, repo, &snapshot, &violations));
+    }
+    if available_slot_count(slots, config.max_concurrent_builders)? == 0 {
+        return Err(recorded_refusal(root, repo,
+            &format!("max_concurrent_builders={} slots are occupied", config.max_concurrent_builders),
+            crate::factory_capacity_wait::CapacityKind::Other));
+    }
+    Ok(())
+}
+
+pub(super) fn available_slot_count(root: &Path, cap: usize) -> Result<usize> {
+    std::fs::create_dir_all(root)?;
+    let mut available = 0;
+    for index in 0..cap {
+        let slot = lock_file(&root.join(format!("slot-{index}.lock")))?;
+        match slot.try_lock_exclusive() {
+            Ok(()) => available += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(available)
+}

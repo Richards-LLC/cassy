@@ -280,7 +280,7 @@ mod tests {
             // --yes: backed up, merged, linked, and the default folder retired.
             let rows = autofix_in(h, |_| true);
             assert_eq!(rows.len(), 1);
-            // accounts_tests::cas_e1f4_qa_f02_restore_is_byte_for_byte_on_every_path executes the structured restore path.
+            // workflow_app_tests::accounts::cas_e1f4_qa_f02_restore_is_byte_for_byte_on_every_path executes the structured restore path.
             assert_eq!(std::fs::read_link(account.join(shared[1])).unwrap(), base.join(shared[1]));
             assert_eq!(std::fs::read_to_string(base.join(shared[1]).join("mine.md")).unwrap(), "mine");
             assert!(!h.join(format!(".{name}")).exists());

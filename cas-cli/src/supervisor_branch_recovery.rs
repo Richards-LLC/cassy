@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use cas_runtime::{agent_liveness, process_liveness::PPID_STARTTIME_KEY};
 use crate::bounded_process::{Command, Deadline, run_command};
 use crate::worker_lifecycle::Application;
-use crate::worker_task_queue::{QueueHooks, WorkflowContext};
+use crate::worker_task_queue::WorkflowContext;
 
-type Core = <Application as QueueHooks>::Core;
+type Core = crate::mcp::CasCore;
 
 pub(crate) trait RecoveryHooks {
     fn repo_root(&self, root: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;

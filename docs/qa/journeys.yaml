@@ -3885,7 +3885,7 @@ invariants:
     bug: {task: cas-53ed}
   FACTORY-SELECTED-TEST-LOG:
     statement: Capped runs preserve full raw guard evidence and expose a separate untouched selected-test capture in their receipt. A live supervisor can record that capture directly; combined summaries, empty selections and failed guards remain refused.
-    check: Run factory_worker_check::tests::worker_proofs_include_fixed_guards_before_an_unrelated_filter through the guarded runner and record_supervisor_test. Require exact selected ANSI bytes, two summaries in the raw producer log, direct recording of the selected capture, rejection of the raw log, and failed retries retaining prior capture bytes.
+    check: Run workflow_app_tests::factory_worker_check::worker_proofs_include_fixed_guards_before_an_unrelated_filter through the guarded runner and record_supervisor_test. Require exact selected ANSI bytes, two summaries in the raw producer log, direct recording of the selected capture, rejection of the raw log, and failed retries retaining prior capture bytes.
     bug: {task: cas-70b8}
   FACTORY-CLOSE-LATE-PARK:
     statement: CLOSE_OUTCOME prefers this close request's committed disposition over a legacy error-shaped park reply; an already parked row without a commit by this request cannot suppress a genuine refusal or its details.
@@ -3922,7 +3922,7 @@ invariants:
     bug: {task: cas-f448}
   FACTORY-MACHINE-COMMAND-SHAPE:
     statement: Exact structured executable-command redirects and registered bracketed gate tokens are admitted as machine identifiers while unknown gate tokens and rendered error narrative remain refused.
-    check: Run test_human_message_assertions_use_behavior_or_machine_ids in scripts/test-check-test-shape.py; accept redirect_command equality for cas cloud project set and reject the equivalent error.message sentence. Run factory_worker_check::tests::worker_proofs_include_fixed_guards_before_an_unrelated_filter through real named-test admission; registered gate tokens reach Cargo and record proof, while unknown tokens, bracketed prose and prose appended to a token do neither.
+    check: Run test_human_message_assertions_use_behavior_or_machine_ids in scripts/test-check-test-shape.py; accept redirect_command equality for cas cloud project set and reject the equivalent error.message sentence. Run workflow_app_tests::factory_worker_check::worker_proofs_include_fixed_guards_before_an_unrelated_filter through real named-test admission; registered gate tokens reach Cargo and record proof, while unknown tokens, bracketed prose and prose appended to a token do neither.
     bug: {task: cas-8edf}
   FACTORY-ESCAPED-CALLER-SHAPE:
     statement: A positive Python substring assertion of exact HTML or Markdown escaping of an immutable supplied fixture value is data integrity; escaped prose without that provenance remains rejected.
@@ -4327,7 +4327,7 @@ invariants:
     bug: {task: cas-7045}
   HUB-J13-KEYCHAIN-LINK-SCOPE:
     statement: Linking macOS Claude accounts keeps active or unverified authentication at its original path, including profiles without a credential file, while logged-out cleanup and file-backed controls remain valid. Already linked authenticated defaults are not drift or retired launch folders.
-    check: Run accounts::tests::keychain_profiles_keep_their_auth_scope_through_link_and_drift_cas_2fed plus accounts and account_links unit cases. Batch QA uses a disposable authenticated macOS CLAUDE_CONFIG_DIR and compares native auth status before and after shared linking; never move or retire operator profiles, and use only read-only status and dry-run on live profiles. Verify both named selectors and the default legacy scope.
+    check: Run workflow_app_tests::accounts::keychain_profiles_keep_their_auth_scope_through_link_and_drift_cas_2fed plus accounts and account_links unit cases. Batch QA uses a disposable authenticated macOS CLAUDE_CONFIG_DIR and compares native auth status before and after shared linking; never move or retire operator profiles, and use only read-only status and dry-run on live profiles. Verify both named selectors and the default legacy scope.
     bug: {task: cas-2fed}
   HUB-J13-PROJECT-ACCOUNT-POLICY:
     statement: New session recommends an account using the selected project's selection and threshold settings; changing the project refreshes the recommendation, stale responses cannot replace it, and the operator can still choose another logged-in account.
@@ -4750,12 +4750,12 @@ journeys:
   - cas-cli/src/ui/factory/director/prompts/**
   - cas-cli/src/ui/factory/director/supervisor_stall_tests.rs
   - cas-cli/src/ui/factory/app/pending_delivery_tests.rs
-  - cas-cli/src/supervisor_auto_clear.rs
+  - crates/cas-workflow/src/supervisor_auto_clear.rs
   - cas-cli/src/factory_context_reset.rs
-  - cas-cli/src/finding_triage.rs
-  - cas-cli/src/supervisor_message_wakes.rs
-  - cas-cli/src/cloud/peer_mailbox.rs
-  - cas-cli/src/cloud/peer_mailbox/**
+  - crates/cas-workflow/src/finding_triage.rs
+  - crates/cas-workflow/src/supervisor_message_wakes.rs
+  - crates/cas-workflow/src/cloud/peer_mailbox.rs
+  - crates/cas-workflow/src/cloud/peer_mailbox/**
   - cas-cli/src/mcp/tools/service/agent_search_system/message.rs
   - cas-cli/src/mcp/tools/service/agent_search_system/message/**
   - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
@@ -4789,7 +4789,7 @@ journeys:
   - cas-cli/src/mcp/tools/service/mutation_receipt.rs
   - cas-cli/src/mcp/tools/service/server_handler.rs
   - cas-cli/src/builtins/agents/task-verifier.body.md
-  - cas-cli/src/finding_triage.rs
+  - crates/cas-workflow/src/finding_triage.rs
   - crates/cas-store/src/verification_store.rs
   invariants: [FACTORY-STRUCTURED-PEER-HOLD, FACTORY-FINDING-PRIORITY, FACTORY-VERIFIER-CRASH-RETRY, FACTORY-VERIFIER-QUESTION, FACTORY-CANDIDATE-CONFLICT-RETURN]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
@@ -4805,9 +4805,11 @@ journeys:
   - crates/cas-factory-ops/src/qa_evidence_tests.rs
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
+  - cas-cli/src/ops/workflow_host.rs
+  - crates/cas-workflow/src/host.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs
-  - cas-cli/src/factory_worker_check.rs
-  - cas-cli/src/factory_worker_check/**
+  - crates/cas-workflow/src/factory_worker_check.rs
+  - crates/cas-workflow/src/factory_worker_check/**
   - scripts/worker-proof-guards.py
   - cas-cli/src/mcp/tools/core/task/lifecycle.rs
   - cas-cli/src/mcp/tools/core/task/rebind.rs
@@ -4821,7 +4823,7 @@ journeys:
   - cas-cli/src/mcp/tools/core/task/recover_delivery.rs
   - cas-cli/src/mcp/tools/core/task/update.rs
   - cas-cli/src/mcp/tools/types/task.rs
-  - cas-cli/src/finding_triage.rs
+  - crates/cas-workflow/src/finding_triage.rs
   - scripts/check-test-shape.py
   - scripts/test-check-test-shape.py
   - cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs
@@ -4838,16 +4840,16 @@ journeys:
   owners:
   - cas-cli/src/cli/root_workflow_hooks.rs
   - cas-cli/src/cli/ledger.rs
-  - cas-cli/src/qa_batch.rs
-  - cas-cli/src/qa_batch/release_close.rs
-  - cas-cli/src/qa_batch/release_close_tests.rs
+  - crates/cas-workflow/src/qa_batch.rs
+  - crates/cas-workflow/src/qa_batch/release_close.rs
+  - cas-cli/src/workflow_app_tests/qa_batch/release_close_tests.rs
   - scripts/full-gate-receipts.py
   - scripts/test-full-gate-receipts.py
   - scripts/install-on-publish.sh
   - scripts/test-install-on-publish.sh
   - scripts/release-report-post.py
   - scripts/test-release-report-post.py
-  - cas-cli/src/release_reconcile.rs
+  - crates/cas-workflow/src/release_reconcile.rs
   - crates/cas-store/src/release_reconcile_store.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/release_parent.rs
   - cas-cli/src/cli/release_automation.rs
@@ -4861,7 +4863,7 @@ journeys:
   - scripts/release.sh
   - scripts/release_changelog.py
   - scripts/test-release-completion.py
-  - cas-cli/src/finding_triage.rs
+  - crates/cas-workflow/src/finding_triage.rs
   invariants: [CLI-RELEASE-EPIC-PROMOTION, CLI-RELEASE-NOTICE-EXHAUSTION, CLI-RELEASE-INSTALLED-RECONCILER, FACTORY-RELEASE-PORTABLE-LEDGER, FACTORY-FINDING-PRIORITY, FACTORY-RELEASE-CLOSEOUT]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: FACTORY-SPAWN
@@ -4878,9 +4880,9 @@ journeys:
   - crates/cas-factory-ops/src/fs_space.rs
   - crates/cas-factory-ops/src/orchestration/**
   - cas-cli/src/mcp/preflight_hooks.rs
-  - cas-cli/src/factory_build_routing.rs
-  - cas-cli/src/factory_build_guard.rs
-  - cas-cli/src/cloud/peer_mailbox/outbox.rs
+  - crates/cas-workflow/src/factory_build_routing.rs
+  - crates/cas-workflow/src/factory_build_guard.rs
+  - crates/cas-workflow/src/cloud/peer_mailbox/outbox.rs
   - crates/cas-runtime/**
   - cas-cli/src/mcp/tools/core/agent_coordination/branch_adoption.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle.rs
@@ -4888,14 +4890,14 @@ journeys:
   - cas-cli/src/ui/factory/daemon/runtime/queue_and_events/**
   - cas-cli/src/cli/factory/**
   - crates/cas-store/src/spawn_queue_store.rs
-  - cas-cli/src/cloud/epic_split.rs
+  - crates/cas-workflow/src/cloud/epic_split.rs
   - cas-cli/src/mcp/tools/core/task/source_claim.rs
   - cas-cli/src/mcp/tools/service/core.rs
   - cas-cli/src/mcp/tools/service/coordination_external_work.rs
   - cas-cli/src/mcp/tools/service/factory_ops.rs
   - cas-cli/src/mcp/tools/service/factory_ops/**
   - cas-cli/src/factory_auth_health.rs
-  - cas-cli/src/finding_triage.rs
+  - crates/cas-workflow/src/finding_triage.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs
   - crates/cas-factory-ops/src/worktree/git/branch_ops.rs
@@ -4919,13 +4921,13 @@ journeys:
   - cas-cli/src/ops/qa_workflow_hooks.rs
   - cas-cli/src/mcp/tools/service/qa_pass_ops.rs
   - crates/cas-factory-ops/src/qa_pass.rs
-  - cas-cli/src/qa_batch.rs
-  - cas-cli/src/qa_ledger.rs
+  - crates/cas-workflow/src/qa_batch.rs
+  - crates/cas-workflow/src/qa_ledger.rs
   - crates/cas-factory-ops/src/qa_ledger.rs
   - cas-cli/src/cli/qa_ledger.rs
-  - cas-cli/src/finding_triage.rs
-  - cas-cli/src/qa_post_release.rs
-  - cas-cli/src/supervisor_notices.rs
+  - crates/cas-workflow/src/finding_triage.rs
+  - crates/cas-workflow/src/qa_post_release.rs
+  - crates/cas-workflow/src/supervisor_notices.rs
   invariants: [FACTORY-FINDING-PRIORITY, FACTORY-QA-NOTICE-OWNER, FACTORY-LEDGER-HISTORICAL-BUILD, FACTORY-QA-LEDGER-COVERAGE, FACTORY-QA-EVIDENCE-IDENTITY, FACTORY-ARTIFACT-METADATA]
   check: Run waived_ledger_author_release_exit_cas_ace0 through supervisor MCP; an exact-head waiver closes a QA-record-only delivery on its release verdict, while missing or stale waivers, product or catalog changes, self-authored QA receipts and an implementing recorder remain refused.
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
@@ -5322,7 +5324,7 @@ journeys:
   - commander_dependencies
   owners:
   - cas-cli/src/peer_ask_gate.rs
-  - cas-cli/src/supervisor_notices.rs
+  - crates/cas-workflow/src/supervisor_notices.rs
   - cas-cli/src/hooks/handlers/handlers_events/message_display.rs
   - cas-cli/src/mcp/tools/core/task/block_hold.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/supervisor_push.rs
@@ -6010,6 +6012,7 @@ journeys:
   - hub-web/src/account-meters.ts
   - cas-cli/src/hub/accounts.rs
   - cas-cli/src/hub/account_routes.rs
+  - crates/cas-workflow/src/account_selection.rs
   - hub-web/src/launch-session.ts
   - hub-web/src/launch-session.css
   - hub-web/src/session-launch-access.ts
@@ -6912,7 +6915,7 @@ journeys:
   - crates/cas-store/src/task_store.rs
   - crates/cas-cloud/src/syncer/pull.rs
   - crates/cas-cloud/src/syncer/pull/**
-  - cas-cli/src/supervisor_auto_clear.rs
+  - crates/cas-workflow/src/supervisor_auto_clear.rs
   - cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs
   - cas-cli/src/ui/factory/daemon/runtime/supervisor_auto_clear_tests.rs
   - crates/cas-store/src/agent_store/continuity.rs

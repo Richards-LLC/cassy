@@ -15,7 +15,7 @@ impl CasService {
     /// facade runs the same body (cas-9b08).
     pub(crate) async fn factory_spawn_workers_in(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
         let task = match req.task_ids.as_deref() {
@@ -40,7 +40,7 @@ impl CasService {
 
     pub(super) async fn factory_spawn_task_worker(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         mut req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
         if req.task_ids.as_ref().is_some_and(|ids| ids.len() != 1) {
@@ -121,7 +121,7 @@ impl CasService {
 
     pub(super) async fn factory_spawn_workers_in_with_provisioner_build(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         req: FactoryRequest,
         provisioner_build: Option<&str>,
     ) -> Result<CallToolResult, McpError> {
@@ -141,7 +141,7 @@ impl CasService {
     /// facade runs the same body (cas-9b08).
     pub(crate) async fn factory_shutdown_workers_in(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
         self.factory_shutdown_workers_with(ctx, req, false).await
@@ -154,7 +154,7 @@ impl CasService {
     // gate-audit[keep_in_progress]: bypass G-136 Accepts stopping a worker that holds an in-progress task only when its worktree is clean and pushed; unsaved work still needs force.
     pub(super) async fn factory_shutdown_workers_with(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         req: FactoryRequest,
         keep_in_progress: bool,
     ) -> Result<CallToolResult, McpError> {
@@ -720,7 +720,7 @@ impl CasService {
     /// facade runs the same body (cas-9b08).
     pub(crate) async fn factory_recycle_worker_in(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
         use crate::store::{open_agent_store, open_spawn_queue_store, open_task_store};
@@ -1103,7 +1103,7 @@ impl CasService {
     /// `status=resume`, the supervisor's operator-message hook and Commander.
     pub(crate) async fn standby_resume(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         session: &str,
         base: Option<FactoryRequest>,
     ) -> Result<String, McpError> {
@@ -1171,7 +1171,7 @@ impl CasService {
     // gate-audit[held]: selector Chooses hold versus release operation; both enforce the same supervisor authority.
     pub(crate) async fn factory_set_worker_hold_in(
         &self,
-        ctx: &crate::ops::fleet::FleetContext,
+        ctx: &FleetContext,
         req: FactoryRequest,
         held: bool,
     ) -> Result<CallToolResult, McpError> {

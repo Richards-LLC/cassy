@@ -15,6 +15,7 @@
 
 use std::path::Path;
 
+use crate::mcp::host::McpHost;
 use crate::worktree::GitOperations;
 
 /// The explicit target an epic create adopts as its lane, if any.
@@ -414,7 +415,7 @@ pub(crate) fn assignment_branch_note(
     {
         return String::new();
     }
-    crate::ops::fleet::epic_branch_readiness(root, &epic).unwrap_or_default()
+    McpHost::epic_branch_readiness(root, &epic).unwrap_or_default()
 }
 
 /// Staffing is still admitted when an epic lacks published release history.

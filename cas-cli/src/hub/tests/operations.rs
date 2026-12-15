@@ -1,4 +1,5 @@
 use super::*;
+use crate::hub::factory_hooks::HubOpsHooks;
 use crate::hub::factory_wire::{OperatorReplyPayload, OperatorTurnKind};
 
 // The parity case uses the same private hub fixture and calls MCP independently.
@@ -32,7 +33,7 @@ async fn operations_request_merge_reuses_message_send() {
     let rows = fixture.queued();
     assert_eq!(rows.len(), 1, "exactly one supervisor message: {rows:?}");
     let hub = &rows[0];
-    let expected_text = crate::ops::fleet::request_merge_text(
+    let expected_text = Application::request_merge_text(
         OPS_TASK,
         "Ship the ops facade",
         Some("factory/swift-lark-3-cas-ops1"),
@@ -652,7 +653,7 @@ async fn operations_focus_epic_inverse() {
     std::fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
     let metadata = Application::create_metadata(OPS_SESSION, 12345, "supervisor", &[], None, None, None);
     std::fs::write(&metadata_path, serde_json::to_string_pretty(&metadata).unwrap()).unwrap();
-    let pinned = || crate::ops::fleet::pinned_epic(OPS_SESSION);
+    let pinned = || Application::pinned_epic(OPS_SESSION);
 
     // No pin -> pin: the inverse clears, expecting the new pin.
     let (status, body) = fixture

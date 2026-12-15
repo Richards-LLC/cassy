@@ -22,6 +22,7 @@ members = [
     "crates/cas-project",
     "crates/cas-cloud",
     "crates/cas-factory-ops",
+    "crates/cas-workflow",
     "crates/ghostty_vt_sys",
     "crates/ghostty_vt",
 ]

@@ -285,8 +285,8 @@ impl CasService {
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
+        use crate::mcp::host::{McpHost, OperationError};
         use crate::mcp::tools::types::validate_delivery_mode;
-        use crate::ops::fleet::{FocusEpic, OperationError, focus_epic};
 
         let factory_session = current_factory_session().ok_or_else(|| {
             Self::error(
@@ -315,11 +315,12 @@ impl CasService {
         let focus_session = factory_session.clone();
         let focus_id = pinned_epic.clone();
         let text = tokio::task::spawn_blocking(move || {
-            let request = match focus_id.as_deref() {
-                Some(epic_id) => FocusEpic::Pin { epic_id, delivery_mode: requested_delivery_mode },
-                None => FocusEpic::Clear,
-            };
-            focus_epic(&focus_root, &focus_session, request)
+            McpHost::focus_epic(
+                &focus_root,
+                &focus_session,
+                focus_id.as_deref(),
+                requested_delivery_mode,
+            )
         }).await.map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!("focus worker failed: {error}")))?.map_err(
             |error| match error {
                 OperationError::Failed(message) => Self::error(ErrorCode::INTERNAL_ERROR, message),

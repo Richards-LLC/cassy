@@ -722,8 +722,8 @@ pub(super) fn spawn_warning_for_request(
 
 /// The factory context an MCP caller acts in: this process's factory
 /// session, supervisor ownership and role, and its own account dirs.
-pub(super) fn mcp_fleet_context() -> crate::ops::fleet::FleetContext {
-    crate::ops::fleet::FleetContext {
+pub(super) fn mcp_fleet_context() -> FleetContext {
+    FleetContext {
         factory_session: current_factory_session(),
         owned_workers: supervisor_owned_workers(),
         supervisor_authorized: crate::harness_policy::is_supervisor_from_env(),

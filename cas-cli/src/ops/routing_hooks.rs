@@ -1,9 +1,11 @@
 //! Bind build routing and durable retries to live factory sessions and MCP admission.
 use std::path::Path;
 
-use crate::factory_build_routing::{Application, BuildRoutingHooks, Recipe, RoutingSession};
+use super::workflow_host::Host;
+use crate::factory_build_routing::{BuildRoutingHooks, Recipe, RoutingSession};
 use crate::factory_ci_retry::{
-    CI_PENDING_RETRY_ARMED, CiRetryHooks, CiStatus, MergeOutcome, PR_MERGE_QUEUED, Retry,
+    CI_PENDING_RETRY_ARMED, CiRetryHooks, CiStatus, MergeFuture, MergeOutcome, PR_MERGE_QUEUED,
+    Retry,
 };
 use crate::mcp::tools::core::workflow::{self, gate_hold};
 use crate::mcp::tools::service::factory_ops;
@@ -11,7 +13,7 @@ use crate::mcp::{AgentIdentitySource, CasCore};
 use crate::ui::factory::SessionManager;
 use rmcp::model::ContentBlock;
 
-impl BuildRoutingHooks for Application {
+impl BuildRoutingHooks for Host {
     fn sessions(&self) -> Result<Vec<RoutingSession>, String> {
         let sessions = SessionManager::new()
             .list_sessions_read_only()
@@ -53,7 +55,7 @@ impl BuildRoutingHooks for Application {
     }
 }
 
-impl CiRetryHooks for Application {
+impl CiRetryHooks for Host {
     fn gate_released(&self, root: &Path, request: &Retry) -> bool {
         gate_hold::in_flight(root, &request.repo, &request.target).is_none()
     }
@@ -76,57 +78,67 @@ impl CiRetryHooks for Application {
         workflow::rerun_workflow_run(cwd, repo, run)
     }
 
-    async fn merge_checked(
+    fn merge_checked(
         &self,
         root: &Path,
         request: &Retry,
         supervisor: &cas_types::Agent,
         gate_released: bool,
-    ) -> anyhow::Result<MergeOutcome> {
-        let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-        core.bind_agent_identity(supervisor.id.clone(), AgentIdentitySource::ServerInternal)
-            .map_err(|e| anyhow::anyhow!("retry identity binding failed: {e}"))?;
-        let result = core
-            .worktree_merge_checked(
-                &request.worktree,
-                request.force,
-                request.task_id(),
-                request.allow_trunk,
-                request.cleanup,
-                Some(request),
-                None,
-                gate_released,
-            )
-            .await;
-        Ok(match result {
-            Err(error) => match error.data.as_ref().and_then(|data| data["reason"].as_str()) {
-                Some(CI_PENDING_RETRY_ARMED) => MergeOutcome::Pending,
-                Some(gate_hold::GATE_HOLD_QUEUED) => MergeOutcome::Held(error.message.into_owned()),
-                _ => MergeOutcome::Refused(format!("merge admission refused: {}", error.message)),
-            },
-            Ok(result) if result.is_error == Some(true) => {
-                let detail = result
-                    .content
-                    .iter()
-                    .filter_map(|content| match content {
-                        ContentBlock::Text(text) => Some(text.text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                MergeOutcome::Refused(format!("merge handler refused: {detail}"))
-            }
-            Ok(result) => MergeOutcome::Accepted {
-                queued: result
-                    .structured_content
-                    .as_ref()
-                    .and_then(|data| data["reason"].as_str())
-                    == Some(PR_MERGE_QUEUED),
-                close_held: result.content.iter().any(|content| {
-                    matches!(content,
-                    ContentBlock::Text(text) if text.text.contains("Merge landed; close held"))
-                }),
-            },
+    ) -> MergeFuture<'_> {
+        let root = root.to_path_buf();
+        let request = request.clone();
+        let supervisor = supervisor.id.clone();
+        Box::pin(async move {
+            let core = CasCore::with_daemon(root, None, None);
+            core.bind_agent_identity(supervisor, AgentIdentitySource::ServerInternal)
+                .map_err(|e| anyhow::anyhow!("retry identity binding failed: {e}"))?;
+            let result = core
+                .worktree_merge_checked(
+                    &request.worktree,
+                    request.force,
+                    request.task_id(),
+                    request.allow_trunk,
+                    request.cleanup,
+                    Some(&request),
+                    None,
+                    gate_released,
+                )
+                .await;
+            Ok::<_, anyhow::Error>(match result {
+                Err(error) => match error.data.as_ref().and_then(|data| data["reason"].as_str()) {
+                    Some(CI_PENDING_RETRY_ARMED) => MergeOutcome::Pending,
+                    Some(gate_hold::GATE_HOLD_QUEUED) => {
+                        MergeOutcome::Held(error.message.into_owned())
+                    }
+                    _ => MergeOutcome::Refused(format!(
+                        "merge admission refused: {}",
+                        error.message
+                    )),
+                },
+                Ok(result) if result.is_error == Some(true) => {
+                    let detail = result
+                        .content
+                        .iter()
+                        .filter_map(|content| match content {
+                            ContentBlock::Text(text) => Some(text.text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    MergeOutcome::Refused(format!("merge handler refused: {detail}"))
+                }
+                Ok(result) => MergeOutcome::Accepted {
+                    queued: result
+                        .structured_content
+                        .as_ref()
+                        .and_then(|data| data["reason"].as_str())
+                        == Some(PR_MERGE_QUEUED),
+                    close_held: result.content.iter().any(|content| {
+                        matches!(content,
+                        ContentBlock::Text(text) if text.text.contains("Merge landed; close held"))
+                    }),
+                },
+            })
         })
     }
 }

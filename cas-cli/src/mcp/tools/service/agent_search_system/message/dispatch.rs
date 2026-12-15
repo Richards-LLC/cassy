@@ -5,6 +5,7 @@ use super::receipts::{
 };
 use super::routing::{ReplyReference, classify_reply_reference, row_factory_session, row_source};
 use super::{COMMANDER_SOURCE_PREFIX, operator_clock_at, peer_copy_text, target_is_reserved_source};
+use crate::mcp::host::FleetContext;
 use crate::mcp::tools::service::imports::*;
 use crate::prompt_revalidation::{
     assignment_solicited_task_id, assignment_stale_task, urgent_assignment_task_id,
@@ -128,7 +129,7 @@ impl CasService {
         }
         // This is the ordinary recycle safety/recipe admission, scoped to
         // the authenticated worker. No caller-controlled target is forwarded.
-        let context = crate::ops::fleet::FleetContext {
+        let context = FleetContext {
             factory_session: Some(session.to_string()),
             owned_workers: Some(std::collections::HashSet::from([worker.name.clone()])),
             supervisor_authorized: true,

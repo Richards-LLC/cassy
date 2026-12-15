@@ -1372,6 +1372,11 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", "guard"),
     // Its path before the cas-factory-ops crate, for release ranges that span the move.
     ("cas-cli/src/worktree/git/porcelain.rs", "guard"),
+    // The cas-workflow host every workflow hook goes through.
+    ("cas-cli/src/ops/workflow_host.rs", "guard"),
+    ("crates/cas-workflow/src/host.rs", "guard"),
+    ("crates/cas-workflow/src/qa_batch/release_close.rs", "close gate"),
+    ("crates/cas-workflow/src/factory_worker_check.rs", "guard"),
     (".claude/rules/", "rule"),
     // Git treats a directory pathspec and its sibling Rust file separately.
     ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", "close gate"),
@@ -1756,6 +1761,11 @@ mod tests {
         for (path, expected) in [
             ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", Some("guard porcelain")),
             ("cas-cli/src/ops/hooks_adapter.rs", Some("guard hooks_adapter")),
+            ("cas-cli/src/ops/workflow_host.rs", Some("guard workflow_host")),
+            ("crates/cas-workflow/src/host.rs", Some("guard host")),
+            ("crates/cas-workflow/src/qa_batch/release_close.rs", Some("close gate")),
+            ("crates/cas-workflow/src/factory_worker_check.rs", Some("guard factory_worker_check")),
+            ("crates/cas-workflow/src/account_selection.rs", None),
             ("cas-cli/src/ops/factory_ops_host.rs", Some("guard factory_ops_host")),
             ("crates/cas-factory-ops/build.rs", Some("guard build")),
             ("crates/cas-factory-ops/src/gates/declarations.rs", Some("guard declarations")),

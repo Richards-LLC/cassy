@@ -1,4 +1,8 @@
 //! Bind the daemon's host callbacks at the factory boundary.
+use std::path::Path;
+
+use super::MessageAttribution;
+use super::daemon::runtime::delivery::DeliveryHost;
 use super::daemon::services::{DaemonRuntimeHooks, Host};
 use crate::cli::{self, factory::wedged};
 use crate::hooks::{
@@ -9,6 +13,7 @@ use crate::hooks::{
     },
 };
 use crate::hub;
+use crate::ops::fleet;
 
 pub(crate) struct CliHost;
 
@@ -59,4 +64,41 @@ impl Host for CliHost {
             )
         },
     };
+}
+
+impl DeliveryHost for CliHost {
+    type ReplyQueuedAskUnconfirmed = fleet::ReplyQueuedAskUnconfirmed;
+
+    fn enqueue_commander_message_with_client_ref(
+        cas_dir: &Path,
+        factory_session: &str,
+        target: &str,
+        text: &str,
+        summary: Option<&str>,
+        urgent: bool,
+        in_reply_to: Option<i64>,
+        client_ref: Option<&str>,
+        attribution: &MessageAttribution,
+    ) -> anyhow::Result<cas_store::EnqueueOutcome> {
+        fleet::enqueue_commander_message_with_client_ref(
+            cas_dir, factory_session, target, text, summary, urgent, in_reply_to, client_ref,
+            attribution,
+        )
+    }
+
+    fn operator_stamp(attribution: &MessageAttribution) -> cas_store::OperatorStamp {
+        fleet::operator_stamp(attribution)
+    }
+
+    #[cfg(test)]
+    type BridgeStatus = crate::bridge::server::types::StatusJson;
+
+    #[cfg(test)]
+    fn build_bridge_status(
+        session: &super::SessionInfo,
+        cas_dir: &Path,
+        activity_limit: usize,
+    ) -> anyhow::Result<Self::BridgeStatus> {
+        crate::bridge::server::session::build_status_json(session, cas_dir, activity_limit)
+    }
 }

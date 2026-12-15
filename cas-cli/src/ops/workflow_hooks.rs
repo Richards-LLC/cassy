@@ -15,15 +15,18 @@ use crate::mcp::tools::core::task::{
     repeat_review, repo_context, task_owned_by_project,
 };
 use crate::mcp::tools::service::{close_continuation, factory_ops};
-use crate::supervisor_auto_clear::AutoClearHooks;
+use crate::ops::workflow_host::Host;
+use crate::supervisor_auto_clear::{AutoClearHooks, ContextOccupancy};
 use crate::supervisor_branch_recovery::RecoveryHooks;
 use crate::supervisor_continuity::ContinuityHooks;
 use crate::supervisor_notices::NoticeHooks;
 use crate::ui::factory::{OperatorReplyPayload, OperatorTurnKind};
 use crate::worker_lifecycle::{Application, WorkerHooks};
-use crate::worker_task_queue::{QueueHooks, QueueStartPrincipal, WorkerQueue, WorkflowContext};
+use crate::worker_task_queue::{
+    QueueHooks, QueueStartPrincipal, QueuedStart, WorkerQueue, WorkflowContext,
+};
 
-impl WorkerHooks for Application {
+impl WorkerHooks for Host {
     fn try_shutdown_guard(&self, root: &Path, worker: &str) -> Result<Option<File>, String> {
         close_continuation::try_shutdown_guard(root, worker)
     }
@@ -48,11 +51,9 @@ impl WorkerHooks for Application {
     }
 }
 
-impl QueueHooks for Application {
-    type Core = CasCore;
-
-    fn queue_context(&self, root: &Path) -> CasCore {
-        CasCore::with_daemon(root.to_path_buf(), None, None)
+impl QueueHooks for Host {
+    fn queue_context(&self, root: &Path) -> Box<dyn WorkflowContext> {
+        Box::new(CasCore::with_daemon(root.to_path_buf(), None, None))
     }
 
     fn supervisor_id(&self, agents: &dyn AgentStore, session: &str) -> Option<String> {
@@ -116,18 +117,20 @@ impl WorkflowContext for CasCore {
         )
     }
 
-    async fn start_queued(
-        &self,
-        id: &str,
-        principal: QueueStartPrincipal<'_>,
-    ) -> Result<bool, McpError> {
-        let request = TaskStartRequest {
-            id: id.into(),
-            brief: Some(true),
-            force: None,
-        };
-        let output = self.task_start_for_queue(request, principal).await?;
-        Ok(!output.is_error.unwrap_or(false))
+    fn start_queued<'a>(
+        &'a self,
+        id: &'a str,
+        principal: QueueStartPrincipal<'a>,
+    ) -> QueuedStart<'a> {
+        Box::pin(async move {
+            let request = TaskStartRequest {
+                id: id.into(),
+                brief: Some(true),
+                force: None,
+            };
+            let output = self.task_start_for_queue(request, principal).await?;
+            Ok(!output.is_error.unwrap_or(false))
+        })
     }
 }
 
@@ -186,9 +189,10 @@ impl RecoveryHooks for Application {
     }
 }
 
-impl NoticeHooks for Application {
-    const GATE_HOLD_QUEUED: &'static str =
-        crate::mcp::tools::core::workflow::gate_hold::GATE_HOLD_QUEUED;
+impl NoticeHooks for Host {
+    fn gate_hold_queued(&self) -> &'static str {
+        crate::mcp::tools::core::workflow::gate_hold::GATE_HOLD_QUEUED
+    }
 
     fn wake_daemon(&self, root: &Path) {
         crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
@@ -213,25 +217,19 @@ impl NoticeHooks for Application {
     fn inherited_target(&self, epic: &Task) -> Option<WorkTarget> {
         repo_context::inherited_work_target_from_epic(epic)
     }
+}
 
-    #[cfg(test)]
-    fn operator_schema(&self, prompt: &str) -> serde_json::Result<u32> {
-        serde_json::from_str::<OperatorReplyPayload>(prompt).map(|payload| payload.schema_version)
-    }
-
-    #[cfg(test)]
-    fn cleanup_agent_leases(&self, root: &Path, agent: &str) {
-        crate::hooks::handlers::cleanup_agent_leases(root, agent);
+/// A recorded supervisor turn's latest-call occupancy, as auto-clear reads it.
+impl From<factory_ops::ContextUsage> for ContextOccupancy {
+    fn from(usage: factory_ops::ContextUsage) -> Self {
+        ContextOccupancy {
+            input_tokens: usage.input_tokens,
+            model_context_window: usage.model_context_window,
+        }
     }
 }
 
-impl AutoClearHooks for Application {
-    type Usage = factory_ops::ContextUsage;
-
-    fn occupancy(&self, usage: Self::Usage) -> (u64, Option<u64>) {
-        (usage.input_tokens, usage.model_context_window)
-    }
-
+impl AutoClearHooks for Host {
     fn worker_states(
         &self,
         root: &Path,
@@ -247,17 +245,17 @@ impl AutoClearHooks for Application {
     }
 }
 
-impl ContinuityHooks for Application {
+impl ContinuityHooks for Host {
     fn owned_by_project(&self, task: &Task, root: &Path, project: &str) -> bool {
         task_owned_by_project(task, root, Some(project))
     }
 
-    fn merge_guard(&self, root: &Path) -> impl Fn(&dyn TaskStore, &Task) -> bool {
+    fn merge_guard(&self, root: &Path) -> Box<dyn Fn(&dyn TaskStore, &Task) -> bool> {
         let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-        move |tasks, task| {
+        Box::new(move |tasks: &dyn TaskStore, task: &Task| {
             core.guard_direct_update_close_merge_state(tasks, task, None)
                 .is_ok()
-        }
+        })
     }
 
     fn review_path(&self, task: &Task, repo: &Path) -> &'static str {
@@ -267,96 +265,6 @@ impl ContinuityHooks for Application {
                 "dedicated verifier and adversarial probe"
             }
             _ => "dedicated verifier",
-        }
-    }
-}
-
-#[cfg(test)]
-mod test_hooks {
-    use super::*;
-    use crate::mcp::{CasService, daemon, tools::IdRequest};
-    use crate::worker_lifecycle::{LifecycleTestHooks, TestCore, TestService};
-    use crate::worker_sandbox_profile::SandboxTestHooks;
-    use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult};
-    use serde_json::Value;
-
-    impl LifecycleTestHooks for Application {
-        fn test_core(&self, root: &Path, agent: &str) -> impl TestCore {
-            let core = self.queue_context(root);
-            core.set_agent_id_for_testing(agent.into());
-            core
-        }
-
-        fn request_changes(
-            &self,
-            root: &Path,
-            task: &Task,
-            decision: &str,
-            branch: &str,
-        ) -> Result<i64, String> {
-            supervisor_push::queue_request_changes_notice(root, task, decision, branch)
-        }
-
-        fn shutdown_guards(&self, root: &Path, worker: &str) -> Result<Vec<File>, String> {
-            close_continuation::shutdown_guards(root, [worker])
-        }
-    }
-
-    impl TestCore for CasCore {
-        fn service(self) -> impl TestService {
-            CasService::new(
-                self,
-                #[cfg(feature = "mcp-proxy")]
-                None,
-            )
-        }
-
-        async fn start(&self, id: &str) -> Result<CallToolResult, McpError> {
-            self.cas_task_start(Parameters(IdRequest { id: id.into() }))
-                .await
-        }
-
-        async fn close(&self, request: Value) -> Result<CallToolResult, McpError> {
-            self.cas_task_close(Parameters(serde_json::from_value(request).unwrap()))
-                .await
-        }
-
-        async fn advance_queue_after_delivery(&self, id: &str) -> Result<Option<String>, McpError> {
-            CasCore::advance_queue_after_delivery(self, id).await
-        }
-    }
-
-    impl TestService for CasService {
-        async fn task_request(&self, request: Value) -> Result<CallToolResult, McpError> {
-            self.task(Parameters(serde_json::from_value(request).unwrap()))
-                .await
-        }
-
-        async fn factory_request(&self, request: Value) -> Result<CallToolResult, McpError> {
-            self.factory(Parameters(serde_json::from_value(request).unwrap()))
-                .await
-        }
-    }
-
-    impl SandboxTestHooks for Application {
-        fn spawn_spec_json(&self, cli: &str) -> Result<String, String> {
-            factory_ops::build_spawn_spec_json(Some(cli), None, None)
-        }
-
-        fn apply_worker_metadata(&self, worker: &mut Agent) {
-            daemon::apply_factory_worker_metadata(worker, None);
-        }
-
-        fn register_worker(
-            &self,
-            agents: &dyn AgentStore,
-            worker: &Agent,
-        ) -> cas_store::Result<Agent> {
-            daemon::register_with_role_reconciliation(
-                agents,
-                worker,
-                Some(cas_types::AgentRole::Worker),
-            )
         }
     }
 }

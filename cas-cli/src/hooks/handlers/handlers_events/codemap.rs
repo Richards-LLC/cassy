@@ -926,11 +926,9 @@ mod tests {
     fn cas_2aab_freshness_uses_worktree_task_target_instead_of_stale_store() {
         // Re-enter this existing test only to capture the real CLI renderer.
         if let Ok(command) = std::env::var("CAS_DC98_CAPTURE") {
-            use crate::hooks::integration::{Cli, run_cli};
-            use clap::Parser;
-
-            let cli = Cli::parse_from(["cas", "codemap", &command]);
-            run_cli(cli).unwrap();
+            crate::hooks::integration::host()
+                .run_cli(&["cas", "codemap", &command])
+                .unwrap();
             return;
         }
         use crate::store::{SqliteTaskStore, TaskStore};

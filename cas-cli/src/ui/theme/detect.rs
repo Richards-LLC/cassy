@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn test_detect_defaults_to_dark() {
         let _guard =
-            crate::test_support::TestEnvGuard::with_optional_vars(&[("COLORFGBG", None)]);
+            crate::test_env_guard::TestEnvGuard::with_optional_vars(&[("COLORFGBG", None)]);
         // In test environment (non-TTY, no COLORFGBG), should default to dark
         let mode = detect_background_theme();
         assert_eq!(mode, ThemeMode::Dark);
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn test_detect_uses_colorfgbg_when_available() {
         let _guard =
-            crate::test_support::TestEnvGuard::with_vars(&[("COLORFGBG", "0;7")]);
+            crate::test_env_guard::TestEnvGuard::with_vars(&[("COLORFGBG", "0;7")]);
         let mode = detect_background_theme();
         // In non-TTY test, OSC 11 won't work, so COLORFGBG should be used
         assert_eq!(mode, ThemeMode::Light);

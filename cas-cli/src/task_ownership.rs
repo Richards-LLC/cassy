@@ -856,7 +856,7 @@ with open(sys.argv[1], 'r+b') as shm:
     /// global-scope tasks, so its ids are held too.
     #[test]
     fn the_global_store_is_a_holder_cas_2191() {
-        let _home = crate::test_support::TestEnvGuard::temp_home();
+        let _home = crate::test_env_guard::TestEnvGuard::temp_home();
         let this = tempfile::tempdir().unwrap();
         let global = crate::store::known_repos::host_cas_dir();
         let home = global.parent().unwrap();

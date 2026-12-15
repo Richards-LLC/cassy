@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn outcome_graph_and_operator_override_bind_to_current_measurement() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("outcomes");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();

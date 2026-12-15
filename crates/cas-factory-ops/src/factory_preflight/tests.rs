@@ -1,139 +1,45 @@
+use super::test_support::{healthy_facts, receipt};
 use super::*;
 
-fn receipt(harness: Harness, version: &str) -> HarnessConformanceReceipt {
-    HarnessConformanceReceipt {
-        schema_version: 1,
-        receipt_id: format!("{}-{version}", harness_name(harness)),
-        harness,
-        route: None,
-        serving_identity: None,
-        harness_version: version.to_string(),
-        observed_default_harness_version: Some(version.to_string()),
-        validated_at: "2026-07-30".to_string(),
-        result: ConformanceStatus::Pass,
-        checklist: vec![cas_pty::ConformanceCheck {
-            id: "required".to_string(),
-            required: true,
-            status: ConformanceStatus::Pass,
-            evidence_refs: vec!["evidence".to_string()],
-            detail: "passed".to_string(),
-        }],
-        evidence: vec![cas_pty::ConformanceEvidence {
-            id: "evidence".to_string(),
-            kind: "test".to_string(),
-            reference: "test:factory-preflight".to_string(),
-            summary: "passed".to_string(),
-        }],
-    }
+/// Bounded `git` under one shared deadline, as the application's repository
+/// probe runs it.
+struct GitProbe {
+    deadline: Deadline,
+    per_command_cap: Duration,
 }
 
-#[test]
-fn doctor_preflight_snapshot_includes_fable_taste_route() {
-    let _env =
-        crate::test_env_guard::TestEnvGuard::with_optional_vars(&[("CLAUDE_CONFIG_DIR", None)]);
-    // Missing binaries produce deterministic unavailable evidence without auth/network probes.
-    let snapshot = collect_capability_snapshot(
-        &HashMap::new(),
-        &[],
-        Deadline::after(Duration::from_secs(1)),
-    );
-    let (identity, evidence) = snapshot
-        .availability
-        .iter()
-        .find(|(identity, _)| identity.model == "claude-fable-5-2")
-        .expect("doctor/preflight must collect the registry's taste recipe");
-    assert_eq!(identity.harness, "claude");
-    assert_eq!(identity.provider, "anthropic");
-    assert_eq!(
-        evidence.availability,
-        cas_factory::CapabilityAvailability::Unavailable
-    );
-    assert!(cas_factory::resolve_lane("taste", &snapshot).is_err());
-}
-
-#[cfg(unix)]
-#[test]
-fn standard_lane_uses_registered_codex_accounts_cas_09fe() {
-    use std::os::unix::fs::PermissionsExt;
-
-    if let Some(home) = std::env::var_os("CAS_09FE_CAPABILITY_CHILD") {
-        let home = PathBuf::from(home);
-        let account = home.join(".codex-z-requester@example.test");
-        let snapshot = collect_live_capability_snapshot();
-        let decision = cas_factory::resolve_lane("standard", &snapshot)
-            .expect("a logged-out default must not hide a usable registered Codex account");
-        assert_eq!(decision.spec.cli, cas_mux::SupervisorCli::Codex);
-        assert_eq!(decision.spec.model.as_deref(), Some("gpt-6.2-sol"));
-        assert_eq!(decision.spec.effort, Some(cas_mux::Effort::XHigh));
-        assert!(
-            decision.spec.config_dir.is_none()
-                || decision.spec.config_dir.as_deref() == account.to_str(),
-            "lane routing must preserve the requester's account, even when another usable account sorts first: {:?}",
-            decision.spec.config_dir
-        );
-        assert!(decision.warnings.is_empty());
-
-        if std::env::var_os("CODEX_HOME").is_none() {
-            assert!(
-                decision.spec.config_dir.is_none(),
-                "the shared recommender chooses the unscoped account"
-            );
-            for name in [
-                ".codex-z-requester@example.test",
-                ".codex-usable@example.test",
-            ] {
-                std::fs::remove_file(home.join(name).join("auth.json")).unwrap();
-            }
-            assert!(
-                cas_factory::resolve_lane("standard", &collect_live_capability_snapshot())
-                    .is_err(),
-                "registered directories without usable logins cannot activate a lane"
-            );
-        }
-        return;
-    }
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    env.remove("CODEX_HOME");
-    let bin = env.home().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let codex = bin.join("codex");
-    std::fs::write(
-        &codex,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex 1.0'; exit 0; fi\nif [ -f \"${CODEX_HOME:-$HOME/.codex}/auth.json\" ]; then echo 'Logged in using ChatGPT'; else echo 'Not logged in'; exit 1; fi\n",
-    ).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let default = env.home().join(".codex");
-    std::fs::create_dir_all(&default).unwrap();
-    std::fs::write(default.join("config.toml"), "").unwrap();
-    let account = env.home().join(".codex-usable@example.test");
-    std::fs::create_dir_all(&account).unwrap();
-    std::fs::write(account.join("auth.json"), "{}").unwrap();
-    let requester = env.home().join(".codex-z-requester@example.test");
-    std::fs::create_dir_all(&requester).unwrap();
-    std::fs::write(requester.join("auth.json"), "{}").unwrap();
-
-    // Keep the fake CLI on this child's PATH, never the process-global PATH.
-    for selected in [Some(&requester), None] {
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command.args([
-            "--exact",
-            "factory_preflight::tests::standard_lane_uses_registered_codex_accounts_cas_09fe",
-            "--nocapture",
-        ])
-        .env("CAS_09FE_CAPABILITY_CHILD", env.home())
-        .env("PATH", &bin);
-        if let Some(selected) = selected {
-            command.env("CODEX_HOME", selected);
+impl RepositoryProbe for GitProbe {
+    fn git_output(&self, root: &Path, args: &[&str]) -> Result<String, BoundedCommandError> {
+        let output = run_command(
+            Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0"),
+            self.deadline,
+            self.per_command_cap,
+        )?;
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if output.status.success() && !value.is_empty() {
+            Ok(value)
         } else {
-            command.env_remove("CODEX_HOME");
+            Err(BoundedCommandError::Io)
         }
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+    }
+
+    fn collect_repository_facts(
+        &self,
+        _project_root: &Path,
+        _cas_root: &Path,
+    ) -> Result<RepositoryFacts, RepositoryFailure> {
+        unreachable!("these tests probe Git output only")
+    }
+}
+
+fn git_probe(deadline: Deadline, per_command_cap: Duration) -> GitProbe {
+    GitProbe {
+        deadline,
+        per_command_cap,
     }
 }
 
@@ -159,88 +65,6 @@ fn disk_pressure_threshold_and_last_sweep_cas_d740() {
     }
 }
 
-fn healthy_facts() -> PreflightFacts {
-    let receipts = vec![
-        receipt(Harness::ClaudeCode, "2.1.0"),
-        receipt(Harness::CodexCli, "0.146.0"),
-        receipt(Harness::GrokBuild, "1.0.40"),
-    ];
-    let default_versions = receipts
-        .iter()
-        .map(|receipt| {
-            (
-                receipt.harness,
-                VersionProbe::Observed(receipt.harness_version.clone()),
-            )
-        })
-        .collect();
-    PreflightFacts {
-        binary: BinaryFacts {
-            running_sha: "abcdef0".to_string(),
-            source_sha: Some("abcdef0123456789".to_string()),
-            configured_sha: None,
-            configured_sha_invalid: false,
-            source_probe_timed_out: false,
-            provenance: DeploymentProvenance::default(),
-            build_date: "2026-07-30".to_string(),
-        },
-        repository: Ok(RepositoryFacts {
-            selector: "project:example".to_string(),
-            target_branch: "main".to_string(),
-        }),
-        mcp: McpFacts {
-            cas_initialized: true,
-            configured: true,
-            observed: false,
-            tools: vec!["coordination".to_string(), "task".to_string()],
-        },
-        proxy: ProxyFacts {
-            configured: 0,
-            invalid_config: false,
-            snapshot: Some(ProxySnapshotInput {
-                generated_at_ms: 42,
-                healthy: 0,
-                degraded: 0,
-                servers: Vec::new(),
-            }),
-            evidence_failure: None,
-        },
-        receipts,
-        default_versions,
-        required_harnesses: [Harness::ClaudeCode, Harness::CodexCli, Harness::GrokBuild]
-            .into_iter()
-            .collect(),
-        capability_snapshot: {
-            let mut snapshot = cas_factory::CapabilitySnapshot::default();
-            for harness in registered_harnesses() {
-                let model =
-                    cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
-                let account_profile =
-                    account_dir_for_harness(harness).unwrap_or_else(|| "default".into());
-                let identity =
-                    crate::host::host().harness_route_identity(harness, model, &account_profile);
-                snapshot.record(
-                    identity,
-                    cas_factory::CapabilityEvidence::new(
-                        cas_factory::CapabilityAvailability::Available,
-                        cas_factory::CapabilitySnapshot::now_ms(),
-                    ),
-                );
-            }
-            snapshot
-        },
-        disk_percent: Some(40),
-        last_sweep: None,
-        cloud_queue: CloudQueueFacts {
-            held_personal: 0,
-            team_only: false,
-            health: None,
-            pending_warning: 200,
-            oldest_warning_secs: 6 * 60 * 60,
-        },
-        runtime_elapsed_ms: 12,
-    }
-}
 
 #[test]
 fn healthy_report_is_ready_and_unblocked() {
@@ -485,7 +309,7 @@ fn cas_b0c5_tagged_runtime_vs_docs_and_required_code_uses_real_git_evidence() {
     let source = git(&["rev-parse", "HEAD"]);
     let docs_source = source.clone();
     let deadline = Deadline::after(Duration::from_secs(3));
-    let probe = Application.repo_probe(deadline, GIT_PROBE_TIMEOUT, 8);
+    let probe = git_probe(deadline, GIT_PROBE_TIMEOUT);
     let provenance = probe_deployment_provenance(
         repo.path(),
         &source,
@@ -619,7 +443,7 @@ fn cas_b0c5_tagged_runtime_vs_docs_and_required_code_uses_real_git_evidence() {
 fn cas_b0c5_provenance_deadline_preserves_unverified_warning() {
     let repo = tempfile::tempdir().unwrap();
     let deadline = Deadline::after(Duration::ZERO);
-    let probe = Application.repo_probe(deadline, GIT_PROBE_TIMEOUT, 8);
+    let probe = git_probe(deadline, GIT_PROBE_TIMEOUT);
     let provenance = probe_deployment_provenance(
         repo.path(),
         "1234567",
@@ -756,12 +580,6 @@ fn optional_degradation_is_redacted_warning_and_never_blocks() {
     }
 }
 
-#[cfg(feature = "mcp-proxy")]
-pub fn report_with_cached_proxy(cas_root: &Path) -> FactoryPreflightReport {
-    let mut facts = healthy_facts();
-    facts.proxy = collect_proxy_facts(cas_root, None, &Application);
-    build_report(facts)
-}
 
 #[test]
 fn validated_default_version_drift_is_stale_warning_not_blocker() {
@@ -1011,10 +829,9 @@ fn typed_deadline_evidence_has_no_path_or_command_content() {
 fn downstream_project_head_is_not_used_as_cas_source_sha() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("Cargo.toml"), "[package]\nname='app'\n").unwrap();
-    let probe = Application.repo_probe(
+    let probe = git_probe(
         Deadline::after(Duration::from_secs(1)),
         Duration::from_millis(200),
-        8,
     );
     let facts =
         collect_binary_facts(temp.path(), &probe, Deadline::after(Duration::from_secs(1)));

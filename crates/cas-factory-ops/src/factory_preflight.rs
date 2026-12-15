@@ -348,6 +348,64 @@ enum VersionProbe {
     TimedOut,
 }
 
+/// Provider endpoints the built-in harness routes key their identity on.
+pub const CLAUDE_ENDPOINT: &str = "https://api.anthropic.com";
+pub const CODEX_ENDPOINT: &str = "https://api.openai.com";
+pub const GROK_ENDPOINT: &str = "https://api.x.ai";
+pub const ANTIGRAVITY_ENDPOINT: &str = "https://cloudcode-pa.googleapis.com";
+
+/// QwenCloud Token Plan's OpenAI-compatible endpoint.
+pub const QWENCLOUD_TOKEN_PLAN_ENDPOINT: &str =
+    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";
+
+/// Canonical OpenCode provider id for the operator's Token Plan route.
+pub const QWENCLOUD_TOKEN_PLAN_PROVIDER: &str = "qwencloud";
+
+/// Build the route key used by all provider adapters. `account_profile` is a
+/// label/path only; credentials and key values never enter the identity.
+pub fn route_identity(
+    harness: Harness,
+    provider: &str,
+    endpoint: &str,
+    model: &str,
+    account_profile: &str,
+) -> cas_factory::RouteIdentity {
+    cas_factory::RouteIdentity::new(
+        harness_name(harness),
+        provider,
+        endpoint,
+        model,
+        account_profile,
+    )
+}
+
+/// Build the canonical identity for one built-in harness route. Callers that
+/// display or consume evidence should use this exact key rather than matching
+/// on the harness name alone: model, endpoint, and account profile are route
+/// selectors too.
+pub fn harness_route_identity(
+    harness: Harness,
+    model: &str,
+    account_profile: &str,
+) -> cas_factory::RouteIdentity {
+    let (provider, endpoint) = match harness {
+        Harness::ClaudeCode => ("anthropic", CLAUDE_ENDPOINT),
+        Harness::CodexCli => ("openai", CODEX_ENDPOINT),
+        Harness::GrokBuild => ("xai", GROK_ENDPOINT),
+        Harness::AntigravityCli => ("google", ANTIGRAVITY_ENDPOINT),
+        Harness::OpenCode => (QWENCLOUD_TOKEN_PLAN_PROVIDER, QWENCLOUD_TOKEN_PLAN_ENDPOINT),
+    };
+    let model = if harness == Harness::OpenCode {
+        model
+            .strip_prefix("qwencloud/")
+            .or_else(|| model.strip_prefix("hosted-token-plan/"))
+            .unwrap_or(model)
+    } else {
+        model
+    };
+    route_identity(harness, provider, endpoint, model, account_profile)
+}
+
 pub struct Application;
 
 pub trait FactoryPreflightHooks {
@@ -370,6 +428,40 @@ pub trait RepositoryProbe {
         project_root: &Path,
         cas_root: &Path,
     ) -> Result<RepositoryFacts, RepositoryFailure>;
+}
+
+impl<T: RepositoryProbe + ?Sized> RepositoryProbe for Box<T> {
+    fn git_output(&self, root: &Path, args: &[&str]) -> Result<String, BoundedCommandError> {
+        (**self).git_output(root, args)
+    }
+
+    fn collect_repository_facts(
+        &self,
+        project_root: &Path,
+        cas_root: &Path,
+    ) -> Result<RepositoryFacts, RepositoryFailure> {
+        (**self).collect_repository_facts(project_root, cas_root)
+    }
+}
+
+impl FactoryPreflightHooks for Application {
+    fn repo_probe(
+        &self,
+        deadline: Deadline,
+        timeout: Duration,
+        limit: usize,
+    ) -> impl RepositoryProbe {
+        crate::host::host().repo_probe(deadline, timeout, limit)
+    }
+
+    fn compiled_cas_tool_names(&self) -> Vec<String> {
+        crate::host::host().compiled_cas_tool_names()
+    }
+
+    #[cfg(feature = "mcp-proxy")]
+    fn proxy_snapshot(&self, cas_root: &Path) -> Result<ProxySnapshotInput, ProxyEvidenceFailure> {
+        crate::host::host().proxy_snapshot(cas_root)
+    }
 }
 
 /// Collect one bounded report. `live_proxy` must be an already-collected
@@ -1093,11 +1185,7 @@ fn classify_harnesses(
             let harness_name = harness_name(harness).to_string();
             let model = cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
             let account_profile = account_dir_for_harness(harness).unwrap_or_else(|| "default".into());
-            let identity = crate::host::host().harness_route_identity(
-                harness,
-                model,
-                &account_profile,
-            );
+            let identity = harness_route_identity(harness, model, &account_profile);
             let capability_status = capability_snapshot.status_at(
                 &identity,
                 cas_factory::CapabilitySnapshot::now_ms(),
@@ -1771,4 +1859,8 @@ fn state_label(state: ComponentState) -> &'static str {
 }
 
 #[cfg(test)]
-pub mod tests;
+mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;

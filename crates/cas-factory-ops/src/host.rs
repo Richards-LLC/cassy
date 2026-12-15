@@ -133,8 +133,6 @@ pub trait FactoryOpsHost: Send + Sync {
 
     // Preflight.
 
-    /// The capability route key for a harness, model and account profile.
-    fn harness_route_identity(&self, harness: Harness, model: &str, account_profile: &str) -> RouteIdentity;
     /// Bounded capability evidence for one harness route.
     #[allow(clippy::too_many_arguments)]
     fn probe_harness(
@@ -151,6 +149,35 @@ pub trait FactoryOpsHost: Send + Sync {
     fn codex_account_dirs(&self, home: &Path) -> Vec<String>;
     /// The running binary's Git hash and build date, each `unknown` when unset.
     fn build_identity(&self) -> (&'static str, &'static str);
+    /// A repository probe sharing one collection deadline.
+    fn repo_probe(
+        &self,
+        deadline: Deadline,
+        timeout: std::time::Duration,
+        limit: usize,
+    ) -> Box<dyn crate::factory_preflight::RepositoryProbe>;
+    /// The CAS tool names this build registers.
+    fn compiled_cas_tool_names(&self) -> Vec<String>;
+    /// The cached upstream MCP proxy health snapshot.
+    #[cfg(feature = "mcp-proxy")]
+    fn proxy_snapshot(
+        &self,
+        cas_root: &Path,
+    ) -> Result<crate::factory_preflight::ProxySnapshotInput, crate::factory_preflight::ProxyEvidenceFailure>;
+
+    // Prompt revalidation.
+
+    /// The factory branch a close measures for `task` and `assignee`.
+    fn measured_branch(&self, repo: &Path, task: &Task, assignee: &str) -> String;
+    /// Whether a delivery's content is present on the target.
+    fn delivery_content(
+        &self,
+        repo: &Path,
+        branch_tip: &str,
+        target_tip: &str,
+    ) -> crate::prompt_revalidation::DeliveryContent;
+    /// The prefix supervisor guidance starts with.
+    fn supervisor_prefix(&self) -> &'static str;
 
     // Gates.
 
@@ -206,6 +233,13 @@ pub trait FactoryOpsHost: Send + Sync {
     ) -> Result<(), String>;
     /// Open deliveries a merge would land.
     fn merged_deliveries(&self, cas_root: &Path, subject: &MergeSubject) -> Vec<Task>;
+
+    /// Run one premerge verification attempt for a test peer reviewer.
+    #[cfg(any(test, feature = "test-support"))]
+    fn premerge_attempt(&self, root: &Path, repo: &Path, task: &Task) -> Result<String, String> {
+        let _ = (root, repo, task);
+        Err("premerge attempts need the cas application host".into())
+    }
 }
 
 static HOST: OnceLock<&'static dyn FactoryOpsHost> = OnceLock::new();
@@ -220,9 +254,192 @@ pub fn install(host: &'static dyn FactoryOpsHost) {
 /// # Panics
 ///
 /// When no host is installed: every `cas` entry point installs one before it
-/// reaches the factory operations.
+/// reaches the factory operations. This crate's own unit tests fall back to
+/// [`UnitTestHost`].
 pub fn host() -> &'static dyn FactoryOpsHost {
-    *HOST
-        .get()
-        .expect("cas-factory-ops host not installed; call cas_factory_ops::host::install first")
+    if let Some(host) = HOST.get() {
+        return *host;
+    }
+    #[cfg(test)]
+    {
+        &UnitTestHost
+    }
+    #[cfg(not(test))]
+    panic!("cas-factory-ops host not installed; call cas_factory_ops::host::install first")
+}
+
+/// This crate's unit tests run without the `cas` application. Worktree
+/// instrumentation has no request, shared server or managed sync to consult,
+/// so those calls are neutral; every other call fails the test, which then
+/// belongs in the application's tests.
+#[cfg(test)]
+struct UnitTestHost;
+
+#[cfg(test)]
+fn needs_application(service: &str) -> ! {
+    panic!("{service} needs the cas application host; test this path from cas-cli")
+}
+
+#[cfg(test)]
+impl FactoryOpsHost for UnitTestHost {
+    fn mutation_phase(&self, _name: &'static str) -> Box<dyn std::any::Any> {
+        Box::new(())
+    }
+    fn merge_outcome_unconfirmed(&self) {}
+    fn ensure_worktree_unused_by_shared_servers(&self, _: &Path, _: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn staged_sync_only(&self, _: &Path) -> bool {
+        false
+    }
+    fn capture_runtime_inventory(
+        &self,
+        _: bool,
+    ) -> Box<dyn crate::coordination::binding_repair::RuntimeInventorySource> {
+        needs_application("capture_runtime_inventory")
+    }
+    fn recover_worker_vanished(&self, _: &Path, _: &dyn AgentStore, _: &Agent, _: &[String], _: &str) -> Vec<String> {
+        needs_application("recover_worker_vanished")
+    }
+    fn recover_expired_leases_for_dead_holders(
+        &self,
+        _: &Path,
+        _: &dyn AgentStore,
+        _: &[(String, String)],
+        _: i64,
+    ) -> Vec<Vec<String>> {
+        needs_application("recover_expired_leases_for_dead_holders")
+    }
+    fn file_retired_rule_cleanup(&self, _: &Path, _: &dyn TaskStore, _: &Rule, _: &str) -> anyhow::Result<()> {
+        needs_application("file_retired_rule_cleanup")
+    }
+    fn file_expired_review_cleanups(&self, _: &Path) -> anyhow::Result<usize> {
+        needs_application("file_expired_review_cleanups")
+    }
+    fn visible_tasks(&self, _: &Path) -> Box<dyn Fn(&Task) -> bool> {
+        needs_application("visible_tasks")
+    }
+    fn evidence_dir(&self, _: &Path, _: &Task) -> anyhow::Result<PathBuf> {
+        needs_application("evidence_dir")
+    }
+    fn automatic_retention_allowed(&self, _: &Path) -> bool {
+        needs_application("automatic_retention_allowed")
+    }
+    fn routed_from(&self, _: &Task) -> Option<String> {
+        needs_application("routed_from")
+    }
+    fn has_train_park_host_worker(&self, _: &Path, _: &Task) -> bool {
+        needs_application("has_train_park_host_worker")
+    }
+    fn train_park_note(&self) -> &'static str {
+        needs_application("train_park_note")
+    }
+    fn review_output_in_use_until(&self, _: &Path, _: &std::fs::File, _: Instant) -> bool {
+        needs_application("review_output_in_use_until")
+    }
+    fn collect_review_scratch(&self, _: &Path, _: bool, _: Option<Instant>) -> ReviewScratchSweep {
+        needs_application("collect_review_scratch")
+    }
+    fn probe_harness(
+        &self,
+        _: Harness,
+        _: &str,
+        _: Option<&str>,
+        _: &BinaryObservation,
+        _: Option<&HarnessConformanceReceipt>,
+        _: u64,
+        _: Deadline,
+    ) -> (RouteIdentity, CapabilityEvidence) {
+        needs_application("probe_harness")
+    }
+    fn codex_account_dirs(&self, _: &Path) -> Vec<String> {
+        needs_application("codex_account_dirs")
+    }
+    fn build_identity(&self) -> (&'static str, &'static str) {
+        ("unknown", "unknown")
+    }
+    fn repo_probe(
+        &self,
+        _: Deadline,
+        _: std::time::Duration,
+        _: usize,
+    ) -> Box<dyn crate::factory_preflight::RepositoryProbe> {
+        needs_application("repo_probe")
+    }
+    fn compiled_cas_tool_names(&self) -> Vec<String> {
+        needs_application("compiled_cas_tool_names")
+    }
+    #[cfg(feature = "mcp-proxy")]
+    fn proxy_snapshot(
+        &self,
+        _: &Path,
+    ) -> Result<crate::factory_preflight::ProxySnapshotInput, crate::factory_preflight::ProxyEvidenceFailure> {
+        needs_application("proxy_snapshot")
+    }
+    fn measured_branch(&self, _: &Path, _: &Task, _: &str) -> String {
+        needs_application("measured_branch")
+    }
+    fn delivery_content(&self, _: &Path, _: &str, _: &str) -> crate::prompt_revalidation::DeliveryContent {
+        needs_application("delivery_content")
+    }
+    fn supervisor_prefix(&self) -> &'static str {
+        needs_application("supervisor_prefix")
+    }
+    fn tool_succeeded(&self, _: &Path, _: &str, _: &str, _: &str, _: Option<&str>) {
+        needs_application("tool_succeeded")
+    }
+    fn impact_selection(
+        &self,
+        _: &Path,
+        _: &cas_runtime::config::QaConfig,
+        _: &[String],
+        _: &str,
+    ) -> Result<(BTreeMap<String, JourneySelection>, Option<Safety>), String> {
+        needs_application("impact_selection")
+    }
+    fn resolve_agent_identity(&self, _: &dyn AgentStore, _: &str) -> Option<Agent> {
+        needs_application("resolve_agent_identity")
+    }
+    fn repo_root(&self, _: &Path, _: &WorkTarget) -> Result<PathBuf, String> {
+        needs_application("repo_root")
+    }
+    fn default_child_work_target_from_epic(&self, _: &Task, _: &Task) -> Option<WorkTarget> {
+        needs_application("default_child_work_target_from_epic")
+    }
+    fn origin_note(&self, _: &str, _: &str, _: &str) -> String {
+        needs_application("origin_note")
+    }
+    fn finding_label(&self) -> &'static str {
+        needs_application("finding_label")
+    }
+    fn finding_labels(&self, _: &mut Vec<String>, _: &cas_types::FindingTriage) {
+        needs_application("finding_labels")
+    }
+    fn shell_command_invocations(&self, _: &str) -> Vec<(String, Vec<String>)> {
+        needs_application("shell_command_invocations")
+    }
+    fn shell_heredocs(&self, _: &str) -> Vec<HeredocBody> {
+        needs_application("shell_heredocs")
+    }
+    fn ancestor(&self, _: &Path, _: &str, _: &str) -> Option<bool> {
+        needs_application("ancestor")
+    }
+    fn production_affected(&self, _: &Path, _: &Path, _: &str, _: &str, _: &str) -> Result<Vec<(String, String)>, String> {
+        needs_application("production_affected")
+    }
+    fn production_merge_tree_candidate(&self, _: &Path, _: &str, _: &str) -> Result<ProductionCandidate, String> {
+        needs_application("production_merge_tree_candidate")
+    }
+    fn production_admit_scoped(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &ProductionCandidate,
+        _: &[(String, String)],
+    ) -> Result<(), String> {
+        needs_application("production_admit_scoped")
+    }
+    fn merged_deliveries(&self, _: &Path, _: &MergeSubject) -> Vec<Task> {
+        needs_application("merged_deliveries")
+    }
 }

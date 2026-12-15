@@ -17,7 +17,7 @@ pub trait RuntimeInventorySource {
     fn validate(&self) -> Result<(), String>;
 }
 
-const RECONCILE_PATH: &str = "/api/coordination/bindings/reconcile";
+pub const RECONCILE_PATH: &str = "/api/coordination/bindings/reconcile";
 const RESPONSE_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Debug, Serialize)]

@@ -85,7 +85,7 @@ const NOUNS: &[&str] = &[
 ///
 /// # Example
 /// ```rust
-/// use cas::orchestration::names;
+/// use cas_factory_ops::orchestration::names;
 ///
 /// let name = names::generate();
 /// // Returns something like "jolly-panda-42" or "swift-falcon-7"
@@ -106,7 +106,7 @@ pub fn generate() -> String {
 ///
 /// # Example
 /// ```rust
-/// use cas::orchestration::names;
+/// use cas_factory_ops::orchestration::names;
 ///
 /// let names = names::generate_unique(3, &|_| false);
 /// // Returns something like ["jolly-panda-42", "swift-falcon-7", "brave-owl-88"]

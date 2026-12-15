@@ -22,6 +22,20 @@ pub trait PromptRevalidationHooks {
     fn supervisor_prefix(&self) -> &'static str;
 }
 
+impl PromptRevalidationHooks for Application {
+    fn measured_branch(&self, repo: &Path, task: &Task, assignee: &str) -> String {
+        crate::host::host().measured_branch(repo, task, assignee)
+    }
+
+    fn delivery_content(&self, repo: &Path, branch_tip: &str, target_tip: &str) -> DeliveryContent {
+        crate::host::host().delivery_content(repo, branch_tip, target_tip)
+    }
+
+    fn supervisor_prefix(&self) -> &'static str {
+        crate::host::host().supervisor_prefix()
+    }
+}
+
 const MERGE_ENVELOPE_OPEN: &str = "<cas-merge-request>";
 const MERGE_ENVELOPE_CLOSE: &str = "</cas-merge-request>";
 const DELIVERY_PR_MERGED_ENVELOPE_CLOSE: &str = "</delivery-pr-merged>";

@@ -109,8 +109,9 @@ mod commit_identity;
 pub(crate) use commit_identity::{
     AdditiveOnlyViolation, check_additive_only_branch_violations,
     check_value_only_branch_violations, classify_commit_receipt, clean_tree_receipt,
-    commit_is_task_attributable, message_claims_other_task, message_references_task,
-    ReceiptProvenance, task_commit_identity, task_commit_identity_in_repo, TaskCommitIdentity,
+    CleanTreeReceipt, commit_is_task_attributable, message_claims_other_task,
+    message_references_task, ReceiptProvenance, task_commit_identity, task_commit_identity_in_repo,
+    TaskCommitIdentity, UncommittedEntry,
 };
 use commit_identity::{
     commit_ids_match, current_factory_branch_receipt_for_identity,
@@ -170,14 +171,13 @@ use merge_gate::{
 use merge_gate::resolve_trunk_refs;
 mod close_merge_target;
 pub(crate) use close_merge_target::{
-    check_close_merge_reality, count_worker_branch_commits, effective_close_work_target,
-    epic_shipping, EpicShipping, MergeRealityOutcome, resolve_close_gate_repo_root,
-    resolve_close_parent_branch, resolve_system_b_worktree_path,
+    check_close_merge_reality, check_factory_branch_merge_reality_with_delivery_mode,
+    count_worker_branch_commits, effective_close_work_target, epic_shipping, EpicShipping,
+    MergeRealityOutcome, resolve_close_gate_repo_root, resolve_close_parent_branch,
+    resolve_system_b_worktree_path,
 };
 #[cfg(test)]
-pub(crate) use close_merge_target::{
-    check_factory_branch_merge_reality, check_factory_branch_merge_reality_with_delivery_mode,
-};
+pub(crate) use close_merge_target::check_factory_branch_merge_reality;
 use close_merge_target::{
     format_close_success_message, is_safe_path_component, receipt_is_on_target,
     resolve_close_gate_default_branch, resolve_standalone_merge_target,
@@ -212,10 +212,10 @@ use commit_receipt_gate::{
 use commit_receipt_gate::{delivery_is_proven_on_parent, remote_epic_contains_integration};
 mod epic_branch_status;
 pub(crate) use epic_branch_status::{
-    collect_epic_ancestry_merges, collect_epic_branch_statuses_with_options, commit_landed,
-    commit_time, EPIC_CLOSE_GATE_BUDGET, EPIC_STATUS_BUDGET, EpicChildBranchStatus,
-    EpicCloseGateOutcome, EpicStatusOptions, RefTips, render_epic_status_collection,
-    validate_stranded_branch_override_reason,
+    CheckedRefRead, collect_epic_ancestry_merges, collect_epic_branch_statuses_with_options,
+    commit_landed, commit_time, EPIC_CLOSE_GATE_BUDGET, EPIC_STATUS_BUDGET, EpicChildBranchStatus,
+    EpicCloseGateOutcome, EpicStatusCollection, EpicStatusOptions, last_commit_unix, RefTips,
+    render_epic_status_collection, validate_stranded_branch_override_reason,
 };
 #[cfg(test)]
 use epic_branch_status::{
@@ -225,14 +225,14 @@ use epic_branch_status::{
 use epic_branch_status::{child_delivery_target, EpicGitSnapshot};
 #[cfg(test)]
 pub(crate) use epic_branch_status::{
-    CheckedRefRead, collect_epic_branch_statuses, forget_commit_facts, last_commit_unix,
-    render_epic_status_report, render_epic_status_report_with_stack,
+    collect_epic_branch_statuses, forget_commit_facts, render_epic_status_report,
+    render_epic_status_report_with_stack,
 };
 mod epic_close_gate;
-pub(crate) use epic_close_gate::{BranchContentDirection, run_epic_close_merge_gate};
+pub(crate) use epic_close_gate::{
+    branch_content_direction, BranchContentDirection, run_epic_close_merge_gate,
+};
 use epic_close_gate::{branch_content_direction_with_snapshot, git_stdout_lines, own_lane_subjects};
-#[cfg(test)]
-pub(crate) use epic_close_gate::branch_content_direction;
 #[cfg(test)]
 use epic_close_gate::{branch_content_direction_against_ref, run_epic_close_merge_gate_with_budget};
 mod reviewable_changes;
@@ -245,9 +245,10 @@ use reviewable_changes::parse_name_status_filtered;
 mod pushed_receipt;
 #[cfg(test)]
 use pushed_receipt::parked_anchor_delivery_ref;
-pub(crate) use pushed_receipt::{run_declared_pre_close_hook, validate_pushed_task_receipt};
-#[cfg(test)]
-pub(crate) use pushed_receipt::parked_anchor_advance_is_attributable;
+pub(crate) use pushed_receipt::{
+    parked_anchor_advance_is_attributable, run_declared_pre_close_hook,
+    validate_pushed_task_receipt,
+};
 use pushed_receipt::parked_anchor_advance_with_target_is_attributable;
 mod content_presence;
 pub(crate) use content_presence::{

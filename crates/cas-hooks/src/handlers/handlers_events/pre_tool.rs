@@ -36,8 +36,9 @@ use git_scope::*;
 use operator_guards::*;
 use shell_syntax::*;
 use workspace_contract::*;
-pub(crate) use git_scope::{ShellGitPush, git_subcommand_index, shell_git_pushes};
-pub(crate) use shell_syntax::{shell_command_invocations, shell_heredocs};
+pub(crate) use git_scope::git_subcommand_index;
+pub use git_scope::{ShellGitPush, shell_git_pushes};
+pub use shell_syntax::{ShellHeredoc, shell_command_invocations, shell_heredocs};
 #[cfg(test)]
 pub(crate) use workspace_contract::is_harness_session_scratchpad;
 pub(super) use build_commands::worker_command_rust_build;
@@ -532,7 +533,7 @@ fn refuse(input: &HookInput, cas_root: Option<&Path>, reason: String, warnings: 
     None
 }
 
-pub(crate) fn record_demoted(input: Option<&HookInput>, cas_root: &Path, reason: &str) {
+pub fn record_demoted(input: Option<&HookInput>, cas_root: &Path, reason: &str) {
     let codes = crate::gates::codes_in(reason);
     let actor = std::env::var("CAS_AGENT_NAME")
         .ok()
@@ -557,7 +558,7 @@ pub(crate) fn record_demoted(input: Option<&HookInput>, cas_root: &Path, reason:
 
 /// The native entry's fail-open answer when the hook cannot run with its stores: the guards
 /// that need none, then the default secret-file patterns (R5).
-pub(crate) fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
+pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
     let output = handle_pre_tool_use(input, None).unwrap_or_else(|_| HookOutput::empty());
     if crate::gates::facts::hook_denial(&output).is_some() {
         return output;

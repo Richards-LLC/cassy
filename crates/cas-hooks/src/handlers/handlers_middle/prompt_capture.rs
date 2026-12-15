@@ -34,7 +34,7 @@ pub(crate) fn is_operator_terminal_prompt(input: &HookInput, prompt: &str) -> bo
 /// cas-8737: a prompt carrying a harness envelope (relayed messages, wakes,
 /// reminders, lifecycle relays) on any line. Shared with the Commander reply
 /// mirror (cas-5c89), so the two agree on what an operator question is.
-pub(crate) fn is_harness_prompt(prompt: &str) -> bool {
+pub fn is_harness_prompt(prompt: &str) -> bool {
     const MACHINE_PREFIXES: &[&str] = &[
         "Another Claude session sent a message:",
         "CAS wake:",

@@ -17,8 +17,7 @@ use cas_mux::SupervisorCli;
 use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
 use tempfile::TempDir;
 
-use crate::handlers::handle_user_prompt_submit;
-use crate::integration;
+use crate::hooks::handlers::handle_user_prompt_submit;
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Task, TaskStatus};
 
@@ -78,9 +77,9 @@ fn cas_7af8_assert_hook_expiry(kind: &str) {
             let hook = input("supervisor");
             let surfaced = if tool_boundary {
                 let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
+                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
             } else {
-                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
+                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
             };
             let contains_body = surfaced.as_deref().is_some_and(|text| text.contains(&body));
             assert_eq!(contains_body, !stale, "{kind} stale={stale} tool_boundary={tool_boundary}: {surfaced:?}");
@@ -124,9 +123,9 @@ fn cas_1485_supervisor_hooks_never_render_a_closed_task_merge_relay() {
         let hook = input("supervisor");
         let surfaced = if tool_boundary {
             let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-            crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
+            crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
         } else {
-            crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
+            crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
         };
         assert!(!surfaced.as_deref().is_some_and(|text| text.contains(&body)), "stale merge action surfaced: {surfaced:?}");
         assert_eq!(store.message_delivery_report(id).unwrap().unwrap().pending_reason, Some(cas_store::PendingReason::SupersededStale));
@@ -181,9 +180,9 @@ fn cas_0660_a_withdrawn_director_merge_alert_is_not_surfaced() {
             let hook = input("supervisor");
             let surfaced = if tool_boundary {
                 let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
+                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
             } else {
-                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
+                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
             };
             // A stamped alert is an unclassified wake: the supervisor gets the
             // one-line pointer naming its handle, not the body (cas-1a8e).
@@ -225,7 +224,7 @@ fn context_of(output: &cas_core::hooks::types::HookOutput) -> String {
 /// non-urgent message sees it at that turn's start.
 #[test]
 fn a_worker_turn_surfaces_a_delivered_non_urgent_message() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -253,7 +252,7 @@ fn a_worker_turn_surfaces_a_delivered_non_urgent_message() {
 /// next had no path to the worker at all.
 #[test]
 fn a_message_arriving_just_after_a_drain_surfaces_at_the_next_turn() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -280,7 +279,7 @@ fn a_message_arriving_just_after_a_drain_surfaces_at_the_next_turn() {
 /// worker has already been shown must never be injected into a later turn.
 #[test]
 fn a_surfaced_message_does_not_repeat_on_the_next_turn() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -306,7 +305,7 @@ fn a_surfaced_message_does_not_repeat_on_the_next_turn() {
 /// consecutive supervisor messages, so surfacing one of them is not a fix.
 #[test]
 fn consecutive_messages_all_surface_in_one_turn() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -328,7 +327,7 @@ fn consecutive_messages_all_surface_in_one_turn() {
 /// The supervisor must surface the same durable mail as a worker.
 #[test]
 fn supervisor_turn_surfaces_queued_mail() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -355,7 +354,7 @@ fn supervisor_turn_surfaces_queued_mail() {
 /// alias too, so the other inbox reader cannot re-inject it on a later turn.
 #[test]
 fn supervisor_turn_writes_receipts_for_every_inbox_alias() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -390,7 +389,7 @@ fn supervisor_turn_writes_receipts_for_every_inbox_alias() {
 
 #[test]
 fn supervisor_turn_without_mail_emits_initial_state_then_stays_quiet() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
     let _store = store_at(&temp);
@@ -405,7 +404,7 @@ fn supervisor_turn_without_mail_emits_initial_state_then_stays_quiet() {
 
 #[test]
 fn supervisor_terminal_input_enters_history_but_harness_envelopes_do_not() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -451,7 +450,7 @@ fn supervisor_terminal_input_enters_history_but_harness_envelopes_do_not() {
 
 #[test]
 fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     let project = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
 
@@ -467,7 +466,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
             ("director", MachinePromptOrigin::DirectorGenerated),
         ] {
             assert_eq!(
-                crate::delivery_provenance::origin_for_source(source),
+                crate::hooks::delivery_provenance::origin_for_source(source),
                 origin
             );
             let rendered = format!(
@@ -478,7 +477,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
                     MachinePromptOrigin::DirectorGenerated => "director-generated",
                 }
             );
-            let payload = integration::prepare_pty_machine_delivery(
+            let payload = crate::ui::factory::daemon::runtime::delivery::prepare_pty_machine_delivery(
                 &cas_root,
                 WORKER,
                 SupervisorCli::Codex,
@@ -494,7 +493,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
                 "agent_role": "worker"
             }))
             .expect("factory machine delivery hook payload must deserialize");
-            crate::handle_hook("UserPromptSubmit", input).unwrap();
+            crate::hooks::handle_hook("UserPromptSubmit", input).unwrap();
         }
 
         let operator: HookInput = serde_json::from_value(serde_json::json!({
@@ -509,7 +508,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
             operator.machine_prompt_provenance.is_none(),
             "absence is the deliberate operator signal"
         );
-        crate::handle_hook("UserPromptSubmit", operator).unwrap();
+        crate::hooks::handle_hook("UserPromptSubmit", operator).unwrap();
     }
 
     let prompt_store = crate::store::open_prompt_store(&cas_root).unwrap();
@@ -533,7 +532,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
 /// drain: another factory session's mail is not this worker's mail.
 #[test]
 fn another_sessions_message_is_not_surfaced() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -557,7 +556,7 @@ fn another_sessions_message_is_not_surfaced() {
 /// injected context. This handler also runs for every solo Claude session.
 #[test]
 fn a_non_factory_session_surfaces_nothing() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     env.remove("CAS_AGENT_ROLE");
     let temp = TempDir::new().unwrap();
@@ -578,7 +577,7 @@ fn a_non_factory_session_surfaces_nothing() {
 /// cas-b8f6: read-first turns recover mail even when UserPromptSubmit is absent.
 #[test]
 fn post_tool_read_recovers_mail_once_without_prompt_hook() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -595,7 +594,7 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
     )
     .unwrap();
     hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
-    let output = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(additional_context),
         ..
@@ -604,7 +603,7 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
         panic!("read-first PostToolUse must surface queued mail");
     };
     assert!(additional_context.contains("recover missing hook mail"));
-    let second = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    let second = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     assert!(second.hook_specific_output.is_none());
     assert_receipted_for_every_alias(&store, &[WORKER.into()]);
 }
@@ -613,7 +612,7 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
 /// mail queued for the turn-start hook instead of receipting it unseen.
 #[test]
 fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     env.set("CAS_HOOK_HARNESS", "agy");
     let temp = TempDir::new().unwrap();
@@ -631,9 +630,9 @@ fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
     )
     .unwrap();
     hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
-    let output = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     assert!(output.hook_specific_output.is_none(), "{output:?}");
-    let at_turn_start = crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(
+    let at_turn_start = crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(
         Some(temp.path()),
         &input("worker"),
     );
@@ -646,7 +645,7 @@ fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
 /// Exact 2.1.265 headless payload shape captured during the live investigation.
 #[test]
 fn captured_265_prompt_payload_reaches_handler_and_records_turn() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     env.set("CAS_ROOT", temp.path());
@@ -662,10 +661,10 @@ fn captured_265_prompt_payload_reaches_handler_and_records_turn() {
         input.prompt_id.as_deref(),
         Some("695ddcaa-d5b2-4d95-9bdd-4f20a4ed0923")
     );
-    let output = crate::handle_hook("UserPromptSubmit", input).unwrap();
+    let output = crate::hooks::handle_hook("UserPromptSubmit", input).unwrap();
     assert!(context_of(&output).contains("captured payload mail"));
     assert_eq!(
-        crate::turn_context::silent_prompt_count(temp.path()),
+        crate::hooks::turn_context::silent_prompt_count(temp.path()),
         0
     );
     assert_eq!(
@@ -678,7 +677,7 @@ fn captured_265_prompt_payload_reaches_handler_and_records_turn() {
 
 #[test]
 fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let project = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
@@ -691,11 +690,11 @@ fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
     hook.cwd = project.path().to_string_lossy().into_owned();
     hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
     hook.prompt_id = Some("first".into());
-    crate::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
     std::fs::write(&transcript, format!("{{\"type\":\"user\",\"sessionId\":\"{}\",\"promptId\":\"second\",\"message\":{{\"content\":\"Investigate stale refs on main\"}}}}\n", hook.session_id)).unwrap();
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Read".into());
-    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(additional_context),
         ..
@@ -708,19 +707,19 @@ fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
         "{additional_context}"
     );
     assert_eq!(
-        crate::turn_context::silent_prompt_count(&cas_root),
+        crate::hooks::turn_context::silent_prompt_count(&cas_root),
         1
     );
-    let repeated = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let repeated = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(repeated.hook_specific_output.is_none());
     assert_eq!(
-        crate::turn_context::silent_prompt_count(&cas_root),
+        crate::hooks::turn_context::silent_prompt_count(&cas_root),
         1
     );
     hook.prompt_id = Some("second".into());
-    crate::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
     assert_eq!(
-        crate::turn_context::silent_prompt_count(&cas_root),
+        crate::hooks::turn_context::silent_prompt_count(&cas_root),
         0
     );
 }
@@ -732,7 +731,7 @@ fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
 /// never replay the message that started the turn.
 #[test]
 fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let project = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
@@ -771,11 +770,11 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
     )
     .unwrap();
     // The normal prompt hook served this turn.
-    crate::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Read".into());
 
-    let quiet = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let quiet = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(
         quiet.hook_specific_output.is_none(),
         "the turn's own injected prompt is never replayed: {:?}",
@@ -788,7 +787,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         .unwrap();
     store.mark_transport_delivered(reply).unwrap();
 
-    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(context),
         ..
@@ -806,7 +805,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
     );
     assert!(!context.contains(turn_prompt), "{context}");
 
-    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(
         again.hook_specific_output.is_none(),
         "a surfaced message is delivered once"
@@ -819,7 +818,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         .unwrap();
     store.mark_transport_delivered(late).unwrap();
     pin_inbox_signal_to_cursor(&cas_root, &hook);
-    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let rendered = serde_json::to_string(&output).unwrap();
     assert_eq!(
         rendered.matches("late: v2 columns are nullable").count(),
@@ -827,7 +826,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         "same-millisecond mail reaches the next tool boundary once: {rendered}"
     );
     pin_inbox_signal_to_cursor(&cas_root, &hook);
-    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(
         again.hook_specific_output.is_none(),
         "an equal signal never re-shows surfaced mail"
@@ -858,7 +857,7 @@ fn store_at_root(cas_root: &std::path::Path) -> SqlitePromptQueueStore {
 
 #[test]
 fn cas_27ad_subagent_post_tool_does_not_consume_parent_mail() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -872,22 +871,22 @@ fn cas_27ad_subagent_post_tool_does_not_consume_parent_mail() {
         } else {
             hook.transcript_path = Some("/tmp/session/subagents/agent-child.jsonl".into());
         }
-        let surfaced = super::super::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(
+        let surfaced = crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(
             Some(temp.path()), &hook, None, &mut cas_store::HOOK_SURFACE_BUDGET_CHARS.clone())
             .and_then(|outcome| outcome.text);
         assert!(surfaced.is_none(), "a child consumed the parent's mail: {surfaced:?}");
-        let output = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+        let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
         let rendered = serde_json::to_string(&output).unwrap();
         assert!(!rendered.contains("parent-only mail"), "{rendered}");
     }
     assert_eq!(store.count_unseen_for_recipient("supervisor", Some(SESSION)).unwrap(), 1);
-    assert!(super::super::handlers_middle::factory_inbox::surface_factory_inbox(
+    assert!(crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(
         Some(temp.path()), &input("supervisor")).unwrap().contains("parent-only mail"));
 }
 
 #[test]
 fn cas_27ad_first_hook_claim_ignores_queue_processing_timestamp() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
@@ -984,7 +983,7 @@ impl<'a> ClaudeTeamsWorkerDouble<'a> {
         let turn = self.prompt_hook_input(prompt);
         let output = handle_user_prompt_submit(&turn, Some(self.cas_root)).unwrap();
         // What `hooks::dispatch` does after a successful prompt hook.
-        crate::turn_context::record_prompt_hook(self.cas_root, &turn);
+        crate::hooks::turn_context::record_prompt_hook(self.cas_root, &turn);
         format!("{prompt}\n{}", output.user_prompt_context().unwrap_or_default())
     }
 
@@ -992,7 +991,7 @@ impl<'a> ClaudeTeamsWorkerDouble<'a> {
     /// failed): the turn counts as served.
     fn start_turn_with_failed_surfacing(&mut self, prompt: &str) -> String {
         let turn = self.prompt_hook_input(prompt);
-        crate::turn_context::record_prompt_hook(self.cas_root, &turn);
+        crate::hooks::turn_context::record_prompt_hook(self.cas_root, &turn);
         format!("{prompt}\n")
     }
 
@@ -1032,7 +1031,7 @@ impl<'a> ClaudeTeamsWorkerDouble<'a> {
     fn tool_call(&mut self) -> String {
         let mut hook = self.hook_input("PostToolUse");
         hook.tool_name = Some("Read".into());
-        match crate::handle_post_tool_use(&hook, Some(self.cas_root))
+        match crate::hooks::handle_post_tool_use(&hook, Some(self.cas_root))
             .unwrap()
             .hook_specific_output
         {
@@ -1055,7 +1054,7 @@ fn claim_for_claude_teams(
     assert!(store.claim_recipient_transport(id, WORKER).unwrap());
     worker
         .teams_inbox
-        .push_back(integration::claude_teams_inbox_text(
+        .push_back(crate::ui::factory::daemon::runtime::delivery::claude_teams_inbox_text(
             &format!("[cas #{id} supervisor-authored 0s first]\n\n{body}"),
             body,
             "supervisor",
@@ -1077,7 +1076,7 @@ fn deliver_to_claude_worker(
         .record_recipient_surfaced(id, WORKER, cas_store::SurfacingSource::TransportClaimed)
         .unwrap();
     store.mark_transport_delivered(id).unwrap();
-    integration::pointer_wake_payload("supervisor", Some(id))
+    crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(id))
 }
 
 /// cas-ad92 reproduction: the wake turn of a Claude worker carried no body.
@@ -1086,7 +1085,7 @@ fn deliver_to_claude_worker(
 /// polled "No unread messages", and got the body a turn later.
 #[test]
 fn a_pointer_wake_turn_carries_the_body_it_names() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1120,7 +1119,7 @@ fn a_pointer_wake_turn_carries_the_body_it_names() {
 /// ids arrived three times (pointer wake, hook body, teammate block).
 #[test]
 fn ct2_p1_one_body_per_message_teams() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1174,7 +1173,7 @@ fn ct2_p1_one_body_per_message_teams() {
 /// repeated.
 #[test]
 fn ct2_p1_wake_text_truthful() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1221,7 +1220,7 @@ const CLAUDE_HOOK_CONTEXT_CAP: usize = 10_000;
 /// the body exactly once.
 #[test]
 fn cas_1f0c_a_body_too_long_for_any_hook_reaches_the_agent_once_in_full() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1261,7 +1260,7 @@ fn cas_1f0c_a_body_too_long_for_any_hook_reaches_the_agent_once_in_full() {
 /// shows it in full.
 #[test]
 fn cas_1f0c_turn_start_receipts_only_the_rows_it_renders_in_full() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1303,7 +1302,7 @@ fn cas_1f0c_turn_start_receipts_only_the_rows_it_renders_in_full() {
 /// once; the Teams pointer that follows says it was already shown.
 #[test]
 fn cas_1f0c_a_pointer_turn_without_its_prompt_hook_gets_the_body_at_its_tool_call() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1339,7 +1338,7 @@ fn cas_1f0c_a_pointer_turn_without_its_prompt_hook_gets_the_body_at_its_tool_cal
 /// the block now says so instead of ending in silence.
 #[test]
 fn cas_1f0c_a_wake_for_a_withdrawn_assignment_says_why_no_body_follows() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1362,7 +1361,7 @@ fn cas_1f0c_a_wake_for_a_withdrawn_assignment_says_why_no_body_follows() {
 /// the row's target (`all_workers`) with the agent's names and never matched.
 #[test]
 fn cas_1f0c_a_pointer_to_a_broadcast_already_shown_says_so() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1384,7 +1383,7 @@ fn cas_1f0c_a_pointer_to_a_broadcast_already_shown_says_so() {
 /// it, and the agent reads the body once.
 #[test]
 fn cas_1f0c_after_the_time_fallback_no_hook_renders_the_row_again() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1420,7 +1419,7 @@ fn cas_1f0c_after_the_time_fallback_no_hook_renders_the_row_again() {
 /// this peer, and the agent reads it exactly once.
 #[test]
 fn cas_1f0c_a_broadcast_pointer_turn_without_a_tool_call_still_delivers_once() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1464,7 +1463,7 @@ fn cas_1f0c_a_broadcast_pointer_turn_without_a_tool_call_still_delivers_once() {
 /// recipient surfaces nothing.
 #[test]
 fn only_a_wake_naming_this_recipients_row_takes_the_claim() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1494,7 +1493,7 @@ fn only_a_wake_naming_this_recipients_row_takes_the_claim() {
 /// boundary after the claim must surface it, once.
 #[test]
 fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5ad() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let project = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
@@ -1516,10 +1515,10 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
         ),
     )
     .unwrap();
-    crate::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Bash".into());
-    assert!(crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
+    assert!(crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
 
     // Mid-turn: the supervisor decides, and the daemon claims the row for
     // the teams transport; its wake is then declined, so nothing else moves.
@@ -1533,7 +1532,7 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
         .unwrap();
     store.record_deferred_inbox(id, 0).unwrap();
 
-    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(context),
         ..
@@ -1545,7 +1544,7 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
     let report = store.message_delivery_report(id).unwrap().unwrap();
     assert_eq!(report.recipient_receipt, Some(cas_store::SurfacingSource::HookSurfaced));
 
-    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(again.hook_specific_output.is_none(), "a surfaced message is delivered once");
 }
 
@@ -1558,7 +1557,7 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
 #[test]
 fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_gh2062() {
     const SUPERVISOR: &str = "loyal-bear-96";
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let project = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
@@ -1577,7 +1576,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
         ),
     )
     .unwrap();
-    crate::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Bash".into());
 
@@ -1588,7 +1587,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
     let id = store.enqueue_with_session(WORKER, SUPERVISOR, blocker, SESSION).unwrap();
     // A tool boundary inside the daemon's claim window sees nothing.
     assert!(store.claim_recipient_transport(id, SUPERVISOR).unwrap());
-    assert!(crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
+    assert!(crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
     // The enqueue's signal predates that drain's cursor.
     std::fs::write(
         cas_root.join("inbox-signal").join(cas_store::inbox_signal_file_name(SUPERVISOR)),
@@ -1601,7 +1600,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
         .park_for_busy_recipient(id, Some("tool call in flight"), chrono::Utc::now() + chrono::Duration::seconds(30))
         .unwrap();
 
-    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse { additional_context: Some(context), .. }) = output.hook_specific_output else {
         panic!("the parked blocker must surface at the supervisor's next tool boundary");
     };
@@ -1615,7 +1614,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
         i64::MAX.to_string(),
     )
     .unwrap();
-    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(!serde_json::to_string(&again).unwrap().contains(blocker), "surfaced once");
 }
 
@@ -1626,7 +1625,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
 /// teams copy of a message never shown gets no such note.
 #[test]
 fn a_teams_copy_of_a_message_already_surfaced_mid_turn_is_marked_as_already_shown_cas_7ce4() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let temp = TempDir::new().unwrap();
     let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1709,7 +1708,7 @@ fn append(path: &std::path::Path, text: &str) {
 }
 
 fn post_tool_context(hook: &HookInput, cas_root: &std::path::Path) -> Option<String> {
-    match crate::handle_post_tool_use(hook, Some(cas_root)).unwrap().hook_specific_output {
+    match crate::hooks::handle_post_tool_use(hook, Some(cas_root)).unwrap().hook_specific_output {
         Some(HookSpecificOutput::PostToolUse { additional_context, .. }) => additional_context,
         _ => None,
     }
@@ -1742,7 +1741,7 @@ impl BusyClaudeWorker {
         append(&self.transcript, &transcript_turn(&self.hook.session_id, prompt_id, at, prompt));
         self.hook.prompt_id = Some(prompt_id.to_string());
         self.hook.hook_event_name = "UserPromptSubmit".into();
-        crate::turn_context::record_prompt_hook(&self.cas_root, &self.hook);
+        crate::hooks::turn_context::record_prompt_hook(&self.cas_root, &self.hook);
         self.hook.hook_event_name = "PostToolUse".into();
         self.hook.tool_name = Some("Bash".into());
     }
@@ -1777,7 +1776,7 @@ impl BusyClaudeWorker {
 /// the rejected design. The next tool boundary must show it, once.
 #[test]
 fn a_decision_to_a_worker_deep_in_a_long_turn_surfaces_at_its_next_tool_call_cas_a1ed() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let mut worker = BusyClaudeWorker::new();
     worker.start_turn(
@@ -1804,7 +1803,7 @@ fn a_decision_to_a_worker_deep_in_a_long_turn_surfaces_at_its_next_tool_call_cas
 /// claims made after that turn began, so neither message ever surfaced.
 #[test]
 fn a_decision_claimed_before_the_current_turn_began_still_surfaces_cas_a1ed() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let mut worker = BusyClaudeWorker::new();
     worker.start_turn("turn-1", chrono::Utc::now() - chrono::Duration::minutes(20), "resume cas-d757");
@@ -1833,7 +1832,7 @@ fn a_decision_claimed_before_the_current_turn_began_still_surfaces_cas_a1ed() {
 /// the row stops looking undelivered.
 #[test]
 fn a_teams_copy_rendered_as_a_turn_is_recorded_and_not_shown_again_cas_a1ed() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let mut worker = BusyClaudeWorker::new();
     worker.start_turn("turn-1", chrono::Utc::now() - chrono::Duration::minutes(10), "resume cas-223f");
@@ -1866,7 +1865,7 @@ fn a_teams_copy_rendered_as_a_turn_is_recorded_and_not_shown_again_cas_a1ed() {
 /// a second time.
 #[test]
 fn a_tool_call_does_not_replay_a_body_being_typed_into_the_pane_cas_a1ed() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let mut worker = BusyClaudeWorker::new();
     worker.start_turn("turn-1", chrono::Utc::now() - chrono::Duration::minutes(25), "resume cas-d757");
@@ -1894,7 +1893,7 @@ fn a_tool_call_does_not_replay_a_body_being_typed_into_the_pane_cas_a1ed() {
 /// repeated inside the polling turn or after the one repeat.
 #[test]
 fn cas_afe0_polled_unacked_repeat_is_a_reference_and_an_acked_one_is_not_repeated() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1948,7 +1947,7 @@ fn cas_afe0_polled_unacked_repeat_is_a_reference_and_an_acked_one_is_not_repeate
 /// polled-but-unacked row once instead.
 #[test]
 fn cas_6ccb_a_teammate_turn_shows_a_polled_unacked_row_at_its_tool_boundary() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -1977,7 +1976,7 @@ fn cas_6ccb_a_teammate_turn_shows_a_polled_unacked_row_at_its_tool_boundary() {
 /// and the next turn do not repeat it.
 #[test]
 fn cas_6ccb_the_repeat_runs_once_per_turn_without_new_mail() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -2004,7 +2003,7 @@ fn cas_6ccb_the_repeat_runs_once_per_turn_without_new_mail() {
 /// message to the sender that implies a reply (`assumed_seen`).
 #[test]
 fn cas_6ccb_a_reply_to_the_sender_ends_the_repeat() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -2029,7 +2028,7 @@ fn cas_6ccb_a_reply_to_the_sender_ends_the_repeat() {
 /// note. Its recovery reference is not also labelled "[already shown]".
 #[test]
 fn cas_6ccb_a_repeat_named_by_the_turn_pointer_gets_one_note() {
-    let mut env = TestEnvGuard::new();
+    let mut env = TestEnvGuard::temp_home();
     worker_env(&mut env);
     let (_temp, cas_root) = teams_member_root();
     let store = store_at_root(&cas_root);
@@ -2039,7 +2038,7 @@ fn cas_6ccb_a_repeat_named_by_the_turn_pointer_gets_one_note() {
     let body = "Ship the dedupe, then close the issue.";
     let id = store.enqueue_with_session("supervisor", WORKER, body, SESSION).unwrap();
     assert!(store.claim_recipient_transport(id, WORKER).unwrap());
-    let wake = integration::pointer_wake_payload("supervisor", Some(id));
+    let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(id));
     // The agent polls the row by the id its pointer named.
     assert_eq!(store.poll_named_for_recipient(WORKER, Some(SESSION), &[id]).unwrap().len(), 1);
 
@@ -2239,7 +2238,7 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
 /// shares, so that drain cannot push the output past the allowance.
 #[test]
 fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
-    use crate::handlers::handlers_middle::factory_inbox::{
+    use crate::hooks::handlers::handlers_middle::factory_inbox::{
         HOOK_MAIL_NOTES_RESERVE_CHARS, surface_factory_inbox_after_tool_result, surface_turn_prompt_rows,
     };
     let mut env = TestEnvGuard::temp_home();
@@ -2269,7 +2268,7 @@ fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
         .collect();
 
     let hook = input("supervisor");
-    let wake = integration::pointer_wake_payload("supervisor", Some(ids[0]));
+    let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(ids[0]));
     let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
     let first = surface_turn_prompt_rows(temp.path(), &hook, &wake, true, None, &mut budget)
         .and_then(|outcome| outcome.text)

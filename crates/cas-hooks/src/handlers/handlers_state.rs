@@ -155,7 +155,7 @@ pub(crate) fn add_interruption_note(task: &mut crate::types::Task, agent_id: &st
 /// PID → session mapping is handled by the daemon via socket events.
 /// The reasonless form, for callers with no harness SessionEnd payload.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn cleanup_agent_leases(
+pub fn cleanup_agent_leases(
     cas_root: &std::path::Path,
     session_id: &str,
 ) -> Option<Vec<String>> {
@@ -339,7 +339,7 @@ pub(crate) fn cleanup_agent_leases_for_end(
 /// Reopen abandoned local work only when its lease history proves ownership.
 /// Peer tasks have no local lease: absence alone cannot distinguish an orphan
 /// from an active task pulled from another machine (GH #1896).
-pub(crate) fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
+pub fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
     let task_store = match open_task_store(cas_root) {
         Ok(store) => store,
         Err(_) => return 0,

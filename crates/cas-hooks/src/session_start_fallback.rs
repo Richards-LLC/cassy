@@ -41,7 +41,7 @@ pub(crate) fn is_custom_claude_supervisor() -> bool {
 /// best-effort startup marker can never suppress all startup context.
 ///
 /// Prunes claim files older than 7 days on each call (best-effort, fail-open).
-pub(crate) fn claim(cas_root: &Path, session_id: &str) -> bool {
+pub fn claim(cas_root: &Path, session_id: &str) -> bool {
     // Prune old claim files (7 days = 604800 seconds) on each claim attempt.
     // Errors are ignored to ensure a failed prune never suppresses the startup marker.
     let _ = prune(cas_root, 7 * 24 * 3600);

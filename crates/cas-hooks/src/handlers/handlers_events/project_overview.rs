@@ -32,7 +32,7 @@ pub struct ProjectOverviewPending {
 const PENDING_FILE: &str = "project-overview-pending.json";
 
 /// Path to the target doc, relative to project root.
-pub(crate) const DOC_PATH: &str = "docs/PRODUCT_OVERVIEW.md";
+pub const DOC_PATH: &str = "docs/PRODUCT_OVERVIEW.md";
 
 /// Stale at or above this change count → `SignificantlyStale`.
 /// Lower than codemap's 10 because schema/layout changes are more impactful.
@@ -596,7 +596,7 @@ pub fn check_freshness(
     check_freshness_at(&super::docs_freshness::Measurement::at(repo_root, &store))
 }
 
-pub(crate) fn check_freshness_at(
+pub fn check_freshness_at(
     measurement: &super::docs_freshness::Measurement,
 ) -> Result<Option<ProjectOverviewStaleness>> {
     let Some(overview) = measurement.read(DOC_PATH) else {

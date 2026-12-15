@@ -161,7 +161,7 @@ pub use cas_workflow::task_ownership;
 pub use cas_delivery::task_simulators;
 pub use cas_delivery::db_branch;
 pub use cas_delivery::deliverable;
-pub mod hooks;
+pub use cas_hooks as hooks;
 pub(crate) use cas_delivery::issue_intake;
 pub use cas_workflow::issue_reconcile;
 pub mod hub;
@@ -242,6 +242,21 @@ mod delivery_app_tests {
     mod qa_seed;
     mod qa_traffic;
     mod theme;
+}
+
+/// Tests that drive `cas_hooks` through this application host.
+#[cfg(test)]
+mod hooks_app_tests {
+    mod codemap;
+    mod context;
+    mod docs_freshness;
+    mod factory_inbox;
+    mod factory_inbox_surfacing;
+    mod fixtures;
+    mod post_tool;
+    mod publication_gate;
+    mod session_hygiene;
+    mod workspace_contract;
 }
 
 /// Tests that drive `cas_workflow` through this application host.

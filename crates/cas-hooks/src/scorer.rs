@@ -78,7 +78,7 @@ impl HybridContextScorer {
 /// `pub(crate)` for the retrieval-eval harness, whose scorer-swap replica calls
 /// this exact function rather than copying it, so an experiment cannot silently
 /// diverge from production on the bonus term.
-pub(crate) fn contextual_overlap_bonus(entry: &Entry, query: &str) -> f32 {
+pub fn contextual_overlap_bonus(entry: &Entry, query: &str) -> f32 {
     const COMMON_CONTEXT_TERMS: &[&str] = &[
         "about", "after", "against", "and", "are", "for", "from", "into", "must", "not", "the",
         "that", "this", "with",

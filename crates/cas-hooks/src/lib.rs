@@ -75,16 +75,16 @@ mod unit_test_process {
 
 mod context;
 mod handoff_updates;
-pub(crate) mod integration;
-pub(crate) mod delivery_provenance;
-pub(crate) mod handlers;
-pub(crate) mod operation_lessons;
+pub mod integration;
+pub mod delivery_provenance;
+pub mod handlers;
+pub mod operation_lessons;
 pub mod scorer;
 pub mod transcript;
-pub(crate) mod session_start_fallback;
+pub mod session_start_fallback;
 pub(crate) mod tool_card;
 pub(crate) mod tool_output_cap;
-pub(crate) mod turn_context;
+pub mod turn_context;
 
 // Re-export types from cas-core
 pub use cas_core::hooks::{
@@ -126,7 +126,9 @@ pub use cas_core::hooks::transcript::{
     get_last_assistant_text, get_recent_assistant_messages,
 };
 
-pub(crate) use context::build_context_with_scope;
+pub use context::build_context_with_scope;
+#[cfg(any(test, feature = "test-support"))]
+pub use context::build_mcp_tools_section;
 
 // Re-export CLI-specific wrappers
 pub use context::{
@@ -173,7 +175,7 @@ pub fn handle_hook(event_name: &str, input: HookInput) -> Result<HookOutput, Mem
     handle_hook_with_root(event_name, input, || find_cas_root().ok())
 }
 
-pub(crate) fn handle_hook_with_root<R: Deref<Target = Path>>(
+pub fn handle_hook_with_root<R: Deref<Target = Path>>(
     event_name: &str,
     mut input: HookInput,
     resolve_root: impl FnOnce() -> Option<R>,

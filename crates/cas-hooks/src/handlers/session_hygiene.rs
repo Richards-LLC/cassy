@@ -706,7 +706,7 @@ const ORPHAN_BANNER_MAX_ENTRIES: usize = 10;
 /// consent to signal processes.
 ///
 /// Returns `None` when there is nothing to report, which is the common case.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn build_session_start_orphan_banner(cas_root: &Path) -> Option<String> {
     build_session_start_orphan_banner_sized(cas_root).map(|b| b.full)
 }
@@ -762,7 +762,7 @@ pub fn build_session_start_managed_conflict_banner_sized(
 
 /// Pure renderer for the stale-reference banner — separated from the ledger
 /// read so tests (and the SessionStart budget test) can drive it directly.
-pub(crate) fn render_stale_reference_banner(
+pub fn render_stale_reference_banner(
     skipped: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> SessionStartBanner {
     let total: usize = skipped.values().map(Vec::len).sum();
@@ -1788,46 +1788,6 @@ mod tests {
         );
 
         assert_eq!(run_git(&checkout, &["rev-parse", "HEAD"]), head);
-    }
-
-    /// cas-b7dd (GH #88): a session starting with a leftover registration from
-    /// a dead session must be told, with the port named and an adopt-or-kill
-    /// instruction — the alternative is inheriting it silently and meeting it
-    /// as EADDRINUSE later.
-    #[test]
-    fn orphan_banner_names_dead_session_leftovers_and_never_kills() {
-        use cas_runtime::process_liveness::pid_alive;
-
-        let temp = tempfile::tempdir().unwrap();
-        let cas_root = temp.path().join(".cas");
-        fs::create_dir_all(&cas_root).unwrap();
-
-        // A registration owned by a session that is not running, whose process
-        // is this test process (so it reads as genuinely live).
-        let self_pid = std::process::id();
-        let id = "srv-banner";
-        integration::host()
-            .register_orphan_server(&cas_root, id, "vite", self_pid, 5173, "session-that-died")
-            .unwrap();
-
-        let banner = build_session_start_orphan_banner(&cas_root)
-            .expect("leftover from a dead session must be surfaced");
-        assert!(banner.contains("vite"), "banner: {banner}");
-        assert!(banner.contains("session-that-died"), "banner: {banner}");
-        assert!(banner.contains("Adopt or kill"), "banner: {banner}");
-        assert!(
-            banner.contains("gc_cleanup"),
-            "the banner must name the reclaim command: {banner}"
-        );
-
-        // Visibility only: the banner must not have signalled anything.
-        assert!(pid_alive(self_pid), "building a banner must never kill");
-        assert!(
-            integration::host()
-                .server_is_registered(&cas_root, id)
-                .unwrap(),
-            "and must never clear records"
-        );
     }
 
     /// cas-20f27 detector 1: staged reports at the `docs/requests/` root are

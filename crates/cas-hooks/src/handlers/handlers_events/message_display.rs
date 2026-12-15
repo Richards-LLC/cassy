@@ -217,7 +217,7 @@ const REDACTION_PLACEHOLDER: &str = "[REDACTED]";
 /// whitespace-delimited word with `[REDACTED]`.
 ///
 /// Returns `(possibly_modified_text, was_modified)`.
-pub(crate) fn redact_secrets(text: String) -> (String, bool) {
+pub fn redact_secrets(text: String) -> (String, bool) {
     let result = redact_secret_tokens(&text);
     let modified = result != text;
     (result, modified)

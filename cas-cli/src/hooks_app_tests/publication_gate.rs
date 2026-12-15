@@ -1,8 +1,7 @@
 //! cas-f6ad (GH #1057): no deliverable share before its epic's verification
 //! passes. Flag, allow and the logged operator override through the real
 //! PreToolUse handler.
-use crate::handlers::handle_pre_tool_use;
-use crate::integration;
+use crate::hooks::handlers::handle_pre_tool_use;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
@@ -21,24 +20,23 @@ fn input(tool: &str, args: Value, cwd: &std::path::Path) -> HookInput {
 
 /// The warning a flagged deliverable share carries; never a block.
 fn flagged(output: HookOutput) -> Option<String> {
-    assert!(!super::blocked(&output), "a demoted guard never blocks");
-    super::warned(&output).contains(&"H-07").then(|| "H-07".to_string())
+    assert!(!crate::test_support::pretool_blocked(&output), "a demoted guard never blocks");
+    crate::test_support::pretool_warned(&output).contains(&"H-07").then(|| "H-07".to_string())
 }
 
 /// Whether a release-note post was held by the post-release watch (G-120), which only warns.
 fn held(output: HookOutput) -> bool {
-    assert!(!super::blocked(&output), "a demoted gate never blocks");
-    super::warned(&output).contains(&"G-120")
+    assert!(!crate::test_support::pretool_blocked(&output), "a demoted gate never blocks");
+    crate::test_support::pretool_warned(&output).contains(&"G-120")
 }
 
 fn focus_epic(env: &mut TestEnvGuard, root: &std::path::Path, epic: &str) {
     let session = "publication-gate-session";
     env.set("CAS_FACTORY_SESSION", session);
-    integration::host()
-        .write_session_metadata(session, 1, Some(epic), root.to_str())
+    super::fixtures::write_session_metadata(session, 1, Some(epic), root.to_str())
         .unwrap();
     assert_eq!(
-        integration::preferred_epic_id_from_session_metadata().as_deref(),
+        crate::ui::factory::preferred_epic_id_from_session_metadata().as_deref(),
         Some(epic)
     );
 }

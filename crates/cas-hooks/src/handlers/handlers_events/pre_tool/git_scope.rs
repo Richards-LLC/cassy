@@ -649,7 +649,7 @@ pub(crate) fn git_subcommand_index(git_words: &[String]) -> Option<usize> {
     git_words.get(operation_index).map(|_| operation_index)
 }
 
-pub(crate) struct ShellGitPush {
+pub struct ShellGitPush {
     /// Where it may run; `None` where the projection lost the directory.
     pub directories: Vec<Option<std::path::PathBuf>>,
     /// The statement's `NAME=value` words before `git`.
@@ -663,7 +663,7 @@ pub(crate) struct ShellGitPush {
 /// Every `git push` in `command`, through the shared shell projection that
 /// follows `cd`, `pushd`/`popd`, subshells, payloads, `eval` and
 /// substitutions. `None` when the line cannot be projected.
-pub(crate) fn shell_git_pushes(command: &str, cwd: &std::path::Path) -> Option<Vec<ShellGitPush>> {
+pub fn shell_git_pushes(command: &str, cwd: &std::path::Path) -> Option<Vec<ShellGitPush>> {
     let unknown = std::ffi::OsStr::new(UNKNOWN_DIRECTORY);
     let mut pushes = Vec::new();
     for context in shell_read_contexts(command, cwd)? {

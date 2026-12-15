@@ -1354,17 +1354,17 @@ pub(super) fn scan_heredoc_header(line: &str, offset: usize, scan: &mut HeredocH
     scan.quote.is_none()
 }
 
-pub(crate) struct ShellHeredoc<'a> {
+pub struct ShellHeredoc<'a> {
     pub(super) header: &'a str,
     pub(super) delimiter: HeredocDelimiter,
     pub(super) only_on_header: bool,
     pub(super) region: std::ops::Range<usize>,
-    pub(crate) text: &'a str,
-    pub(crate) terminated: bool,
+    pub text: &'a str,
+    pub terminated: bool,
 }
 
 impl ShellHeredoc<'_> {
-    pub(crate) fn program(&self) -> Option<String> {
+    pub fn program(&self) -> Option<String> {
         shell_statement_arguments(&self.header[..self.delimiter.operator_start])
             .last()
             .and_then(|words| words.iter().find(|word| !word.contains('=')))
@@ -1372,7 +1372,7 @@ impl ShellHeredoc<'_> {
     }
 }
 
-pub(crate) fn shell_heredocs(command: &str) -> Vec<ShellHeredoc<'_>> {
+pub fn shell_heredocs(command: &str) -> Vec<ShellHeredoc<'_>> {
     let mut scan = HeredocHeaderScan::default();
     let mut bodies = Vec::new();
     let mut header_start = 0;
@@ -1547,7 +1547,7 @@ pub(in super::super) fn shell_invocations(command: &str) -> Vec<(String, Vec<Str
     scan_shell_invocations(command).commands
 }
 
-pub(crate) fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)> {
+pub fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)> {
     let mut scan = ShellInvocationScan {
         arguments_only: true,
         ..Default::default()

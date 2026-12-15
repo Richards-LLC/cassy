@@ -272,8 +272,8 @@ pub(crate) fn truncate_display(s: &str, max_len: usize) -> String {
 mod handlers_session;
 mod handlers_state;
 pub(crate) mod issue_triage;
-pub(crate) mod session_budget;
-pub(crate) mod session_hygiene;
+pub mod session_budget;
+pub mod session_hygiene;
 pub mod session_query;
 
 #[cfg(test)]
@@ -289,22 +289,22 @@ pub(crate) use handlers_session::{
 };
 pub use handlers_session::{generate_session_title_sync, handle_session_end, handle_session_start};
 pub(crate) use handlers_state::{
-    cleanup_agent_leases, cleanup_agent_leases_for_end, cleanup_orphaned_tasks, clear_session_files,
+    cleanup_agent_leases_for_end, clear_session_files,
     current_agent_id, owns_native_subagent,
     detect_significant_activity, extract_activity_entity_id, get_exit_blockers, session_handoff,
     track_session_file,
 };
 pub use handlers_state::{
-    get_session_files, handle_subagent_start, handle_subagent_stop, handle_verifier_spawn_cleanup,
+    cleanup_agent_leases, cleanup_orphaned_tasks, get_session_files, handle_subagent_start, handle_subagent_stop, handle_verifier_spawn_cleanup,
 };
 
 
-pub(crate) mod handlers_middle;
+pub mod handlers_middle;
 #[cfg(test)]
 pub(crate) use handlers_middle::is_file_within_project;
 pub use handlers_middle::{handle_post_tool_use, handle_stop, handle_user_prompt_submit};
 
-pub(crate) mod handlers_events;
+pub mod handlers_events;
 pub use handlers_events::{
     handle_message_display, handle_notification, handle_permission_request, handle_pre_compact,
     handle_pre_tool_use,

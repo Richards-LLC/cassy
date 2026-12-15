@@ -50,7 +50,7 @@ pub(crate) enum DegradationPriority {
 /// 9KB leaves ~1KB of headroom under the harness' observed ~10KB inline cap so
 /// that JSON escaping and the harness' own wrapper cannot push a payload that
 /// passed this gate over the real limit.
-pub(crate) const SESSION_START_BUDGET_BYTES: usize = 9 * 1024;
+pub const SESSION_START_BUDGET_BYTES: usize = 9 * 1024;
 
 /// Minimum share of the budget that must remain for everything other than the
 /// supervisor's own role guidance.
@@ -67,13 +67,13 @@ pub(crate) const SESSION_START_BUDGET_BYTES: usize = 9 * 1024;
 /// (~0.8KB). 2 400 B is that need with a deliberate alarm margin, so the pin
 /// fires while there is still room to act rather than after a section has
 /// already collapsed.
-#[cfg(test)]
-pub(crate) const SESSION_START_GUIDANCE_REMAINDER_FLOOR_BYTES: usize = 2_400;
+#[cfg(any(test, feature = "test-support"))]
+pub const SESSION_START_GUIDANCE_REMAINDER_FLOOR_BYTES: usize = 2_400;
 
 /// Minimum un-compacted payload headroom required by the self-test/doctor
 /// guard. A payload closer than this to the harness boundary is one small
 /// guidance edit away from invoking compaction.
-pub(crate) const SESSION_START_MIN_HEADROOM_BYTES: usize = 512;
+pub const SESSION_START_MIN_HEADROOM_BYTES: usize = 512;
 
 /// Separator between assembled segments (matches the pre-budget assembly).
 const SEP: &str = "\n";
@@ -247,7 +247,7 @@ impl Segment {
 /// Segments keep the order they are added in; `prepend_*` pushes to the front
 /// (used by warnings engineered to land inside the harness' preview window).
 #[derive(Debug, Default)]
-pub(crate) struct SessionContextAssembler {
+pub struct SessionContextAssembler {
     segments: Vec<Segment>,
     budget: Option<usize>,
 }
@@ -262,7 +262,7 @@ impl SessionContextAssembler {
     /// already carries the counts — plus the command that reproduces them. Any
     /// heading not on that list is protected, so a renamed or new section fails
     /// safe (kept in full) rather than being silently summarised.
-    pub(crate) fn new(base: String) -> Self {
+    pub fn new(base: String) -> Self {
         let mut assembler = Self {
             segments: Vec::new(),
             budget: None,
@@ -275,7 +275,7 @@ impl SessionContextAssembler {
 
     /// Override the byte budget for another bounded delivery surface.
     /// Production SessionStart uses [`SESSION_START_BUDGET_BYTES`].
-    pub(crate) fn with_budget(mut self, budget: usize) -> Self {
+    pub fn with_budget(mut self, budget: usize) -> Self {
         self.budget = Some(budget);
         self
     }
@@ -308,7 +308,7 @@ impl SessionContextAssembler {
     }
 
     /// Append a segment that must survive verbatim.
-    pub(crate) fn append_protected(&mut self, text: String) {
+    pub fn append_protected(&mut self, text: String) {
         self.push(
             false,
             text,
@@ -319,7 +319,7 @@ impl SessionContextAssembler {
     }
 
     /// Prepend a safety segment that must survive verbatim.
-    pub(crate) fn prepend_protected(&mut self, text: String) {
+    pub fn prepend_protected(&mut self, text: String) {
         self.push(
             true,
             text,
@@ -431,7 +431,7 @@ impl SessionContextAssembler {
         order
     }
 
-    pub(crate) fn render(self) -> String {
+    pub fn render(self) -> String {
         self.fit().rendered().collect::<Vec<_>>().join(SEP)
     }
 

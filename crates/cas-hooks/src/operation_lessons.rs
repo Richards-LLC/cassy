@@ -124,7 +124,7 @@ pub(crate) fn context_for_tool(cas_root: &Path, input: &HookInput) -> Option<Str
 /// Atomic session-scoped recall dedupe shared by the hook and MCP receipts.
 /// Only IDs are retained; neither memory text nor request contents reach disk.
 /// Missing session identity or an unavailable marker store stays quiet.
-pub(crate) fn claim_session_item(cas_root: &Path, session: &str, id: &str) -> bool {
+pub fn claim_session_item(cas_root: &Path, session: &str, id: &str) -> bool {
     use sha2::{Digest, Sha256};
     if session.trim().is_empty() { return false; }
     let directory = cas_root.join("session-context-fingerprints")

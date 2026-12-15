@@ -214,14 +214,14 @@ const DIGEST_ENTRY_FRAME_CHARS: usize = 14;
 /// operator traffic leads the block with its own label and is never folded;
 /// everything else keeps its delivery order behind it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum InboxLane {
+pub enum InboxLane {
     Operator,
     PeerSupervisor,
     Ordinary,
 }
 
 impl InboxLane {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Operator => "[operator] ",
             Self::PeerSupervisor => "[peer supervisor] ",
@@ -237,7 +237,7 @@ impl InboxLane {
 /// is a peer supervisor. The same stamps the daemon's wake gate reads
 /// (`FactoryDaemon::supervisor_wake_class`), so the label cannot be forged by
 /// spelling a name.
-pub(crate) fn inbox_lane(
+pub fn inbox_lane(
     row: &QueuedPrompt,
     supervisor_ids: &std::collections::HashMap<String, String>,
     own_names: &[String],
@@ -356,7 +356,7 @@ fn recipient_aliases(input: &HookInput) -> Vec<String> {
 /// were empty in one worker session, and a message stayed gated for the whole
 /// turn. A subagent's id is a bare hex string with no `@`; only the
 /// session's own teammate id counts as the parent.
-pub(crate) fn owns_factory_inbox(input: &HookInput) -> bool {
+pub fn owns_factory_inbox(input: &HookInput) -> bool {
     crate::harness_policy::is_factory_agent(input) && !is_child_hook(input)
 }
 
@@ -438,7 +438,7 @@ pub fn surface_factory_inbox(cas_root: Option<&Path>, input: &HookInput) -> Opti
 }
 
 /// The turn a tool-boundary surfacing runs inside, read from the transcript.
-pub(crate) struct CurrentTurn<'a> {
+pub struct CurrentTurn<'a> {
     pub started_at: chrono::DateTime<chrono::Utc>,
     pub prompt: &'a str,
 }
@@ -453,7 +453,7 @@ pub(crate) struct CurrentTurn<'a> {
 /// eligible. Rendered bodies spend `budget` (cas-1f0c). Keep the completion
 /// result so an overflow or failed drain is retried at the next boundary.
 // gate[N-90 notice]: Inbox tool-boundary block
-pub(crate) fn surface_factory_inbox_after_tool_result(
+pub fn surface_factory_inbox_after_tool_result(
     cas_root: Option<&Path>,
     input: &HookInput,
     turn: Option<CurrentTurn<'_>>,
@@ -489,7 +489,7 @@ pub(crate) fn hook_body_budget(reserved: usize) -> usize {
 }
 
 /// cas-1f0c: what one hook surfacing did.
-pub(crate) struct SurfacingOutcome {
+pub struct SurfacingOutcome {
     /// The `[incoming messages]` block, if anything was shown or noted.
     pub text: Option<String>,
     /// Every row the surfacing selected was resolved: shown, withdrawn, or
@@ -564,7 +564,7 @@ enum Surfacing<'a> {
 /// never acknowledged. A turn-start hook already does this for typed turns;
 /// a teammate-message turn has none, and new mail need not have arrived.
 // gate[N-92 notice]: Polled-unacked repeat
-pub(crate) fn surface_polled_unacked(
+pub fn surface_polled_unacked(
     cas_root: &Path,
     input: &HookInput,
     turn_started_at: chrono::DateTime<chrono::Utc>,
@@ -1102,7 +1102,7 @@ fn id_list(ids: &[i64]) -> String {
 ///
 /// Returns the rows recorded, in id order, so a caller can build on them
 /// (cas-1f0c renders pointer-only copies).
-pub(crate) fn record_turn_prompt_envelopes(
+pub fn record_turn_prompt_envelopes(
     cas_root: &Path,
     input: &HookInput,
     prompt: &str,
@@ -1172,7 +1172,7 @@ fn turn_prompt_carries_row(
 /// cas-7ce4: the `[cas #N …]` message ids in a submitted prompt. The daemon
 /// stamps every queued message's body with this envelope, so a teams copy
 /// Claude Code renders as a teammate message names its row.
-pub(crate) fn envelope_ids(prompt: &str) -> Vec<i64> {
+pub fn envelope_ids(prompt: &str) -> Vec<i64> {
     const MARKER: &str = "[cas #";
     let mut ids = Vec::new();
     let mut rest = prompt;
@@ -1241,7 +1241,7 @@ fn already_shown_note(ids: &[i64]) -> Option<String> {
 /// cas-7aca: also a typed supervisor wake line (`wake: … (msg {id}) · state
 /// below`, see [`crate::state_snapshot::wake_line`]).
 /// A named id only selects among rows already addressed to this recipient.
-pub(crate) fn wake_named_ids(prompt: &str) -> Vec<i64> {
+pub fn wake_named_ids(prompt: &str) -> Vec<i64> {
     let mut ids = Vec::new();
     for id in prompt.lines().filter_map(wake_line_id) {
         if !ids.contains(&id) {
@@ -1253,7 +1253,7 @@ pub(crate) fn wake_named_ids(prompt: &str) -> Vec<i64> {
 
 /// cas-7a05: the one anchored wake-line parse. A wake starts its line, after
 /// any paste wrapper; a handle quoted mid-sentence names no wake.
-pub(crate) fn wake_line_id(line: &str) -> Option<i64> {
+pub fn wake_line_id(line: &str) -> Option<i64> {
     let line = line.trim_start().trim_start_matches("\x1b[200~");
     let line = line
         .strip_prefix("<pasted_content")
@@ -1272,8 +1272,8 @@ pub(crate) fn wake_line_id(line: &str) -> Option<i64> {
 /// Pure so the shape is testable without a store. The rendering states the
 /// sender and the message id for every row, because the recipient's only way
 /// to acknowledge or reply is to name that id back.
-#[cfg(test)]
-pub(crate) fn render_surfaced(rows: &[QueuedPrompt]) -> String {
+#[cfg(any(test, feature = "test-support"))]
+pub fn render_surfaced(rows: &[QueuedPrompt]) -> String {
     render_block(&[], rows, &[], None, false, &[]).unwrap_or_default()
 }
 
@@ -1476,21 +1476,6 @@ mod tests {
             "{note}"
         );
         assert!(already_shown_note(&[]).is_none());
-    }
-
-    #[test]
-    fn wake_named_ids_reads_the_daemons_pointer_wake() {
-        let wake = integration::pointer_wake_payload("supervisor", Some(4182255));
-        assert_eq!(wake_named_ids(&wake), vec![4182255]);
-        assert_eq!(wake_named_ids(&format!("{wake}\n  {wake}")), vec![4182255]);
-        let anonymous = integration::pointer_wake_payload("supervisor", None);
-        assert!(wake_named_ids(&anonymous).is_empty());
-        assert!(wake_named_ids("please read CAS wake: message 7 later").is_empty());
-        // cas-7aca: a typed wake line, as Claude wraps a pasted turn.
-        let pasted = "<pasted_content id=\"1\">wake: status from w (msg 77) · state below</pasted_content>";
-        assert_eq!(wake_named_ids(pasted), vec![77]);
-        // cas-7a05: an operator quoting a handle mid-sentence names no wake.
-        assert!(wake_named_ids("it said wake: status from w (msg 9) · state below").is_empty());
     }
 
     #[test]

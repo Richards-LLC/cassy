@@ -1098,43 +1098,6 @@ mod post_tool_wiring_tests {
     }
 
     #[test]
-    fn supervisor_post_tool_use_resets_factory_progress_clock() {
-        let mut env = TestEnvGuard::temp_home();
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        env.set("CAS_FACTORY_SESSION", "post-tool-supervisor");
-        env.set("CAS_AGENT_NAME", "supervisor");
-
-        integration::host()
-            .write_session_metadata(
-                "post-tool-supervisor",
-                std::process::id(),
-                None,
-                Some("/tmp/project"),
-            )
-            .unwrap();
-
-        let input = HookInput {
-            session_id: "post-tool-supervisor-session".to_string(),
-            cwd: "/tmp/project".to_string(),
-            hook_event_name: "PostToolUse".to_string(),
-            tool_name: Some("Read".to_string()),
-            tool_input: Some(json!({ "file_path": "src/lib.rs" })),
-            ..Default::default()
-        };
-        handle_post_tool_use_with_guardrail(&input, Some(&env.home().join(".cas")), |_, _, _| {
-            None
-        })
-        .unwrap();
-
-        assert!(
-            integration::host()
-                .session_has_supervisor_mcp_call("post-tool-supervisor")
-                .unwrap(),
-            "a supervisor Read PostToolUse event must refresh factory progress"
-        );
-    }
-
-    #[test]
     fn post_tool_guardrail_warning_survives_capture_disabled() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(

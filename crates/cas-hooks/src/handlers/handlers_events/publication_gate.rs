@@ -22,13 +22,13 @@ const OVERRIDE_WINDOW_HOURS: i64 = 6;
 /// The note marker an operator's override carries on the epic.
 pub(super) const OVERRIDE_MARKER: &str = "PUBLICATION OVERRIDE:";
 
-#[cfg(test)]
-pub(crate) fn denial(tool: &str, input: Option<&Value>, cas_root: Option<&Path>) -> Option<String> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn denial(tool: &str, input: Option<&Value>, cas_root: Option<&Path>) -> Option<String> {
     denial_with_overrides(tool, input, cas_root, &mut Vec::new())
 }
 
 // gate-audit[recent_override]: bypass H-07 A recorded operator publication override authorizes this otherwise-held deliverable post.
-pub(crate) fn denial_with_overrides(tool: &str, input: Option<&Value>, cas_root: Option<&Path>, accepted_override_codes: &mut Vec<&'static str>) -> Option<String> {
+pub fn denial_with_overrides(tool: &str, input: Option<&Value>, cas_root: Option<&Path>, accepted_override_codes: &mut Vec<&'static str>) -> Option<String> {
     let posts = violet_posts(tool, input);
     if let Some(root) = cas_root
         && let Some(reason) = post_release_denial(&posts, root, accepted_override_codes)
@@ -299,7 +299,7 @@ fn post_release_denial(posts: &[Value], root: &Path, accepted_override_codes: &m
 }
 
 /// Rubric headings identify announcements; a shared channel alone never does.
-pub(crate) fn release_notes_post(post: &Value) -> bool {
+pub fn release_notes_post(post: &Value) -> bool {
     if post.get("release_notes").and_then(Value::as_bool) == Some(true) {
         return true;
     }
@@ -336,6 +336,6 @@ pub(crate) fn release_notes_post(post: &Value) -> bool {
 }
 
 /// CLI text announcements run only this family; deliverable checks stay exempt.
-pub(crate) fn post_release_post_denial(post: &Value, root: Option<&Path>, accepted_override_codes: &mut Vec<&'static str>) -> Option<String> {
+pub fn post_release_post_denial(post: &Value, root: Option<&Path>, accepted_override_codes: &mut Vec<&'static str>) -> Option<String> {
     post_release_denial(std::slice::from_ref(post), root?, accepted_override_codes)
 }

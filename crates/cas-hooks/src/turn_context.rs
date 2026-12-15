@@ -97,7 +97,7 @@ fn remember_recent(keys: &mut Vec<String>, key: &str) {
 }
 
 /// Successful normal hooks mark that same prompt as delivered.
-pub(crate) fn record_prompt_hook(root: &Path, input: &HookInput) {
+pub fn record_prompt_hook(root: &Path, input: &HookInput) {
     if crate::internal_llm::is_internal_invocation() {
         return;
     }
@@ -321,7 +321,7 @@ fn turn_start_line(line: &[u8], session: &str) -> Option<TranscriptTurn> {
 /// enqueued; inbox receipts are atomic and shared with UserPromptSubmit, so a
 /// row surfaces once. Turn tracking runs once per turn, and only when the
 /// normal prompt hook did not serve the turn.
-pub(crate) fn fallback_context(root: &Path, input: &HookInput) -> Option<String> {
+pub fn fallback_context(root: &Path, input: &HookInput) -> Option<String> {
     fallback_context_within(root, input, 0)
 }
 
@@ -473,7 +473,7 @@ pub(crate) fn fallback_context_within(
 
 /// Recent observed misses only: never infer silence from absent attribution
 /// rows (supervisors intentionally omit them). Expire stopped sessions after a day.
-pub(crate) fn silent_prompt_count(root: &Path) -> u64 {
+pub fn silent_prompt_count(root: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(root.join("turn-context")) else {
         return 0;
     };

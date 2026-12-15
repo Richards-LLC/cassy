@@ -32,7 +32,7 @@ fn envelope_dir(cas_root: &Path) -> PathBuf {
 }
 
 /// Classify a delivery source without looking at the delivered display text.
-pub(crate) fn origin_for_source(source: &str) -> MachinePromptOrigin {
+pub fn origin_for_source(source: &str) -> MachinePromptOrigin {
     if source.eq_ignore_ascii_case("director") {
         MachinePromptOrigin::DirectorGenerated
     } else if source.starts_with("lifecycle-wake:") {
@@ -48,7 +48,7 @@ pub(crate) fn origin_for_source(source: &str) -> MachinePromptOrigin {
 /// A random nonce makes identical payloads independently consumable. A crashed
 /// turn leaves at most a short-lived envelope, then expiry prevents a later
 /// operator prompt with the same text from being classified as a relay.
-pub(crate) fn register(
+pub fn register(
     cas_root: &Path,
     recipient: &str,
     payload: &str,
@@ -95,7 +95,7 @@ pub(crate) fn register(
 /// Consume exactly one envelope for `payload`, if the delivery authority made
 /// it. `remove_file` is the compare-and-consume step: concurrent or repeated
 /// hook calls cannot both receive the same provenance.
-pub(crate) fn consume(
+pub fn consume(
     cas_root: &Path,
     recipient: &str,
     payload: &str,

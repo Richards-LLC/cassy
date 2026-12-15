@@ -525,7 +525,7 @@ pub(crate) fn emit_worker_final_git_state(
         None => "dirty-unknown",
     };
     // cas-2879: "pushed" only when every HEAD commit is on the remote ref.
-    let pushed_tag = gs.push_state_label();
+    let pushed_tag = &gs.push_state_label;
     let summary = format!(
         "checkpoint git-state: {} @ {} [{}] {} ahead:{} behind:{} PR: {}",
         gs.branch,
@@ -551,8 +551,8 @@ pub(crate) fn emit_worker_final_git_state(
         "dirty": gs.dirty,
         "stash_count": gs.stash_count,
         "pushed_ref": gs.pushed_ref,
-        "unpushed_commits": gs.upstream.map(|(ahead, _)| ahead),
-        "pr_url": gs.pr_url.to_string(),
+        "unpushed_commits": gs.unpushed_commits,
+        "pr_url": gs.pr_url,
     });
 
     let event = Event::new(
@@ -737,10 +737,10 @@ mod tests_b3 {
     }
 
     /// AC2 (cas-5c0a): WorkerGitStatus is pub(crate) from factory_ops — reuse contract.
-    /// This is a compile-time assertion; if it compiles, the contract holds.
+    /// Compile-time assertion that the hook owns its checkpoint projection.
     #[test]
-    fn worker_git_status_struct_is_pub_crate_from_factory_ops() {
-        use crate::hooks::integration::{WorkerGitStatus, WorkerPrUrl};
+    fn worker_git_status_exposes_checkpoint_fields() {
+        use crate::hooks::integration::WorkerGitStatus;
         // Constructing it proves visibility — no runtime behavior needed.
         let _ = WorkerGitStatus {
             branch: "factory/x".to_string(),
@@ -751,10 +751,9 @@ mod tests_b3 {
             dirty: Some(false),
             stash_count: Some(0),
             pushed_ref: "none".to_string(),
-            upstream: None,
-            delivery: None,
-            pr_url: WorkerPrUrl::None,
-            is_shared_checkout: false,
+            unpushed_commits: None,
+            push_state_label: "[not pushed]".to_string(),
+            pr_url: "none".to_string(),
         };
     }
 }

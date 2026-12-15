@@ -157,7 +157,7 @@ pub fn handle_session_start(
                 cc_pid,
                 clone_path: clone_path.clone(),
             };
-            match send_event(cas_root, &event) {
+            match send_event(cas_root, event) {
                 Ok(_) => eprintln!(
                     "cas: Notified daemon of session start (pid: {}, role: {:?})",
                     cc_pid,
@@ -1740,7 +1740,7 @@ pub fn handle_session_end(
             session_id: input.session_id.clone(),
             cc_pid: Some(cc_pid),
         };
-        if send_event(cas_root, &event).is_ok() {
+        if send_event(cas_root, event).is_ok() {
             eprintln!("cas: Notified daemon of session end");
         }
     }

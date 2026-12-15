@@ -82,8 +82,10 @@ fn assignment_is_stale_for_recipient(
 /// is the same decision for the hook, which would otherwise render the queued
 /// text under its original heading. Anything it cannot read stays surfaced.
 fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, row: &QueuedPrompt) -> bool {
-    use crate::hooks::integration::{DIRECTOR_AGENT_NAME, director_merge_alert_task_id};
-    if row.origin != Some(cas_store::QueueOrigin::Daemon) || row.source != DIRECTOR_AGENT_NAME {
+    use crate::hooks::integration::director_merge_alert_task_id;
+    if row.origin != Some(cas_store::QueueOrigin::Daemon)
+        || row.source != integration::host().director_agent_name()
+    {
         return false;
     }
     let Some(task_id) = director_merge_alert_task_id(&row.target, &row.prompt) else {
@@ -126,11 +128,8 @@ fn preserve_body(row: &QueuedPrompt) -> bool {
         || row.operator.is_some()
         || matches!(row.origin, Some(cas_store::QueueOrigin::PairedDevice { .. }))
         || row.prompt.contains("<cas-assignment ")
-        || matches!(
-            row.source.as_str(),
-            integration::SUPERVISOR_STARTUP_SOURCE
-                | crate::supervisor_auto_clear::SOURCE
-        )
+        || row.source == integration::host().supervisor_startup_source()
+        || row.source == crate::supervisor_auto_clear::SOURCE
         || crate::state_snapshot::fired_reminder(row)
 }
 

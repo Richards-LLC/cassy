@@ -23,7 +23,12 @@ use super::{
     SessionCatalog, SessionReadModel,
     TransportSecurity, ViewerRecvError, required_scope,
 };
-use crate::ui::factory::{ClientMessage, DaemonMessage, MessageAttribution, valid_session_name};
+use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use crate::hub::factory_wire::{ClientMessage, DaemonMessage, MessageAttribution};
+
+fn valid_session_name(name: &str) -> bool {
+    Application::valid_session_name(name)
+}
 
 #[path = "composer_upload.rs"]
 mod composer_upload;
@@ -1770,7 +1775,7 @@ async fn handle_client_message(
         let detail = Some(serde_json::json!({"client_ref": client_ref, "confirmed": confirmed}).to_string());
         // A refused unconfirmed command must leave a denied row, not a
         // dangling "requested" with no outcome.
-        if command.needs_confirmation() && !*confirmed {
+        if Application::needs_confirmation(*command) && !*confirmed {
             store.audit_operation(context, "denied", &action, scope, session, detail, now)?;
             anyhow::bail!("This command needs confirmation.");
         }
@@ -2084,7 +2089,7 @@ pub(crate) fn admit_correlated_daemon_frame(
         if context.device_id != receipt.device_id { return false; }
         if pending.get(&(session.to_owned(), receipt.client_ref.clone())) != Some(&PendingRefKind::SupervisorCommand) { return false; }
         let detail = serde_json::json!({"client_ref": receipt.client_ref, "command": receipt.command, "phase": receipt.phase}).to_string();
-        if store.audit_operation(context, receipt.phase.audit_outcome(), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
+        if store.audit_operation(context, Application::audit_outcome(&receipt.phase), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
     }
     match correlate_daemon_frame(pending, session, bytes) {
         Correlation::Refused => false,
@@ -2854,7 +2859,7 @@ mod catalog_visibility_tests {
         crashed.liveness = super::super::DaemonLiveness::StaleMetadata;
         let mut ended = live.clone();
         ended.name = "ended".into();
-        ended.ended = Some(crate::ui::factory::SessionEndOutcome {
+        ended.ended = Some(crate::hub::factory_wire::SessionEndOutcome {
             at: "2026-11-01T10:00:00Z".into(), reason: "exit".into(),
             workers_stopped: vec![], orphans: vec![], unverified: vec![],
             worker_states: vec![],

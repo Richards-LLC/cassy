@@ -14,7 +14,8 @@ use super::{
     DaemonExitEvidenceStore, DaemonIdentity, MachineEventBus, ProxyFrame, ProxyFrameKind,
     SessionMultiplexer, ViewerReceiver,
 };
-use crate::ui::factory::{
+use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use crate::hub::factory_wire::{
     COMMANDER_REPLAY_BYTES_PER_PANE, ClientMessage, DaemonMessage, PaneKind, ProtocolCapability,
 };
 
@@ -252,12 +253,12 @@ type UpstreamSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::Mayb
 async fn connect_upstream(session: &str, port: u16, hub_root: Option<&std::path::Path>) -> Result<UpstreamSocket> {
     // cas-ca22: present the daemon's relay token, so this connection alone
     // may carry the operator_verified attribution the hub sets.
-    let mut token = hub_root.and_then(|root| crate::ui::factory::relay_token::read(root, session));
+    let mut token = hub_root.and_then(|root| Application::relay_token(root, session));
     if token.is_none() {
         tracing::warn!(session, "cas-ca22: no relay token for this daemon; its Commander messages will be stored unverified");
     }
     for retry in [false, true] {
-        let request = crate::ui::factory::relay_token::upstream_request(port, token.as_deref())?;
+        let request = Application::upstream_request(port, token.as_deref())?;
         let config = WebSocketConfig {
             max_message_size: Some(COMMANDER_LEGACY_UPSTREAM_MAX_MESSAGE_BYTES),
             max_frame_size: Some(COMMANDER_LEGACY_UPSTREAM_MAX_MESSAGE_BYTES),
@@ -267,7 +268,7 @@ async fn connect_upstream(session: &str, port: u16, hub_root: Option<&std::path:
             Ok((socket, _)) => return Ok(socket),
             Err(error) => {
                 if !retry && matches!(&error, tokio_tungstenite::tungstenite::Error::Http(response) if response.status() == 401) {
-                    let current = hub_root.and_then(|root| crate::ui::factory::relay_token::read(root, session));
+                    let current = hub_root.and_then(|root| Application::relay_token(root, session));
                     if current.is_some() && current != token {
                         // Reexec can rotate between our read and its accept.
                         // Keep this upstream's queued controls while retrying.
@@ -460,7 +461,7 @@ async fn run_upstream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::factory::{PaneInfo, PaneKind, SessionState};
+    use crate::hub::factory_wire::{PaneInfo, PaneKind, SessionState};
 
     /// Reexec can rotate the daemon token after the hub reads it but before
     /// the inherited listener accepts the handshake (cas-ef33).
@@ -533,7 +534,7 @@ mod tests {
                         rows: 40,
                     },
                     scrollback: None,
-                    protocol_version: crate::ui::factory::PROTOCOL_VERSION,
+                    protocol_version: crate::hub::factory_wire::PROTOCOL_VERSION,
                     capabilities: crate::ui::factory::daemon_capabilities(),
                     pane_bootstrap: vec![],
                     supervisor_commands: Vec::new(),
@@ -712,7 +713,7 @@ mod tests {
             )])),
             protocol_version: 3,
             capabilities: vec![ProtocolCapability::AuthoritativePaneKeyframes],
-            pane_bootstrap: vec![crate::ui::factory::PaneBootstrap {
+            pane_bootstrap: vec![crate::hub::factory_wire::PaneBootstrap {
                 pane_id: "supervisor".into(),
                 epoch: 42,
                 cols: 80,

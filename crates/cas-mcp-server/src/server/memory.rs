@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 const IDLE: Duration = Duration::from_secs(30);
 static CALLS: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
 
-pub(crate) fn configure_allocator() {
+pub fn configure_allocator() {
     // Do this before Tokio starts its workers: the cap cannot remove arenas
     // already created. Two arenas retain allocator concurrency without a
     // separate high-water footprint for every CPU on a large factory host.

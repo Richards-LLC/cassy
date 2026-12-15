@@ -375,7 +375,7 @@ fn blocker_note_entries(notes: &str) -> Vec<(String, String)> {
 }
 
 /// Read the hold that controls whether dependency auto-unblock may reopen a task.
-pub(crate) fn read(
+pub fn read(
     task_store: &dyn TaskStore,
     task_id: &str,
 ) -> Result<Option<TaskBlockedHold>, String> {

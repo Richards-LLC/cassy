@@ -1,6 +1,6 @@
-pub(crate) mod usage_limits;
+pub mod usage_limits;
 mod spawn_names;
-pub(crate) mod ui_hooks;
+pub mod ui_hooks;
 use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
 use crate::factory_target_cache::missing_gitdir_checkouts;
 use crate::factory_auth_health::{codex_home_path, installed_codex_version, resolve_lane_account_models};
@@ -17,19 +17,19 @@ use cas_factory::routing::{
 };
 
 mod account_preflight;
-mod worker_spec;
-mod shutdown_safety;
+pub mod worker_spec;
+pub mod shutdown_safety;
 mod spawn_specs;
 mod lifecycle_helpers;
 mod gc_report;
-mod process_cleanup;
+pub mod process_cleanup;
 mod worker_sync;
 mod worker_activity;
-mod transcripts;
-pub(crate) mod transcript_evidence;
-mod liveness_rows;
+pub mod transcripts;
+pub mod transcript_evidence;
+pub mod liveness_rows;
 mod context_tracking;
-mod worker_git;
+pub mod worker_git;
 mod lifecycle_ops;
 mod worker_status_ops;
 mod sync_gc_ops;

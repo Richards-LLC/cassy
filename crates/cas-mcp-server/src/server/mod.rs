@@ -31,7 +31,7 @@ use crate::daemon::{ActivityTracker, EmbeddedDaemon, EmbeddedDaemonStatus};
 /// `ServerInternal`, but never on an identity first established by a public
 /// registration tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AgentIdentitySource {
+pub enum AgentIdentitySource {
     ServerInternal,
     PublicRegistration,
 }
@@ -49,11 +49,11 @@ pub(crate) enum AgentIdentitySource {
 #[derive(Clone)]
 pub struct CasCore {
     /// Project Cassy directory (./.cas/)
-    pub(crate) cas_root: PathBuf,
+    pub cas_root: PathBuf,
     /// Activity tracker for idle detection
     pub(crate) activity: Option<Arc<ActivityTracker>>,
     /// Reference to the embedded daemon (if running)
-    pub(crate) daemon: Option<Arc<EmbeddedDaemon>>,
+    pub daemon: Option<Arc<EmbeddedDaemon>>,
     /// Agent ID for multi-agent coordination (lazily initialized on first tool call)
     pub(crate) agent_id: OnceLock<Option<String>>,
     /// Server-side provenance for `agent_id`; absent is always non-authoritative.
@@ -103,7 +103,7 @@ impl CasCore {
         core
     }
 
-    pub(crate) fn bind_agent_identity(
+    pub fn bind_agent_identity(
         &self,
         agent_id: String,
         source: AgentIdentitySource,
@@ -232,7 +232,7 @@ impl CasCore {
     }
 
     /// Get task store (cached)
-    pub(crate) fn open_task_store(&self) -> Result<Arc<dyn TaskStore>, McpError> {
+    pub fn open_task_store(&self) -> Result<Arc<dyn TaskStore>, McpError> {
         Self::cached_or_init(&self.cached_task_store, || {
             open_task_store(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -265,7 +265,7 @@ impl CasCore {
     }
 
     /// Get agent store (cached)
-    pub(crate) fn open_agent_store(&self) -> Result<Arc<dyn AgentStore>, McpError> {
+    pub fn open_agent_store(&self) -> Result<Arc<dyn AgentStore>, McpError> {
         Self::cached_or_init(&self.cached_agent_store, || {
             open_agent_store_with_review(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -287,7 +287,7 @@ impl CasCore {
     }
 
     /// Get worktree store (cached)
-    pub(crate) fn open_worktree_store(&self) -> Result<Arc<dyn WorktreeStore>, McpError> {
+    pub fn open_worktree_store(&self) -> Result<Arc<dyn WorktreeStore>, McpError> {
         Self::cached_or_init(&self.cached_worktree_store, || {
             open_worktree_store(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -491,7 +491,7 @@ impl CasCore {
     /// 4. Auto-register with that session_id
     ///
     /// This ensures agents are always registered and active without requiring explicit registration calls.
-    pub(crate) fn get_agent_id(&self) -> Result<String, McpError> {
+    pub fn get_agent_id(&self) -> Result<String, McpError> {
         // Fast path: already registered - check status and revive if needed
         if let Some(Some(id)) = self.agent_id.get() {
             debug!(agent_id = %id, "Using cached agent id");
@@ -576,7 +576,7 @@ impl CasCore {
     /// Resolve the authenticated Cassy session without registering or reviving
     /// it. Security-sensitive proof submission uses this read-only variant so
     /// a dead or unknown caller can be rejected before any durable mutation.
-    pub(crate) fn get_registered_agent_id_read_only(&self) -> Result<String, McpError> {
+    pub fn get_registered_agent_id_read_only(&self) -> Result<String, McpError> {
         let id = self.resolve_registered_agent_id_read_only()?;
         let _ = self.agent_id.set(Some(id.clone()));
         Ok(id)
@@ -648,7 +648,7 @@ impl CasCore {
     /// Ensure agent is active, reviving if necessary
     ///
     /// Called from get_agent_id() to auto-revive stale/shutdown agents on MCP tool use.
-    pub(crate) fn ensure_agent_active(&self, agent_id: &str) -> Result<(), McpError> {
+    pub fn ensure_agent_active(&self, agent_id: &str) -> Result<(), McpError> {
         let agent_store = self.open_agent_store()?;
 
         match agent_store.get(agent_id) {
@@ -771,7 +771,7 @@ impl CasCore {
     ///
     /// This server-internal path may bind an already server-created identity.
     /// Environment is accepted only as a non-privileged Worker bootstrap hint.
-    pub(crate) fn register_agent(
+    pub fn register_agent(
         &self,
         session_id: String,
         name: String,
@@ -1129,13 +1129,13 @@ impl CasCore {
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-pub(crate) mod memory;
+pub mod memory;
 pub mod parent_watchdog;
 mod pre_initialize_guard;
 mod prompts;
 mod resources;
-mod runtime;
-mod front;
+pub mod runtime;
+pub mod front;
 #[cfg(unix)]
 mod backend;
 #[cfg(unix)]

@@ -12,10 +12,10 @@
 use cas_types::{Task, TaskType};
 
 /// A supervisor's label that keeps a verifier on an otherwise Tier 0 delivery.
-pub(crate) const FORCE_VERIFIER_LABEL: &str = "force-verifier";
+pub const FORCE_VERIFIER_LABEL: &str = "force-verifier";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum VerificationTier {
+pub enum VerificationTier {
     Mechanical,
     Standard,
     Adversarial,
@@ -155,7 +155,7 @@ pub(crate) fn tier_for_paths(paths: &[String]) -> Option<(VerificationTier, Stri
 /// current target: nothing the target changed since is charged to it.
 /// cas-bc15: request_changes retires the anchor; the latest retired one is
 /// still the delivery a release verdict names.
-pub(crate) fn tier_for_delivery(task: &Task, repo: &std::path::Path) -> Option<TierDecision> {
+pub fn tier_for_delivery(task: &Task, repo: &std::path::Path) -> Option<TierDecision> {
     if task.task_type == TaskType::Epic {
         return None;
     }

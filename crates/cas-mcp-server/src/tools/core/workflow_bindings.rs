@@ -28,7 +28,7 @@ pub(super) fn run_harness(
 }
 
 #[cfg(unix)]
-pub(super) fn request_verifier(session: &str, dispatch: &str) -> Result<(), LaunchError> {
+pub fn request_verifier(session: &str, dispatch: &str) -> Result<(), LaunchError> {
     crate::host::host().request_verifier(session, dispatch)
 }
 

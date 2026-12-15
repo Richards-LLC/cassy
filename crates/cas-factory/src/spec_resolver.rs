@@ -808,7 +808,7 @@ fn apply_codex_fallback_with(
 
 /// Loose heuristic for "does this model name belong to the Claude family",
 /// mirroring the existing `is_frontier_model` substring-match convention in
-/// `cas-cli/src/mcp/tools/service/factory_ops.rs` rather than inventing a
+/// `crates/cas-mcp-server/src/tools/service/factory_ops.rs` rather than inventing a
 /// stricter parser — model catalogs change too often for an exhaustive
 /// allowlist to stay accurate, and a false negative here only costs an
 /// unnecessary fallback to `default_model`, not a broken spawn.

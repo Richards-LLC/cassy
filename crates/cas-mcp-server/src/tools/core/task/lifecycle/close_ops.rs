@@ -1,6 +1,6 @@
 use crate::delivery_identity::{ContentBoundary, DeliveryIdentity};
 use crate::tools::core::task::audit;
-pub(crate) mod gate_text;
+pub mod gate_text;
 mod loaded_proof;
 mod registry_upkeep;
 mod report_quality;
@@ -22,7 +22,7 @@ mod rule_references;
 mod added_comments;
 mod added_sleeps;
 mod dead_code;
-pub(crate) use super::qa_dispatch::freshest_target_ref;
+pub use super::qa_dispatch::freshest_target_ref;
 mod epic_verdict_cache;
 mod receipt_scope;
 mod doc_fragment_gate;
@@ -193,13 +193,9 @@ use close_diff_stat::{
     resolve_epic_close_anchor, TaskAttributedDiffStat,
 };
 pub(crate) use close_diff_stat::{get_worker_diff_stat, preferred_diff_target_ref_for_delivery};
-mod commit_receipt_gate;
-pub(crate) use commit_receipt_gate::{
-    check_zero_commit_close, commit_is_merged_into_parent, find_squash_tree_match,
-    observed_merged_delivery_tip, resolve_task_commit_receipt_sha,
-    resolve_task_commit_receipt_window, TaskCommitReceiptWindow, validate_task_commit_receipt,
-    ZeroCommitCloseOutcome,
-};
+pub mod commit_receipt_gate;
+pub use commit_receipt_gate::TaskCommitReceiptWindow;
+pub(crate) use commit_receipt_gate::{check_zero_commit_close, commit_is_merged_into_parent, find_squash_tree_match, observed_merged_delivery_tip, resolve_task_commit_receipt_sha, resolve_task_commit_receipt_window, validate_task_commit_receipt, ZeroCommitCloseOutcome};
 use commit_receipt_gate::{
     advance_clean_epic_after_child_integration, append_close_decision_note,
     append_close_decision_note_detached, CloseNoteTracker, COMMIT_RECEIPT_CLOCK_SKEW_SECS,
@@ -210,7 +206,7 @@ use commit_receipt_gate::{
 };
 #[cfg(test)]
 use commit_receipt_gate::{delivery_is_proven_on_parent, remote_epic_contains_integration};
-mod epic_branch_status;
+pub mod epic_branch_status;
 pub(crate) use epic_branch_status::{
     CheckedRefRead, collect_epic_ancestry_merges, collect_epic_branch_statuses_with_options,
     commit_landed, commit_time, EPIC_CLOSE_GATE_BUDGET, EPIC_STATUS_BUDGET, EpicChildBranchStatus,
@@ -223,11 +219,10 @@ use epic_branch_status::{
     reanchored_delivery_content_in_parent, ReanchoredDeliveryContent,
 };
 use epic_branch_status::{child_delivery_target, EpicGitSnapshot};
+#[cfg(any(test, feature = "test-support"))]
+pub use epic_branch_status::collect_epic_branch_statuses;
 #[cfg(test)]
-pub(crate) use epic_branch_status::{
-    collect_epic_branch_statuses, forget_commit_facts, render_epic_status_report,
-    render_epic_status_report_with_stack,
-};
+pub(crate) use epic_branch_status::{forget_commit_facts, render_epic_status_report, render_epic_status_report_with_stack};
 mod epic_close_gate;
 pub(crate) use epic_close_gate::{
     branch_content_direction, BranchContentDirection, run_epic_close_merge_gate,
@@ -250,14 +245,9 @@ pub(crate) use pushed_receipt::{
     validate_pushed_task_receipt,
 };
 use pushed_receipt::parked_anchor_advance_with_target_is_attributable;
-mod content_presence;
-pub(crate) use content_presence::{
-    delivery_content_presence_from_base_on_target_for_task, delivery_content_presence_in_parent,
-    delivery_content_presence_on_target, delivery_content_presence_on_target_for_task,
-    DeliveryContentPresence, prewalk_task_deliveries, release_delivery_has_source,
-    release_dropped_path_reverted, release_generated_output, squash_text_paths_survive,
-    TaskDeliveryRange,
-};
+pub mod content_presence;
+pub use content_presence::{DeliveryContentPresence, TaskDeliveryRange};
+pub(crate) use content_presence::{delivery_content_presence_from_base_on_target_for_task, delivery_content_presence_in_parent, delivery_content_presence_on_target, delivery_content_presence_on_target_for_task, prewalk_task_deliveries, release_delivery_has_source, release_dropped_path_reverted, release_generated_output, squash_text_paths_survive};
 use content_presence::{
     commit_changes_path, delivered_patch_stands_on_target,
     delivery_content_presence_in_parent_for_paths, delivery_content_presence_on_target_for_paths,

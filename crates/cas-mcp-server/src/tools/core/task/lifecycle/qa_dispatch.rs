@@ -25,7 +25,7 @@ fn is_ancestor(repo: &Path, commit: &str, target: &str) -> bool {
 /// CI-only delivery user-facing. The close gate reads origin the same way
 /// (`live_target_ref`); a local target ahead of origin (merged here, not yet
 /// pushed) is kept, so neither side's newer history is lost.
-pub(crate) fn freshest_target_ref(repo: &Path, target_branch: &str) -> String {
+pub fn freshest_target_ref(repo: &Path, target_branch: &str) -> String {
     let origin = format!("origin/{target_branch}");
     let Some(origin_sha) = super::close_ops::resolve_branch_sha(repo, &origin) else {
         return target_branch.to_string();

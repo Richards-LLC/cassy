@@ -3,8 +3,8 @@
 //! These structs define the JSON schema for MCP tool parameters.
 //! Some fields are defined for schema completeness but may not be read directly.
 
-mod agent;
-mod common;
+pub mod agent;
+pub mod common;
 mod defaults;
 mod fixy;
 mod looping;
@@ -12,11 +12,11 @@ mod memory;
 mod rules_skills;
 mod search;
 mod system;
-mod task;
+pub mod task;
 #[cfg(test)]
 mod tests;
 mod updates;
-mod verification;
+pub mod verification;
 mod worktree;
 
 pub use agent::*;

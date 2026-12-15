@@ -41,7 +41,7 @@ pub(crate) fn explicit_base_note(target_branch: Option<&str>, lane: &str) -> Str
 
 /// Retain the originating host with the lane, not its host-local path or
 /// current owner (which may already have moved to a peer supervisor).
-pub(crate) fn branch_origin(branch: &str) -> Option<cas_types::EpicBranchOrigin> {
+pub fn branch_origin(branch: &str) -> Option<cas_types::EpicBranchOrigin> {
     let device = crate::cloud::device::DeviceConfig::load().ok().flatten();
     let device_id = device.as_ref().map(|device| device.device_id.clone())
         .filter(|id| !id.trim().is_empty());

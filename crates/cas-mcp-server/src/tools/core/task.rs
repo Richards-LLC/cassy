@@ -1,20 +1,21 @@
-pub(crate) mod audit;
+pub mod audit;
 pub(crate) mod integration_batch;
-pub(crate) mod block_hold;
-pub(crate) mod close_refusal;
-pub(crate) mod repair_class;
+pub mod block_hold;
+pub mod close_refusal;
+pub mod repair_class;
 mod dependencies;
-pub(crate) mod lifecycle;
-mod notes;
-pub(crate) use notes::{compact_task_notes, note_notification_ids, supervisor_decisions};
+pub mod lifecycle;
+pub mod notes;
+pub use notes::compact_task_notes;
+pub(crate) use notes::{note_notification_ids, supervisor_decisions};
 mod proposals;
 mod query;
-pub(crate) mod rebind;
+pub mod rebind;
 mod recover_delivery;
-pub(crate) mod repo_context;
-pub(crate) mod retired_trains;
-pub(crate) mod repeat_review;
-pub(crate) mod source_claim;
+pub mod repo_context;
+pub mod retired_trains;
+pub mod repeat_review;
+pub mod source_claim;
 mod update;
 
 /// Caller text appended to the task timeline cannot forge the marker lines
@@ -68,7 +69,7 @@ pub(crate) fn task_accepted_into_project(
 
 /// Whether `task` is this project's own work for an ownership check such as
 /// the QA batch: its origin is this project, or it is a proposal accepted here.
-pub(crate) fn task_owned_by_project(
+pub fn task_owned_by_project(
     task: &cas_types::Task,
     cas_root: &std::path::Path,
     project_id: Option<&str>,
@@ -79,7 +80,7 @@ pub(crate) fn task_owned_by_project(
 /// The current project as board reads see it (cas-11ba): its identity plus
 /// the tasks accepted into it from cross-project proposals, loaded once per
 /// read so a listing needs no per-task query.
-pub(crate) struct ProjectScope {
+pub struct ProjectScope {
     project_id: Option<String>,
     accepted: std::collections::HashSet<String>,
 }
@@ -116,7 +117,7 @@ impl ProjectScope {
     }
 }
 
-pub(crate) fn list_ready_tasks(
+pub fn list_ready_tasks(
     cas_root: &std::path::Path,
     store: &dyn cas_store::TaskStore,
 ) -> cas_store::Result<(Vec<cas_types::Task>, Vec<(cas_types::Task, String)>)> {
@@ -144,7 +145,7 @@ pub(crate) fn list_ready_tasks(
 /// can store the opaque agent id. `AgentStore::get` only accepts the latter, so
 /// lifecycle code must resolve both forms through the registry before making
 /// an ownership decision.
-pub(crate) fn resolve_agent_identity(
+pub fn resolve_agent_identity(
     agent_store: &dyn cas_store::AgentStore,
     token: &str,
 ) -> Option<cas_types::Agent> {
@@ -169,7 +170,7 @@ pub(crate) fn resolve_agent_identity(
 /// Both sides are resolved to canonical agent ids. The raw-token fallback
 /// preserves legacy behavior when the registry is temporarily unavailable,
 /// while still accepting either the caller's id or display name.
-pub(crate) fn task_assignee_matches_agent(
+pub fn task_assignee_matches_agent(
     agent_store: &dyn cas_store::AgentStore,
     assignee: Option<&str>,
     caller: &cas_types::Agent,
@@ -342,7 +343,7 @@ pub(crate) fn ensure_task_origin(
 }
 
 /// Return the ids of open local `blocks` dependencies for a task.
-pub(crate) fn open_blocker_ids(
+pub fn open_blocker_ids(
     task_store: &dyn cas_store::TaskStore,
     task_id: &str,
 ) -> Result<Vec<String>, rmcp::ErrorData> {

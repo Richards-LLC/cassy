@@ -421,7 +421,7 @@ pub(crate) fn delivery_ci_pending(root: Option<&Path>, branch: &str, target: &st
 /// A merge idle relay concerns this exact delivery tip. Missing checks,
 /// lookup errors and any unfinished check all defer it, even if another
 /// check is already red. Do not borrow an older code commit's green result.
-pub(crate) fn delivery_tip_ci_conclusion(sha: &str, cwd: &Path) -> &'static str {
+pub fn delivery_tip_ci_conclusion(sha: &str, cwd: &Path) -> &'static str {
     delivery_tip_ci_reading(sha, cwd).0
 }
 

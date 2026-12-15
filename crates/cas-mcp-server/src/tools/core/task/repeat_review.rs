@@ -215,8 +215,8 @@ pub(crate) fn mismatch_brief(artifact_id: &str) -> String {
     format!("\nWhole-flow mismatch list: {artifact_id}. Use the review's full list for this repair.")
 }
 
-#[cfg(test)]
-pub(crate) async fn publish_test_review(root: &Path, task_id: &str, supervisor_id: &str) -> String {
+#[cfg(any(test, feature = "test-support"))]
+pub async fn publish_test_review(root: &Path, task_id: &str, supervisor_id: &str) -> String {
     use rmcp::handler::server::wrapper::Parameters;
 
     let config = crate::config::Config::load(root).unwrap();

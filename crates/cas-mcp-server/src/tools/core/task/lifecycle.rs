@@ -48,12 +48,12 @@ impl TaskLifecycleGateError {
     }
 }
 
-pub(crate) mod close_ops;
+pub mod close_ops;
 pub(crate) mod parked_conflicts;
-pub(crate) mod epic_lane;
+pub mod epic_lane;
 mod epic_overlap;
 mod recall_terms;
-pub(crate) mod merge_close;
+pub mod merge_close;
 
 /// Publish a newly recorded delivery start base as
 /// `refs/cas/delivery-base/<branch>` on origin, where lane CI reads it
@@ -76,15 +76,15 @@ fn publish_delivery_base(repo: &std::path::Path, branch: &str, base_sha: &str) {
 mod gate_error_tests;
 #[cfg(test)] mod source_claim_tests;
 pub(crate) mod proof_scope;
-mod qa_dispatch;
-pub(crate) mod qa_impact;
-pub(crate) mod qa_evidence_gate;
+pub mod qa_dispatch;
+pub mod qa_impact;
+pub mod qa_evidence_gate;
 pub(crate) mod repository_proof;
-pub(crate) mod report_proof;
-pub(crate) mod review_loop;
-pub(crate) mod review_tier;
+pub mod report_proof;
+pub mod review_loop;
+pub mod review_tier;
 pub(crate) mod stale_close_guard;
-pub(crate) mod supervisor_push;
+pub mod supervisor_push;
 
 mod create;
 mod factory_branch;

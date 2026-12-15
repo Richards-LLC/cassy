@@ -4,7 +4,7 @@ use cas_types::{DependencyType, Task, TaskStatus, TaskType};
 
 pub(crate) const RELEASE_TRAIN_LABEL: &str = "release-train";
 
-pub(crate) fn is_release_train(task: &Task) -> bool {
+pub fn is_release_train(task: &Task) -> bool {
     task.task_type == TaskType::Epic
         && (task.labels.iter().any(|label| label == RELEASE_TRAIN_LABEL)
             || task
@@ -64,7 +64,7 @@ fn unlanded_commit_count(root: &Path, train: &Task) -> anyhow::Result<u32> {
         .context("invalid train commit count")
 }
 
-pub(crate) fn retire(root: &Path, actor: &str) -> anyhow::Result<serde_json::Value> {
+pub fn retire(root: &Path, actor: &str) -> anyhow::Result<serde_json::Value> {
     let store = crate::store::open_task_store(root)?;
     let trains: Vec<_> = store
         .list(None)?

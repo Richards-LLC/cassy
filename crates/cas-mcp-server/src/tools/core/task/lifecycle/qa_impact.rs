@@ -15,7 +15,7 @@ fn cell(value: &str) -> String {
 }
 
 /// Shared by the task note and independent review brief.
-pub(crate) fn render(impact: &Value) -> String {
+pub fn render(impact: &Value) -> String {
     let mut out = String::new();
     if let Some(warnings) = impact["warnings"].as_array() {
         for warning in warnings {

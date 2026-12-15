@@ -443,7 +443,7 @@ pub(super) fn reported_state(root: &std::path::Path, front_pid: u32) -> Option<S
     (state.front_pid == front_pid).then_some(state)
 }
 
-pub(crate) fn serving_state(root: &std::path::Path, front_pid: u32) -> Option<ServingState> {
+pub fn serving_state(root: &std::path::Path, front_pid: u32) -> Option<ServingState> {
     let state = reported_state(root, front_pid)?;
     (crate::agent_id::get_parent_of_pid(front_pid) == Some(state.harness_pid)
         && crate::agent_id::get_parent_of_pid(state.backend_pid) == Some(front_pid)

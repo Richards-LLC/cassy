@@ -504,7 +504,7 @@ fn multi_path_delivery_across_a_merge_heavy_history_fits_a_tight_budget_cas_bdd2
         let child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "mcp::tools::core::task::lifecycle::close_ops::merge_state_gate_tests::multi_path_delivery_across_a_merge_heavy_history_fits_a_tight_budget_cas_bdd2",
+                "tools::core::task::lifecycle::close_ops::merge_state_gate_tests::multi_path_delivery_across_a_merge_heavy_history_fits_a_tight_budget_cas_bdd2",
                 "--nocapture",
             ])
             .env(TRACE, &trace)

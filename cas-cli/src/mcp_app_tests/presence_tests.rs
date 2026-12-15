@@ -1,18 +1,24 @@
+//! MCP tests from `crates/cas-mcp-server/src/daemon_tests/presence_tests.rs` that need the `cas` application.
+//!
 //! cas-f707: cloud presence driven through the embedded daemon, against a
 //! stateful fake of the Cassy Cloud agent registry. The daemon's own entry
 //! points run here (SessionStart, the heartbeat tick, `set_agent_id`), not
 //! the library calls they make.
 
-use super::*;
 use cas_types::Task;
 use std::path::{Path, PathBuf};
 use crate::cloud::presence::{self, PresenceState};
 use crate::cloud::{CloudConfig, PROJECT_SCOPE_KEY};
 use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS};
+use crate::mcp::daemon::{EmbeddedDaemon, EmbeddedDaemonConfig};
+use crate::mcp::socket::{DaemonEvent, DaemonResponse};
+use crate::mcp::tools::core::workflow_bindings::test_fixtures::FactoryTestHost;
 use crate::store::init_cas_dir;
 use crate::test_env_guard::TestEnvGuard;
+use crate::types::{Agent, AgentRole};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -384,14 +390,14 @@ async fn cas_f707_focus_epic_refreshes_the_registered_focus() {
     let mut epic = Task::new("cas-new-epic".to_string(), "new epic".to_string());
     epic.task_type = cas_types::TaskType::Epic;
     tasks.add(&epic).unwrap();
-    crate::host::host().focus_epic(&fx.cas_root, SESSION, Some("cas-new-epic"), None).unwrap();
+    cas_mcp_server::host::host().focus_epic(&fx.cas_root, SESSION, Some("cas-new-epic"), None).unwrap();
 
     // focus_epic's own push (the MCP handler's path) ...
     let pushed = presence::push_agent(&fx.cas_root, me).unwrap();
     assert_eq!(pushed.focus.as_deref(), Some("cas-new-epic"));
     // ... and the daemon heartbeat, which catches a focus change made
     // elsewhere (the Commander hub): pin back and tick.
-    crate::host::host().focus_epic(&fx.cas_root, SESSION, None, None).unwrap();
+    cas_mcp_server::host::host().focus_epic(&fx.cas_root, SESSION, None, None).unwrap();
     heartbeat_tick(&daemon).await;
     let record = presence::load(&fx.cas_root, me).unwrap();
     assert_eq!(record.state, PresenceState::Registered);
@@ -424,7 +430,7 @@ async fn cas_f707_eager_supervisor_then_session_start_registers_once() {
     fx._env.set("CAS_AGENT_ROLE", "supervisor");
     let me = "sup-f707-factory";
     let daemon = Arc::new(daemon);
-    let core = crate::server::CasCore::with_daemon(
+    let core = crate::mcp::CasCore::with_daemon(
         fx.cas_root.clone(),
         None,
         Some(Arc::clone(&daemon)),
@@ -906,7 +912,7 @@ async fn cas_4ac8_round3_clear_auto_reinsert_stays_ended() {
     tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
         &cas_core::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
-    let core = crate::server::CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
+    let core = crate::mcp::CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
     core.ensure_agent_active(id).unwrap();
     daemon.await_cloud_presence().await;
     let row = crate::store::open_agent_store(&fx.cas_root).unwrap().get(id).unwrap();
@@ -1119,17 +1125,17 @@ async fn cas_9735_old_core_after_clear_keeps_new_session_heartbeat() {
             .mount(&fx._server)
             .await;
         let store = crate::store::open_agent_store(&fx.cas_root).unwrap();
-        let core = crate::server::CasCore::with_daemon(
+        let core = crate::mcp::CasCore::with_daemon(
             fx.cas_root.clone(),
             None,
             Some(Arc::clone(&daemon)),
         );
         core.bind_agent_identity(
             old_id.into(),
-            crate::server::AgentIdentitySource::ServerInternal,
+            crate::mcp::AgentIdentitySource::ServerInternal,
         )
         .unwrap();
-        let service = crate::tools::CasService::new(
+        let service = crate::mcp::tools::CasService::new(
             core,
             #[cfg(feature = "mcp-proxy")]
             None,

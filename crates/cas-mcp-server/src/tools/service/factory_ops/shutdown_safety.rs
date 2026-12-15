@@ -231,7 +231,7 @@ pub(super) fn shutdown_worktree_cleanup_verdict(
 /// pushed, so safety is whether its tip is reachable from the repository's
 /// target branch. A repository without any remote has the same local contract
 /// even for legacy push-branch task rows.
-pub(crate) fn shutdown_worktree_safety(
+pub fn shutdown_worktree_safety(
     path: &std::path::Path,
     local_merge_delivery: bool,
     target_branches: &[String],

@@ -32,10 +32,10 @@ use crate::tools::FixyRequest;
 
 mod imports;
 
-pub(crate) struct Application;
+pub struct Application;
 
 /// The application owns the operator wire format and factory activity tracking.
-pub(crate) trait ServiceUiHooks: Send + Sync {
+pub trait ServiceUiHooks: Send + Sync {
     fn messages(&self) -> &'static MessageDelivery;
     fn receipt_policy(&self) -> &'static ReceiptPolicy;
     fn record_supervisor_mcp_call(&self);
@@ -44,8 +44,8 @@ pub(crate) trait ServiceUiHooks: Send + Sync {
 static SERVICE_UI_HOST: std::sync::OnceLock<&'static dyn ServiceUiHooks> =
     std::sync::OnceLock::new();
 
-pub(crate) fn install_service_ui_hooks(host: &'static dyn ServiceUiHooks) {
-    let _ = SERVICE_UI_HOST.set(host);
+pub fn install_service_ui_hooks(host: &'static dyn ServiceUiHooks) {
+    crate::host::install_once(&SERVICE_UI_HOST, host, "Cassy MCP service UI");
 }
 
 fn service_ui_host() -> &'static dyn ServiceUiHooks {
@@ -222,7 +222,7 @@ impl ToolWork {
 }
 
 impl CasService {
-    async fn factory_remind(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
+    pub async fn factory_remind(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
         self.factory_remind_with(req, crate::host::host().reminder_hooks())
             .await
     }
@@ -1888,8 +1888,8 @@ impl CasService {
 // Implementation methods - delegate to inner CasService
 // ============================================================================
 
-pub(crate) mod agent_liveness;
-pub(crate) mod agent_search_system;
+pub mod agent_liveness;
+pub mod agent_search_system;
 #[cfg(feature = "mcp-proxy")]
 mod artifact_post;
 mod coordination_external_work;
@@ -1899,13 +1899,13 @@ mod db_branch_ops;
 mod epic_split_ops;
 #[cfg(feature = "mcp-proxy")]
 mod external_verification;
-pub(crate) mod factory_ops;
+pub mod factory_ops;
 pub(crate) mod factory_remind;
 mod fixy_ops;
-pub(crate) mod harness_observation;
-pub(crate) mod mutation_receipt;
-pub(crate) mod opencode_liveness;
-pub(crate) mod orphan_recovery;
+pub mod harness_observation;
+pub mod mutation_receipt;
+pub mod opencode_liveness;
+pub mod orphan_recovery;
 mod panic_catch;
 #[cfg(test)]
 mod panic_regression_test;
@@ -1916,15 +1916,15 @@ mod memory_versions;
 mod pattern_ops;
 mod qa_pass_ops;
 mod server_handler;
-pub(crate) mod close_continuation;
+pub mod close_continuation;
 mod merge_response;
 pub(crate) use server_handler::potentially_mutating_call;
 /// cas-7c93 (GH #87): server_start / server_stop / server_list.
-pub(crate) mod server_ops;
+pub mod server_ops;
 mod spec_ops;
 mod theme_ops;
 mod tool_schema;
-pub(crate) mod worker_liveness;
+pub mod worker_liveness;
 mod worktree_verification_team_ops;
 
 #[cfg(test)]

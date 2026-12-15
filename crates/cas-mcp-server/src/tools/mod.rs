@@ -19,7 +19,7 @@ use crate::types::{
 };
 
 // Include all request types
-mod types;
+pub mod types;
 pub use types::*;
 
 // CAS MCP service (7 meta-tools)
@@ -27,18 +27,18 @@ pub mod service;
 pub use service::CasService;
 
 /// Application bindings supplied by the factory host.
-pub(crate) struct Application;
+pub struct Application;
 
 /// A host value the MCP layer carries back to the host without reading it.
 #[derive(Clone)]
-pub(crate) struct HostValue(std::sync::Arc<dyn std::any::Any + Send + Sync>);
+pub struct HostValue(std::sync::Arc<dyn std::any::Any + Send + Sync>);
 
 impl HostValue {
-    pub(crate) fn new<T: std::any::Any + Send + Sync>(value: T) -> Self {
+    pub fn new<T: std::any::Any + Send + Sync>(value: T) -> Self {
         Self(std::sync::Arc::new(value))
     }
 
-    pub(crate) fn get<T: std::any::Any>(&self) -> Option<&T> {
+    pub fn get<T: std::any::Any>(&self) -> Option<&T> {
         self.0.downcast_ref()
     }
 }
@@ -49,7 +49,7 @@ impl std::fmt::Debug for HostValue {
     }
 }
 
-pub(crate) trait SupervisorBuildHooks: Send + Sync {
+pub trait SupervisorBuildHooks: Send + Sync {
     fn supervisor_build(&self, root: &std::path::Path, session: &str, name: &str)
     -> Option<String>;
 }
@@ -57,8 +57,8 @@ pub(crate) trait SupervisorBuildHooks: Send + Sync {
 static SUPERVISOR_BUILD_HOST: std::sync::OnceLock<&'static dyn SupervisorBuildHooks> =
     std::sync::OnceLock::new();
 
-pub(crate) fn install_supervisor_build_hooks(host: &'static dyn SupervisorBuildHooks) {
-    let _ = SUPERVISOR_BUILD_HOST.set(host);
+pub fn install_supervisor_build_hooks(host: &'static dyn SupervisorBuildHooks) {
+    crate::host::install_once(&SUPERVISOR_BUILD_HOST, host, "Cassy supervisor build");
 }
 
 impl Application {
@@ -74,8 +74,8 @@ impl Application {
     }
 }
 
-#[cfg(test)]
-pub(crate) trait FactoryTestHooks: Send + Sync {
+#[cfg(any(test, feature = "test-support"))]
+pub trait FactoryTestHooks: Send + Sync {
     fn worker_pre_push_hook(&self) -> &'static str;
     fn assert_blocker_wake(&self, prompt: &cas_store::QueuedPrompt, name: &str);
     fn assign_worker(&self, root: &std::path::Path, task_id: &str, worker: &str);
@@ -87,16 +87,16 @@ pub(crate) trait FactoryTestHooks: Send + Sync {
     ) -> usize;
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 static FACTORY_TEST_HOST: std::sync::OnceLock<&'static dyn FactoryTestHooks> =
     std::sync::OnceLock::new();
 
-#[cfg(test)]
-pub(crate) fn install_factory_test_hooks(host: &'static dyn FactoryTestHooks) {
-    let _ = FACTORY_TEST_HOST.set(host);
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_factory_test_hooks(host: &'static dyn FactoryTestHooks) {
+    crate::host::install_once(&FACTORY_TEST_HOST, host, "Cassy factory test");
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Application {
     fn factory_test_host() -> &'static dyn FactoryTestHooks {
         *FACTORY_TEST_HOST
@@ -104,19 +104,19 @@ impl Application {
             .expect("Cassy factory test host is not installed")
     }
 
-    pub(crate) fn worker_pre_push_hook() -> &'static str {
+    pub fn worker_pre_push_hook() -> &'static str {
         Self::factory_test_host().worker_pre_push_hook()
     }
 
-    pub(crate) fn assert_blocker_wake(prompt: &cas_store::QueuedPrompt, name: &str) {
+    pub fn assert_blocker_wake(prompt: &cas_store::QueuedPrompt, name: &str) {
         Self::factory_test_host().assert_blocker_wake(prompt, name);
     }
 
-    pub(crate) fn assign_worker(root: &std::path::Path, task_id: &str, worker: &str) {
+    pub fn assign_worker(root: &std::path::Path, task_id: &str, worker: &str) {
         Self::factory_test_host().assign_worker(root, task_id, worker);
     }
 
-    pub(crate) fn settle_shutdown(
+    pub fn settle_shutdown(
         root: &std::path::Path,
         agents: &dyn cas_store::AgentStore,
         agent: &cas_types::Agent,
@@ -280,7 +280,7 @@ fn slugify_for_branch(title: &str) -> String {
 ///
 /// Keep the task id outside the truncated title slug so two long titles cannot
 /// silently collide, and so every creator/consumer agrees on the same ref.
-pub(crate) fn epic_branch_name(title: &str, epic_id: &str) -> String {
+pub fn epic_branch_name(title: &str, epic_id: &str) -> String {
     let slugified = slugify_for_branch(title);
     let slug = slugified.trim_end_matches('-');
     format!("epic/{slug}-{}", epic_id.trim())
@@ -477,7 +477,7 @@ fn check_worktree_staleness_with_fetch(
 /// from HEAD by both reachability and patch-id, so they still count.
 ///
 /// Returns `None` only when git cannot answer at all.
-pub(crate) fn count_unheld_behind(path: &std::path::Path, sync_ref: &str) -> Option<u32> {
+pub fn count_unheld_behind(path: &std::path::Path, sync_ref: &str) -> Option<u32> {
     use crate::bounded_process::Command;
 
     // Content check first, and it is the authoritative one: if the worktree's
@@ -712,7 +712,7 @@ fn remote_for_ref(path: &std::path::Path, reference: &str) -> Option<String> {
 // This reduces compile time by avoiding proc-macro expansion of ~77 tools.
 
 /// Helper to truncate strings for display (shared by core and service modules)
-pub(crate) fn truncate_str(s: &str, max_len: usize) -> String {
+pub fn truncate_str(s: &str, max_len: usize) -> String {
     if s.len() <= max_len {
         s.to_string()
     } else {
@@ -724,7 +724,7 @@ pub(crate) fn truncate_str(s: &str, max_len: usize) -> String {
     }
 }
 
-pub(crate) mod core;
+pub mod core;
 
 #[cfg(test)]
 mod mod_tests;

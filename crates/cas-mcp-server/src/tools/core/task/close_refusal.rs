@@ -74,7 +74,7 @@ pub(crate) fn gate(code: &str, next_action: &str, message: impl Into<String>) ->
 /// A refused tool answer is a gate even before it gains specific metadata.
 /// Protocol errors (including INVALID_PARAMS/INVALID_REQUEST), successful
 /// closes and park handoffs clear the previous gate fact.
-pub(crate) fn record(
+pub fn record(
     root: &Path,
     id: &str,
     result: &Result<CallToolResult, rmcp::ErrorData>,

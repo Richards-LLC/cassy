@@ -387,56 +387,6 @@ async fn adopter_can_reset_only_after_original_daemon_dies_gh1362() {
     assert!(task.assignee.is_none());
 }
 
-#[tokio::test]
-async fn adopter_delivers_to_original_claude_inbox_gh1362() {
-    let (mut env, service, worker) = adopted_fleet_gh1362("adopter");
-    let request = serde_json::from_value(serde_json::json!({
-        "action": "message", "target": worker.name,
-        "summary": "recovery", "message": "Preserve your committed work"
-    }))
-    .unwrap();
-    service.message_send(request).await.unwrap();
-    let queue = crate::store::open_prompt_queue_store(&service.inner.cas_root).unwrap();
-    let row = queue
-        .latest_session_activity("dead-session")
-        .unwrap()
-        .unwrap();
-    assert!(
-        Application::inbox_has_unread_copy("dead-session", &worker.name, "supervisor", &row),
-        "orphan Claude must receive its body in the original team inbox"
-    );
-    env.set("CAS_AGENT_NAME", &worker.name);
-    env.set("CAS_FACTORY_SESSION", "dead-session");
-    env.set("CAS_AGENT_ROLE", "worker");
-    let input = cas_core::hooks::types::HookInput {
-        hook_event_name: "PostToolUse".into(),
-        agent_role: Some("worker".into()),
-        ..Default::default()
-    };
-    let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-    let context =
-        crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(
-            Some(&service.inner.cas_root), &input, None, &mut budget,
-        )
-        .and_then(|outcome| outcome.text)
-        .expect("the next actual tool boundary renders the recovery body");
-    assert!(context.contains("Preserve your committed work"));
-    let queue = crate::store::open_prompt_queue_store(&service.inner.cas_root).unwrap();
-    let report = queue.message_delivery_report(row.id).unwrap().unwrap();
-    assert_eq!(
-        report.recipient_receipt,
-        Some(cas_store::SurfacingSource::HookSurfaced)
-    );
-    let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-    assert!(
-        crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(
-            Some(&service.inner.cas_root), &input, None, &mut budget,
-        )
-        .and_then(|outcome| outcome.text).is_none(),
-        "a second hook cannot render the same recovery body again"
-    );
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn adopter_shutdown_stops_original_worker_process_gh1362() {

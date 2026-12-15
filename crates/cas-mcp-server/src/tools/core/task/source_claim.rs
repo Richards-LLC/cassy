@@ -22,7 +22,7 @@ impl From<String> for SourceAdmission {
     }
 }
 
-pub(crate) fn is_slack_source(source: &str) -> bool {
+pub fn is_slack_source(source: &str) -> bool {
     url::Url::parse(source.trim()).is_ok_and(|url| {
         url.scheme() == "https"
             && url

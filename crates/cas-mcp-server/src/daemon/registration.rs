@@ -9,7 +9,7 @@ use super::{
 use crate::orchestration::names as friendly_names;
 use crate::types::{Agent, AgentRole, AgentStatus, AgentType};
 
-pub(crate) fn stamp_harness_parent_fingerprint(agent: &mut Agent, ppid: u32) {
+pub fn stamp_harness_parent_fingerprint(agent: &mut Agent, ppid: u32) {
     cas_runtime::process_liveness::stamp_harness_parent_fingerprint(
         agent,
         ppid,
@@ -19,7 +19,7 @@ pub(crate) fn stamp_harness_parent_fingerprint(agent: &mut Agent, ppid: u32) {
 
 pub(crate) const WORKER_LAUNCH_SPEC: &str = "worker_launch_spec";
 
-pub(crate) fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>) {
+pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>) {
     if let Some(path) = clone_path {
         agent
             .metadata
@@ -227,7 +227,7 @@ pub(crate) fn ensure_factory_process_owner(
 /// typed server-internal caller. `AgentStore::register` deliberately preserves
 /// role on conflict, so this narrow second step is required to repair rows
 /// created as `standard` by an earlier registration path.
-pub(crate) fn register_with_role_reconciliation(
+pub fn register_with_role_reconciliation(
     store: &dyn crate::store::AgentStore,
     agent: &Agent,
     configured_role: Option<AgentRole>,
@@ -333,7 +333,7 @@ pub(crate) fn queue_stale_factory_worker_shutdown(
 ///
 /// The returned boolean is true when an existing durable worker identity was
 /// refreshed instead of creating a row for the incoming session id.
-pub(crate) fn register_session_start_agent(
+pub fn register_session_start_agent(
     cas_root: &std::path::Path,
     store: &dyn crate::store::AgentStore,
     session_id: &str,

@@ -12,7 +12,7 @@ use std::{io, path::Path};
 /// Lifecycle state of a registry entry. `Running` is a claim about the last
 /// observation; resolve [`ServerLiveness`] before acting on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServerState {
+pub enum ServerState {
     Running,
     Stopped,
     Dead,
@@ -30,7 +30,7 @@ impl ServerState {
 
 /// Live verdict on a record's pid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServerLiveness {
+pub enum ServerLiveness {
     Live,
     Gone,
     Replaced,
@@ -40,7 +40,7 @@ pub(crate) enum ServerLiveness {
 /// A registered server, carried intact (including its process fingerprints
 /// and the host's Docker workload) between lookup, authorization and stop.
 #[derive(Debug, Clone)]
-pub(crate) struct RegisteredServer {
+pub struct RegisteredServer {
     pub id: String,
     pub name: String,
     pub command: String,
@@ -66,7 +66,7 @@ pub(crate) struct RegisteredServer {
 
 /// What `server_start` asks the host to launch.
 #[derive(Debug, Clone)]
-pub(crate) struct ServerSpec {
+pub struct ServerSpec {
     pub name: String,
     pub command: String,
     pub cwd: std::path::PathBuf,
@@ -80,14 +80,14 @@ pub(crate) struct ServerSpec {
 
 /// Result of a stop.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StopOutcome {
+pub enum StopOutcome {
     Stopped { pid: u32, ports: Vec<u16> },
     AlreadyGone,
     RefusedUnverified(ServerLiveness),
 }
 
 /// The process work behind the server registry.
-pub(crate) trait ServerRegistryHooks: Send + Sync {
+pub trait ServerRegistryHooks: Send + Sync {
     fn find(&self, root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>>;
     fn list(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
     fn refresh(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
@@ -98,15 +98,19 @@ pub(crate) trait ServerRegistryHooks: Send + Sync {
     fn listening_ports(&self, record: &RegisteredServer) -> Vec<u16>;
     fn live_descendant_count(&self, record: &RegisteredServer) -> usize;
 
-    #[cfg(test)]
-    fn write_record(&self, root: &Path, record: &RegisteredServer) -> io::Result<()>;
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unused_variables)]
+    fn write_record(&self, root: &Path, record: &RegisteredServer) -> io::Result<()> {
+        unreachable!("the cas application implements this test hook")
+    }
 }
 
 static HOST: std::sync::OnceLock<&'static dyn ServerRegistryHooks> = std::sync::OnceLock::new();
 
-/// Install the application's server registry. The first install wins.
-pub(crate) fn install(host: &'static dyn ServerRegistryHooks) {
-    let _ = HOST.set(host);
+/// Install the application's server registry. Installing the same host
+/// again is a no-op; a different host is refused.
+pub fn install(host: &'static dyn ServerRegistryHooks) {
+    crate::host::install_once(&HOST, host, "Cassy server registry");
 }
 
 fn host() -> &'static dyn ServerRegistryHooks {
@@ -152,8 +156,8 @@ impl Application {
         host().live_descendant_count(record)
     }
 
-    #[cfg(test)]
-    pub(crate) fn write_record(root: &Path, record: &RegisteredServer) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn write_record(root: &Path, record: &RegisteredServer) -> io::Result<()> {
         host().write_record(root, record)
     }
 }

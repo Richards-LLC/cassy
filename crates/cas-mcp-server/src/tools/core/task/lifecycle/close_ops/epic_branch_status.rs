@@ -526,7 +526,7 @@ pub(super) fn reanchored_delivery_content_in_parent(
 /// reports a real drop or an unknown result even if the live branch count is
 /// zero.
 #[cfg(test)] // cas-38e7: test-only delegate to the live gate
-pub(crate) fn collect_epic_branch_statuses(
+pub fn collect_epic_branch_statuses(
     subtasks: &[Task],
     parent_branch: &str,
     repo_path: &std::path::Path,

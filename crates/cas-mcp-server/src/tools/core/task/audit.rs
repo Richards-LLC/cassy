@@ -1,7 +1,7 @@
 //! Lifecycle audit writers with the CLI's merge recovery instructions.
 use super::lifecycle::close_ops::gate_text::PARK_SIGNAL;
 use cas_project::task_audit;
-pub(crate) use cas_project::task_audit::{
+pub use cas_project::task_audit::{
     CANCELLED, CLOSED, MERGE_RECOVERY, PARKED, PARKED_STATE, PROOF_SCOPE_FIX, PROOF_SCOPE_FIX_AT,
     REOPENED, RESET, REVIEW_SCOPE_RESET, UNBLOCKED, cancel_note, closed_note, parked_note,
     proof_scope_fix_note, reopen_note, reset_note,

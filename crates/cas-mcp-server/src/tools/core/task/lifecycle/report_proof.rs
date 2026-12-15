@@ -20,7 +20,7 @@ pub(crate) struct ReportApproval {
 }
 
 #[derive(Debug)]
-pub(crate) enum ReportGate {
+pub enum ReportGate {
     Exempt,
     Bound(Box<ReportApproval>),
     Held(ReportProof),

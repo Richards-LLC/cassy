@@ -23,7 +23,7 @@ use super::*;
 /// `None` when `clone_path` isn't a git worktree, git isn't on `PATH`, and
 /// neither dirty files nor HEAD resolve — callers must treat `None` as
 /// "no signal", never as "confirmed clean".
-pub(crate) fn worktree_recent_edit_age(clone_path: &Path) -> Option<Duration> {
+pub fn worktree_recent_edit_age(clone_path: &Path) -> Option<Duration> {
     let dirty = worktree_dirty_file_age(clone_path);
     let tip = worktree_branch_tip_age(clone_path);
     match (dirty, tip) {

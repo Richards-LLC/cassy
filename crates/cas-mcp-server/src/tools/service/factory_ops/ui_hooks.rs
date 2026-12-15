@@ -13,12 +13,12 @@ use std::pin::Pin;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-pub(crate) struct Application;
+pub struct Application;
 
 /// A factory session's metadata file. Fields the MCP layer does not read stay
 /// in `rest`, so writing a decoded record back loses nothing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct SessionMetadata {
+pub struct SessionMetadata {
     pub daemon_pid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon_build_hash: Option<String>,
@@ -46,14 +46,14 @@ pub(crate) struct AgentInfo {
 
 /// A running factory session.
 #[derive(Debug, Clone)]
-pub(crate) struct SessionInfo {
+pub struct SessionInfo {
     pub name: String,
     pub metadata: SessionMetadata,
 }
 
 /// A worker's tracked process group, as persisted in the registry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct TrackedProcessGroup {
+pub struct TrackedProcessGroup {
     pub worker_name: String,
     pub factory_session: String,
     pub pgid: u32,
@@ -65,7 +65,7 @@ pub(crate) struct TrackedProcessGroup {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReapOutcome {
+pub enum ReapOutcome {
     Reaped,
     AlreadyGone,
     FingerprintMismatch,
@@ -73,7 +73,7 @@ pub(crate) enum ReapOutcome {
 
 /// An orphan scan. `scan` is the host's own report, which rendering and
 /// cleanup read back so each kill revalidates the host's fingerprint.
-pub(crate) struct OrphanReport {
+pub struct OrphanReport {
     pub processes: Vec<OrphanCandidate>,
     pub servers: Vec<OrphanCandidate>,
     pub scan: HostValue,
@@ -83,7 +83,7 @@ pub(crate) struct OrphanReport {
 /// and `disposition`; the counts read `reapable`.
 #[derive(Debug, Clone)]
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) struct OrphanCandidate {
+pub struct OrphanCandidate {
     pub pid: u32,
     pub disposition: &'static str,
     pub reapable: bool,
@@ -91,7 +91,7 @@ pub(crate) struct OrphanCandidate {
 
 /// Result of an orphan cleanup pass.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct CleanupSummary {
+pub struct CleanupSummary {
     pub killed: Vec<u32>,
     pub records_cleared: Vec<String>,
     pub skipped: usize,
@@ -99,9 +99,9 @@ pub(crate) struct CleanupSummary {
     pub errors: Vec<String>,
 }
 
-pub(crate) type ReapFuture<'a> = Pin<Box<dyn Future<Output = io::Result<ReapOutcome>> + Send + 'a>>;
+pub type ReapFuture<'a> = Pin<Box<dyn Future<Output = io::Result<ReapOutcome>> + Send + 'a>>;
 
-pub(crate) trait FactoryOpsUiHooks: Send + Sync {
+pub trait FactoryOpsUiHooks: Send + Sync {
     fn metadata_path(&self, session: &str) -> PathBuf;
     /// Decode a metadata file as strictly as the host does.
     fn decode_session_metadata(&self, raw: &str) -> serde_json::Result<SessionMetadata>;
@@ -168,9 +168,13 @@ pub(crate) trait FactoryOpsUiHooks: Send + Sync {
     fn cleanup_orphans(&self, root: &Path, report: &OrphanReport, authorized: bool)
     -> CleanupSummary;
 
-    #[cfg(test)]
-    fn ensure_sessions_dir(&self) -> io::Result<()>;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unused_variables)]
+    fn ensure_sessions_dir(&self) -> io::Result<()> {
+        unreachable!("the cas application implements this test hook")
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unused_variables)]
     fn create_metadata(
         &self,
         session: &str,
@@ -178,26 +182,38 @@ pub(crate) trait FactoryOpsUiHooks: Send + Sync {
         supervisor: &str,
         workers: &[String],
         project: Option<&str>,
-    ) -> SessionMetadata;
-    #[cfg(all(test, unix))]
-    fn provisioner_pin_path(&self, session: &str) -> PathBuf;
-    #[cfg(test)]
+    ) -> SessionMetadata {
+        unreachable!("the cas application implements this test hook")
+    }
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[allow(unused_variables)]
+    fn provisioner_pin_path(&self, session: &str) -> PathBuf {
+        unreachable!("the cas application implements this test hook")
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unused_variables)]
     fn init_team(
         &self,
         session: &str,
         workers: &[String],
         project: &Path,
         supervisor: &str,
-    ) -> anyhow::Result<()>;
-    #[cfg(test)]
+    ) -> anyhow::Result<()> {
+        unreachable!("the cas application implements this test hook")
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unused_variables)]
     fn inbox_has_unread_copy(
         &self,
         session: &str,
         worker: &str,
         from: &str,
         row: &cas_store::QueuedPrompt,
-    ) -> bool;
-    #[cfg(test)]
+    ) -> bool {
+        unreachable!("the cas application implements this test hook")
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unused_variables)]
     fn worker_spawn_prompt(
         &self,
         root: &Path,
@@ -206,24 +222,33 @@ pub(crate) trait FactoryOpsUiHooks: Send + Sync {
         title: &str,
         cli: cas_mux::SupervisorCli,
         review: Option<&str>,
-    ) -> String;
-    #[cfg(all(test, unix))]
+    ) -> String {
+        unreachable!("the cas application implements this test hook")
+    }
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[allow(unused_variables)]
     fn track_group(
         &self,
         root: &Path,
         worker: &str,
         session: &str,
         pgid: u32,
-    ) -> io::Result<TrackedProcessGroup>;
-    #[cfg(all(test, target_os = "linux"))]
-    fn parent_alive(&self, pid: u32) -> bool;
+    ) -> io::Result<TrackedProcessGroup> {
+        unreachable!("the cas application implements this test hook")
+    }
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
+    #[allow(unused_variables)]
+    fn parent_alive(&self, pid: u32) -> bool {
+        unreachable!("the cas application implements this test hook")
+    }
 }
 
 static HOST: OnceLock<&'static dyn FactoryOpsUiHooks> = OnceLock::new();
 
-/// Install the application's factory services. The first install wins.
-pub(crate) fn install(host: &'static dyn FactoryOpsUiHooks) {
-    let _ = HOST.set(host);
+/// Install the application's factory services. Installing the same host
+/// again is a no-op; a different host is refused.
+pub fn install(host: &'static dyn FactoryOpsUiHooks) {
+    crate::host::install_once(&HOST, host, "Cassy factory operations UI");
 }
 
 fn host() -> &'static dyn FactoryOpsUiHooks {
@@ -236,7 +261,7 @@ impl Application {
     pub(crate) const REAPED: ReapOutcome = ReapOutcome::Reaped;
     pub(crate) const FINGERPRINT_MISMATCH: ReapOutcome = ReapOutcome::FingerprintMismatch;
 
-    pub(crate) fn metadata_path(session: &str) -> PathBuf {
+    pub fn metadata_path(session: &str) -> PathBuf {
         host().metadata_path(session)
     }
 
@@ -411,13 +436,13 @@ impl Application {
         host().cleanup_orphans(root, report, authorized)
     }
 
-    #[cfg(test)]
-    pub(crate) fn ensure_sessions_dir() -> io::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ensure_sessions_dir() -> io::Result<()> {
         host().ensure_sessions_dir()
     }
 
-    #[cfg(test)]
-    pub(crate) fn create_metadata(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_metadata(
         session: &str,
         pid: u32,
         supervisor: &str,
@@ -427,13 +452,13 @@ impl Application {
         host().create_metadata(session, pid, supervisor, workers, project)
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn provisioner_pin_path(session: &str) -> PathBuf {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn provisioner_pin_path(session: &str) -> PathBuf {
         host().provisioner_pin_path(session)
     }
 
-    #[cfg(test)]
-    pub(crate) fn init_team(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn init_team(
         session: &str,
         workers: &[String],
         project: &Path,
@@ -442,8 +467,8 @@ impl Application {
         host().init_team(session, workers, project, supervisor)
     }
 
-    #[cfg(test)]
-    pub(crate) fn inbox_has_unread_copy(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inbox_has_unread_copy(
         session: &str,
         worker: &str,
         from: &str,
@@ -452,8 +477,8 @@ impl Application {
         host().inbox_has_unread_copy(session, worker, from, row)
     }
 
-    #[cfg(test)]
-    pub(crate) fn worker_spawn_prompt(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn worker_spawn_prompt(
         root: &Path,
         worker: &str,
         task: &str,
@@ -464,8 +489,8 @@ impl Application {
         host().worker_spawn_prompt(root, worker, task, title, cli, review)
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn track_group(
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn track_group(
         root: &Path,
         worker: &str,
         session: &str,
@@ -474,13 +499,13 @@ impl Application {
         host().track_group(root, worker, session, pgid)
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn parent_alive(pid: u32) -> bool {
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
+    pub fn parent_alive(pid: u32) -> bool {
         host().parent_alive(pid)
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn is_reapable(process: &OrphanCandidate) -> bool {
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
+    pub fn is_reapable(process: &OrphanCandidate) -> bool {
         process.reapable
     }
 }

@@ -1,17 +1,18 @@
 mod loop_tools;
 pub(crate) mod shadow_review;
 pub(crate) mod verification_tools;
-mod worktree_ops;
+pub mod worktree_ops;
 pub(super) use worktree_ops::FactoryWorktreeCleanup;
 mod protected_pr;
-pub(crate) mod gate_hold;
-pub(crate) mod premerge_verification;
+pub mod gate_hold;
+pub mod premerge_verification;
 pub(crate) use worktree_ops::{check_runs_still_running, check_suite_passed};
 pub(crate) use worktree_ops::{rerun_workflow_run, retry_ci_status};
 pub(crate) use worktree_ops::delivery_ci_pending;
-pub(crate) use worktree_ops::{delivery_tip_ci_conclusion, delivery_tip_ci_reading, delivery_tip_rust_tests, standing_ci_reads};
+pub use worktree_ops::delivery_tip_ci_conclusion;
+pub(crate) use worktree_ops::{delivery_tip_ci_reading, delivery_tip_rust_tests, standing_ci_reads};
 pub(crate) use worktree_ops::epic_tip_ci_proof;
-pub(crate) use worktree_ops::task_delivery_branch_matches;
+pub use worktree_ops::task_delivery_branch_matches;
 
 /// Guidance shared by the public coordination gate and the underlying
 /// worktree operation. System A's opt-in configuration is distinct from the

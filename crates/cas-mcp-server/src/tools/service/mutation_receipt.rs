@@ -276,7 +276,7 @@ pub(crate) fn merge_target_lock_wait(
     }
 }
 
-pub(crate) fn merge_outcome_unconfirmed() {
+pub fn merge_outcome_unconfirmed() {
     if let Some(receipt) = current()
         && receipt.tool() == "factory"
         && receipt.action() == "worktree_merge"
@@ -293,7 +293,7 @@ pub(crate) struct Phase {
     index: Option<usize>,
 }
 
-pub(crate) fn phase(name: &'static str) -> Phase {
+pub fn phase(name: &'static str) -> Phase {
     let receipt = current();
     let started = std::time::Instant::now();
     let index = receipt.as_ref().and_then(|receipt| {

@@ -43,7 +43,7 @@ impl Liveness {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Observation {
+pub struct Observation {
     pub state: Liveness,
     pub evidence: String,
 }
@@ -172,7 +172,7 @@ pub(crate) fn tail_records(path: &Path, mut visit: impl FnMut(&Value)) {
 /// while the file grows. A window that starts inside a line drops that cut
 /// line; one that starts exactly on a line boundary keeps its first line. The
 /// seek point may split a UTF-8 character, so the bytes are decoded lossily.
-pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)> {
+pub fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)> {
     let mut file = std::fs::File::open(path).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(window);
     let from = start.saturating_sub(1);

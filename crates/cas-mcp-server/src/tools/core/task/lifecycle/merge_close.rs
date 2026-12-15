@@ -37,7 +37,7 @@ fn claim_in_close_lineage(
 /// `Some` retains the task's own ordinary review path; `None` lets the release
 /// verdict authorize it. Neither result bypasses the remaining close gates.
 // gate[G-89 close-after-merge integrity]: Release receipt close admission (CI_OVERRIDE / REQUEST_CHANGES / NOT_PARKED)
-pub(crate) fn release_receipt_close_admission(
+pub fn release_receipt_close_admission(
     root: &std::path::Path,
     task: &Task,
     repo: &std::path::Path,
@@ -77,7 +77,7 @@ pub(super) fn published_lane_tip(repo: &std::path::Path, branch: &str) -> Option
 /// A reused worker lane is not task identity. The recorded start excludes
 /// preceding work, including a prior task's tip at exactly that boundary.
 /// Legacy tasks need a durable task anchor or an explicitly named commit.
-pub(crate) fn delivery_tip_belongs_to_task(
+pub fn delivery_tip_belongs_to_task(
     repo: &std::path::Path,
     task: &Task,
     branch: &str,
@@ -113,7 +113,7 @@ pub(crate) fn delivery_tip_belongs_to_task(
 /// commit pushed straight to origin by anyone else exists only on the
 /// remote-tracking ref. The tip must be on both.
 // gate[G-91 close-after-merge integrity]: Pushed delivery tip ownership (merge-on-green close)
-pub(crate) fn pushed_delivery_tip(
+pub fn pushed_delivery_tip(
     repo: &std::path::Path,
     task: &Task,
     branch: &str,
@@ -161,7 +161,7 @@ struct VerdictRelease {
 /// What Cassy's own post-merge close did.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum CassyMergeClose {
+pub enum CassyMergeClose {
     /// The task does not carry a published merge Cassy may close for.
     NotEligible,
     /// This call closed the task; `notice` reports the worker notification.

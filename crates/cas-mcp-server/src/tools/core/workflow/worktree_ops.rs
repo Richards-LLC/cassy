@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::time::Duration;
 
-mod branch_ci;
+pub mod branch_ci;
 mod epic_ci;
 mod lifecycle;
 pub(in crate::tools::core) use lifecycle::FactoryWorktreeCleanup;
@@ -15,11 +15,8 @@ mod merge_target;
 
 use branch_ci::*;
 use merge_target::*;
-pub(crate) use branch_ci::{
-    check_runs_still_running, check_suite_passed, delivery_ci_pending, delivery_tip_ci_conclusion,
-    delivery_tip_ci_reading, delivery_tip_rust_tests, rerun_workflow_run, retry_ci_status,
-    standing_ci_reads,
-};
+pub use branch_ci::delivery_tip_ci_conclusion;
+pub(crate) use branch_ci::{check_runs_still_running, check_suite_passed, delivery_ci_pending, delivery_tip_ci_reading, delivery_tip_rust_tests, rerun_workflow_run, retry_ci_status, standing_ci_reads};
 
 // Epic close has stricter required-check and exact-tree rules than lane CI.
 pub(crate) use epic_ci::epic_tip_ci_proof;
@@ -845,7 +842,7 @@ fn system_b_merge_source(id: &str, task_id: Option<&str>) -> (String, String) {
 
 /// Delivery spellings are matched against an already-authorized worker/task;
 /// their suffix is never an authority for the worker identity (cas-4fe8).
-pub(crate) fn task_delivery_branch_matches(branch: &str, worker: &str, task_id: &str) -> bool {
+pub fn task_delivery_branch_matches(branch: &str, worker: &str, task_id: &str) -> bool {
     if branch == format!("factory/{worker}") {
         return true;
     }

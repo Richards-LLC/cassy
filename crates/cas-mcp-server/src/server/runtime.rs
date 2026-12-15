@@ -590,7 +590,7 @@ async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
 /// This is unconditional: an empty allowlist deliberately replaces the proxy
 /// crate's compatibility default with a fail-closed policy.
 #[cfg(feature = "mcp-proxy")]
-pub(crate) async fn install_proxy_policy(
+pub async fn install_proxy_policy(
     engine: &cmcp_core::ProxyEngine,
     config: &cmcp_core::config::Config,
 ) {
@@ -873,9 +873,9 @@ pub(crate) fn resolve_mcp_serve_root() -> anyhow::Result<std::path::PathBuf> {
 }
 
 /// `cas serve --sandbox <dir>` pins this for the server and its backends (cas-3271).
-pub(crate) const QA_SANDBOX_ENV: &str = "CAS_QA_SANDBOX";
+pub const QA_SANDBOX_ENV: &str = "CAS_QA_SANDBOX";
 
-pub(crate) fn qa_sandbox(root: &std::path::Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+pub fn qa_sandbox(root: &std::path::Path) -> anyhow::Result<Option<std::path::PathBuf>> {
     let sandbox = std::env::var_os(QA_SANDBOX_ENV).map(std::path::PathBuf::from);
     enforce_qa_sandbox(root, sandbox.as_deref())?;
     sandbox.map(|path| path.canonicalize().map_err(Into::into)).transpose()
@@ -883,7 +883,7 @@ pub(crate) fn qa_sandbox(root: &std::path::Path) -> anyhow::Result<Option<std::p
 
 /// A QA sandbox serves only a store under its scratch directory, so an inherited
 /// live `CAS_ROOT` is refused before anything is opened, registered or synced.
-pub(crate) fn enforce_qa_sandbox(root: &std::path::Path, sandbox: Option<&std::path::Path>) -> anyhow::Result<()> {
+pub fn enforce_qa_sandbox(root: &std::path::Path, sandbox: Option<&std::path::Path>) -> anyhow::Result<()> {
     let Some(sandbox) = sandbox else { return Ok(()) };
     let inside = sandbox.canonicalize().ok().filter(|path| path.is_dir()).zip(root.canonicalize().ok())
         .is_some_and(|(sandbox, root)| root.starts_with(sandbox));
@@ -1257,7 +1257,7 @@ fn load_proxy_config(cas_root: &std::path::Path) -> anyhow::Result<cmcp_core::co
 /// Resolve role from durable registration first, with the spawn stamp as the
 /// bootstrap fallback. A registered supervisor keeps its full upstream set.
 #[cfg(feature = "mcp-proxy")]
-pub(crate) fn worker_proxy_policy(cas_root: &std::path::Path) -> anyhow::Result<Option<cas_types::factory_worker_policy::FactoryWorkerPolicy>> {
+pub fn worker_proxy_policy(cas_root: &std::path::Path) -> anyhow::Result<Option<cas_types::factory_worker_policy::FactoryWorkerPolicy>> {
     let session = std::env::var("CAS_SESSION_ID").ok().filter(|id| !id.is_empty())
         .or_else(|| crate::agent_id::read_session_for_mcp(cas_root).ok());
     let role = session.and_then(|id| {
@@ -1274,7 +1274,7 @@ pub(crate) fn worker_proxy_policy(cas_root: &std::path::Path) -> anyhow::Result<
 
 /// Apply worker isolation before connecting or reloading any upstream.
 #[cfg(feature = "mcp-proxy")]
-pub(crate) fn load_proxy_config_for_process(cas_root: &std::path::Path) -> anyhow::Result<cmcp_core::config::Config> {
+pub fn load_proxy_config_for_process(cas_root: &std::path::Path) -> anyhow::Result<cmcp_core::config::Config> {
     let mut config = load_proxy_config(cas_root)?;
     if let Some(policy) = worker_proxy_policy(cas_root)? {
         config.servers.retain(|name, _| !policy.denies_server(name));

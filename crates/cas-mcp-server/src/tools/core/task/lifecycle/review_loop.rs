@@ -11,7 +11,7 @@ use std::path::Path;
 use cas_types::{DependencyType, QaPassState, TaskType, VerificationStatus};
 use chrono::{DateTime, Utc};
 
-pub(crate) const FINDING_LABEL: &str = "from-finding";
+pub const FINDING_LABEL: &str = "from-finding";
 /// Declares that text which looks like a finding is not one.
 const NOT_A_FINDING: &str = "none";
 const LOOP_GAIN_WINDOW: usize = 10;
@@ -72,7 +72,7 @@ pub(crate) fn spawn_gate(request: &SpawnRequest<'_>) -> Result<Option<String>, S
 }
 
 /// The durable record of why this follow-up cleared the threshold.
-pub(crate) fn origin_note(origin: &str, repro: &str, affected: &str) -> String {
+pub fn origin_note(origin: &str, repro: &str, affected: &str) -> String {
     format!("Finding origin: {origin}\nRepro: {}\nAffected: {}", repro.trim(), affected.trim())
 }
 

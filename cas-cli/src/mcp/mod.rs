@@ -7,7 +7,7 @@
 pub use cas_mcp_server::*;
 
 mod daemon_hooks;
-mod host;
+pub(crate) mod host;
 #[cfg(test)]
 mod peer_mailbox;
 #[cfg(test)]

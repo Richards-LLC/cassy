@@ -146,7 +146,7 @@ impl CasService {
         Ok(true)
     }
 
-    pub(in crate::tools::service) async fn message_send(
+    pub async fn message_send(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {

@@ -69,7 +69,7 @@ fn is_lifecycle_audit(block: &str) -> bool {
 /// with one retained record that every peer honors when it merges notes.
 /// Proof, lifecycle, earlier compaction records, the newest evidence summary
 /// and the newest blocks stay. A note appended meanwhile is never touched.
-pub(crate) fn compact_task_notes(
+pub fn compact_task_notes(
     store: &dyn cas_store::TaskStore,
     archive_dir: &std::path::Path,
     task_id: &str,

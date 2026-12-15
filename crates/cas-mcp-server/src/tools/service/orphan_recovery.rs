@@ -627,7 +627,7 @@ fn relay_worker_death_payload(
 }
 
 /// cas-26c8 review H1: the ids of this factory session's live supervisors.
-pub(crate) fn live_session_supervisors(agent_store: &dyn AgentStore, factory_session: &str) -> Vec<String> {
+pub fn live_session_supervisors(agent_store: &dyn AgentStore, factory_session: &str) -> Vec<String> {
     agent_store
         .list(None)
         .map(|agents| {

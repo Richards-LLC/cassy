@@ -17,7 +17,7 @@ use super::*;
 /// unrelated duplicates, and stale-side resolutions cannot revive ownership.
 /// This preserves the #324 conflict-resolution loss fence.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DeliveryContentPresence {
+pub enum DeliveryContentPresence {
     Present {
         paths: Vec<String>,
     },
@@ -314,7 +314,7 @@ pub(crate) fn release_dropped_path_reverted(
 /// One release member's measured delivery: `(base, anchor, shipped, task_id)`
 /// as `delivery_content_presence_from_base_on_target_for_task` takes them, or
 /// no base for `delivery_content_presence_on_target_for_task`.
-pub(crate) struct TaskDeliveryRange<'a> {
+pub struct TaskDeliveryRange<'a> {
     pub(crate) base: Option<&'a str>,
     pub(crate) anchor: &'a str,
     pub(crate) shipped: &'a str,

@@ -25,7 +25,7 @@
 //! * `kill <worker>` — SIGKILL the worker (SIGTERM doesn't exit cleanly on
 //!   the Bun wedge) and best-effort release the Cassy lease.
 //!
-//! See `cas-cli/src/mcp/tools/service/factory_ops.rs::resolve_transcript`
+//! See `crates/cas-mcp-server/src/tools/service/factory_ops.rs::resolve_transcript`
 //! (cas-900b) for the transcript path resolver used by `is-wedged` / `debug`.
 //!
 //! Harness-awareness (cas-058f, EPIC cas-8888 Phase 4): the module doc above

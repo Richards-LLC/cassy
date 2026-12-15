@@ -23,7 +23,7 @@ pub(crate) struct RepoContext {
 /// Repository Git probe sharing one absolute deadline across every command.
 /// Preflight and lifecycle candidate discovery supply their own budgets.
 #[derive(Debug, Clone)]
-pub(crate) struct BoundedRepoProbe {
+pub struct BoundedRepoProbe {
     deadline: Deadline,
     per_command_cap: Duration,
     candidate_limit: usize,
@@ -339,7 +339,7 @@ fn selector_for_repo(repo_root: &Path) -> Result<String, String> {
 /// Resolve a path supplied to the host-local binding CLI. Bindings require a
 /// real canonical repository root, not a symlink, nested path, or linked
 /// worktree checkout.
-pub(crate) fn binding_identity_for_path(path: &Path) -> Result<(String, PathBuf, PathBuf), String> {
+pub fn binding_identity_for_path(path: &Path) -> Result<(String, PathBuf, PathBuf), String> {
     let absolute_input = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -402,7 +402,7 @@ fn validate_binding(
     Ok((repo_root, git_common_dir))
 }
 
-pub(crate) fn binding_is_live(binding: &KnownRepoBinding) -> bool {
+pub fn binding_is_live(binding: &KnownRepoBinding) -> bool {
     validate_binding(binding, &binding.selector).is_ok()
 }
 
@@ -467,7 +467,7 @@ fn bounded_repo_identities(
     Ok(identities)
 }
 
-pub(crate) fn resolve_default_branch(repo_root: &Path) -> Result<String, String> {
+pub fn resolve_default_branch(repo_root: &Path) -> Result<String, String> {
     if let Ok(reference) = git_output(repo_root, &["symbolic-ref", "refs/remotes/origin/HEAD"])
         && let Some(branch) = reference.strip_prefix("refs/remotes/origin/")
         && !branch.is_empty()
@@ -513,7 +513,7 @@ pub(crate) fn validate_target_branch(repo_root: &Path, branch: &str) -> Result<S
 /// Create the portable durable target. An omitted target remains `None` for
 /// legacy/non-git task stores; an explicitly supplied path always fails closed.
 // gate-audit[input]: Validates repository selector and target syntax before policy admission.
-pub(crate) fn declare_work_target(
+pub fn declare_work_target(
     cas_root: &Path,
     target_repo: Option<&str>,
     target_branch: Option<&str>,
@@ -548,7 +548,7 @@ pub(crate) fn declare_work_target(
 
 /// The checkout and integration branch a targetless task would default to:
 /// `[factory] epic_base_branch`, else the detected default branch.
-pub(crate) fn integration_branch(cas_root: &Path) -> Option<(PathBuf, String)> {
+pub fn integration_branch(cas_root: &Path) -> Option<(PathBuf, String)> {
     let (checkout_root, _) = git_checkout_layout(cas_root).ok()?;
     let branch = crate::config::Config::configured_epic_base_branch(&checkout_root)
         .or_else(|| resolve_default_branch(&checkout_root).ok())?;
@@ -1196,7 +1196,7 @@ fn bounded_candidate_paths(
 }
 
 /// Resolve and identity-check a declared work target for one mutation.
-pub(crate) fn resolve_repo_context(
+pub fn resolve_repo_context(
     cas_root: &Path,
     target: &WorkTarget,
 ) -> Result<RepoContext, String> {
@@ -1372,7 +1372,7 @@ pub(crate) fn resolve_repo_context_from_local_root(
     })
 }
 
-pub(crate) fn resolve_repo_context_bounded(
+pub fn resolve_repo_context_bounded(
     cas_root: &Path,
     target: &WorkTarget,
     probe: &BoundedRepoProbe,

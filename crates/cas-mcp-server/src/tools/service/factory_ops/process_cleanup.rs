@@ -165,7 +165,7 @@ pub(super) fn live_factory_workers(agent_store: &dyn cas_store::AgentStore) -> L
     live_factory_workers_from_agents(agent_store.list(None).unwrap_or_default())
 }
 
-pub(crate) fn live_target_cache_worktrees(agent_store: &dyn cas_store::AgentStore, cas_root: &std::path::Path) -> Vec<std::path::PathBuf> {
+pub fn live_target_cache_worktrees(agent_store: &dyn cas_store::AgentStore, cas_root: &std::path::Path) -> Vec<std::path::PathBuf> {
     agent_store
         .list(None)
         .unwrap_or_default()
@@ -379,7 +379,7 @@ pub(super) fn cleanup_stale_skill_markers(cas_root: &std::path::Path, max_age: s
 /// None for an unknown or still-live identity; no worktree or process is
 /// removed. The daemon also uses this when a queued shutdown reaches a worker
 /// whose pane was already removed by crash/recycle handling.
-pub(crate) fn retire_dead_worker_for_shutdown(
+pub fn retire_dead_worker_for_shutdown(
     cas_root: &std::path::Path,
     name: &str,
     factory_session: Option<&str>,

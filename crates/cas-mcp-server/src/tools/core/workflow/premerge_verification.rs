@@ -332,9 +332,9 @@ struct TargetAdvance {
     rebuilt_candidate_sha: String,
 }
 
-mod peer;
+pub mod peer;
 mod carryover;
-mod automatic;
+pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
@@ -352,10 +352,10 @@ pub(crate) use factory_launch::launch_with as launch_factory_verifier_with;
 #[cfg(test)]
 pub(crate) use automatic::launch as launch_automatic_verifier;
 
-pub(crate) const VERIFIER_FACTORY_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub const VERIFIER_FACTORY_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
-pub(crate) mod cycle;
-pub(crate) use peer::legacy_peer_approval;
+pub mod cycle;
+pub use peer::legacy_peer_approval;
 pub(crate) use carryover::merges_target_only;
 
 pub(crate) const CANDIDATE_COMMIT_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";

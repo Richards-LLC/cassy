@@ -422,7 +422,7 @@ pub(crate) fn queue_no_delivery_close_notice(
 
 /// cas-eda0: tell the assigned worker, once per task, that Cassy closed its
 /// merged delivery, in its next-turn digest without waking it.
-pub(crate) fn queue_cassy_merge_close_notice(
+pub fn queue_cassy_merge_close_notice(
     cas_root: &Path,
     task: &cas_types::Task,
     merge_commit: &str,
@@ -658,7 +658,7 @@ pub(crate) fn queue_source_fix_reopen_notice(
 /// cas-cff4: wake the assignee once per supervisor `request_changes`, with the
 /// decision and branch handling. `Err` names why no worker was told, so the
 /// supervisor's output never implies a handoff that did not happen.
-pub(crate) fn queue_request_changes_notice(
+pub fn queue_request_changes_notice(
     cas_root: &Path,
     task: &cas_types::Task,
     decision: &str,
@@ -1145,7 +1145,7 @@ fn build_prompt_body(
 /// Task mutation must already have succeeded. Callers must surface errors with
 /// [`lifecycle_push_failure_message`] — never claim the original task op retry is safe.
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn emit_task_lifecycle_transition(
     supervisor_queue: &dyn SupervisorQueueStore,
     prompt_queue: Option<&dyn PromptQueueStore>,

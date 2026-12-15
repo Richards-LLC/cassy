@@ -137,7 +137,7 @@ pub(crate) fn install_once<T: ?Sized>(cell: &OnceLock<&'static T>, host: &'stati
 ///
 /// When no host is installed: a `cas_mcp_server` unit test reached an
 /// application service.
-pub(crate) fn host() -> &'static dyn McpAppHost {
+pub fn host() -> &'static dyn McpAppHost {
     match HOST.get() {
         Some(host) => *host,
         None => panic!(

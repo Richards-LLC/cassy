@@ -44,7 +44,7 @@ pub(super) fn task_commit_receipt_since(task_floor: chrono::DateTime<chrono::Utc
 
 /// Durable lower bound used to attribute a receipt to one task work cycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TaskCommitReceiptWindow {
+pub struct TaskCommitReceiptWindow {
     pub supervisor_override_reason: Option<String>,
     pub not_before: chrono::DateTime<chrono::Utc>,
     pub basis: &'static str,

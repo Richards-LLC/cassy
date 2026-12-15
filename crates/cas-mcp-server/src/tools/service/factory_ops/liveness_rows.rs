@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) fn worker_liveness_for_agent(
+pub fn worker_liveness_for_agent(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
     now: chrono::DateTime<chrono::Utc>,
@@ -141,7 +141,7 @@ pub(crate) struct WorkerStallEvidence {
     pub worktree_activity_age: Option<std::time::Duration>,
 }
 
-pub(crate) fn worker_liveness_rows(
+pub fn worker_liveness_rows(
     cas_root: &std::path::Path,
     store: &dyn cas_store::AgentStore,
     session: Option<&str>,
@@ -255,7 +255,7 @@ pub(super) fn render_worker_liveness_summary_scoped(
     }
 }
 
-pub(crate) fn render_worker_liveness_summary(
+pub fn render_worker_liveness_summary(
     rows: &[(String, super::super::worker_liveness::Observation)],
 ) -> String {
     rows.iter()

@@ -28,7 +28,7 @@ pub(crate) use cas_runtime::process_liveness::parse_starttime_from_stat;
 pub(crate) use cas_runtime::process_liveness::read_pid_stat;
 #[cfg(target_os = "macos")]
 pub(crate) use cas_runtime::process_liveness::read_pid_taskallinfo;
-pub(crate) use cas_runtime::process_liveness::{
+pub use cas_runtime::process_liveness::{
     LivenessOutcome, PID_STARTTIME_KEY, PPID_STARTTIME_KEY, evaluate_liveness, pid_alive,
     pid_matches_fingerprint, read_pid_starttime, stamp_pid_fingerprint,
 };
@@ -47,15 +47,18 @@ use crate::store::{
     open_store_local, open_task_store_local,
 };
 #[cfg(test)]
-use crate::types::{Agent, AgentRole, AgentStatus};
+use crate::types::AgentStatus;
 
-mod registration;
+pub mod registration;
 
+pub use registration::register_session_start_agent;
+pub use registration::{
+    apply_factory_worker_metadata, register_with_role_reconciliation,
+    stamp_harness_parent_fingerprint,
+};
 pub(crate) use registration::{
-    WORKER_LAUNCH_SPEC, apply_factory_worker_metadata, ensure_factory_process_owner,
-    parse_agent_role_hint, queue_stale_factory_worker_shutdown,
-    recover_supervisor_verification_dispatches, register_session_start_agent,
-    register_with_role_reconciliation, stamp_harness_parent_fingerprint,
+    WORKER_LAUNCH_SPEC, ensure_factory_process_owner, parse_agent_role_hint,
+    queue_stale_factory_worker_shutdown, recover_supervisor_verification_dispatches,
 };
 
 /// Longest the symbol index may go un-refreshed before the daemon stops waiting for an idle
@@ -177,15 +180,15 @@ pub struct EmbeddedDaemon {
     #[cfg(feature = "mcp-proxy")]
     proxy_snapshot_refreshed_at: std::sync::Mutex<Option<std::time::Instant>>,
     /// Agent ID for heartbeat (set after registration)
-    agent_id: RwLock<Option<String>>,
+    pub agent_id: RwLock<Option<String>>,
     /// PID → session ID mapping for hooks to look up their session
     /// Key is Claude Code's PID, value is the session ID
-    pid_sessions: RwLock<std::collections::HashMap<u32, String>>,
+    pub pid_sessions: RwLock<std::collections::HashMap<u32, String>>,
     /// The owned cloud presence worker, coalescing kicks while requests run.
-    presence_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    presence_pending: Arc<std::sync::Mutex<Option<std::collections::BTreeSet<String>>>>,
-    #[cfg(test)]
-    presence_kick_count: std::sync::atomic::AtomicUsize,
+    pub presence_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub presence_pending: Arc<std::sync::Mutex<Option<std::collections::BTreeSet<String>>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub presence_kick_count: std::sync::atomic::AtomicUsize,
 }
 
 impl EmbeddedDaemon {
@@ -248,7 +251,7 @@ impl EmbeddedDaemon {
             pid_sessions: RwLock::new(std::collections::HashMap::new()),
             presence_task: tokio::sync::Mutex::new(None),
             presence_pending: Arc::new(std::sync::Mutex::new(None)),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             presence_kick_count: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -339,8 +342,8 @@ impl EmbeddedDaemon {
     /// for a retry or refocused; otherwise heartbeat, re-registering when
     /// the cloud answers 404/401. Busy kicks coalesce by agent and run after
     /// current work; projects without a coordinator have no cloud work.
-    async fn kick_cloud_presence(&self, agent_id: String) {
-        #[cfg(test)]
+    pub async fn kick_cloud_presence(&self, agent_id: String) {
+        #[cfg(any(test, feature = "test-support"))]
         self.presence_kick_count.fetch_add(1, Ordering::Relaxed);
         let Some(coordinator) = self.fresh_cloud_coordinator().await else {
             return;
@@ -412,8 +415,8 @@ impl EmbeddedDaemon {
     }
 
     /// Wait for all coalesced cloud presence work, including kicks at worker exit.
-    #[cfg(test)]
-    pub(crate) async fn await_cloud_presence(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn await_cloud_presence(&self) {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         loop {
             if self.presence_pending.lock().expect("presence pending").is_none() { return; }
@@ -1557,7 +1560,7 @@ impl EmbeddedDaemon {
     }
 
     /// Handle events from hooks via Unix socket
-    async fn handle_socket_event(&self, event: DaemonEvent) -> DaemonResponse {
+    pub async fn handle_socket_event(&self, event: DaemonEvent) -> DaemonResponse {
         let process_identity = match &event {
             DaemonEvent::SessionStart {
                 session_id, cc_pid, ..
@@ -1793,7 +1796,7 @@ impl EmbeddedDaemon {
     /// Retries up to 3 times with backoff on failure, since heartbeat
     /// failures under SQLite lock contention can cause workers to be
     /// incorrectly marked stale in multi-agent factory sessions.
-    async fn send_agent_heartbeat(&self) {
+    pub async fn send_agent_heartbeat(&self) {
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
             // If we don't have an agent_id yet, try to adopt one by PID.
             // This handles the factory case where another daemon owns the
@@ -2315,7 +2318,3 @@ pub fn spawn_daemon(
 #[cfg(test)]
 #[path = "daemon_tests/tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "daemon_tests/presence_tests.rs"]
-mod presence_tests;

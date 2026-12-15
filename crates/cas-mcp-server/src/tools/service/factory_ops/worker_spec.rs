@@ -103,7 +103,7 @@ pub(super) fn is_worker_activity_event(event: &cas_types::Event) -> bool {
 /// key existed, or any unparseable value — the same "no signal ⇒ don't
 /// guess exotic" default the rest of the harness-detection code already
 /// uses (`worker_harness_from_env`).
-pub(crate) fn worker_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
+pub fn worker_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
     agent
         .metadata
         .get("worker_cli")

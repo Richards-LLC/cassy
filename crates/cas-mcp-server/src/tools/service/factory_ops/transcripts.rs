@@ -594,7 +594,7 @@ pub(crate) fn worker_auth_failure_evidence(
 /// GH #1319: account health of a supervisor's own harness, read from its
 /// transcript. A logged-out supervisor heartbeats like a healthy one while
 /// every turn it is given ends in "Login expired · Please run /login".
-pub(crate) fn supervisor_auth_failure_evidence(
+pub fn supervisor_auth_failure_evidence(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
 ) -> crate::factory_auth_health::AuthFailureEvidence {
@@ -1106,7 +1106,7 @@ pub(crate) fn resolve_worker_transcript_path(
 /// Account-aware form of [`resolve_worker_transcript_path`].  Callers that
 /// have the agent row (is-wedged, debug, and worker_status) must use this so a
 /// named Codex account resolves its own rollout tree.
-pub(crate) fn resolve_worker_transcript_path_for_account(
+pub fn resolve_worker_transcript_path_for_account(
     clone_path: Option<&str>,
     session_id: &str,
     cli: cas_mux::SupervisorCli,

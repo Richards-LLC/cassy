@@ -9,7 +9,7 @@ fn connection(root: &Path) -> Result<Connection, String> {
     crate::qa_batch::release_close::read_connection(root)
 }
 
-pub(crate) fn current(
+pub fn current(
     conn: &Connection,
     task: &Task,
     anchor: &str,
@@ -39,7 +39,7 @@ pub(crate) fn current(
 
 /// Transaction receipts retain their protocol. Their task and delivered tip
 /// must map to exactly one recorded cycle, never a guessed current cycle.
-pub(crate) fn receipt_cycle(
+pub fn receipt_cycle(
     conn: &Connection,
     dispatch: &VerificationDispatch,
 ) -> Result<Option<String>, String> {

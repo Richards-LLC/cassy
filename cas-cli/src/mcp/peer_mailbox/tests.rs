@@ -4,7 +4,7 @@ use crate::cloud::peer_mailbox::{
     ClaimedPeerMessage, PeerAckOutcome, PeerMessageKind, PeerSend, send_raw, split_message_intent,
     train_parks,
 };
-use crate::mcp::daemon::FactoryTestHost;
+use crate::mcp::tools::core::workflow_bindings::test_fixtures::FactoryTestHost;
 use crate::store::open_agent_store;
 use crate::types::{Agent, AgentRole};
 

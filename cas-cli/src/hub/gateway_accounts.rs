@@ -170,7 +170,11 @@ pub(crate) fn shared_quota(home: &Path) -> SharedQuota {
         None => SharedQuota::Off,
         Some(Ok(quotas)) => {
             // Only the age of an unreachable hub depends on it; a failed write loses no number.
-            let _ = crate::cli::integrate::fs::atomic_write_create_dirs(&stamp, &Utc::now().to_rfc3339());
+            if let Some(parent) = stamp.parent()
+                && std::fs::create_dir_all(parent).is_ok()
+            {
+                let _ = cas_runtime::fs_stamp::atomic_write(&stamp, &Utc::now().to_rfc3339());
+            }
             SharedQuota::Read(quotas)
         }
         Some(Err(reason)) => SharedQuota::Unreachable {
@@ -450,7 +454,7 @@ mod tests {
         let row = |home: &tempfile::TempDir, quota: &SharedQuota, key: &str| {
             let mut accounts = crate::account_registry::collect(home.path()).unwrap();
             quota.apply(&mut accounts);
-            let catalog = serde_json::to_value(crate::hub::accounts::catalog_from(home.path(), accounts).unwrap()).unwrap();
+            let catalog = serde_json::to_value(crate::hub::accounts::catalog_from(home.path(), accounts, &Default::default()).unwrap()).unwrap();
             let row = catalog["accounts"].as_array().unwrap().iter().find(|row| row["key"] == key).unwrap().clone();
             (catalog["quota_source"]["state"].clone(), row)
         };

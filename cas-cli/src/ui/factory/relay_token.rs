@@ -170,7 +170,7 @@ impl HubFactoryTestHooks for HubFactoryHost {
     }
 
     fn session_manager(&self) -> Box<dyn TestSessionManager> {
-        Box::new(SessionManager::new())
+        Box::new(TestSessions(SessionManager::new()))
     }
 
     fn metadata_path(&self, name: &str) -> PathBuf {
@@ -195,10 +195,15 @@ impl HubFactoryTestHooks for HubFactoryHost {
     }
 }
 
+/// The runtime's session registry behind the hub's test seam; both are
+/// foreign to this crate, so the impl needs a local type.
 #[cfg(test)]
-impl TestSessionManager for SessionManager {
+struct TestSessions(SessionManager);
+
+#[cfg(test)]
+impl TestSessionManager for TestSessions {
     fn save_metadata(&self, metadata: &SessionMetadata) -> io::Result<()> {
-        SessionManager::save_metadata(self, metadata)
+        self.0.save_metadata(metadata)
     }
 
     fn save_daemon_metadata(
@@ -206,23 +211,23 @@ impl TestSessionManager for SessionManager {
         metadata: SessionMetadata,
         root: &Path,
     ) -> io::Result<SessionMetadata> {
-        SessionManager::save_daemon_metadata(self, metadata, root)
+        self.0.save_daemon_metadata(metadata, root)
     }
 
     fn record_ended(&self, name: &str, ended: super::SessionEndOutcome) -> io::Result<()> {
-        SessionManager::record_ended(self, name, ended)
+        self.0.record_ended(name, ended)
     }
 
     fn remove_metadata(&self, name: &str) -> io::Result<()> {
-        SessionManager::remove_metadata(self, name)
+        self.0.remove_metadata(name)
     }
 
     fn find_session(&self, name: Option<&str>) -> io::Result<Option<SessionInfo>> {
-        SessionManager::find_session(self, name)
+        self.0.find_session(name)
     }
 
     fn list_sessions_read_only(&self) -> io::Result<Vec<SessionInfo>> {
-        SessionManager::list_sessions_read_only(self)
+        self.0.list_sessions_read_only()
     }
 }
 

@@ -48,4 +48,5 @@ pub mod memory_secrets;
 pub mod migration;
 pub mod store;
 pub mod sync;
+pub mod task_audit;
 pub mod temp_hygiene;

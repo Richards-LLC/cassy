@@ -3,9 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 
-use super::PULL_PATH;
 use crate::cloud::project_ids_match as canonical_project_ids_match;
-use crate::error::CasError;
 
 /// One deduplicated project-scoping warning observed during a pull or doctor
 /// contamination scan.
@@ -392,23 +390,6 @@ pub(super) fn is_provenance_paragraph(paragraph: &str) -> bool {
         && paragraph.ends_with("--- END SERVER-ATTESTED PROPOSAL PROVENANCE ---"))
         || (paragraph.starts_with("--- BEGIN CLIENT-ASSERTED PROPOSAL PROVENANCE ---")
             && paragraph.ends_with(PROPOSAL_PROVENANCE_END))
-}
-
-/// Build a project-scoped `/api/sync/pull` URL, **failing closed** when the
-/// supplied project scope cannot be resolved. The resolver parameter is kept
-/// as a small test seam for the unresolvable (`None`) branch.
-pub(crate) fn build_scoped_pull_url_with(
-    endpoint: &str,
-    extra_params: &[String],
-    resolve_project_id: impl FnOnce() -> Option<String>,
-) -> Result<(String, String), CasError> {
-    let project_id = resolve_project_id().ok_or_else(|| {
-        CasError::Other("Cannot pull: not inside a CAS project directory".to_string())
-    })?;
-    let mut params: Vec<String> = extra_params.to_vec();
-    params.push(format!("project_id={}", project_id.replace('/', "%2F")));
-    let url = format!("{endpoint}{PULL_PATH}?{}", params.join("&"));
-    Ok((url, project_id))
 }
 
 /// Check whether a raw JSON entity belongs to the current project.

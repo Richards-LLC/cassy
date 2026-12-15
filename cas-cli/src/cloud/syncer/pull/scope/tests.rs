@@ -1,8 +1,9 @@
 use super::{
-    PROPOSAL_PROVENANCE_BEGIN, PROPOSAL_PROVENANCE_END, PULL_PATH, SyncWarningSummary,
-    build_scoped_pull_url_with, collect_sync_warnings, deserialize_pulled_entity,
-    entity_matches_project, render_task_proposal_provenance, task_dependency_matches_project,
+    PROPOSAL_PROVENANCE_BEGIN, PROPOSAL_PROVENANCE_END, SyncWarningSummary, collect_sync_warnings,
+    deserialize_pulled_entity, entity_matches_project, render_task_proposal_provenance,
+    task_dependency_matches_project,
 };
+use crate::cloud::syncer::pull::{PULL_PATH, build_scoped_pull_url_with};
 use crate::types::{Entry, Task};
 use serde_json::json;
 

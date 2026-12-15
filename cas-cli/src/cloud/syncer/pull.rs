@@ -19,10 +19,9 @@ mod scope;
 mod tasks;
 
 pub(crate) use scope::{
-    SyncWarningSummary, build_scoped_pull_url_with, collect_sync_warnings,
-    contains_proposal_provenance_marker, deserialize_pulled_entity, entity_matches_project,
-    record_pulled_accepted_proposal, render_task_proposal_provenance, take_rendered_provenance,
-    task_dependency_matches_project,
+    SyncWarningSummary, collect_sync_warnings, contains_proposal_provenance_marker,
+    deserialize_pulled_entity, entity_matches_project, record_pulled_accepted_proposal,
+    render_task_proposal_provenance, take_rendered_provenance, task_dependency_matches_project,
 };
 pub(crate) use tasks::{
     TaskLifecycleConflict, lifecycle_audit_note, merge_task_notes, parked_retarget_projection,
@@ -44,6 +43,23 @@ use tasks::{
 /// through [`build_scoped_pull_url`], which is what keeps the pull scoped to
 /// the current project (cas-2eb3 / cas-ed15).
 pub(crate) const PULL_PATH: &str = "/api/sync/pull";
+
+/// Build a project-scoped `/api/sync/pull` URL, **failing closed** when the
+/// supplied project scope cannot be resolved. The resolver parameter is kept
+/// as a small test seam for the unresolvable (`None`) branch.
+pub(crate) fn build_scoped_pull_url_with(
+    endpoint: &str,
+    extra_params: &[String],
+    resolve_project_id: impl FnOnce() -> Option<String>,
+) -> Result<(String, String), CasError> {
+    let project_id = resolve_project_id().ok_or_else(|| {
+        CasError::Other("Cannot pull: not inside a CAS project directory".to_string())
+    })?;
+    let mut params: Vec<String> = extra_params.to_vec();
+    params.push(format!("project_id={}", project_id.replace('/', "%2F")));
+    let url = format!("{endpoint}{PULL_PATH}?{}", params.join("&"));
+    Ok((url, project_id))
+}
 
 /// Keep a rejected pull row in the local conflict journal and, for tasks, in
 /// the reversible quarantine ledger. The next pull consults that ledger before

@@ -2186,11 +2186,9 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 /* cas-239c: a task reference sits inside a sentence or a table cell, so it is a
  * quiet tag on the text's baseline, not an answer pill: it never grows the line
  * box, and the bubble's own ink keeps its contrast on every surface. The
- * title is medium weight and the status regular. A coarse pointer gets a
- * taller hit area that takes no layout space. The element selector outranks
- * the shell's 44px button floor. */
+ * title is medium weight and the status regular. The element selector
+ * outranks the shell's 44px button floor. */
 button.reply-task {
-  position: relative;
   display: inline-block;
   max-inline-size: 100%;
   min-height: 0;
@@ -2217,7 +2215,9 @@ button.reply-task {
  * tags apart, and centring keeps a bracket or comma beside the tag instead of
  * under its last line. */
 .thread .evi-row .reply-task { margin-block: calc(2 * var(--space-unit)); vertical-align: middle; }
-@media (pointer: coarse) { .reply-task::after { content: ""; position: absolute; inset: calc(-1 * var(--space-2)) 0; } }
+/* A touch target is the tag's own box: an overhanging hit area would cover the
+ * tag stacked above or below it and open the wrong task. */
+@media (pointer: coarse) { button.reply-task { padding-block: calc(2 * var(--space-unit)); } }
 .reply-option[data-answered="true"]::after { content: " · Answered"; }
 .thread .bub.receipt { display: flex; gap: calc(9 * var(--space-unit)); }
 .thread .bub.receipt .receipt-text { min-width: 0; }

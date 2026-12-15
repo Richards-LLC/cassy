@@ -1139,7 +1139,7 @@ mod focused_epic_tests {
         let (project, root, session) = fixture();
         let events = SqliteEventStore::open(&root).unwrap();
         let mut task = cas_types::Task::new("cas-trail".into(), "Trail".into());
-        task.status = cas_types::TaskStatus::Closed;
+        task.status = cas_types::TaskStatus::AwaitingMerge;
         task.deliverables.factory_branch_anchor = Some("source-sha".into());
         assert!(worker_task_facts(&root, &events, Some(&task)).unwrap().1.is_empty());
         let mut start = Event::new(
@@ -1263,11 +1263,15 @@ mod focused_epic_tests {
         let mut supervisor = cas_types::Agent::new_with_role("trail-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
         supervisor.factory_session = Some(session.name.clone());
         crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
-        task.status = cas_types::TaskStatus::AwaitingMerge;
         task.deliverables.merge_commit = None;
         task.deliverables.factory_branch_anchor = Some(sha.clone());
         task.deliverables.published_delivery.as_mut().unwrap().commit = sha.clone();
         tasks.update(&task).unwrap();
+        // A terminal reopen clears its anchor at the store boundary. This
+        // fixture stays parked, and the retry must read the same delivery.
+        task = tasks.get(&task.id).unwrap();
+        assert_eq!(task.status, cas_types::TaskStatus::AwaitingMerge);
+        assert_eq!(task.deliverables.factory_branch_anchor.as_deref(), Some(sha.as_str()));
         cas_store::note_delivery_reason(&root, &task.id, &DeliveryReason::CiGreen, Some(&sha), &supervisor.id);
         let request = crate::factory_ci_retry::Retry {
             task: task.id.clone(), worktree: "worker".into(), branch: "factory/worker".into(),
@@ -1277,11 +1281,16 @@ mod focused_epic_tests {
             gate_hold: Some("gate-head".into()), unparked: None,
         };
         crate::factory_ci_retry::arm(&root, &request).unwrap();
+        let armed = cas_store::delivery_reasons_for_task(&root, &task.id).unwrap();
+        assert_eq!(armed.last().map(|row| (row.reason.as_str(), row.detail.as_deref())),
+            Some(("held:G-178", Some("gate-head"))));
         assert_eq!(steps(&task), ["started", "pushed", "ci_green"]);
         crate::factory_ci_retry::retry_pending(&root, &session.name).await.unwrap();
-        assert_eq!(steps(&task), ["started", "pushed"], "automatic red must revoke held green");
         let reasons = cas_store::delivery_reasons_for_task(&root, &task.id).unwrap();
-        assert!(reasons.iter().any(|row| row.reason == "ci_red" && row.detail.as_deref() == Some(sha.as_str())));
+        assert_eq!(reasons.last().map(|row| (row.reason.as_str(), row.detail.as_deref())),
+            Some(("ci_red", Some(sha.as_str()))), "persisted retry outcomes: {reasons:?}");
+        assert_eq!(steps(&tasks.get(&task.id).unwrap()), ["started", "pushed"],
+            "automatic red must revoke held green; persisted retry outcomes: {reasons:?}");
         assert!(!reasons.iter().any(|row| row.reason == "ci_pending" && row.detail.as_deref() == Some(sha.as_str())));
         assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
             .iter().any(|row| row.prompt.contains("CI completed red")));

@@ -565,10 +565,14 @@ pub(super) fn deferral_reason(wake_detail: Option<&str>, pending_detail: Option<
 /// cas-d5ab (P1.6): how long a send waits for the daemon's first decision on
 /// its row. The daemon decides within tens of milliseconds of the notify;
 /// tests give a loaded machine more room.
-#[cfg(not(test))]
-const SEND_OUTCOME_SETTLE: std::time::Duration = std::time::Duration::from_millis(1000);
-#[cfg(test)]
-const SEND_OUTCOME_SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
+fn send_outcome_settle() -> std::time::Duration {
+    if cas_runtime::in_unit_test_process() {
+        std::time::Duration::from_secs(10)
+    } else {
+        std::time::Duration::from_millis(1000)
+    }
+}
+
 const SEND_OUTCOME_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// Whether the daemon has made its first decision on a fresh row: handed it
@@ -605,7 +609,7 @@ pub(super) async fn wait_for_send_outcome(
     queue: &dyn cas_store::PromptQueueStore,
     message_id: i64,
 ) -> (Option<cas_store::MessageDeliveryReport>, bool) {
-    let deadline = tokio::time::Instant::now() + SEND_OUTCOME_SETTLE;
+    let deadline = tokio::time::Instant::now() + send_outcome_settle();
     loop {
         let report = queue.message_delivery_report(message_id).ok().flatten();
         if report.as_ref().is_none_or(send_outcome_settled) {

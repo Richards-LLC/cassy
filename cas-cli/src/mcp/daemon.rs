@@ -2040,17 +2040,20 @@ impl EmbeddedDaemon {
                     // cas-1163: this process holds the credential to fulfill workers' requests.
                     let root = self.config.cas_root.clone();
                     tokio::spawn(async move { crate::db_branch::fulfil_pending(&root).await });
-                    #[cfg(not(test))]
-                    {
-                        let root = self.config.cas_root.clone();
-                        let idle = self.activity.is_idle();
-                        tokio::task::spawn_blocking(move || {
-                            crate::artifacts::retention::host::automatic(&root, idle);
-                        });
-                    }
+                    drop(self.spawn_artifact_retention());
                 }
             }
         }
+    }
+
+    fn spawn_artifact_retention(&self) -> Option<tokio::task::JoinHandle<()>> {
+        (!cas_runtime::in_unit_test_process()).then(|| {
+            let root = self.config.cas_root.clone();
+            let idle = self.activity.is_idle();
+            tokio::task::spawn_blocking(move || {
+                crate::artifacts::retention::host::automatic(&root, idle);
+            })
+        })
     }
 
     /// Entity sync has its own scheduler: indexing, maintenance and telemetry

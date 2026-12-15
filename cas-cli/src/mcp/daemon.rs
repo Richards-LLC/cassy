@@ -46,16 +46,20 @@ use crate::store::{
     open_prompt_store, open_rule_store_local, open_skill_store_local, open_spec_store,
     open_store_local, open_task_store_local,
 };
+use crate::types::{Agent, AgentRole};
 #[cfg(test)]
-use crate::types::{Agent, AgentRole, AgentStatus};
+use crate::types::AgentStatus;
 
 mod registration;
 
+#[cfg(test)]
+pub(crate) use registration::register_with_role_reconciliation;
+
 pub(crate) use registration::{
     WORKER_LAUNCH_SPEC, apply_factory_worker_metadata, ensure_factory_process_owner,
-    parse_agent_role_hint, queue_stale_factory_worker_shutdown,
+    parse_agent_role_hint, queue_stale_factory_worker_shutdown, same_factory_session,
     recover_supervisor_verification_dispatches, register_session_start_agent,
-    register_with_role_reconciliation, stamp_harness_parent_fingerprint,
+    prepare_registration, stamp_harness_parent_fingerprint, supervisor_session_ended,
 };
 
 /// Longest the symbol index may go un-refreshed before the daemon stops waiting for an idle
@@ -135,6 +139,9 @@ impl EmbeddedDaemonConfigExt for EmbeddedDaemonConfig {
     }
 }
 
+// None in a batch schedules only the durable shutdown drain.
+type PresenceBatch = Vec<Option<Arc<Agent>>>;
+
 /// Background daemon runner for the MCP server
 ///
 /// This struct orchestrates background maintenance tasks while the MCP server
@@ -167,14 +174,14 @@ pub struct EmbeddedDaemon {
     /// fresh-looking evidence behind.
     #[cfg(feature = "mcp-proxy")]
     proxy_snapshot_refreshed_at: std::sync::Mutex<Option<std::time::Instant>>,
-    /// Agent ID for heartbeat (set after registration)
-    agent_id: RwLock<Option<String>>,
+    /// Pin the registration that authorized the heartbeat, even across ID reuse.
+    heartbeat_owner: std::sync::Mutex<Option<Arc<Agent>>>,
     /// PID → session ID mapping for hooks to look up their session
     /// Key is Claude Code's PID, value is the session ID
     pid_sessions: RwLock<std::collections::HashMap<u32, String>>,
     /// The owned cloud presence worker, coalescing kicks while requests run.
     presence_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    presence_pending: Arc<std::sync::Mutex<Option<std::collections::BTreeSet<String>>>>,
+    presence_pending: Arc<std::sync::Mutex<Option<PresenceBatch>>>,
     #[cfg(test)]
     presence_kick_count: std::sync::atomic::AtomicUsize,
 }
@@ -230,7 +237,7 @@ impl EmbeddedDaemon {
             proxy_config_mtime: std::sync::Mutex::new(None),
             #[cfg(feature = "mcp-proxy")]
             proxy_snapshot_refreshed_at: std::sync::Mutex::new(None),
-            agent_id: RwLock::new(None),
+            heartbeat_owner: std::sync::Mutex::new(None),
             pid_sessions: RwLock::new(std::collections::HashMap::new()),
             presence_task: tokio::sync::Mutex::new(None),
             presence_pending: Arc::new(std::sync::Mutex::new(None)),
@@ -239,18 +246,30 @@ impl EmbeddedDaemon {
         }
     }
 
-    /// Bootstrap or refresh the MCP identity's heartbeat tracking and presence.
-    /// SessionStart and validated PID adoption can establish a newer owner;
-    /// a surviving old MCP core must not replace that owner after /clear.
-    pub async fn set_agent_id(&self, id: String) {
-        {
-            let mut agent_id = self.agent_id.write().await;
-            if agent_id.as_ref().is_some_and(|current| current != &id) {
+    fn owner(&self) -> std::sync::MutexGuard<'_, Option<Arc<Agent>>> {
+        self.heartbeat_owner.lock().expect("heartbeat owner")
+    }
+
+    /// Bind synchronously before service activation. An older core cannot
+    /// steal the hook's binding after /clear or publish a shutdown placeholder.
+    pub(super) fn bind_heartbeat(self: &Arc<Self>, agent: Agent) {
+        let pending = {
+            let mut owner = self.owner();
+            if owner.as_ref().is_some_and(|current| current.id != agent.id) {
                 return;
             }
-            *agent_id = Some(id.clone());
-        }
-        self.kick_cloud_presence(id).await;
+            if !agent.is_alive() {
+                None // Drain shutdown intents without reactivating the placeholder.
+            } else {
+                if agent.role == AgentRole::Supervisor && !self.can_adopt_heartbeat(&agent) {
+                    return;
+                }
+                *owner = Some(Arc::new(agent));
+                owner.clone()
+            }
+        };
+        let daemon = self.clone();
+        tokio::spawn(async move { daemon.kick_cloud_presence(pending).await });
     }
 
     /// The project's Cassy Cloud login as cloud.json holds it now, or `None`
@@ -285,8 +304,8 @@ impl EmbeddedDaemon {
             *guard = init_cloud_coordinator(&self.config.cas_root);
             if guard.is_some() {
                 eprintln!("[Cassy] Cloud login changed; presence now uses the current token");
-                if let Some(agent_id) = self.agent_id.read().await.clone() {
-                    crate::cloud::presence::retry_now(&self.config.cas_root, &agent_id);
+                if let Some(owner) = self.owner().clone() {
+                    crate::cloud::presence::retry_now(&self.config.cas_root, &owner.id);
                 }
             }
         }
@@ -320,12 +339,12 @@ impl EmbeddedDaemon {
         guard.clone()
     }
 
-    /// Start one cloud presence tick for `agent_id` in the background
+    /// Start one cloud presence tick for the bound registration in the background
     /// ([`crate::cloud::presence::tick`]): register when unregistered, due
     /// for a retry or refocused; otherwise heartbeat, re-registering when
     /// the cloud answers 404/401. Busy kicks coalesce by agent and run after
     /// current work; projects without a coordinator have no cloud work.
-    async fn kick_cloud_presence(&self, agent_id: String) {
+    async fn kick_cloud_presence(&self, owner: Option<Arc<Agent>>) {
         #[cfg(test)]
         self.presence_kick_count.fetch_add(1, Ordering::Relaxed);
         let Some(coordinator) = self.fresh_cloud_coordinator().await else {
@@ -336,7 +355,16 @@ impl EmbeddedDaemon {
             let mut pending = self.presence_pending.lock().expect("presence pending");
             let running = slot.as_ref().is_some_and(|task| !task.is_finished());
             let was_pending = pending.is_some();
-            pending.get_or_insert_default().insert(agent_id);
+            // None is a cleanup-only pass. Coalesce only identical owners:
+            // a late kick for a predecessor must not erase its successor.
+            let queue = pending.get_or_insert_default();
+            if !queue.iter().any(|entry| match (entry, &owner) {
+                (Some(a), Some(b)) => cas_store::same_registration(a, b),
+                (None, None) => true,
+                _ => false,
+            }) {
+                queue.push(owner);
+            }
             if was_pending && running {
                 return;
             }
@@ -347,16 +375,16 @@ impl EmbeddedDaemon {
         let pending = Arc::clone(&self.presence_pending);
         *slot = Some(tokio::task::spawn_blocking(move || {
             loop {
-                let ids = {
+                let batch = {
                     let mut state = pending.lock().expect("presence pending");
-                    let ids = state.as_mut().expect("presence worker owns pending");
-                    if ids.is_empty() {
+                    let queue = state.as_mut().expect("presence worker owns pending");
+                    if queue.is_empty() {
                         // Clearing and observing idle use the same mutex as kicks:
                         // a kick at worker exit must start a new worker, not vanish.
                         *state = None;
                         break;
                     }
-                    std::mem::take(ids)
+                    std::mem::take(queue)
                 };
                 let mut shutdown = crate::cloud::shutdown::Snapshot::load(&cas_root);
                 if let Err(error) = crate::cloud::shutdown::drain_snapshot(
@@ -368,11 +396,12 @@ impl EmbeddedDaemon {
                     tracing::warn!(%error, "cloud shutdown drain failed");
                 }
                 let Ok(store) = open_agent_store(&cas_root) else { continue; };
-                for agent_id in ids {
-                    let Ok(agent) = store.get(&agent_id) else {
+                for owner in batch.into_iter().flatten() {
+                    let Ok(agent) = store.get(&owner.id) else { continue };
+                    if !cas_store::same_registration(&owner, &agent) {
                         continue;
-                    };
-                    let short: String = agent_id.chars().take(8).collect();
+                    }
+                    let short: String = agent.id.chars().take(8).collect();
                     match crate::cloud::presence::tick_with_shutdown(
                         &coordinator,
                         &cas_root,
@@ -395,6 +424,11 @@ impl EmbeddedDaemon {
                 }
             }
         }));
+    }
+
+    #[cfg(test)]
+    fn heartbeat_id(&self) -> Option<String> {
+        self.owner().as_ref().map(|a| a.id.clone())
     }
 
     /// Wait for all coalesced cloud presence work, including kicks at worker exit.
@@ -731,27 +765,36 @@ impl EmbeddedDaemon {
         // The agent's PID is Claude Code's PID (our parent), not the MCP server's PID
         let cc_pid = crate::agent_id::get_cc_pid_for_mcp();
 
-        let expected_owner = self.agent_id.read().await.clone();
+        let expected_owner = self.owner().clone();
         if let Ok(store) = open_agent_store(&self.config.cas_root)
             && let Ok(Some(agent)) = store.get_by_pid(cc_pid)
-            && !crate::cloud::shutdown::is_ended(&self.config.cas_root, &agent).unwrap_or(true)
+            && self.can_adopt_heartbeat(&agent)
         {
             let mut pid_sessions = self.pid_sessions.write().await;
-            let mut owner = self.agent_id.write().await;
-            // PID adoption has stronger authority than MCP bootstrap, while a
-            // concurrent hook's session mapping/owner still takes precedence.
-            if owner.as_ref() == expected_owner.as_ref()
-                && pid_sessions.get(&cc_pid).is_none_or(|id| id == &agent.id)
-            {
+            let agent = Arc::new(agent);
+            // A concurrent hook's mapping and binding take precedence.
+            let adopted = {
+                let mut owner = self.owner();
+                let unchanged = match (&*owner, &expected_owner) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    _ => false,
+                };
+                if unchanged && pid_sessions.get(&cc_pid).is_none_or(|id| id == &agent.id) {
+                    *owner = Some(agent.clone());
+                    true
+                } else {
+                    false
+                }
+            };
+            if adopted {
                 eprintln!(
                     "[Cassy] Adopting pre-registered agent: {} (registered via fallback)",
                     agent.id
                 );
                 pid_sessions.insert(cc_pid, agent.id.clone());
-                *owner = Some(agent.id.clone());
-                drop(owner);
                 drop(pid_sessions);
-                self.kick_cloud_presence(agent.id).await;
+                self.kick_cloud_presence(Some(agent)).await;
             }
         }
 
@@ -1596,8 +1639,9 @@ impl EmbeddedDaemon {
                     pid_sessions.remove(&pid);
                 }
                 // Clear cached agent_id if it matches
-                let mut guard = self.agent_id.write().await;
-                if guard.as_ref() == Some(&session_id) {
+                let mut guard = self.owner();
+                if guard.as_ref().is_some_and(|agent| agent.id == session_id
+                    && cc_pid.is_none_or(|pid| agent.ppid.or(agent.pid) == Some(pid))) {
                     *guard = None;
                 }
                 DaemonResponse::Ok
@@ -1677,17 +1721,18 @@ impl EmbeddedDaemon {
         // Determine if this registration belongs to OUR Claude Code instance.
         // In factory mode, all agents share .cas/daemon.sock — only the first
         // daemon to start owns the socket, so it receives SessionStart events
-        // from ALL agents. We must only set self.agent_id for our own agent
+        // from ALL agents. We must only set the heartbeat owner for our own agent
         // (matching the validated harness PID) to avoid stealing another's heartbeat.
         let our_cc_pid = crate::agent_id::get_cc_pid_for_mcp();
         let is_our_agent = cc_pid == our_cc_pid;
 
         // Quick check: already registered with same ID
-        if is_our_agent {
-            let guard = self.agent_id.read().await;
-            if guard.as_ref() == Some(&session_id) {
-                return;
-            }
+        if is_our_agent && self.owner().as_ref().is_some_and(|agent|
+            agent.id == session_id && !agent.metadata.contains_key("recovered_session_end")
+                && agent.cc_session_id.as_deref() == Some(session_id.as_str())
+                && self.can_adopt_heartbeat(agent))
+        {
+            return;
         }
 
         // Register in database (always — even for other agents, so their
@@ -1695,7 +1740,6 @@ impl EmbeddedDaemon {
         // `register_session_start_agent` first reconciles a factory worker
         // with a live same-PID row created by either prior socket handling or
         // eager MCP bootstrap, rather than minting a fresh session-id row.
-        let mut registered_id = None;
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
             if let Ok((agent, reused)) = registration::register_session_start_identity(
                 &self.config.cas_root,
@@ -1707,7 +1751,15 @@ impl EmbeddedDaemon {
                 clone_path.as_deref(),
                 is_our_agent,
             ) {
-                registered_id = Some(agent.id.clone());
+                // A shared socket also receives other harnesses' starts. A
+                // row replaced between registration and readback is not theirs.
+                if agent.role == AgentRole::Supervisor
+                    && (agent.pid != Some(cc_pid)
+                        || agent.cc_session_id.as_deref() != Some(session_id.as_str())
+                        || (is_our_agent && !self.can_adopt_heartbeat(&agent)))
+                {
+                    return;
+                }
                 eprintln!(
                     "[Cassy] Daemon {} agent: {} (role: {}, ours: {})",
                     if reused { "refreshed" } else { "registered" },
@@ -1728,28 +1780,19 @@ impl EmbeddedDaemon {
 
                 // Force an immediate heartbeat so the agent doesn't start the
                 // stale countdown waiting for the next 30s daemon tick.
-                if let Err(e) = store.heartbeat(&agent.id) {
-                    tracing::warn!(
-                        agent_id = %agent.id.chars().take(8).collect::<String>(),
-                        error = %e,
-                        "Immediate post-registration heartbeat failed"
-                    );
+                match store.heartbeat_registration(&agent) {
+                    Ok(false) => return,
+                    Err(e) => tracing::warn!(agent_id = %agent.id, error = %e,
+                        "Immediate post-registration heartbeat failed"),
+                    Ok(true) => {}
                 }
-
+                let agent = Arc::new(agent);
+                if is_our_agent {
+                    *self.owner() = Some(agent.clone());
+                }
                 // Cloud work is owned by the daemon, off the socket reply path.
-                // The hook has a 500ms read timeout; cleanup can take five seconds.
-                self.kick_cloud_presence(agent.id.clone()).await;
+                self.kick_cloud_presence(Some(agent)).await;
             }
-        }
-
-        // Only adopt as our own agent if the PID matches our Claude Code parent.
-        // Other agents' daemons will discover their agent via PID-based adoption
-        // in the heartbeat loop.
-        if is_our_agent
-            && let Some(registered_id) = registered_id
-        {
-            let mut guard = self.agent_id.write().await;
-            *guard = Some(registered_id);
         }
     }
 
@@ -1766,6 +1809,33 @@ impl EmbeddedDaemon {
         }
     }
 
+    fn clear_heartbeat_owner(&self, expected: &Arc<Agent>) {
+        let mut owner = self.owner();
+        if owner.as_ref().is_some_and(|current| Arc::ptr_eq(current, expected)) {
+            *owner = None;
+        }
+    }
+
+    fn owns_supervisor_process(agent: &Agent) -> bool {
+        same_factory_session(agent.factory_session.as_deref())
+            && (agent.pid == Some(crate::agent_id::get_cc_pid_for_mcp())
+                || (agent.pid == Some(std::process::id())
+                    && agent.ppid.is_none_or(|pid| pid == crate::agent_id::get_cc_pid_for_mcp())))
+            && matches!(
+                evaluate_liveness(agent, pid_alive, pid_matches_fingerprint),
+                LivenessOutcome::Alive { fingerprint_checked: true, .. }
+            )
+    }
+
+    fn can_adopt_heartbeat(&self, agent: &Agent) -> bool {
+        agent.is_alive()
+            && (agent.role != AgentRole::Supervisor
+                || (Self::owns_supervisor_process(agent)
+                    && cas_store::SqliteAgentStore::open(&self.config.cas_root)
+                        .and_then(|store| store.current_supervisor_registration(agent)).unwrap_or(false)))
+            && !crate::cloud::shutdown::is_ended(&self.config.cas_root, agent).unwrap_or(true)
+    }
+
     /// Send agent heartbeat to keep agent alive
     ///
     /// Agent registration is handled via Unix socket events from hooks.
@@ -1779,57 +1849,68 @@ impl EmbeddedDaemon {
     /// failures under SQLite lock contention can cause workers to be
     /// incorrectly marked stale in multi-agent factory sessions.
     async fn send_agent_heartbeat(&self) {
+        let mut presence = None;
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
             // If we don't have an agent_id yet, try to adopt one by PID.
             // This handles the factory case where another daemon owns the
             // shared socket and received our SessionStart event — the agent
             // was registered in the DB but this daemon never got notified.
-            if self.agent_id.read().await.is_none() {
+            if self.owner().is_none() {
                 let our_cc_pid = crate::agent_id::get_cc_pid_for_mcp();
 
-                if let Ok(Some(agent)) = store.get_by_pid(our_cc_pid) {
+                if let Ok(Some(agent)) = store.get_by_pid(our_cc_pid)
+                    && self.can_adopt_heartbeat(&agent)
+                {
                     eprintln!(
                         "[Cassy] Adopted agent by PID match: {} (pid: {})",
                         agent.id.chars().take(8).collect::<String>(),
                         our_cc_pid
                     );
-                    // Populate pid_sessions so GetSession queries work
-                    {
-                        let mut pid_sessions = self.pid_sessions.write().await;
-                        pid_sessions.insert(our_cc_pid, agent.id.clone());
+                    let mut sessions = self.pid_sessions.write().await;
+                    let mut owner = self.owner();
+                    if owner.is_none() {
+                        sessions.insert(our_cc_pid, agent.id.clone());
+                        *owner = Some(Arc::new(agent));
                     }
-                    *self.agent_id.write().await = Some(agent.id);
                 }
             }
 
-            // Send agent heartbeat if registered. A reset/restart may leave an
-            // older same-name row behind; move heartbeat ownership to the
-            // newest row before liveness checks can reap the old one.
-            // Drop the read guard before recovery can update ownership.
-            let heartbeat_id = self.agent_id.read().await.clone();
-            if let Some(mut id) = heartbeat_id {
-                if let Ok(agent) = store.get(&id)
-                    && let Some(newest) =
-                        crate::daemon::newest_agent_for_identity(store.as_ref(), &agent)
-                    && newest.id != id
-                    // Reviving an old MCP row refreshes its local heartbeat,
-                    // but does not supersede its ended-incarnation fence.
-                    && !crate::cloud::shutdown::is_ended(&self.config.cas_root, &newest)
-                        .unwrap_or(true)
+            // Lookup by the bound identity, never by a replacement's name or lane.
+            let bound = self.owner().clone();
+            if let Some(mut bound) = bound {
+                if let Some(newest) = crate::daemon::newest_agent_for_identity(store.as_ref(), &bound)
+                    && newest.id != bound.id
+                    && self.can_adopt_heartbeat(&newest)
                 {
-                    let mut owner = self.agent_id.write().await;
-                    if owner.as_deref() != Some(id.as_str()) {
-                        // A concurrent SessionStart already chose a new owner.
+                    let mut owner = self.owner();
+                    if !owner.as_ref().is_some_and(|current| Arc::ptr_eq(current, &bound)) {
                         return;
                     }
-                    tracing::info!(
-                        worker = %newest.name,
-                        previous_agent_id = %id,
-                        current_agent_id = %newest.id,
-                        "switching heartbeat to newest agent registration"
-                    );
-                    id = newest.id;
-                    *owner = Some(id.clone());
+                    tracing::info!(previous_agent_id = %bound.id, current_agent_id = %newest.id,
+                        "switching heartbeat to newest agent registration");
+                    bound = Arc::new(newest);
+                    *owner = Some(bound.clone());
+                }
+                let id = &bound.id;
+                let mut agent = match store.get(id) {
+                    Ok(row) => row,
+                    Err(error) => {
+                        if matches!(error, cas_store::StoreError::NotFound(_)) {
+                            self.clear_heartbeat_owner(&bound);
+                        }
+                        self.kick_cloud_presence(None).await;
+                        return;
+                    }
+                };
+                // Workers can be rehomed by a supervisor restart. Supervisors
+                // require the exact backend and factory, including at commit.
+                if agent.role != bound.role || (agent.role == AgentRole::Supervisor
+                    && (!cas_store::same_registration(&bound, &agent)
+                        || !Self::owns_supervisor_process(&agent)))
+                {
+                    self.clear_heartbeat_owner(&bound);
+                    self.kick_cloud_presence(None).await;
+                    return;
                 }
                 // Liveness gate (EPIC cas-9508 / cas-2749): before heartbeating,
                 // verify the Claude Code client process our agent record belongs
@@ -1843,7 +1924,15 @@ impl EmbeddedDaemon {
                 // If the registered CC pid has exited (ESRCH), mark the agent
                 // stale, clear our local agent_id, and skip heartbeat. Next
                 // tick will no-op.
-                if let Ok(agent) = store.get(&id) {
+                {
+                    let ended = supervisor_session_ended(&self.config.cas_root, &agent);
+                    if !matches!(ended, Ok(false)) {
+                        if ended.is_ok() {
+                            self.clear_heartbeat_owner(&bound);
+                        }
+                        self.kick_cloud_presence(None).await;
+                        return;
+                    }
                     let short_id = id.chars().take(8).collect::<String>();
                     match evaluate_liveness(&agent, pid_alive, pid_matches_fingerprint) {
                         LivenessOutcome::NoPidRecorded => {
@@ -1890,7 +1979,8 @@ impl EmbeddedDaemon {
                             // grandparent for Grok). Before mark_stale, scan the
                             // live process table for this agent name — if the
                             // real harness is mid-turn, keep heartbeating.
-                            let live_pid = find_worker_pid(&RealProcessTable, &agent.name);
+                            let live_pid = (agent.role != AgentRole::Supervisor)
+                                .then(|| find_worker_pid(&RealProcessTable, &agent.name)).flatten();
                             if let Some(resolved) = live_pid {
                                 tracing::warn!(
                                     agent_id = %short_id,
@@ -1903,10 +1993,12 @@ impl EmbeddedDaemon {
                                 );
                                 // Best-effort: re-stamp the correct pid so
                                 // subsequent ticks use the strict path.
-                                if let Ok(mut refreshed) = store.get(&id) {
-                                    refreshed.pid = Some(resolved);
-                                    stamp_pid_fingerprint(&mut refreshed, resolved);
-                                    let _ = store.update(&refreshed);
+                                if let Some(start) = read_pid_starttime(resolved)
+                                    && matches!(store.restamp_worker(&agent, resolved, start), Ok(true))
+                                {
+                                    agent.pid = Some(resolved);
+                                    agent.pid_starttime = Some(start);
+                                    agent.metadata.insert(PID_STARTTIME_KEY.into(), start.to_string());
                                 }
                             } else {
                                 tracing::info!(
@@ -1917,13 +2009,9 @@ impl EmbeddedDaemon {
                                      a different process) — marking agent stale and stopping \
                                      heartbeat (cas-2749/cas-ea46/cas-3e56 liveness gate)"
                                 );
-                                let _ = store.mark_stale(&id);
-                                let mut guard = self.agent_id.write().await;
-                                if guard.as_deref() == Some(id.as_str()) {
-                                    *guard = None;
-                                }
-                                drop(guard);
-                                self.kick_cloud_presence(String::new()).await;
+                                let _ = store.mark_stale_registration(&agent);
+                                self.clear_heartbeat_owner(&bound);
+                                self.kick_cloud_presence(None).await;
                                 return;
                             }
                         }
@@ -1933,22 +2021,13 @@ impl EmbeddedDaemon {
                 let mut succeeded = false;
                 let mut terminal = false;
                 for attempt in 0..3 {
-                    match store.heartbeat(&id) {
-                        Ok(()) => {
-                            succeeded = true;
+                    match store.heartbeat_registration(&agent) {
+                        Ok(owned) => {
+                            succeeded = owned;
+                            terminal = !owned;
                             break;
                         }
                         Err(e) => {
-                            let msg = e.to_string();
-                            // Agent was shut down or marked stale — stop heartbeating
-                            if msg.contains("shutdown") || msg.contains("stale") {
-                                tracing::info!(
-                                    agent_id = %id.chars().take(8).collect::<String>(),
-                                    "Agent is in terminal state, stopping heartbeat"
-                                );
-                                terminal = true;
-                                break;
-                            }
                             if attempt < 2 {
                                 // Backoff: 100ms, 300ms
                                 let delay = std::time::Duration::from_millis(
@@ -1967,11 +2046,7 @@ impl EmbeddedDaemon {
                     }
                 }
                 if terminal {
-                    // Clear agent_id so we stop heartbeating on future ticks
-                    let mut guard = self.agent_id.write().await;
-                    if guard.as_deref() == Some(id.as_str()) {
-                        *guard = None;
-                    }
+                    self.clear_heartbeat_owner(&bound);
                 } else if !succeeded {
                     tracing::error!(
                         agent_id = %id.chars().take(8).collect::<String>(),
@@ -1983,9 +2058,11 @@ impl EmbeddedDaemon {
                 // while it works; once it stops, they run out on their own.
                 // Claims and crown use the current login independently of the
                 // coordinator cached for agent presence.
-                if succeeded && !terminal && self.current_cloud_login().is_some() {
+                if succeeded {
+                    presence = Some(Arc::new(agent));
+                }
+                if let Some(agent) = presence.clone() && self.current_cloud_login().is_some() {
                     let cas_root = self.config.cas_root.clone();
-                    let agent = id.clone();
                     drop(tokio::task::spawn_blocking(move || {
                         let Some(report) =
                             crate::cloud::peer_claims::renew_agent_claims_if_due(&cas_root, &agent)
@@ -2015,8 +2092,7 @@ impl EmbeddedDaemon {
             }
         }
         // Exactly one pass per tick, also when no live identity is owned.
-        let presence_id = self.agent_id.read().await.clone().unwrap_or_default();
-        self.kick_cloud_presence(presence_id).await;
+        self.kick_cloud_presence(presence).await;
     }
 
     async fn run_heartbeat_worker(self: Arc<Self>, mut shutdown: tokio::sync::watch::Receiver<bool>) {

@@ -288,6 +288,8 @@ pub(crate) use handlers_session::{
     session_learn_text_sync,
 };
 pub use handlers_session::{generate_session_title_sync, handle_session_end, handle_session_start};
+#[cfg(all(test, unix))]
+pub(crate) use handlers_state::cleanup_observed_agent_leases;
 pub(crate) use handlers_state::{
     cleanup_agent_leases, cleanup_agent_leases_for_end, cleanup_orphaned_tasks, clear_session_files,
     current_agent_id, owns_native_subagent,

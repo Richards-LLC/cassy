@@ -24,6 +24,12 @@ use crate::hybrid_search::SearchIndex;
 
 use crate::mcp::daemon::{ActivityTracker, EmbeddedDaemon, EmbeddedDaemonStatus};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BEFORE_MCP_WRITE: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// Provenance of the current in-process agent identity.
 ///
 /// This is deliberately not deserializable and never derived from request or
@@ -552,6 +558,11 @@ impl CasCore {
                         agent_id = %agent.id,
                         "Found agent by PPID fallback"
                     );
+                    // A PPID lookup can return a stale or recycled supervisor.
+                    // Authenticate before granting cached-owner repair rights.
+                    if agent.role == crate::types::AgentRole::Supervisor {
+                        return self.register_agent(agent.id, agent.name, None);
+                    }
                     self.bind_agent_identity(
                         agent.id.clone(),
                         AgentIdentitySource::ServerInternal,
@@ -645,6 +656,91 @@ impl CasCore {
         Ok(id)
     }
 
+    fn retired_supervisor(
+        &self,
+        agent: &mut crate::types::Agent,
+        cached: bool,
+    ) -> Result<Option<cas_store::SupervisorLaneSnapshot>, McpError> {
+        let retired = cas_store::SqliteAgentStore::open(&self.cas_root)
+            .and_then(|store| store.last_supervisor_end(&agent.id))
+            .map_err(Self::registration_error)?;
+        let Some((machine, end)) = retired else { return Ok(None) };
+        let plain = end.direct_unregister && end.reason == "unknown"
+            && !crate::cloud::shutdown::is_ended(&self.cas_root, agent).unwrap_or(true);
+        if !plain && !cas_store::SupervisorLaneSnapshot::is_transport_reason(&end.reason) {
+            if !cached || !matches!(end.reason.as_str(), "session_end" | "unknown") {
+                return Err(Self::ended_supervisor_error());
+            }
+            let epoch = end.registered_at.parse().map_err(|_| Self::ended_supervisor_error())?;
+            agent.registered_at = epoch;
+            agent.last_heartbeat = epoch;
+            agent.status = crate::types::AgentStatus::Shutdown;
+            agent.role = crate::types::AgentRole::Supervisor;
+            return Ok(Some(end));
+        }
+        if !end.was_live || !crate::mcp::daemon::same_factory_session(end.factory_session.as_deref()) {
+            return Err(Self::ended_supervisor_error());
+        }
+        // The transport queued Cloud shutdown for the old epoch. A new
+        // epoch supersedes it only with the actual post-/clear transcript.
+        agent.cc_session_id = end.cc_session_id.clone().or_else(|| Some(agent.id.clone()));
+        agent.role = crate::types::AgentRole::Supervisor;
+        if cached && !plain {
+            agent.name.clone_from(&end.name);
+        }
+        // Plain unregister also permits the same cached MCP or the first
+        // binding of an unowned /clear row. Transport loss requires the harness.
+        if plain {
+            let unbound = end.pid.is_none() && end.ppid.is_none() && machine.is_none();
+            let pid = std::process::id();
+            let same_backend = end.pid == Some(pid)
+                && end.pid_starttime.is_some_and(|start| crate::mcp::daemon::pid_matches_fingerprint(pid, start));
+            if unbound || same_backend {
+                return Ok(Some(end));
+            }
+        }
+        let harness = crate::agent_id::get_cc_pid_for_mcp();
+        if crate::supervisor_continuity::owns_retired_session(&end, harness) {
+            Ok(Some(end))
+        } else {
+            Err(Self::ended_supervisor_error())
+        }
+    }
+
+    fn register_mcp(
+        store: &dyn AgentStore,
+        agent: &crate::types::Agent,
+        prior: Option<&crate::types::Agent>,
+        retired: Option<&cas_store::SupervisorLaneSnapshot>,
+        role: Option<crate::types::AgentRole>,
+        public: bool,
+    ) -> Result<crate::types::Agent, McpError> {
+        let mut agent = crate::mcp::daemon::prepare_registration(store, agent)
+            .map_err(Self::registration_error)?;
+        if agent.is_alive()
+            && let Some(receipt) = retired.map(|end| &end.id)
+                .or_else(|| prior?.metadata.get("recovered_session_end"))
+        {
+            agent.metadata.insert("recovered_session_end".into(), receipt.clone());
+        }
+        #[cfg(test)]
+        if let Some(before) = BEFORE_MCP_WRITE.take() {
+            before();
+        }
+        store.register_mcp(&agent, prior, retired, role, public).map_err(Self::registration_error)
+    }
+
+    fn registration_error(error: crate::store::StoreError) -> McpError {
+        Self::error(
+            ErrorCode::INTERNAL_ERROR,
+            format!("Could not inspect existing registration: {error}"),
+        )
+    }
+
+    fn ended_supervisor_error() -> McpError {
+        Self::error(ErrorCode::INVALID_REQUEST, "Ended supervisor requires a new SessionStart.")
+    }
+
     /// Ensure agent is active, reviving if necessary
     ///
     /// Called from get_agent_id() to auto-revive stale/shutdown agents on MCP tool use.
@@ -657,7 +753,7 @@ impl CasCore {
                 // A cached server-authenticated owner proves its own process;
                 // reviving status alone leaves the daemon reaping the exited
                 // child's PID on every heartbeat tick (cas-b815).
-                if self.has_server_internal_identity(agent_id)
+                let repair = self.has_server_internal_identity(agent_id)
                     && matches!(
                         crate::mcp::daemon::evaluate_liveness(
                             &agent,
@@ -665,8 +761,21 @@ impl CasCore {
                             crate::mcp::daemon::pid_matches_fingerprint,
                         ),
                         crate::mcp::daemon::LivenessOutcome::Dead { .. }
-                    )
+                    );
+                if (!repair && agent.is_alive())
+                    || crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &agent)
+                        .map_err(Self::registration_error)?
                 {
+                    return Ok(());
+                }
+                let supervisor = agent.role == crate::types::AgentRole::Supervisor;
+                if supervisor && (!repair
+                    || !crate::mcp::daemon::same_factory_session(agent.factory_session.as_deref()))
+                {
+                    return Err(Self::ended_supervisor_error());
+                }
+                let observed = supervisor.then(|| agent.clone());
+                if repair {
                     let pid = std::process::id();
                     agent.pid = Some(pid);
                     crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
@@ -676,36 +785,33 @@ impl CasCore {
                         agent.ppid = Some(ppid);
                         crate::mcp::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
                     }
-                    agent_store.update(&agent).map_err(|error| McpError {
-                        code: ErrorCode::INTERNAL_ERROR,
-                        message: Cow::from(format!("Failed to repair agent process: {error}")),
-                        data: None,
-                    })?;
                 }
-                if agent.is_alive() {
-                    return Ok(());
+                if let Some(prior) = observed {
+                    if !agent.is_alive() {
+                        agent.status = crate::types::AgentStatus::Active;
+                        agent.last_heartbeat = chrono::Utc::now();
+                    }
+                    agent = agent_store.register_mcp(&agent, Some(&prior), None, None, false)
+                        .map_err(Self::registration_error)?;
+                } else {
+                    if repair {
+                        agent_store.update(&agent).map_err(Self::registration_error)?;
+                    }
+                    if agent.is_alive() {
+                        return Ok(());
+                    }
+                    agent_store.revive(agent_id).map_err(Self::registration_error)?;
+                    agent = agent_store.get(agent_id).map_err(Self::registration_error)?;
                 }
-                // Agent exists but is stale/shutdown - revive it
-                info!(agent_id = %agent_id, "Reviving agent");
-                agent_store.revive(agent_id).map_err(|e| McpError {
-                    code: ErrorCode::INTERNAL_ERROR,
-                    message: Cow::from(format!("Failed to revive agent: {e}")),
-                    data: None,
-                })?;
 
                 // Resume heartbeats
                 if let Some(ref daemon) = self.daemon {
-                    let id_clone = agent_id.to_string();
-                    let daemon_clone = Arc::clone(daemon);
-                    tokio::spawn(async move {
-                        daemon_clone.set_agent_id(id_clone).await;
-                    });
+                    daemon.bind_heartbeat(agent);
                 }
 
                 Ok(())
             }
-            Err(_) => {
-                // Agent doesn't exist - re-register it
+            Err(crate::store::StoreError::NotFound(_)) => {
                 warn!(agent_id = %agent_id, "Re-registering missing agent");
                 let mut agent = crate::types::Agent::new(
                     agent_id.to_string(),
@@ -737,30 +843,20 @@ impl CasCore {
                     };
                 }
 
+                let retired = self.retired_supervisor(&mut agent, true)?;
                 crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
-
-                crate::mcp::daemon::register_with_role_reconciliation(
-                    agent_store.as_ref(),
-                    &agent,
-                    configured_role,
-                )
-                .map_err(|e| McpError {
-                    code: ErrorCode::INTERNAL_ERROR,
-                    message: Cow::from(format!("Failed to re-register agent: {e}")),
-                    data: None,
-                })?;
+                let agent = Self::register_mcp(
+                    agent_store.as_ref(), &agent, None, retired.as_ref(), configured_role, false,
+                )?;
 
                 // Start heartbeats
                 if let Some(ref daemon) = self.daemon {
-                    let id_clone = agent_id.to_string();
-                    let daemon_clone = Arc::clone(daemon);
-                    tokio::spawn(async move {
-                        daemon_clone.set_agent_id(id_clone).await;
-                    });
+                    daemon.bind_heartbeat(agent);
                 }
 
                 Ok(())
             }
+            Err(error) => Err(Self::registration_error(error)),
         }
     }
 
@@ -820,11 +916,6 @@ impl CasCore {
             && configured_role == Some(crate::types::AgentRole::Supervisor)
             && parent_id.is_none()
         {
-            let inspect_error = |error| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!("Could not inspect existing registration: {error}")),
-                data: None,
-            };
             // Registration can be the first tool call after reconnect. Only a
             // server-internal identity, or the harness's own CAS_SESSION_ID
             // authenticated read-only and uncached, may name the predecessor.
@@ -839,7 +930,7 @@ impl CasCore {
                     .and_then(|_| self.resolve_registered_agent_id_read_only().ok()),
             };
             let existing = caller.as_deref()
-                .map(|id| agent_store.get(id)).transpose().map_err(inspect_error)?;
+                .map(|id| agent_store.get(id)).transpose().map_err(Self::registration_error)?;
             let harness = crate::agent_id::get_cc_pid_for_mcp();
             match existing.filter(|agent| {
                 // The row this call itself registered (session_start writes
@@ -853,8 +944,8 @@ impl CasCore {
                         crate::mcp::daemon::LivenessOutcome::Alive { .. })
             }) {
                 Some(agent) => {
-                    let ended = cas_store::SqliteAgentStore::open(&self.cas_root)
-                        .and_then(|store| store.session_end_recorded(&agent.id)).map_err(inspect_error)?;
+                    let ended = crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &agent)
+                        .map_err(Self::registration_error)?;
                     (!ended).then_some(agent)
                 }
                 None => None,
@@ -941,33 +1032,43 @@ impl CasCore {
         // mirror) back at the pre-clear transcript.
         // The previous MCP's end deletes the row, so a reconnect that finds
         // none resumes the session that row had been rebound to (GH #1829).
-        agent.cc_session_id = (source == AgentIdentitySource::ServerInternal)
-            .then(|| match agent_store.get(&canonical_id) {
-                Ok(prior) => prior.cc_session_id,
-                Err(_) => cas_store::SqliteAgentStore::open(&self.cas_root)
-                    .and_then(|store| store.retired_cc_session_id(&canonical_id))
-                    .ok()
-                    .flatten(),
-            })
-            .flatten()
-            .or_else(|| Some(session_id.clone()));
+        let bootstrap = source == AgentIdentitySource::ServerInternal;
+        let (prior, retired) = match agent_store.get(&canonical_id) {
+            Ok(prior) => {
+                if crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &prior)
+                    .map_err(Self::registration_error)?
+                {
+                    return Err(Self::ended_supervisor_error());
+                }
+                if bootstrap {
+                    agent.cc_session_id.clone_from(&prior.cc_session_id);
+                }
+                (Some(prior), None)
+            }
+            Err(crate::store::StoreError::NotFound(_)) => {
+                let retired = self.retired_supervisor(&mut agent, false)?;
+                if bootstrap && retired.is_none() {
+                    agent.cc_session_id = cas_store::SqliteAgentStore::open(&self.cas_root)
+                        .and_then(|store| store.retired_cc_session_id(&canonical_id))
+                        .ok()
+                        .flatten();
+                }
+                (None, retired)
+            }
+            Err(error) => return Err(Self::registration_error(error)),
+        };
+        if !bootstrap || agent.cc_session_id.is_none() {
+            agent.cc_session_id = Some(session_id.clone());
+        }
 
-        crate::mcp::daemon::register_with_role_reconciliation(
-            agent_store.as_ref(),
-            &agent,
-            configured_role,
-        )
-        .map_err(|e| McpError {
-            code: ErrorCode::INTERNAL_ERROR,
-            message: Cow::from(format!("Failed to register agent: {e}")),
-            data: None,
-        })?;
+        let registered = Self::register_mcp(
+            agent_store.as_ref(), &agent, prior.as_ref(), retired.as_ref(), configured_role,
+            source == AgentIdentitySource::PublicRegistration,
+        )?;
 
         crate::mcp::tools::service::mutation_receipt::registration_committed(&canonical_id, &session_id);
         self.bind_agent_identity(canonical_id.clone(), bind_source)?;
-        if let Ok(registered) = agent_store.get(&canonical_id)
-            && let Err(error) = crate::supervisor_continuity::resume(&self.cas_root, &registered)
-        {
+        if let Err(error) = crate::supervisor_continuity::resume(&self.cas_root, &registered) {
             warn!(%error, "supervisor handoff publication will retry at startup");
         }
 
@@ -1001,11 +1102,7 @@ impl CasCore {
         // Tell the daemon to send heartbeats for this agent
         // This keeps the agent alive and prevents it from being marked as dead
         if let Some(ref daemon) = self.daemon {
-            let session_id_clone = canonical_id.clone();
-            let daemon_clone = Arc::clone(daemon);
-            tokio::spawn(async move {
-                daemon_clone.set_agent_id(session_id_clone).await;
-            });
+            daemon.bind_heartbeat(registered);
         }
 
         Ok(canonical_id)
@@ -1141,6 +1238,8 @@ mod backend;
 #[cfg(unix)]
 pub(super) use backend::run as run_backend;
 pub(crate) use front::serving_state;
+#[cfg(all(test, unix))]
+pub(crate) use front::release_front_session;
 
 pub(super) struct ServerHooks {
     pub classify_parent: fn(u32) -> parent_watchdog::ParentState,

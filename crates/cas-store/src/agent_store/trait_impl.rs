@@ -9,6 +9,16 @@ impl AgentStore for SqliteAgentStore {
     fn register(&self, agent: &Agent) -> Result<()> {
         self.agent_register(agent)
     }
+    fn register_mcp(
+        &self,
+        agent: &Agent,
+        prior: Option<&Agent>,
+        retired: Option<&super::continuity::SessionEnd>,
+        configured_role: Option<cas_types::AgentRole>,
+        public: bool,
+    ) -> Result<Agent> {
+        self.agent_register_mcp(agent, prior, retired, configured_role, public)
+    }
     fn get(&self, id: &str) -> Result<Agent> {
         self.agent_get(id)
     }
@@ -16,7 +26,13 @@ impl AgentStore for SqliteAgentStore {
         self.agent_update(agent)
     }
     fn unregister(&self, id: &str) -> Result<()> {
-        self.agent_unregister(id)
+        self.agent_unregister(id, None)
+    }
+    fn unregister_registration(&self, agent: &Agent) -> Result<()> {
+        self.agent_unregister(&agent.id, Some(agent))
+    }
+    fn shutdown_registration(&self, agent: &Agent, reason: Option<&str>) -> Result<Option<Vec<String>>> {
+        self.coord_graceful_shutdown(&agent.id, Some(agent), reason)
     }
     fn list(&self, status: Option<AgentStatus>) -> Result<Vec<Agent>> {
         self.agent_list(status)
@@ -28,10 +44,19 @@ impl AgentStore for SqliteAgentStore {
         self.agent_list_failed_startup(timeout_secs)
     }
     fn heartbeat(&self, id: &str) -> Result<()> {
-        self.agent_heartbeat(id)
+        self.agent_heartbeat(id, None).map(drop)
+    }
+    fn heartbeat_registration(&self, agent: &Agent) -> Result<bool> {
+        self.agent_heartbeat(&agent.id, Some(agent))
+    }
+    fn mark_stale_registration(&self, agent: &Agent) -> Result<bool> {
+        self.agent_mark_stale(&agent.id, Some(agent))
+    }
+    fn restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool> {
+        self.agent_restamp_worker(agent, pid, start)
     }
     fn mark_stale(&self, id: &str) -> Result<()> {
-        self.agent_mark_stale(id)
+        self.agent_mark_stale(id, None).map(drop)
     }
     fn revive(&self, id: &str) -> Result<()> {
         self.agent_revive(id)
@@ -115,7 +140,7 @@ impl AgentStore for SqliteAgentStore {
         self.coord_get_active_children(agent_id)
     }
     fn graceful_shutdown(&self, agent_id: &str) -> Result<Vec<String>> {
-        self.coord_graceful_shutdown(agent_id)
+        self.coord_graceful_shutdown(agent_id, None, None).map(Option::unwrap_or_default)
     }
     fn add_working_epic(&self, agent_id: &str, epic_id: &str) -> Result<()> {
         self.coord_add_working_epic(agent_id, epic_id)

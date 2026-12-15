@@ -163,6 +163,23 @@ fn apply_agent_role(agent: &mut Agent, role: AgentRole) {
     }
 }
 
+/// SessionEnd records the current incarnation before it queues Cloud cleanup.
+/// If cleanup fails, the supervisor can still have an active registry row.
+pub(crate) fn supervisor_session_ended(
+    root: &std::path::Path,
+    agent: &Agent,
+) -> crate::store::Result<bool> {
+    Ok(agent.role == AgentRole::Supervisor
+        && (agent.status == AgentStatus::Shutdown
+            || cas_store::SqliteAgentStore::open(root)?.session_end_recorded(&agent.id)?
+            || crate::cloud::shutdown::is_ended(root, agent)
+                .map_err(crate::store::StoreError::Other)?))
+}
+
+pub(crate) fn same_factory_session(factory: Option<&str>) -> bool {
+    factory == std::env::var("CAS_FACTORY_SESSION").ok().as_deref()
+}
+
 /// Inherited factory environment identifies a pane, not a nested harness.
 /// Only that pane's registered process or its MCP child may refresh a live
 /// identity. A replacement MCP under the same fingerprinted harness is valid;
@@ -178,11 +195,20 @@ pub(crate) fn ensure_factory_process_owner(
         Err(crate::store::StoreError::NotFound(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
+    // SessionStart supplies the harness itself and no incoming parent.
+    let reconnect = prior.role == AgentRole::Supervisor && incoming_ppid.is_some();
+    if reconnect && (!prior.is_alive() || !same_factory_session(prior.factory_session.as_deref()))
+    {
+        return Err(crate::store::StoreError::Other(format!(
+            "Factory identity {id} requires a live supervisor in this factory session"
+        )));
+    }
     if prior.role == AgentRole::Standard || prior.status == AgentStatus::Shutdown {
         return Ok(());
     }
     let liveness = evaluate_liveness(&prior, pid_alive, pid_matches_fingerprint);
-    let process_alive = matches!(&liveness, LivenessOutcome::Alive { .. });
+    let verified = matches!(&liveness, LivenessOutcome::Alive { fingerprint_checked: true, .. });
+    let process_alive = verified || (!reconnect && matches!(&liveness, LivenessOutcome::Alive { .. }));
     let parent = prior.ppid.filter(|&pid| pid > 1).filter(|&pid| {
         prior
             .metadata
@@ -192,17 +218,16 @@ pub(crate) fn ensure_factory_process_owner(
             // Legacy/unknown harness names (including OpenCode) may have no
             // parent stamp. The live fingerprinted MCP child can still prove
             // its exact current parent, without trusting a bare/recycled PPID.
-            || (matches!(&liveness, LivenessOutcome::Alive { fingerprint_checked: true, .. })
+            || (!prior.metadata.contains_key(PPID_STARTTIME_KEY)
+                && verified
                 && prior.pid.and_then(crate::agent_id::get_parent_of_pid) == Some(pid))
     });
     let owner_pid = prior.pid.filter(|_| process_alive);
-    if owner_pid.is_none() && parent.is_none() {
-        return Ok(()); // A dead predecessor can be replaced.
+    if !reconnect && owner_pid.is_none() && parent.is_none() {
+        return Ok(());
     }
-    if [incoming_pid, incoming_ppid]
-        .into_iter()
-        .flatten()
-        .any(|pid| owner_pid == Some(pid) || parent == Some(pid))
+    if owner_pid.is_some_and(|pid| incoming_pid == Some(pid) || incoming_ppid == Some(pid))
+        || parent.is_some_and(|pid| incoming_ppid == Some(pid) || (!reconnect && incoming_pid == Some(pid)))
     {
         return Ok(());
     }
@@ -217,20 +242,42 @@ pub(crate) fn ensure_factory_process_owner(
             "Factory identity {id} belongs to another machine"
         )));
     }
+    // A provisioned row with no process yet can bind its first MCP. Once it
+    // had an owner, losing the backend never establishes a new owner's rights.
+    if reconnect && prior.pid.is_none() && prior.ppid.is_none() && prior.machine_id.is_none() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    if reconnect
+        && prior.machine_id.is_some()
+        && !prior.metadata.contains_key(PPID_STARTTIME_KEY)
+        && let LivenessOutcome::Alive {
+            cc_pid,
+            fingerprint_checked: true,
+        } = liveness
+        && incoming_pid == Some(std::process::id())
+        && std::env::var("CAS_SESSION_ID").is_ok_and(|session| session == id)
+        && prior.factory_session.as_deref().is_some_and(|s| !s.is_empty())
+        && let Some(harness) = prior.ppid.filter(|&pid| pid > 1)
+        && incoming_ppid == Some(harness)
+        && crate::agent_id::get_cc_pid_for_mcp() == harness
+    {
+        let front = std::os::unix::process::parent_id();
+        if front > 1
+            && crate::agent_id::get_parent_of_pid(cc_pid) == Some(front)
+            && crate::agent_id::get_parent_of_pid(front) == Some(harness)
+        {
+            return Ok(());
+        }
+    }
     Err(crate::store::StoreError::Other(format!(
         "Factory identity {id} belongs to another live harness; nested harnesses must use their own session identity"
     )))
 }
 
-/// Register while preserving the store's general anti-forgery contract, then
-/// explicitly reconcile a role that came from the harness environment or a
-/// typed server-internal caller. `AgentStore::register` deliberately preserves
-/// role on conflict, so this narrow second step is required to repair rows
-/// created as `standard` by an earlier registration path.
-pub(crate) fn register_with_role_reconciliation(
+pub(crate) fn prepare_registration(
     store: &dyn crate::store::AgentStore,
     agent: &Agent,
-    configured_role: Option<AgentRole>,
 ) -> crate::store::Result<Agent> {
     ensure_factory_process_owner(store, &agent.id, agent.pid, agent.ppid)?;
     let mut agent = agent.clone();
@@ -270,6 +317,20 @@ pub(crate) fn register_with_role_reconciliation(
             }
         }
     }
+    Ok(agent)
+}
+
+/// Register while preserving the store's general anti-forgery contract, then
+/// explicitly reconcile a role that came from the harness environment or a
+/// typed server-internal caller. `AgentStore::register` deliberately preserves
+/// role on conflict, so this narrow second step is required to repair rows
+/// created as `standard` by an earlier registration path.
+pub(crate) fn register_with_role_reconciliation(
+    store: &dyn crate::store::AgentStore,
+    agent: &Agent,
+    configured_role: Option<AgentRole>,
+) -> crate::store::Result<Agent> {
+    let agent = prepare_registration(store, agent)?;
     store.register(&agent)?;
     let mut persisted = store.get(&agent.id)?;
     if let Some(role) = configured_role
@@ -400,11 +461,7 @@ pub(super) fn register_session_start_identity(
                         // A supervisor row whose session end was recorded is a
                         // retired predecessor awaiting cleanup: its successor
                         // takes a new identity and the handoff (cas-9735).
-                        if rebind_role == AgentRole::Supervisor
-                            && cas_store::SqliteAgentStore::open(cas_root)
-                                .and_then(|store| store.session_end_recorded(&existing.id))
-                                .unwrap_or(true)
-                        {
+                        if supervisor_session_ended(cas_root, existing).unwrap_or(true) {
                             return false;
                         }
 
@@ -443,6 +500,7 @@ pub(super) fn register_session_start_identity(
         agent.registered_at = Utc::now();
     }
     agent.status = AgentStatus::Active;
+    agent.metadata.remove("recovered_session_end");
     agent.pid = Some(cc_pid);
     agent.ppid = None;
     agent.metadata.remove(PPID_STARTTIME_KEY);
@@ -473,15 +531,16 @@ pub(super) fn register_session_start_identity(
 
     // A failed delete/shutdown, revive, or automatic upsert can leave an
     // active row for an ended incarnation. Its status is not a resume receipt.
-    let ended = store.get(&agent.id).ok().is_some_and(|prior| {
-        prior
-            .cc_session_id
-            .as_deref()
-            .is_none_or(|id| id == session_id)
-            && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false)
-    });
+    let ended = if let Ok(prior) = store.get(&agent.id) {
+        supervisor_session_ended(cas_root, &prior)?
+            || (prior.role != AgentRole::Supervisor
+                && prior.cc_session_id.as_deref().is_none_or(|id| id == session_id)
+                && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false))
+    } else {
+        false
+    };
     let mut persisted = register_with_role_reconciliation(store, &agent, configured_role)?;
-    if ended {
+    if ended && persisted.registered_at < agent.registered_at {
         persisted.registered_at = Utc::now();
         store.update(&persisted)?;
     }

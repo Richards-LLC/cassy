@@ -1,4 +1,5 @@
 //! Bounded, caller-owned supervisor controls. PTY submission never means execution.
+use crate::ui::factory::daemon::mcp_hooks::MCP;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
@@ -124,7 +125,7 @@ impl Birth {
         static CURRENT: std::sync::OnceLock<Birth> = std::sync::OnceLock::new();
         *CURRENT.get_or_init(|| {
             let daemon_pid = std::process::id();
-            Birth { daemon_pid, daemon_pid_starttime: crate::mcp::daemon::read_pid_starttime(daemon_pid) }
+            Birth { daemon_pid, daemon_pid_starttime: cas_runtime::process_liveness::read_pid_starttime(daemon_pid) }
         })
     }
     /// A missing start time cannot tell a reused PID apart, so it never matches.
@@ -598,7 +599,7 @@ pub(super) fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, su
     let agent = registered_supervisor(cas_dir, session, supervisor)?;
     if cli == cas_mux::SupervisorCli::Codex {
         if let Some(native) = agent.cc_session_id.as_deref().filter(|id| !id.starts_with("codex-")) {
-            let path = crate::mcp::tools::service::factory_ops::resolve_codex_mirror_transcript(
+            let path = (MCP.resolve_codex_mirror_transcript)(
                 Some(cas_dir.parent()?.to_str()?), agent.metadata.get("supervisor_account_dir").map(String::as_str),
                 &|path| std::fs::File::open(path).ok()
                     .and_then(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).next())
@@ -617,14 +618,12 @@ pub(super) fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, su
     {
         // Claude's generic worker resolver searches the daemon's ambient
         // roots. The supervisor's registered account is the launch authority.
-        return crate::mcp::tools::service::factory_ops::transcript_path_from_resolution(
-            crate::mcp::tools::service::factory_ops::resolve_transcript_in_roots(
-                &[std::path::Path::new(account).join("projects")],
-                cas_dir.parent()?.to_str(), agent.cc_session_id.as_deref()?, cli,
-            ),
+        return (MCP.transcript_path_in_roots)(
+            &[std::path::Path::new(account).join("projects")],
+            cas_dir.parent()?.to_str(), agent.cc_session_id.as_deref()?, cli,
         );
     }
-    crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
+    (MCP.resolve_worker_transcript_path_for_account)(
         cas_dir.parent()?.to_str(), agent.cc_session_id.as_deref()?, cli,
         agent.metadata.get("supervisor_account_dir").map(String::as_str))
 }
@@ -634,7 +633,7 @@ pub(super) fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, su
 fn verify_claude_reload_version(root: &std::path::Path, session: &str, supervisor: &str) -> anyhow::Result<()> {
     const MINIMUM: [u64; 3] = [2, 1, 311];
     let observed = supervisor_transcript(root, session, supervisor, cas_mux::SupervisorCli::Claude)
-        .and_then(|path| crate::mcp::tools::service::worker_liveness::read_jsonl_tail(&path, 256 * 1024))
+        .and_then(|path| (MCP.read_jsonl_tail)(&path, 256 * 1024))
         .and_then(|(_, tail)| tail.split_inclusive('\n').filter(|line| line.ends_with('\n')).rev()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find_map(|row| row.get("version").and_then(serde_json::Value::as_str).map(str::to_owned)));
@@ -657,12 +656,12 @@ fn codex_turn_open(path: &std::path::Path) -> Option<bool> {
     const MAX_WINDOW: u64 = 64 * 1024 * 1024;
     let mut window = 256 * 1024;
     loop {
-        let (start, tail) = crate::mcp::tools::service::worker_liveness::read_jsonl_tail(path, window)?;
+        let (start, tail) = (MCP.read_jsonl_tail)(path, window)?;
         // A last line without its newline is still being written.
         let marker = tail.split_inclusive('\n').filter(|line| line.ends_with('\n')).rev()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find_map(|row| {
-                if crate::mcp::tools::service::harness_observation::codex_turn_end_kind(&row).is_some() { return Some(false) }
+                if (MCP.codex_turn_end_kind)(&row).is_some() { return Some(false) }
                 (row["type"] == "event_msg" && matches!(row["payload"]["type"].as_str(), Some("task_started" | "turn_started"))).then_some(true)
             });
         if marker.is_some() { return marker; }
@@ -676,17 +675,16 @@ fn codex_turn_open(path: &std::path::Path) -> Option<bool> {
 /// repaints the footer. A newer user turn keeps Finish queued (cas-88ca).
 pub(super) fn command_turn_idle(root: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<bool> {
     if cli == cas_mux::SupervisorCli::OpenCode {
-        use crate::mcp::tools::service::opencode_liveness;
         use cas_mux::{OpenCodeLiveness, OpenCodeLivenessVerdict};
 
         let agent = registered_supervisor(root, session, supervisor)?;
         let id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
-        let projection = opencode_liveness::observe(
+        let projection = (MCP.observe_opencode)(
             root, id, Utc::now().timestamp_millis().max(0) as u64, true,
         )?;
         return match projection.verdict {
             OpenCodeLivenessVerdict::Signal(OpenCodeLiveness::Idle) => {
-                Some(!opencode_liveness::active_tool(&projection))
+                Some(!(MCP.opencode_active_tool)(&projection))
             }
             OpenCodeLivenessVerdict::Signal(OpenCodeLiveness::Busy) => Some(false),
             _ => None,
@@ -698,7 +696,7 @@ pub(super) fn command_turn_idle(root: &std::path::Path, session: &str, superviso
 
 fn native_turn_idle(path: &std::path::Path, cli: cas_mux::SupervisorCli) -> Option<bool> {
     if cli == cas_mux::SupervisorCli::Codex { return codex_turn_open(path).map(|open| !open); }
-    let turns = crate::mcp::tools::service::harness_observation::latest_turn_observations(path, cli);
+    let turns = (MCP.latest_turn_observations)(path, cli);
     if turns.completion.is_some() { Some(true) }
     else if turns.wake.is_some() { Some(false) }
     else { None }

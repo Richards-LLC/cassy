@@ -1,3 +1,4 @@
+use crate::ui::factory::daemon::mcp_hooks::{MCP, VERIFIER_FACTORY_STORE_BUDGET};
 use crate::ui::factory::daemon::imports::*;
 use crate::ui::factory::daemon::runtime::pane_size::{PaneSizeDecision, decide_pane_size};
 use crate::ui::factory::protocol::{
@@ -352,7 +353,6 @@ impl FactoryDaemon {
 
         match msg {
             ClientMessage::LaunchVerifier { dispatch_id } => {
-                use crate::mcp::tools::core::workflow::premerge_verification::VERIFIER_FACTORY_STORE_BUDGET;
                 use super::jobs::{Criticality, JobSpec, Lane, Submitted};
                 let root = self.app.cas_dir().to_path_buf();
                 let session = self.session_name.clone();
@@ -368,7 +368,7 @@ impl FactoryDaemon {
                     budget: VERIFIER_FACTORY_STORE_BUDGET,
                 }, move || {
                     let _budget = cas_store::wait_budget::bound_waits_for(VERIFIER_FACTORY_STORE_BUDGET);
-                    Box::new(crate::mcp::tools::core::workflow::premerge_verification::launch_factory_verifier(
+                    Box::new((MCP.launch_factory_verifier)(
                         &root, &session, &dispatch,
                     ).map(|_| ()))
                 });

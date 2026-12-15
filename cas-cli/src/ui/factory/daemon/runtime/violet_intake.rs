@@ -37,7 +37,7 @@ impl RuntimeIdentity {
             canonical_cas_dir: cas_dir.canonicalize().map_err(|e| e.to_string())?,
             factory_session: factory_session.into(),
             pid,
-            pid_starttime: crate::mcp::daemon::read_pid_starttime(pid)
+            pid_starttime: cas_runtime::process_liveness::read_pid_starttime(pid)
                 .ok_or("runtime process start identity unavailable")?,
             build: option_env!("CAS_GIT_HASH").unwrap_or("unknown").into(),
         };
@@ -51,7 +51,7 @@ impl RuntimeIdentity {
             || self.build.len() < 7
             || !self.build.bytes().all(|b| b.is_ascii_hexdigit())
             || self.canonical_cas_dir.canonicalize().ok().as_ref() != Some(&self.canonical_cas_dir)
-            || crate::mcp::daemon::read_pid_starttime(self.pid) != Some(self.pid_starttime)
+            || cas_runtime::process_liveness::read_pid_starttime(self.pid) != Some(self.pid_starttime)
         {
             return Err("unknown or stale runtime identity; update/restart must be coordinated before reconciliation".into());
         }

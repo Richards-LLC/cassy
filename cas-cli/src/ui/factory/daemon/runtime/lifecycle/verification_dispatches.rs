@@ -1,3 +1,4 @@
+use crate::ui::factory::daemon::mcp_hooks::{EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS, MCP};
 use super::{
     WorkerAttentionRelayOutcome, enqueue_worker_attention_relay_detail, worker_attention_relay_key,
 };
@@ -90,7 +91,7 @@ pub(in super::super) fn launch_unlaunched_verification_dispatches(
         if !ours {
             continue;
         }
-        match crate::mcp::tools::core::workflow::premerge_verification::launch_factory_verifier(
+        match (MCP.launch_factory_verifier)(
             cas_dir, session, &dispatch.id,
         ) {
             Ok(started) => launched += usize::from(started.is_some()),
@@ -121,12 +122,12 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
     /// New relays written per sweep; the sweep runs every 60 s.
     const RELAYS_PER_SWEEP: usize = 20;
     const KIND: &str = "verification_dispatch_expired";
-    if let Err(error) = crate::mcp::tools::core::task::repeat_review::settle_repeated_rejections(cas_dir, now) {
+    if let Err(error) = (MCP.settle_repeated_rejections)(cas_dir, now) {
         tracing::warn!(%error, "repeat-review notice sweep unsuccessful");
     }
     extend_progressing_verification_dispatches(cas_dir, now);
     let since = now - chrono::Duration::hours(
-        crate::mcp::tools::core::task::lifecycle::supervisor_push::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS,
+        EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS,
     );
     let mut expired = match cas_store::expired_verification_dispatches(cas_dir, since, now, 1000) {
         Ok(expired) => expired,
@@ -143,7 +144,7 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
             tasks.get(&dispatch.task_id).is_ok_and(|task| task.is_terminal())
         }) && !cas_store::get_verification_for_dispatch(cas_dir, &dispatch.id)
             .ok().flatten().as_ref().is_some_and(
-                crate::mcp::tools::core::workflow::premerge_verification::waiting_on_exhausted_accounts,
+                MCP.waiting_on_exhausted_accounts,
             )
     });
     let session = std::env::var("CAS_FACTORY_SESSION").ok();
@@ -174,7 +175,7 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
                     dispatch.id,
                     dispatch.task_id,
                     dispatch.deadline_at.to_rfc3339(),
-                    crate::mcp::tools::core::workflow::premerge_verification::direct_verdict(dispatch),
+                    (MCP.direct_verdict)(dispatch),
                 )
             } else {
                 // cas-aeda: deadlines move only on observed progress, up to one

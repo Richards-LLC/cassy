@@ -1,5 +1,6 @@
+use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_WAKE_SOURCE_PREFIX, MCP};
 use super::super::{delivery, queue_and_events};
-use super::{attention_episode_key, page_operator_for_idle_supervisor, route_held_no_delivery_close};
+use super::{attention_episode_key, page_operator_for_idle_supervisor};
 
 /// cas-47d4: an idle-factory wake asks the supervisor to spawn workers, so it
 /// waits for a free machine and project slot. A census that cannot be read
@@ -146,7 +147,7 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
         _ => return WorkerAttentionRelayOutcome::NotApplicable,
     };
     if let Some(task_id) = task_id {
-        match route_held_no_delivery_close(cas_dir, task_id) {
+        match (MCP.route_held_no_delivery_close)(cas_dir, task_id) {
             Ok(true) => return WorkerAttentionRelayOutcome::NotApplicable,
             Ok(false) => {}
             Err(error) => {
@@ -322,7 +323,7 @@ pub(in super::super) fn enqueue_folded_worker_deaths_relay(
     let folded_incidents = group
         .iter()
         .filter_map(|exit| exit.death.as_ref())
-        .map(|death| crate::mcp::tools::service::orphan_recovery::death_incident_key(&death.agent))
+        .map(|death| (MCP.death_incident_key)(&death.agent))
         .collect::<Vec<_>>();
     let (outcome, prompt_enqueued, recorded, recipient) = enqueue_worker_attention_relay_inner(
         cas_dir,
@@ -352,7 +353,6 @@ pub(in super::super) fn inject_fold_copy_prompt(
     notification_id: i64,
     payload: &serde_json::Value,
 ) -> WorkerAttentionRelayOutcome {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::LIFECYCLE_WAKE_SOURCE_PREFIX;
     use cas_store::{NotificationPriority, SupervisorQueueStore};
     let Ok(queue) = crate::store::open_supervisor_queue_store(cas_dir) else {
         return WorkerAttentionRelayOutcome::Pending;
@@ -660,9 +660,6 @@ fn enqueue_worker_attention_relay_inner(
     folded_incidents: &[String],
     needs_recovery: bool,
 ) -> (WorkerAttentionRelayOutcome, bool, bool, Option<String>) {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LIFECYCLE_WAKE_SOURCE_PREFIX, resolve_notice_recipient,
-    };
     use cas_store::{NotificationPriority, NotifyIdempotentResult};
 
     // cas-b1a5: every kind relayed here wakes the supervisor only if cas_types
@@ -692,7 +689,7 @@ fn enqueue_worker_attention_relay_inner(
     } else {
         std::env::var("CAS_FACTORY_SESSION").ok()
     };
-    let supervisor = resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
+    let supervisor = (MCP.resolve_notice_recipient)(agent_store.as_ref(), factory_session.as_deref());
     let Ok(supervisor_queue) = crate::store::open_supervisor_queue_store(cas_dir) else {
         tracing::warn!(worker = %worker, kind, "worker attention relay skipped: supervisor queue unavailable");
         return (WorkerAttentionRelayOutcome::Pending, false, false, Some(supervisor.id.clone()));

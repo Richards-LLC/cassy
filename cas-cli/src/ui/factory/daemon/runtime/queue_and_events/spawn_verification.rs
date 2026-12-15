@@ -1,3 +1,6 @@
+use crate::ui::factory::daemon::mcp_hooks::{
+    DeathRelay, LIFECYCLE_WAKE_SOURCE_PREFIX, MCP, SPAWN_BOOT_VERIFICATION_WINDOW_SECS,
+};
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
@@ -12,7 +15,7 @@ const SPAWN_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 /// after registration so a boot-time model rejection cannot remain a false
 /// `registered` lifecycle result.
 const SPAWN_BOOT_VERIFICATION_WINDOW: Duration = Duration::from_secs(
-    crate::mcp::tools::service::factory_ops::SPAWN_BOOT_VERIFICATION_WINDOW_SECS as u64,
+    SPAWN_BOOT_VERIFICATION_WINDOW_SECS as u64,
 );
 
 /// Operator-facing detail for a worker that launched but never registered.
@@ -236,7 +239,7 @@ pub(crate) fn worker_spawn_prompt(
         test_policy = crate::task_assignment::WORKER_ASSIGNMENT_TEST_POLICY,
     );
     if let Some(review) = review {
-        message.push_str(&crate::mcp::tools::core::task::repeat_review::mismatch_brief(review));
+        message.push_str(&(MCP.mismatch_brief)(review));
     }
     // cas-ee68: the supervisor's spawn brief reaches the worker in this
     // message, before it can start the task.
@@ -884,16 +887,13 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     task_id: &str,
     detail: &str,
 ) -> anyhow::Result<i64> {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LIFECYCLE_WAKE_SOURCE_PREFIX, resolve_owning_supervisor,
-    };
 
     // Registry evidence belongs to this session's actual recipient, never the
     // daemon's harness. Keep existing enqueue/routing policy for unknown names.
     let prefix = crate::store::open_agent_store(cas_dir)
         .ok()
         .and_then(|agents| {
-            let supervisor = resolve_owning_supervisor(agents.as_ref(), Some(factory_session))?;
+            let supervisor = (MCP.resolve_owning_supervisor)(agents.as_ref(), Some(factory_session))?;
             if supervisor_name != crate::harness_policy::SUPERVISOR_ALIAS
                 && supervisor_name != supervisor.name
             {
@@ -1090,7 +1090,7 @@ impl FactoryDaemon {
                         let process_exited = active_agents.iter().any(|agent| {
                             agent.name == *worker
                                 && agent.pid.is_some()
-                                && !crate::mcp::tools::service::factory_ops::agent_process_is_alive(
+                                && !cas_runtime::agent_liveness::agent_process_is_alive(
                                     agent,
                                 )
                         });
@@ -1119,9 +1119,9 @@ impl FactoryDaemon {
                             && !active_agents.iter().filter(|agent| agent.name == *worker
                                 && agent.factory_session.as_deref() == Some(self.session_name.as_str()))
                                 .any(|agent| {
-                                    let Some(path) = crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(
+                                    let Some(path) = (MCP.worker_transcript_path_for_agent)(
                                         self.app.cas_dir(), agent) else { return false };
-                                    crate::mcp::tools::service::harness_observation::claude_turn_activity_since(
+                                    (MCP.claude_turn_activity_since)(
                                         &path, chrono::DateTime::<chrono::Utc>::from(verification.launched_wall))
                                 });
                         if awaiting_first_prompt {
@@ -1218,7 +1218,7 @@ impl FactoryDaemon {
                     &worker,
                     "worker harness failed during boot",
                     None,
-                    crate::mcp::tools::service::orphan_recovery::DeathRelay::Alarm,
+                    DeathRelay::Alarm,
                     None,
                     Some(cleanup),
                 );

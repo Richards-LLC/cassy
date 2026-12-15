@@ -1,4 +1,5 @@
 use super::{
+    SupervisorWakeClass, WakeSender,
     append_spawn_audit, append_spawn_audit_line, boot_hook_review_detail, boot_model_error_detail,
     cancel_targeted_in_flight_spawn, deliver_worker_task_brief, describe_pending_spawn,
     enqueue_preassign_failure_lifecycle_relay, enqueue_spawn_cancelled_notice,

@@ -922,6 +922,13 @@ async fn cas_4ac8_round3_failed_unregister_real_start_is_new_incarnation() {
     let id = "failed-delete-resume";
     session_start(&daemon, id, "resuming").await;
     let agents = crate::store::open_agent_store(&fx.cas_root).unwrap();
+    // An interrupted cleanup can leave just the local SessionEnd receipt.
+    let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
+    registry.record_session_end(id, Some("exit")).unwrap();
+    assert!(registry.session_end_recorded(id).unwrap());
+    let resumed = daemon_for(&fx.cas_root);
+    session_start(&resumed, id, "resuming").await;
+    assert!(!registry.session_end_recorded(id).unwrap());
     let old = agents.get(id).unwrap();
     let db = rusqlite::Connection::open(fx.cas_root.join("cas.db")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_agent_delete BEFORE DELETE ON agents BEGIN SELECT RAISE(FAIL, 'injected delete failure'); END;").unwrap();
@@ -933,6 +940,9 @@ async fn cas_4ac8_round3_failed_unregister_real_start_is_new_incarnation() {
     let root = fx.cas_root.clone();
     let result = tokio::task::spawn_blocking(move || crate::hooks::handlers::cleanup_agent_leases(&root, id)).await.unwrap();
     assert!(result.is_none(), "unregister failure must be reported, not returned as successful cleanup");
+    let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
+    assert!(core.register_agent(id.into(), "resuming".into(), None).is_err());
+    assert_eq!(agents.get(id).unwrap().registered_at, old.registered_at);
     let resumed = daemon_for(&fx.cas_root);
     session_start(&resumed, id, "resuming").await;
     let current = agents.get(id).unwrap();
@@ -1327,6 +1337,7 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     let core = CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
     for (status, session) in [
         (AgentStatus::Stale, SESSION),
+        (AgentStatus::Shutdown, SESSION),
         (AgentStatus::Active, "foreign"),
     ] {
         let mut ineligible = prior.clone();
@@ -1347,6 +1358,19 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     assert_eq!(store.get(id).unwrap().pid, Some(std::process::id()));
     assert_eq!(fx.cloud.state().heartbeats.last(), Some(&(id.into(), 200)));
     assert_eq!(live_ids(), [id]);
+
+    // SessionEnd can fail after the durable receipt but before Cloud cleanup.
+    // Recreate that interruption while the previous sibling is still alive.
+    store.update(&prior).unwrap();
+    let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
+    registry.record_session_end(id, Some("exit")).unwrap();
+    assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &prior).unwrap());
+    let replacement = CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
+    assert!(replacement.register_agent(id.into(), prior.name.clone(), None).is_err());
+    assert_eq!(store.get(id).unwrap().pid, prior.pid);
+    fx.cloud.state().agents.clear();
+    heartbeat_tick(&daemon).await;
+    assert!(live_ids().is_empty());
 }
 
 #[tokio::test]

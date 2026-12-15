@@ -813,6 +813,11 @@ impl CasCore {
             AgentIdentitySource::PublicRegistration => role_hint.or(environment_role),
         };
 
+        let inspect_error = |error| McpError {
+            code: ErrorCode::INTERNAL_ERROR,
+            message: Cow::from(format!("Could not inspect existing registration: {error}")),
+            data: None,
+        };
         // A new transcript does not create a new supervisor in the same pane.
         // Only the authenticated caller's live, same-name process can rebind;
         // unrelated registrations and retired predecessors keep their identity.
@@ -820,11 +825,6 @@ impl CasCore {
             && configured_role == Some(crate::types::AgentRole::Supervisor)
             && parent_id.is_none()
         {
-            let inspect_error = |error| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!("Could not inspect existing registration: {error}")),
-                data: None,
-            };
             // Registration can be the first tool call after reconnect. Only a
             // server-internal identity, or the harness's own CAS_SESSION_ID
             // authenticated read-only and uncached, may name the predecessor.
@@ -853,8 +853,8 @@ impl CasCore {
                         crate::mcp::daemon::LivenessOutcome::Alive { .. })
             }) {
                 Some(agent) => {
-                    let ended = cas_store::SqliteAgentStore::open(&self.cas_root)
-                        .and_then(|store| store.session_end_recorded(&agent.id)).map_err(inspect_error)?;
+                    let ended = crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &agent)
+                        .map_err(inspect_error)?;
                     (!ended).then_some(agent)
                 }
                 None => None,
@@ -941,16 +941,30 @@ impl CasCore {
         // mirror) back at the pre-clear transcript.
         // The previous MCP's end deletes the row, so a reconnect that finds
         // none resumes the session that row had been rebound to (GH #1829).
-        agent.cc_session_id = (source == AgentIdentitySource::ServerInternal)
-            .then(|| match agent_store.get(&canonical_id) {
-                Ok(prior) => prior.cc_session_id,
-                Err(_) => cas_store::SqliteAgentStore::open(&self.cas_root)
+        let prior_session = if source == AgentIdentitySource::ServerInternal {
+            match agent_store.get(&canonical_id) {
+                Ok(prior) => {
+                    if crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &prior)
+                        .map_err(inspect_error)?
+                    {
+                        return Err(McpError {
+                            code: ErrorCode::INVALID_REQUEST,
+                            message: Cow::from("Ended supervisor requires a new SessionStart."),
+                            data: None,
+                        });
+                    }
+                    prior.cc_session_id
+                }
+                Err(crate::store::StoreError::NotFound(_)) => cas_store::SqliteAgentStore::open(&self.cas_root)
                     .and_then(|store| store.retired_cc_session_id(&canonical_id))
                     .ok()
                     .flatten(),
-            })
-            .flatten()
-            .or_else(|| Some(session_id.clone()));
+                Err(error) => return Err(inspect_error(error)),
+            }
+        } else {
+            None
+        };
+        agent.cc_session_id = prior_session.or_else(|| Some(session_id.clone()));
 
         crate::mcp::daemon::register_with_role_reconciliation(
             agent_store.as_ref(),

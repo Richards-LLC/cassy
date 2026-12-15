@@ -163,6 +163,17 @@ fn apply_agent_role(agent: &mut Agent, role: AgentRole) {
     }
 }
 
+/// SessionEnd records the current incarnation before it queues Cloud cleanup.
+/// If cleanup fails, the supervisor can still have an active registry row.
+pub(crate) fn supervisor_session_ended(
+    root: &std::path::Path,
+    agent: &Agent,
+) -> crate::store::Result<bool> {
+    Ok(agent.role == AgentRole::Supervisor
+        && (agent.status == AgentStatus::Shutdown
+            || cas_store::SqliteAgentStore::open(root)?.session_end_recorded(&agent.id)?))
+}
+
 /// Inherited factory environment identifies a pane, not a nested harness.
 /// Only that pane's registered process or its MCP child may refresh a live
 /// identity. A replacement MCP under the same fingerprinted harness is valid;
@@ -428,11 +439,7 @@ pub(super) fn register_session_start_identity(
                         // A supervisor row whose session end was recorded is a
                         // retired predecessor awaiting cleanup: its successor
                         // takes a new identity and the handoff (cas-9735).
-                        if rebind_role == AgentRole::Supervisor
-                            && cas_store::SqliteAgentStore::open(cas_root)
-                                .and_then(|store| store.session_end_recorded(&existing.id))
-                                .unwrap_or(true)
-                        {
+                        if supervisor_session_ended(cas_root, existing).unwrap_or(true) {
                             return false;
                         }
 
@@ -501,13 +508,13 @@ pub(super) fn register_session_start_identity(
 
     // A failed delete/shutdown, revive, or automatic upsert can leave an
     // active row for an ended incarnation. Its status is not a resume receipt.
-    let ended = store.get(&agent.id).ok().is_some_and(|prior| {
-        prior
-            .cc_session_id
-            .as_deref()
-            .is_none_or(|id| id == session_id)
-            && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false)
-    });
+    let ended = if let Ok(prior) = store.get(&agent.id) {
+        supervisor_session_ended(cas_root, &prior)?
+            || (prior.cc_session_id.as_deref().is_none_or(|id| id == session_id)
+                && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false))
+    } else {
+        false
+    };
     let mut persisted = register_with_role_reconciliation(store, &agent, configured_role)?;
     if ended {
         persisted.registered_at = Utc::now();

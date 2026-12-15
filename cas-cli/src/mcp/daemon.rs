@@ -55,7 +55,7 @@ pub(crate) use registration::{
     WORKER_LAUNCH_SPEC, apply_factory_worker_metadata, ensure_factory_process_owner,
     parse_agent_role_hint, queue_stale_factory_worker_shutdown,
     recover_supervisor_verification_dispatches, register_session_start_agent,
-    register_with_role_reconciliation, stamp_harness_parent_fingerprint,
+    register_with_role_reconciliation, stamp_harness_parent_fingerprint, supervisor_session_ended,
 };
 
 /// Longest the symbol index may go un-refreshed before the daemon stops waiting for an idle
@@ -372,6 +372,9 @@ impl EmbeddedDaemon {
                     let Ok(agent) = store.get(&agent_id) else {
                         continue;
                     };
+                    if supervisor_session_ended(&cas_root, &agent).unwrap_or(true) {
+                        continue;
+                    }
                     let short: String = agent_id.chars().take(8).collect();
                     match crate::cloud::presence::tick_with_shutdown(
                         &coordinator,

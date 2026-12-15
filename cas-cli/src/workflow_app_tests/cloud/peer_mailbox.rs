@@ -569,26 +569,47 @@ async fn worker_directory_is_loaded_only_for_worker_mail_cas_26d0() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (recipient, legacy) in [(None,false), (Some("recipient"),false), (Some("worker"),false), (Some("recipient"),true)] {
         let server = MockServer::start().await;
-        // Sender labels also use /api/agents once for a nonempty batch.
-        let lookups = usize::from(recipient.is_some()) + usize::from(recipient == Some("worker"));
+        // The worker batch carries a label but still needs WorkerDirectory.
+        // The mixed supervisor batch needs one scoped display lookup.
+        let lookups = usize::from(recipient.is_some());
         Mock::given(method("GET")).and(path("/api/agents"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"agents":[{
                 "id":"recipient", "name":"recipient", "agent_type":"primary", "status":"active",
                 "last_heartbeat":chrono::Utc::now().to_rfc3339(), "active_tasks":0, "user_id":"owner"
-            }]}))).expect(lookups as u64).mount(&server).await;
+            }, {
+                "id":"remote-worker", "name":"remote", "agent_type":"worker", "status":"active",
+                "last_heartbeat":chrono::Utc::now().to_rfc3339(), "active_tasks":0, "user_id":"owner",
+                "metadata":{"hostname":"directory-host"}
+            }]})))
+            .expect(lookups as u64).mount(&server).await;
         Mock::given(method("GET")).and(path("/api/agents/locks"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"status":"ok", "locks":[]})))
             .expect(u64::from(recipient == Some("worker"))).mount(&server).await;
-        let messages = recipient.map(|id| serde_json::json!({
+        let mut messages = recipient.map(|id| serde_json::json!({
             "id":"mail", "project_id":REPO, "recipient_agent_id":id,
             "sender_agent_id":"remote-worker", "sender_name":"remote", "body":if legacy { format!("CAS_PEER_PREMERGE_V1 {{\"task_id\":\"{LEGACY_TASK}\"}}") } else { "collision warning".into() },
             "created_at":chrono::Utc::now().to_rfc3339()
         })).into_iter().collect::<Vec<_>>();
+        let mixed = recipient == Some("recipient") && !legacy;
+        if mixed || recipient == Some("worker") {
+            messages[0]["sender_label"] = "cloud-host".into();
+        }
+        let mut ack_results = vec![serde_json::json!({"id":"mail","status":200})];
+        if mixed {
+            let mut blank = messages[0].clone();
+            blank["id"] = "mail-fallback".into();
+            blank["sender_label"] = "  ".into();
+            messages.push(blank);
+            ack_results.push(serde_json::json!({"id":"mail-fallback","status":200}));
+        }
         Mock::given(method("POST")).and(path("/api/peer-messages/claim"))
+            .and(|request: &wiremock::Request| {
+                request.body_json::<serde_json::Value>().unwrap().get("wait_ms").is_none()
+            })
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"messages":messages.clone()})))
             .expect(1).mount(&server).await;
         Mock::given(method("POST")).and(path("/api/peer-messages/ack"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"results":[{"id":"mail","status":200}]})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"results":ack_results})))
             .expect(u64::from(recipient == Some("recipient"))).mount(&server).await;
         let machine = Machine::new();
         machine.register("recipient", "recipient", AgentRole::Supervisor, "factory-a");
@@ -614,8 +635,13 @@ async fn worker_directory_is_loaded_only_for_worker_mail_cas_26d0() {
             assert_eq!((report.delivered, report.rejected), (0, 0),
                 "a recipient missing from Cloud must keep its message pending: {report:?}");
             assert!(machine.rows().is_empty());
+        } else if mixed {
+            assert_eq!(report.delivered, 2);
+            let rows = machine.rows();
+            assert_eq!(rows[0].source, "peer:remote@cloud-host");
+            assert_eq!(rows[1].source, "peer:remote@directory-host");
         } else {
-            assert_eq!(report.delivered, usize::from(recipient.is_some()));
+            assert_eq!(report.delivered, 0);
         }
         server.verify().await;
         if recipient == Some("worker") {
@@ -642,7 +668,7 @@ async fn worker_directory_is_loaded_only_for_worker_mail_cas_26d0() {
                         agent("worker", "worker", "factory-a", "box-a"),
                         agent("remote-sup", "supervisor", "factory-b", "box-b"),
                         agent("remote-worker", "worker", "factory-b", "box-b")
-                    ]}))).expect(2).mount(&server).await;
+                    ]}))).expect(1).mount(&server).await;
                 let locks = ["worker", "remote-worker"].map(|id| serde_json::json!({
                     "id":id, "task_id":epic.id, "agent_id":id, "status":"active", "renewal_count":1,
                     "expires_at":(now + chrono::Duration::minutes(10)).to_rfc3339(), "renewed_at":(now + chrono::Duration::seconds(30)).to_rfc3339()

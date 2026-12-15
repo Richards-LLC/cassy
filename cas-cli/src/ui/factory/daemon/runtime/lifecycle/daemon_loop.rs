@@ -556,6 +556,16 @@ impl FactoryDaemon {
 
             // Poll prompt queue (on notification or timer)
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::PromptQueue);
+            if let Some(report) = peer_mailbox.poll(std::time::Instant::now())
+                && report.delivered > 0
+            {
+                prompt_notified = true;
+                tracing::info!(
+                    delivered = report.delivered,
+                    rejected = report.rejected,
+                    "queued peer supervisor messages from Cassy Cloud"
+                );
+            }
             let prompt_tick = prompt_notified || last_prompt_poll.elapsed() >= poll_interval;
             if !prompt_tick && self.queue_jobs.has_ready() {
                 // cas-d2a2: a QueueSelect finished between ticks; deliver it
@@ -834,17 +844,6 @@ impl FactoryDaemon {
                 }
 
                 self.finish_binding_intake_replies();
-
-                if let Some(report) = peer_mailbox.poll(std::time::Instant::now()).await
-                    && report.delivered > 0
-                {
-                    runtime::delivery::wake_daemon_after_enqueue(self.app.cas_dir());
-                    tracing::info!(
-                        delivered = report.delivered,
-                        rejected = report.rejected,
-                        "queued peer supervisor messages from Cassy Cloud"
-                    );
-                }
 
                 // A successful PTY spawn is not a verified worker. Confirm the
                 // harness reached Cassy registration (or surface a bounded
@@ -1227,6 +1226,7 @@ impl FactoryDaemon {
                 _ = tokio::time::sleep(sleep_dur) => {}
             }
         }
+        drop(peer_mailbox);
         crate::ui::factory::record_daemon_lifecycle(
             &self.session_name,
             "stopping",

@@ -2759,7 +2759,7 @@ mod tests {
 
     /// cas-2567: parse `cas factory` flags the way the CLI does.
     fn parse_factory_flags(flags: &[&str]) -> FactoryArgs {
-        use clap::FromArgMatches;
+        use clap::{Args, FromArgMatches};
         let command = FactoryArgs::augment_args(clap::Command::new("cas factory"));
         let matches = command
             .try_get_matches_from(std::iter::once("cas factory").chain(flags.iter().copied()))

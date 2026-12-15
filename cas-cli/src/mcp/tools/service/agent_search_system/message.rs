@@ -1,3 +1,4 @@
+pub(crate) mod delivery;
 mod dispatch;
 mod formatting;
 mod inbox;

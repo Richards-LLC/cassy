@@ -107,7 +107,7 @@ fn cas_c082_affected_and_targeted_runs_and_supervisor_full_are_allowed() {
     // The documentation heredoc is a write. Bind it to a real fixture root so
     // the independent workspace guard cannot mask the browser-tier decision.
     let directory = tempfile::tempdir().unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
         "CAS_CLONE_PATH",
         directory.path().to_str().unwrap(),
     )]);

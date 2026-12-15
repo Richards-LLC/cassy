@@ -312,6 +312,8 @@ pub use handlers_events::{
 
 #[cfg(test)]
 mod handlers_tests;
+#[cfg(test)]
+mod pre_tool_test_helpers;
 
 #[cfg(test)]
 use handlers_events::*;

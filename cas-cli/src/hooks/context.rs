@@ -1224,7 +1224,7 @@ fn sanitize_proxy_catalog(
 #[cfg(test)]
 mod tests {
     use crate::hooks::context::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_core::hooks::HookInput;
     use cas_types::{Entry, Scope};
 

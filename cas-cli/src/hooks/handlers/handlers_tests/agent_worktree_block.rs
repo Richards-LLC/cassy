@@ -17,7 +17,7 @@
 //! still covers the env-var legacy path.
 
 use crate::hooks::handlers::handle_pre_tool_use;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 
 fn agent_input_with_role(role: Option<&str>, isolation: Option<&str>) -> HookInput {

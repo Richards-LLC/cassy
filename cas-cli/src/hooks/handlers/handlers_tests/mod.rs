@@ -25,7 +25,7 @@ mod supervisor_foreground_guard;
 mod tmpfs_guardrail;
 mod unscoped_test_guard;
 
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 
 /// Reuse the caller's guard so role and harness overrides share one lock and
 /// are restored together, including if a handler assertion unwinds.
@@ -43,4 +43,4 @@ fn set_supervisor_cli_env(env: &mut TestEnvGuard, cli: Option<&str>) {
     }
 }
 
-use crate::test_support::{pretool_blocked as blocked, pretool_warned as warned};
+use super::pre_tool_test_helpers::{pretool_blocked as blocked, pretool_warned as warned};

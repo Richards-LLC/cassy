@@ -76,7 +76,7 @@ fn worker_write_without_branch_or_on_production_is_denied_naming_the_branch() {
 
 #[test]
 fn worker_reads_and_non_production_writes_pass_and_other_roles_are_untouched() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = repo_with_skill();
     let cas_root = crate::store::init_cas_dir(repo.path()).unwrap();
     let mut config = crate::config::Config::load(&cas_root).unwrap_or_default();

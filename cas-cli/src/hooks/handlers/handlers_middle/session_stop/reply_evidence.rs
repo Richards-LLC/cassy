@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn stop_advises_on_claims_without_current_matching_receipts() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
         env.set("CAS_ROOT", &root);

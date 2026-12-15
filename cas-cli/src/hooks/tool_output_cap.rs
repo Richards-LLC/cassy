@@ -68,7 +68,7 @@ fn head_and_tail(text: &str, budget: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_pty::TOOL_OUTPUT_TOKENS_ENV;
 
     fn bash_result(response: Value) -> HookInput {

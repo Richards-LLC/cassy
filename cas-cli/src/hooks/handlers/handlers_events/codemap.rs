@@ -935,7 +935,7 @@ mod tests {
         use crate::types::{Task, TaskStatus, WorkTarget};
         use crate::bounded_process::Command;
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let fixture = tempfile::tempdir().unwrap();
         let fixture_root = fixture.path().canonicalize().unwrap();
         let repo = fixture_root.join("main");

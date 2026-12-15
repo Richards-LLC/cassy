@@ -2011,7 +2011,7 @@ mod tests {
 
     #[test]
     fn issues_target_banner_matches_resolved_project_destination_cas_c3c3() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path();
         init_repo(repo);

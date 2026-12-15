@@ -243,7 +243,7 @@ pub(crate) fn is_agy_hook() -> bool {
 #[cfg(test)]
 mod internal_llm_tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     #[test]
     fn storeless_session_start_does_not_write_to_parent_store() {

@@ -462,8 +462,8 @@ fn unlabeled_inverse_patch_cannot_certify_supersession_cas_0930() {
 async fn receipt_upper_boundary_excludes_later_sibling_commit() {
     use crate::mcp::CasService;
 
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = fixture();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let p = dir.path();
     commit(p, "first.md", "first\n", "first part");
     let receipt = commit(p, "second.md", "second\n", "second part");

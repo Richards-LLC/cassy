@@ -1096,13 +1096,13 @@ fn verification_dispatch_owner_is_the_workers_own_supervisor_gh_1171() {
 #[test]
 fn lint_scoped_falls_back_to_the_default_branch_when_the_parent_is_gone_gh_1171() {
     let dir = init_repo_with_diff("fn ok() {}\n");
-    commit_all_dc5d(dir.path(), "feat: clean change");
     let head = Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(dir.path())
         .output()
         .unwrap();
     let default_branch = String::from_utf8(head.stdout).unwrap().trim().to_string();
+    commit_all_dc5d(dir.path(), "feat: clean change");
     match run_lightweight_structural_lint_with_scope(dir.path(), Some("epic/does-not-exist")) {
         LightweightLintOutcome::PassWithFallback(warning) => {
             assert!(warning.contains("epic/does-not-exist"), "{warning}");

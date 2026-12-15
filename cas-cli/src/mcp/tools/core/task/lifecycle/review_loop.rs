@@ -175,7 +175,7 @@ pub(crate) fn notify_when_tripped(cas_root: &Path, epic: &str) {
     ) {
         tracing::warn!(%epic, %error, "review loop gain notice not queued");
     }
-    crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(cas_root);
+    cas_runtime::factory_session::wake_daemon_after_enqueue(cas_root);
 }
 
 #[cfg(test)]
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn the_breaker_notifies_once_past_its_review_floor() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         env.set_current_dir(dir.path());
         let cas = crate::store::init_cas_dir(dir.path()).unwrap();

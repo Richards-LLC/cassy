@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use tempfile::TempDir;
 
 const ISSUE_CLAIM_PROJECT: &str = "github.com/richards-llc/cassy";

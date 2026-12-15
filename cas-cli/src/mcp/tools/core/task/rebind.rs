@@ -8,7 +8,7 @@ mod ledger_tests {
 
     #[test]
     fn live_rebind_and_retained_aliases_count_once_after_backfill() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("rebind-ledger");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();

@@ -1031,7 +1031,7 @@ mod tests {
     /// batch. Target ancestry cannot transfer implementer proof to per-task QA.
     #[test]
     fn pulse_card_batch_mode_owns_park_evidence_without_a_task_bundle() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         for (mode, expected) in [("", crate::config::QaMode::Batch), ("mode='per_task'\n", crate::config::QaMode::PerTask)] {
             for integration in [None, Some(false), Some(true)] {
                 let temp = tempfile::tempdir().unwrap();
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[test]
     fn batch_park_warns_about_visual_evidence_without_losing_its_deferral() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path();
         env.set_current_dir(repo);
@@ -1195,7 +1195,7 @@ mod tests {
             (vec!["G-171"], vec!["G-171"], vec!["G-171"], vec!["G-171"]));
     }
 
-    fn journey_mapped_batch_repo(env: &mut crate::test_support::TestEnvGuard) -> (tempfile::TempDir, PathBuf, String) {
+    fn journey_mapped_batch_repo(env: &mut crate::test_env_guard::TestEnvGuard) -> (tempfile::TempDir, PathBuf, String) {
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path();
         env.set_current_dir(repo);
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn batch_visual_ask_follows_the_delivery_rendered_paths_cas_f28b() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, root, base) = journey_mapped_batch_repo(&mut env);
         let repo = temp.path();
         let tasks = crate::store::open_task_store(&root).unwrap();
@@ -1232,7 +1232,7 @@ mod tests {
 
     #[test]
     fn tip_bound_published_images_satisfy_the_batch_visual_ask_cas_f28b() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, root, base) = journey_mapped_batch_repo(&mut env);
         let repo = temp.path();
         git(repo, &["switch", "--detach", "-q", &base]);
@@ -1258,7 +1258,7 @@ mod tests {
 
     #[test]
     fn css_outside_a_custom_list_owes_visual_evidence_at_batch_and_fast_lane_park_cas_f28b() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path();
         env.set_current_dir(repo);
@@ -1280,7 +1280,7 @@ mod tests {
 
     #[test]
     fn ledger_preflight_preserves_batch_evidence_ownership() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         env.set_current_dir(dir.path());
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1326,7 +1326,7 @@ mod tests {
 
     #[test]
     fn no_code_audit_report_named_ledger_is_not_a_qa_matrix() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         env.set_current_dir(dir.path());
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -1551,7 +1551,7 @@ mod tests {
     /// its batch receipt without one.
     #[test]
     fn rapid_response_window_skips_the_batch_debt_refusal_cas_1b4d() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path();
         git(repo, &["init", "-q", "-b", "main"]);
@@ -1933,7 +1933,7 @@ mod tests {
 
     #[test]
     fn api_paths_use_http_evidence_without_visual_bundle_cas_40d5() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path();
         git(repo, &["init", "-q", "-b", "main"]);

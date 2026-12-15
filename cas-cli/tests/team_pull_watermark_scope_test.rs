@@ -41,7 +41,6 @@ mod common;
 use common::{TEST_TEAM, make_cloud_config};
 
 use cas::cloud::{CloudSyncer, CloudSyncerConfig, SyncQueue};
-use cas::cloud::CloudSyncerExt;
 use cas::store::{open_rule_store, open_skill_store, open_store, open_task_store};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path, query_param, query_param_is_missing};

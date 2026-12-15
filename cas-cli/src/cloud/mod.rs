@@ -21,26 +21,18 @@
 //! coordination modules below stay in `cas` until they move as one unit.
 
 use std::path::Path;
-use std::sync::Arc;
 
 pub use cas_cloud::*;
 
-/// `CloudSyncer` constructors with the CLI pull hooks installed: published
-/// proof notes, QA receipts and parked-delivery restores need `cas`'s task and
-/// QA machinery, which the `cas-cloud` crate cannot reach.
-pub trait CloudSyncerExt {
-    /// Create a syncer for the project that owns the queue.
-    fn new(queue: Arc<SyncQueue>, cloud_config: CloudConfig, config: CloudSyncerConfig) -> Self;
+/// Cloud sync with Cassy's task proof, QA receipt and parked-delivery hooks.
+pub struct CloudSyncer(pub(crate) cas_cloud::CloudSyncer);
 
-    /// Create a syncer whose personal push envelopes are pinned to the same
-    /// project root that owns `queue` and `cloud_config`.
-    fn new_for_project(
-        queue: Arc<SyncQueue>,
-        cloud_config: CloudConfig,
-        config: CloudSyncerConfig,
-        project_canonical_id: String,
-        cas_root: &Path,
-    ) -> Self;
+impl std::ops::Deref for CloudSyncer {
+    type Target = cas_cloud::CloudSyncer;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 /// Application services used by peer coordination.

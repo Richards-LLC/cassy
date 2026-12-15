@@ -220,6 +220,23 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
         self.base = self.git("rev-parse", "HEAD")
         self.assertNotIn("agent_definition_contract_test", self.select("cas-cli/src/alpha.rs")["commands"][0]["stems"])
 
+    def test_library_owned_test_edit_selects_its_module_in_both_lanes(self):
+        self.put("cas-cli/src/alpha.rs", "#[cfg(test)] mod tests;\n")
+        for directive in ('include!("../../tests/artifacts_factory_check/worker.rs");',
+                          '#[path = "../../tests/artifacts_factory_check/worker.rs"] mod worker;'):
+            with self.subTest(directive=directive):
+                path = "cas-cli/tests/artifacts_factory_check/worker.rs"
+                self.put("cas-cli/src/alpha/tests.rs", directive)
+                self.put(path, "#[test] fn worker_check() {}\n")
+                self.commit()
+                self.base = self.git("rev-parse", "HEAD")
+                selection = self.select(path)
+                split = impact.lane_split(self.root, selection)
+                self.assertIn("--lib", split["build"])
+                self.assertIn("test(alpha::)", split["selected"])
+                self.assertIn("test(/^alpha::/)", split["own"])
+                self.assertNotIn("gamma_test", selection["commands"][0]["stems"])
+
     def test_shared_test_input_retains_every_integration_suite(self):
         self.put("cas-cli/tests/common/input.json", '{}\n')
         self.commit()

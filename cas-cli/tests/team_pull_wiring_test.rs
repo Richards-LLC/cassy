@@ -50,7 +50,6 @@ use cas::types::{Entry, EntryType, Scope, Skill};
 use tempfile::TempDir;
 use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use cas::cloud::CloudSyncerExt;
 
 const FIXTURE_PROJECT_ID: &str = "p";
 

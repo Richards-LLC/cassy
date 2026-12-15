@@ -12,7 +12,6 @@ mod common;
 use common::make_cloud_config;
 
 use cas::cloud::{CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation, SyncQueue};
-use cas::cloud::CloudSyncerExt;
 use cas::store::{open_store_local, open_task_store_local};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path};

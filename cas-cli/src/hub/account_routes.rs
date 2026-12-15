@@ -58,7 +58,7 @@ pub(super) async fn operate<R: SessionReadModel>(
         ),
         Err(error) => return with_cors(unauthorized_for(&error), &headers),
     };
-    if let Err(error) = op.validate() {
+    if let Err(error) = op.validate(&state.hooks) {
         return with_cors(
             launch_error(
                 StatusCode::BAD_REQUEST,
@@ -88,7 +88,7 @@ pub(super) async fn operate<R: SessionReadModel>(
         )?;
         let outcome = dirs::home_dir()
             .context("home unavailable")
-            .and_then(|home| accounts::apply(&home, &op));
+            .and_then(|home| accounts::apply(&home, &op, &state.hooks));
         let verdict = if outcome.is_ok() { "allowed" } else { "failed" };
         // Report an outcome-audit failure even if disk already changed; the UI
         // refreshes after a refusal and never claims the mutation rolled back.

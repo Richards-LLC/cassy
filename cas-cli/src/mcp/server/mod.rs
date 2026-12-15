@@ -1197,7 +1197,7 @@ mod subdir_test_hooks {
                     .register_agent(id.into(), name.into(), None)
                     .unwrap();
             },
-            session_agent_models: crate::hub::session_agent_models,
+            session_agent_models: |session| crate::hub::session_agent_models(session, &Default::default()),
             queued_message_provenance: message::queued_message_provenance,
             peer_copy_text: message::peer_copy_text,
             wake_attempt_narrative: message::wake_attempt_narrative,

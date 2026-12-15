@@ -4,7 +4,6 @@ use crate::cloud::syncer::task_fixtures::{
     decode_push_body, pull_team_fixtures_with_delivery, pull_team_task_fixtures,
 };
 use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, ConflictResolution, SyncQueue};
-use crate::cloud::CloudSyncerExt;
 use crate::store::TaskStore;
 use crate::types::{Task, TaskStatus};
 
@@ -978,7 +977,7 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
 /// meanwhile must survive, whichever machine pulls the other's row.
 #[test]
 fn compacted_notes_stay_compacted_and_concurrent_notes_survive_in_both_pull_orders() {
-    CloudSyncer::check_compacted_note_pulls(crate::mcp::tools::core::task::compact_task_notes);
+    cas_cloud::CloudSyncer::check_compacted_note_pulls(crate::mcp::tools::core::task::compact_task_notes);
 }
 
 /// cas-c959: one machine closed the task. The other never applied that
@@ -988,7 +987,7 @@ fn compacted_notes_stay_compacted_and_concurrent_notes_survive_in_both_pull_orde
 #[test]
 fn repark_from_a_machine_that_missed_the_close_replaces_it_cas_c959() {
     use crate::mcp::tools::core::task::audit;
-    CloudSyncer::check_repark_after_close(audit::closed_note, audit::parked_note);
+    cas_cloud::CloudSyncer::check_repark_after_close(audit::closed_note, audit::parked_note);
 }
 
 #[tokio::test]

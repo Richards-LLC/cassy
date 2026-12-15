@@ -1066,6 +1066,10 @@ struct OpsFixture {
 /// A paired device holding `scopes`, a live session whose project has one
 /// awaiting-merge task, and the hub router over them.
 fn ops_fixture(scopes: std::collections::BTreeSet<Scope>) -> OpsFixture {
+    ops_fixture_with_hooks(scopes, Default::default())
+}
+
+fn ops_fixture_with_hooks(scopes: std::collections::BTreeSet<Scope>, hooks: HubRuntimeHooks) -> OpsFixture {
     use p256::ecdsa::SigningKey;
     use p256::elliptic_curve::rand_core::OsRng;
 
@@ -1086,7 +1090,7 @@ fn ops_fixture(scopes: std::collections::BTreeSet<Scope>) -> OpsFixture {
     session.project_dir = Some(project.display().to_string());
     let events = MachineEventBus::new(16);
     let app = router(
-        HubState::new(
+        HubState::new_with_hooks(
             SessionCatalog::new(RecordingReadModel::with_sessions(vec![session])),
             Arc::new(PreAuthAuthorizer),
             MachineIdentity {
@@ -1094,6 +1098,7 @@ fn ops_fixture(scopes: std::collections::BTreeSet<Scope>) -> OpsFixture {
             },
             DaemonConnector::new(SessionMultiplexer::new(8), events.clone()),
             events.clone(),
+            hooks,
         )
         .with_auth(auth.clone())
         .with_effective_origin("https://controller.example"),

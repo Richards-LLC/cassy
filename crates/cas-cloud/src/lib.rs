@@ -6,7 +6,9 @@
 //! - [`CloudSyncer`] - Push/pull synchronization logic
 //! - [`CloudCoordinator`] - Multi-agent coordination via cloud
 //!
-//! `cas` re-exports every item at its old `cas::cloud` path.
+//! `cas::cloud::CloudSyncer` wraps this crate's syncer to install CLI pull hooks.
+//! Peer discovery lives in `cas`. To replace `CloudCoordinator::list_repo_peers`,
+//! pass the result of [`CloudCoordinator::list_agent_infos`] to `cas::cloud::peers::repo_peers`.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

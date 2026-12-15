@@ -20,7 +20,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Parser, Tree};
-use cas::cloud::CloudSyncerExt;
 
 const FIXTURE_PROJECT_ID: &str = "p";
 

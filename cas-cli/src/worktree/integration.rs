@@ -19,6 +19,19 @@ pub(super) fn supervision_is_live(agent: &Agent) -> bool {
     crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live()
 }
 
+/// This machine's hostname, as recorded on epic branch origins.
+pub(super) fn local_hostname() -> Option<String> {
+    crate::cloud::device::DeviceConfig::hostname()
+}
+
+/// This machine's registered Cassy device ID, when one is configured.
+pub(super) fn local_device_id() -> Option<String> {
+    crate::cloud::device::DeviceConfig::load()
+        .ok()
+        .flatten()
+        .map(|device| device.device_id)
+}
+
 /// Retire the code-index copy when a worktree has been removed (cas-8256).
 pub(super) fn after_worktree_removed(repo_root: &Path, worktree_path: &Path) {
     crate::daemon::canonical_code_index::purge_removed_worktree_code_index(repo_root, worktree_path);

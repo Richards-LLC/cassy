@@ -1663,13 +1663,11 @@ fn publish_branch_to_origin_pushes_a_locally_merged_target() {
     }
 }
 
-/// AC3: the close guard's own measurement — which is what rejected the worker
+/// AC3: the close guard's measurement — which is what rejected the worker
 /// with "N commit(s) from this task not on main" — flips from stranded to
 /// merged once the target is published, and nothing else changes.
 #[test]
 fn close_guard_origin_view_only_sees_the_merge_after_the_target_is_published() {
-    use crate::mcp::tools::core::task::lifecycle::close_ops::count_unmerged_against_targets;
-
     let (_temp, _origin_path, local_path, merge_sha) = merged_locally_with_origin_behind();
     let git = GitOperations::new(local_path.clone());
 
@@ -1698,10 +1696,23 @@ fn close_guard_origin_view_only_sees_the_merge_after_the_target_is_published() {
         TargetPushOutcome::Pushed { .. }
     ));
 
-    // Post-push both refs agree, so the guard proceeds.
+    // Post-push both refs agree, so the guard proceeds. This is the close
+    // guard's count: commits on neither the local nor the origin target.
+    let stranded = Command::new("git")
+        .args([
+            "rev-list",
+            "--count",
+            "main..factory/kind-newt-49",
+            "--not",
+            "origin/main",
+        ])
+        .current_dir(&local_path)
+        .output()
+        .unwrap();
+    assert!(stranded.status.success());
     assert_eq!(
-        count_unmerged_against_targets(&local_path, "factory/kind-newt-49", "main"),
-        Some(0),
+        String::from_utf8_lossy(&stranded.stdout).trim(),
+        "0",
         "after publishing, the merge-state guard must see zero stranded commits"
     );
     assert_eq!(

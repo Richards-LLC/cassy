@@ -182,6 +182,7 @@ fn configured_profile_beats_ambient_and_main() {
 #[cfg(unix)]
 #[test]
 fn missing_implicit_main_is_actionable_but_explicit_names_still_refuse() {
+    use crate::accounts::Provider;
     use std::os::unix::fs::PermissionsExt;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let home = env.home().to_path_buf();
@@ -190,13 +191,21 @@ fn missing_implicit_main_is_actionable_but_explicit_names_still_refuse() {
     env.set("CAS_TEST_HUB_PATH", &bin);
     env.remove("CLAUDE_CONFIG_DIR");
     env.remove("CODEX_HOME");
-    for (provider, cli) in [("claude", SupervisorCli::Claude), ("codex", SupervisorCli::Codex)] {
+    for (account_provider, cli) in [(Provider::Claude, SupervisorCli::Claude), (Provider::Codex, SupervisorCli::Codex)] {
+        let provider = account_provider.name();
         let executable = bin.join(provider);
         std::fs::write(&executable, "#!/bin/sh\n[ \"$1\" != --version ] || echo '2.1.316 (Claude Code)'\nexit 0\n").unwrap();
         std::fs::set_permissions(executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(resolve(cli, None), Err(LaunchError::ProfileMissing { path, .. }) if path == home.join(format!(".{provider}"))));
         for selector in ["main", "typo"] {
-            assert!(matches!(resolve(cli, Some(selector)), Err(LaunchError::ProbeFailed { detail, .. }) if detail.contains("unknown") && detail.contains(&format!("cas {provider} login {selector}"))));
+            let refusal = crate::account_registry::resolve_existing(account_provider, &home, selector).unwrap_err();
+            let Err(LaunchError::ProbeFailed { cli: refused, detail }) = resolve(cli, Some(selector)) else {
+                panic!("expected an explicit profile refusal");
+            };
+            assert_eq!(refused, provider);
+            assert_eq!(detail, refusal.to_string());
+            let words: Vec<_> = detail.split_whitespace().collect();
+            assert!(words.ends_with(&["cas", provider, "login", selector]));
         }
         assert!(!home.join(format!(".{provider}")).exists());
         assert!(!home.join(format!(".{provider}-typo")).exists());

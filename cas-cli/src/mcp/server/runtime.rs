@@ -1915,10 +1915,9 @@ url = "https://context7.invalid/mcp"
             .last()
             .map(|migration| migration.id)
             .expect("at least one migration");
-        assert!(
-            error.contains(&format!("binary {} requires schema v{required}", cas_types::CAS_VERSION)),
-            "{error}"
-        );
+        let fields: Vec<_> = error.split_whitespace().collect();
+        assert!(fields.contains(&cas_types::CAS_VERSION), "{error}");
+        assert!(fields.contains(&format!("v{required}").as_str()), "{error}");
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub(crate) mod changes;
 mod data;
 mod events;
 mod factory_radar;
+mod integration;
 pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;

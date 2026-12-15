@@ -9,6 +9,7 @@ use std::path::Path;
 use cas_mux::SupervisorCli;
 use cas_types::TaskStatus;
 
+use super::integration::{Liveness, Observation, worker_liveness_for_agent};
 use crate::ui::factory::director::data::{DirectorData, TaskSummary};
 use crate::ui::factory::director::events::DirectorEvent;
 
@@ -725,8 +726,7 @@ pub(crate) fn prompt_is_still_deliverable(
         .as_deref()
         .is_none_or(|worker| {
             idle_worker_liveness(&repo_root.join(".cas"), worker).is_none_or(|observation| {
-                observation.state
-                    == crate::mcp::tools::service::worker_liveness::Liveness::WaitingForInput
+                observation.state == Liveness::WaitingForInput
             })
         });
     epic_is_current
@@ -742,7 +742,7 @@ pub(crate) fn prompt_is_still_deliverable(
 pub(crate) fn idle_worker_liveness(
     cas_root: &Path,
     worker: &str,
-) -> Option<crate::mcp::tools::service::worker_liveness::Observation> {
+) -> Option<Observation> {
     let store = crate::store::open_agent_store(cas_root).ok()?;
     let agents = store.list(None).ok()?;
     let agent = agents
@@ -753,22 +753,14 @@ pub(crate) fn idle_worker_liveness(
         .unwrap_or_default()
         .factory()
         .stall_threshold_secs as i64;
-    Some(
-        crate::mcp::tools::service::factory_ops::worker_liveness_for_agent(
-            cas_root,
-            agent,
-            chrono::Utc::now(),
-            threshold,
-        ),
-    )
+    Some(worker_liveness_for_agent(cas_root, agent, chrono::Utc::now(), threshold))
 }
 
 pub(crate) fn apply_idle_liveness(
     prompt: &mut Prompt,
     worker: &str,
-    observation: &crate::mcp::tools::service::worker_liveness::Observation,
+    observation: &Observation,
 ) -> bool {
-    use crate::mcp::tools::service::worker_liveness::Liveness;
     // A pending merge remains actionable even if the harness starts another
     // turn. Report that state instead of dropping the delivery notification.
     if prompt.retract_task.is_none() && observation.state != Liveness::WaitingForInput {

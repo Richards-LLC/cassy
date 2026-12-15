@@ -983,7 +983,7 @@ mod tests {
             let endpoint = server.uri();
             let environment_endpoint = if scenario == "foreign_endpoint" { foreign.uri() } else { endpoint.clone() };
             let result = tokio::task::spawn_blocking(move || {
-                let mut env = crate::test_support::TestEnvGuard::temp_home();
+                let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
                 let cas_root = env.home().join("project/.cas");
                 std::fs::create_dir_all(&cas_root).unwrap();
                 let user_config = env.home().join(".cas/cloud.json");

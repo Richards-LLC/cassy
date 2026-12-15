@@ -29,6 +29,7 @@
 pub mod discovery;
 pub mod external_symlinks;
 pub mod git;
+mod integration;
 mod manager;
 pub(crate) mod retained;
 pub mod sweep;

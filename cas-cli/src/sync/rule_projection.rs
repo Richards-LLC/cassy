@@ -93,7 +93,7 @@ fn deletion(root: &Path, file: &Path) -> io::Result<Option<RuleFileDeletion>> {
     else {
         return Ok(None);
     };
-    if !staged && crate::worktree::git::is_managed_sync_commit(author, email, subject) {
+    if !staged && crate::git_evidence::is_managed_sync_commit(author, email, subject) {
         return Ok(None);
     }
     Ok(Some(RuleFileDeletion {

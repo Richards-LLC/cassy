@@ -27,12 +27,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cloud::{CloudConfig, CloudCoordinator};
 use crate::error::CasError;
 use crate::types::{ClaimResult, TaskLease};
+
+use transport::ObservedLock;
+pub use transport::{ClaimHolder, claim_key};
 
 /// What Cassy Cloud's agent list says about a claim holder.
 enum Listed {
@@ -202,20 +204,6 @@ impl ClaimKind {
     }
 }
 
-/// The holder identity carried in a claim's reason.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClaimHolder {
-    /// Wire version of this record.
-    pub v: u8,
-    pub kind: String,
-    /// Agent name, e.g. a supervisor's codename.
-    pub name: String,
-    /// Host name of the machine running that agent.
-    pub machine: String,
-    /// Canonical repository id the claim belongs to.
-    pub project: String,
-}
-
 impl ClaimHolder {
     pub fn new(kind: ClaimKind, name: &str, project: &str) -> Self {
         Self {
@@ -233,14 +221,6 @@ impl ClaimHolder {
     pub fn on(mut self, machine: &str) -> Self {
         self.machine = machine.to_string();
         self
-    }
-
-    fn reason(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
-    }
-
-    fn from_reason(reason: Option<&str>) -> Option<Self> {
-        serde_json::from_str(reason?).ok()
     }
 
     /// Source admission has always encoded the card id in this JSON name.
@@ -371,20 +351,6 @@ pub(crate) fn retired_local_agents(cas_root: &Path) -> HashMap<String, RetiredLo
     retired
 }
 
-/// Account metadata belongs to the Cloud observation, not the local lease.
-struct ObservedLock {
-    lease: TaskLease,
-    user_id: Option<String>,
-    foreign_account: bool,
-}
-
-impl std::ops::Deref for ObservedLock {
-    type Target = TaskLease;
-    fn deref(&self) -> &Self::Target {
-        &self.lease
-    }
-}
-
 /// cas-da31: a claim's lock as one start or claim saw it, so its rollback
 /// releases that lock only (petra-stella-cloud #164 conditional release).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,11 +370,89 @@ pub struct PeerClaims {
     budget: Option<PeerBudget>,
 }
 
-/// `<task id>~<first 8 hex of sha256(canonical id)>`.
-pub fn claim_key(project: &str, task_id: &str) -> String {
-    let digest = Sha256::digest(project.as_bytes());
-    let hex: String = digest.iter().take(4).map(|byte| format!("{byte:02x}")).collect();
-    format!("{task_id}~{hex}")
+mod transport {
+    //! Claim keys, wire identities and account-attested lock responses.
+
+    use std::time::Duration;
+
+    use serde::{Deserialize, Serialize};
+    use sha2::{Digest, Sha256};
+
+    use crate::cloud::coordinator::lock_info_to_lease;
+    use crate::cloud::{CloudConfig, CloudCoordinator};
+    use crate::error::CasError;
+    use crate::types::TaskLease;
+
+    /// `<task id>~<first 8 hex of sha256(canonical id)>`.
+    pub fn claim_key(project: &str, task_id: &str) -> String {
+        let digest = Sha256::digest(project.as_bytes());
+        let hex: String = digest.iter().take(4).map(|byte| format!("{byte:02x}")).collect();
+        format!("{task_id}~{hex}")
+    }
+
+    /// The holder identity carried in a claim's reason.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ClaimHolder {
+        /// Wire version of this record.
+        pub v: u8,
+        pub kind: String,
+        /// Agent name, e.g. a supervisor's codename.
+        pub name: String,
+        /// Host name of the machine running that agent.
+        pub machine: String,
+        /// Canonical repository id the claim belongs to.
+        pub project: String,
+    }
+
+    impl ClaimHolder {
+        pub(super) fn reason(&self) -> String {
+            serde_json::to_string(self).unwrap_or_default()
+        }
+
+        pub(super) fn from_reason(reason: Option<&str>) -> Option<Self> {
+            serde_json::from_str(reason?).ok()
+        }
+    }
+
+    /// Account metadata belongs to the Cloud observation, not the local lease.
+    pub(super) struct ObservedLock {
+        lease: TaskLease,
+        pub(super) user_id: Option<String>,
+        pub(super) foreign_account: bool,
+    }
+
+    impl std::ops::Deref for ObservedLock {
+        type Target = TaskLease;
+        fn deref(&self) -> &Self::Target {
+            &self.lease
+        }
+    }
+
+    pub(super) fn coordinator(
+        config: &CloudConfig,
+        project: &str,
+        agent_id: &str,
+        timeout: Duration,
+    ) -> Result<CloudCoordinator, CasError> {
+        Ok(CloudCoordinator::new(config.clone())?
+            .with_timeout(timeout)
+            .with_agent_id(agent_id)
+            // cas-f707: claims carry the project scope (petra-stella-cloud#151).
+            .with_canonical_id(Some(project.to_string())))
+    }
+
+    pub(super) fn read_lock(
+        coordinator: &CloudCoordinator,
+        key: &str,
+    ) -> Result<Option<ObservedLock>, CasError> {
+        coordinator.get_visible_lock(key).map(|lock| {
+            lock.map(|(info, foreign_account)| ObservedLock {
+                lease: lock_info_to_lease(&info),
+                user_id: info.user_id,
+                foreign_account,
+            })
+        })
+    }
 }
 
 impl PeerClaims {
@@ -466,22 +510,11 @@ impl PeerClaims {
     }
 
     fn coordinator(&self, agent_id: &str) -> Result<CloudCoordinator, CasError> {
-        let left = self.remaining()?;
-        Ok(CloudCoordinator::new(self.config.clone())?
-            .with_timeout(left)
-            .with_agent_id(agent_id)
-            // cas-f707: claims carry the project scope (petra-stella-cloud#151).
-            .with_canonical_id(Some(self.project.clone())))
+        transport::coordinator(&self.config, &self.project, agent_id, self.remaining()?)
     }
 
     fn read_lock(&self, key: &str, reader: &str) -> Result<Option<ObservedLock>, CasError> {
-        self.coordinator(reader)?.get_visible_lock(key).map(|lock| {
-            lock.map(|(info, foreign_account)| ObservedLock {
-                lease: super::coordinator::lock_info_to_lease(&info),
-                user_id: info.user_id,
-                foreign_account,
-            })
-        })
+        transport::read_lock(&self.coordinator(reader)?, key)
     }
 
     /// Claim `task_id` for `agent_id`. A claim held by another agent of this

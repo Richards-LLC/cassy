@@ -5,8 +5,18 @@
 //! queued writes for them instead of re-publishing them under this project
 //! (GH #909).
 
-use crate::cloud::UNAUTHORED_PULL_STATEMENTS;
 use crate::migration::{Migration, Subsystem};
+
+/// DDL for the unauthored-pull ledger. Shared by the queue schema (fresh
+/// databases) and migration 258 (existing ones).
+pub const UNAUTHORED_PULL_STATEMENTS: &[&str] =
+    &["CREATE TABLE IF NOT EXISTS unauthored_pulled_rows (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+    )"];
 
 pub const MIGRATION: Migration = Migration {
     id: 258,

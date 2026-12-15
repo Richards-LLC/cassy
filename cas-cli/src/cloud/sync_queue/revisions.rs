@@ -17,6 +17,8 @@ use rusqlite::{OptionalExtension, params};
 use crate::cloud::sync_queue::{EntityType, SyncQueue};
 use crate::error::CasError;
 
+pub use crate::migration::migrations::SYNC_REVISION_STATEMENTS;
+
 /// The task rows a narrow push drains instead of the whole queue.
 #[derive(Clone, Copy)]
 pub(crate) enum TaskRows<'a> {
@@ -25,18 +27,6 @@ pub(crate) enum TaskRows<'a> {
     /// One task's pending upserts (`publish_task`).
     One(&'a str),
 }
-
-/// DDL for the revision ledger. Shared by the queue schema (fresh databases)
-/// and migration 250 (existing ones).
-pub const SYNC_REVISION_STATEMENTS: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS sync_revisions (
-        entity_type TEXT NOT NULL,
-        entity_id TEXT NOT NULL,
-        revision INTEGER NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (entity_type, entity_id)
-    )",
-];
 
 /// Read a revision off the wire.
 ///

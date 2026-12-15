@@ -1,10 +1,150 @@
 use std::path::Path;
+use std::sync::Arc;
 
-use cas_store::{REPEAT_REVIEW_REQUIRED, REPEAT_REVIEW_RULE_ID, RequestChangesOutcome, SqliteVerificationStore, StoreError, VerificationStore, request_changes_for_reviewed_delivery};
+use cas_store::{
+    REPEAT_REVIEW_REQUIRED, REPEAT_REVIEW_RULE_ID, RequestChangesOutcome, SqliteVerificationStore,
+    StoreError, VerificationStore, request_changes_for_reviewed_delivery,
+};
+use cas_types::{Event, EventEntityType, EventType};
 use rmcp::ErrorData as McpError;
 use rmcp::model::ErrorCode;
 
-pub(crate) use crate::store::detect::verified_review_artifact;
+use crate::error::CasError;
+use crate::store::{AgentStore, detect::open_sqlite_agent_store};
+
+/// Supply optional whole-flow review evidence to MCP lease previews.
+pub(crate) fn open_agent_store_with_review(
+    cas_dir: &Path,
+) -> Result<Arc<dyn AgentStore>, CasError> {
+    let root = cas_dir.to_path_buf();
+    let store = open_sqlite_agent_store(cas_dir)?.with_lease_review(move |task_id, rejected_at| {
+        verified_review_artifact(&root, task_id, rejected_at).map_err(|error| {
+            StoreError::Other(format!(
+                "Could not inspect whole-flow review for {task_id}: {error}"
+            ))
+        })
+    });
+    Ok(Arc::new(store))
+}
+
+const REVIEW_NOTE: &str = "whole-flow review:";
+
+fn task_events(root: &Path, task_id: &str) -> anyhow::Result<Vec<Event>> {
+    Ok(crate::store::open_event_store(root)?.list_for_entity(
+        EventEntityType::Task,
+        task_id,
+        10_000,
+    )?)
+}
+
+fn supervisor_decisions(events: &[Event]) -> impl Iterator<Item = &str> {
+    events
+        .iter()
+        .filter(|event| event.event_type == EventType::TaskNoteAdded)
+        .filter_map(|event| {
+            event
+                .metadata
+                .as_ref()?
+                .get("supervisor_decision")?
+                .as_str()
+        })
+}
+
+fn verified_review_artifact(
+    root: &Path,
+    task_id: &str,
+    rejected_at: chrono::DateTime<chrono::Utc>,
+) -> anyhow::Result<Option<String>> {
+    let events = task_events(root, task_id)?;
+    for id in supervisor_decisions(&events)
+        .filter_map(|note| note.trim().strip_prefix(REVIEW_NOTE).map(str::trim))
+    {
+        if let Ok(artifact) = crate::artifacts::lookup_metadata(root, Some(task_id), id)
+            && chrono::DateTime::parse_from_rfc3339(&artifact.created_at)
+                .is_ok_and(|created| created >= rejected_at)
+            && let Ok(markdown) =
+                crate::artifacts::proof::read_verified_text(root, &artifact, 256 * 1024)
+            && is_whole_flow_review(&markdown)
+        {
+            return Ok(Some(id.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn is_whole_flow_review(markdown: &str) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    let mut text = String::new();
+    let mut cells = Vec::new();
+    let mut table = false;
+    let mut matrix = false;
+    let mut heading = false;
+    let mut mismatches = false;
+    let mut mismatch_item = false;
+    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::TableHead | Tag::TableRow) => cells.clear(),
+            Event::Start(Tag::TableCell | Tag::Heading { .. } | Tag::Item) => text.clear(),
+            Event::End(TagEnd::TableCell) => cells.push(text.trim().to_owned()),
+            Event::End(TagEnd::TableHead) => {
+                table = cells.iter().map(|cell| cell.to_ascii_lowercase()).eq([
+                    "actor",
+                    "operation",
+                    "design",
+                    "observed",
+                ]
+                .map(String::from));
+            }
+            Event::End(TagEnd::TableRow) if table => {
+                matrix |= cells.len() == 4 && cells.iter().all(|cell| !cell.is_empty());
+            }
+            Event::End(TagEnd::Table) => table = false,
+            Event::End(TagEnd::Heading(_)) => {
+                heading = text.trim().eq_ignore_ascii_case("mismatches");
+                mismatches = false;
+            }
+            Event::Start(Tag::List(_)) if heading => mismatches = true,
+            Event::End(TagEnd::List(_)) => mismatches = false,
+            Event::End(TagEnd::Item) if mismatches => mismatch_item |= !text.trim().is_empty(),
+            Event::Text(part) | Event::Code(part) => text.push_str(&part),
+            _ => {}
+        }
+    }
+    matrix && mismatch_item
+}
+
+#[test]
+fn whole_flow_review_predicate_gh2373() {
+    let header = "| Actor | Operation | Design | Observed |";
+    let row = "| Owner | Abort | Allowed | Unreachable |";
+    let mismatches = "## Mismatches\n\n- Abort is unreachable.";
+    for (head, body, tail, valid) in [
+        (header, row, mismatches, true),
+        (
+            "| Actor | Design | Operation | Observed |",
+            row,
+            mismatches,
+            false,
+        ),
+        (
+            header,
+            "| Owner | Abort | | Unreachable |",
+            mismatches,
+            false,
+        ),
+        (header, row, "## Mismatches\n\nAbort is unreachable.", false),
+        (
+            header,
+            row,
+            "## Mismatches\n\n## Other\n\n- Abort is unreachable.",
+            false,
+        ),
+    ] {
+        let markdown = format!("{head}\n| --- | --- | --- | --- |\n{body}\n\n{tail}\n");
+        assert_eq!(is_whole_flow_review(&markdown), valid, "{markdown}");
+    }
+}
 
 fn latest_repeated_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<(String, chrono::DateTime<chrono::Utc>, u64)>> {
     Ok(SqliteVerificationStore::open(root)?.latest_repeated_rejection(task_id)?)
@@ -78,8 +218,6 @@ pub(crate) fn mismatch_brief(artifact_id: &str) -> String {
 #[cfg(test)]
 pub(crate) async fn publish_test_review(root: &Path, task_id: &str, supervisor_id: &str) -> String {
     use rmcp::handler::server::wrapper::Parameters;
-
-    use crate::store::detect::REVIEW_NOTE;
 
     let config = crate::config::Config::load(root).unwrap();
     let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());

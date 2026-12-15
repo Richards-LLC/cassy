@@ -1619,7 +1619,7 @@ fn publish_branch_to_origin_is_already_current_when_nothing_to_push() {
 /// `origin/<parent>` view agree without a manual push step.
 #[test]
 fn publish_branch_to_origin_pushes_a_locally_merged_target() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_PROVEN_MERGE_HEAD", "inherited-head");
     env.set("CAS_PROVEN_MERGE_BASE", "inherited-base");
     let (temp, origin_path, local_path, merge_sha) = merged_locally_with_origin_behind();
@@ -2486,7 +2486,7 @@ fn a_checkout_switched_to_another_branch_is_not_refreshed_as_the_target() {
 /// itself. It must refuse, and refuse before anything is written.
 #[test]
 fn an_unreadable_checkout_inventory_refuses_before_touching_anything() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, _sibling_guard, repo_path, sibling, target) =
         repo_with_target_checked_out_in_a_second_worktree();
     let git = GitOperations::new(repo_path.clone());

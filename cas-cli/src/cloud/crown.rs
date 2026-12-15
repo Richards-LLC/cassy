@@ -6,20 +6,20 @@
 //! supervisor online takes it and a returning holder finds it taken.
 
 use std::path::Path;
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::CloudConfig;
-use super::coordinator::{CloudCoordinator, lock_info_to_lease};
 use crate::error::CasError;
 use crate::types::{AgentRole, AgentStatus, ClaimResult, TaskLease};
+
+use transport::{Reason, holder_of};
+pub use transport::HttpCrown;
 
 pub const CROWN_SECS: u32 = 900;
 const CROWN_KEY: &str = "crown";
 const CACHE_FILE: &str = "crown.json";
-const CLOUD_TIMEOUT: Duration = Duration::from_secs(5);
 const SILENT_AFTER_SECS: i64 = 240;
 
 /// The supervisor holding the crown, as Cloud's lock records it.
@@ -63,28 +63,6 @@ pub struct Supervisor {
     pub machine: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Reason {
-    v: u8,
-    kind: String,
-    name: String,
-    machine: String,
-    project: String,
-}
-
-impl Reason {
-    fn json(name: &str, machine: &str, project: &str) -> String {
-        let reason = Self {
-            v: 1,
-            kind: CROWN_KEY.to_string(),
-            name: name.to_string(),
-            machine: machine.to_string(),
-            project: project.to_string(),
-        };
-        serde_json::to_string(&reason).unwrap_or_default()
-    }
-}
-
 /// The Cloud calls the crown makes; the fake in the tests keeps its own clock.
 pub trait CrownCloud {
     fn claim(&self, agent: &str, reason: &str) -> Result<ClaimResult, CasError>;
@@ -93,20 +71,6 @@ pub trait CrownCloud {
     fn lock(&self, reader: &str) -> Result<Option<(TaskLease, bool)>, CasError>;
     fn release_expecting(&self, agent: &str, epoch: u64, renewal_count: u32) -> Result<bool, CasError>;
     fn live_supervisors(&self) -> Result<Vec<Supervisor>, CasError>;
-}
-
-fn holder_of(lease: &TaskLease) -> Holder {
-    let reason: Option<Reason> =
-        lease.claim_reason.as_deref().and_then(|reason| serde_json::from_str(reason).ok());
-    Holder {
-        agent_id: lease.agent_id.clone(),
-        name: reason.as_ref().map_or_else(|| lease.agent_id.clone(), |reason| reason.name.clone()),
-        machine: reason.map_or_else(|| "unknown".to_string(), |reason| reason.machine),
-        renewed_at: lease.renewed_at,
-        expires_at: lease.expires_at,
-        epoch: lease.epoch,
-        renewal_count: lease.renewal_count,
-    }
 }
 
 fn held(cloud: &dyn CrownCloud, agent: &str) -> Result<Standing, CasError> {
@@ -322,55 +286,111 @@ pub(crate) fn session_supervisor(cas_root: &Path, factory_session: &str) -> Opti
         .map(|agent| agent.id)
 }
 
-pub struct HttpCrown {
-    config: CloudConfig,
-    project: String,
-    aliases: Vec<String>,
-}
+mod transport {
+    //! Cloud crown claims and the holder identity carried in claim reasons.
 
-impl HttpCrown {
-    fn coordinator(&self, agent: &str) -> Result<CloudCoordinator, CasError> {
-        Ok(CloudCoordinator::new(self.config.clone())?
-            .with_timeout(CLOUD_TIMEOUT)
-            .with_agent_id(agent)
-            .with_canonical_id(Some(self.project.clone())))
+    use std::time::Duration;
+
+    use chrono::Utc;
+    use serde::{Deserialize, Serialize};
+
+    use super::{CROWN_KEY, CROWN_SECS, CrownCloud, Holder, Supervisor};
+    use crate::cloud::coordinator::{CloudCoordinator, lock_info_to_lease};
+    use crate::cloud::{CloudConfig, peer_claims::claim_key, peers::repo_peers};
+    use crate::error::CasError;
+    use crate::types::{ClaimResult, TaskLease};
+
+    const CLOUD_TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[derive(Serialize, Deserialize)]
+    pub(super) struct Reason {
+        v: u8,
+        kind: String,
+        name: String,
+        machine: String,
+        project: String,
     }
 
-    fn key(&self) -> String {
-        super::peer_claims::claim_key(&self.project, CROWN_KEY)
-    }
-}
-
-impl CrownCloud for HttpCrown {
-    fn claim(&self, agent: &str, reason: &str) -> Result<ClaimResult, CasError> {
-        self.coordinator(agent)?.claim(&self.key(), CROWN_SECS, Some(reason))
-    }
-
-    fn renew(&self, agent: &str) -> Result<TaskLease, CasError> {
-        self.coordinator(agent)?.renew(&self.key(), CROWN_SECS)
-    }
-
-    fn lock(&self, reader: &str) -> Result<Option<(TaskLease, bool)>, CasError> {
-        Ok(self
-            .coordinator(reader)?
-            .get_visible_lock(&self.key())?
-            .map(|(info, foreign)| (lock_info_to_lease(&info), foreign))
-            .filter(|(lease, _)| !lease.is_expired()))
+    impl Reason {
+        pub(super) fn json(name: &str, machine: &str, project: &str) -> String {
+            let reason = Self {
+                v: 1,
+                kind: CROWN_KEY.to_string(),
+                name: name.to_string(),
+                machine: machine.to_string(),
+                project: project.to_string(),
+            };
+            serde_json::to_string(&reason).unwrap_or_default()
+        }
     }
 
-    fn release_expecting(&self, agent: &str, epoch: u64, renewal_count: u32) -> Result<bool, CasError> {
-        self.coordinator(agent)?.release_expecting(&self.key(), epoch, renewal_count)
+    pub(super) fn holder_of(lease: &TaskLease) -> Holder {
+        let reason: Option<Reason> =
+            lease.claim_reason.as_deref().and_then(|reason| serde_json::from_str(reason).ok());
+        Holder {
+            agent_id: lease.agent_id.clone(),
+            name: reason.as_ref().map_or_else(|| lease.agent_id.clone(), |reason| reason.name.clone()),
+            machine: reason.map_or_else(|| "unknown".to_string(), |reason| reason.machine),
+            renewed_at: lease.renewed_at,
+            expires_at: lease.expires_at,
+            epoch: lease.epoch,
+            renewal_count: lease.renewal_count,
+        }
     }
 
-    fn live_supervisors(&self) -> Result<Vec<Supervisor>, CasError> {
-        let agents = self.coordinator("crown")?.list_agent_infos()?;
-        Ok(super::peers::repo_peers(&agents, &self.project, &self.aliases, None, Utc::now())
-            .into_iter()
-            .filter(|peer| peer.live)
-            .map(|peer| Supervisor { agent_id: peer.agent_id, name: peer.name, machine: peer.machine })
-            .collect())
+    pub struct HttpCrown {
+        config: CloudConfig,
+        project: String,
+        aliases: Vec<String>,
     }
 
+    impl HttpCrown {
+        pub(super) fn new(config: CloudConfig, project: String, aliases: Vec<String>) -> Self {
+            Self { config, project, aliases }
+        }
+
+        fn coordinator(&self, agent: &str) -> Result<CloudCoordinator, CasError> {
+            Ok(CloudCoordinator::new(self.config.clone())?
+                .with_timeout(CLOUD_TIMEOUT)
+                .with_agent_id(agent)
+                .with_canonical_id(Some(self.project.clone())))
+        }
+
+        fn key(&self) -> String {
+            claim_key(&self.project, CROWN_KEY)
+        }
+    }
+
+    impl CrownCloud for HttpCrown {
+        fn claim(&self, agent: &str, reason: &str) -> Result<ClaimResult, CasError> {
+            self.coordinator(agent)?.claim(&self.key(), CROWN_SECS, Some(reason))
+        }
+
+        fn renew(&self, agent: &str) -> Result<TaskLease, CasError> {
+            self.coordinator(agent)?.renew(&self.key(), CROWN_SECS)
+        }
+
+        fn lock(&self, reader: &str) -> Result<Option<(TaskLease, bool)>, CasError> {
+            Ok(self
+                .coordinator(reader)?
+                .get_visible_lock(&self.key())?
+                .map(|(info, foreign)| (lock_info_to_lease(&info), foreign))
+                .filter(|(lease, _)| !lease.is_expired()))
+        }
+
+        fn release_expecting(&self, agent: &str, epoch: u64, renewal_count: u32) -> Result<bool, CasError> {
+            self.coordinator(agent)?.release_expecting(&self.key(), epoch, renewal_count)
+        }
+
+        fn live_supervisors(&self) -> Result<Vec<Supervisor>, CasError> {
+            let agents = self.coordinator("crown")?.list_agent_infos()?;
+            Ok(repo_peers(&agents, &self.project, &self.aliases, None, Utc::now())
+                .into_iter()
+                .filter(|peer| peer.live)
+                .map(|peer| Supervisor { agent_id: peer.agent_id, name: peer.name, machine: peer.machine })
+                .collect())
+        }
+    }
 }
 
 fn http(cas_root: &Path) -> Option<HttpCrown> {
@@ -383,7 +403,7 @@ fn http(cas_root: &Path) -> Option<HttpCrown> {
         .into_iter()
         .chain(std::iter::once(project.clone()))
         .collect();
-    Some(HttpCrown { config, project, aliases })
+    Some(HttpCrown::new(config, project, aliases))
 }
 
 /// The Cloud the crown asks for `cas_root`. Under test a linked project talks to

@@ -195,6 +195,16 @@ pub(crate) fn cleanup_agent_leases_for_end(
         .get(session_id)
         .ok()
         .or_else(|| agent_store.get_by_cc_session_id(session_id).ok().flatten());
+    cleanup_observed_agent_leases(cas_root, session_id, end_reason, agent_store.as_ref(), agent)
+}
+
+pub(crate) fn cleanup_observed_agent_leases(
+    cas_root: &std::path::Path,
+    session_id: &str,
+    end_reason: Option<&str>,
+    agent_store: &dyn AgentStore,
+    agent: Option<crate::types::Agent>,
+) -> Option<Vec<String>> {
     let record_end = |observed| {
         crate::supervisor_continuity::record_harness_end(cas_root, session_id, observed, end_reason)
             .map_err(|error| tracing::error!(%session_id, %error, "SessionEnd handoff failed; preserving identity"))
@@ -243,9 +253,16 @@ pub(crate) fn cleanup_agent_leases_for_end(
         return Some(Vec::new());
     }
 
-    if !recorded && record_end(Some(&agent))?.is_none() {
-        return Some(Vec::new());
-    }
+    // A reconnect may have continued the observed transcript at a new
+    // epoch. Enqueue Cloud shutdown and release leases for that exact row.
+    let agent = if recorded {
+        agent
+    } else {
+        let Some(current) = record_end(Some(&agent))? else {
+            return Some(Vec::new());
+        };
+        current
+    };
 
     if let Err(error) = crate::supervisor_notices::orphan_epics(cas_root, &agent) {
         tracing::error!(agent_id = %agent.id, %error, "SessionEnd epic orphan notice failed; preserving identity for recovery");

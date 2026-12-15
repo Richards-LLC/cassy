@@ -125,10 +125,13 @@ fn capture_end(conn: &Connection, id: &str, reason: Option<&str>, direct_unregis
     Ok(())
 }
 
+fn terminal(reason: &str) -> bool {
+    reason != "unknown" && !SessionEnd::is_transport_reason(reason)
+}
+
 // Transport and SessionEnd can arrive in either order. The original snapshot
 // and any handoff claims belong to this exact registration.
 fn promote_end(conn: &Connection, id: &str, epoch: &str, previous: &str, reason: &str) -> Result<()> {
-    let terminal = |cause: &str| cause != "unknown" && !SessionEnd::is_transport_reason(cause);
     if !terminal(previous) && terminal(reason) {
         conn.execute(
             "UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=?",
@@ -440,19 +443,23 @@ impl SqliteAgentStore {
                 return Ok(Some(agent.clone()));
             }
 
-            // The hook may have found no row just before a reconnect
-            // committed. Only a recovery of this harness's exact receipt
-            // can be ended here. SessionStart never carries that marker.
-            if observed.is_none() {
+            // A transport reconnect can replace the row between hook lookup
+            // and capture. Follow only the receipt for the observed epoch,
+            // or prove harness ownership if lookup found no row. An explicit
+            // SessionStart removes the marker even for the same transcript.
+            if terminal(reason) {
                 let recovered = tx.query_row(
                     "SELECT a.id,e.payload,e.reason FROM agents a JOIN agent_session_ends e
                      ON e.id=json_extract(a.metadata,'$.recovered_session_end') AND e.agent_id=a.id
-                     WHERE a.role='supervisor' AND COALESCE(a.cc_session_id,a.id)=?",
-                    [session],
+                     WHERE a.role='supervisor' AND a.status IN ('active','idle')
+                       AND COALESCE(a.cc_session_id,a.id)=?1
+                       AND COALESCE(json_extract(e.payload,'$.cc_session_id'),e.agent_id)=?1
+                       AND (?2 IS NULL OR (a.id=?2 AND e.registered_at=?3))",
+                    params![session, observed.map(|a| &a.id), observed.map(|a| a.registered_at.to_rfc3339())],
                     |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
                 ).optional()?;
                 if let Some((id, payload, previous)) = recovered
-                    && owns_retired(&decode(payload, previous)?)
+                    && (observed.is_some() || owns_retired(&decode(payload, previous)?))
                 {
                     let current = Self::get_with_conn(&tx, &id)?;
                     capture(&tx, &id, Some(reason))?;

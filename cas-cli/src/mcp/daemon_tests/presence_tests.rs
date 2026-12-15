@@ -113,6 +113,11 @@ impl Respond for FakeCloud {
                     .collect();
                 ResponseTemplate::new(200).set_body_json(json!({"agents": agents}))
             }
+            ("POST", shutdown) if shutdown.ends_with("/shutdown") => {
+                let id = shutdown.trim_start_matches("/api/agents/").trim_end_matches("/shutdown");
+                state.agents.remove(id);
+                ResponseTemplate::new(200).set_body_json(json!({"released_locks": 0}))
+            }
             ("POST", heartbeat) if heartbeat.ends_with("/heartbeat") => {
                 let id = heartbeat
                     .trim_start_matches("/api/agents/")
@@ -395,7 +400,8 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         assert!(core.register_agent(me.into(), agent.name.clone(), None).is_err());
         fx._env.set("CAS_FACTORY_SESSION", SESSION);
         core.register_agent(me.into(), agent.name, None).unwrap();
-        assert!(record_harness_end(&fx.cas_root, "after-clear", Some(&original), exit).unwrap().is_none());
+        // The old front may still be draining. Its transport exit has
+        // no authority over the new backend.
         let resumed = store.get(me).unwrap();
         release_front_session(&fx.cas_root, me, our_cc_pid(), original.pid_starttime).unwrap();
         assert!(store.shutdown_registration(&original, None).unwrap().is_none());
@@ -406,6 +412,32 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Registered);
 
         let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
+        let mut unrelated = original.clone();
+        unrelated.registered_at -= chrono::Duration::seconds(1);
+        assert!(record_harness_end(&fx.cas_root, "after-clear", Some(&unrelated), exit).unwrap().is_none());
+        assert!(registry.current_supervisor_registration(&resumed).unwrap());
+
+        // The hook read the original registration before transport teardown.
+        // Its terminal exit applies to the same transcript after recovery.
+        let registrations = fx.cloud.state().registrations.len();
+        crate::hooks::handlers::cleanup_observed_agent_leases(
+            &fx.cas_root, "after-clear", exit, store.as_ref(), Some(original),
+        ).unwrap();
+        let (_, end) = registry.last_supervisor_end(me).unwrap().unwrap();
+        assert_eq!(end.registered_at, resumed.registered_at.to_rfc3339());
+        assert_eq!(end.reason, exit_reason);
+        assert!(matches!(store.get(me), Err(cas_store::StoreError::NotFound(_))));
+        assert!(crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
+        assert!(core.register_agent(me.into(), resumed.name.clone(), None).is_err());
+        let coordinator = presence::project_coordinator(&fx.cas_root).unwrap();
+        crate::cloud::shutdown::drain(&fx.cas_root, &coordinator, Utc::now()).unwrap();
+        assert_eq!(
+            presence::register_now(&coordinator, &fx.cas_root, &resumed, Utc::now()).state,
+            PresenceState::Failing,
+        );
+        assert_eq!(fx.cloud.state().registrations.len(), registrations);
+        assert!(peer_ids(&fx.peer_root, "someone-else").is_empty());
+
         let start = read_pid_starttime(our_cc_pid()).unwrap();
         for (id, status, stamp) in [
             ("stale", AgentStatus::Stale, Some(start)),
@@ -543,6 +575,23 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
                 assert!(!fx.cloud.state().agents.contains_key(&id));
             }
         }
+        // A real SessionStart can reuse the exact transcript. It breaks
+        // the link to the retired epoch, even after an automatic reconnect.
+        let id = "explicit-resume";
+        let mut prior = resumed.clone();
+        prior.id = id.into();
+        prior.name = id.into();
+        prior.cc_session_id = Some(id.into());
+        prior.metadata.insert(PPID_STARTTIME_KEY.into(), start.to_string());
+        store.register(&prior).unwrap();
+        release_front_session(&fx.cas_root, id, prior.pid.unwrap(), prior.pid_starttime).unwrap();
+        let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
+        core.register_agent(id.into(), id.into(), None).unwrap();
+        session_start(&daemon, id, id).await;
+        assert!(record_harness_end(&fx.cas_root, id, Some(&prior), exit).unwrap().is_none());
+        assert!(registry.current_supervisor_registration(&store.get(id).unwrap()).unwrap());
+        assert!(fx.cloud.state().agents.contains_key(id));
+
         session_start(&daemon, "stale", "stale").await;
         assert!(fx.cloud.state().agents.contains_key("stale"));
     }

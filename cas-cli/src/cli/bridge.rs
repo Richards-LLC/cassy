@@ -11,9 +11,6 @@ use crate::cli::Cli;
 use crate::ui::factory::daemon::runtime::{queue_and_events, work_events};
 use crate::ui::factory::{self, SessionManager};
 
-#[cfg(test)]
-use crate::mcp::tools::core::task::lifecycle::close_ops;
-
 #[derive(Args, Debug, Clone)]
 pub struct BridgeArgs {
     #[command(subcommand)]
@@ -111,65 +108,71 @@ impl BridgeServerHooks for BridgeServerHost {
 }
 
 #[cfg(test)]
-impl crate::bridge::server::BridgeServerTestHooks for BridgeServerHost {
-    type SessionMetadata = factory::SessionMetadata;
-    type Observation = crate::mcp::tools::service::worker_liveness::Observation;
-    type EpicStatusOptions = close_ops::EpicStatusOptions;
-    type EpicStatusCollection = close_ops::EpicStatusCollection;
+mod test_hooks {
+    use super::*;
+    use crate::bridge::server::BridgeServerTestHooks;
+    use crate::mcp::tools::core::task::lifecycle::close_ops;
 
-    fn create_metadata(
-        name: &str,
-        pid: u32,
-        supervisor: &str,
-        workers: &[String],
-        epic: Option<&str>,
-        project: Option<&str>,
-        port: Option<u16>,
-    ) -> Self::SessionMetadata {
-        factory::create_metadata(name, pid, supervisor, workers, epic, project, port)
-    }
+    impl BridgeServerTestHooks for BridgeServerHost {
+        type SessionMetadata = factory::SessionMetadata;
+        type Observation = crate::mcp::tools::service::worker_liveness::Observation;
+        type EpicStatusOptions = close_ops::EpicStatusOptions;
+        type EpicStatusCollection = close_ops::EpicStatusCollection;
 
-    fn save_metadata(metadata: &Self::SessionMetadata) -> std::io::Result<()> {
-        SessionManager::new().save_metadata(metadata)
-    }
+        fn create_metadata(
+            name: &str,
+            pid: u32,
+            supervisor: &str,
+            workers: &[String],
+            epic: Option<&str>,
+            project: Option<&str>,
+            port: Option<u16>,
+        ) -> Self::SessionMetadata {
+            factory::create_metadata(name, pid, supervisor, workers, epic, project, port)
+        }
 
-    fn metadata_path(name: &str) -> std::path::PathBuf {
-        factory::metadata_path(name)
-    }
+        fn save_metadata(metadata: &Self::SessionMetadata) -> std::io::Result<()> {
+            SessionManager::new().save_metadata(metadata)
+        }
 
-    fn persist_session_metadata_pinned_epic_id_at(
-        path: &Path,
-        epic: Option<&str>,
-    ) -> std::io::Result<()> {
-        factory::persist_session_metadata_pinned_epic_id_at(path, epic)
-    }
+        fn metadata_path(name: &str) -> std::path::PathBuf {
+            factory::metadata_path(name)
+        }
 
-    fn apply_factory_worker_metadata(worker: &mut cas_types::Agent, clone_path: Option<&str>) {
-        crate::mcp::daemon::apply_factory_worker_metadata(worker, clone_path)
-    }
+        fn persist_session_metadata_pinned_epic_id_at(
+            path: &Path,
+            epic: Option<&str>,
+        ) -> std::io::Result<()> {
+            factory::persist_session_metadata_pinned_epic_id_at(path, epic)
+        }
 
-    fn worker_liveness_for_agent(
-        root: &Path,
-        worker: &cas_types::Agent,
-        now: chrono::DateTime<chrono::Utc>,
-        stall_secs: i64,
-    ) -> Self::Observation {
-        crate::mcp::tools::service::factory_ops::worker_liveness_for_agent(
-            root, worker, now, stall_secs,
-        )
-    }
+        fn apply_factory_worker_metadata(worker: &mut cas_types::Agent, clone_path: Option<&str>) {
+            crate::mcp::daemon::apply_factory_worker_metadata(worker, clone_path)
+        }
 
-    fn forget_commit_facts() {
-        close_ops::forget_commit_facts()
-    }
+        fn worker_liveness_for_agent(
+            root: &Path,
+            worker: &cas_types::Agent,
+            now: chrono::DateTime<chrono::Utc>,
+            stall_secs: i64,
+        ) -> Self::Observation {
+            crate::mcp::tools::service::factory_ops::worker_liveness_for_agent(
+                root, worker, now, stall_secs,
+            )
+        }
 
-    fn collect_epic_branch_statuses_with_options(
-        tasks: &[cas_types::Task],
-        branch: &str,
-        repo: &Path,
-        options: Self::EpicStatusOptions,
-    ) -> Self::EpicStatusCollection {
-        close_ops::collect_epic_branch_statuses_with_options(tasks, branch, repo, options)
+        fn forget_commit_facts() {
+            close_ops::forget_commit_facts()
+        }
+
+        fn collect_epic_branch_statuses_with_options(
+            tasks: &[cas_types::Task],
+            branch: &str,
+            repo: &Path,
+            options: Self::EpicStatusOptions,
+        ) -> Self::EpicStatusCollection {
+            close_ops::collect_epic_branch_statuses_with_options(tasks, branch, repo, options)
+        }
     }
 }
 

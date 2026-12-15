@@ -55,6 +55,14 @@ impl AgentStore for SqliteAgentStore {
     fn restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool> {
         self.agent_restamp_worker(agent, pid, start)
     }
+    fn patch_metadata(
+        &self,
+        owner: &Agent,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Option<String>>> {
+        self.agent_patch_metadata(owner, key, value)
+    }
     fn mark_stale(&self, id: &str) -> Result<()> {
         self.agent_mark_stale(id, None).map(drop)
     }

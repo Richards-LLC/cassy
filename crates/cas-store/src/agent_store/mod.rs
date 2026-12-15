@@ -239,6 +239,16 @@ pub trait AgentStore: Send + Sync {
     fn mark_stale_registration(&self, agent: &Agent) -> Result<bool>;
     fn restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool>;
 
+    /// Set (or with `None`, remove) one metadata key on the exact
+    /// registration `owner` was read as, touching no other column. The outer
+    /// `None` means it was replaced or ended; otherwise the previous value.
+    fn patch_metadata(
+        &self,
+        owner: &Agent,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Option<String>>>;
+
     /// Mark an agent as stale and revoke its leases
     /// Called when agent hasn't sent heartbeat for stale threshold (crash detection)
     fn mark_stale(&self, id: &str) -> Result<()>;

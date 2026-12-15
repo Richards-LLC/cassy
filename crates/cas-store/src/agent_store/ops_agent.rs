@@ -301,8 +301,9 @@ impl SqliteAgentStore {
             // Reconnects still have to prove exclusive ownership.
             let fresh = public && retired.is_none()
                 && agent.cc_session_id.as_deref() == Some(agent.id.as_str())
-                && prior.is_none_or(|row| row.cc_session_id == agent.cc_session_id
-                    && !row.metadata.contains_key("recovered_session_end"));
+                && prior.is_none_or(|row| row.role != AgentRole::Supervisor
+                    || (row.cc_session_id == agent.cc_session_id
+                        && !row.metadata.contains_key("recovered_session_end")));
             let reconcile = agent.is_alive() && !fresh;
             super::continuity::check_mcp_registration(&tx, agent, prior, retired, reconcile)?;
             upsert_agent(&tx, agent, reconcile)?;
@@ -532,6 +533,42 @@ impl SqliteAgentStore {
             )?;
             tx.commit()?;
             Ok(true)
+        })
+    }
+
+    /// Metadata is the only column a later writer may change, and only on
+    /// the registration it read. The outer `None` means that registration
+    /// was replaced or ended; otherwise the key's previous value.
+    pub(crate) fn agent_patch_metadata(
+        &self,
+        owner: &Agent,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Option<String>>> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            if !Self::owns_heartbeat(&tx, owner)? {
+                return Ok(None);
+            }
+            let path = format!("$.\"{key}\"");
+            let previous: Option<String> = tx.query_row(
+                "SELECT json_extract(metadata,?1) FROM agents WHERE id=?2",
+                params![path, owner.id],
+                |row| row.get(0),
+            )?;
+            match value {
+                Some(value) => tx.execute(
+                    "UPDATE agents SET metadata=json_set(metadata,?1,?2) WHERE id=?3",
+                    params![path, value, owner.id],
+                )?,
+                None => tx.execute(
+                    "UPDATE agents SET metadata=json_remove(metadata,?1) WHERE id=?2",
+                    params![path, owner.id],
+                )?,
+            };
+            tx.commit()?;
+            Ok(Some(previous))
         })
     }
 

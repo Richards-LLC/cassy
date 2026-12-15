@@ -1997,8 +1997,7 @@ impl EmbeddedDaemon {
                                     && matches!(store.restamp_worker(&agent, resolved, start), Ok(true))
                                 {
                                     agent.pid = Some(resolved);
-                                    agent.pid_starttime = Some(start);
-                                    agent.metadata.insert(PID_STARTTIME_KEY.into(), start.to_string());
+                                    stamp_pid_fingerprint(&mut agent, resolved);
                                 }
                             } else {
                                 tracing::info!(

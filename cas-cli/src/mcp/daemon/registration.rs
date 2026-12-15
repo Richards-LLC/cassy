@@ -484,6 +484,31 @@ pub(super) fn register_session_start_identity(
     };
 
     let reused = reusable.is_some();
+    // The hook commits its own registration before it notifies the shared
+    // socket. Another harness's daemon reads that row and never rewrites it:
+    // its environment would replace the factory and launch metadata.
+    if !caller_env {
+        let id = reusable.as_ref().map_or(session_id, |existing| existing.id.as_str());
+        let committed = match store.get(id) {
+            Ok(row) => Some(row),
+            Err(crate::store::StoreError::NotFound(_)) => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(row) = committed.as_ref()
+            && row.is_alive()
+            && row.pid == Some(cc_pid)
+            && row.cc_session_id.as_deref() == Some(session_id)
+        {
+            return Ok((row.clone(), reused));
+        }
+        if configured_role == Some(AgentRole::Supervisor)
+            || committed.is_some_and(|row| row.role == AgentRole::Supervisor)
+        {
+            return Err(crate::store::StoreError::Other(format!(
+                "Supervisor {id} has no registration committed by its own harness"
+            )));
+        }
+    }
     let name = reusable
         .as_ref()
         .map(|existing| existing.name.clone())

@@ -14,6 +14,11 @@ use sha2::{Digest, Sha256};
 use crate::store::{open_agent_store, open_task_store};
 use cas_types::{AgentRole, TaskStatus};
 
+mod integration {
+    pub(super) use crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor;
+    pub(super) use crate::mcp::tools::core::task::task_assignee_matches_agent;
+}
+
 const RETRY_SECONDS: i64 = 120;
 const ESCALATE_SECONDS: i64 = 20 * 60;
 const LOWEST_PRIORITY: i32 = 4;
@@ -207,7 +212,7 @@ fn current(root: &Path, wait: &CapacityWait, now: DateTime<Utc>) -> Result<bool>
         return Ok(false);
     };
     if task.status != TaskStatus::InProgress
-        || !crate::mcp::tools::core::task::task_assignee_matches_agent(
+        || !integration::task_assignee_matches_agent(
             agents.as_ref(),
             task.assignee.as_deref(),
             &worker,
@@ -261,7 +266,7 @@ fn binding(root: &Path, repo: &Path, now: DateTime<Utc>) -> Result<Option<Capaci
             };
             if task.status != TaskStatus::InProgress
                 || lease.expires_at <= now
-                || !crate::mcp::tools::core::task::task_assignee_matches_agent(
+                || !integration::task_assignee_matches_agent(
                     agents.as_ref(),
                     task.assignee.as_deref(),
                     &worker,
@@ -507,10 +512,12 @@ pub(crate) fn assistance_queued(
         // must not consume this owner's automatic capacity notice.
         let agents = open_agent_store(root)?;
         let owns_notice = target.eq_ignore_ascii_case("supervisor")
-            || wait.session.as_deref().filter(|session| !session.trim().is_empty())
+            || wait
+                .session
+                .as_deref()
+                .filter(|session| !session.trim().is_empty())
                 .and_then(|session| {
-                    crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
-                        agents.as_ref(), Some(session))
+                    integration::resolve_worker_supervisor(agents.as_ref(), Some(session))
                 })
                 .is_some_and(|owner| owner.name.eq_ignore_ascii_case(target));
         if owns_notice {
@@ -632,7 +639,7 @@ mod tests {
 
     #[test]
     fn capacity_notices_aggregate_disk_and_silence_priority_queue_cas_ed71() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
@@ -721,7 +728,7 @@ mod tests {
     /// inventory, with no staged trash) counts it.
     #[test]
     fn disk_notice_counts_review_scratch_in_the_reclaimable_total_cas_7a37() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().canonicalize().unwrap();
         let root = project.join(".cas");

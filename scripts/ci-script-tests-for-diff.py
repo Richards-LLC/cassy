@@ -112,7 +112,7 @@ PROVISIONED_INPUTS = {
         "scripts/ci_tiers/policy.py", "scripts/ci_tiers/requirements.txt",
         ".github/workflows/release.yml", ".github/workflows/release-prebuild.yml",
         "Cargo.toml", "crates/*/Cargo.toml", "cas-cli/Cargo.toml", "cas-cli/build.rs",
-        "cas-cli/src/lib.rs", "cas-cli/src/hub/server.rs", "cas-cli/src/gates/mod.rs",
+        "cas-cli/src/lib.rs", "cas-cli/src/hub/server.rs", "crates/cas-factory-ops/src/gates/mod.rs",
         "cas-cli/tests/builtin_archive_portability_test.rs", "cas-cli/tests/integration/*.rs",
         "hub-web/dist/*"),
     "scripts/test-release-budget-breach.py": (

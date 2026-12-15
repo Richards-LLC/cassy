@@ -25,23 +25,7 @@ use std::path::{Path, PathBuf};
 
 use crate::store::open_agent_store;
 
-/// The one branch a factory worker of this name owns.
-///
-/// Mirrors `WorktreeManager::branch_name_for_worker`, which is what
-/// provisioning actually creates.
-pub fn expected_worker_branch(worker_name: &str) -> String {
-    format!("factory/{}", worker_name.trim())
-}
-
-/// The per-task branch a worker uses while its own `factory/<name>` is frozen
-/// for a parked delivery under QA (cas-73b8): `factory/<name>-<task-id>`.
-///
-/// It cannot be `factory/<name>/<task-id>`: git refs are files, so a ref named
-/// `factory/<name>` and one inside a `factory/<name>/` directory cannot
-/// coexist.
-pub fn worker_task_branch(worker_name: &str, task_id: &str) -> String {
-    format!("factory/{}-{}", worker_name.trim(), task_id.trim())
-}
+pub use cas_factory_ops::worktree::{expected_worker_branch, worker_task_branch};
 
 /// cas-47a2: a reset ends the previous holder's delivery cycle. Its branch
 /// moves to handoff history and its anchor to historical anchors, so the live

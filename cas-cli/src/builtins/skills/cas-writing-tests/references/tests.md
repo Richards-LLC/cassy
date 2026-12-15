@@ -59,7 +59,7 @@ proves the store contract; test the real MCP handler to claim MCP retrieval work
 
 Exercise Git operations against a disposable repository rather than teaching a
 mock subprocess which commands it should see. This example uses
-`cas-cli/src/worktree/git.rs`'s public `GitOperations` seam and checks a caller's
+`crates/cas-factory-ops/src/worktree/git.rs`'s public `GitOperations` seam and checks a caller's
 ability to detect uncommitted edits.
 
 ```rust

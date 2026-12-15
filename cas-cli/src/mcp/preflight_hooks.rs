@@ -1,48 +1,9 @@
 //! Bind factory checks to the same repository and delivery evidence as MCP.
 use std::path::Path;
-use std::time::Duration;
 
-use cas_types::Task;
-
-use super::tools::core::task::lifecycle::close_ops::{self, DeliveryContentPresence};
 use super::tools::core::task::repo_context::{self, BoundedRepoError, BoundedRepoProbe};
-use crate::bounded_process::{BoundedCommandError, Deadline};
-use crate::factory_preflight::{
-    self, FactoryPreflightHooks, RepositoryFacts, RepositoryFailure, RepositoryProbe,
-};
-#[cfg(feature = "mcp-proxy")]
-use crate::factory_preflight::{ProxyEvidenceFailure, ProxySnapshotInput};
-use crate::prompt_revalidation::{self, DeliveryContent, PromptRevalidationHooks};
-
-impl FactoryPreflightHooks for factory_preflight::Application {
-    fn repo_probe(
-        &self,
-        deadline: Deadline,
-        timeout: Duration,
-        limit: usize,
-    ) -> impl RepositoryProbe {
-        BoundedRepoProbe::new(deadline, timeout, limit)
-    }
-
-    fn compiled_cas_tool_names(&self) -> Vec<String> {
-        super::CasService::registered_tool_names_for_build()
-    }
-
-    #[cfg(feature = "mcp-proxy")]
-    fn proxy_snapshot(&self, cas_root: &Path) -> Result<ProxySnapshotInput, ProxyEvidenceFailure> {
-        use super::ProxySnapshotReadErrorKind as Kind;
-
-        super::read_proxy_snapshot_cache(cas_root)
-            .map(|snapshot| snapshot.health.into())
-            .map_err(|error| match error.kind {
-                Kind::Missing => ProxyEvidenceFailure::Missing,
-                Kind::Invalid => ProxyEvidenceFailure::Invalid,
-                Kind::ConfigInvalid => ProxyEvidenceFailure::ConfigInvalid,
-                Kind::ConfigMismatch => ProxyEvidenceFailure::Stale,
-                Kind::Unavailable => ProxyEvidenceFailure::Unavailable,
-            })
-    }
-}
+use crate::bounded_process::BoundedCommandError;
+use crate::factory_preflight::{RepositoryFacts, RepositoryFailure, RepositoryProbe};
 
 impl RepositoryProbe for BoundedRepoProbe {
     fn git_output(&self, root: &Path, args: &[&str]) -> Result<String, BoundedCommandError> {
@@ -114,25 +75,6 @@ impl RepositoryProbe for BoundedRepoProbe {
             Ok(_) => Err(RepositoryFailure::Wrong),
             Err(error) => Err(map_error(error, RepositoryFailure::Wrong)),
         }
-    }
-}
-
-impl PromptRevalidationHooks for prompt_revalidation::Application {
-    fn measured_branch(&self, repo: &Path, task: &Task, assignee: &str) -> String {
-        close_ops::close_measured_factory_branch(repo, task, assignee)
-    }
-
-    fn delivery_content(&self, repo: &Path, branch_tip: &str, target_tip: &str) -> DeliveryContent {
-        match close_ops::delivery_content_presence_on_target(repo, branch_tip, target_tip) {
-            DeliveryContentPresence::Present { .. }
-            | DeliveryContentPresence::Superseded { .. } => DeliveryContent::Present,
-            DeliveryContentPresence::Dropped { .. } => DeliveryContent::Dropped,
-            DeliveryContentPresence::Unknown { .. } => DeliveryContent::Unknown,
-        }
-    }
-
-    fn supervisor_prefix(&self) -> &'static str {
-        super::tools::core::guidance::supervisor_prefix()
     }
 }
 

@@ -3,8 +3,11 @@
 //! surfaces call, so they share preconditions, effects and audit semantics.
 
 pub(crate) mod bridge;
+mod factory_ops_host;
 pub(crate) mod fleet;
 mod hooks_adapter;
 mod qa_workflow_hooks;
 mod routing_hooks;
 mod workflow_hooks;
+
+pub use factory_ops_host::install_factory_ops_host;

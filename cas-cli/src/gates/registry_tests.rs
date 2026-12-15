@@ -38,7 +38,7 @@ fn approval_stamp_applies_registry_policy_and_survives_carry_cas_278a() {
 
 #[test]
 fn audited_retirements_match_the_measured_registry() {
-    let audit: serde_json::Value = serde_json::from_str(include_str!("retirements.json")).unwrap();
+    let audit: serde_json::Value = serde_json::from_str(include_str!("../../../crates/cas-factory-ops/src/gates/retirements.json")).unwrap();
     use std::collections::BTreeSet;
     let baseline: BTreeSet<_> = audit["baseline_codes"].as_array().unwrap().iter()
         .map(|code| code.as_str().unwrap()).collect();

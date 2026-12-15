@@ -131,7 +131,7 @@ def config_keys(root: Path) -> set[str]:
 
 
 def gate_codes(root: Path) -> set[str]:
-    """Codes declared as `gate[CODE stage]: title`, scanned like cas-cli/src/gates/declarations.rs."""
+    """Codes declared as `gate[CODE stage]: title`, scanned like crates/cas-factory-ops/src/gates/declarations.rs."""
     codes = set()
     for base in GATE_ROOTS:
         for path in sorted((root / base).rglob("*")):

@@ -3,7 +3,7 @@
 
 Retired and gone from the code: the release train and its freeze, auto-cut,
 ejection and merge-sweep machinery (git efecfc699d, 6253627f64, 9fa37c766a), and
-every gate code in cas-cli/src/gates/retirements.json `baseline_codes` that no
+every gate code in crates/cas-factory-ops/src/gates/retirements.json `baseline_codes` that no
 `gate[CODE stage]:` declaration still declares. A doc that names one of them
 describes behaviour the code no longer has.
 
@@ -26,7 +26,7 @@ SCOPE = (
     "cas-cli/docs/*.md", "docs/PRODUCT_OVERVIEW.md", "docs/product-overview.d/*.md",
     "docs/branch-protection/*.md",
 )
-RETIREMENTS = "cas-cli/src/gates/retirements.json"
+RETIREMENTS = "crates/cas-factory-ops/src/gates/retirements.json"
 LIVE_CODES_COMMAND = ("python3", "scripts/check-test-shape.py", "--print-gate-codes")
 TERMS = {
     "train": r"(?<![A-Za-z])[Tt]rains?(?![A-Za-z])",

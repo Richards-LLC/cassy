@@ -3,32 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use cas_store::AgentStore;
-use cas_types::{Agent, Task, WorkTarget};
+use cas_types::{Agent, WorkTarget};
 
-use crate::artifacts::{Application, ArtifactPolicy};
 use crate::{factory_capacity_wait, factory_review_scratch, factory_worker_check};
-
-impl ArtifactPolicy for Application {
-    /// Snapshot accepted project proposals once for the entire metadata search.
-    fn visible_tasks(&self, root: &Path) -> impl Fn(&Task) -> bool {
-        let scope = crate::mcp::tools::core::task::ProjectScope::current(root);
-        move |task| scope.shows(task)
-    }
-
-    fn evidence_dir(&self, root: &Path, task: &Task) -> anyhow::Result<PathBuf> {
-        crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(root, task)
-            .map_err(anyhow::Error::msg)
-    }
-
-    /// Unknown sandbox state must also suppress automatic host cleanup.
-    fn automatic_retention_allowed(&self, root: &Path) -> bool {
-        matches!(crate::mcp::qa_sandbox(root), Ok(None))
-    }
-
-    fn supervision_is_live(&self, agent: &Agent) -> bool {
-        crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live()
-    }
-}
 
 impl factory_capacity_wait::FactoryCapacityHooks for factory_capacity_wait::Application {
     fn task_assignee_matches_agent(

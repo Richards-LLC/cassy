@@ -25,20 +25,10 @@ const AUTH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 // A transient failure has a shorter evidence TTL, but must not cause another
 // short-lived Claude process during the same token refresh (GH #1294).
 const CLAUDE_AUTH_PROBE_INTERVAL_MS: u64 = 60_000;
-const CLAUDE_ENDPOINT: &str = "https://api.anthropic.com";
-const CODEX_ENDPOINT: &str = "https://api.openai.com";
-const GROK_ENDPOINT: &str = "https://api.x.ai";
-const ANTIGRAVITY_ENDPOINT: &str = "https://cloudcode-pa.googleapis.com";
 
-/// The binary observation already collected by doctor/preflight. Keeping it
-/// separate from auth evidence lets a timeout remain Unknown rather than
-/// being collapsed into a misleading missing-account result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BinaryObservation {
-    Observed(String),
-    Unavailable,
-    TimedOut,
-}
+pub(crate) use cas_factory_ops::factory_preflight::BinaryObservation;
+#[cfg(test)]
+use cas_factory_ops::factory_preflight::{CLAUDE_ENDPOINT, CODEX_ENDPOINT};
 
 #[derive(Debug, Deserialize)]
 struct ClaudeAuthStatus {
@@ -46,53 +36,7 @@ struct ClaudeAuthStatus {
     logged_in: bool,
 }
 
-/// Build the route key used by all provider adapters. `account_profile` is a
-/// label/path only; credentials and key values never enter the identity.
-pub fn route_identity(
-    harness: Harness,
-    provider: &str,
-    endpoint: &str,
-    model: &str,
-    account_profile: &str,
-) -> RouteIdentity {
-    RouteIdentity::new(
-        harness_name(harness),
-        provider,
-        endpoint,
-        model,
-        account_profile,
-    )
-}
-
-/// Build the canonical identity for one built-in harness route. Callers that
-/// display or consume evidence should use this exact key rather than matching
-/// on the harness name alone: model, endpoint, and account profile are route
-/// selectors too.
-pub fn harness_route_identity(
-    harness: Harness,
-    model: &str,
-    account_profile: &str,
-) -> RouteIdentity {
-    let (provider, endpoint) = match harness {
-        Harness::ClaudeCode => ("anthropic", CLAUDE_ENDPOINT),
-        Harness::CodexCli => ("openai", CODEX_ENDPOINT),
-        Harness::GrokBuild => ("xai", GROK_ENDPOINT),
-        Harness::AntigravityCli => ("google", ANTIGRAVITY_ENDPOINT),
-        Harness::OpenCode => (
-            crate::opencode_preflight::QWENCLOUD_TOKEN_PLAN_PROVIDER,
-            crate::opencode_preflight::QWENCLOUD_TOKEN_PLAN_ENDPOINT,
-        ),
-    };
-    let model = if harness == Harness::OpenCode {
-        model
-            .strip_prefix("qwencloud/")
-            .or_else(|| model.strip_prefix("hosted-token-plan/"))
-            .unwrap_or(model)
-    } else {
-        model
-    };
-    route_identity(harness, provider, endpoint, model, account_profile)
-}
+pub use cas_factory_ops::factory_preflight::{harness_route_identity, route_identity};
 
 /// Collect the capability evidence for one supported harness route.
 ///

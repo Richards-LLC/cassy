@@ -364,6 +364,14 @@ impl Snapshot {
         seen.len() == self.files.len()
     }
 }
+impl cas_factory_ops::coordination::binding_repair::RuntimeInventorySource for RuntimeSnapshot {
+    fn drain_project(&self, cas_dir: &Path, scope: &IntakeScope, pause: &PauseRecord) -> Result<(), String> {
+        self.for_project(cas_dir)?.drain(scope, pause)
+    }
+    fn validate(&self) -> Result<(), String> {
+        RuntimeSnapshot::validate(self)
+    }
+}
 impl RuntimeInventory {
     /// Test convenience for the ordinary read-only discovery contract.
     #[cfg(test)]

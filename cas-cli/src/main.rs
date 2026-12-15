@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use cas::{cli, config, duplicate_check, error, logging, sentry, store};
 
 fn main() -> ExitCode {
+    cas::install_factory_ops_host();
     cas::init_process_accounting();
     cas::cloud::set_client_build(option_env!("CAS_GIT_HASH").unwrap_or("unknown"));
     #[cfg(target_os = "macos")]

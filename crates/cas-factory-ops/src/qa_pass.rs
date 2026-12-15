@@ -1,0 +1,1948 @@
+//! The user-facing predicate, waiver binding and round-bundle checks behind
+//! the visual-evidence gate, `qa_waive` and `qa_record`. Storage and round
+//! accounting live in `cas_store::qa_pass_store`. The per-task pass that used
+//! to gate merge and close is retired: `docs/qa/independent-qa-pass.md`.
+
+use std::path::Path;
+use crate::bounded_process::Command;
+
+use cas_types::{QaPass, Task, TaskType};
+
+use crate::config::QaConfig;
+
+pub mod github_gate;
+mod integration;
+pub mod preflight;
+pub mod sync;
+pub use github_gate::github_merge_refusal;
+
+/// Label carried by every Cassy-created QA work item.
+pub const QA_PASS_LABEL: &str = "qa-pass";
+
+/// Why a delivery is user-facing (empty when it is not).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QaEligibility {
+    pub reasons: Vec<String>,
+}
+
+impl QaEligibility {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_eligible(&self) -> bool {
+        !self.reasons.is_empty()
+    }
+}
+
+/// Paths that never make a delivery user-facing: documentation, tests and
+/// test harnesses, fixtures, and CI configuration. A delivery made only of
+/// these is never gated, whatever its demo_statement says.
+pub fn is_non_surface_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    // Builtin skill examples and token snippets ship as instructions, not
+    // rendered application surfaces (GH #1027).
+    if lower.starts_with("cas-cli/src/builtins/") {
+        return true;
+    }
+    let file = lower.rsplit('/').next().unwrap_or(&lower);
+    let in_dir = |dir: &str| lower.starts_with(&format!("{dir}/")) || lower.contains(&format!("/{dir}/"));
+    ["docs", "doc", "tests", "test", "__tests__", "e2e", "fixtures", "testdata", ".github", ".circleci", ".gitlab", ".buildkite"]
+        .iter()
+        .any(|dir| in_dir(dir))
+        || fixture_directory(&lower)
+        || [".md", ".mdx", ".rst", ".adoc"].iter().any(|ext| file.ends_with(ext))
+        || file.contains(".test.")
+        || file.contains(".spec.")
+        || file.ends_with("_test.rs")
+        || file.ends_with("_tests.rs")
+        || file.ends_with("_test.go")
+        || (file.starts_with("test_") && file.ends_with(".py"))
+        || file.starts_with("playwright.config.")
+        || file.starts_with("vitest.config.")
+        || file.starts_with("jest.config.")
+        || file == ".gitlab-ci.yml"
+        || lower.starts_with("scripts/test-")
+}
+
+/// cas-e86b: whether a path sits under a test-fixture directory named by a
+/// suffix or a JavaScript convention: `scripts/visual-qa-fixtures/`,
+/// `golden_fixtures/`, `__fixtures__/`, `fixture/`. A fixture page is input to
+/// a checker, not a product surface: `scripts/visual-qa-fixtures/clip-box.html`
+/// matched `**/*.html` and gated cas-0d16 behind a QA bundle and an
+/// independent round. Only directory segments count, never the file name.
+pub fn fixture_directory(lower: &str) -> bool {
+    let mut segments: Vec<&str> = lower.split('/').collect();
+    segments.pop();
+    segments.iter().any(|segment| {
+        matches!(*segment, "fixtures" | "__fixtures__" | "fixture" | "__mocks__")
+            || segment.ends_with("-fixtures")
+            || segment.ends_with("_fixtures")
+    })
+}
+
+/// The shared user-facing predicate (independent of any gate's on/off flag),
+/// so every QA gate agrees on which deliveries are user-facing (cas-619f,
+/// cas-0cd5). Epics, QA work items and docs/test/CI-only diffs are never
+/// user-facing.
+pub fn user_facing_reasons(
+    task: &Task,
+    qa: &QaConfig,
+    changed_paths: Option<&[String]>,
+    journeys: &[String],
+) -> QaEligibility {
+    let mut reasons = Vec::new();
+    if task.task_type == TaskType::Epic || task.labels.iter().any(|label| label == QA_PASS_LABEL) {
+        return QaEligibility { reasons };
+    }
+    let surface_paths: Vec<String> = changed_paths
+        .unwrap_or(&[])
+        .iter()
+        .filter(|path| !is_non_surface_path(path))
+        .cloned()
+        .collect();
+    if let Some(paths) = changed_paths
+        && !paths.is_empty()
+        && surface_paths.is_empty()
+    {
+        return QaEligibility { reasons };
+    }
+    let rendered_paths: Vec<String> = surface_paths.iter()
+        .filter(|path| first_user_facing_path(std::slice::from_ref(*path), &qa.api_paths).is_none())
+        .cloned().collect();
+    if !journeys.is_empty() && (surface_paths.is_empty() || !rendered_paths.is_empty()) {
+        reasons.push(format!("journeys:{}", journeys.join(",")));
+    }
+    if let Some((path, glob)) = first_user_facing_path(&rendered_paths, &qa.user_facing_paths) {
+        reasons.push(format!("path:{path} ({glob})"));
+    }
+    if let Some((path, glob)) = first_user_facing_path(&surface_paths, &qa.api_paths) {
+        reasons.push(format!("api:{path} ({glob})"));
+    }
+    if !task.demo_statement.trim().is_empty() {
+        reasons.push("demo_statement".to_string());
+    }
+    QaEligibility { reasons }
+}
+
+/// Catalog journeys the given paths touch, via the project's own
+/// `scripts/journeys-for-diff.py --paths` (cas-9be7). Empty when the project
+/// has no catalog or the helper fails; config globs still apply then.
+///
+/// cas-8132: with `head`, the selector and catalog committed at that delivery
+/// are used (as `select_journeys` does since cas-f365), never the store
+/// checkout's working tree. The store sat on an old main whose 11-journey
+/// catalog marked hub-web surface-wide, so a delivery's "journeys:" reason
+/// read HUB-J1..J11 while journey-eval at the tip selected 16 other IDs.
+/// Without a head (no delivered commit known) the working tree still serves.
+pub fn catalog_journeys_for(repo: &Path, head: Option<&str>, paths: &[String]) -> Vec<String> {
+    let surface: Vec<String> = paths.iter().filter(|path| !is_non_surface_path(path)).cloned().collect();
+    if surface.is_empty() {
+        return Vec::new();
+    }
+    if let Some(head) = head {
+        return crate::qa_evidence::journeys::journeys_for_paths_at(repo, head, &surface).unwrap_or_default();
+    }
+    let script = repo.join("scripts/journeys-for-diff.py");
+    if !script.is_file() || !repo.join("docs/qa/journeys.md").is_file() {
+        return Vec::new();
+    }
+    let output = Command::new("python3")
+        .arg(&script)
+        .arg("--paths")
+        .args(&surface)
+        .env("CAS_JOURNEYS_ROOT", repo)
+        .current_dir(repo)
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .ok()
+        .and_then(|value| value.get("journeys").and_then(|j| j.as_array()).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|journey| journey.get("id").and_then(|id| id.as_str()).map(str::to_string))
+        .collect()
+}
+
+/// cas-5c38 (GH #999): an operations/artifact task (`execution_note=no-code`)
+/// carries no commits, so there is no build or diff an independent reviewer
+/// could walk. Its proof is the `external_ref` the no-code close requires.
+pub fn is_no_code(task: &Task) -> bool {
+    task.execution_note
+        .as_deref()
+        .is_some_and(|note| note.trim().eq_ignore_ascii_case("no-code"))
+}
+
+/// The tip a supervisor's `qa_waive` binds to (cas-6c75, GH #1048, #1078).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaiverHead {
+    pub head: String,
+    /// The recorded tip the waiver moved past, when it bound to a newer one.
+    pub advanced_from: Option<String>,
+    /// Why the newer tip is the same delivery, in words for the receipt.
+    pub why: Option<&'static str>,
+}
+
+fn same_sha(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    !a.is_empty() && !b.is_empty() && (a == b || (a.len().min(b.len()) >= 7 && (a.starts_with(b) || b.starts_with(a))))
+}
+
+/// Which tip a waiver covers.
+///
+/// The recorded delivery is the parked anchor, else the open (or latest)
+/// round's tip, else a commit Cassy recorded for the delivery. `worktree_merge`
+/// checks the branch's *current* tip, so after a rebase a waiver on the
+/// recorded tip never let the merge through. The waiver binds to the current
+/// branch tip when that tip is still this delivery:
+/// - the open QA round is already bound to it (GH #1078), or
+/// - it is a rebased copy of the recorded tip: the recorded tip is no longer
+///   on the branch and both carry the same change (GH #1048).
+///
+/// A tip that only adds commits on top of the recorded one is new, unreviewed
+/// work: the waiver stays on the recorded tip and the merge still refuses.
+pub fn waiver_head(
+    task: &Task,
+    passes: &[QaPass],
+    branch_tip: Option<&str>,
+    rebased_copy: impl Fn(&str, &str) -> bool,
+) -> Option<WaiverHead> {
+    let recorded = task
+        .deliverables
+        .factory_branch_anchor
+        .clone()
+        .or_else(|| {
+            passes
+                .iter()
+                .find(|pass| !pass.is_withdrawn())
+                .map(|pass| pass.bound_head.clone())
+        })
+        .or_else(|| task.deliverables.delivery_pr_merge_commit.clone())
+        .or_else(|| task.deliverables.merge_commit.clone())
+        .or_else(|| task.deliverables.commit_hash.clone())
+        .filter(|head| !head.trim().is_empty());
+    if let Some(tip) = branch_tip.map(str::trim).filter(|tip| !tip.is_empty()) {
+        if recorded.as_deref().is_some_and(|recorded| same_sha(recorded, tip)) {
+            return Some(WaiverHead { head: tip.to_string(), advanced_from: None, why: None });
+        }
+        let open_round_at_tip = passes
+            .iter()
+            .any(|pass| pass.state.is_active() && same_sha(&pass.bound_head, tip));
+        if open_round_at_tip {
+            return Some(WaiverHead {
+                head: tip.to_string(),
+                advanced_from: recorded,
+                why: Some("the open QA round is bound to it"),
+            });
+        }
+        if let Some(recorded) = recorded.as_deref()
+            && rebased_copy(recorded, tip)
+        {
+            return Some(WaiverHead {
+                head: tip.to_string(),
+                advanced_from: Some(recorded.to_string()),
+                why: Some("it is a rebased copy of the recorded tip (same change, which is no longer on the branch)"),
+            });
+        }
+    }
+    recorded.map(|head| WaiverHead { head, advanced_from: None, why: None })
+}
+
+/// The delivery's registered worker name, independent of the assignee's id/name form.
+pub fn delivery_implementer(cas_root: &Path, task: &Task) -> String {
+    task.assignee
+        .as_deref()
+        .map(|assigned| {
+            crate::store::open_agent_store(cas_root)
+                .ok()
+                .and_then(|store| integration::resolve_agent_identity(store.as_ref(), assigned))
+                .map(|agent| agent.name)
+                .unwrap_or_else(|| assigned.to_string())
+        })
+        .or_else(|| {
+            task.deliverables
+                .parked_branch
+                .as_deref()
+                .and_then(|branch| branch.strip_prefix("factory/"))
+                .map(|worker| {
+                    worker
+                        .strip_suffix(&format!("-{}", task.id))
+                        .unwrap_or(worker)
+                        .to_string()
+                })
+        })
+        .unwrap_or_default()
+}
+
+/// One QA branch binding for waivers and merge hooks (GH #1175/#1200).
+/// Recorded delivery branches survive reassignment and companion-task deliveries.
+/// An old round on the worker's plain lane must not hide its own task branch.
+pub fn delivery_branch(
+    task: &Task,
+    passes: &[QaPass],
+    implementer: &str,
+    branch_exists: impl Fn(&str) -> bool,
+) -> String {
+    let normalize = |branch: &str| {
+        branch
+            .trim()
+            .trim_start_matches("refs/heads/")
+            .trim_start_matches("refs/remotes/origin/")
+            .trim_start_matches("origin/")
+            .to_string()
+    };
+    let own = crate::worktree::expected_worker_branch(implementer);
+    let parked = task
+        .deliverables
+        .parked_branch
+        .as_deref()
+        .filter(|branch| !branch.trim().is_empty())
+        .map(normalize);
+    let round = passes
+        .iter()
+        .find(|pass| !pass.is_withdrawn() && !pass.branch.trim().is_empty())
+        .map(|pass| normalize(&pass.branch));
+    let was_handed_off = |branch: &str| {
+        task.deliverables
+            .handoff_branches
+            .iter()
+            .any(|previous| normalize(previous) == branch)
+    };
+    for branch in [parked.as_ref(), round.as_ref()].into_iter().flatten() {
+        if branch != &own && !was_handed_off(branch) {
+            return branch.clone();
+        }
+    }
+    let task_branch = crate::worktree::worker_task_branch(implementer, &task.id);
+    if !implementer.is_empty() && branch_exists(&task_branch) {
+        return task_branch;
+    }
+    // A current repark may land on the current assignee's plain lane. Use it
+    // after the recorded companion and per-task candidates, so an anchor from
+    // task A cannot hide task B's own branch. A handed-off QA source is skipped
+    // above, allowing the current anchored repark to supersede it.
+    if let Some(branch) = parked.as_ref().filter(|branch| {
+        branch.as_str() == own.as_str()
+            && task.deliverables.factory_branch_anchor.is_some()
+            && branch_exists(branch)
+    }) {
+        return branch.clone();
+    }
+    parked.or(round).unwrap_or(own)
+}
+
+/// The current tip of `branch` in `repo`, as a full SHA.
+pub fn branch_tip(repo: &Path, branch: &str) -> Option<String> {
+    let out = Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", &format!("{branch}^{{commit}}")])
+        .current_dir(repo)
+        .output()
+        .ok()?;
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !sha.is_empty()).then_some(sha)
+}
+
+/// Read the exact pushed head, rather than trusting a stale tracking ref.
+pub fn pushed_branch_tip(repo: &Path, branch: &str) -> Option<String> {
+    let remote_ref = format!("refs/heads/{branch}");
+    let timeout = std::time::Duration::from_secs(10);
+    let mut command = Command::new("git");
+    command
+        .current_dir(repo)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["ls-remote", "--heads", "--refs", "origin", &remote_ref]);
+    let output = crate::bounded_process::run_command(
+        &mut command,
+        crate::bounded_process::Deadline::after(timeout),
+        timeout,
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(sha, name)| (name == remote_ref && !sha.is_empty()).then(|| sha.to_string()))
+}
+
+/// Whether `tip` is a rebased copy of `recorded` against `target`: `recorded`
+/// is no longer on `tip`'s history, and the change each brings over its
+/// merge-base with `target` has the same whitespace-exact patch-id.
+pub fn is_rebased_copy(repo: &Path, recorded: &str, tip: &str, target: &str) -> bool {
+    let on_branch = Command::new("git")
+        .args(["merge-base", "--is-ancestor", recorded, tip])
+        .current_dir(repo)
+        .status()
+        .is_ok_and(|status| status.success());
+    if on_branch {
+        return false;
+    }
+    match (change_patch_id(repo, recorded, target), change_patch_id(repo, tip, target)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Patch-id of everything `head` brings over its merge-base with `target`.
+/// `None` when it cannot be computed or the change is empty.
+fn change_patch_id(repo: &Path, head: &str, target: &str) -> Option<String> {
+    change_patch_id_excluding(repo, head, target, &[])
+}
+
+/// git in `repo` itself, never an inherited `GIT_DIR` or work tree.
+fn repo_git(repo: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE");
+    command
+}
+
+/// cas-aedd (GH #1476): the cas-d4b7 comparison. A whitespace-exact
+/// (`--verbatim`), full-context (`-U3`) patch-id over the whole repository
+/// (top-anchored pathspecs, whatever directory `repo` names), leaving out
+/// `excluded` paths. `--stable` ignored whitespace, and the relative `.`
+/// pathspec cut the patch to the caller's directory.
+pub fn change_patch_id_excluding(
+    repo: &Path,
+    head: &str,
+    target: &str,
+    excluded: &[&str],
+) -> Option<String> {
+    use std::io::Write;
+    let base = repo_git(repo).args(["merge-base", head, target]).output().ok()?;
+    if !base.status.success() {
+        return None;
+    }
+    let base = String::from_utf8_lossy(&base.stdout).trim().to_string();
+    let mut diff = repo_git(repo);
+    diff.args(["diff", "--binary", "--no-color", "--no-renames", "--no-ext-diff"])
+        .args(["--no-textconv", "-U3", &base, head, "--", ":(top)"])
+        .args(excluded.iter().map(|path| format!(":(top,exclude){path}")));
+    let diff = diff.output().ok()?;
+    if !diff.status.success() || diff.stdout.is_empty() {
+        return None;
+    }
+    let mut child = repo_git(repo)
+        .args(["patch-id", "--verbatim"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(&diff.stdout).ok()?;
+    let out = child.wait_with_output().ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).split_whitespace().next()?.to_string();
+    (out.status.success() && !id.is_empty()).then_some(id)
+}
+
+/// cas-0c988, cas-03bc: the one list of committed output that
+/// scripts/regenerate-generated-artifacts.sh rewrites after a merge instead
+/// of merging. A delivery's reviewed content never includes it.
+pub const GENERATED_ARTIFACT_PATHS: &[&str] = &[
+    "hub-web/dist",
+    "cas-cli/src/builtins/reference-history.json",
+    "cas-cli/src/builtins/codex/agents/task-verifier.toml",
+    ".codex/agents/task-verifier.toml",
+];
+
+pub fn is_generated_artifact(path: &str) -> bool {
+    GENERATED_ARTIFACT_PATHS.iter().any(|generated| {
+        path.strip_prefix(generated)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// Patch-id of the change `head` brings over its merge-base with `target`,
+/// leaving out [`GENERATED_ARTIFACT_PATHS`]. Two tips with the same id carry
+/// the same reviewed source, whatever their build output.
+pub fn source_patch_id(repo: &Path, head: &str, target: &str) -> Option<String> {
+    change_patch_id_excluding(repo, head, target, GENERATED_ARTIFACT_PATHS)
+}
+
+/// Record `from`'s verdict on `head` and log the carry on the task.
+fn record_carry(cas_root: &Path, task: &Task, from: &QaPass, head: &str, reason: &str) -> Option<QaPass> {
+    let carried = match cas_store::carry_qa_pass(
+        cas_root,
+        from,
+        head,
+        &from.branch,
+        reason,
+        chrono::Utc::now(),
+    ) {
+        Ok(carried) => carried,
+        Err(error) => {
+            tracing::warn!(task = %task.id, %error, "QA verdict could not be carried");
+            return None;
+        }
+    };
+    if let Err(error) = sync::record(cas_root, &task.id) {
+        tracing::warn!(task = %task.id, %error, "carried QA snapshot not recorded");
+    }
+    let line = format!(
+        "[{}] DECISION: independent QA verdict carried over from @{} to @{} (pass {} → {}): {reason}.",
+        chrono::Utc::now().format("%Y-%m-%d %H:%M"),
+        from.head8(),
+        carried.head8(),
+        from.id,
+        carried.id,
+    );
+    tracing::info!(task = %task.id, "{line}");
+    if let Ok(store) = crate::store::open_task_store(cas_root) {
+        let _ = store.append_note(&task.id, &line);
+    }
+    Some(carried)
+}
+
+const RENDERED_STYLE_AND_TEMPLATE_GLOBS: &[&str] = &[
+    "**/*.css", "**/*.scss", "**/*.sass", "**/*.less", "**/*.html", "**/*.vue", "**/*.svelte",
+    "**/*.mjml", "**/*.hbs", "**/*.handlebars", "**/*.liquid", "**/*.mustache",
+];
+
+pub fn rendered_surface_paths(qa: &QaConfig, paths: &[String]) -> Vec<String> {
+    let rendered: Vec<String> = RENDERED_STYLE_AND_TEMPLATE_GLOBS.iter().map(|glob| (*glob).to_owned())
+        .chain(qa.user_facing_paths.iter().cloned())
+        .collect();
+    paths.iter().filter(|path| {
+        let one = std::slice::from_ref(*path);
+        !is_non_surface_path(path)
+            && first_user_facing_path(one, &qa.api_paths).is_none()
+            && first_user_facing_path(one, &rendered).is_some()
+    }).cloned().collect()
+}
+
+pub fn owes_visual_evidence(task: &Task, qa: &QaConfig, paths: &[String]) -> bool {
+    task.task_type != TaskType::Epic
+        && !task.labels.iter().any(|label| label == QA_PASS_LABEL)
+        && !rendered_surface_paths(qa, paths).is_empty()
+}
+
+fn logged_waiver(pass: &QaPass) -> bool {
+    pass.state == cas_types::QaPassState::Waived
+        && pass.issuer_agent_id.as_deref().is_some_and(|issuer| !issuer.trim().is_empty())
+        && pass.summary.as_deref().is_some_and(|reason| !reason.trim().is_empty())
+}
+
+/// The logged supervisor waiver covering `head`'s visual evidence. When the
+/// delivery's own `delivery_paths` render nothing, the latest verdict, if it
+/// is a waiver of a tip `head` descends from, is carried to `head` and logged.
+// gate-audit[logged_waiver]: selector Carries the G-171 supervisor waiver already issued and logged for an earlier tip of a delivery with no rendered-surface paths; does not issue a new waiver.
+pub fn tip_visual_waiver(
+    cas_root: &Path,
+    repo: &Path,
+    task: &Task,
+    qa: &QaConfig,
+    delivery_paths: &[String],
+    head: &str,
+) -> Option<QaPass> {
+    let passes = cas_store::list_qa_passes(cas_root, &task.id).ok()?;
+    if let Some(exact) = passes.iter().find(|pass| logged_waiver(pass) && same_sha(&pass.bound_head, head)) {
+        return Some(exact.clone());
+    }
+    if owes_visual_evidence(task, qa, delivery_paths) {
+        return None;
+    }
+    let latest = passes
+        .iter()
+        .filter(|pass| !pass.is_withdrawn())
+        .max_by_key(|pass| (pass.requested_at, pass.round, pass.id.as_str()))
+        .filter(|pass| logged_waiver(pass))?;
+    repo_git(repo)
+        .args(["merge-base", "--is-ancestor", &latest.bound_head, head])
+        .status()
+        .is_ok_and(|status| status.success())
+        .then_some(())?;
+    record_carry(
+        cas_root,
+        task,
+        latest,
+        head,
+        "the delivery has no rendered-surface paths of its own (qa.user_facing_paths) and this tip descends from the waived one",
+    )
+}
+
+/// First changed path matching a configured glob, with the glob it matched.
+/// Globs are ordered filters: the last entry matching a path decides, and a
+/// `!glob` entry excludes it (`["hub-web/**", "!hub-web/dist/**"]`).
+pub fn first_user_facing_path<'a>(
+    changed_paths: &'a [String],
+    globs: &'a [String],
+) -> Option<(&'a str, &'a str)> {
+    let options = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    let patterns: Vec<(glob::Pattern, &str)> = globs
+        .iter()
+        .filter_map(|raw| {
+            let raw = raw.trim();
+            glob::Pattern::new(raw.strip_prefix('!').unwrap_or(raw)).ok().map(|pattern| (pattern, raw))
+        })
+        .collect();
+    changed_paths.iter().find_map(|path| {
+        patterns.iter().rev().find_map(|(pattern, raw)| {
+            // `**/x` must also match `x` at the repository root.
+            let root_match = raw
+                .strip_prefix('!')
+                .unwrap_or(*raw)
+                .strip_prefix("**/")
+                .and_then(|rest| glob::Pattern::new(rest).ok())
+                .is_some_and(|rest| rest.matches_with(path, options));
+            (pattern.matches_with(path, options) || root_match).then_some((path.as_str(), *raw))
+        })
+        .filter(|(_, raw)| !raw.starts_with('!'))
+    })
+}
+
+/// Reviewable paths from the delivery's first-parent content commits after
+/// `merge-base(parent, branch)`.
+pub fn changed_paths_for_delivery(
+    repo: &Path,
+    parent_branch: &str,
+    branch: &str,
+) -> Result<Vec<String>, String> {
+    let base = Command::new("git")
+        .args(["merge-base", parent_branch, branch])
+        .current_dir(repo)
+        .output()
+        .map_err(|error| format!("git merge-base failed to start: {error}"))?;
+    if !base.status.success() {
+        return Err(format!(
+            "git merge-base {parent_branch} {branch} failed: {}",
+            String::from_utf8_lossy(&base.stderr).trim()
+        ));
+    }
+    let base = String::from_utf8_lossy(&base.stdout).trim().to_string();
+    delivery_content_paths(repo, &base, branch)
+}
+
+/// Paths changed by first-parent content commits in a delivery. Merge commits
+/// carry incoming history, not this task's own edits; `-w` and the diff filter
+/// exclude formatting-only changes and deleted surfaces (GH #1027/#1037).
+pub fn delivery_content_paths(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    let commits = Command::new("git")
+        .args([
+            "rev-list",
+            "--first-parent",
+            "--no-merges",
+            "--reverse",
+            &format!("{base}..{head}"),
+        ])
+        .current_dir(repo)
+        .output()
+        .map_err(|error| format!("git rev-list failed to start: {error}"))?;
+    if !commits.status.success() {
+        return Err(format!(
+            "git rev-list {base}..{head} failed: {}",
+            String::from_utf8_lossy(&commits.stderr).trim()
+        ));
+    }
+    let mut paths = Vec::new();
+    for commit in String::from_utf8_lossy(&commits.stdout).lines() {
+        paths.extend(crate::qa_evidence::content_paths(repo, &format!("{commit}^"), commit)?);
+    }
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+/// `epic_status` section listing each child's latest independent QA round
+/// (cas-619f). Waivers show who waived and why. Empty when no child has one.
+pub fn render_epic_qa_section(cas_root: &Path, children: &[Task]) -> String {
+    let mut lines = Vec::new();
+    for child in children {
+        let Ok(passes) = cas_store::list_qa_passes(cas_root, &child.id) else {
+            continue;
+        };
+        let Some(latest) = passes.first() else {
+            continue;
+        };
+        let detail = match latest.state {
+            cas_types::QaPassState::Waived => format!(
+                "WAIVED by {} — {}",
+                latest.issuer_agent_id.as_deref().unwrap_or("supervisor"),
+                latest.summary.as_deref().unwrap_or("(no reason recorded)")
+            ),
+            cas_types::QaPassState::Passed | cas_types::QaPassState::Failed => format!(
+                "{} by {}{}",
+                latest.state,
+                latest.reviewer_agent_id.as_deref().unwrap_or("-"),
+                latest
+                    .ledger_path
+                    .as_deref()
+                    .map(|ledger| format!(" — {ledger}"))
+                    .unwrap_or_default()
+            ),
+            state => format!(
+                "{state}{} — QA task {}",
+                latest
+                    .reviewer_agent_id
+                    .as_deref()
+                    .map(|reviewer| format!(" by {reviewer}"))
+                    .unwrap_or_default(),
+                latest.qa_task_id.as_deref().unwrap_or("-")
+            ),
+        };
+        lines.push(format!(
+            "- {} round {} @{}: {detail}",
+            child.id,
+            latest.round,
+            latest.head8()
+        ));
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("\n\nIndependent QA:\n{}\n", lines.join("\n"))
+}
+
+/// API-only reasons need HTTP evidence, including when a broad catalog matches.
+pub fn api_only_reasons(reasons: &[String]) -> bool {
+    reasons.iter().any(|reason| reason.starts_with("api:"))
+        && !reasons.iter().any(|reason| reason.starts_with("path:") || reason.starts_with("journeys:"))
+}
+
+pub fn validate_round_evidence(
+    cas_root: &Path,
+    ledger_path: &Path,
+    pass: &QaPass,
+    verdict: cas_types::QaVerdict,
+) -> Result<(&'static str, std::path::PathBuf), String> {
+    let qa = crate::config::Config::load(cas_root).map_err(|e| e.to_string())?.qa();
+    if !qa.api_paths.is_empty() {
+        let store = crate::store::open_task_store_local(cas_root).map_err(|e| e.to_string())?;
+        let task = store.get(&pass.task_id).map_err(|e| e.to_string())?;
+        let repo = github_gate::task_repo(cas_root, &task);
+        let parent = store.get_parent_epic(&task.id).ok().flatten().and_then(|epic| epic.branch);
+        let target = task.deliverables.work_target.as_ref().map(|target| target.target_branch.as_str())
+            .or(parent.as_deref()).unwrap_or("main");
+        if let Ok(paths) = changed_paths_for_delivery(&repo, target, &pass.bound_head)
+            && api_only_reasons(&user_facing_reasons(
+                &task, &qa, Some(&paths), &catalog_journeys_for(&repo, Some(&pass.bound_head), &paths),
+            ).reasons)
+        {
+            if ledger_path.file_name() != Some(std::ffi::OsStr::new("LEDGER.md")) {
+                return Err("API ledger_path must name LEDGER.md".into());
+            }
+            let ctx = crate::qa_evidence::EvidenceContext {
+                task_id: &task.id,
+                task_artifacts_dir: ledger_path.parent().ok_or("API ledger has no parent")?,
+                repo: &repo, delivered_head: &pass.bound_head, notes: "",
+                deployed_origins: &qa.deployed_origins, capture_configured: false, rebind_scope: None,
+            };
+            if verdict == cas_types::QaVerdict::Approved {
+                crate::qa_evidence::validate_ledger(&ctx).map_err(|e| e.problem)?;
+            }
+            let transcript = crate::qa_evidence::validate_api_evidence(&ctx).map_err(|e| e.problem)?;
+            return Ok(("api-evidence:", transcript));
+        }
+    }
+    validate_round_bundle(ledger_path, pass, verdict)
+        .map(|path| (crate::qa_evidence::REVIEW_BUNDLE_CITATION, path))
+}
+
+/// Bind an independent web bundle to the round. Rejections need no visual pass.
+pub fn validate_round_bundle(
+    ledger_path: &Path,
+    pass: &QaPass,
+    verdict: cas_types::QaVerdict,
+) -> Result<std::path::PathBuf, String> {
+    let dir = ledger_path
+        .parent()
+        .ok_or_else(|| "ledger_path has no parent directory".to_string())?;
+    let bundle = dir.join("bundle.json");
+    let raw = std::fs::read_to_string(&bundle).map_err(|_| {
+        format!(
+            "no evidence bundle at {} — write the cas-qa-craft bundle (producer \"independent-qa\") beside LEDGER.md",
+            bundle.display()
+        )
+    })?;
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|error| format!("{} is not valid JSON: {error}", bundle.display()))?;
+    let field = |name: &str| value.get(name).and_then(|v| v.as_str()).unwrap_or("");
+    if field("producer") != "independent-qa" {
+        return Err(format!(
+            "{}: producer must be \"independent-qa\" (found {:?})",
+            bundle.display(),
+            field("producer")
+        ));
+    }
+    if field("task_id") != pass.task_id {
+        return Err(format!(
+            "{}: task_id must be {} (found {:?})",
+            bundle.display(),
+            pass.task_id,
+            field("task_id")
+        ));
+    }
+    if field("head_sha") != pass.bound_head {
+        return Err(format!(
+            "{}: head_sha must be the reviewed tip {} (found {:?})",
+            bundle.display(),
+            pass.bound_head,
+            field("head_sha")
+        ));
+    }
+    // New bundles identify their immutable pass as well as the head. Keep
+    // historical, untagged bundles readable at their recorded explicit paths.
+    if value.get("pass_id").is_some() && field("pass_id") != pass.id {
+        return Err(format!(
+            "{}: pass_id must be {} (found {:?})",
+            bundle.display(), pass.id, value["pass_id"]
+        ));
+    }
+    // cas-a6a3 (GH #1007): a round that claims a visual-QA pass backs it with
+    // the strict run's own report, generated after the round opened, against
+    // a local build of the reviewed tip, never the production URL. cas-e371
+    // (GH #1023 finding 1): a "scoped" round backs it with that run plus the
+    // base build's run over the same pages, and passes when the tip added no
+    // finding the base does not have.
+    let status = field("visual_qa_status");
+    if verdict == cas_types::QaVerdict::Approved && matches!(status, "pass" | "scoped") {
+        let inside = |key: &str, default: &str| -> Result<std::path::PathBuf, String> {
+            let relative = value
+                .pointer(&format!("/files/{key}"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(default);
+            if relative.trim().is_empty()
+                || std::path::Path::new(relative).components().any(|part| {
+                    !matches!(
+                        part,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir
+                    )
+                })
+            {
+                return Err(format!(
+                    "{}: files.{key} {relative:?} must name a file inside the round directory",
+                    bundle.display()
+                ));
+            }
+            Ok(dir.join(relative))
+        };
+        let tip = inside("visual_qa_json", "visual-qa/visual-qa.json")?;
+        let opened = format!(
+            "round {} opened at {}",
+            pass.round,
+            pass.requested_at.to_rfc3339()
+        );
+        if status == "pass" {
+            crate::qa_evidence::check_visual_qa_run(&tip, pass.requested_at.timestamp(), &opened)
+                .map_err(|problem| format!("{}: {problem}", bundle.display()))?;
+        } else {
+            let baseline = inside("visual_qa_baseline_json", "")?;
+            crate::qa_evidence::check_visual_qa_scoped(
+                &tip,
+                &baseline,
+                pass.requested_at.timestamp(),
+                &opened,
+            )
+            .map_err(|problem| format!("{}: {problem}", bundle.display()))?;
+        }
+    }
+    Ok(bundle)
+}
+
+/// A `qa_record` issue the reviewer marked `"scope": "pre-existing"`: the base
+/// build has it too, so it is not the delivery's defect (cas-e371, GH #1023
+/// finding 1). It never rejects a correct, narrow change. Cassy files it as a
+/// follow-up linked to the delivery, with theoretical findings in the backlog.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PreExistingIssue {
+    pub triage: cas_types::FindingTriage,
+    /// The ledger's finding id ("F10"), when the reviewer gave one.
+    pub id: String,
+    /// A short title, when the reviewer gave one separately from the problem.
+    pub title: String,
+    pub severity: String,
+    pub problem: String,
+    pub suggestion: String,
+    /// The screenshot or file the reviewer cited, if any.
+    pub evidence: String,
+    /// The steps or command, plus the wrong output observed.
+    pub repro: String,
+    /// Who acts on the wrong output today.
+    pub affected: String,
+}
+
+
+/// One finding line in a ledger's "## Pre-existing" section (cas-2849).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerFinding {
+    pub id: String,
+    pub severity: String,
+    pub text: String,
+}
+
+/// The "F10 NORMAL: <text>" lines of a ledger's pre-existing section
+/// (cas-2849). The section is the first "## " heading naming pre-existing
+/// findings; a finding line is a finding id, one severity word, a colon and
+/// its text, optionally bulleted. Prose lines are skipped.
+pub fn ledger_pre_existing_findings(ledger: &str) -> Vec<LedgerFinding> {
+    let mut findings = Vec::new();
+    let mut in_section = false;
+    for line in ledger.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            let heading = heading.to_ascii_lowercase();
+            in_section = heading.contains("pre-existing") || heading.contains("preexisting");
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let line = line.trim().trim_start_matches(['-', '*']).trim();
+        let Some((head, text)) = line.split_once(':') else {
+            continue;
+        };
+        let words: Vec<&str> = head.split_whitespace().collect();
+        let [id, severity] = words.as_slice() else {
+            continue;
+        };
+        let is_id = id.len() > 1
+            && id.starts_with(['F', 'f'])
+            && id[1..].bytes().all(|byte| byte.is_ascii_digit());
+        let text = text.trim();
+        if is_id && severity.chars().all(char::is_alphabetic) && !text.is_empty() {
+            findings.push(LedgerFinding {
+                id: id.to_ascii_uppercase(),
+                severity: severity.to_ascii_lowercase(),
+                text: text.to_string(),
+            });
+        }
+    }
+    findings
+}
+
+/// Fill each pre-existing issue's missing problem from the ledger's
+/// "F10 NORMAL: <text>" line for its id, and refuse one that still has no
+/// text: a follow-up titled "defect recorded by independent QA" with
+/// "Problem: (not described)" is unactionable (cas-2849).
+pub fn complete_pre_existing_issues(
+    issues: &mut [PreExistingIssue],
+    ledger: &str,
+) -> Result<(), String> {
+    let findings = ledger_pre_existing_findings(ledger);
+    for (index, issue) in issues.iter_mut().enumerate() {
+        if issue.problem.is_empty()
+            && let Some(finding) = findings
+                .iter()
+                .find(|finding| !issue.id.is_empty() && finding.id.eq_ignore_ascii_case(&issue.id))
+        {
+            issue.problem = finding.text.clone();
+            if issue.severity.is_empty() {
+                issue.severity = finding.severity.clone();
+            }
+        }
+        if issue.problem.is_empty() {
+            let named = if issue.id.is_empty() {
+                format!("pre-existing issue {}", index + 1)
+            } else {
+                format!("pre-existing issue {} ({})", index + 1, issue.id)
+            };
+            return Err(format!(
+                "{named} has no problem text, so its follow-up task would say nothing. Give it a \
+                 \"problem\" (or \"title\"/\"description\") in issues, or give it an \"id\" and write \
+                 the line \"{id} <SEVERITY>: <what is wrong>\" in the ledger's ## Pre-existing \
+                 section, then record the verdict again.",
+                id = if issue.id.is_empty() { "F<n>" } else { issue.id.as_str() },
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The existing task a pre-existing issue already names as its follow-up
+/// ("existing follow-up cas-2a33"), so qa_record does not file a duplicate
+/// (cas-2849). The delivery's own id never counts.
+pub fn tracked_follow_up(
+    issue: &PreExistingIssue,
+    delivery_id: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let text = format!("{} {} {}", issue.title, issue.problem, issue.suggestion).to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let mut offset = 0;
+    while let Some(found) = text[offset..].find("cas-") {
+        let start = offset + found;
+        let digits = bytes[start + 4..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_hexdigit())
+            .count();
+        let end = start + 4 + digits;
+        offset = start + 4;
+        let boundary = bytes.get(end).is_none_or(|byte| !byte.is_ascii_alphanumeric());
+        if !(4..=8).contains(&digits) || !boundary {
+            continue;
+        }
+        let id = &text[start..end];
+        if !id.eq_ignore_ascii_case(delivery_id) && exists(id) {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+/// Split `qa_record`'s `issues` JSON array into the pre-existing issues and
+/// the number of issues the delivery owns. An issue without a `scope`, or
+/// with any scope other than pre-existing, belongs to the delivery.
+pub fn split_qa_issues(issues_json: Option<&str>) -> Result<(Vec<PreExistingIssue>, usize), String> {
+    let Some(raw) = issues_json.filter(|raw| !raw.trim().is_empty()) else {
+        return Ok((Vec::new(), 0));
+    };
+    let parsed: serde_json::Value =
+        serde_json::from_str(raw).map_err(|error| format!("issues is not valid JSON ({error})"))?;
+    let items = parsed
+        .as_array()
+        .ok_or_else(|| "issues must be a JSON array".to_string())?;
+    let mut pre_existing = Vec::new();
+    let mut delivery = 0;
+    for item in items {
+        let text = |key: &str| {
+            item.get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let scope = text("scope").to_ascii_lowercase().replace(['_', ' '], "-");
+        if matches!(scope.as_str(), "pre-existing" | "preexisting") {
+            // cas-2849: reviewers also write id/title/description/evidence,
+            // as cas-d1fa round 1 did; read those rather than dropping them.
+            let first = |keys: &[&str]| {
+                keys.iter()
+                    .map(|key| text(key))
+                    .find(|value| !value.is_empty())
+                    .unwrap_or_default()
+            };
+            let title = text("title");
+            let mut problem = first(&["problem", "description", "summary"]);
+            if problem.is_empty() {
+                problem = title.clone();
+            }
+            let mut triage: cas_types::FindingTriage = item.get("triage").cloned()
+                .map(serde_json::from_value).transpose()
+                .map_err(|error| format!("invalid finding triage: {error}"))?.unwrap_or_default();
+            if triage.repro.is_none() && !text("repro").is_empty() { triage.repro = Some(text("repro")); }
+            if item.get("triage").is_none() && triage.repro.is_some() { triage.reach = cas_types::FindingReach::Secondary; }
+            pre_existing.push(PreExistingIssue {
+                triage,
+                id: text("id"),
+                title,
+                severity: text("severity"),
+                problem,
+                suggestion: first(&["suggestion", "fix"]),
+                evidence: first(&["file", "evidence"]),
+                repro: text("repro"),
+                affected: text("affected"),
+            });
+        } else {
+            delivery += 1;
+        }
+    }
+    Ok((pre_existing, delivery))
+}
+
+/// Why a rejection is refused: the reviewer marked every issue pre-existing.
+pub fn rejection_scope_refusal(
+    verdict: cas_types::QaVerdict,
+    pre_existing: usize,
+    delivery: usize,
+) -> Option<String> {
+    (verdict == cas_types::QaVerdict::Rejected && pre_existing > 0 && delivery == 0).then(|| {
+        format!(
+            "every issue ({pre_existing}) is marked \"scope\": \"pre-existing\". Reject for a \
+             regression caused by the delivery or a failure within its stated purpose, acceptance \
+             criteria, demo statement, or any journey invariant the diff adds or edits, even when \
+             base shares it. Name that issue without the pre-existing scope; \
+             otherwise record status=approved and Cassy files the pre-existing issues as follow-ups."
+        )
+    })
+}
+
+/// Title of the follow-up task for one pre-existing issue.
+pub fn follow_up_title(delivery: &Task, issue: &PreExistingIssue) -> String {
+    // The first sentence of the first line: "Footer contrast 3.1:1. Base too."
+    // titles as "Footer contrast 3.1:1".
+    let source = if issue.title.is_empty() { &issue.problem } else { &issue.title };
+    let first_line = source.lines().next().unwrap_or_default();
+    let mut problem = first_line
+        .split(". ")
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_end_matches('.')
+        .to_string();
+    if problem.is_empty() {
+        problem = "defect recorded by independent QA".to_string();
+    }
+    if problem.chars().count() > 80 {
+        problem = problem.chars().take(77).collect::<String>() + "...";
+    }
+    format!("Pre-existing: {problem} (found in QA of {})", delivery.id)
+}
+
+/// Body of the follow-up task for one pre-existing issue.
+pub fn follow_up_description(
+    delivery: &Task,
+    pass: &QaPass,
+    issue: &PreExistingIssue,
+    ledger_path: &str,
+) -> String {
+    let mut body = format!(
+        "Independent QA round {round} of {task} ({title}) @{head} found this defect on the base \
+         build as well, so it was recorded as pre-existing and did not count against the delivery \
+         (cas-e371).\n\n- Severity: {severity}\n- Problem: {problem}\n",
+        round = pass.round,
+        task = delivery.id,
+        title = delivery.title.trim(),
+        head = pass.head8(),
+        severity = if issue.severity.is_empty() { "unrated" } else { issue.severity.as_str() },
+        problem = if issue.problem.is_empty() { "(not described)" } else { issue.problem.as_str() },
+    );
+    if !issue.suggestion.is_empty() {
+        body.push_str(&format!("- Suggested fix: {}\n", issue.suggestion));
+    }
+    if !issue.evidence.is_empty() {
+        body.push_str(&format!("- Evidence: {}\n", issue.evidence));
+    }
+    body.push_str(&format!("- Ledger: {ledger_path}\n"));
+    body
+}
+
+/// The epic a QA follow-up joins: the reviewed delivery's parent epic.
+pub fn follow_up_epic(
+    store: &dyn cas_store::TaskStore,
+    delivery_id: &str,
+) -> cas_store::Result<Option<Task>> {
+    Ok(store
+        .get_parent_epic(delivery_id)?
+        .filter(|epic| !epic.is_terminal()))
+}
+
+/// The follow-up task for one pre-existing issue, before it is stored.
+pub fn follow_up_task(
+    id: &str,
+    delivery: &Task,
+    pass: &QaPass,
+    issue: &PreExistingIssue,
+    ledger_path: &str,
+    epic: Option<&Task>,
+) -> Task {
+    let mut task = Task::new(id.to_string(), follow_up_title(delivery, issue));
+    task.task_type = TaskType::Bug;
+    task.scope = crate::types::Scope::Project;
+    task.origin_project = delivery.origin_project.clone();
+    task.description = follow_up_description(delivery, pass, issue, ledger_path);
+    task.notes = integration::origin_note(
+        &format!("qa:{}", delivery.id),
+        issue.triage.repro.as_deref().unwrap_or(&issue.repro),
+        &issue.affected,
+    );
+    task.priority = cas_types::Priority(4);
+    task.risk = vec![cas_types::TaskRisk::None];
+    task.labels = vec![
+        "qa-follow-up".to_string(),
+        "pre-existing".to_string(),
+        integration::finding_label().to_string(),
+    ];
+    integration::finding_labels(&mut task.labels, &issue.triage);
+    task.external_ref = Some(ledger_path.to_string());
+    task.deliverables.work_target = delivery.deliverables.work_target.clone();
+    task.delivery_mode = delivery.delivery_mode;
+    if let Some(epic) = epic {
+        if let Some(target) = integration::default_child_work_target_from_epic(delivery, epic) {
+            task.deliverables.work_target = Some(target);
+        }
+        task.delivery_mode = epic.delivery_mode;
+    }
+    task
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, meta};
+    use tempfile::TempDir;
+
+    #[test]
+    fn qa_preflight_keys_default_off_and_round_trip_cas_d5c1() {
+        let temp = TempDir::new().unwrap();
+        let mut config = Config::default();
+        assert!(!crate::qa_pass::preflight::is_configured(&config.qa()));
+        for key in [
+            "qa.preflight_gh_token",
+            "qa.preflight_env_files",
+            "qa.preflight_hook",
+            "qa.preflight_hook_timeout_secs",
+        ] {
+            assert!(meta::registry().get(key).is_some(), "{key}");
+        }
+        assert_eq!(config.get("qa.preflight_hook_timeout_secs"), Some("120".to_string()));
+
+        config.set("qa.preflight_gh_token", "true").unwrap();
+        config
+            .set("qa.preflight_env_files", "GABBER_BACKEND_ENV_FILE, ")
+            .unwrap();
+        config
+            .set("qa.preflight_hook", "scripts/qa-topup-credits.sh")
+            .unwrap();
+        config.set("qa.preflight_hook_timeout_secs", "30").unwrap();
+        assert!(config.set("qa.preflight_hook_timeout_secs", "0").is_err());
+        config.save(temp.path()).unwrap();
+
+        let qa = Config::load(temp.path()).unwrap().qa();
+        assert!(qa.preflight_gh_token);
+        assert_eq!(qa.preflight_env_files, vec!["GABBER_BACKEND_ENV_FILE"]);
+        assert_eq!(qa.preflight_hook.as_deref(), Some("scripts/qa-topup-credits.sh"));
+        assert_eq!(qa.preflight_hook_timeout_secs, 30);
+        assert!(crate::qa_pass::preflight::is_configured(&qa));
+    }
+
+    fn task() -> Task {
+        Task::new("cas-ui1".to_string(), "Reply composer".to_string())
+    }
+
+    fn paths(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    /// cas-e86b: the cas-0d16 delivery (checker, two fixture pages, tests)
+    /// is not user-facing; the same diff plus a product page still is.
+    #[test]
+    fn fixture_directory_html_is_not_user_facing_but_product_html_still_is_cas_e86b() {
+        for fixture in [
+            "scripts/visual-qa-fixtures/clip-box.html",
+            "scripts/visual-qa-fixtures/nested/page.css",
+            "web/src/__fixtures__/card.html",
+            "golden_fixtures/report.html",
+            "hub-web/src/fixture/layout.css",
+            "src/__mocks__/view.tsx",
+        ] {
+            assert!(is_non_surface_path(fixture), "{fixture}");
+        }
+        for product in [
+            "hub-web/src/styles.css",
+            "hub-web/dist/index.html",
+            "web/fixtures-page.html",
+            "web/src/fixtures-panel/view.tsx",
+            "scripts/visual-qa.mjs",
+        ] {
+            assert!(!is_non_surface_path(product), "{product}");
+        }
+
+        let qa = QaConfig::default();
+        let cas_0d16 = paths(&[
+            "scripts/visual-qa.mjs",
+            "scripts/visual-qa-fixtures/clip-box.html",
+            "scripts/visual-qa-fixtures/clip-overflow.html",
+            "scripts/test-visual-qa.mjs",
+        ]);
+        let reasons = user_facing_reasons(&task(), &qa, Some(&cas_0d16), &[]);
+        assert!(!reasons.reasons.iter().any(|reason| reason.starts_with("path:")), "{reasons:?}");
+        assert!(!user_facing_reasons(&task(), &qa, Some(&cas_0d16), &[]).is_eligible());
+
+        let mut mixed = cas_0d16.clone();
+        mixed.push("hub-web/src/styles.css".to_string());
+        let reasons = user_facing_reasons(&task(), &qa, Some(&mixed), &[]);
+        assert_eq!(reasons.reasons, vec!["path:hub-web/src/styles.css (**/*.css)".to_string()]);
+        assert!(user_facing_reasons(&task(), &qa, Some(&mixed), &[]).is_eligible());
+    }
+
+    #[test]
+    fn eligibility_from_demo_journeys_or_surface_path() {
+        let qa = QaConfig::default();
+        let backend = paths(&["cas-cli/src/lib.rs"]);
+        assert!(!user_facing_reasons(&task(), &qa, Some(&backend), &[]).is_eligible());
+
+        let mut demo = task();
+        demo.demo_statement = "Type a reply and see it land".to_string();
+        assert_eq!(
+            user_facing_reasons(&demo, &qa, Some(&backend), &[]).reasons,
+            vec!["demo_statement".to_string()]
+        );
+        // Unknown diff: the demo statement alone still qualifies.
+        assert!(user_facing_reasons(&demo, &qa, None, &[]).is_eligible());
+
+        let css = paths(&["docs/x.md", "hub-web/src/a.css"]);
+        assert_eq!(
+            user_facing_reasons(&task(), &qa, Some(&css), &[]).reasons,
+            vec!["path:hub-web/src/a.css (**/*.css)".to_string()]
+        );
+        let ts = paths(&["hub-web/src/composer-markup.ts"]);
+        assert_eq!(
+            user_facing_reasons(&task(), &qa, Some(&ts), &["HUB-J5".to_string()]).reasons,
+            vec!["journeys:HUB-J5".to_string()]
+        );
+    }
+
+    #[test]
+    fn labels_alone_do_not_gate() {
+        let qa = QaConfig::default();
+        let mut labelled = task();
+        labelled.labels = vec!["ui".to_string(), "hub".to_string()];
+        let backend = paths(&["cas-cli/src/lib.rs"]);
+        assert!(!user_facing_reasons(&labelled, &qa, Some(&backend), &[]).is_eligible());
+    }
+
+    #[test]
+    fn docs_test_and_ci_only_deliveries_are_never_gated() {
+        let qa = QaConfig::default();
+        let mut demo = task();
+        demo.demo_statement = "Reply lands".to_string();
+        for only in [
+            vec!["docs/qa/journeys.md", "README.md"],
+            vec!["hub-web/e2e/journeys/reply.journey.spec.ts", "hub-web/playwright.config.ts"],
+            vec!["cas-cli/tests/cli_test.rs", "crates/x/src/foo_tests.rs"],
+            vec![".github/workflows/ci.yml", "scripts/test-ci-test-tiers.sh"],
+            vec!["hub-web/src/composer.test.ts", "fixtures/hub/a.json", "hub-web/DESIGN.md"],
+        ] {
+            let changed = paths(&only);
+            assert!(
+                !user_facing_reasons(&demo, &qa, Some(&changed), &["HUB-J1".to_string()])
+                    .is_eligible(),
+                "{only:?} must never be gated"
+            );
+        }
+        // One real surface file among them is enough.
+        let mixed = paths(&["docs/a.md", "hub-web/src/styles.css"]);
+        assert!(user_facing_reasons(&task(), &qa, Some(&mixed), &[]).is_eligible());
+    }
+
+    #[test]
+    fn deleted_builtin_and_merge_only_or_whitespace_vue_do_not_trigger_qa_gh_1027_1037() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(["-c", "user.name=QA", "-c", "user.email=qa@example.invalid"])
+                .args(args)
+                .current_dir(repo)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("old.html"), "<main>old</main>\n").unwrap();
+        std::fs::write(repo.join("old.css"), "body { color: red; }\n").unwrap();
+        std::fs::write(repo.join("app.vue"), "<template><p>Hello</p></template>\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "base"]);
+        git(&["switch", "-q", "-c", "factory/worker"]);
+        std::fs::remove_file(repo.join("old.html")).unwrap();
+        std::fs::remove_file(repo.join("old.css")).unwrap();
+        std::fs::write(repo.join("app.vue"), "<template> <p>Hello</p> </template>\n").unwrap();
+        std::fs::create_dir_all(repo.join("cas-cli/src/builtins/examples")).unwrap();
+        std::fs::write(repo.join("cas-cli/src/builtins/examples/tokens.css"), "body { color: blue; }\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "remove examples and format"]);
+        let paths = changed_paths_for_delivery(repo, "main", "HEAD").unwrap();
+        assert_eq!(paths, vec!["cas-cli/src/builtins/examples/tokens.css"]);
+        assert!(!user_facing_reasons(&task(), &QaConfig::default(), Some(&paths), &[]).is_eligible());
+
+        git(&["switch", "-q", "main"]);
+        std::fs::write(repo.join("incoming.vue"), "<template><p>Incoming</p></template>\n").unwrap();
+        git(&["add", "incoming.vue"]);
+        git(&["commit", "-q", "-m", "staging UI"]);
+        git(&["switch", "-q", "factory/worker"]);
+        git(&["merge", "-q", "--no-ff", "-m", "sync staging", "main"]);
+        let paths = changed_paths_for_delivery(repo, "main~1", "HEAD").unwrap();
+        assert!(!paths.iter().any(|path| path == "incoming.vue"), "{paths:?}");
+        assert!(!paths.iter().any(|path| path == "app.vue"), "{paths:?}");
+
+        std::fs::write(repo.join("app.vue"), "<template><p>Changed</p></template>\n").unwrap();
+        git(&["add", "app.vue"]);
+        git(&["commit", "-q", "-m", "real UI edit"]);
+        let paths = changed_paths_for_delivery(repo, "main", "HEAD").unwrap();
+        assert!(paths.iter().any(|path| path == "app.vue"), "{paths:?}");
+        assert!(user_facing_reasons(&task(), &QaConfig::default(), Some(&paths), &[]).is_eligible());
+    }
+
+    /// A git repo for the cas-6c75 regression: `main` with a base commit and
+    /// `factory/worker` carrying one UI change.
+    fn rebase_repo() -> (tempfile::TempDir, impl Fn(&[&str]) -> String) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_path_buf();
+        let git = move |args: &[&str]| -> String {
+            let output = Command::new("git")
+                .args(["-c", "user.name=QA", "-c", "user.email=qa@example.invalid"])
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.path().join("app.css"), "body { color: red; }\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "base"]);
+        git(&["switch", "-q", "-c", "factory/worker"]);
+        std::fs::write(dir.path().join("app.css"), "body { color: blue; }\n").unwrap();
+        git(&["commit", "-q", "-am", "the delivery"]);
+        (dir, git)
+    }
+
+    fn parked(anchor: &str) -> Task {
+        let mut task = task();
+        task.deliverables.factory_branch_anchor = Some(anchor.to_string());
+        task.deliverables.parked_branch = Some("factory/worker".to_string());
+        task
+    }
+
+    fn dispatch(cas: &Path, head: &str) {
+        let new = cas_store::NewQaPass {
+            task_id: "cas-ui1",
+            implementer_agent_id: "worker",
+            branch: "factory/worker",
+            bound_head: head,
+            deadline_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            max_rounds: 3,
+        };
+        cas_store::open_qa_pass(cas, &new, chrono::Utc::now()).unwrap();
+    }
+
+    /// cas-6c75 (GH #1048): park at A, a round dispatched for A, a sibling
+    /// lands, the worker rebases to T (same change). The waiver used to record
+    /// @A, never the branch tip T. It now binds to T.
+    #[test]
+    fn waiver_after_a_rebase_binds_to_the_current_tip_gh_1048() {
+        let (dir, git) = rebase_repo();
+        let repo = dir.path();
+        let cas = tempfile::tempdir().unwrap();
+        let anchor = git(&["rev-parse", "HEAD"]);
+        let task = parked(&anchor);
+        dispatch(cas.path(), &anchor);
+
+        // A sibling lands on main; the worker rebases onto it.
+        git(&["switch", "-q", "main"]);
+        std::fs::write(repo.join("other.rs"), "fn sibling() {}\n").unwrap();
+        git(&["add", "other.rs"]);
+        git(&["commit", "-q", "-m", "sibling"]);
+        git(&["switch", "-q", "factory/worker"]);
+        git(&["rebase", "-q", "main"]);
+        let tip = branch_tip(repo, "factory/worker").unwrap();
+        assert_ne!(tip, anchor, "the rebase moved the tip");
+        assert!(is_rebased_copy(repo, &anchor, &tip, "main"));
+
+        let passes = cas_store::list_qa_passes(cas.path(), "cas-ui1").unwrap();
+        let chosen = waiver_head(&task, &passes, Some(&tip), |recorded, tip| {
+            is_rebased_copy(repo, recorded, tip, "main")
+        })
+        .unwrap();
+        assert_eq!(chosen.head, tip);
+        assert_eq!(chosen.advanced_from.as_deref(), Some(anchor.as_str()));
+    }
+
+    /// cas-6c75 (GH #1078): the branch and the open dispatch are both at the
+    /// rebased tip while the parked anchor is the pre-rebase copy. The waiver
+    /// binds to the dispatch's tip.
+    #[test]
+    fn waiver_binds_to_the_open_dispatch_tip_over_a_stale_anchor_gh_1078() {
+        let (dir, git) = rebase_repo();
+        let repo = dir.path();
+        let cas = tempfile::tempdir().unwrap();
+        let stale = git(&["rev-parse", "HEAD"]);
+        git(&["commit", "-q", "--amend", "-m", "the delivery, reworded"]);
+        let tip = branch_tip(repo, "factory/worker").unwrap();
+        dispatch(cas.path(), &tip);
+        let passes = cas_store::list_qa_passes(cas.path(), "cas-ui1").unwrap();
+        let chosen = waiver_head(&parked(&stale), &passes, Some(&tip), |_, _| false).unwrap();
+        assert_eq!(chosen.head, tip);
+        assert_eq!(chosen.why, Some("the open QA round is bound to it"));
+    }
+
+    /// New commits on top of the parked tip are unreviewed work: the waiver
+    /// stays on the parked tip.
+    #[test]
+    fn waiver_never_jumps_to_a_tip_that_adds_unreviewed_work() {
+        let (dir, git) = rebase_repo();
+        let repo = dir.path();
+        let cas = tempfile::tempdir().unwrap();
+        let anchor = git(&["rev-parse", "HEAD"]);
+        dispatch(cas.path(), &anchor);
+        std::fs::write(repo.join("app.css"), "body { color: green; }\n").unwrap();
+        git(&["commit", "-q", "-am", "more work after park"]);
+        let tip = branch_tip(repo, "factory/worker").unwrap();
+        assert!(!is_rebased_copy(repo, &anchor, &tip, "main"));
+        let task = parked(&anchor);
+        let passes = cas_store::list_qa_passes(cas.path(), "cas-ui1").unwrap();
+        let chosen = waiver_head(&task, &passes, Some(&tip), |recorded, tip| {
+            is_rebased_copy(repo, recorded, tip, "main")
+        })
+        .unwrap();
+        assert_eq!(chosen.head, anchor);
+        assert_eq!(chosen.advanced_from, None);
+        // A rebased copy with a different change is not the same delivery either.
+        git(&["switch", "-q", "-c", "factory/other", "main"]);
+        std::fs::write(repo.join("app.css"), "body { color: purple; }\n").unwrap();
+        git(&["commit", "-q", "-am", "something else"]);
+        let other = branch_tip(repo, "factory/other").unwrap();
+        assert!(!is_rebased_copy(repo, &anchor, &other, "main"));
+    }
+
+    #[test]
+    fn epics_and_qa_items_are_never_user_facing() {
+        let qa = QaConfig::default();
+        let css = paths(&["a.css"]);
+        let mut epic = task();
+        epic.task_type = TaskType::Epic;
+        epic.demo_statement = "demo".to_string();
+        assert!(!user_facing_reasons(&epic, &qa, Some(&css), &[]).is_eligible());
+
+        let mut qa_item = task();
+        qa_item.labels = vec![QA_PASS_LABEL.to_string()];
+        assert!(!user_facing_reasons(&qa_item, &qa, Some(&css), &[]).is_eligible());
+        assert!(user_facing_reasons(&task(), &qa, Some(&css), &[]).is_eligible());
+    }
+
+    fn pass(head: &str, state: cas_types::QaPassState) -> QaPass {
+        let now = chrono::Utc::now();
+        QaPass {
+            id: format!("qapass-{head}"),
+            task_id: "cas-ui1".to_string(),
+            round: 1,
+            implementer_agent_id: "impl".to_string(),
+            branch: "factory/impl".to_string(),
+            bound_head: head.to_string(),
+            qa_task_id: Some("cas-qa1".to_string()),
+            reviewer_agent_id: None,
+            state,
+            summary: None,
+            issues_json: None,
+            ledger_path: None,
+            issuer_agent_id: None,
+            requested_at: now,
+            deadline_at: now,
+            resolved_at: None,
+        }
+    }
+
+    #[test]
+    fn round_bundle_must_name_the_reviewed_tip_and_producer() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ledger = dir.path().join("LEDGER.md");
+        std::fs::write(&ledger, "# ledger").unwrap();
+        let round = pass("aaaa1111", cas_types::QaPassState::Claimed);
+        let _ = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+        let write = |producer: &str, head: &str, pass_id: Option<&str>| {
+            let mut bundle = serde_json::json!({"schema":1,"task_id":"cas-ui1","producer":producer,"head_sha":head});
+            if let Some(id) = pass_id { bundle["pass_id"] = serde_json::json!(id); }
+            std::fs::write(
+                dir.path().join("bundle.json"),
+                bundle.to_string(),
+            )
+            .unwrap();
+        };
+        write("cas-qa-craft", "aaaa1111", None);
+        let _ = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+        write("independent-qa", "bbbb2222", None);
+        assert!(validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err().contains("head_sha"));
+        write("independent-qa", "aaaa1111", Some("qapass-another"));
+        assert!(validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).is_err());
+        write("independent-qa", "aaaa1111", Some(&round.id));
+        assert!(validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).is_ok());
+        // Historical explicit evidence paths did not carry a pass_id.
+        write("independent-qa", "aaaa1111", None);
+        assert!(validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).is_ok());
+    }
+
+    /// cas-a6a3 (GH #1007): a round claiming `visual_qa_status: pass` needs
+    /// the strict run's own report, from after the round opened, of a local
+    /// build. A claim with no run, or a run against production, is refused.
+    #[test]
+    fn round_bundle_visual_qa_pass_claim_needs_a_local_run_after_the_round_opened() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ledger = dir.path().join("LEDGER.md");
+        std::fs::write(&ledger, "# ledger").unwrap();
+        let round = pass("aaaa1111", cas_types::QaPassState::Claimed);
+        std::fs::write(
+            dir.path().join("bundle.json"),
+            serde_json::json!({
+                "schema": 1, "task_id": "cas-ui1", "producer": "independent-qa",
+                "head_sha": "aaaa1111", "visual_qa_status": "pass",
+                "files": {"visual_qa_json": "visual-qa/visual-qa.json"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("visual-qa")).unwrap();
+        let report = |status: &str, generated: chrono::DateTime<chrono::Utc>, url: &str| {
+            std::fs::write(
+                dir.path().join("visual-qa/visual-qa.json"),
+                serde_json::json!({
+                    "status": status, "strict": true,
+                    "generatedAt": generated.to_rfc3339(), "urls": [url]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        // Claimed, never run.
+        let refused = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+
+        let later = round.requested_at + chrono::Duration::seconds(60);
+        // Run against the production origin.
+        report("PASS", later, "https://hub.petrastella.io/commander/");
+        let refused = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+
+        // A local run from before the round opened.
+        let earlier = round.requested_at - chrono::Duration::hours(1);
+        report("PASS", earlier, "http://127.0.0.1:28511/commander/");
+        let refused = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+
+        // A failed local run.
+        report("FAIL", later, "http://127.0.0.1:28511/commander/");
+        let refused = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+        assert!(refused.contains("status \"FAIL\""), "{refused}");
+        // A passing local run after the round opened backs the claim.
+        report("PASS", later, "http://127.0.0.1:28511/commander/");
+        assert!(validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).is_ok());
+    }
+
+    /// cas-e371 (GH #1023 finding 1): the rejection bar no longer turns a
+    /// pre-existing defect on a touched page into a rejection.
+
+    #[test]
+    fn qa_issues_split_into_pre_existing_follow_ups_and_delivery_issues() {
+        let (pre, delivery) = split_qa_issues(Some(
+            r#"[
+                {"severity":"high","problem":"no focus ring on Send"},
+                {"severity":"normal","scope":"pre-existing","problem":"Footer contrast 3.1:1. Base too.","suggestion":"darken","file":"F02.png"},
+                {"severity":"note","scope":"Pre_Existing","problem":"old overflow"},
+                {"severity":"note","scope":"delivery","problem":"new clip"}
+            ]"#,
+        ))
+        .unwrap();
+        assert_eq!(delivery, 2);
+        assert_eq!(pre.len(), 2);
+        assert_eq!(pre[0].problem, "Footer contrast 3.1:1. Base too.");
+        assert_eq!(pre[0].suggestion, "darken");
+        assert_eq!(pre[0].evidence, "F02.png");
+        assert_eq!(split_qa_issues(None).unwrap(), (Vec::new(), 0));
+        assert_eq!(split_qa_issues(Some("  ")).unwrap(), (Vec::new(), 0));
+        let _ = split_qa_issues(Some("{}")).unwrap_err();
+        let _ = split_qa_issues(Some("[")).unwrap_err();
+    }
+
+    const D1FA_LEDGER: &str = include_str!("../../../cas-cli/tests/data/qa-ledgers/cas-d1fa-round-1-LEDGER.ledger.txt");
+    const D1FA_ISSUES: &str = include_str!("../../../cas-cli/tests/data/qa-ledgers/cas-d1fa-round-1-issues.json");
+
+    /// cas-2849, the real cas-d1fa round 1: its pre-existing section is free
+    /// text, "F10 NORMAL: <text>", not a table.
+    #[test]
+    fn free_text_pre_existing_lines_are_parsed_cas_2849() {
+        let findings = ledger_pre_existing_findings(D1FA_LEDGER);
+        let ids: Vec<_> = findings.iter().map(|finding| finding.id.as_str()).collect();
+        assert_eq!(ids, ["F10", "F11"], "{findings:?}");
+        assert!(findings.iter().all(|finding| finding.severity == "normal"));
+        assert!(findings[0].text.starts_with("nativeMac CtrlK fixture mismatch"), "{findings:?}");
+        assert!(findings[1].text.starts_with("strict contrast captureinstability"), "{findings:?}");
+    }
+
+    /// cas-2849: the issues qa_record received for cas-d1fa used id, title
+    /// and description; the follow-ups are titled from that text and carry it
+    /// as the problem, never "(not described)".
+    #[test]
+    fn titled_issues_fill_the_follow_up_cas_2849() {
+        let (mut pre, delivery_issues) = split_qa_issues(Some(D1FA_ISSUES)).unwrap();
+        assert_eq!(delivery_issues, 2);
+        complete_pre_existing_issues(&mut pre, D1FA_LEDGER).unwrap();
+        let delivery = task();
+        let round = pass("bd3d3afd", cas_types::QaPassState::Failed);
+        assert_eq!(pre[0].id, "F10");
+        assert_eq!(
+            follow_up_title(&delivery, &pre[1]),
+            "Pre-existing: Strict contrast captures race existing color transitions (found in QA of cas-ui1)"
+        );
+        let body = follow_up_description(&delivery, &round, &pre[1], "/a/LEDGER.md");
+        assert!(body.contains("visual-qa.mjs940 waits50ms"), "{body}");
+    }
+
+    /// cas-2849: an issue that gives only its id takes its text from the
+    /// ledger's "F10 NORMAL:" line.
+    #[test]
+    fn an_id_only_issue_takes_its_text_from_the_ledger_cas_2849() {
+        let (mut pre, _) = split_qa_issues(Some(
+            r#"[{"id":"F11","scope":"pre-existing","severity":"normal"}]"#,
+        ))
+        .unwrap();
+        complete_pre_existing_issues(&mut pre, D1FA_LEDGER).unwrap();
+        assert!(pre[0].problem.starts_with("strict contrast captureinstability"), "{pre:?}");
+        assert!(
+            follow_up_title(&task(), &pre[0]).starts_with("Pre-existing: strict contrast captureinstability"),
+            "{}",
+            follow_up_title(&task(), &pre[0])
+        );
+    }
+
+    /// cas-2849: F10 names its existing follow-up cas-2a33, so no new task.
+    #[test]
+    fn a_finding_naming_an_existing_task_is_not_refiled_cas_2849() {
+        let (mut pre, _) = split_qa_issues(Some(D1FA_ISSUES)).unwrap();
+        complete_pre_existing_issues(&mut pre, D1FA_LEDGER).unwrap();
+        let exists = |id: &str| id == "cas-2a33";
+        assert_eq!(tracked_follow_up(&pre[0], "cas-d1fa", exists).as_deref(), Some("cas-2a33"));
+        assert_eq!(tracked_follow_up(&pre[1], "cas-d1fa", exists), None);
+        // The delivery itself is never its own follow-up.
+        let own = PreExistingIssue {
+            problem: "seen while reviewing cas-d1fa".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(tracked_follow_up(&own, "cas-d1fa", |_| true), None);
+    }
+
+    /// cas-2849: a pre-existing issue with no text anywhere is refused with
+    /// what to add.
+    #[test]
+    fn a_pre_existing_issue_without_text_is_refused_cas_2849() {
+        let (mut pre, _) =
+            split_qa_issues(Some(r#"[{"scope":"pre-existing","severity":"normal"}]"#)).unwrap();
+        let refusal = complete_pre_existing_issues(&mut pre, "# ledger\n").unwrap_err();
+
+        let (mut unknown, _) =
+            split_qa_issues(Some(r#"[{"id":"F99","scope":"pre-existing"}]"#)).unwrap();
+        assert!(complete_pre_existing_issues(&mut unknown, D1FA_LEDGER).unwrap_err().contains("F99"));
+    }
+
+    #[test]
+    fn a_rejection_needs_an_issue_the_delivery_owns() {
+        use cas_types::QaVerdict::*;
+        let refusal = rejection_scope_refusal(Rejected, 2, 0).expect("only pre-existing issues");
+        for scope in ["stated purpose", "acceptance criteria", "demo statement", "journey invariant", "diff adds or edits"] {
+            assert!(refusal.contains(scope), "missing {scope}: {refusal}");
+        }
+        assert!(rejection_scope_refusal(Rejected, 2, 1).is_none());
+        assert!(rejection_scope_refusal(Rejected, 0, 0).is_none());
+        assert!(rejection_scope_refusal(Approved, 3, 0).is_none());
+    }
+
+    /// cas-e371: a round whose tip shares every visual-QA finding with the
+    /// base build backs its verdict with the scoped pair.
+    #[test]
+    fn round_bundle_accepts_a_scoped_visual_qa_pair() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ledger = dir.path().join("LEDGER.md");
+        std::fs::write(&ledger, "# ledger").unwrap();
+        let round = pass("aaaa1111", cas_types::QaPassState::Claimed);
+        let later = round.requested_at + chrono::Duration::seconds(60);
+        std::fs::create_dir_all(dir.path().join("visual-qa")).unwrap();
+        std::fs::create_dir_all(dir.path().join("visual-qa-baseline")).unwrap();
+        let finding = |port: u16| {
+            serde_json::json!({
+                "type": "insufficient-contrast", "selector": "footer a",
+                "url": format!("http://127.0.0.1:{port}/?fixture=home"),
+                "scheme": "light", "viewport": {"name": "phone", "width": 390, "height": 844}
+            })
+        };
+        let report = |name: &str, port: u16, findings: serde_json::Value| {
+            std::fs::write(
+                dir.path().join(name),
+                serde_json::json!({
+                    "status": "FAIL", "strict": true, "generatedAt": later.to_rfc3339(),
+                    "urls": [format!("http://127.0.0.1:{port}/?fixture=home")],
+                    "findings": findings
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        report("visual-qa/visual-qa.json", 28511, serde_json::json!([finding(28511)]));
+        report("visual-qa-baseline/visual-qa.json", 28512, serde_json::json!([finding(28512)]));
+        let bundle = |files: serde_json::Value| {
+            std::fs::write(
+                dir.path().join("bundle.json"),
+                serde_json::json!({
+                    "schema": 1, "task_id": "cas-ui1", "producer": "independent-qa",
+                    "head_sha": "aaaa1111", "visual_qa_status": "scoped", "files": files
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        bundle(serde_json::json!({"visual_qa_json": "visual-qa/visual-qa.json"}));
+        let refused = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+        assert!(refused.contains("visual_qa_baseline_json"), "{refused}");
+        bundle(serde_json::json!({
+            "visual_qa_json": "visual-qa/visual-qa.json",
+            "visual_qa_baseline_json": "visual-qa-baseline/visual-qa.json"
+        }));
+        validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).expect("every tip finding is on the base build");
+        // A finding the base build does not have is the delivery's.
+        let mut introduced = finding(28511);
+        introduced["selector"] = serde_json::json!("#send");
+        report(
+            "visual-qa/visual-qa.json",
+            28511,
+            serde_json::json!([finding(28511), introduced]),
+        );
+        let refused = validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).unwrap_err();
+
+        assert!(refused.contains("#send"), "{refused}");
+    }
+
+    #[test]
+    fn globs_match_nested_and_root_paths_only() {
+        let globs = paths(&["**/*.css", "hub-web/**"]);
+        assert_eq!(
+            first_user_facing_path(&paths(&["styles.css"]), &globs),
+            Some(("styles.css", "**/*.css"))
+        );
+        assert_eq!(
+            first_user_facing_path(&paths(&["hub-web/src/main.ts"]), &globs),
+            Some(("hub-web/src/main.ts", "hub-web/**"))
+        );
+        assert_eq!(first_user_facing_path(&paths(&["cas-cli/src/lib.rs"]), &globs), None);
+        assert_eq!(first_user_facing_path(&paths(&["a.css"]), &[]), None);
+    }
+
+    #[test]
+    fn a_later_negated_glob_excludes_a_path_an_earlier_glob_matched() {
+        let globs = paths(&["hub-web/**", "!hub-web/dist/**", "**/*.css", "!**/private.css"]);
+        assert_eq!(first_user_facing_path(&paths(&["hub-web/dist/app.js"]), &globs), None);
+        assert_eq!(first_user_facing_path(&paths(&["private.css"]), &globs), None);
+        assert_eq!(
+            first_user_facing_path(&paths(&["hub-web/dist/app.js", "hub-web/src/a.ts"]), &globs),
+            Some(("hub-web/src/a.ts", "hub-web/**"))
+        );
+    }
+
+    /// A repo where `factory/worker` changes the composer source and the
+    /// committed build output beside it.
+    fn dist_repo() -> (tempfile::TempDir, impl Fn(&[&str]) -> String) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_path_buf();
+        let git = move |args: &[&str]| -> String {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "CAS Test")
+                .env("GIT_AUTHOR_EMAIL", "cas@example.test")
+                .env("GIT_COMMITTER_NAME", "CAS Test")
+                .env("GIT_COMMITTER_EMAIL", "cas@example.test")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        };
+        let write = |dir: &Path, path: &str, body: &str| {
+            let full = dir.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, body).unwrap();
+        };
+        git(&["init", "-q", "-b", "main"]);
+        write(dir.path(), "hub-web/src/composer.ts", "export const gap = 4;\n");
+        write(dir.path(), "hub-web/dist/app.js", "gap=4\n");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "base"]);
+        git(&["switch", "-q", "-c", "factory/worker"]);
+        write(dir.path(), "hub-web/src/composer.ts", "export const gap = 8;\n");
+        write(dir.path(), "hub-web/dist/app.js", "gap=8\n");
+        git(&["commit", "-q", "-am", "composer spacing"]);
+        (dir, git)
+    }
+
+    #[test]
+    fn style_files_outside_a_custom_list_still_owe_visual_evidence_cas_f28b() {
+        let qa = QaConfig {
+            user_facing_paths: vec!["web/**".into(), "!dist/**".into()],
+            api_paths: vec!["server/**".into()],
+            ..QaConfig::default()
+        };
+        let task = Task::new("cas-f28b-custom".into(), "Custom rendered list".into());
+        let owes = |path: &str| owes_visual_evidence(&task, &qa, &[path.to_owned()]);
+        assert_eq!(
+            ["styles/app.css", "web/src/main.rs", "lib/ranking.rs", "dist/app.css", "server/mail.html",
+                "scripts/visual-qa-fixtures/page.html"].map(owes),
+            [true, true, false, false, false, false],
+        );
+    }
+
+    #[test]
+    fn backend_deliveries_a_journey_reaches_owe_no_visual_evidence_cas_41d9() {
+        let qa = QaConfig {
+            user_facing_paths: paths(&[
+                "**/*.html", "**/*.css", "**/*.scss", "**/*.vue", "**/*.svelte", "**/*.tsx", "**/*.jsx",
+                "hub-web/**", "!hub-web/dist/**",
+            ]),
+            ..QaConfig::default()
+        };
+        let task = Task::new("cas-41d9".into(), "Push guard".into());
+        let owes = |changed: &[&str]| owes_visual_evidence(&task, &qa, &paths(changed));
+        let push_guard = [
+            "cas-cli/src/deterministic_red.rs",
+            "cas-cli/src/deterministic_red_tests.rs",
+            "cas-cli/src/factory_delivery_wake.rs",
+            "cas-cli/src/hooks/handlers/handlers_events/mod.rs",
+            "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
+            "cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs",
+            "cas-cli/src/ui/factory/daemon/runtime/ci_watch.rs",
+            "cas-cli/src/ui/factory/daemon/runtime/lifecycle.rs",
+            "changelog.d/cas-5d47.md",
+        ];
+        let wake_routing = [
+            "cas-cli/src/factory_delivery_wake.rs",
+            "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/no_code_close_tests.rs",
+            "cas-cli/src/mcp/tools/service/close_continuation.rs",
+            "cas-cli/src/state_snapshot.rs",
+            "cas-cli/src/ui/factory/app/merge_alert.rs",
+            "cas-cli/src/ui/factory/daemon/runtime/progress_watchdog.rs",
+            "cas-cli/src/ui/factory/mod.rs",
+            "changelog.d/cas-066ae.md",
+            "docs/product-overview.d/cas-066ae.md",
+        ];
+        let with_ui = |extra: &'static str| {
+            let mut changed = push_guard.to_vec();
+            changed.push(extra);
+            changed
+        };
+
+        assert_eq!([owes(&push_guard), owes(&wake_routing)], [false, false]);
+        assert_eq!(
+            [
+                owes(&with_ui("hub-web/src/components/Composer.tsx")),
+                owes(&with_ui("hub-web/src/styles/app.css")),
+                owes(&with_ui("hub-web/dist/assets/index.js")),
+            ],
+            [true, true, false],
+        );
+    }
+
+    /// cas-7aed, replaying cas-4139: a backend delivery that a catalog journey
+    /// reaches had its visual evidence waived at T1. The worker pushes T2; the
+    /// waiver carries to T2, logged, instead of being asked for again. A
+    /// delivery that changes a rendered path of its own keeps the exact-tip rule.
+    #[test]
+    fn a_visual_waiver_carries_to_later_tips_only_without_rendered_paths_cas_7aed() {
+        let (dir, git) = dist_repo();
+        let repo = dir.path();
+        let cas = tempfile::tempdir().unwrap();
+        let waived = git(&["rev-parse", "HEAD"]);
+        let task = parked(&waived);
+        cas_store::waive_qa_pass(cas.path(), "cas-ui1", "supervisor", "worker", "factory/worker",
+            &waived, "backend only; the journey reaches it through the hub API", chrono::Utc::now()).unwrap();
+        std::fs::create_dir_all(repo.join("cas-cli/src/hub")).unwrap();
+        std::fs::write(repo.join("cas-cli/src/hub/session.rs"), "pub fn crown() {}\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "crown backend follow-up"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+        let qa = QaConfig::default();
+        let backend = paths(&["cas-cli/src/hub/session.rs"]);
+        let rendered = paths(&["cas-cli/src/hub/session.rs", "hub-web/src/styles.css"]);
+
+        assert!(tip_visual_waiver(cas.path(), repo, &task, &qa, &rendered, &tip).is_none());
+        let carried = tip_visual_waiver(cas.path(), repo, &task, &qa, &backend, &tip)
+            .expect("the waiver carries to the later tip");
+        assert_eq!(carried.bound_head, tip);
+        assert_eq!(carried.state, cas_types::QaPassState::Waived);
+        assert_eq!(carried.issuer_agent_id.as_deref(), Some("supervisor"));
+        let again = tip_visual_waiver(cas.path(), repo, &task, &qa, &backend, &tip).map(|pass| pass.id);
+        assert_eq!(again, Some(carried.id), "the exact tip is covered now; nothing more is recorded");
+    }
+}

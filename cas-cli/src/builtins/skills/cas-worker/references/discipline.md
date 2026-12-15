@@ -16,6 +16,16 @@ tests to them. Record non-Rust exit status and actual test count; zero tests
 are not a pass. Report a subset by what it ran (`412 tests, 38 files`), never as
 "the full suite".
 
+## macOS Claude test servers
+
+For TCP `listen EPERM`, ask the supervisor for a dedicated launch with the
+`local-server-test` task label. Bind to `127.0.0.1` or `::1` on port zero.
+Omitting the host can expose the fixture on every interface.
+
+Unix sockets remain restricted to the checkout's private `sc` directory. For
+a `tsx` pipe error under `/tmp/claude-*`, use `node --import tsx --test <file.ts>`
+for Node tests to avoid starting the CLI's IPC server.
+
 ## Run and wait
 
 Background commands expected to take more than two minutes and keep their log.

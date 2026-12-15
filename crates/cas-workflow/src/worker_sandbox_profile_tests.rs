@@ -18,10 +18,11 @@ fn writable(sandbox: &serde_json::Value, path: &Path) -> bool {
         && !paths(sandbox, "denyWrite").iter().any(|deny| path.starts_with(deny))
 }
 
-fn running(tasks: &dyn cas_store::TaskStore, id: &str, assignee: &str) {
+fn running(tasks: &dyn cas_store::TaskStore, id: &str, assignee: &str, labels: &[&str]) {
     let mut task = Task::new(id.into(), id.into());
     task.status = TaskStatus::InProgress;
     task.assignee = Some(assignee.into());
+    task.labels = labels.iter().map(|label| label.to_string()).collect();
     tasks.add(&task).unwrap();
 }
 
@@ -50,11 +51,8 @@ fn sandbox_profile_grants_only_the_current_task_and_checkout_scratch() {
     let other_checkout = base.join("repo/.cas/worktrees/v");
     std::fs::create_dir_all(&checkout).unwrap();
     let tasks = crate::store::open_task_store(&root).unwrap();
-    running(tasks.as_ref(), "cas-own", "w");
-    running(tasks.as_ref(), "cas-sibling", "v");
-    let mut sibling = tasks.get("cas-sibling").unwrap();
-    sibling.labels = vec!["qa-walk".into()];
-    tasks.update(&sibling).unwrap();
+    running(tasks.as_ref(), "cas-own", "w", &[]);
+    running(tasks.as_ref(), "cas-sibling", "v", &["local-server-test"]);
 
     let profile = |worker: &str| {
         let (mut sandbox, launch) = profile_for(&root, Some("s"), worker).expect("macOS profile");
@@ -78,20 +76,40 @@ fn sandbox_profile_grants_only_the_current_task_and_checkout_scratch() {
     ] {
         assert_eq!(writable(&sandbox, &path), expected, "{}", path.display());
     }
-    // GH #2387: loopback binding follows a held QA walk, never the code task.
+    // A sibling's test cannot grant this worker a listener.
     assert_eq!(sandbox["network"].get("allowLocalBinding"), None);
+    let ordinary = sandbox["network"].clone();
 
-    // Reassignment: the own task parks, the sibling moves to this worker.
+    // The grant requires a dedicated launch, even if the other task is held.
     let mut own = tasks.get("cas-own").unwrap();
-    own.status = TaskStatus::AwaitingMerge;
+    own.status = TaskStatus::Blocked;
     tasks.update(&own).unwrap();
     let mut moved = tasks.get("cas-sibling").unwrap();
     moved.assignee = Some("w".into());
     tasks.update(&moved).unwrap();
+    assert_eq!(profile("w").0["network"], ordinary);
+    own.status = TaskStatus::AwaitingMerge;
+    tasks.update(&own).unwrap();
     let (sandbox, launch) = profile("w");
     assert_eq!(launch.tasks.as_deref(), Some(&["cas-sibling".to_string()][..]));
     assert!(writable(&sandbox, &artifacts.join("cas-sibling/EVIDENCE.md")));
     assert!(!writable(&sandbox, &artifacts.join("cas-own/EVIDENCE.md")));
-    assert_eq!(sandbox["network"]["allowLocalBinding"], true);
+    let mut expected = ordinary.clone();
+    expected["allowLocalBinding"] = true.into();
+    assert_eq!(sandbox["network"], expected);
+
+    // A held fixture task must not carry binding into the next assignment.
+    moved.status = TaskStatus::Blocked;
+    tasks.update(&moved).unwrap();
+    assert_eq!(profile("w").0["network"], ordinary);
+    running(tasks.as_ref(), "cas-next", "w", &[]);
+    assert_eq!(profile("w").0["network"], ordinary);
+    moved.status = TaskStatus::AwaitingMerge;
+    tasks.update(&moved).unwrap();
+    assert_eq!(profile("w").0["network"], ordinary);
+
+    // #2387: an existing QA walk still grants binding alongside other work.
+    running(tasks.as_ref(), "cas-walk", "w", &["qa-walk"]);
+    assert_eq!(profile("w").0["network"], expected);
     drop(env);
 }

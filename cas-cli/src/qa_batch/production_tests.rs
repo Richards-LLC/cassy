@@ -96,7 +96,7 @@ pub(crate) fn publish_walk(
 
 #[test]
 fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
     let repo = directory.path();
@@ -479,7 +479,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
 /// bundle it commits under `qa.asset_root` binds that walk, and a refusal names that root.
 #[test]
 fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
     let repo = directory.path();
@@ -573,7 +573,7 @@ struct BehindMain {
 }
 
 fn walk_then_moves(change: &str, on_branch: bool) -> BehindMain {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
     let repo = directory.path();
@@ -674,7 +674,7 @@ fn a_walk_of_an_earlier_build_records_as_carried_unless_a_rendered_path_changed_
 
 #[test]
 fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names_it() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
     let repo = directory.path();
@@ -816,7 +816,7 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
 /// commit after the waiver needs a walk or a new waiver.
 #[test]
 fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
     let repo = directory.path();
@@ -909,7 +909,7 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
 /// whose merge with production conflicts, whose branch moved on, and that already landed.
 #[test]
 fn every_tip_the_production_gate_lists_takes_a_waiver_at_that_tip() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
     let repo = directory.path();
@@ -1181,7 +1181,7 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
 
 #[test]
 fn worker_close_requires_a_sweep_capture_and_ignores_native_journey_receipts() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (directory, head) = committed(&[("hub-web/dist/app.js", "candidate bundle")]);
     let repo = directory.path();
     env.set_current_dir(repo);

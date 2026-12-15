@@ -14,7 +14,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 #[test]
 fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry_modes() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for selection in ["globs", "legacy_catalog"] {
         let directory = tempfile::tempdir().unwrap();
         let repo = directory.path();

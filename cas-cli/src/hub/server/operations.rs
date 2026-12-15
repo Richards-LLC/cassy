@@ -10,9 +10,11 @@ use super::{
     HubState, authorize, generic_not_found, internal_error, launch_error, unauthorized,
     unauthorized_for, valid_session_name, verified_attribution, with_cors,
 };
-use crate::hub::{HubAction, Scope, SessionReadModel};
-use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use crate::hub::factory_hooks::{
+    Application, FleetOperation, FleetOperationError, HubFactoryHooks, HubOpsHooks,
+};
 use crate::hub::factory_wire::MessageAttribution;
+use crate::hub::{HubAction, Scope, SessionReadModel};
 
 /// End one factory session from Commander (cas-55a4): the operator's way to
 /// retire a stale session that still looks live. It needs `factory:manage`,
@@ -157,47 +159,8 @@ fn parse_fleet_operation(op: serde_json::Value) -> Result<FleetOperation, String
     serde_json::from_value::<FleetOperation>(op).map_err(|error| error.to_string())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum FleetOperation {
-    /// O1: ask the session's supervisor to merge an awaiting-merge task.
-    RequestMerge { task_id: String },
-    /// O2: pin the session to an epic, or clear the pin.
-    FocusEpic {
-        #[serde(default)]
-        epic_id: Option<String>,
-        #[serde(default)]
-        clear: bool,
-    },
-    /// O3: add 1-4 workers, optionally starting one on a ready task.
-    SpawnWorkers {
-        count: u8,
-        #[serde(default)]
-        task_id: Option<String>,
-    },
-    /// O4: pause (hold) or resume (release) a worker.
-    SetWorkerHold { worker: String, hold: bool },
-    /// O6: restart a worker in place; it loses its in-flight context.
-    RecycleWorker { worker: String },
-    /// O7: stop a worker. One worker per operation, so `expected` names it.
-    ShutdownWorkers {
-        workers: Vec<String>,
-        #[serde(default)]
-        force: bool,
-    },
-    /// O5: assign a task to a worker, or unassign it (null), through the
-    /// supervisor's task_update (S3, cas-31f0).
-    AssignTask {
-        task_id: String,
-        #[serde(default)]
-        assignee: Option<String>,
-    },
-    /// O8: hand the project crown to this session's supervisor.
-    BestowCrown,
-}
-
 impl FleetOperation {
-    fn action(&self) -> &'static str {
+    pub(crate) fn action(&self) -> &'static str {
         match self {
             Self::RequestMerge { .. } => "operation:request_merge",
             Self::FocusEpic { .. } => "operation:focus_epic",
@@ -363,10 +326,14 @@ pub(super) async fn session_operation<R: SessionReadModel>(
     let attribution = verified_attribution(&context);
     let operation_session = session.clone();
     let expected = request.expected;
-    let outcome =
-        run_fleet_operation(cas_dir.clone(), operation_session, operation, expected, attribution).await;
-
-    use crate::ops::fleet::OperationError;
+    let outcome = Application::run_fleet_operation(
+        cas_dir.clone(),
+        operation_session,
+        operation,
+        expected,
+        attribution,
+    )
+    .await;
     let (status, body, audit_outcome, detail) = match outcome {
         Ok(result) => (
             StatusCode::OK,
@@ -374,25 +341,25 @@ pub(super) async fn session_operation<R: SessionReadModel>(
             "allowed",
             subject,
         ),
-        Err(OperationError::Stale(current)) => (
+        Err(FleetOperationError::Stale(current)) => (
             StatusCode::CONFLICT,
             serde_json::json!({"error": "stale", "current": current}),
             "stale",
             format!("{subject}; current={current}"),
         ),
-        Err(OperationError::NotFound(detail)) => (
+        Err(FleetOperationError::NotFound(detail)) => (
             StatusCode::NOT_FOUND,
             serde_json::json!({"error": "not_found", "detail": detail}),
             "not_found",
             format!("{subject}; {detail}"),
         ),
-        Err(OperationError::Invalid(detail)) => (
+        Err(FleetOperationError::Invalid(detail)) => (
             StatusCode::BAD_REQUEST,
             serde_json::json!({"error": "invalid_operation", "detail": detail}),
             "invalid",
             format!("{subject}; {detail}"),
         ),
-        Err(OperationError::Failed(detail)) => (
+        Err(FleetOperationError::Failed(detail)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             serde_json::json!({"error": "operation_failed", "detail": detail}),
             "failed",
@@ -565,13 +532,11 @@ pub(super) async fn session_write_grant<R: SessionReadModel>(
         };
         // The receipt row in the conversation: a verified operator turn.
         let summary = format!("Write access {} for {}", if grant { "granted" } else { "revoked" }, request.task);
-        if let Ok(outcome) = crate::ops::fleet::enqueue_commander_message(
+        if let Ok(outcome) = Application::enqueue_supervisor_receipt(
             &cas_dir,
             &blocking_session,
-            "supervisor",
             &receipt,
-            Some(&summary),
-            false,
+            &summary,
             None,
             &attribution,
         ) && matches!(outcome, cas_store::EnqueueOutcome::Created(_))
@@ -609,177 +574,4 @@ pub(super) async fn session_write_grant<R: SessionReadModel>(
         state.events.fleet_changed(&session);
     }
     with_cors((status, Json(body)).into_response(), &headers)
-}
-
-/// Run one operation through the shared facade, checking `expected` first.
-/// Store work runs on a blocking thread; worker operations then await the
-/// same `CasService` body their MCP action runs.
-async fn run_fleet_operation(
-    cas_dir: std::path::PathBuf,
-    session: String,
-    operation: FleetOperation,
-    expected: serde_json::Value,
-    attribution: MessageAttribution,
-) -> Result<serde_json::Value, crate::ops::fleet::OperationError> {
-    use crate::ops::fleet::{self, OperationError, WorkerExpected, WorkerOperation};
-    let (kind, worker, operation) = match operation {
-        FleetOperation::SpawnWorkers { count, task_id } => {
-            if !(1..=4).contains(&count) {
-                return Err(OperationError::Invalid(
-                    "count must be between 1 and 4".to_string(),
-                ));
-            }
-            (
-                "spawn_workers",
-                None,
-                WorkerOperation::Spawn { count, task_id },
-            )
-        }
-        FleetOperation::SetWorkerHold { worker, hold } => (
-            "set_worker_hold",
-            Some(worker.clone()),
-            WorkerOperation::Hold { worker, hold },
-        ),
-        FleetOperation::RecycleWorker { worker } => (
-            "recycle_worker",
-            Some(worker.clone()),
-            WorkerOperation::Recycle { worker },
-        ),
-        FleetOperation::ShutdownWorkers { workers, force } => {
-            let [worker] = <[String; 1]>::try_from(workers).map_err(|_| {
-                OperationError::Invalid(
-                    "shutdown_workers stops exactly one worker per operation".to_string(),
-                )
-            })?;
-            (
-                "shutdown_workers",
-                Some(worker.clone()),
-                WorkerOperation::Shutdown { worker, force },
-            )
-        }
-        // O5 runs the supervisor's async task_update on the hub's runtime.
-        FleetOperation::AssignTask { task_id, assignee } => {
-            return run_assign_task(
-                &cas_dir,
-                &task_id,
-                assignee.as_deref(),
-                expected,
-                &attribution,
-            )
-            .await;
-        }
-        other => {
-            return tokio::task::spawn_blocking(move || {
-                run_store_operation(&cas_dir, &session, other, expected, &attribution)
-            })
-            .await
-            .unwrap_or_else(|error| Err(OperationError::Failed(error.to_string())));
-        }
-    };
-    if let Some(worker) = worker {
-        let expected: WorkerExpected = serde_json::from_value(expected).map_err(|error| {
-            OperationError::Invalid(format!(
-                "expected must name the worker and the generation you saw: {error}"
-            ))
-        })?;
-        let (dir, name) = (cas_dir.clone(), session.clone());
-        tokio::task::spawn_blocking(move || {
-            fleet::check_worker_generation(&dir, &name, &worker, &expected)
-        })
-        .await
-        .unwrap_or_else(|error| Err(OperationError::Failed(error.to_string())))?;
-    }
-    let detail = fleet::run_worker_operation(&cas_dir, &session, operation).await?;
-    Ok(serde_json::json!({"kind": kind, "detail": detail}))
-}
-
-/// O1 and O2: operations that only touch the session's stores.
-fn run_store_operation(
-    cas_dir: &std::path::Path,
-    session: &str,
-    operation: FleetOperation,
-    expected: serde_json::Value,
-    attribution: &MessageAttribution,
-) -> Result<serde_json::Value, crate::ops::fleet::OperationError> {
-    use crate::ops::fleet::{self, FocusEpic, OperationError};
-    match operation {
-        FleetOperation::RequestMerge { task_id } => {
-            let expected: fleet::RequestMergeExpected = serde_json::from_value(expected)
-                .map_err(|error| {
-                    OperationError::Invalid(format!(
-                        "expected must name the task's status and tip: {error}"
-                    ))
-                })?;
-            let notification_id =
-                fleet::request_merge(cas_dir, session, &task_id, &expected, attribution)?;
-            Ok(serde_json::json!({
-                "kind": "request_merge",
-                "task_id": task_id,
-                "notification_id": notification_id,
-            }))
-        }
-        FleetOperation::FocusEpic { epic_id, clear } => {
-            #[derive(Deserialize)]
-            struct Expected {
-                epic_id: Option<String>,
-            }
-            let expected: Expected = serde_json::from_value(expected).map_err(|error| {
-                OperationError::Invalid(format!(
-                    "expected must name the epic the session is focused on (or null): {error}"
-                ))
-            })?;
-            let current = fleet::pinned_epic(session);
-            if current != expected.epic_id {
-                return Err(OperationError::Stale(
-                    serde_json::json!({"epic_id": current}),
-                ));
-            }
-            let request = match (clear, epic_id.as_deref().map(str::trim)) {
-                (true, _) => FocusEpic::Clear,
-                (false, Some(epic_id)) if !epic_id.is_empty() => FocusEpic::Pin {
-                    epic_id,
-                    delivery_mode: None,
-                },
-                _ => {
-                    return Err(OperationError::Invalid(
-                        "focus_epic needs an epic_id or clear=true".to_string(),
-                    ));
-                }
-            };
-            let cas_root = cas_dir;
-            let text = fleet::focus_epic(cas_root, session, request)?;
-            let now = fleet::pinned_epic(session);
-            Ok(serde_json::json!({
-                "kind": "focus_epic",
-                "epic_id": now,
-                "prior_epic_id": current,
-                "detail": text,
-                // S3 (cas-31f0): Undo sends this as a new operation.
-                "inverse": fleet::focus_epic_inverse(current.as_deref(), now.as_deref()),
-            }))
-        }
-        FleetOperation::BestowCrown => fleet::bestow_crown(cas_dir, session),
-        worker => Err(OperationError::Failed(format!(
-            "{} is a worker operation, not a store operation",
-            worker.action()
-        ))),
-    }
-}
-
-/// O5 (S3, cas-31f0): the precondition names the task's `updated_at` and
-/// assignee as the operator saw them.
-async fn run_assign_task(
-    cas_dir: &std::path::Path,
-    task_id: &str,
-    assignee: Option<&str>,
-    expected: serde_json::Value,
-    attribution: &MessageAttribution,
-) -> Result<serde_json::Value, crate::ops::fleet::OperationError> {
-    use crate::ops::fleet::{self, OperationError};
-    let expected: fleet::AssignTaskExpected = serde_json::from_value(expected).map_err(|error| {
-        OperationError::Invalid(format!(
-            "expected must name the task's updated_at and current assignee (or null): {error}"
-        ))
-    })?;
-    fleet::assign_task(cas_dir, task_id, assignee, &expected, attribution).await
 }

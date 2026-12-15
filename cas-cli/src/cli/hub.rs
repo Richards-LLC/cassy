@@ -1,19 +1,28 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
 use clap::{Args, Subcommand};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::bridge::server::session;
+use crate::bridge::server::types::StatusJson;
 use crate::cli::Cli;
 use crate::config::{Config, HubTransportMode};
+use crate::hub::factory_hooks::{
+    Application, FleetOperation, FleetOperationError, HubBridgeHooks, HubOpsHooks,
+};
 use crate::hub::{
     AuthStore, DEFAULT_HUB_PORT, HubLockHolder, HubProcessRecord, HubRuntimePaths,
     MachineIdentityStore, PairingPrefill, Scope, TailscaleServeManager, TailscaleServeReceipt,
     TransportSecurity, validate_control_bind,
 };
+use crate::ops::fleet;
+use crate::ui::factory::MessageAttribution;
 
 mod lifecycle;
 mod runtime_hooks;
@@ -1696,4 +1705,246 @@ fn actual_serve_target(handlers: &[(String, String)]) -> Option<String> {
             .collect::<Vec<_>>()
             .join(", ")
     })
+}
+
+impl HubOpsHooks for Application {
+    async fn run_fleet_operation(
+        cas_dir: PathBuf,
+        session: String,
+        operation: FleetOperation,
+        expected: Value,
+        attribution: MessageAttribution,
+    ) -> Result<Value, FleetOperationError> {
+        run_fleet_operation(cas_dir, session, operation, expected, attribution)
+            .await
+            .map_err(|error| match error {
+                fleet::OperationError::Stale(current) => FleetOperationError::Stale(current),
+                fleet::OperationError::NotFound(detail) => FleetOperationError::NotFound(detail),
+                fleet::OperationError::Invalid(detail) => FleetOperationError::Invalid(detail),
+                fleet::OperationError::Failed(detail) => FleetOperationError::Failed(detail),
+            })
+    }
+
+    fn enqueue_supervisor_receipt(
+        cas_dir: &Path,
+        session: &str,
+        text: &str,
+        summary: &str,
+        in_reply_to: Option<i64>,
+        attribution: &MessageAttribution,
+    ) -> Result<cas_store::EnqueueOutcome> {
+        fleet::enqueue_commander_message(
+            cas_dir,
+            session,
+            "supervisor",
+            text,
+            Some(summary),
+            false,
+            in_reply_to,
+            attribution,
+        )
+    }
+
+    #[cfg(test)]
+    fn request_merge_text(
+        task_id: &str,
+        title: &str,
+        branch: Option<&str>,
+        tip: Option<&str>,
+    ) -> String {
+        fleet::request_merge_text(task_id, title, branch, tip)
+    }
+
+    #[cfg(test)]
+    fn pinned_epic(session: &str) -> Option<String> {
+        fleet::pinned_epic(session)
+    }
+}
+
+impl HubBridgeHooks for Application {
+    type SessionStatus = StatusJson;
+
+    fn session_project_root(name: &str) -> Result<PathBuf> {
+        let session = session::resolve_session_by_name(name)?;
+        session::cas_root_for_session_with_fallback(&session, None)
+    }
+
+    fn session_status(name: &str) -> Result<Self::SessionStatus> {
+        let session = session::resolve_session_by_name(name)?;
+        let root = session::cas_root_for_session_with_fallback(&session, None)?;
+        session::build_status_json(&session, &root, 20)
+    }
+}
+
+/// Run one operation through the shared facade, checking `expected` first.
+/// Store work runs on a blocking thread; worker operations then await the
+/// same `CasService` body their MCP action runs.
+async fn run_fleet_operation(
+    cas_dir: PathBuf,
+    session: String,
+    operation: FleetOperation,
+    expected: serde_json::Value,
+    attribution: MessageAttribution,
+) -> Result<Value, fleet::OperationError> {
+    use crate::ops::fleet::{self, OperationError, WorkerExpected, WorkerOperation};
+    let (kind, worker, operation) = match operation {
+        FleetOperation::SpawnWorkers { count, task_id } => {
+            if !(1..=4).contains(&count) {
+                return Err(OperationError::Invalid(
+                    "count must be between 1 and 4".to_string(),
+                ));
+            }
+            (
+                "spawn_workers",
+                None,
+                WorkerOperation::Spawn { count, task_id },
+            )
+        }
+        FleetOperation::SetWorkerHold { worker, hold } => (
+            "set_worker_hold",
+            Some(worker.clone()),
+            WorkerOperation::Hold { worker, hold },
+        ),
+        FleetOperation::RecycleWorker { worker } => (
+            "recycle_worker",
+            Some(worker.clone()),
+            WorkerOperation::Recycle { worker },
+        ),
+        FleetOperation::ShutdownWorkers { workers, force } => {
+            let [worker] = <[String; 1]>::try_from(workers).map_err(|_| {
+                OperationError::Invalid(
+                    "shutdown_workers stops exactly one worker per operation".to_string(),
+                )
+            })?;
+            (
+                "shutdown_workers",
+                Some(worker.clone()),
+                WorkerOperation::Shutdown { worker, force },
+            )
+        }
+        // O5 runs the supervisor's async task_update on the hub's runtime.
+        FleetOperation::AssignTask { task_id, assignee } => {
+            return run_assign_task(
+                &cas_dir,
+                &task_id,
+                assignee.as_deref(),
+                expected,
+                &attribution,
+            )
+            .await;
+        }
+        other => {
+            return tokio::task::spawn_blocking(move || {
+                run_store_operation(&cas_dir, &session, other, expected, &attribution)
+            })
+            .await
+            .unwrap_or_else(|error| Err(OperationError::Failed(error.to_string())));
+        }
+    };
+    if let Some(worker) = worker {
+        let expected: WorkerExpected = serde_json::from_value(expected).map_err(|error| {
+            OperationError::Invalid(format!(
+                "expected must name the worker and the generation you saw: {error}"
+            ))
+        })?;
+        let (dir, name) = (cas_dir.clone(), session.clone());
+        tokio::task::spawn_blocking(move || {
+            fleet::check_worker_generation(&dir, &name, &worker, &expected)
+        })
+        .await
+        .unwrap_or_else(|error| Err(OperationError::Failed(error.to_string())))?;
+    }
+    let detail = fleet::run_worker_operation(&cas_dir, &session, operation).await?;
+    Ok(serde_json::json!({"kind": kind, "detail": detail}))
+}
+
+/// O1 and O2: operations that only touch the session's stores.
+fn run_store_operation(
+    cas_dir: &Path,
+    session: &str,
+    operation: FleetOperation,
+    expected: serde_json::Value,
+    attribution: &MessageAttribution,
+) -> Result<Value, fleet::OperationError> {
+    use crate::ops::fleet::{self, FocusEpic, OperationError};
+    match operation {
+        FleetOperation::RequestMerge { task_id } => {
+            let expected: fleet::RequestMergeExpected = serde_json::from_value(expected)
+                .map_err(|error| {
+                    OperationError::Invalid(format!(
+                        "expected must name the task's status and tip: {error}"
+                    ))
+                })?;
+            let notification_id =
+                fleet::request_merge(cas_dir, session, &task_id, &expected, attribution)?;
+            Ok(serde_json::json!({
+                "kind": "request_merge",
+                "task_id": task_id,
+                "notification_id": notification_id,
+            }))
+        }
+        FleetOperation::FocusEpic { epic_id, clear } => {
+            #[derive(Deserialize)]
+            struct Expected {
+                epic_id: Option<String>,
+            }
+            let expected: Expected = serde_json::from_value(expected).map_err(|error| {
+                OperationError::Invalid(format!(
+                    "expected must name the epic the session is focused on (or null): {error}"
+                ))
+            })?;
+            let current = fleet::pinned_epic(session);
+            if current != expected.epic_id {
+                return Err(OperationError::Stale(
+                    serde_json::json!({"epic_id": current}),
+                ));
+            }
+            let request = match (clear, epic_id.as_deref().map(str::trim)) {
+                (true, _) => FocusEpic::Clear,
+                (false, Some(epic_id)) if !epic_id.is_empty() => FocusEpic::Pin {
+                    epic_id,
+                    delivery_mode: None,
+                },
+                _ => {
+                    return Err(OperationError::Invalid(
+                        "focus_epic needs an epic_id or clear=true".to_string(),
+                    ));
+                }
+            };
+            let cas_root = cas_dir;
+            let text = fleet::focus_epic(cas_root, session, request)?;
+            let now = fleet::pinned_epic(session);
+            Ok(serde_json::json!({
+                "kind": "focus_epic",
+                "epic_id": now,
+                "prior_epic_id": current,
+                "detail": text,
+                // S3 (cas-31f0): Undo sends this as a new operation.
+                "inverse": fleet::focus_epic_inverse(current.as_deref(), now.as_deref()),
+            }))
+        }
+        FleetOperation::BestowCrown => fleet::bestow_crown(cas_dir, session),
+        worker => Err(OperationError::Failed(format!(
+            "{} is a worker operation, not a store operation",
+            worker.action()
+        ))),
+    }
+}
+
+/// O5 (S3, cas-31f0): the precondition names the task's `updated_at` and
+/// assignee as the operator saw them.
+async fn run_assign_task(
+    cas_dir: &Path,
+    task_id: &str,
+    assignee: Option<&str>,
+    expected: serde_json::Value,
+    attribution: &MessageAttribution,
+) -> Result<Value, fleet::OperationError> {
+    use crate::ops::fleet::{self, OperationError};
+    let expected: fleet::AssignTaskExpected = serde_json::from_value(expected).map_err(|error| {
+        OperationError::Invalid(format!(
+            "expected must name the task's updated_at and current assignee (or null): {error}"
+        ))
+    })?;
+    fleet::assign_task(cas_dir, task_id, assignee, &expected, attribution).await
 }

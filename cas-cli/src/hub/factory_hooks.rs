@@ -1,13 +1,15 @@
-//! Factory services consumed by the hub. The application binds them at compile time.
+//! Application services consumed by the hub. The application binds them at compile time.
 use std::io;
 use std::path::{Path, PathBuf};
 
 use cas_mux::SupervisorCli;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 
 use super::factory_wire::{
-    Birth, EndedSession, ModelList, SessionInfo, SessionMetadata, SupervisorCommand,
-    SupervisorCommandPhase,
+    Birth, EndedSession, MessageAttribution, ModelList, SessionInfo, SessionMetadata,
+    SupervisorCommand, SupervisorCommandPhase,
 };
 
 pub(crate) struct Application;
@@ -88,4 +90,87 @@ pub(crate) trait TestSessionManager {
     fn remove_metadata(&self, name: &str) -> io::Result<()>;
     fn find_session(&self, name: Option<&str>) -> io::Result<Option<SessionInfo>>;
     fn list_sessions_read_only(&self) -> io::Result<Vec<SessionInfo>>;
+}
+
+pub(crate) trait HubOpsHooks {
+    async fn run_fleet_operation(
+        cas_dir: PathBuf,
+        session: String,
+        operation: FleetOperation,
+        expected: Value,
+        attribution: MessageAttribution,
+    ) -> anyhow::Result<Value, FleetOperationError>;
+
+    fn enqueue_supervisor_receipt(
+        cas_dir: &Path,
+        session: &str,
+        text: &str,
+        summary: &str,
+        in_reply_to: Option<i64>,
+        attribution: &MessageAttribution,
+    ) -> anyhow::Result<cas_store::EnqueueOutcome>;
+
+    #[cfg(test)]
+    fn request_merge_text(
+        task_id: &str,
+        title: &str,
+        branch: Option<&str>,
+        tip: Option<&str>,
+    ) -> String;
+
+    #[cfg(test)]
+    fn pinned_epic(session: &str) -> Option<String>;
+}
+
+pub(crate) trait HubBridgeHooks {
+    type SessionStatus: Serialize + Send;
+
+    fn session_project_root(name: &str) -> anyhow::Result<PathBuf>;
+    fn session_status(name: &str) -> anyhow::Result<Self::SessionStatus>;
+}
+
+pub(crate) enum FleetOperationError {
+    Stale(Value),
+    NotFound(String),
+    Invalid(String),
+    Failed(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum FleetOperation {
+    /// O1: ask the session's supervisor to merge an awaiting-merge task.
+    RequestMerge { task_id: String },
+    /// O2: pin the session to an epic, or clear the pin.
+    FocusEpic {
+        #[serde(default)]
+        epic_id: Option<String>,
+        #[serde(default)]
+        clear: bool,
+    },
+    /// O3: add 1-4 workers, optionally starting one on a ready task.
+    SpawnWorkers {
+        count: u8,
+        #[serde(default)]
+        task_id: Option<String>,
+    },
+    /// O4: pause (hold) or resume (release) a worker.
+    SetWorkerHold { worker: String, hold: bool },
+    /// O6: restart a worker in place; it loses its in-flight context.
+    RecycleWorker { worker: String },
+    /// O7: stop a worker. One worker per operation, so `expected` names it.
+    ShutdownWorkers {
+        workers: Vec<String>,
+        #[serde(default)]
+        force: bool,
+    },
+    /// O5: assign a task to a worker, or unassign it (null), through the
+    /// supervisor's task_update (S3, cas-31f0).
+    AssignTask {
+        task_id: String,
+        #[serde(default)]
+        assignee: Option<String>,
+    },
+    /// O8: hand the project crown to this session's supervisor.
+    BestowCrown,
 }

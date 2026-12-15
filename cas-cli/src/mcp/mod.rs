@@ -43,6 +43,7 @@
 //! `cas_maintenance_run` to trigger immediate maintenance.
 
 pub(crate) mod daemon;
+mod peer_mailbox;
 mod server;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub(crate) use server::memory::configure_allocator as configure_serve_allocator;

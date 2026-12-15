@@ -825,7 +825,7 @@ impl OpsFixture {
             .unwrap();
     }
 
-    fn add_open_epic(&self) {
+    pub(super) fn add_open_epic(&self) {
         let mut epic = cas_types::Task::new("cas-ops-epic".to_string(), "Ops epic".to_string());
         epic.task_type = cas_types::TaskType::Epic;
         crate::store::open_task_store(&self.cas_dir).unwrap().add(&epic).unwrap();

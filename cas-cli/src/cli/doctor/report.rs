@@ -603,7 +603,7 @@ fn collapse_findings<'a>(section: &[&'a Check]) -> Vec<(&'a Check, usize)> {
 
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-fn render_report_plain(
+pub(super) fn render_report_plain(
     checks: &[Check],
     timings: &[CheckTiming],
     phases: &[Phase],

@@ -1,6 +1,6 @@
 //! Read-only guidance inventory against effective MCP registrations (cas-1ad4d).
 
-use super::{Check, CheckStatus};
+use super::{Check, CheckStatus, user_skills::user_skill_scan_targets};
 use anyhow::{Context, Result};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags};
@@ -106,7 +106,7 @@ fn scan(cas_root: &Path) -> Result<BTreeSet<String>> {
             scan_files(&base.join(relative), &mut documents, &mut visited)?;
         }
     }
-    for (directory, _) in super::user_skill_scan_targets() {
+    for (directory, _) in user_skill_scan_targets() {
         scan_files(&directory, &mut documents, &mut visited)?;
     }
     // Builtin skill references and factory brief bodies are compiled into the binary.
@@ -467,7 +467,7 @@ mod tests {
             body,
             "doctor must preserve guidance"
         );
-        let json = super::super::serialize_checks(&[row], &[]);
+        let json = super::super::report::serialize_checks(&[row], &[]);
         assert_eq!(json[0]["group"], "config");
         assert!(
             json[0]["message"]

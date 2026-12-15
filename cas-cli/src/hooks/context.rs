@@ -1324,10 +1324,6 @@ mod tests {
         cas_root: &Path,
         catalog: std::collections::BTreeMap<String, Vec<String>>,
     ) {
-        use crate::hooks::integration::{
-            ProxySnapshotCache, ProxySnapshotState, proxy_config_fingerprint,
-        };
-
         let mut config = cmcp_core::config::Config::default();
         for name in catalog.keys() {
             config.add_server(
@@ -1343,36 +1339,9 @@ mod tests {
         config.save_to(&cas_root.join("proxy.toml")).unwrap();
         let merged =
             cmcp_core::config::Config::load_merged(Some(&cas_root.join("proxy.toml"))).unwrap();
-        let state = if merged.servers.is_empty() {
-            ProxySnapshotState::Empty
-        } else {
-            ProxySnapshotState::Ready
-        };
-        let generated_at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
-        let snapshot = ProxySnapshotCache {
-            schema_version: 1,
-            generation: "snapshot-test-1".to_string(),
-            generated_at_ms,
-            config_fingerprint: Some(proxy_config_fingerprint(&merged)),
-            state,
-            failure: None,
-            catalog,
-            health: cmcp_core::ProxyHealthSnapshot {
-                session_id: "proxy-1".to_string(),
-                generated_at_ms,
-                healthy: 0,
-                degraded: 0,
-                servers: Vec::new(),
-            },
-        };
-        std::fs::write(
-            cas_root.join("proxy_snapshot.json"),
-            serde_json::to_vec(&snapshot).unwrap(),
-        )
-        .unwrap();
+        crate::hooks::integration::host()
+            .write_proxy_snapshot_fixture(cas_root, &merged, catalog)
+            .unwrap();
     }
 
     fn add_scoped_host_memory(

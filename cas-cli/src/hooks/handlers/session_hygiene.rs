@@ -971,12 +971,7 @@ pub(crate) fn render_issues_target_banner() -> SessionStartBanner {
 /// Full + compact renderings of the orphan/stale-server banner (cas-b114).
 pub fn build_session_start_orphan_banner_sized(cas_root: &Path) -> Option<SessionStartBanner> {
     let retained = crate::worktree::retained::scan(cas_root);
-    let report = integration::scan_factory_orphans(
-        cas_root,
-        &live_factory_session_names(),
-        &live_worker_pgids(cas_root),
-        &std::collections::HashSet::new(),
-    );
+    let report = integration::host().scan_factory_orphans(cas_root);
     if report.is_empty() && !retained.needs_attention() {
         return None;
     }
@@ -996,7 +991,7 @@ pub fn build_session_start_orphan_banner_sized(cas_root: &Path) -> Option<Sessio
 /// SessionStart budget test (cas-b114) can drive a worst-case report.
 pub(crate) fn render_orphan_banner(report: &integration::OrphanReport) -> SessionStartBanner {
     let prefix = crate::harness_policy::own_tool_prefix();
-    let ports = report.squatted_ports();
+    let ports = &report.squatted_ports;
     let mut out = format!(
         "⚠ Leftovers from earlier sessions: {} orphan process(es) in worktrees, \
          {} stale server registration(s){}.\n",
@@ -1031,17 +1026,17 @@ pub(crate) fn render_orphan_banner(report: &integration::OrphanReport) -> Sessio
             format!(
                 "  [process] pid {} ({}) — {}\n",
                 p.pid,
-                p.comm,
-                p.disposition.label()
+                p.command,
+                p.disposition
             )
         })
         .chain(report.servers.iter().map(|s| {
             format!(
                 "  [server ] {} pid {} (session {}) — {}\n",
-                s.record.name,
-                s.record.pid,
-                s.record.factory_session.as_deref().unwrap_or("none"),
-                s.disposition.label()
+                s.name,
+                s.pid,
+                s.session.as_deref().unwrap_or("none"),
+                s.disposition
             )
         }))
         .collect();
@@ -1062,25 +1057,6 @@ pub(crate) fn render_orphan_banner(report: &integration::OrphanReport) -> Sessio
          Servers registered `shared` are left alone by design.\n"
     ));
     SessionStartBanner { full: out, compact }
-}
-
-fn live_factory_session_names() -> std::collections::HashSet<String> {
-    integration::SessionManager::new()
-        .list_sessions()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|session| session.is_running)
-        .map(|session| session.name)
-        .collect()
-}
-
-fn live_worker_pgids(cas_root: &Path) -> std::collections::HashSet<u32> {
-    integration::list_process_groups(cas_root)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(integration::process_group_is_live)
-        .map(|record| record.pgid)
-        .collect()
 }
 
 #[cfg(test)]
@@ -1820,7 +1796,7 @@ mod tests {
     /// as EADDRINUSE later.
     #[test]
     fn orphan_banner_names_dead_session_leftovers_and_never_kills() {
-        use cas_runtime::process_liveness::{pid_alive, read_pid_starttime};
+        use cas_runtime::process_liveness::pid_alive;
 
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -1829,30 +1805,10 @@ mod tests {
         // A registration owned by a session that is not running, whose process
         // is this test process (so it reads as genuinely live).
         let self_pid = std::process::id();
-        let record = integration::RegisteredServer {
-            id: "srv-banner".to_string(),
-            name: "vite".to_string(),
-            command: "npm run dev".to_string(),
-            cwd: cas_root.clone(),
-            pid: self_pid,
-            pgid: None,
-            process_group_scope: None,
-            pid_starttime: read_pid_starttime(self_pid),
-            expected_port: Some(5173),
-            owner_task: None,
-            owner_worker: None,
-            owner_agent_id: None,
-            factory_session: Some("session-that-died".to_string()),
-            shared: false,
-            cgroup: None,
-            log_path: None,
-            docker: None,
-            started_at: chrono::Utc::now(),
-            state: integration::ServerState::Running,
-            ended_at: None,
-            ended_detail: None,
-        };
-        integration::write_server_record(&cas_root, &record).unwrap();
+        let id = "srv-banner";
+        integration::host()
+            .register_orphan_server(&cas_root, id, "vite", self_pid, 5173, "session-that-died")
+            .unwrap();
 
         let banner = build_session_start_orphan_banner(&cas_root)
             .expect("leftover from a dead session must be surfaced");
@@ -1867,9 +1823,9 @@ mod tests {
         // Visibility only: the banner must not have signalled anything.
         assert!(pid_alive(self_pid), "building a banner must never kill");
         assert!(
-            integration::find_registered_server(&cas_root, &record.id)
-                .unwrap()
-                .is_some(),
+            integration::host()
+                .server_is_registered(&cas_root, id)
+                .unwrap(),
             "and must never clear records"
         );
     }

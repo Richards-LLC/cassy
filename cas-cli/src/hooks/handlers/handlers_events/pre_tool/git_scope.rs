@@ -397,14 +397,9 @@ pub(crate) fn worker_delivery_mode() -> cas_types::DeliveryMode {
     let Some(session) = std::env::var_os("CAS_FACTORY_SESSION") else {
         return cas_types::DeliveryMode::PushBranch;
     };
-    let session = session.to_string_lossy();
-    let data = std::fs::read_to_string(integration::metadata_path(&session)).ok();
-    data.and_then(|data| {
-        serde_json::from_str::<integration::SessionMetadata>(&data)
-            .ok()
-            .map(|metadata| metadata.delivery_mode)
-    })
-    .unwrap_or_default()
+    integration::host()
+        .session_delivery_mode(&session.to_string_lossy())
+        .unwrap_or_default()
 }
 
 /// cas-6db4: the delivery mode a factory worker's `git push origin` is judged

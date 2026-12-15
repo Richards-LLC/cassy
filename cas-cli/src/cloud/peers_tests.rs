@@ -169,7 +169,7 @@ fn render_peers_names_machine_session_focus_age_and_liveness() {
 
 #[test]
 fn cas_f707_cas_status_knows_its_own_session_and_does_not_list_it() {
-    let mut env = crate::test_support::TestEnvGuard::new();
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("CAS_SESSION_ID", "sup-self");
     let dir = tempfile::tempdir().unwrap();
     let self_id = cli_self_id(dir.path());
@@ -182,7 +182,7 @@ fn cas_f707_cas_status_knows_its_own_session_and_does_not_list_it() {
 
 #[test]
 fn cas_f707_cas_status_finds_its_agent_by_an_ancestor_pid_without_env() {
-    let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[
+    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
         ("CAS_SESSION_ID", None),
         ("CLAUDE_CODE_SESSION_ID", None),
     ]);

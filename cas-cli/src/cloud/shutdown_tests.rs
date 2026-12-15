@@ -1,7 +1,7 @@
 use super::*;
 use crate::cloud::CloudConfig;
 use crate::store::{init_cas_dir, open_agent_store};
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use wiremock::matchers::{method, path as http_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

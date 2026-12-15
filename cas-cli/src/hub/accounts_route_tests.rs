@@ -3,7 +3,7 @@ use super::*;
 use serde_json::{Value, json};
 
 async fn operation(kind: &str) {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let home = env.home().to_path_buf();
     env.set_current_dir(&home);
     let folder = home.join(".claude-disposable");
@@ -128,7 +128,7 @@ async fn set_default_persists_launch_selection() {
 
 #[tokio::test]
 async fn account_usage_check_rereads_native_limits_without_switching_or_a_model_turn() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let home = env.home().to_path_buf();
     env.set_current_dir(&home);
     let fixture = ops_fixture([Scope::MachineRead].into());

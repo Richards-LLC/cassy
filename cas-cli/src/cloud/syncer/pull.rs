@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 use chrono::{DateTime, Utc};
 
@@ -25,16 +25,46 @@ pub(crate) use scope::{
 };
 pub(crate) use tasks::{
     TaskLifecycleConflict, lifecycle_audit_note, merge_task_notes, parked_retarget_projection,
-    peer_park_projection, verify_live_parked_source,
+    peer_park_projection,
 };
 
 use scope::{
     project_ids_match, pull_scope_rejection, pull_wire_id, record_project_warning, row_origin_project,
 };
 use tasks::{
-    is_web_close_tombstone, reconcile_web_close, restore_task_proofs, select_owner_task_rows,
-    task_wire_is_owner, without_apply_clock,
+    is_web_close_tombstone, reconcile_web_close, select_owner_task_rows, task_wire_is_owner,
+    without_apply_clock,
 };
+
+#[derive(Default)]
+pub(crate) struct TaskProofs {
+    pub(crate) published: Vec<String>,
+    pub(crate) qa_receipts: Vec<String>,
+}
+
+/// Host integrations for pulling task evidence and verifying parked branches.
+pub(crate) trait PullHooks: Sync {
+    fn take_task_proofs(&self, _task: &mut Task) -> TaskProofs {
+        TaskProofs::default()
+    }
+
+    fn restore_task_qa(
+        &self,
+        _root: Option<&Path>,
+        _store: &dyn TaskStore,
+        _local: &Task,
+        _remote: &Task,
+        _receipts: &[String],
+    ) -> Result<(), CasError> {
+        Ok(())
+    }
+
+    fn verify_live_parked_source(&self, _root: &Path, _task: &Task) -> anyhow::Result<()> {
+        anyhow::bail!("No host verifier for the parked source")
+    }
+}
+
+impl PullHooks for () {}
 
 /// Path of the cloud sync pull endpoint.
 ///
@@ -695,11 +725,7 @@ impl CloudSyncer {
             };
             let trusted_provenance =
                 take_rendered_provenance(&mut remote_task.notes, rendered_from_provenance);
-            let trusted_proofs = crate::artifacts::proof::take_published_proof_notes(
-                &mut remote_task.notes,
-                &remote_task.id,
-            );
-            let qa_receipts = crate::qa_pass::sync::take(&mut remote_task.notes, &remote_task.id);
+            let proofs = self.pull_hooks.take_task_proofs(&mut remote_task);
             // cas-7a63: a row without its own origin cannot be attributed.
             // Its project scope field echoes the request, so stamping it (as
             // this code once did) gave a foreign legacy row the puller's
@@ -738,13 +764,12 @@ impl CloudSyncer {
             let mut task_proofs_restored = true;
             without_apply_clock(task_store, &remote_task.id, || {
                 if task_outcome.is_ok() {
-                    if let Err(error) = restore_task_proofs(
+                    if let Err(error) = self.restore_task_proofs(
                         self.push_cas_root.as_deref(),
                         task_store,
                         &remote_task,
                         incoming_is_owner,
-                        &trusted_proofs,
-                        &qa_receipts,
+                        &proofs,
                     ) {
                         task_proofs_restored = false;
                         // A rejected proof stays rejected without discarding other
@@ -1867,11 +1892,7 @@ impl CloudSyncer {
             };
             let trusted_provenance =
                 take_rendered_provenance(&mut remote_task.notes, rendered_from_provenance);
-            let trusted_proofs = crate::artifacts::proof::take_published_proof_notes(
-                &mut remote_task.notes,
-                &remote_task.id,
-            );
-            let qa_receipts = crate::qa_pass::sync::take(&mut remote_task.notes, &remote_task.id);
+            let proofs = self.pull_hooks.take_task_proofs(&mut remote_task);
             // cas-7a63: a row without its own origin cannot be attributed.
             // Its project scope field echoes the request, so stamping it (as
             // this code once did) gave a foreign legacy row the puller's
@@ -1902,13 +1923,12 @@ impl CloudSyncer {
             let mut task_proofs_restored = true;
             without_apply_clock(task_store, &remote_task.id, || {
                 if task_outcome.is_ok() {
-                    if let Err(error) = restore_task_proofs(
+                    if let Err(error) = self.restore_task_proofs(
                         self.push_cas_root.as_deref(),
                         task_store,
                         &remote_task,
                         incoming_is_owner,
-                        &trusted_proofs,
-                        &qa_receipts,
+                        &proofs,
                     ) {
                         task_proofs_restored = false;
                         // A rejected proof stays rejected without discarding other

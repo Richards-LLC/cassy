@@ -150,7 +150,7 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
 /// in-process [`AgentIdentitySource`](crate::server::AgentIdentitySource);
 /// this helper only keeps the registered row aligned with the factory launch
 /// contract so routing and session ownership can resolve it.
-pub(crate) fn parse_agent_role_hint(role: Option<&str>) -> Option<AgentRole> {
+pub fn parse_agent_role_hint(role: Option<&str>) -> Option<AgentRole> {
     role.and_then(|value| value.trim().parse().ok())
 }
 
@@ -167,7 +167,7 @@ fn apply_agent_role(agent: &mut Agent, role: AgentRole) {
 /// Only that pane's registered process or its MCP child may refresh a live
 /// identity. A replacement MCP under the same fingerprinted harness is valid;
 /// a disposable `codex exec` review under a different parent is not.
-pub(crate) fn ensure_factory_process_owner(
+pub fn ensure_factory_process_owner(
     store: &dyn crate::store::AgentStore,
     id: &str,
     incoming_pid: Option<u32>,

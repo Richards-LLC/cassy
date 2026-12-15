@@ -53,12 +53,12 @@ pub mod registration;
 
 pub use registration::register_session_start_agent;
 pub use registration::{
-    apply_factory_worker_metadata, register_with_role_reconciliation,
-    stamp_harness_parent_fingerprint,
+    apply_factory_worker_metadata, ensure_factory_process_owner, parse_agent_role_hint,
+    register_with_role_reconciliation, stamp_harness_parent_fingerprint,
 };
 pub(crate) use registration::{
-    WORKER_LAUNCH_SPEC, ensure_factory_process_owner, parse_agent_role_hint,
-    queue_stale_factory_worker_shutdown, recover_supervisor_verification_dispatches,
+    WORKER_LAUNCH_SPEC, queue_stale_factory_worker_shutdown,
+    recover_supervisor_verification_dispatches,
 };
 
 /// Longest the symbol index may go un-refreshed before the daemon stops waiting for an idle

@@ -84,7 +84,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParentState {
+pub enum ParentState {
     Alive,
     Reaped,
     Gone,

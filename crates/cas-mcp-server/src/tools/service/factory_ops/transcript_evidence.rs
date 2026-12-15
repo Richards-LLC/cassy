@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 ///
 /// Grok is intentionally NOT touched by this widening — see
 /// [`GROK_TRANSCRIPT_FRESH_WINDOW`].
-pub(crate) const TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(3 * 60);
+pub const TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(3 * 60);
 
 /// Grok's freshness window, held at the original 60s (cas-7e85: Grok is out
 /// of scope for this task — no repro evidence involved a Grok worker, and
@@ -40,14 +40,14 @@ pub(crate) const TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(3 * 60)
 /// SEPARATE constant from `TRANSCRIPT_FRESH_WINDOW` rather than a shared
 /// one, precisely so a future widening of Claude's window can't silently
 /// drag Grok's along with it again.
-pub(crate) const GROK_TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(60);
+pub const GROK_TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(60);
 
 /// Codex workers routinely sit mid-inference for several minutes without a
 /// Cassy tool call (and sometimes without a rollout append). A 60 s transcript
 /// window false-flags them Starved; prefer a longer harness-specific window
 /// (cas-c655 / 2026-07-21 bug report). Worktree + CPU activity still override
 /// Starved even inside this window when the transcript is missing entirely.
-pub(crate) const CODEX_TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(5 * 60);
+pub const CODEX_TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 /// Number of trailing JSONL lines inspected for the crash-screen signature.
 ///
@@ -58,7 +58,7 @@ pub(crate) const CODEX_TRANSCRIPT_FRESH_WINDOW: Duration = Duration::from_secs(5
 /// detection window. 200 lines comfortably covers roughly the last
 /// half-dozen tool-call cycles on a typical transcript while still
 /// bounding memory.
-pub(crate) const CRASH_SIGNATURE_TAIL_LINES: usize = 200;
+pub const CRASH_SIGNATURE_TAIL_LINES: usize = 200;
 
 /// React-Ink + Bun bundle signature bytes that leak into stdout when the CLI
 /// throws an unhandled rejection. A match on any of these inside the
@@ -89,7 +89,7 @@ const CRASH_SIGNATURE_NEEDLES: &[&str] = &[
 /// grace period (cas-c655); Claude was widened to 3 minutes (cas-7e85);
 /// Grok stays at the original 60s (cas-7e85: deliberately out of scope,
 /// see [`GROK_TRANSCRIPT_FRESH_WINDOW`]).
-pub(crate) fn activity_fresh_window(cli: cas_mux::SupervisorCli) -> Duration {
+pub fn activity_fresh_window(cli: cas_mux::SupervisorCli) -> Duration {
     match cli {
         cas_mux::SupervisorCli::Codex => CODEX_TRANSCRIPT_FRESH_WINDOW,
         // agy appends a step per finished model response or tool call, as
@@ -103,7 +103,7 @@ pub(crate) fn activity_fresh_window(cli: cas_mux::SupervisorCli) -> Duration {
 
 /// Measure transcript mtime-age. `None` means the file doesn't exist or the
 /// mtime could not be read — treated as "not fresh" by the classifier.
-pub(crate) fn transcript_mtime_age(path: &Path) -> Option<Duration> {
+pub fn transcript_mtime_age(path: &Path) -> Option<Duration> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta.modified().ok()?;
     SystemTime::now().duration_since(mtime).ok()
@@ -114,7 +114,7 @@ pub(crate) fn transcript_mtime_age(path: &Path) -> Option<Duration> {
 /// is a hard short-circuit — otherwise `VecDeque::with_capacity(0)` would
 /// grow unboundedly as every iteration hits `ring.len() == 0` (a no-op
 /// `pop_front` on empty, then `push_back`). cas-4513 P2 correctness catch.
-pub(crate) fn collect_tail_lines<R: Read>(reader: R, n: usize) -> Vec<String> {
+pub fn collect_tail_lines<R: Read>(reader: R, n: usize) -> Vec<String> {
     if n == 0 {
         return Vec::new();
     }
@@ -134,7 +134,7 @@ pub(crate) fn collect_tail_lines<R: Read>(reader: R, n: usize) -> Vec<String> {
 /// `std::io::Cursor<Vec<u8>>` without touching the filesystem. Large
 /// transcripts (thousands of lines) are fine — we only retain a bounded tail
 /// window in memory.
-pub(crate) fn has_crash_signature<R: Read>(reader: R, tail_lines: usize) -> bool {
+pub fn has_crash_signature<R: Read>(reader: R, tail_lines: usize) -> bool {
     let tail = collect_tail_lines(reader, tail_lines);
     tail.iter().any(|l| {
         CRASH_SIGNATURE_NEEDLES
@@ -146,7 +146,7 @@ pub(crate) fn has_crash_signature<R: Read>(reader: R, tail_lines: usize) -> bool
 /// Convenience wrapper that opens `path` and runs [`has_crash_signature`].
 /// Missing or unreadable files read as "no signature" — the classifier then
 /// treats the absence as Alive/Starved based on pid + mtime alone.
-pub(crate) fn transcript_has_crash_signature(path: &Path, tail_lines: usize) -> bool {
+pub fn transcript_has_crash_signature(path: &Path, tail_lines: usize) -> bool {
     cas_store::lane_guard::note_blocking_call(cas_store::lane_guard::BlockingKind::Transcript, "transcript crash signature");
     match std::fs::File::open(path) {
         Ok(f) => has_crash_signature(f, tail_lines),
@@ -158,7 +158,7 @@ pub(crate) fn transcript_has_crash_signature(path: &Path, tail_lines: usize) -> 
 /// tool call (cas-7e85). Mirrors [`CRASH_SIGNATURE_TAIL_LINES`]'s reasoning:
 /// a single long assistant reply, or a burst of parallel tool calls, can
 /// push the still-open call out of a smaller window.
-pub(crate) const IN_FLIGHT_TAIL_LINES: usize = 200;
+pub const IN_FLIGHT_TAIL_LINES: usize = 200;
 
 /// True when the trailing window of `reader`'s JSONL transcript contains a
 /// tool/function call that has been requested but not yet completed — a
@@ -209,7 +209,7 @@ pub(crate) const IN_FLIGHT_TAIL_LINES: usize = 200;
 ///   different — see the module doc). Always returns `false`, deferring
 ///   entirely to the existing `signals.json`/mtime-based freshness check.
 /// - **agy**: counted from recorded transcripts ([`agy_has_pending_tool_call`]).
-pub(crate) fn has_in_flight_tool_call<R: Read>(
+pub fn has_in_flight_tool_call<R: Read>(
     reader: R,
     cli: cas_mux::SupervisorCli,
     tail_lines: usize,
@@ -394,7 +394,7 @@ fn grok_activity_age(updates_jsonl_path: &Path) -> Option<Duration> {
 /// transcript-freshness primitive `is-wedged`/the director's stall gate
 /// already trust, instead of a second ad-hoc mtime read that would drift
 /// out of sync with Grok's `signals.json` preference.
-pub(crate) fn effective_transcript_age(
+pub fn effective_transcript_age(
     path: &Path,
     cli: cas_mux::SupervisorCli,
 ) -> Option<Duration> {
@@ -416,7 +416,7 @@ pub(crate) fn effective_transcript_age(
 /// isn't a classification those harnesses support today; a stalled/crashed
 /// worker still correctly falls into `Starved`/`Dead`/`Unverified` via the
 /// other signals.
-pub(crate) fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
+pub fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
     match cli {
         cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Codex => false,
         // cas-7296 owns OpenCode crash evidence.
@@ -427,7 +427,7 @@ pub(crate) fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli
     }
 }
 
-pub(crate) fn read_last_lines(path: &Path, tail: usize) -> Result<Vec<String>> {
+pub fn read_last_lines(path: &Path, tail: usize) -> Result<Vec<String>> {
     cas_store::lane_guard::note_blocking_call(cas_store::lane_guard::BlockingKind::Transcript, "transcript tail");
     let f = std::fs::File::open(path)?;
     // cas-4513 correctness P2: delegates to the shared helper which

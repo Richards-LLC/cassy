@@ -1,6 +1,6 @@
 //! Explicit recovery of a dead worker's exact committed work. Publishing uses
 //! the authenticated successor's own ref and the normal private Git guard.
-use std::{path::{Path, PathBuf}, time::Duration};
+use std::{any::Any, path::{Path, PathBuf}, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use cas_types::{Agent, AgentRole, AgentStatus, ClaimResult, TaskLease};
@@ -11,11 +11,13 @@ use crate::bounded_process::{Command, Deadline, run_command};
 use crate::host::Application;
 use crate::worker_task_queue::WorkflowContext;
 
-type Core = crate::mcp::CasCore;
-
 pub trait RecoveryHooks {
     fn repo_root(&self, root: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;
     fn install_worker_pre_commit_hook(&self, path: &Path) -> Result<()>;
+    /// The application's own core behind `core`, which binds the caller's
+    /// supervisor authority and cached stores; `None` for any other value, so
+    /// recovery never trusts a caller-built context.
+    fn recovery_context<'a>(&self, core: &'a dyn Any) -> Option<&'a dyn WorkflowContext>;
 }
 
 #[derive(Deserialize)]
@@ -115,7 +117,7 @@ impl Git<'_> {
     }
 }
 
-fn ensure_dead(core: &Core, prior: &str) -> Result<()> {
+fn ensure_dead(core: &dyn WorkflowContext, prior: &str) -> Result<()> {
     let agents = core.agents()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let rows = agents.list(None)?;
@@ -177,7 +179,12 @@ impl Drop for RecoveryLease {
     }
 }
 
-pub fn recover(core: &Core, task_id: &str, payload: &str) -> Result<Receipt> {
+/// `core` is the application's core (`CasCore`); the host resolves the
+/// caller's authority from it.
+pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> {
+    let core = Application
+        .recovery_context(core)
+        .context("branch recovery requires the application's own core")?;
     let actor = core.supervisor()
         .ok_or_else(|| anyhow::anyhow!("recover_branch requires a live registered supervisor"))?;
     if payload.len() > 16 * 1024 {

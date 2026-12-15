@@ -1,4 +1,5 @@
 //! Bind worker and supervisor workflows to the live application.
+use std::any::Any;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,11 +18,10 @@ use crate::mcp::tools::core::task::{
 use crate::mcp::tools::service::{close_continuation, factory_ops};
 use crate::ops::workflow_host::Host;
 use crate::supervisor_auto_clear::{AutoClearHooks, ContextOccupancy};
-use crate::supervisor_branch_recovery::RecoveryHooks;
 use crate::supervisor_continuity::ContinuityHooks;
 use crate::supervisor_notices::NoticeHooks;
 use crate::ui::factory::{OperatorReplyPayload, OperatorTurnKind};
-use crate::worker_lifecycle::{Application, WorkerHooks};
+use crate::worker_lifecycle::WorkerHooks;
 use crate::worker_task_queue::{
     QueueHooks, QueueStartPrincipal, QueuedStart, WorkerQueue, WorkflowContext,
 };
@@ -175,7 +175,7 @@ impl CasCore {
     }
 }
 
-impl RecoveryHooks for Application {
+impl cas_delivery::supervisor_branch_recovery::RecoveryHooks for crate::ops::delivery_host::Host {
     fn repo_root(&self, root: &Path, target: &WorkTarget) -> anyhow::Result<PathBuf> {
         repo_context::resolve_repo_context(root, target)
             .map(|context| context.repo_root)
@@ -186,6 +186,10 @@ impl RecoveryHooks for Application {
         crate::ui::factory::daemon::runtime::teams::TeamsManager::install_worker_pre_commit_hook(
             path,
         )
+    }
+
+    fn recovery_context<'a>(&self, core: &'a dyn Any) -> Option<&'a dyn WorkflowContext> {
+        core.downcast_ref::<CasCore>().map(|core| core as &dyn WorkflowContext)
     }
 }
 

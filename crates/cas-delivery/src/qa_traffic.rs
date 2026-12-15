@@ -6,6 +6,7 @@
 //! registry. Only the traffic blocks, `updated` and the header change; every
 //! other line of the hand-curated YAML is kept byte for byte.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
@@ -16,25 +17,16 @@ use crate::host::Application;
 use crate::qa_registry::Registry;
 
 pub trait TrafficHooks {
-    type Ledger: Default;
+    /// Per-journey counted actions in the `window_days` days ending at
+    /// `today`, summed across every device in `ledger`: the application's
+    /// usage ledger, as the caller passed it to [`report`].
     fn journey_totals(
         &self,
-        ledger: &Self::Ledger,
+        ledger: &dyn Any,
         today: NaiveDate,
         window_days: u32,
     ) -> BTreeMap<String, u64>;
-
-    #[cfg(test)]
-    fn record_usage(
-        &self,
-        ledger: &mut Self::Ledger,
-        device: &str,
-        day: &str,
-        counts: &[(&str, &str, u64)],
-    );
 }
-
-type UsageLedger = <Application as TrafficHooks>::Ledger;
 
 pub const SOURCE: &str = "Commander usage counter";
 
@@ -74,7 +66,8 @@ impl TrafficReport {
     }
 }
 
-pub fn report(registry: &Registry, ledger: &UsageLedger, today: NaiveDate, window_days: u32) -> TrafficReport {
+/// `ledger` is the application's usage ledger; only the host reads it.
+pub fn report(registry: &Registry, ledger: &dyn Any, today: NaiveDate, window_days: u32) -> TrafficReport {
     let mut totals = Application.journey_totals(ledger, today, window_days);
     let live: Vec<_> = registry.journeys.iter().filter(|j| j.status == "live").collect();
     let counts: Vec<u64> = live.iter().map(|j| totals.remove(&j.id).unwrap_or(0)).collect();
@@ -159,31 +152,4 @@ pub fn apply(text: &str, report: &TrafficReport) -> Result<String> {
     written.push('\n');
     crate::qa_registry::parse(&written).context("the rewritten registry no longer parses")?;
     Ok(written)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shares_rank_journeys_and_write_only_traffic_lines() {
-        let text = "version: 1\nupdated: '2026-10-21'\njourneys:\n- id: HUB-J1\n  name: Pair\n  status: live\n  traffic:\n    share_pct: null\n    basis: 'Accepted debt: not instrumented.'\n  spec: a.ts\n- id: HUB-J5\n  name: Reply\n  status: live\n  # kept comment\n  traffic: {share_pct: null}\n- id: OLD\n  status: dead\n  status_reason: gone\n";
-        let registry = crate::qa_registry::parse(text).unwrap();
-        let mut ledger = UsageLedger::default();
-        Application.record_usage(&mut ledger, "a", "2026-10-26", &[("reply.typed", "HUB-J5", 3), ("pair.code", "HUB-J1", 1)]);
-        Application.record_usage(&mut ledger, "b", "2026-10-26", &[("reply.typed", "HUB-J5", 4), ("other.thing", "HUB-J99", 2)]);
-        let today = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
-        let report = report(&registry, &ledger, today, 30);
-        assert_eq!(report.actions, 8);
-        assert_eq!(report.journeys.iter().map(|j| (j.id.as_str(), j.share_pct)).collect::<Vec<_>>(), vec![("HUB-J5", 87.5), ("HUB-J1", 12.5)]);
-        assert_eq!(report.unregistered.get("HUB-J99"), Some(&2));
-        let written = apply(text, &report).unwrap();
-        assert!(written.contains("updated: '2026-10-26'\ntraffic_snapshot: {as_of: '2026-10-26', window_days: 30, actions: 8, source: Commander usage counter}\n"));
-        assert!(written.contains("  traffic:\n    share_pct: 12.5\n    basis: 1 of 8 counted Commander actions in the 30 days to 2026-10-26\n    source: Commander usage counter\n  spec: a.ts\n"));
-        assert!(written.contains("  # kept comment\n  traffic:\n    share_pct: 87.5\n"));
-        let rewritten = crate::qa_registry::parse(&written).unwrap();
-        assert!(rewritten.traffic_snapshot.is_some());
-        let empty = super::report(&registry, &UsageLedger::default(), today, 30);
-        assert!(apply(text, &empty).is_err());
-    }
 }

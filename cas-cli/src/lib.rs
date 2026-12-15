@@ -228,6 +228,8 @@ pub use ops::{ensure_delivery_host_installed, install_factory_ops_host, install_
 #[cfg(test)]
 mod delivery_app_tests {
     pub(crate) mod project_hold;
+    mod qa_seed;
+    mod qa_traffic;
 }
 
 /// Tests that drive `cas_workflow` through this application host.

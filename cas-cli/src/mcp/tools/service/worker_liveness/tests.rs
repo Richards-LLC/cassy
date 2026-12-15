@@ -278,7 +278,7 @@ fn claude_without_a_transcript_awaits_its_first_prompt_cas_5129() {
 #[test]
 fn worker_on_its_own_account_leaves_first_prompt_after_its_first_turn_gh_2555() {
     use super::super::factory_ops::{expire_worker_transcript_resolution, worker_liveness_for_agent};
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = tempfile::tempdir().unwrap();
     let account = tempfile::tempdir().unwrap();
     let project = account.path().join("projects/-fixture");
@@ -888,9 +888,9 @@ fn process_evidence_silent_background_child_ignores_harness_cpu() {
 #[cfg(target_os = "linux")]
 #[test]
 fn advancing_child_logs_prevent_false_recovery_cas_8a87() {
-    use crate::ui::factory::{daemon::runtime::progress_watchdog, run_worker_health_probe, WorkerHealthRequest};
+    use crate::mcp::daemon::FactoryTestHost;
     use cas_types::{Agent, AgentRole, Task, TaskStatus};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     const SESSION: &str = "child-progress-cas-8a87";
     env.set("CAS_FACTORY_SESSION", SESSION);
     let repo = tempfile::tempdir().unwrap();
@@ -921,8 +921,10 @@ fn advancing_child_logs_prevent_false_recovery_cas_8a87() {
     std::fs::File::open(&rollout).unwrap().set_modified(cold.into()).unwrap();
     let owner = tree.agent.clone();
     let status = |at| super::super::factory_ops::worker_liveness_for_agent(&root, &owner, at, 300);
+    let sweep = |at| FactoryTestHost::sweep_progress_watchdog(&root, SESSION, at);
+    let confirm_health = |at| FactoryTestHost::worker_health_confirmed(&root, &owner.name, &task.id, at);
     assert_eq!(status(now).state, Liveness::Stalled); // Cold sample never proves progress.
-    progress_watchdog::sweep(&root, SESSION, now);
+    sweep(now);
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     for minutes in [44, 88, 132] {
         tree.work("write");
@@ -932,26 +934,24 @@ fn advancing_child_logs_prevent_false_recovery_cas_8a87() {
         assert_eq!(got.state, Liveness::Executing, "{}", got.detail());
         // A second consumer must not steal the first consumer's progress delta.
         assert_eq!(status(at).state, Liveness::Executing);
-        let request = WorkerHealthRequest { worker: tree.agent.name.clone(), task: task.id.clone(), threshold_secs: 300, delay_secs: 5, requested_at: at };
-        assert!(!run_worker_health_probe(Some(&root), &request).confirmed);
-        progress_watchdog::sweep(&root, SESSION, at);
+        assert!(!confirm_health(at));
+        sweep(at);
     }
     assert!(queue.peek_all(50).unwrap().is_empty());
     let silent = now + chrono::Duration::minutes(138);
     assert_eq!(status(silent).state, Liveness::Stalled);
-    let request = WorkerHealthRequest { worker: tree.agent.name.clone(), task: task.id.clone(), threshold_secs: 300, delay_secs: 5, requested_at: silent };
-    assert!(run_worker_health_probe(Some(&root), &request).confirmed, "a sleeping descendant cannot suppress recovery forever");
+    assert!(confirm_health(silent), "a sleeping descendant cannot suppress recovery forever");
     // Neither a new session nor a reused root PID may borrow cached progress.
     tree.work("write");
     assert_eq!(status(silent).state, Liveness::Executing);
-    progress_watchdog::sweep(&root, SESSION, silent);
+    sweep(silent);
     let mut foreign = tree.agent.clone();
     foreign.factory_session = Some("another-session".into());
     assert_eq!(super::super::factory_ops::worker_liveness_for_agent(&root, &foreign, silent, 300).state, Liveness::Stalled);
     foreign.pid_starttime = Some(0);
     assert_ne!(super::super::factory_ops::worker_liveness_for_agent(&root, &foreign, silent, 300).state, Liveness::Executing);
     for minutes in [184, 229] {
-        progress_watchdog::sweep(&root, SESSION, now + chrono::Duration::minutes(minutes));
+        sweep(now + chrono::Duration::minutes(minutes));
     }
     let rows = queue.peek_all(50).unwrap();
     assert_eq!(rows.iter().filter(|row| row.target == "supervisor").count(), 2);

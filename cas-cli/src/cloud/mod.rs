@@ -23,8 +23,12 @@
 use std::path::Path;
 
 pub use cas_cloud::*;
-
-/// Cloud sync with Cassy's task proof, QA receipt and parked-delivery hooks.
+/// Cloud sync wrapper installing Cassy's task proof, QA receipt and parked-delivery hooks.
+///
+/// Wraps [`cas_cloud::CloudSyncer`] via [`std::ops::Deref`] so instance method calls
+/// (`syncer.is_available()`, `syncer.sync(...)`, etc.) resolve automatically. Downstream code
+/// referencing associated function paths (such as `CloudSyncer::is_available`) should migrate
+/// to closures (`|syncer| syncer.is_available()`) or `cas_cloud::CloudSyncer::<method>`.
 pub struct CloudSyncer(pub(crate) cas_cloud::CloudSyncer);
 
 impl std::ops::Deref for CloudSyncer {

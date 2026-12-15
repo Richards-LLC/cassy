@@ -88,7 +88,6 @@ impl CloudSyncer {
     pub fn new(queue: Arc<SyncQueue>, cloud_config: CloudConfig, config: CloudSyncerConfig) -> Self {
         Self(cas_cloud::CloudSyncer::new_with_pull_hooks(queue, cloud_config, config, None, &CliPullHooks))
     }
-
     /// Pin personal pushes to the project that owns the queue and config.
     pub fn new_for_project(
         queue: Arc<SyncQueue>,

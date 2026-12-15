@@ -8,7 +8,7 @@ use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{OriginalUri, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -48,7 +48,7 @@ mod dismissed_sessions;
 mod launch_timing;
 #[path = "theme_routes.rs"]
 mod theme_routes;
-mod commander_assets;
+mod artifact_views;
 mod device_auth;
 mod launch;
 mod operations;
@@ -59,11 +59,7 @@ mod machine_protocol_tests;
 #[cfg(test)]
 mod upstream_unavailable_tests;
 
-use commander_assets::{
-    commander_brand_routes, commander_chunk, commander_favicon, commander_index, commander_javascript,
-    commander_stylesheet,
-};
-pub(crate) use commander_assets::commander_capture_asset;
+use artifact_views::{artifact_view_url, visual_page, visual_page_ticket};
 use device_auth::{
     LeaseRefusal, account_challenge, account_enrollment, acquire_lease, grant_own_scopes,
     installation_abort, installation_commit, installation_inventory, installation_protocol,
@@ -399,6 +395,172 @@ async fn connection_evidence(
         response.headers_mut().insert("access-control-expose-headers", HeaderValue::from_str(&expose).expect("fixed header extension"));
     }
     response
+}
+
+fn commander_asset(bytes: &'static [u8], content_type: &'static str) -> Response {
+    let mut response = Response::new(Body::from(bytes));
+    response
+        .headers_mut()
+        .insert("content-type", HeaderValue::from_static(content_type));
+    response.headers_mut().insert(
+        "cache-control",
+        HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+    );
+    response
+}
+
+const COMMANDER_CHUNKS: &[(&str, &[u8])] =
+    include!(concat!(env!("OUT_DIR"), "/commander_chunks.rs"));
+
+/// cas-5c55: the theme specimen page, built into `dist/` by `vite.specimen.config.ts`.
+/// `None` when this binary was built from a `dist/` that predates it.
+const COMMANDER_THEME_SPECIMEN: Option<&[u8]> =
+    include!(concat!(env!("OUT_DIR"), "/commander_theme_specimen.rs"));
+
+/// cas-5c55: the files the headless capture renderer serves from its loopback
+/// listener, by name under `/commander/`: the specimen page, its chunks and the
+/// two font files. Embedded bytes only; nothing is read from disk.
+pub(crate) fn commander_capture_asset(name: &str) -> Option<(&'static [u8], &'static str)> {
+    if name == "theme-specimen.html" {
+        return COMMANDER_THEME_SPECIMEN.map(|bytes| (bytes, "text/html; charset=utf-8"));
+    }
+    if let Some(mime) = super::chunk_assets::content_type(name) {
+        return COMMANDER_CHUNKS.iter().find(|(asset, _)| *asset == name).map(|(_, bytes)| (*bytes, mime));
+    }
+    COMMANDER_BRAND_ASSETS
+        .iter()
+        .find(|(path, _, _)| path.strip_prefix("/commander/") == Some(name))
+        .map(|&(_, bytes, content_type)| (bytes, content_type))
+}
+
+async fn commander_chunk(OriginalUri(uri): OriginalUri) -> Response {
+    // Use the original, encoded path: Path<String> would decode forbidden `%`
+    // sequences before validation. Never consult the filesystem at runtime.
+    let Some(name) = uri.path().strip_prefix("/commander/") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // cas-ffab: the specimen is embedded dist like the chunks, and the candidate
+    // build's web check fetches every dist file from the hub.
+    if name == "theme-specimen.html" {
+        return match commander_capture_asset(name) {
+            Some((bytes, mime)) => commander_asset(bytes, mime),
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
+    }
+    let Some(mime) = super::chunk_assets::content_type(name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some((_, bytes)) = COMMANDER_CHUNKS.iter().find(|(asset, _)| *asset == name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = commander_asset(bytes, mime);
+    response.headers_mut().insert(
+        "cache-control",
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    response
+}
+
+async fn commander_index() -> Response {
+    commander_asset(
+        include_bytes!("../../../hub-web/dist/index.html"),
+        "text/html; charset=utf-8",
+    )
+}
+
+async fn commander_javascript() -> Response {
+    commander_asset(
+        include_bytes!("../../../hub-web/dist/app.js"),
+        "text/javascript; charset=utf-8",
+    )
+}
+
+async fn commander_stylesheet() -> Response {
+    commander_asset(
+        include_bytes!("../../../hub-web/dist/app.css"),
+        "text/css; charset=utf-8",
+    )
+}
+
+async fn commander_favicon() -> Response {
+    commander_asset(
+        include_bytes!("../../../hub-web/dist/favicon.svg"),
+        "image/svg+xml",
+    )
+}
+
+/// cas-8951: Cassy Cloud's PNG favicons, home-screen icons and web manifest;
+/// cas-eaa3: the shared token stylesheet Explorer vendors (cassy-tokens.css).
+/// `hub-web/scripts/render-brand-icons.mjs` renders the PNGs from favicon.svg.
+const COMMANDER_BRAND_ASSETS: &[(&str, &[u8], &str)] = &[
+    (
+        "/commander/favicon-16.png",
+        include_bytes!("../../../hub-web/dist/favicon-16.png"),
+        "image/png",
+    ),
+    (
+        "/commander/favicon-32.png",
+        include_bytes!("../../../hub-web/dist/favicon-32.png"),
+        "image/png",
+    ),
+    (
+        "/commander/apple-touch-icon.png",
+        include_bytes!("../../../hub-web/dist/apple-touch-icon.png"),
+        "image/png",
+    ),
+    (
+        "/commander/icon-192.png",
+        include_bytes!("../../../hub-web/dist/icon-192.png"),
+        "image/png",
+    ),
+    (
+        "/commander/icon-512.png",
+        include_bytes!("../../../hub-web/dist/icon-512.png"),
+        "image/png",
+    ),
+    (
+        "/commander/icon-maskable-192.png",
+        include_bytes!("../../../hub-web/dist/icon-maskable-192.png"),
+        "image/png",
+    ),
+    (
+        "/commander/icon-maskable-512.png",
+        include_bytes!("../../../hub-web/dist/icon-maskable-512.png"),
+        "image/png",
+    ),
+    (
+        "/commander/cassy-tokens.css",
+        include_bytes!("../../../hub-web/dist/cassy-tokens.css"),
+        "text/css; charset=utf-8",
+    ),
+    (
+        "/commander/manifest.webmanifest",
+        include_bytes!("../../../hub-web/dist/manifest.webmanifest"),
+        "application/manifest+json",
+    ),
+    // cas-4427: Commander's own UI and mono faces (hub-web/src/fonts.css), so
+    // every host renders Inter and JetBrains Mono rather than a fallback.
+    (
+        "/commander/inter.woff2",
+        include_bytes!("../../../hub-web/dist/inter.woff2"),
+        "font/woff2",
+    ),
+    (
+        "/commander/jetbrains-mono.woff2",
+        include_bytes!("../../../hub-web/dist/jetbrains-mono.woff2"),
+        "font/woff2",
+    ),
+];
+
+fn commander_brand_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    COMMANDER_BRAND_ASSETS
+        .iter()
+        .fold(Router::new(), |router, &(path, bytes, content_type)| {
+            router.route(
+                path,
+                get(move || async move { commander_asset(bytes, content_type) }),
+            )
+        })
 }
 
 /// cas-9b7d: the one reviewed cloud operator inbox API source in the hub's
@@ -1192,247 +1354,6 @@ async fn quality<R: SessionReadModel>(
         Ok(Err(_)) => with_cors(generic_not_found(), &headers),
         Err(error) => with_cors(internal_error(error.into()), &headers),
     }
-}
-
-/// A short-lived signed URL for viewing an artifact the session published
-/// (cassy#910), so a Commander report card can open the hosted copy. The
-/// machine asks Cloud with its own credentials: the browser never holds a
-/// Cloud token, and the URL it gets points at the blob store's own origin.
-/// Only a record Cloud committed has one; the reply says why otherwise.
-async fn artifact_view_url<R: SessionReadModel>(
-    State(state): State<HubState<R>>,
-    Path((session, artifact)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Response {
-    let uri = format!("/v1/sessions/{session}/artifacts/{artifact}/url");
-    if let Err(error) = authorize(
-        &state,
-        HubAction::SessionRead,
-        Scope::SessionRead,
-        &headers,
-        "GET",
-        &uri,
-    ) {
-        // With CORS, so Commander reads a refused pairing as a refusal, not as
-        // an unreachable machine (cas-e503).
-        return with_cors(unauthorized_for(&error), &headers);
-    }
-    let outcome = tokio::task::spawn_blocking(move || {
-        let session = crate::bridge::server::session::resolve_session_by_name(&session)?;
-        let root =
-            crate::bridge::server::session::cas_root_for_session_with_fallback(&session, None)?;
-        let store = cas_store::SqliteArtifactStore::open(&root)?;
-        let client = crate::artifacts::cloud_client(&root);
-        Ok::<_, anyhow::Error>(crate::artifacts::signed_view(
-            &store,
-            client.as_ref(),
-            &artifact,
-        ))
-    })
-    .await;
-    // Every answer carries CORS, so Commander reads a missing session or an
-    // internal error as an answer rather than as an unreachable machine
-    // (cas-e503).
-    let response = match outcome {
-        Err(error) => internal_error(error.into()),
-        Ok(Err(_)) => generic_not_found(),
-        Ok(Ok(Ok(signed))) => Json(serde_json::json!({
-            "artifact_id": signed.artifact.id,
-            "cloud_artifact_id": signed.view.artifact_id,
-            "url": signed.view.url,
-            "expires_at": signed.view.expires_at,
-            "name": signed.view.name.unwrap_or(signed.artifact.name),
-            "mime": signed.view.mime.unwrap_or(signed.artifact.mime),
-            "size_bytes": signed.view.size_bytes.unwrap_or(signed.artifact.size_bytes),
-        }))
-        .into_response(),
-        Ok(Ok(Err(error))) => artifact_view_error(error),
-    };
-    let mut response = with_cors(response, &headers);
-    // The URL is a short-lived capability: never cache the answer.
-    response
-        .headers_mut()
-        .insert("cache-control", HeaderValue::from_static("no-store"));
-    response
-}
-
-/// Mint a ticket that opens one HTML page attached to the session's thread,
-/// framed only by the minting device's Commander origin (cas-3aff). The page
-/// is served by [`visual_page`]; an iframe or tab can't send DPoP, so the
-/// ticket is the capability. The shared artifact path refuses, before any
-/// fetch, a page that isn't committed HTML in this session's thread.
-async fn visual_page_ticket<R: SessionReadModel>(
-    State(state): State<HubState<R>>,
-    Path((session, artifact)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Response {
-    use super::visual_pages::PAGE_MIME_ALLOWLIST;
-    let uri = format!("/v1/sessions/{session}/artifacts/{artifact}/page");
-    let context = match authorize(
-        &state,
-        HubAction::SessionRead,
-        Scope::SessionRead,
-        &headers,
-        "POST",
-        &uri,
-    ) {
-        Ok(Some(context)) => context,
-        // A page needs a paired device's live context to recheck per fetch.
-        Ok(None) => return with_cors(unauthorized(), &headers),
-        Err(error) => return with_cors(unauthorized_for(&error), &headers),
-    };
-    if let Err(refused) = super::artifact_proxy::issue_session_artifact_ticket(
-        &state,
-        &context,
-        &session,
-        &artifact,
-        PAGE_MIME_ALLOWLIST,
-    )
-    .await
-    {
-        return with_cors(refused, &headers);
-    }
-    let (ticket, expires) = state
-        .pages
-        .issue(&session, &artifact, &context, Instant::now());
-    let expires_at = chrono::Utc::now()
-        + chrono::Duration::from_std(expires.saturating_duration_since(Instant::now()))
-            .unwrap_or_default();
-    let url = format!("/v1/pages/{ticket}/{}", urlencoding::encode(&artifact));
-    let mut response = with_cors(
-        Json(serde_json::json!({
-            "artifact_id": artifact,
-            "url": url,
-            "expires_at": expires_at.to_rfc3339(),
-            "mime": "text/html",
-        }))
-        .into_response(),
-        &headers,
-    );
-    response
-        .headers_mut()
-        .insert("cache-control", HeaderValue::from_static("no-store"));
-    response
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct PageQuery {
-    theme: Option<String>,
-}
-
-/// Serve a visual reply page, or a passive asset it references by artifact
-/// id, under the sandbox policy (cas-3aff). Bytes come through the shared
-/// session artifact path with the minting device's context, rechecked live;
-/// every refusal keeps Commander's own strict policy.
-async fn visual_page<R: SessionReadModel>(
-    State(state): State<HubState<R>>,
-    Path((ticket, artifact)): Path<(String, String)>,
-    Query(query): Query<PageQuery>,
-    headers: HeaderMap,
-) -> Response {
-    use super::visual_pages::{
-        PAGE_MIME_ALLOWLIST, SUB_ASSET_MIME_ALLOWLIST, declare_scheme, page_csp, page_scheme,
-    };
-    let Some(held) = state.pages.resolve(&ticket, Instant::now()) else {
-        return generic_not_found();
-    };
-    let is_page = artifact == held.page;
-    let allowlist = if is_page {
-        PAGE_MIME_ALLOWLIST
-    } else {
-        SUB_ASSET_MIME_ALLOWLIST
-    };
-    let Ok(policy) = HeaderValue::from_str(&page_csp(&held.context.controller_origin)) else {
-        return generic_not_found();
-    };
-    let mut response = super::artifact_proxy::fetch_session_artifact(
-        &state,
-        held.context,
-        &held.session,
-        &artifact,
-        &headers,
-        allowlist,
-    )
-    .await;
-    // A page is navigated to, never read by script: no origin may read it.
-    response.headers_mut().remove("access-control-allow-origin");
-    if let Some(scheme) = query.theme.as_deref().and_then(page_scheme)
-        && response.status() == StatusCode::OK
-        && is_page
-        && !headers.contains_key("range")
-    {
-        response = declare_scheme(response, scheme).await;
-    }
-    if response.status().is_success() {
-        let svg = response.headers().get("content-type").is_some_and(|mime| {
-            mime.to_str()
-                .is_ok_and(|mime| mime.eq_ignore_ascii_case("image/svg+xml"))
-        });
-        response
-            .headers_mut()
-            .insert("content-disposition", HeaderValue::from_static("inline"));
-        let extensions = response.extensions_mut();
-        extensions.insert(super::visual_pages::PageContentSecurityPolicy(policy));
-        // cas-a473: SVG is a document when opened alone; it keeps the media
-        // route's own sandbox on top of the page policy.
-        if svg {
-            extensions.insert(artifact_proxy::AdditionalContentSecurityPolicy(
-                HeaderValue::from_static("default-src 'none'; sandbox"),
-            ));
-        }
-    }
-    response
-}
-
-/// The reply for an artifact that has no view URL, with a stable `error`
-/// code Commander turns into plain words.
-fn artifact_view_error(error: crate::artifacts::ViewError) -> Response {
-    use crate::artifacts::ViewError;
-    use crate::artifacts::cloud::ViewFailure;
-    let (status, code, detail) = match &error {
-        ViewError::Unknown(_) => return generic_not_found(),
-        ViewError::Revoked(_) | ViewError::Cloud(ViewFailure::Revoked) => (
-            StatusCode::GONE,
-            "artifact_revoked",
-            None,
-        ),
-        ViewError::NotInCloud { status } => (
-            StatusCode::CONFLICT,
-            "artifact_not_in_cloud",
-            Some(status.clone()),
-        ),
-        ViewError::NotLoggedIn => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "cloud_not_configured",
-            None,
-        ),
-        ViewError::Cloud(ViewFailure::NotCommitted { status, .. }) => (
-            StatusCode::CONFLICT,
-            "artifact_not_committed",
-            status.clone(),
-        ),
-        ViewError::Cloud(ViewFailure::NotFound { .. }) => {
-            (StatusCode::NOT_FOUND, "cloud_artifact_not_found", None)
-        }
-        ViewError::Cloud(ViewFailure::NotLive { .. }) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "cloud_storage_not_live",
-            None,
-        ),
-        ViewError::Cloud(ViewFailure::Failed { .. }) => {
-            (StatusCode::BAD_GATEWAY, "cloud_failed", None)
-        }
-        ViewError::Store(_) => {
-            return internal_error(anyhow::anyhow!("{error}"));
-        }
-    };
-    // The failing interaction goes to the machine's log, not to the browser.
-    tracing::warn!(%error, code, "artifact view URL unavailable");
-    (
-        status,
-        Json(serde_json::json!({ "error": code, "status": detail })),
-    )
-        .into_response()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -2897,67 +2818,6 @@ fn internal_error(error: anyhow::Error) -> Response {
         Json(serde_json::json!({"error":"internal_error"})),
     )
         .into_response()
-}
-
-/// cassy#910: an artifact without a view URL answers with a status and a
-/// stable code Commander can put into words; nothing internal leaks.
-#[cfg(test)]
-mod artifact_view_tests {
-    use super::*;
-    use crate::artifacts::ViewError;
-    use crate::artifacts::cloud::ViewFailure;
-
-    #[test]
-    fn each_reason_an_artifact_cannot_be_viewed_has_its_own_status() {
-        let cases = [
-            (ViewError::Revoked(crate::artifacts::ArtifactRevoked { artifact_id: "art-fixture".into() }), StatusCode::GONE),
-            (
-                ViewError::NotInCloud {
-                    status: "local".to_string(),
-                },
-                StatusCode::CONFLICT,
-            ),
-            (ViewError::NotLoggedIn, StatusCode::SERVICE_UNAVAILABLE),
-            (
-                ViewError::Cloud(ViewFailure::NotCommitted {
-                    status: Some("pending".to_string()),
-                    interaction: "GET …".to_string(),
-                }),
-                StatusCode::CONFLICT,
-            ),
-            (
-                ViewError::Cloud(ViewFailure::NotFound {
-                    interaction: "GET …".to_string(),
-                }),
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                ViewError::Cloud(ViewFailure::NotLive {
-                    reason: "501".to_string(),
-                }),
-                StatusCode::SERVICE_UNAVAILABLE,
-            ),
-            (
-                ViewError::Cloud(ViewFailure::Failed {
-                    reason: "boom".to_string(),
-                    interaction: "GET …".to_string(),
-                }),
-                StatusCode::BAD_GATEWAY,
-            ),
-            (
-                ViewError::Unknown("art-x".to_string()),
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                ViewError::Store("disk".to_string()),
-                StatusCode::INTERNAL_SERVER_ERROR,
-            ),
-        ];
-        for (error, expected) in cases {
-            let label = format!("{error:?}");
-            assert_eq!(artifact_view_error(error).status(), expected, "{label}");
-        }
-    }
 }
 
 #[cfg(test)]

@@ -248,42 +248,7 @@ impl CasCore {
             }
             ParkSource::Delivery | ParkSource::NoDelivery => {}
         }
-        // Observe origin once at the mutation boundary, never on the status hot path.
-        // Failure is unknown and does not change park admission or worker ownership.
-        parked.deliverables.published_delivery = None;
-        if parked.delivery_mode == cas_types::DeliveryMode::PushBranch {
-            let parent = task_store.get_parent_epic(&task.id).ok().flatten();
-            let target = effective_close_work_target(&parked, parent.as_ref());
-            let repo = match target.as_ref() {
-                Some(target) => crate::mcp::tools::core::task::repo_context::resolve_repo_context(
-                    &self.cas_root, target,
-                ).map(|context| context.repo_root),
-                None => resolve_close_gate_repo_root(&self.cas_root),
-            };
-            if let (Ok(repo), Some(branch), Some(tip)) = (
-                repo, parked.deliverables.parked_branch.as_deref(),
-                parked.deliverables.factory_branch_anchor.as_deref(),
-            ) {
-                let remote_ref = format!("refs/heads/{branch}");
-                let timeout = std::time::Duration::from_secs(10);
-                let mut command = crate::bounded_process::Command::new("git");
-                command.current_dir(repo).env("GIT_TERMINAL_PROMPT", "0")
-                    .args(["ls-remote", "--heads", "--refs", "origin", &remote_ref]);
-                if let Ok(output) = crate::bounded_process::run_command(
-                    &mut command, crate::bounded_process::Deadline::after(timeout), timeout,
-                ) && output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).split_whitespace()
-                        .eq([tip, remote_ref.as_str()])
-                {
-                    parked.deliverables.published_delivery = Some(cas_types::PublishedDelivery {
-                        branch: branch.to_string(), commit: tip.to_string(),
-                        work_target: target.clone(),
-                        delivery_cycle: parked.deliverables.delivery_cycle,
-                        observed_at: chrono::Utc::now(),
-                    });
-                }
-            }
-        }
+        self.refresh_delivery_publication(task_store, &mut parked, None);
         // Parking precedes verification dispatch. Clear only this task's
         // pending flag so the next close attempt can create a fresh typed
         // dispatch after the merge gate succeeds.
@@ -387,6 +352,50 @@ impl CasCore {
 
         self.record_close_rejection_activity(&task.id, reason, message);
         Ok(())
+    }
+
+    /// Refresh historical publication evidence at a delivery mutation, never from cached refs.
+    fn refresh_delivery_publication(
+        &self,
+        task_store: &dyn cas_store::TaskStore,
+        task: &mut Task,
+        repo_path: Option<&std::path::Path>,
+    ) {
+        task.deliverables.published_delivery = None;
+        if task.delivery_mode != cas_types::DeliveryMode::PushBranch {
+            return;
+        }
+        let Ok(parent) = task_store.get_parent_epic(&task.id) else { return };
+        let target = effective_close_work_target(task, parent.as_ref());
+        let repo = repo_path.map(|path| Ok(path.to_path_buf())).unwrap_or_else(|| {
+            match target.as_ref() {
+                Some(target) => crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                    &self.cas_root, target,
+                ).map(|context| context.repo_root),
+                None => resolve_close_gate_repo_root(&self.cas_root),
+            }
+        });
+        let (Ok(repo), Some(branch), Some(tip)) = (
+            repo, task.deliverables.parked_branch.as_deref(),
+            task.deliverables.factory_branch_anchor.as_deref(),
+        ) else { return };
+        let remote_ref = format!("refs/heads/{branch}");
+        let timeout = std::time::Duration::from_secs(10);
+        let mut command = crate::bounded_process::Command::new("git");
+        command.current_dir(repo).env("GIT_TERMINAL_PROMPT", "0")
+            .args(["ls-remote", "--heads", "--refs", "origin", &remote_ref]);
+        if let Ok(output) = crate::bounded_process::run_command(
+            &mut command, crate::bounded_process::Deadline::after(timeout), timeout,
+        ) && output.status.success()
+            && String::from_utf8_lossy(&output.stdout).split_whitespace()
+                .eq([tip, remote_ref.as_str()])
+        {
+            task.deliverables.published_delivery = Some(cas_types::PublishedDelivery {
+                branch: branch.to_string(), commit: tip.to_string(), work_target: target,
+                delivery_cycle: task.deliverables.delivery_cycle,
+                observed_at: chrono::Utc::now(),
+            });
+        }
     }
 
     /// Advance a parked task's delivery boundary when its worker continues
@@ -600,6 +609,7 @@ impl CasCore {
         else {
             return Ok(());
         };
+        self.refresh_delivery_publication(task_store, &mut advanced, Some(repo_path));
         match task_store.update_if_current(&advanced, task) {
             Err(error) => {
                 tracing::warn!(
@@ -698,6 +708,7 @@ impl CasCore {
             .unwrap_or("none")
             .to_string();
         task.deliverables.mint_or_append(factory_branch_anchor);
+        task.deliverables.published_delivery = None;
         task.updated_at = now;
         let timestamp = now.format("%Y-%m-%d %H:%M");
         let audit = format!(

@@ -12,6 +12,7 @@ use crate::cli::Cli;
 use crate::cli::bridge::ServeArgs;
 use crate::mcp::tools::core::task::{lifecycle::close_ops, repo_context};
 use crate::mcp::tools::service::factory_ops;
+pub(crate) use close_ops::effective_close_work_target;
 use crate::ui::factory::SessionInfo;
 
 pub fn serve(args: &ServeArgs, cli: &Cli) -> Result<()> {

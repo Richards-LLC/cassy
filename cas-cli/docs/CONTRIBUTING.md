@@ -239,7 +239,9 @@ preserved. Keep the original branch intact. The new owner starts the task and
 publishes its own branch through normal checks; supervisors never impersonate a
 worker or copy credentials. A dry-run proves authentication and hooks only, not
 publication. Commander reports push evidence only after park observes the exact
-branch and delivery SHA on live origin; missing or stale observations stay unreported.
+branch and delivery SHA on live origin at park or anchor advance; missing or stale
+observations stay unreported. CI green uses confirmed source-SHA evidence for that
+current delivery, independently of its later merge commit.
 
 ### Build guard thresholds
 

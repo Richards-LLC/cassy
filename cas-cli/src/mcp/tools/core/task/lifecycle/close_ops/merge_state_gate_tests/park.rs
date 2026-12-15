@@ -688,6 +688,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     git(repo, &["commit", "--allow-empty", "-qm", "base"]);
     let root = repo.join(".cas");
     std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
     let (core, tasks, _, mut task) = close_relay_fixture_cas_3a82(&root);
     let branch = crate::factory_isolation::worker_task_branch("relay-worker", &task.id);
     git(repo, &["checkout", "-qb", &branch]);
@@ -704,6 +705,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     core.park_task_awaiting_merge(&tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
         Some(first.clone()), false, Some(branch.clone()), None, ParkSource::Delivery).unwrap();
     let parked = tasks.get(&task.id).unwrap();
+    assert_eq!(parked.deliverables.published_delivery.as_ref().unwrap().commit, first);
     let reminders = crate::store::open_reminder_store(&root).unwrap();
     assert_eq!(reminders.list_all_pending().unwrap().len(), 2);
     let manual = reminders.create_with_scope("relay-supervisor-id", None, "manual old-SHA watch",
@@ -717,6 +719,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     core.advance_awaiting_merge_anchor(&tasks, &parked, repo, "main", Some(&next)).unwrap();
     let advanced = tasks.get(&task.id).unwrap();
     assert_eq!(advanced.deliverables.factory_branch_anchor.as_deref(), Some(next.as_str()));
+    assert_eq!(advanced.deliverables.published_delivery.as_ref().unwrap().commit, next);
     let history = reminders.list_for_task(&task.id).unwrap();
     let automatic: Vec<_> = history.iter().filter(|row| row.trigger_filter.as_ref()
         .is_some_and(|filter| filter["delivery_wake"] == true)).collect();
@@ -730,6 +733,22 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     crate::mcp::host::task_tests::sweep_progress(&root, "relay-fixture-session", chrono::Utc::now());
     let prompts = cas_store::SqlitePromptQueueStore::open(&root).unwrap().peek_all(20).unwrap();
     assert!(prompts.iter().all(|row| !row.source.starts_with(&format!("lifecycle-wake:{}:", crate::factory_delivery_wake::MISSING_WAKE))));
+    // A cached continuation may advance, but a failed live read attests no publication.
+    let unknown = commit_local(repo, "unknown.rs", &format!("fix({}): unknown publication", task.id));
+    git(repo, &["update-ref", &format!("refs/remotes/origin/{branch}"), &unknown]);
+    git(repo, &["remote", "set-url", "origin", repo.join("missing-origin.git").to_str().unwrap()]);
+    core.advance_awaiting_merge_anchor(&tasks, &advanced, repo, "main", Some(&unknown)).unwrap();
+    let mut local = tasks.get(&task.id).unwrap();
+    assert_eq!(local.deliverables.factory_branch_anchor.as_deref(), Some(unknown.as_str()));
+    assert!(local.deliverables.published_delivery.is_none());
+    local.delivery_mode = cas_types::DeliveryMode::LocalMerge;
+    tasks.update(&local).unwrap();
+    let local = tasks.get(&task.id).unwrap();
+    let local_tip = commit_local(repo, "local.rs", &format!("fix({}): local-only continuation", task.id));
+    core.advance_awaiting_merge_anchor(&tasks, &local, repo, "main", Some(&local_tip)).unwrap();
+    let local = tasks.get(&task.id).unwrap();
+    assert_eq!(local.deliverables.factory_branch_anchor.as_deref(), Some(local_tip.as_str()));
+    assert!(local.deliverables.published_delivery.is_none());
 }
 
 /// GH #2332: cas-179d, moved with `transfer adopt_branch`, was answered
@@ -873,6 +892,7 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
             git(&repo, &["commit", "--allow-empty", "-qm", "follow-up"]);
             assert!(!git_command(&repo, &["push", "origin", "factory/relay-worker-cas-3a82"])
                 .output().unwrap().status.success());
+            std::fs::remove_file(&hook).unwrap();
         }
         let tip = String::from_utf8(git_command(&repo, &["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
         env.set_current_dir(&repo);
@@ -919,6 +939,8 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
         if final_append {
             assert!(parked.deliverables.published_delivery.is_none(),
                 "the remote rejected this tip, despite an older cached origin ref");
+            // Resume the peer-merge portion with the rejected follow-up now published.
+            git(&repo, &["push", "-q", "origin", "factory/relay-worker-cas-3a82"]);
         } else {
             let publication = parked.deliverables.published_delivery.as_ref()
                 .expect("a real origin observation survives task-store serialization");

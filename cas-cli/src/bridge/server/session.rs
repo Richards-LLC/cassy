@@ -8,7 +8,7 @@ use cas_store::{EventStore, SqliteEventStore};
 use cas_types::{Agent, Event, Task, WorkTarget};
 
 use super::{BridgeServerHooks, BridgeServerHost, SessionInfo};
-use crate::ops::bridge::build_status_json_within;
+use crate::ops::bridge::{build_status_json_within, effective_close_work_target};
 
 use crate::bridge::server::types::{
     AgentLatestActivityJson, AgentSummaryJson, AgentTrailJson, EpicCountsJson, EpicProgressJson,
@@ -388,7 +388,7 @@ fn worker_task_facts(
     events: &dyn EventStore,
     task: Option<&cas_types::Task>,
 ) -> Result<(Option<String>, Vec<AgentTrailJson>)> {
-    use cas_types::{MergeCiAdmission, VerificationStatus};
+    use cas_types::VerificationStatus;
     let Some(task) = task else {
         return Ok((None, Vec::new()));
     };
@@ -403,14 +403,14 @@ fn worker_task_facts(
         });
     }
     let delivery = &task.deliverables;
-    let publication_target = delivery.work_target.clone().or_else(|| {
-        status_task_store(root)?.get_parent_epic(&task.id).ok().flatten()?.deliverables.work_target
-    });
+    let publication_target = status_task_store(root)
+        .and_then(|tasks| tasks.get_parent_epic(&task.id).ok())
+        .map(|parent| effective_close_work_target(task, parent.as_ref()));
     let publication = delivery.published_delivery.as_ref().filter(|proof| {
         task.delivery_mode == cas_types::DeliveryMode::PushBranch
             && delivery.parked_branch.as_ref() == Some(&proof.branch)
             && delivery.factory_branch_anchor.as_ref() == Some(&proof.commit)
-            && publication_target == proof.work_target
+            && publication_target.as_ref() == Some(&proof.work_target)
             && delivery.delivery_cycle == proof.delivery_cycle
             && started.as_ref().is_some_and(|start| proof.observed_at >= start.created_at)
     });
@@ -421,15 +421,21 @@ fn worker_task_facts(
             reference: format!("origin/{}@{}", proof.branch, proof.commit),
         });
     }
-    if publication.is_some()
-        && delivery.merge_ci_admission == Some(MergeCiAdmission::Green)
-        && let Some(sha) = delivery.green_merge_commit.as_ref()
-        && delivery.merge_commit.as_ref().or(delivery.delivery_pr_merge_commit.as_ref()) == Some(sha)
+    // The normal merge path records CI against the source SHA before a merge
+    // exists. A later pending/red observation of that delivery revokes green.
+    if let Some(proof) = publication
+        && let Ok(rows) = cas_store::delivery_reasons_for_task(root, &task.id)
+        && let Some(ci) = rows.into_iter().rev().find(|row| {
+            matches!(row.reason.as_str(), "ci_green" | "ci_pending" | "ci_red")
+                && row.detail.as_deref() == Some(proof.commit.as_str())
+                && started.as_ref().is_some_and(|start| row.at >= start.created_at)
+        })
+        && ci.reason == "ci_green"
     {
         trail.push(AgentTrailJson {
             step: "ci_green",
-            at: None,
-            reference: sha.clone(),
+            at: Some(ci.at.to_rfc3339()),
+            reference: proof.commit.clone(),
         });
     }
     if let Some(sha) = delivery
@@ -1128,23 +1134,17 @@ mod focused_epic_tests {
 
     #[test]
     fn team_trail_requires_recorded_delivery_and_current_approved_verdict() {
+        use cas_store::DeliveryReason;
         let _home = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_project, root, _session) = fixture();
         let events = SqliteEventStore::open(&root).unwrap();
         let mut task = cas_types::Task::new("cas-trail".into(), "Trail".into());
         task.status = cas_types::TaskStatus::Closed;
-        task.deliverables.factory_branch_anchor = Some("local-commit".into());
-        assert!(
-            worker_task_facts(&root, &events, Some(&task))
-                .unwrap()
-                .1
-                .is_empty()
-        );
+        task.deliverables.factory_branch_anchor = Some("source-sha".into());
+        assert!(worker_task_facts(&root, &events, Some(&task)).unwrap().1.is_empty());
         let mut start = Event::new(
-            cas_types::EventType::TaskStarted,
-            cas_types::EventEntityType::Task,
-            &task.id,
-            "Started",
+            cas_types::EventType::TaskStarted, cas_types::EventEntityType::Task,
+            &task.id, "Started",
         );
         start.created_at = chrono::Utc::now() - chrono::Duration::minutes(10);
         events.record(&start).unwrap();
@@ -1152,40 +1152,42 @@ mod focused_epic_tests {
         task.deliverables.work_target = Some(cas_types::WorkTarget {
             repo_selector: "project:trail".into(), target_branch: "main".into(),
         });
-        task.deliverables.merge_commit = Some("merge-sha".into());
-        task.deliverables.green_merge_commit = Some("merge-sha".into());
-        task.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Advisory);
         let store = crate::store::open_verification_store(&root).unwrap();
         let mut verdict = cas_types::Verification::new("ver-old".into(), task.id.clone());
         verdict.created_at = start.created_at - chrono::Duration::minutes(1);
         store.add(&verdict).unwrap();
         let steps = |task: &cas_types::Task| {
-            worker_task_facts(&root, &events, Some(task))
-                .unwrap()
-                .1
-                .into_iter()
-                .map(|mark| mark.step)
-                .collect::<Vec<_>>()
+            worker_task_facts(&root, &events, Some(task)).unwrap().1
+                .into_iter().map(|mark| mark.step).collect::<Vec<_>>()
         };
-        // A commit-time branch or a rejected push is not publication evidence.
-        assert_eq!(steps(&task), ["started", "merged"]);
+        // Commit-time branch identity and merge-admission fields prove no push or CI.
+        task.deliverables.green_merge_commit = Some("unrelated-merge".into());
+        task.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Green);
+        assert_eq!(steps(&task), ["started"]);
         task.deliverables.published_delivery = Some(cas_types::PublishedDelivery {
-            branch: "factory/worker".into(), commit: "local-commit".into(),
+            branch: "factory/worker".into(), commit: "source-sha".into(),
             work_target: task.deliverables.work_target.clone(),
             delivery_cycle: task.deliverables.delivery_cycle,
             observed_at: chrono::Utc::now(),
         });
-        assert_eq!(steps(&task), ["started", "pushed", "merged"]);
-        task.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Green);
+        let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        let ci = |reason: DeliveryReason, sha: &str, at| {
+            cas_store::record_delivery_reason_with_conn(&conn, &task.id, &reason,
+                Some(sha), "supervisor", at).unwrap();
+        };
+        ci(DeliveryReason::CiGreen, "source-sha", start.created_at - chrono::Duration::seconds(1));
+        ci(DeliveryReason::CiGreen, "previous-source", chrono::Utc::now());
+        assert_eq!(steps(&task), ["started", "pushed"]);
+        // Real production CiGreen names the source SHA and needs no synthetic merge_commit.
+        ci(DeliveryReason::CiGreen, "source-sha", chrono::Utc::now());
+        assert_eq!(steps(&task), ["started", "pushed", "ci_green"]);
+        let marks = worker_task_facts(&root, &events, Some(&task)).unwrap().1;
+        assert_eq!(marks.iter().find(|mark| mark.step == "ci_green").unwrap().reference, "source-sha");
         verdict.id = "ver-current".into();
         verdict.created_at = chrono::Utc::now();
         store.add(&verdict).unwrap();
-        assert_eq!(
-            steps(&task),
-            ["started", "pushed", "ci_green", "merged", "verified"]
-        );
-        // Stale branch, SHA, cycle, target and prior-cycle observations stay unknown.
-        for change in ["branch", "sha", "cycle", "target", "time", "local_merge", "ci_failed", "ci_stale"] {
+        assert_eq!(steps(&task), ["started", "pushed", "ci_green", "verified"]);
+        for change in ["branch", "sha", "cycle", "target", "time", "local_merge"] {
             let mut changed = task.clone();
             let proof = changed.deliverables.published_delivery.as_mut().unwrap();
             match change {
@@ -1195,14 +1197,41 @@ mod focused_epic_tests {
                 "target" => proof.work_target.as_mut().unwrap().target_branch = "staging".into(),
                 "time" => proof.observed_at = start.created_at - chrono::Duration::seconds(1),
                 "local_merge" => changed.delivery_mode = cas_types::DeliveryMode::LocalMerge,
-                "ci_failed" => changed.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Advisory),
-                "ci_stale" => changed.deliverables.green_merge_commit = Some("older-merge".into()),
                 _ => unreachable!(),
             }
             let actual = steps(&changed);
-            assert!(!actual.contains(&"ci_green"), "{change}: {actual:?}");
-            assert_eq!(actual.contains(&"pushed"), matches!(change, "ci_failed" | "ci_stale"), "{change}: {actual:?}");
+            assert!(!actual.contains(&"ci_green") && !actual.contains(&"pushed"), "{change}: {actual:?}");
         }
+        for reason in [DeliveryReason::CiRed, DeliveryReason::CiPending] {
+            ci(reason, "source-sha", chrono::Utc::now());
+            assert_eq!(steps(&task), ["started", "pushed", "verified"]);
+            ci(DeliveryReason::CiGreen, "source-sha", chrono::Utc::now());
+            assert_eq!(steps(&task), ["started", "pushed", "ci_green", "verified"]);
+        }
+        // The same authoritative target policy serves park and Commander.
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        tasks.add(&task).unwrap();
+        let mut epic = cas_types::Task::new("cas-trail-epic".into(), "Train".into());
+        epic.task_type = cas_types::TaskType::Epic;
+        epic.branch = Some("epic/live".into());
+        epic.deliverables.work_target = task.deliverables.work_target.clone();
+        tasks.add(&epic).unwrap();
+        tasks.add_dependency(&cas_types::Dependency::new(task.id.clone(), epic.id,
+            cas_types::DependencyType::ParentChild)).unwrap();
+        let mut inherited = task.clone();
+        inherited.deliverables.work_target = None;
+        inherited.deliverables.published_delivery.as_mut().unwrap().work_target.as_mut()
+            .unwrap().target_branch = "epic/live".into();
+        assert!(steps(&inherited).contains(&"pushed"), "inherit the live epic lane, not its raw main target");
+        let mut pinned = inherited.clone();
+        pinned.deliverables.work_target_pinned = true;
+        pinned.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:trail".into(), target_branch: "release/pinned".into(),
+        });
+        assert!(!steps(&pinned).contains(&"pushed"), "the epic receipt cannot attest an explicit pin");
+        pinned.deliverables.published_delivery.as_mut().unwrap().work_target = pinned.deliverables.work_target.clone();
+        assert!(steps(&pinned).contains(&"pushed"));
+        task.deliverables.merge_commit = Some("merge-sha".into());
         verdict.status = cas_types::VerificationStatus::Rejected;
         store.update(&verdict).unwrap();
         assert_eq!(steps(&task), ["started", "pushed", "ci_green", "merged"]);

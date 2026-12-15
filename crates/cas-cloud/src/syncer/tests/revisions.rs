@@ -589,3 +589,154 @@ async fn a_real_pull_lets_a_higher_local_revision_beat_a_newer_remote_timestamp(
         "a newer remote TIMESTAMP must not overwrite a higher local REVISION"
     );
 }
+
+/// GH #2920, replayed: two team entries rejected as `revision_conflict`
+/// (Cloud holds revision 1) after the incremental cursor consumed their rows.
+/// The shared ledger holds revision 2 from the retired personal scope, so even
+/// a full replay used to leave both rows wedged. A scoped entries read settles
+/// the row Cloud returns; the row Cloud omits stays parked and reported.
+#[tokio::test]
+async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read() {
+    use crate::store::{
+        SyncingEntryStore, init_cas_dir, open_rule_store_local, open_skill_store_local,
+        open_store_local, open_task_store_local,
+    };
+    use crate::types::Entry;
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType};
+    use cas_store::Store;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const TEAM: &str = "2a57bec9-5dfa-4a8f-b711-31f9aeb8d6cb";
+    const PROJECT: &str = "cas-src";
+    const CURSOR: &str = "2026-12-15T12:51:46.921Z";
+    const KEPT: &str = "2026-09-14-1";
+    const OMITTED: &str = "2026-08-09-21";
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = init_cas_dir(temp.path()).unwrap();
+    crate::set_canonical_id_in_config_toml(&root, PROJECT).unwrap();
+    let entries = open_store_local(&root).unwrap();
+    let queue = Arc::new(SyncQueue::open(&root).unwrap());
+    queue.init().unwrap();
+    queue.set_metadata(&format!("last_team_pull_at_{TEAM}_{PROJECT}"), CURSOR).unwrap();
+
+    // Cloud: both rows at revision 1, written before the local edits.
+    let created: chrono::DateTime<chrono::Utc> = "2026-08-09T10:00:00Z".parse().unwrap();
+    let cloud: Arc<Mutex<HashMap<String, (serde_json::Value, i64)>>> = Arc::default();
+    let writer = SyncingEntryStore::new(entries.clone(), Arc::clone(&queue)).with_cloud_config(
+        Arc::new(CloudConfig { team_id: Some(TEAM.into()), team_only: true, ..Default::default() }),
+    );
+    for id in [KEPT, OMITTED] {
+        let mut entry = Entry::new(id.into(), format!("{id} as the team saw it"));
+        entry.created = created;
+        entry.origin_project = Some(PROJECT.into());
+        let mut wire = serde_json::to_value(&entry).unwrap();
+        wire["updated_at"] = serde_json::json!("2026-10-01T00:00:00Z");
+        cloud.lock().unwrap().insert(id.into(), (wire, 1));
+        entry.content = format!("{id} with this machine's unsynced edit");
+        writer.add(&entry).unwrap();
+        queue.record_revision(EntityType::Entry, id, 2).unwrap();
+    }
+
+    let server = MockServer::start().await;
+    let pushes = Arc::clone(&cloud);
+    Mock::given(method("POST"))
+        .and(path(format!("/api/teams/{TEAM}/sync/push")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body = super::fixtures::decode_push_body(request);
+            let mut cloud = pushes.lock().unwrap();
+            let (mut accepted, mut rejected) = (serde_json::Map::new(), Vec::new());
+            for row in body["entries"].as_array().unwrap() {
+                let id = row["id"].as_str().unwrap();
+                let current = cloud.get_mut(id).unwrap();
+                if crate::wire_revision(row) == Some(current.1) {
+                    *current = (row.clone(), current.1 + 1);
+                    accepted.insert(id.into(), serde_json::json!({"revision": current.1.to_string()}));
+                } else {
+                    rejected.push(serde_json::json!({"id": id, "reason": "revision_conflict",
+                        "existing_canonical_id": PROJECT, "current_revision": current.1.to_string()}));
+                }
+            }
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"synced": {"entries": {
+                "inserted": 0, "updated": accepted.len(), "skipped": rejected.len(),
+                "rejected": rejected, "accepted": accepted}}}))
+        })
+        .mount(&server)
+        .await;
+    let pulls = Arc::clone(&cloud);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/teams/{TEAM}/sync/pull")))
+        .respond_with(move |request: &wiremock::Request| {
+            // Cloud filters by row modification time: the cursor is past both.
+            // (No `task_dependencies`: dependency healing would add a read.)
+            if request.url.query_pairs().any(|(key, _)| key == "since") {
+                return ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "entries": [], "tasks": [], "rules": [], "skills": [],
+                    "pulled_at": "2026-12-15T13:00:00Z"}));
+            }
+            let (wire, revision) = pulls.lock().unwrap()[KEPT].clone();
+            let mut wire = wire;
+            wire["revision"] = serde_json::json!(revision.to_string());
+            wire["project_id"] = serde_json::json!(PROJECT);
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "entries": [wire], "omitted_rows": [{"entity_type": "entries", "id": OMITTED}],
+                "pulled_at": "2099-01-01T00:00:00Z"}))
+        })
+        .mount(&server)
+        .await;
+
+    let syncer = CloudSyncer::new_for_project(
+        Arc::clone(&queue),
+        CloudConfig { endpoint: server.uri(), token: Some("test-token".into()), ..Default::default() },
+        CloudSyncerConfig::default(),
+        PROJECT.into(),
+        &root,
+    );
+    let push = || syncer.push_team(TEAM).unwrap();
+    let pull = || {
+        syncer.pull_team(TEAM, PROJECT, entries.as_ref(),
+            open_task_store_local(&root).unwrap().as_ref(),
+            open_rule_store_local(&root).unwrap().as_ref(),
+            open_skill_store_local(&root).unwrap().as_ref()).unwrap()
+    };
+    let row = |id: &str| queue.list_all(10).unwrap().into_iter().find(|row| row.entity_id == id).unwrap();
+
+    // The reported state: both pushes refused, the pull finds nothing newer.
+    assert_eq!(push().pushed_entries, 0);
+    assert_eq!(row(KEPT).last_reason.as_deref(), Some("revision_conflict"));
+    let pulled = pull();
+
+    // Settled from Cloud's revision with the local body, not the queued bytes.
+    let kept = row(KEPT);
+    let local = entries.get(KEPT).unwrap();
+    assert!(local.content.ends_with("unsynced edit"));
+    assert_eq!((kept.retry_count, kept.last_reason), (0, None));
+    assert_eq!(kept.payload, Some(serde_json::to_string(&local).unwrap()));
+    assert_eq!(queue.revision(EntityType::Entry, KEPT).unwrap(), Some(1));
+    // The omitted row stays explicitly unresolved on its old guarded base.
+    let omitted = row(OMITTED);
+    assert_eq!(omitted.last_outcome.as_deref(), Some("reconciliation_required"));
+    assert_eq!(queue.revision(EntityType::Entry, OMITTED).unwrap(), Some(2));
+    assert!(pulled.errors.iter().any(|e| e.contains(&format!("entry {OMITTED};"))), "{:?}", pulled.errors);
+    // The entries-only read never moves the team watermark.
+    assert_eq!(
+        queue.get_metadata(&format!("last_team_pull_at_{TEAM}_{PROJECT}")).unwrap().as_deref(),
+        Some("2026-12-15T13:00:00Z")
+    );
+
+    // The next push delivers the local edit on Cloud's base; no blind retry.
+    assert_eq!(push().pushed_entries, 1);
+    let delivered = cloud.lock().unwrap()[KEPT].clone();
+    assert_eq!((delivered.0["content"].clone(), delivered.1), (serde_json::json!(local.content), 2));
+    assert_eq!(cloud.lock().unwrap()[OMITTED].1, 1);
+    pull();
+    let scoped: Vec<_> = server.received_requests().await.unwrap().into_iter()
+        .filter(|request| request.method.as_str() == "GET"
+            && !request.url.query_pairs().any(|(key, _)| key == "since"))
+        .map(|request| request.url.query().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(scoped, [format!("project_id={PROJECT}&types=entries")], "one scoped read per rejection");
+}

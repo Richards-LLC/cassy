@@ -75,6 +75,7 @@ mod unit_test_process {
 
 mod context;
 mod handoff_updates;
+#[doc(hidden)]
 pub mod integration;
 pub mod delivery_provenance;
 pub mod handlers;

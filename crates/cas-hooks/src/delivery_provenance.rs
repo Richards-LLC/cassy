@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use uuid::Uuid;
 
 use cas_core::hooks::types::{MachinePromptOrigin, MachinePromptProvenance};
 
@@ -20,6 +21,7 @@ const ENVELOPE_DIR: &str = "hook-delivery-provenance";
 
 #[derive(Deserialize)]
 struct PendingEnvelope {
+    nonce: Uuid,
     recipient: String,
     payload: String,
     provenance: MachinePromptProvenance,
@@ -66,7 +68,8 @@ pub fn consume(
             let _ = fs::remove_file(path);
             continue;
         };
-        if envelope.expires_at <= now {
+        let written_name = directory.join(format!("{}.json", envelope.nonce));
+        if envelope.expires_at <= now || path != written_name {
             let _ = fs::remove_file(path);
             continue;
         }

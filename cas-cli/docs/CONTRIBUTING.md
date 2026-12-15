@@ -312,7 +312,7 @@ A section removed from this file is owned by the code and tests below.
 | --- | --- |
 | Source status reactions | `cas-cli/src/coordination/source_reactions.rs`; `cas-cli/src/cli/violet_cmd/mod.rs` |
 | Memory update receipts | `crates/cas-mcp-server/src/tools/core/memory.rs` |
-| Commander message and terminal permissions | `cas-cli/src/hub/auth.rs`; `crates/cas-store/src/prompt_queue_store/operator_delivery.rs` |
+| Commander message and terminal permissions | `crates/cas-hub/src/auth.rs`; `crates/cas-store/src/prompt_queue_store/operator_delivery.rs` |
 | First child assignment publishes its epic lane | `cas-cli/src/ops/fleet.rs`; `crates/cas-factory-ops/src/worktree/git/epic_branch.rs` |
 | Staffing behind a published release | `crates/cas-mcp-server/src/tools/core/task/lifecycle/epic_lane.rs`; `cas-cli/tests/factory_mcp_ops_test.rs` |
 | Hand off host operations before staffing | `crates/cas-workflow/src/task_assignment.rs`; `crates/cas-mcp-server/src/tools/service/factory_ops.rs` |

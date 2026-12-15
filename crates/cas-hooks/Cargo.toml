@@ -55,7 +55,7 @@ tree-sitter = "0.26"
 tree-sitter-python = "0.25"
 ureq = { version = "2.12", features = ["json", "tls"] }
 url = "2.5"
-uuid = { version = "1.11", features = ["v4"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
 
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }

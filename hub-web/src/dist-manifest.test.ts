@@ -1,5 +1,5 @@
 // The hub embeds fixed assets plus dist-root hashed JS/CSS chunks (cas-397a).
-// Keep this pattern aligned with cas-cli/src/hub/chunk_assets.rs; an emitted
+// Keep this pattern aligned with crates/cas-hub/src/chunk_assets.rs; an emitted
 // file outside either set is a production serving failure.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // Scratch production builds let factory lanes prove output without committing dist.
 const dist = new URL(process.env.HUB_WEB_DIST_URL ?? "../dist/", import.meta.url);
 const chunkName = /^chunk-[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.(?:js|css)$/;
-const server = new URL("../../cas-cli/src/hub/server.rs", import.meta.url);
+const server = new URL("../../crates/cas-hub/src/server.rs", import.meta.url);
 
 describe("production dist", () => {
   it("contains exactly the files the hub embeds", () => {

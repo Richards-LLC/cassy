@@ -4042,7 +4042,7 @@ invariants:
     check: Run supervisor_single_turn_tests::cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle through real queue dispatch and PTY capture with unresolved native tool calls and completed turns. Walk paired Commander sends and unverified ingress during a running native tool on the epic candidate.
   HUB-J26-READONLY-OWNER:
     statement: Read-only identity lookup cannot cache a live parent identity for a nested harness or authorize later mutable tools.
-    check: Run mcp::daemon::tests::nested_harness_cannot_take_over_live_factory_identity_cas_b815 for supervisor and worker identities; confirm read-only and mutable calls refuse and parent registration stays unchanged.
+    check: Run mcp_app_tests::daemon_session_identity::nested_harness_cannot_take_over_live_factory_identity_cas_b815 for supervisor and worker identities; confirm read-only and mutable calls refuse and parent registration stays unchanged.
   HUB-J14-RUNNING-ONLY:
     statement: Commander lists running sessions only; pending messages never resurrect stopped destinations, and machine outages do not multiply retry labels.
     check: Run the real stopped-session part of HUB-J14 and the catalog reconciliation regression; verify crashed/ended absence, no attach frames for two minutes, pending settlement, running replacement and HUB-J11/HUB-J12 recovery.

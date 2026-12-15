@@ -825,9 +825,9 @@ impl CasService {
         panic_catch::dispatch_with_catch("system", async move {
             Application::record_supervisor_mcp_call();
             // cas-3b51 regression seam: double-underscore action cannot
-            // collide with real input; `#[cfg(test)]` strips in release.
+            // collide with real input; only a unit-test process honors it.
             #[cfg(any(test, feature = "test-support"))]
-            if req.action == "__panic_for_test__" {
+            if req.action == "__panic_for_test__" && cas_runtime::in_unit_test_process() {
                 panic!("forced test panic from system handler (cas-3b51 regression)");
             }
 
@@ -2107,7 +2107,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let service = CasService::new(
             CasCore::with_daemon(dir.path().to_path_buf(), None, None),
-            None,
+            #[cfg(feature = "mcp-proxy")] None,
         );
         macro_rules! measure {
             ($tool:ident, $request:tt) => {{

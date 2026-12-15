@@ -381,7 +381,7 @@ esac
         .unwrap();
     let core = CasCore::with_daemon(cas_dir.clone(), None, None);
     core.set_agent_id_for_testing(actor.into());
-    let service = CasService::new(core, None);
+    let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
 
     let mut epic = Task {
         id: "cas-7f60-epic".to_string(),

@@ -161,7 +161,7 @@ async fn exercise_close_receipts_cas_69b4(receipts: &[(&str, &str)], missing: Op
     agents.register(&caller).unwrap();
     let core = CasCore::with_daemon(root, None, None);
     core.set_agent_id_for_testing(caller.id);
-    let service = CasService::new(core, None);
+    let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
 
     for (index, (name, receipt)) in receipts.iter().enumerate() {
         let mut task = concurrency_task("");

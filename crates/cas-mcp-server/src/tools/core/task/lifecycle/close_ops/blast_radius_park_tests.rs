@@ -146,8 +146,8 @@ fn fixture_with_gear(env: &mut TestEnvGuard, base: &str, checkpoint: &str) -> Fi
         dir,
         _origin: origin,
         worker_path,
-        worker: CasService::new(worker, None),
-        supervisor: CasService::new(supervisor, None),
+        worker: CasService::new(worker, #[cfg(feature = "mcp-proxy")] None),
+        supervisor: CasService::new(supervisor, #[cfg(feature = "mcp-proxy")] None),
     }
 }
 

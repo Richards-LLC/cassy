@@ -72,7 +72,7 @@ pub async fn retired_worker_receipt_close_cas_9ffa(status: TaskStatus, published
     agents.register(&Agent::new_with_role(actor.into(), "supervisor".into(), AgentRole::Supervisor)).unwrap();
     let core = CasCore::with_daemon(cas_dir.clone(), None, None);
     core.set_agent_id_for_testing(actor.into());
-    let service = CasService::new(core, None);
+    let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
     let mut task = worker_task(worker);
     task.id = "cas-9ffa".into();
     task.status = status;
@@ -220,7 +220,7 @@ pub async fn run_epic_close_fixture_cas_7e91e(
     }
     let core = CasCore::with_daemon(cas_dir.clone(), None, None);
     core.set_agent_id_for_testing(actor.into());
-    let service = CasService::new(core, None);
+    let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
 
     // The epic binds to the store's own repository (`<repo>/.cas`), as a
     // supervisor's epic in the project checkout does.

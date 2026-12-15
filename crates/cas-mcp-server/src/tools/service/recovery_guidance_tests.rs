@@ -20,7 +20,7 @@ pub fn service(harness: &str, role: crate::types::AgentRole) -> (tempfile::TempD
     agent.role = role;
     agent.metadata.insert("worker_cli".into(), harness.into());
     store.update(&agent).unwrap();
-    (dir, CasService::new(core, None))
+    (dir, CasService::new(core, #[cfg(feature = "mcp-proxy")] None))
 }
 
 #[test]
@@ -159,7 +159,7 @@ async fn recovery_guidance_unknown_caller_uses_own_role_fallback() {
         let dir = tempfile::TempDir::new().unwrap();
         let service = CasService::new(
             CasCore::with_daemon(dir.path().join(".cas"), None, None),
-            None,
+            #[cfg(feature = "mcp-proxy")] None,
         );
         let error = service
             .task(Parameters(

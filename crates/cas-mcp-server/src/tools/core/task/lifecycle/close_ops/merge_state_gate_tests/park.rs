@@ -78,7 +78,7 @@ pub fn unpushed_anchor_fixture(status: TaskStatus, recorded_anchor: AnchorChoice
         dir,
         _bare: bare,
         store,
-        service: crate::CasService::new(core, None),
+        service: crate::CasService::new(core, #[cfg(feature = "mcp-proxy")] None),
         task_id,
         branch,
         pushed,

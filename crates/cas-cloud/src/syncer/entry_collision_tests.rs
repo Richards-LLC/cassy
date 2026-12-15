@@ -23,7 +23,7 @@ impl Fixture {
     async fn new(team: bool, local: &Entry, remote: &Entry) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = init_cas_dir(temp.path()).unwrap();
-        crate::cloud::set_canonical_id_in_config_toml(&root, PROJECT).unwrap();
+        crate::set_canonical_id_in_config_toml(&root, PROJECT).unwrap();
         let entries = open_store_local(&root).unwrap();
         entries.add(local).unwrap();
         let server = MockServer::start().await;

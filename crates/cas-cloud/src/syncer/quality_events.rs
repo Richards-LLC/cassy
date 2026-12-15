@@ -27,7 +27,7 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::cloud::syncer::CloudSyncer;
+use crate::syncer::CloudSyncer;
 use crate::error::CasError;
 use cas_store::{
     QUALITY_EVENT_BATCH_LIMIT, QualityEventWire, QualityPayload, import_quality_events,
@@ -132,7 +132,7 @@ impl CloudSyncer {
         };
         // Serialize these cursors independently of task/entry sync, including
         // explicit CLI/ledger callers. Contention defers this optional round.
-        let Some(_lease) = crate::cloud::sync_lease::SyncLease::try_acquire_quality(self.queue.cas_dir())? else {
+        let Some(_lease) = crate::sync_lease::SyncLease::try_acquire_quality(self.queue.cas_dir())? else {
             summary.deferred = true;
             return Ok(summary);
         };
@@ -364,7 +364,7 @@ impl CloudSyncer {
         }
         Self::insert_client_version(&mut payload);
         let body = Self::gzip_json(&serde_json::to_vec(&payload)?)?;
-        Ok(crate::cloud::mutation_request("POST", url)
+        Ok(crate::mutation_request("POST", url)
             .timeout(self.config.timeout.min(StdDuration::from_secs(30)))
             .set("Authorization", &format!("Bearer {token}"))
             .set("Content-Type", "application/json")

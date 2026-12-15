@@ -38,8 +38,8 @@
 use std::fmt;
 use std::time::Duration;
 
-use crate::cloud::project_aliases::fetch_project_alias_record;
-use crate::cloud::{
+use crate::project_aliases::fetch_project_alias_record;
+use crate::{
     CloudSyncer, TeamProjectsResponse, canonical_project_id, canonical_project_id_with_pin,
 };
 
@@ -626,7 +626,7 @@ impl<'a> TeamRegistration<'a> {
             interaction: format!("POST {url} (gzip failed)"),
         })?;
 
-        let response = crate::cloud::mutation_request("POST", &url)
+        let response = crate::mutation_request("POST", &url)
             .set("Authorization", &format!("Bearer {}", self.token))
             .set("Content-Type", "application/json")
             .set("Content-Encoding", "gzip")

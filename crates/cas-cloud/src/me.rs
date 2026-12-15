@@ -22,7 +22,7 @@ use chrono::Utc;
 use tracing::warn;
 
 use super::config::user_level_cloud_json_path;
-use crate::cloud::{CloudConfig, TeamInfo};
+use crate::{CloudConfig, TeamInfo};
 
 /// Outcome of a `/api/me` fetch-and-cache attempt.
 #[derive(Debug, PartialEq, Eq)]

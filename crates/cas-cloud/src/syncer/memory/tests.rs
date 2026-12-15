@@ -4,23 +4,24 @@ use std::sync::Arc;
 use cas_store::MemoryIdentity;
 
 use super::*;
-use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue, set_canonical_id_in_config_toml};
+use crate::{CloudConfig, CloudSyncerConfig, SyncQueue, set_canonical_id_in_config_toml};
 use crate::store::init_cas_dir;
+#[cfg(test)]
 use crate::test_env_guard::TestEnvGuard;
 
-pub(crate) const PROJECT: &str = "demo";
-pub(crate) const TEAM: &str = "t1";
-pub(crate) const VIEWER: &str = "u1";
-pub(crate) const MEMORY_PATH: &str = super::MEMORY_PATH;
+pub const PROJECT: &str = "demo";
+pub const TEAM: &str = "t1";
+pub const VIEWER: &str = "u1";
+pub const MEMORY_PATH: &str = super::MEMORY_PATH;
 
-pub(crate) struct Replica {
-    pub(crate) _temp: tempfile::TempDir,
-    pub(crate) root: PathBuf,
-    pub(crate) syncer: CloudSyncer,
+pub struct Replica {
+    pub _temp: tempfile::TempDir,
+    pub root: PathBuf,
+    pub syncer: CloudSyncer,
 }
 
 impl Replica {
-    pub(crate) fn new(endpoint: &str, token: &str) -> Self {
+    pub fn new(endpoint: &str, token: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = init_cas_dir(temp.path()).unwrap();
         set_canonical_id_in_config_toml(&root, PROJECT).unwrap();
@@ -33,12 +34,12 @@ impl Replica {
             ..Default::default()
         };
         config.save_to_cas_dir(&root).unwrap();
-        let syncer = CloudSyncer::new_for_project(
+        let syncer = CloudSyncer::new_with_pull_hooks(
             queue,
             config,
             CloudSyncerConfig::default(),
-            PROJECT.into(),
-            &root,
+            Some((PROJECT.into(), root.as_path())),
+            &(),
         );
         Self {
             _temp: temp,
@@ -47,11 +48,11 @@ impl Replica {
         }
     }
 
-    pub(crate) fn memory(&self) -> VersionedMemorySync<'_> {
+    pub fn memory(&self) -> VersionedMemorySync<'_> {
         self.syncer.versioned_memory(VIEWER, Some(TEAM)).unwrap()
     }
 
-    pub(crate) fn seed_cached_revisions(&self, records: &[MemoryPageRecord]) {
+    pub fn seed_cached_revisions(&self, records: &[MemoryPageRecord]) {
         let memory = self.memory();
         let state = memory
             .store
@@ -63,7 +64,7 @@ impl Replica {
             .unwrap();
     }
 
-    pub(crate) fn cached_revisions(first: Value, second: Value) -> [MemoryPageRecord; 2] {
+    pub fn cached_revisions(first: Value, second: Value) -> [MemoryPageRecord; 2] {
         [
             (first, "2025-01-01T00:00:00Z"),
             (second, "2025-02-01T00:00:00Z"),
@@ -79,7 +80,7 @@ impl Replica {
         })
     }
 
-    pub(crate) fn daemon_sync(&self) -> super::super::SyncResult {
+    pub fn daemon_sync(&self) -> super::super::SyncResult {
         use crate::store::*;
         let root = &self.root;
         self.syncer
@@ -98,11 +99,11 @@ impl Replica {
             .unwrap()
     }
 
-    pub(crate) fn reopened(&self) -> SqliteStore {
+    pub fn reopened(&self) -> SqliteStore {
         SqliteStore::open(&self.root).unwrap()
     }
 
-    pub(crate) fn cursor(&self) -> Option<String> {
+    pub fn cursor(&self) -> Option<String> {
         rusqlite::Connection::open(self.root.join("cas.db"))
             .unwrap()
             .query_row(
@@ -115,7 +116,7 @@ impl Replica {
     }
 }
 
-pub(crate) fn replacement(request: &Value) -> MemoryMutation {
+pub fn replacement(request: &Value) -> MemoryMutation {
     MemoryMutation {
         id: request["id"].as_str().unwrap().into(),
         revision: request["revision"].as_str().unwrap().into(),
@@ -135,7 +136,7 @@ pub(crate) fn replacement(request: &Value) -> MemoryMutation {
     }
 }
 
-pub(crate) fn identity(id: &str, author: &str, team: Option<&str>) -> MemoryIdentity {
+pub fn identity(id: &str, author: &str, team: Option<&str>) -> MemoryIdentity {
     MemoryIdentity {
         entry_id: id.into(),
         owner_id: author.into(),
@@ -144,7 +145,7 @@ pub(crate) fn identity(id: &str, author: &str, team: Option<&str>) -> MemoryIden
     }
 }
 
-pub(crate) fn seed() -> (Value, Value) {
+pub fn seed() -> (Value, Value) {
     let fixture: Value = serde_json::from_str(include_str!("wire-v1.json")).unwrap();
     let mut seed = fixture["seed"].clone();
     let fields = seed.as_object_mut().unwrap();

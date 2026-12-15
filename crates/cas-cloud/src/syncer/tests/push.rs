@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use crate::cloud::SyncQueue;
-use crate::cloud::syncer::*;
+use crate::SyncQueue;
+use crate::syncer::*;
 
 /// GH #668: the deployed cloud returns per-row verdicts in a TOP-LEVEL `rows`
 /// array (verified against /api/sync/push on 2026-09-03). A row the cloud kept
@@ -9,7 +9,7 @@ use crate::cloud::syncer::*;
 /// not as a failure.
 #[tokio::test]
 async fn top_level_rows_ack_lww_skips_and_park_rejections_by_reason() {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+    use crate::{CloudConfig, EntityType, SyncOperation, SyncQueue};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -97,7 +97,7 @@ async fn top_level_rows_ack_lww_skips_and_park_rejections_by_reason() {
 /// it did before per-row results existed.
 #[tokio::test]
 async fn responses_without_rows_keep_the_legacy_aggregate_behaviour() {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+    use crate::{CloudConfig, EntityType, SyncOperation, SyncQueue};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -158,7 +158,7 @@ async fn responses_without_rows_keep_the_legacy_aggregate_behaviour() {
 
 #[tokio::test]
 async fn cas_fd42_team_push_names_origin_null_memory_park() {
-    use crate::cloud::{CloudConfig, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, CloudSyncerConfig, EntityType, SyncOperation};
     use cas_store::{SqliteStore, Store};
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(

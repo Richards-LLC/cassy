@@ -6,12 +6,12 @@ use std::io::Write;
 use std::time::Instant;
 use tracing::warn;
 
-use crate::cloud::sync_queue::{PendingByType, TaskRows};
-use crate::cloud::syncer::{
+use crate::sync_queue::{PendingByType, TaskRows};
+use crate::syncer::{
     CloudSyncer, PushBacklog, PushItemizedFailure, PushPlan, PushResponse, PushRowOutcome,
     PushRowResult, PushScope, SyncResult,
 };
-use crate::cloud::{EntityType, QueuedSync, SyncOperation};
+use crate::{EntityType, QueuedSync, SyncOperation};
 use crate::error::CasError;
 use crate::types::Session;
 
@@ -48,11 +48,11 @@ impl CloudSyncer {
             .push_cas_root
             .clone()
             .or_else(|| crate::store::find_cas_root().ok())?;
-        let verdict = crate::cloud::classify_project_root(&cas_root);
+        let verdict = crate::classify_project_root(&cas_root);
         let project_id = self
             .push_project_canonical_id
             .clone()
-            .or_else(|| crate::cloud::resolve_canonical_id(&cas_root))
+            .or_else(|| crate::resolve_canonical_id(&cas_root))
             .unwrap_or_else(|| cas_root.display().to_string());
         verdict.explain(&project_id)
     }
@@ -121,12 +121,12 @@ impl CloudSyncer {
 
     /// A single sync may repair a stale base after its initial push. Drain
     /// only those reconciled task payloads, through the ordinary push guards.
-    pub(crate) fn push_reconciled_tasks(&self) -> Result<SyncResult, CasError> {
+    pub fn push_reconciled_tasks(&self) -> Result<SyncResult, CasError> {
         self.push_task_rows(TaskRows::Reconciled)
     }
 
     /// Push one task's pending upserts now (cas-0ba7), through the same guards.
-    pub(crate) fn push_task(&self, task_id: &str) -> Result<SyncResult, CasError> {
+    pub fn push_task(&self, task_id: &str) -> Result<SyncResult, CasError> {
         self.push_task_rows(TaskRows::One(task_id))
     }
 
@@ -276,13 +276,13 @@ impl CloudSyncer {
             }
         }
         match self.queue.dependency_endpoint_state(from, to, team, self.config.max_retries)? {
-            crate::cloud::DependencyEndpointState::Clear => Ok(true),
-            crate::cloud::DependencyEndpointState::Pending => {
+            crate::DependencyEndpointState::Clear => Ok(true),
+            crate::DependencyEndpointState::Pending => {
                 self.queue
                     .record_diagnostic(item.id, "waiting for endpoint task acknowledgment")?;
                 Ok(false)
             }
-            crate::cloud::DependencyEndpointState::Parked { endpoint, reason } => {
+            crate::DependencyEndpointState::Parked { endpoint, reason } => {
                 self.queue.park_intentionally_with_error(
                     item.id,
                     "dependency_endpoint_unavailable",
@@ -475,7 +475,7 @@ impl CloudSyncer {
         let compressed = Self::gzip_json(&json_bytes)?;
         self.check_personal_payload_size(json_bytes.len(), compressed.len())?;
 
-        let response = crate::cloud::mutation_request("POST", &push_url)
+        let response = crate::mutation_request("POST", &push_url)
             .timeout(self.config.timeout)
             .set("Authorization", &format!("Bearer {token}"))
             .set("Content-Type", "application/json")
@@ -542,7 +542,7 @@ impl CloudSyncer {
 
     /// Store accepted receipts; a rejection cannot authorize a new base.
     fn settle_revision_receipts(&self, entity_type: &str, response: &super::PushResponse) {
-        let Some(entity) = crate::cloud::EntityType::from_collection_key(entity_type) else {
+        let Some(entity) = crate::EntityType::from_collection_key(entity_type) else {
             return;
         };
         for (id, revision) in response.accepted_revisions_for(entity_type) {
@@ -580,7 +580,7 @@ impl CloudSyncer {
             let diagnostic = format!(
                 "cloud rejected {entity_type} {}: reason={context} ({}); server response: {raw_response}",
                 item.entity_id,
-                crate::cloud::syncer::push_reason_hint(reason)
+                crate::syncer::push_reason_hint(reason)
             );
             let _ = self
                 .queue
@@ -922,7 +922,7 @@ impl CloudSyncer {
                     }
                     Err(e) => {
                         // Mark this sub-batch as failed but continue with others
-                        let reason = crate::cloud::syncer::push_reason_from_error(&e);
+                        let reason = crate::syncer::push_reason_from_error(&e);
                         for item in &batch_items {
                             let _ = self.queue.mark_failed(item.id, &e.to_string());
                             if let Some(reason) = reason.as_deref() {
@@ -986,7 +986,7 @@ impl CloudSyncer {
                 self.personal_push_project_id()?.replace('/', "%2F")
             );
 
-            let response = crate::cloud::mutation_request("DELETE", &delete_url)
+            let response = crate::mutation_request("DELETE", &delete_url)
                 .timeout(self.config.timeout)
                 .set("Authorization", &format!("Bearer {token}"))
                 .call();
@@ -1027,7 +1027,7 @@ impl CloudSyncer {
 
     /// Split upsert entries into sub-batches that each stay under max_payload_bytes.
     /// Takes ownership of entries to avoid cloning serde_json::Value.
-    pub(crate) fn split_into_sub_batches<'a>(
+    pub fn split_into_sub_batches<'a>(
         &self,
         entries: Vec<(&'a QueuedSync, serde_json::Value)>,
     ) -> Vec<Vec<(&'a QueuedSync, serde_json::Value)>> {
@@ -1177,7 +1177,7 @@ impl CloudSyncer {
     }
 
     /// Gzip-compress a JSON payload.
-    pub(crate) fn gzip_json(json_bytes: &[u8]) -> Result<Vec<u8>, CasError> {
+    pub fn gzip_json(json_bytes: &[u8]) -> Result<Vec<u8>, CasError> {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
         encoder
             .write_all(json_bytes)
@@ -1224,7 +1224,7 @@ impl CloudSyncer {
         let compressed = Self::gzip_json(&json_bytes)?;
         self.check_personal_payload_size(json_bytes.len(), compressed.len())?;
 
-        let request = crate::cloud::mutation_request("POST", &push_url)
+        let request = crate::mutation_request("POST", &push_url)
             .timeout(self.config.timeout)
             .set("Authorization", &format!("Bearer {token}"))
             .set("Content-Type", "application/json")
@@ -1300,14 +1300,14 @@ impl CloudSyncer {
     }
 
     /// Insert client version fields into a push payload.
-    pub(crate) fn insert_client_version(payload: &mut serde_json::Map<String, serde_json::Value>) {
+    pub fn insert_client_version(payload: &mut serde_json::Map<String, serde_json::Value>) {
         payload.insert(
             "client_version".to_string(),
             serde_json::json!(cas_types::CAS_VERSION),
         );
         payload.insert(
             "client_build".to_string(),
-            serde_json::json!(option_env!("CAS_GIT_HASH").unwrap_or("unknown")),
+            serde_json::json!(CLIENT_BUILD.get().copied().unwrap_or("unknown")),
         );
     }
 }
@@ -1315,16 +1315,25 @@ impl CloudSyncer {
 /// Longest one publish waits for Cloud; the daemon's next tick retries a miss.
 const PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The host binary's build id, sent as `client_build` with every push.
+static CLIENT_BUILD: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Record the host binary's build id once at startup. Pushes made before
+/// this, or in a process that never calls it, send `unknown`.
+pub fn set_client_build(build: &'static str) {
+    let _ = CLIENT_BUILD.set(build);
+}
+
 /// Publish one task's pending rows to Cloud now, not on the daemon's next
 /// 60 s tick (cas-0ba7). A park wakes its merge owner at once, and the owner
 /// merges only once Cloud reports the park. `Ok(None)` means nothing was
 /// attempted: not logged in, or another syncer holds the store's lease (the
 /// tick stays the fallback).
-pub(crate) fn publish_task(
+pub fn publish_task(
     cas_root: &std::path::Path,
     task_id: &str,
 ) -> Result<Option<SyncResult>, CasError> {
-    use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue, sync_lease::SyncLease};
+    use crate::{CloudConfig, CloudSyncerConfig, SyncQueue, sync_lease::SyncLease};
 
     let config = CloudConfig::load_from_cas_dir(cas_root)?;
     if !config.is_logged_in() {
@@ -1336,7 +1345,8 @@ pub(crate) fn publish_task(
     };
     let queue = std::sync::Arc::new(SyncQueue::open(cas_root)?);
     queue.init()?;
-    let syncer = CloudSyncer::new(
+    // Pushing a task never pulls, so no host pull hooks are needed.
+    let syncer = CloudSyncer::new_without_hooks(
         queue,
         config,
         CloudSyncerConfig { timeout: PUBLISH_TIMEOUT, ..Default::default() },
@@ -1371,8 +1381,8 @@ mod ephemeral_guard_root_tests {
     use std::sync::Arc;
 
     use super::super::{CloudSyncer, CloudSyncerConfig};
-    use crate::cloud::CloudConfig;
-    use crate::cloud::sync_queue::SyncQueue;
+    use crate::CloudConfig;
+    use crate::sync_queue::SyncQueue;
 
     fn syncer_for(root: &std::path::Path, pinned: bool) -> CloudSyncer {
         std::fs::create_dir_all(root).unwrap();

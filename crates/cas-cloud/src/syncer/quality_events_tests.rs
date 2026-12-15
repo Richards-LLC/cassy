@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use cas_store::{InterventionKind, NewQualityEvent, QualityPayload};
 use wiremock::{Match, Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
+use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
 
 const TEAM: &str = "team-ledger";
 
@@ -136,7 +136,7 @@ impl Match for TeamRoute {
 }
 
 fn machine(root: &Path, endpoint: &str, project: &str) -> CloudSyncer {
-    crate::cloud::set_canonical_id_in_config_toml(root, project).unwrap();
+    crate::set_canonical_id_in_config_toml(root, project).unwrap();
     let queue = Arc::new(SyncQueue::open(root).unwrap());
     queue.init().unwrap();
     let config = CloudConfig {

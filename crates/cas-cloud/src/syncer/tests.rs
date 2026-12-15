@@ -1,7 +1,7 @@
 //! Sync configuration, request handling, and diagnostic regressions.
 
 mod dependencies;
-pub(crate) mod fixtures;
+use super::task_fixtures as fixtures;
 mod project_scope;
 mod push;
 mod revisions;
@@ -15,13 +15,13 @@ use self::dependencies::fd42_repair_fixture;
 use self::fixtures::{
     decode_push_body, pull_team_fixtures_with_delivery, pull_team_task_fixtures,
 };
-use crate::cloud::SyncQueue;
-use crate::cloud::syncer::*;
+use crate::SyncQueue;
+use crate::syncer::*;
 use crate::types::{Task, TaskStatus};
 
 #[tokio::test]
 async fn legacy_queued_entry_recovers_stored_origin_and_unknown_row_is_skipped() {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, EntityType, SyncOperation};
     use cas_store::{RuleStore, SqliteRuleStore, SqliteStore, Store};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
@@ -280,12 +280,12 @@ fn test_config_default_team_conflict_resolution() {
 #[test]
 fn new_binds_project_identity_to_queue_root() {
     let temp = tempfile::tempdir().unwrap();
-    crate::cloud::set_canonical_id_in_config_toml(temp.path(), "root-project").unwrap();
+    crate::set_canonical_id_in_config_toml(temp.path(), "root-project").unwrap();
     let queue = Arc::new(SyncQueue::open(temp.path()).unwrap());
 
     let syncer = CloudSyncer::new(
         queue,
-        crate::cloud::CloudConfig::default(),
+        crate::CloudConfig::default(),
         CloudSyncerConfig::default(),
     );
 
@@ -300,17 +300,17 @@ fn new_binds_project_identity_to_queue_root() {
 fn new_keeps_two_queue_root_identities_separate() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    crate::cloud::set_canonical_id_in_config_toml(first.path(), "project-one").unwrap();
-    crate::cloud::set_canonical_id_in_config_toml(second.path(), "project-two").unwrap();
+    crate::set_canonical_id_in_config_toml(first.path(), "project-one").unwrap();
+    crate::set_canonical_id_in_config_toml(second.path(), "project-two").unwrap();
 
     let first_syncer = CloudSyncer::new(
         Arc::new(SyncQueue::open(first.path()).unwrap()),
-        crate::cloud::CloudConfig::default(),
+        crate::CloudConfig::default(),
         CloudSyncerConfig::default(),
     );
     let second_syncer = CloudSyncer::new(
         Arc::new(SyncQueue::open(second.path()).unwrap()),
-        crate::cloud::CloudConfig::default(),
+        crate::CloudConfig::default(),
         CloudSyncerConfig::default(),
     );
 
@@ -594,7 +594,7 @@ fn team_response_parses_optional_invalid_sibling() {
 async fn personal_push_keeps_itemized_invalid_revision_visible_in_queue_health() {
     use std::sync::Arc;
 
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+    use crate::{CloudConfig, EntityType, SyncOperation, SyncQueue};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -677,7 +677,7 @@ async fn personal_push_keeps_itemized_invalid_revision_visible_in_queue_health()
 
 #[tokio::test]
 async fn nul_rejection_preserves_task_payload_and_explains_cloud_blocker() {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, EntityType, SyncOperation};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -761,7 +761,7 @@ async fn nul_rejection_preserves_task_payload_and_explains_cloud_blocker() {
 
 #[tokio::test]
 async fn team_push_serializes_task_dependency_collection() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
     use flate2::read::GzDecoder;
     use std::io::Read;
     use tempfile::tempdir;
@@ -836,7 +836,7 @@ async fn team_push_serializes_task_dependency_collection() {
 
 #[tokio::test]
 async fn cas_596d_successful_team_push_rearms_only_transient_exhausted_rows_once() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1062,7 +1062,7 @@ async fn cas_596d_successful_team_push_rearms_only_transient_exhausted_rows_once
 
 #[tokio::test]
 async fn team_push_failure_includes_body_and_trace_headers() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1248,7 +1248,7 @@ fn push_response_rejects_incomplete_or_duplicate_per_row_outcomes() {
 
 #[tokio::test]
 async fn push_response_aggregate_skip_acknowledges_the_whole_personal_batch() {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+    use crate::{CloudConfig, EntityType, SyncOperation, SyncQueue};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1310,7 +1310,7 @@ async fn push_response_aggregate_skip_acknowledges_the_whole_personal_batch() {
 
 #[tokio::test]
 async fn push_response_per_row_rejection_is_parked_without_poisoning_neighbors() {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+    use crate::{CloudConfig, EntityType, SyncOperation, SyncQueue};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1402,17 +1402,17 @@ fn version_gate_requeues_only_after_minimum_and_is_idempotent() {
         queue.init().unwrap();
         queue
             .enqueue(
-                crate::cloud::EntityType::Task,
+                crate::EntityType::Task,
                 "task-old-client",
-                crate::cloud::SyncOperation::Upsert,
+                crate::SyncOperation::Upsert,
                 Some(r#"{"id":"task-old-client","origin_project":"p"}"#),
             )
             .unwrap();
         queue
             .enqueue(
-                crate::cloud::EntityType::Task,
+                crate::EntityType::Task,
                 "task-new-enough",
-                crate::cloud::SyncOperation::Upsert,
+                crate::SyncOperation::Upsert,
                 Some(r#"{"id":"task-new-enough","origin_project":"p"}"#),
             )
             .unwrap();
@@ -1460,7 +1460,7 @@ fn version_gate_requeues_only_after_minimum_and_is_idempotent() {
 
 #[tokio::test]
 async fn version_gate_push_requeues_terminal_items_before_reading_pending_queue() {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
+    use crate::{CloudConfig, EntityType, SyncOperation, SyncQueue};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1891,7 +1891,7 @@ async fn team_pull_reports_peer_close_blocked_by_local_lifecycle_cas_33bc() {
             // A new syncer proves that the warning survives process-local state.
             let syncer = CloudSyncer::new_for_project(
                 queue.clone(),
-                crate::cloud::CloudConfig {
+                crate::CloudConfig {
                     endpoint: server.uri(), token: Some("test-token".into()),
                     ..Default::default()
                 },
@@ -1980,7 +1980,7 @@ async fn successful_pull_keeps_applied_data_when_guard_report_read_fails_cas_963
             .execute_batch("DROP TABLE sync_conflicts").unwrap();
         let syncer = CloudSyncer::new_for_project(
             queue.clone(),
-            crate::cloud::CloudConfig {
+            crate::CloudConfig {
                 endpoint: server.uri(), token: Some("test-token".into()),
                 ..Default::default()
             },
@@ -2043,7 +2043,7 @@ async fn team_pull_parks_malformed_task_and_continues_to_valid_neighbor() {
 // Replay the deployed Cloud envelope: two old project identities own the
 // duplicates, while an unrelated accepted row must still leave the queue.
 async fn duplicate_project_rejection_scenario(team: bool) {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, EntityType, SyncOperation};
     use tempfile::tempdir;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -2246,7 +2246,7 @@ async fn cas_9b5d_personal_fixture(
     CloudSyncer,
     wiremock::MockServer,
 ) {
-    use crate::cloud::CloudConfig;
+    use crate::CloudConfig;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2295,7 +2295,7 @@ async fn cas_9b5d_personal_fixture(
 }
 
 fn cas_9b5d_enqueue_task(queue: &SyncQueue, id: &str) {
-    use crate::cloud::{EntityType, SyncOperation};
+    use crate::{EntityType, SyncOperation};
     queue
         .enqueue(
             EntityType::Task,
@@ -2307,7 +2307,7 @@ fn cas_9b5d_enqueue_task(queue: &SyncQueue, id: &str) {
 }
 
 fn cas_9b5d_enqueue_edge(queue: &SyncQueue, from: &str, to: &str) {
-    use crate::cloud::{EntityType, SyncOperation};
+    use crate::{EntityType, SyncOperation};
     queue
         .enqueue(
             EntityType::TaskDependency,
@@ -2368,7 +2368,7 @@ async fn cas_9b5d_parked_endpoints_do_not_wedge_the_personal_push() {
     assert!(rows.iter().all(|row| row.entity_id != "live-task"));
     let edges: Vec<_> = rows
         .iter()
-        .filter(|row| row.entity_type == crate::cloud::EntityType::TaskDependency)
+        .filter(|row| row.entity_type == crate::EntityType::TaskDependency)
         .collect();
     assert_eq!(edges.len(), 2);
     for edge in edges {
@@ -2427,7 +2427,7 @@ async fn cas_5986_team_linked_mixed_transport_requires_exact_delivery_cas_d152()
     }
 
     async fn check(explicit_team: bool, team_only: bool) {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, EntityType, SyncOperation};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2599,7 +2599,7 @@ async fn personal_pull_of_a_team_owned_project_stages_nothing_cas_abad() {
     queue.init().unwrap();
     let syncer = CloudSyncer::new_for_project(
         queue.clone(),
-        crate::cloud::CloudConfig {
+        crate::CloudConfig {
             endpoint: server.uri(),
             token: Some("test-token".into()),
             ..Default::default()

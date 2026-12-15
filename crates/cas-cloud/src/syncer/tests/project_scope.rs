@@ -5,8 +5,8 @@ use super::fixtures::{
     pull_team_task_and_dependency_fixtures_with_pull_count,
 };
 use super::team_task_fixture;
-use crate::cloud::SyncQueue;
-use crate::cloud::syncer::*;
+use crate::SyncQueue;
+use crate::syncer::*;
 use crate::store::TaskStore;
 use crate::types::{Task, TaskStatus};
 
@@ -281,7 +281,7 @@ async fn team_pull_never_overwrites_a_local_task_with_a_colliding_unattributed_r
         .list_conflicts(10)
         .unwrap()
         .into_iter()
-        .find(|conflict| conflict.strategy == crate::cloud::PULL_ID_COLLISION)
+        .find(|conflict| conflict.strategy == crate::PULL_ID_COLLISION)
         .expect("the foreign row is kept in the conflict journal");
     assert_eq!(conflict.winner_side, "local");
     assert!(
@@ -428,7 +428,7 @@ async fn team_pull_foreign_open_row_cannot_reopen_local_owner_close() {
 /// decides, and nothing is read from a local task that does not exist.
 #[tokio::test]
 async fn stale_quarantine_entry_for_a_later_local_task_no_longer_blocks_pull_or_push_cas_3d8b() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

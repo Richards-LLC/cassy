@@ -10,7 +10,7 @@ use std::path::Path;
 use cas_code::CodeSymbol;
 use cas_store::{CodeStore, SqliteCodeStore, SqliteCodeVectorStore};
 
-use crate::cloud::embeddings::{
+use crate::embeddings::{
     EmbedReport, EmbedUnit, KnowledgeEmbedder, KnowledgeVectorCache, RateLimiter, code_symbol_key,
     drain_units,
 };

@@ -3,7 +3,7 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use sha2::{Digest, Sha256};
 
 use super::CloudSyncer;
-use crate::cloud::{EntityType, SyncOperation, project_ids_match};
+use crate::{EntityType, SyncOperation, project_ids_match};
 use crate::error::CasError;
 use crate::store::Store;
 use crate::types::Entry;
@@ -120,7 +120,7 @@ impl CloudSyncer {
             &incoming.id,
             &journal,
             "local",
-            crate::cloud::MEMORY_FOLD_CONFLICT,
+            crate::MEMORY_FOLD_CONFLICT,
             self.queue.revision(EntityType::Entry, &local.id)?,
             self.incoming_revisions.lock().ok().and_then(|revisions| {
                 revisions

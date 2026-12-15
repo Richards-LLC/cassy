@@ -45,12 +45,12 @@ impl SyncLease {
     }
 
     /// Quality-event cursors do not exclude entity pull/apply.
-    pub(crate) fn try_acquire_quality(cas_root: &Path) -> io::Result<Option<Self>> {
+    pub fn try_acquire_quality(cas_root: &Path) -> io::Result<Option<Self>> {
         Self::try_acquire_path(cas_root.join("cloud-quality-sync.lock"))
     }
 
     /// CLI knowledge maintenance may take longer than an entity-sync interval.
-    pub(crate) fn try_acquire_knowledge(cas_root: &Path) -> io::Result<Option<Self>> {
+    pub fn try_acquire_knowledge(cas_root: &Path) -> io::Result<Option<Self>> {
         Self::try_acquire_path(cas_root.join("cloud-knowledge-sync.lock"))
     }
 

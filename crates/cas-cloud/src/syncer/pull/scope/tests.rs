@@ -3,7 +3,7 @@ use super::{
     deserialize_pulled_entity, entity_matches_project, render_task_proposal_provenance,
     task_dependency_matches_project,
 };
-use crate::cloud::syncer::pull::{PULL_PATH, build_scoped_pull_url_with};
+use crate::syncer::pull::{PULL_PATH, build_scoped_pull_url_with};
 use crate::types::{Entry, Task};
 use serde_json::json;
 

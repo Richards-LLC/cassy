@@ -14,8 +14,8 @@
 
 use std::path::Path;
 
-use crate::cloud::config::user_level_cloud_json_path;
-use crate::cloud::CloudConfig;
+use crate::config::user_level_cloud_json_path;
+use crate::CloudConfig;
 
 /// Outcome of [`maybe_apply_team_backfill_inner`].
 #[derive(Debug, PartialEq, Eq)]

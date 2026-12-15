@@ -13,7 +13,7 @@
 
 use serde::Deserialize;
 
-use crate::cloud::CloudConfig;
+use crate::CloudConfig;
 
 /// One attachment on a comment. `kind` is `"image" | "video" | "link"`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

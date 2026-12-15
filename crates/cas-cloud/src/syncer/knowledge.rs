@@ -25,8 +25,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::cloud::get_project_canonical_id;
-use crate::cloud::syncer::{CloudSyncer, SyncResult};
+use crate::get_project_canonical_id;
+use crate::syncer::{CloudSyncer, SyncResult};
 use crate::error::CasError;
 use cas_store::{
     IngestBatch, KnowledgePage, KnowledgePageOrigin, KnowledgeStore, PageWrite,
@@ -69,7 +69,7 @@ const KNOWLEDGE_PAGE_AUTHORSHIP: &str = "knowledge_page";
 /// Conservative allow-list: anything outside unreserved characters is escaped,
 /// so a team id containing `&`, `=`, `/` or a space cannot smuggle an extra
 /// query parameter into a scoped pull URL.
-pub(crate) fn encode_query_value(value: &str) -> String {
+pub fn encode_query_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
@@ -314,7 +314,7 @@ impl CloudSyncer {
                 && (!page
                     .origin_project_id
                     .as_deref()
-                    .is_some_and(|origin| crate::cloud::project_ids_match(origin, &push_project_id))
+                    .is_some_and(|origin| crate::project_ids_match(origin, &push_project_id))
                     || self
                         .queue()
                         .is_unauthored_pull(KNOWLEDGE_PAGE_AUTHORSHIP, &page.id)
@@ -573,7 +573,7 @@ impl CloudSyncer {
             let authored_here = record
                 .origin_project
                 .as_deref()
-                .map(|origin| crate::cloud::project_ids_match(origin, &project_id));
+                .map(|origin| crate::project_ids_match(origin, &project_id));
             match self.apply_knowledge_record(store, record) {
                 Ok(true) => {
                     report.applied += 1;
@@ -765,7 +765,7 @@ impl SyncResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue, TeamInfo};
+    use crate::{CloudConfig, CloudSyncerConfig, SyncQueue, TeamInfo};
     use cas_store::SqliteKnowledgeStore;
     use std::sync::Arc;
 
@@ -778,7 +778,7 @@ mod tests {
         // than read from the process's ambient store: a CI checkout has no
         // `.cas`, and store lookup stops at the Git repository boundary.
         let fixture_project_id = FIXTURE_PROJECT.to_string();
-        crate::cloud::set_canonical_id_in_config_toml(root, &fixture_project_id).unwrap();
+        crate::set_canonical_id_in_config_toml(root, &fixture_project_id).unwrap();
         let queue = Arc::new(SyncQueue::open(root).unwrap());
         queue.init().unwrap();
         let config = CloudConfig {
@@ -855,7 +855,7 @@ mod tests {
         project_config.token = Some("test-token".to_string());
         tokio::task::spawn_blocking(move || {
             let store = seeded_store(&root);
-            crate::cloud::set_canonical_id_in_config_toml(&root, "knowledge-test-project")
+            crate::set_canonical_id_in_config_toml(&root, "knowledge-test-project")
                 .unwrap();
             let queue = Arc::new(SyncQueue::open(&root).unwrap());
             queue.init().unwrap();

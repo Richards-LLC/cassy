@@ -7,8 +7,8 @@ use super::record_parked_pull_row;
 use super::scope::{
     entity_matches_project, pull_wire_id, row_attribution, task_dependency_matches_project,
 };
-use crate::cloud::syncer::{CloudSyncer, SyncResult};
-use crate::cloud::{
+use crate::syncer::{CloudSyncer, SyncResult};
+use crate::{
     EntityType, SyncOperation, SyncQueue, project_ids_match as canonical_project_ids_match,
 };
 use crate::error::CasError;
@@ -329,7 +329,7 @@ impl CloudSyncer {
                     .values()
                     .any(|row| row.last_reason.as_deref() == Some("orphan_dependency")
                         || (row.retry_count < self.config.max_retries
-                            && row.last_reason.as_deref().is_some_and(crate::cloud::sync_queue::dependency_repair_reason)))
+                            && row.last_reason.as_deref().is_some_and(crate::sync_queue::dependency_repair_reason)))
             {
                 false => None,
                 true => match self.fetch_dependency_snapshot(team_id, current_project_id) {
@@ -389,7 +389,7 @@ impl CloudSyncer {
             let repairable = prior.is_some_and(|row| {
                 row.operation == SyncOperation::Upsert
                     && row.last_reason.as_deref().is_some_and(|reason| {
-                        crate::cloud::sync_queue::dependency_repair_reason(reason)
+                        crate::sync_queue::dependency_repair_reason(reason)
                             && row.last_error.as_deref().is_some_and(|error| error.contains(reason))
                     })
             });

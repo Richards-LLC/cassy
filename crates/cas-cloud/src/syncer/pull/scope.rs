@@ -1,14 +1,14 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use crate::cloud::project_ids_match as canonical_project_ids_match;
-pub(crate) use crate::cloud::sync_queue::wire::deserialize_pulled_entity;
-pub(super) use crate::cloud::sync_queue::wire::pull_wire_id;
+use crate::project_ids_match as canonical_project_ids_match;
+pub use crate::sync_queue::wire::deserialize_pulled_entity;
+pub(super) use crate::sync_queue::wire::pull_wire_id;
 
 /// One deduplicated project-scoping warning observed during a pull or doctor
 /// contamination scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SyncWarningSummary {
+pub struct SyncWarningSummary {
     pub entity_kind: String,
     pub project: String,
     pub count: usize,
@@ -21,7 +21,7 @@ thread_local! {
 /// Collect project-scope warnings for a bounded operation. The normal cloud
 /// pull path has no collector and therefore logs the original warning through
 /// tracing without writing directly to stderr.
-pub(crate) fn collect_sync_warnings<T>(
+pub fn collect_sync_warnings<T>(
     operation: impl FnOnce() -> T,
 ) -> (T, Vec<SyncWarningSummary>) {
     WARNING_SINK.with(|sink| {
@@ -128,7 +128,7 @@ pub(super) fn row_attribution<'a>(raw: &'a serde_json::Value) -> Option<(&'a str
         .map(|scope| (scope, "project_id"))
 }
 
-pub(crate) fn task_dependency_matches_project(
+pub fn task_dependency_matches_project(
     raw: &serde_json::Value,
     current_project_id: &str,
 ) -> bool {
@@ -187,7 +187,7 @@ fn unique_complete_provenance_block(notes: &str) -> Option<(usize, usize)> {
 /// Remove the renderer's marker block from ordinary task text. The caller
 /// persists the body through the untrusted sink, then appends this block with
 /// `TaskStore::append_trusted_note`. A note block alone is never attestation.
-pub(crate) fn take_rendered_provenance(
+pub fn take_rendered_provenance(
     notes: &mut String,
     rendered_from_provenance: bool,
 ) -> Option<String> {
@@ -205,7 +205,7 @@ pub(crate) fn take_rendered_provenance(
 /// cas-3556: whether text carries a proposal provenance marker. Only
 /// `render_task_proposal_provenance` writes the block; agent note writes that
 /// contain a marker are refused so a forged block never reaches the notes.
-pub(crate) fn contains_proposal_provenance_marker(text: &str) -> bool {
+pub fn contains_proposal_provenance_marker(text: &str) -> bool {
     text.lines().any(|line| {
         [
             PROPOSAL_PROVENANCE_BEGIN,
@@ -222,7 +222,7 @@ pub(crate) fn contains_proposal_provenance_marker(text: &str) -> bool {
 /// project's task. Ownership checks read only this record, never notes; the
 /// row is written only when the provenance attests this very task id and
 /// this project as its target.
-pub(crate) fn record_pulled_accepted_proposal(
+pub fn record_pulled_accepted_proposal(
     cas_root: &std::path::Path,
     raw: &serde_json::Value,
     current_project_id: &str,
@@ -231,7 +231,7 @@ pub(crate) fn record_pulled_accepted_proposal(
         return;
     }
     let Some(provenance) = raw.get("proposal_provenance").and_then(|value| {
-        serde_json::from_value::<crate::cloud::task_proposals::ProposalProvenance>(value.clone())
+        serde_json::from_value::<crate::task_proposals::ProposalProvenance>(value.clone())
             .ok()
     }) else {
         return;
@@ -251,12 +251,12 @@ pub(crate) fn record_pulled_accepted_proposal(
 /// The cloud proposal row remains authoritative; this rendering is explicitly
 /// labeled and is refreshed whenever the materialized task is pulled.
 /// Returns whether valid server provenance was available to render.
-pub(crate) fn render_task_proposal_provenance(raw: &mut serde_json::Value) -> bool {
+pub fn render_task_proposal_provenance(raw: &mut serde_json::Value) -> bool {
     let Some(raw_provenance) = raw.get("proposal_provenance").cloned() else {
         return false;
     };
     let Ok(provenance) =
-        serde_json::from_value::<crate::cloud::task_proposals::ProposalProvenance>(raw_provenance)
+        serde_json::from_value::<crate::task_proposals::ProposalProvenance>(raw_provenance)
     else {
         return false;
     };
@@ -356,7 +356,7 @@ pub(super) fn is_provenance_paragraph(paragraph: &str) -> bool {
 /// Project identities are compared through the canonical cloud normalizer so
 /// a legacy remote-shaped row can match an explicit bare-slug pin. Values that
 /// normalize to different host/org/repository identities remain foreign.
-pub(crate) fn entity_matches_project(
+pub fn entity_matches_project(
     raw: &serde_json::Value,
     current_project_id: &str,
     entity_kind: &str,
@@ -463,7 +463,7 @@ fn accepted_proposal_targets_project(raw: &serde_json::Value, current_project_id
     let Some(raw_provenance) = raw.get("proposal_provenance") else {
         return false;
     };
-    let Ok(provenance) = serde_json::from_value::<crate::cloud::task_proposals::ProposalProvenance>(
+    let Ok(provenance) = serde_json::from_value::<crate::task_proposals::ProposalProvenance>(
         raw_provenance.clone(),
     ) else {
         return false;
@@ -496,7 +496,7 @@ fn accepted_proposal_origin_project(raw: &serde_json::Value, current_project_id:
     let Some(raw_provenance) = raw.get("proposal_provenance") else {
         return false;
     };
-    let Ok(provenance) = serde_json::from_value::<crate::cloud::task_proposals::ProposalProvenance>(
+    let Ok(provenance) = serde_json::from_value::<crate::task_proposals::ProposalProvenance>(
         raw_provenance.clone(),
     ) else {
         return false;

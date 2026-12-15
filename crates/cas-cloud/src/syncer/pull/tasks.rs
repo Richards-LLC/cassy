@@ -9,10 +9,10 @@ use super::scope::{
     task_wire_cloud_project,
 };
 use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required};
-use crate::cloud::syncer::{CloudSyncer, ConflictAction, ConflictResolution, SyncResult, UpsertResult};
-use crate::cloud::{EntityType, PULL_ID_COLLISION};
+use crate::syncer::{CloudSyncer, ConflictAction, ConflictResolution, SyncResult, UpsertResult};
+use crate::{EntityType, PULL_ID_COLLISION};
 use crate::error::CasError;
-use crate::mcp::tools::core::task::audit;
+use cas_project::task_audit as audit;
 use crate::store::TaskStore;
 use crate::types::{Task, TaskStatus};
 
@@ -173,7 +173,7 @@ pub(super) fn without_apply_clock<T>(
 
 /// Merge append-only task-note blocks without allowing a whole-row conflict
 /// resolution to discard one machine's timeline.
-pub(crate) fn merge_task_notes(local: &str, remote: &str) -> String {
+pub fn merge_task_notes(local: &str, remote: &str) -> String {
     use cas_store::task_note_markers::{compact_gate_notes, compacted_fingerprints, remove_compacted_blocks};
     // cas-a8e2: the remote row's provenance is rendered fresh from Cloud's
     // attested record, so it replaces the local copy. A union would keep both
@@ -293,7 +293,7 @@ fn exact_correction_time(decision: &str) -> Option<DateTime<Utc>> {
     Some(DateTime::parse_from_rfc3339(stamp).ok()?.with_timezone(&Utc))
 }
 
-pub(crate) fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Task> {
+pub fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Task> {
     let (parked, other) = match (local.status, peer.status) {
         (TaskStatus::AwaitingMerge, TaskStatus::Open | TaskStatus::AwaitingMerge) => (local, peer),
         (TaskStatus::Open, TaskStatus::AwaitingMerge) => (peer, local),
@@ -355,14 +355,14 @@ pub(crate) fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Ta
 }
 
 #[derive(Deserialize)]
-pub(crate) struct TaskLifecycleConflict {
-    pub(crate) local: Task,
-    pub(crate) rejected_remote: Task,
-    pub(crate) reason: String,
+pub struct TaskLifecycleConflict {
+    pub local: Task,
+    pub rejected_remote: Task,
+    pub reason: String,
 }
 
 /// The peer park a lifecycle conflict can restore on an Open local row.
-pub(crate) fn peer_park_projection(local: &Task, peer: &Task) -> Option<Task> {
+pub fn peer_park_projection(local: &Task, peer: &Task) -> Option<Task> {
     parked_retarget_projection(local, peer).or_else(|| receipted_park_projection(local, peer))
 }
 
@@ -492,7 +492,7 @@ fn receipted_terminal_projection(local: &Task, remote: &Task) -> Option<Task> {
     Some(projected)
 }
 
-pub(crate) fn lifecycle_audit_note(note: &str) -> Option<(chrono::DateTime<chrono::Utc>, &str)> {
+pub fn lifecycle_audit_note(note: &str) -> Option<(chrono::DateTime<chrono::Utc>, &str)> {
     let (timestamp, event) = note.trim().strip_prefix('[')?.split_once(']')?;
     let timestamp = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M").ok()?;
     Some((timestamp.and_utc(), event.trim_start()))
@@ -653,7 +653,7 @@ impl CloudSyncer {
             .restore_task_qa(root, store, &local, remote, &proofs.qa_receipts)
     }
 
-    pub(crate) fn pull_task_park(
+    pub fn pull_task_park(
         &self,
         store: &dyn TaskStore,
         task_id: &str,
@@ -788,7 +788,7 @@ impl CloudSyncer {
             "local",
             journal_strategy,
             None,
-            crate::cloud::wire_revision(raw),
+            crate::wire_revision(raw),
         )
     }
 
@@ -1341,7 +1341,7 @@ impl CloudSyncer {
     /// Deliberately infallible: a pull that succeeded must not be reported as
     /// failed because a local suppression ledger could not be read.
     pub(super) fn reassert_quarantine(&self) {
-        let ids = match self.queue.quarantined_ids(crate::cloud::QUARANTINE_TASK) {
+        let ids = match self.queue.quarantined_ids(crate::QUARANTINE_TASK) {
             Ok(ids) if !ids.is_empty() => ids,
             Ok(_) => return,
             Err(error) => {
@@ -1357,7 +1357,7 @@ impl CloudSyncer {
         for id in &ids {
             match self
                 .queue
-                .drop_queued_pushes_for(crate::cloud::QUARANTINE_TASK, id)
+                .drop_queued_pushes_for(crate::QUARANTINE_TASK, id)
             {
                 Ok(count) => dropped += count,
                 Err(error) => tracing::warn!(
@@ -1493,3 +1493,6 @@ impl CloudSyncer {
 // cas-fc52: web-initiated close reconcile (cloud contract §4)
 #[cfg(test)]
 mod web_close_tests;
+// The CLI's sync integration tests drive these with its note writers.
+#[cfg(any(test, feature = "test-support"))]
+mod web_close_checks;

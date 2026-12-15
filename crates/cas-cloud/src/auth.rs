@@ -2,10 +2,10 @@
 use super::CloudConfig;
 use serde::Serialize;
 
-pub(crate) const EXPIRED_MESSAGE: &str = "Cloud session expired, run cas login";
+pub const EXPIRED_MESSAGE: &str = "Cloud session expired, run cas login";
 
 /// The direct-token login path shared by `cas login` and bounded 401 recovery.
-pub(crate) fn verify_and_store_token(endpoint: &str, token: &str) -> anyhow::Result<()> {
+pub fn verify_and_store_token(endpoint: &str, token: &str) -> anyhow::Result<()> {
     let response = ureq::get(&format!("{endpoint}/api/sync/status"))
         .set("Authorization", &format!("Bearer {token}"))
         .timeout(std::time::Duration::from_secs(30))
@@ -125,7 +125,7 @@ fn send(
     if key_failure { Err(expired()) } else { result }
 }
 
-pub(crate) trait CloudRequestExt {
+pub trait CloudRequestExt {
     fn cloud_call(self) -> Result<ureq::Response, ureq::Error>;
     fn cloud_send_json(self, body: impl Serialize) -> Result<ureq::Response, ureq::Error>;
 }

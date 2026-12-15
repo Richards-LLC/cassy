@@ -193,7 +193,7 @@ impl TaskProposalClient {
         let expected_target = if attested == requested {
             requested.clone()
         } else {
-            crate::cloud::fetch_project_alias_record(
+            crate::fetch_project_alias_record(
                 &self.endpoint,
                 &self.token,
                 requested,
@@ -390,7 +390,7 @@ impl TaskProposalClient {
         url: &str,
         body: &impl Serialize,
     ) -> Result<T, TaskProposalError> {
-        let response = crate::cloud::mutation_request("POST", url)
+        let response = crate::mutation_request("POST", url)
             .set("Authorization", &format!("Bearer {}", self.token))
             .timeout(self.timeout)
             .send_json(body);

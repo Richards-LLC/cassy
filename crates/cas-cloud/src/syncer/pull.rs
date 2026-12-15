@@ -6,7 +6,7 @@ use super::{
     CloudSyncer, ConflictAction, ConflictResolution, PullResponse, SyncResult, TaskStatusTransition,
     TeamPullResponse, UpsertResult,
 };
-use crate::cloud::{EntityType, SyncQueue};
+use crate::{EntityType, SyncQueue};
 use crate::error::CasError;
 use crate::store::{
     CommitLinkStore, EventStore, FileChangeStore, PromptStore, RuleStore, SkillStore, SpecStore,
@@ -18,12 +18,12 @@ mod dependencies;
 mod scope;
 mod tasks;
 
-pub(crate) use scope::{
+pub use scope::{
     SyncWarningSummary, collect_sync_warnings, contains_proposal_provenance_marker,
     deserialize_pulled_entity, entity_matches_project, record_pulled_accepted_proposal,
     render_task_proposal_provenance, take_rendered_provenance, task_dependency_matches_project,
 };
-pub(crate) use tasks::{
+pub use tasks::{
     TaskLifecycleConflict, lifecycle_audit_note, merge_task_notes, parked_retarget_projection,
     peer_park_projection,
 };
@@ -37,13 +37,13 @@ use tasks::{
 };
 
 #[derive(Default)]
-pub(crate) struct TaskProofs {
-    pub(crate) published: Vec<String>,
-    pub(crate) qa_receipts: Vec<String>,
+pub struct TaskProofs {
+    pub published: Vec<String>,
+    pub qa_receipts: Vec<String>,
 }
 
 /// Host integrations for pulling task evidence and verifying parked branches.
-pub(crate) trait PullHooks: Sync {
+pub trait PullHooks: Sync {
     fn take_task_proofs(&self, _task: &mut Task) -> TaskProofs {
         TaskProofs::default()
     }
@@ -72,12 +72,12 @@ impl PullHooks for () {}
 /// pull path literal is written. Every production caller must build its URL
 /// through [`build_scoped_pull_url`], which is what keeps the pull scoped to
 /// the current project (cas-2eb3 / cas-ed15).
-pub(crate) const PULL_PATH: &str = "/api/sync/pull";
+pub const PULL_PATH: &str = "/api/sync/pull";
 
 /// Build a project-scoped `/api/sync/pull` URL, **failing closed** when the
 /// supplied project scope cannot be resolved. The resolver parameter is kept
 /// as a small test seam for the unresolvable (`None`) branch.
-pub(crate) fn build_scoped_pull_url_with(
+pub fn build_scoped_pull_url_with(
     endpoint: &str,
     extra_params: &[String],
     resolve_project_id: impl FnOnce() -> Option<String>,
@@ -116,7 +116,7 @@ fn record_parked_pull_row(
         "parked",
         strategy,
         None,
-        crate::cloud::wire_revision(raw),
+        crate::wire_revision(raw),
     )?;
     if entity_type == EntityType::Task.as_str() && entity_id != "<missing-id>" {
         queue.quarantine_row(EntityType::Task.as_str(), entity_id, reason)?;
@@ -152,14 +152,14 @@ impl CloudSyncer {
     /// `types=task_dependencies` (the plural wire key) with no `since` is the
     /// only supported full-snapshot request; the cloud has no `full=1` flag and
     /// no per-entity count/hash endpoint to diff against instead.
-    pub(crate) fn fetch_dependency_snapshot(
+    pub fn fetch_dependency_snapshot(
         &self,
         team_id: Option<&str>,
         project_id: &str,
     ) -> Result<Vec<serde_json::Value>, CasError> {
         self.fetch_collection_snapshot(team_id, project_id, "task_dependencies", None)
     }
-    pub(crate) fn fetch_task_snapshot(
+    pub fn fetch_task_snapshot(
         &self,
         team_id: Option<&str>,
         project_id: &str,
@@ -173,7 +173,7 @@ impl CloudSyncer {
     /// downloading the whole project history (172 MB of tasks on cas-src,
     /// GH #2560). A scope that has never pulled has no local mirror and reads
     /// the full collection.
-    pub(crate) fn fetch_changes_since_last_pull(
+    pub fn fetch_changes_since_last_pull(
         &self,
         team_id: Option<&str>,
         project_id: &str,
@@ -419,7 +419,7 @@ impl CloudSyncer {
     /// `cas cloud unlink --purge-remote`. The request still goes through the
     /// same scoped URL builder as [`Self::pull`], so adding a query filter
     /// cannot accidentally create an unscoped production pull path.
-    pub(crate) fn pull_raw(
+    pub fn pull_raw(
         &self,
         project_id: &str,
         entity_types: &[&str],
@@ -502,7 +502,7 @@ impl CloudSyncer {
         };
         // cas-092e: resolve the record in the scope this checkout syncs in.
         let team_id = self.cloud_config.active_team_id();
-        match crate::cloud::refresh_project_alias_record(
+        match crate::refresh_project_alias_record(
             &cas_root,
             &self.cloud_config.endpoint,
             token,
@@ -511,14 +511,14 @@ impl CloudSyncer {
             self.config.timeout,
         ) {
             Ok(aliases) if !aliases.is_empty() => {
-                crate::cloud::invalidate_cached_project_alias_class();
+                crate::invalidate_cached_project_alias_class();
                 tracing::debug!(
                     "[Cassy sync] project `{project_id}` has {} registered alias(es): {}",
                     aliases.len(),
                     aliases.join(", ")
                 );
             }
-            Ok(_) => crate::cloud::invalidate_cached_project_alias_class(),
+            Ok(_) => crate::invalidate_cached_project_alias_class(),
             Err(e) => tracing::warn!(
                 "[Cassy sync] could not refresh the project alias record for \
                  `{project_id}` ({e}); keeping the cached record"
@@ -609,7 +609,7 @@ impl CloudSyncer {
             }
             let remote_updated_at = pulled_entry_updated_at(&raw_entry);
             let row_origin = row_origin_project(&raw_entry).map(str::to_owned);
-            let entry_revision = crate::cloud::wire_revision(&raw_entry);
+            let entry_revision = crate::wire_revision(&raw_entry);
             let entry_revision_id = raw_entry
                 .get("id")
                 .and_then(serde_json::Value::as_str)
@@ -700,7 +700,7 @@ impl CloudSyncer {
             // close — apply it authoritatively rather than via the
             // timestamp-gated upsert.
             let web_close = is_web_close_tombstone(&raw_task);
-            let task_revision = crate::cloud::wire_revision(&raw_task);
+            let task_revision = crate::wire_revision(&raw_task);
             if let Some(id) = raw_task.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Task, id, &raw_task);
             }
@@ -844,7 +844,7 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_rule, &current_project_id, "rule") {
                 continue;
             }
-            let rule_revision = crate::cloud::wire_revision(&raw_rule);
+            let rule_revision = crate::wire_revision(&raw_rule);
             let row_origin = row_origin_project(&raw_rule).map(str::to_owned);
             if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
@@ -888,7 +888,7 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_skill, &current_project_id, "skill") {
                 continue;
             }
-            let skill_revision = crate::cloud::wire_revision(&raw_skill);
+            let skill_revision = crate::wire_revision(&raw_skill);
             let row_origin = row_origin_project(&raw_skill).map(str::to_owned);
             if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Skill, id, &raw_skill);
@@ -1670,9 +1670,9 @@ impl CloudSyncer {
         // network request when its pinned identity disagrees with a resolved
         // git identity; this keeps a stale process-cwd id fail-closed.
         if let Some(cas_root) = self.push_cas_root.as_deref()
-            && crate::cloud::normalized_git_remote_for_push(cas_root).is_some()
+            && crate::normalized_git_remote_for_push(cas_root).is_some()
         {
-            let resolved = crate::cloud::resolve_canonical_id_for_sync(cas_root)?;
+            let resolved = crate::resolve_canonical_id_for_sync(cas_root)?;
             if resolved != project_id {
                 return Err(CasError::Other(format!(
                     "Cannot team-sync `{}`: requested identity `{project_id}` does not match root identity `{resolved}`",
@@ -1766,7 +1766,7 @@ impl CloudSyncer {
             }
             let remote_updated_at = pulled_entry_updated_at(&raw_entry);
             let row_origin = row_origin_project(&raw_entry).map(str::to_owned);
-            let entry_revision = crate::cloud::wire_revision(&raw_entry);
+            let entry_revision = crate::wire_revision(&raw_entry);
             let entry_revision_id = raw_entry
                 .get("id")
                 .and_then(serde_json::Value::as_str)
@@ -1871,7 +1871,7 @@ impl CloudSyncer {
             }
             let rendered_from_provenance = render_task_proposal_provenance(&mut raw_task);
             let wire_is_owner = task_wire_is_owner(&raw_task);
-            let team_task_revision = crate::cloud::wire_revision(&raw_task);
+            let team_task_revision = crate::wire_revision(&raw_task);
             if let Some(id) = raw_task.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Task, id, &raw_task);
             }
@@ -1999,7 +1999,7 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_rule, &current_project_id, "rule") {
                 continue;
             }
-            let rule_revision = crate::cloud::wire_revision(&raw_rule);
+            let rule_revision = crate::wire_revision(&raw_rule);
             let row_origin = row_origin_project(&raw_rule).map(str::to_owned);
             if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
@@ -2049,7 +2049,7 @@ impl CloudSyncer {
             if !entity_matches_project(&raw_skill, &current_project_id, "skill") {
                 continue;
             }
-            let skill_revision = crate::cloud::wire_revision(&raw_skill);
+            let skill_revision = crate::wire_revision(&raw_skill);
             let row_origin = row_origin_project(&raw_skill).map(str::to_owned);
             if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
                 self.note_incoming_revision(EntityType::Skill, id, &raw_skill);

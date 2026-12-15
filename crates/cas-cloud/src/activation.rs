@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 /// Preserve the original Cloud receipt, including explicit refusals. No cache.
-pub(crate) fn observe(cas_root: &Path, registration: Option<&str>) -> Option<Value> {
+pub fn observe(cas_root: &Path, registration: Option<&str>) -> Option<Value> {
     let registration = registration.filter(|id| !id.trim().is_empty())?;
     let unavailable = |code: &str| json!({"code": code});
     let Ok(config) = super::CloudConfig::load_from_cas_dir(cas_root) else {
@@ -21,7 +21,7 @@ pub(crate) fn observe(cas_root: &Path, registration: Option<&str>) -> Option<Val
     ))
     .query("registration_id", registration)
     .set("Authorization", &format!("Bearer {token}"))
-    .timeout(super::peers::DISCOVERY_TIMEOUT)
+    .timeout(crate::peer_identity::DISCOVERY_TIMEOUT)
     .call();
     Some(match response {
         Ok(response) | Err(ureq::Error::Status(_, response)) => match response.into_json::<Value>() {
@@ -32,7 +32,7 @@ pub(crate) fn observe(cas_root: &Path, registration: Option<&str>) -> Option<Val
     })
 }
 
-pub(crate) fn line(payload: &Value) -> String {
+pub fn line(payload: &Value) -> String {
     if payload["code"] != "completed" {
         return format!("Slack activation: {}", payload["code"].as_str().unwrap_or("unknown"));
     }

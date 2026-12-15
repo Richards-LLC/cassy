@@ -1,13 +1,13 @@
 //! Bounded retries for idempotent cleanup requests. Call only off-loop.
 use std::time::{Duration, Instant};
 
-pub(crate) const CLEANUP_BUDGET: Duration = Duration::from_secs(5);
+pub const CLEANUP_BUDGET: Duration = Duration::from_secs(5);
 /// A bad server header must not suspend cleanup or peer mail indefinitely.
-pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 const ATTEMPTS: u32 = 3;
 
 /// Both HTTP Retry-After forms. Invalid values fall back to exponential backoff.
-pub(crate) fn retry_after(response: &ureq::Response) -> Option<Duration> {
+pub fn retry_after(response: &ureq::Response) -> Option<Duration> {
     let value = response.header("Retry-After")?.trim();
     if let Ok(seconds) = value.parse::<u64>() {
         return Some(Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
@@ -23,7 +23,7 @@ pub(crate) fn retry_after(response: &ureq::Response) -> Option<Duration> {
 
 /// A single budget covers requests and sleeps. A server delay outside that
 /// budget is returned without an early retry; durable callers schedule it later.
-pub(crate) fn call(
+pub fn call(
     budget: Duration,
     mut request: impl FnMut(Duration) -> Result<ureq::Response, ureq::Error>,
 ) -> Result<ureq::Response, ureq::Error> {
@@ -51,7 +51,7 @@ pub(crate) fn call(
     unreachable!("last attempt returns")
 }
 
-pub(crate) struct Failure {
+pub struct Failure {
     pub cause: String,
     pub retry_after: Option<Duration>,
     pub status: Option<u16>,

@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::team_task_fixture;
-use crate::cloud::SyncQueue;
-use crate::cloud::syncer::*;
+use crate::SyncQueue;
+use crate::syncer::*;
 use crate::types::TaskStatus;
 
 /// cas-9b5d: one automatic daemon sync (`sync_with_sessions`) against a mock
@@ -18,7 +18,7 @@ async fn cas_9b5d_daemon_sync(
     Arc<SyncQueue>,
     SyncResult,
 ) {
-    use crate::cloud::{CloudConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, EntityType, SyncOperation};
     use crate::store::{
         open_commit_link_store, open_event_store, open_file_change_store, open_prompt_store,
         open_rule_store_local, open_skill_store_local, open_spec_store, open_store_local,
@@ -36,7 +36,7 @@ async fn cas_9b5d_daemon_sync(
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(crate::cloud::syncer::pull::PULL_PATH))
+        .and(path(crate::syncer::pull::PULL_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "entries": [], "tasks": [], "rules": [], "skills": [],
             "pulled_at": "2026-10-16T12:00:00Z",
@@ -128,7 +128,7 @@ async fn cas_9b5d_daemon_sync(
     for request in server.received_requests().await.unwrap() {
         let key = match (request.method.as_str(), request.url.path()) {
             ("POST", "/api/sync/push") => "personal_push",
-            ("GET", crate::cloud::syncer::pull::PULL_PATH) => "personal_pull",
+            ("GET", crate::syncer::pull::PULL_PATH) => "personal_pull",
             ("GET", p) if p.ends_with("/sync/pull") => "team_pull",
             ("POST", p) if p.ends_with("/sync/push") => "team_push",
             _ => "other",
@@ -217,7 +217,7 @@ async fn cas_9b5d_personal_daemon_sync_is_unchanged() {
 /// occurrence ("database is locked") while the CLI exited 0. The pull retries.
 #[tokio::test]
 async fn team_pull_survives_a_write_lock_held_past_the_busy_wait_cas_581f() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

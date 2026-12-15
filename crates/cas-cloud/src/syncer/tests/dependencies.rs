@@ -7,8 +7,8 @@ use super::fixtures::{
     team_dependency_fixture,
 };
 use super::team_task_fixture;
-use crate::cloud::SyncQueue;
-use crate::cloud::syncer::*;
+use crate::SyncQueue;
+use crate::syncer::*;
 use crate::store::TaskStore;
 use crate::types::{Task, TaskStatus};
 
@@ -100,15 +100,15 @@ async fn heal_local_task_dependency_enqueues_team_upsert() {
     assert_eq!(result.healed_task_dependencies_to_cloud, 1);
     assert_eq!(result.healed_task_dependencies_from_cloud, 0);
     let all_pending = queue.pending_for_team("team-cas-2125", 10, 5).unwrap();
-    assert_eq!(all_pending.iter().filter(|row|row.entity_type==crate::cloud::EntityType::Task).count(),2,
+    assert_eq!(all_pending.iter().filter(|row|row.entity_type==crate::EntityType::Task).count(),2,
         "both remote-missing endpoint tasks precede the edge");
-    let pending=all_pending.into_iter().filter(|row|row.entity_type==crate::cloud::EntityType::TaskDependency).collect::<Vec<_>>();
+    let pending=all_pending.into_iter().filter(|row|row.entity_type==crate::EntityType::TaskDependency).collect::<Vec<_>>();
     assert_eq!(pending.len(),1,"a local-only edge must be queued for team push");
     assert_eq!(
         pending[0].entity_id,
         "cas-heal-local-from:cas-heal-local-to:blocks"
     );
-    assert_eq!(pending[0].operation, crate::cloud::SyncOperation::Upsert);
+    assert_eq!(pending[0].operation, crate::SyncOperation::Upsert);
 }
 
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn dependency_healer_skips_foreign_endpoint() {
 
 #[tokio::test]
 async fn cas_cb74_repaired_dependency_identity_drains_after_restart() {
-    use crate::cloud::{CloudConfig, CloudSyncerConfig};
+    use crate::{CloudConfig, CloudSyncerConfig};
     use crate::store::{open_store_local, open_task_store_local, open_rule_store_local, open_skill_store_local};
     use crate::types::{Dependency, DependencyType};
     use wiremock::matchers::{method, path};
@@ -404,7 +404,7 @@ async fn pull_team_dependency_scenario(
     reconciled_at: Option<&str>,
     ledger: Vec<(String, chrono::DateTime<chrono::Utc>)>,
 ) -> DependencyPullFixture {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig};
     use crate::store::{
         open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local,
     };
@@ -662,7 +662,7 @@ async fn heal_pushes_an_edge_recreated_after_its_tombstone() {
         .pending_for_team(TOMBSTONE_TEAM, 10, 5)
         .unwrap();
     assert_eq!(pending.len(), 3, "missing endpoint tasks accompany the edge");
-    let pending=pending.into_iter().filter(|row|row.entity_type==crate::cloud::EntityType::TaskDependency).collect::<Vec<_>>();
+    let pending=pending.into_iter().filter(|row|row.entity_type==crate::EntityType::TaskDependency).collect::<Vec<_>>();
     assert_eq!(pending.len(),1);
     assert_eq!(pending[0].entity_id, entity_id);
     assert!(
@@ -742,7 +742,7 @@ async fn incremental_pull_reconciles_against_the_full_snapshot_when_due() {
         .pending_for_team(TOMBSTONE_TEAM, 10, 5)
         .unwrap();
     assert_eq!(pending.len(), 3, "missing endpoint tasks accompany the edge");
-    let pending=pending.into_iter().filter(|row|row.entity_type==crate::cloud::EntityType::TaskDependency).collect::<Vec<_>>();
+    let pending=pending.into_iter().filter(|row|row.entity_type==crate::EntityType::TaskDependency).collect::<Vec<_>>();
     assert_eq!(pending.len(),1);
     assert_eq!(
         pending[0].entity_id,
@@ -823,7 +823,7 @@ async fn cas_fd42_healing_stages_missing_historical_endpoint_tasks() {
     let pending = queue.pending_for_team("team-cas-2125", 10, 5).unwrap();
     let task_ids: std::collections::BTreeSet<_> = pending
         .iter()
-        .filter(|row| row.entity_type == crate::cloud::EntityType::Task)
+        .filter(|row| row.entity_type == crate::EntityType::Task)
         .map(|row| row.entity_id.as_str())
         .collect();
     assert_eq!(
@@ -834,7 +834,7 @@ async fn cas_fd42_healing_stages_missing_historical_endpoint_tasks() {
     assert_eq!(
         pending
             .iter()
-            .filter(|row| row.entity_type == crate::cloud::EntityType::TaskDependency)
+            .filter(|row| row.entity_type == crate::EntityType::TaskDependency)
             .count(),
         1
     );
@@ -877,7 +877,7 @@ async fn cas_fd42_existing_remote_endpoints_are_not_republished() {
     assert_eq!(rows.len(), 1);
     assert_eq!(
         rows[0].entity_type,
-        crate::cloud::EntityType::TaskDependency
+        crate::EntityType::TaskDependency
     );
 }
 
@@ -894,7 +894,7 @@ pub(super) async fn fd42_repair_fixture(
     CloudSyncer,
     wiremock::MockServer,
 ) {
-    use crate::cloud::{CloudConfig, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, CloudSyncerConfig, EntityType, SyncOperation};
     use crate::store::{
         open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local,
     };
@@ -1030,7 +1030,7 @@ async fn cas_fd42_watermarked_pull_repairs_terminal_orphan_backlog() {
     assert_eq!(rows.len(), 3);
     let edge = rows
         .iter()
-        .find(|row| row.entity_type == crate::cloud::EntityType::TaskDependency)
+        .find(|row| row.entity_type == crate::EntityType::TaskDependency)
         .unwrap();
     assert_eq!(edge.retry_count, 0);
     assert_eq!(edge.last_reason, None);
@@ -1053,7 +1053,7 @@ async fn cas_fd42_pending_endpoint_delete_keeps_edge_intentionally_parked() {
     );
     assert_eq!(
         rows.iter()
-            .filter(|row| row.entity_type == crate::cloud::EntityType::Task)
+            .filter(|row| row.entity_type == crate::EntityType::Task)
             .count(),
         1
     );
@@ -1101,7 +1101,7 @@ async fn cas_fd42_failed_task_push_withholds_dependent_edge() {
         .list_all(10)
         .unwrap()
         .into_iter()
-        .find(|row| row.entity_type == crate::cloud::EntityType::TaskDependency)
+        .find(|row| row.entity_type == crate::EntityType::TaskDependency)
         .unwrap();
     // cas-9b5d: a terminally parked endpoint withholds the edge by parking
     // it with a named reason, not by leaving it pending forever where it

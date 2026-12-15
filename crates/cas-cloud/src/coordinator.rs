@@ -3,11 +3,11 @@
 //! Provides HTTP client for communicating with cas-cloud for
 //! distributed agent coordination across multiple machines.
 
-use crate::cloud::auth::CloudRequestExt;
+use crate::auth::CloudRequestExt;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
-use crate::cloud::CloudConfig;
+use crate::CloudConfig;
 use crate::error::CasError;
 use crate::types::{Agent, AgentStatus, AgentType, ClaimResult, LeaseStatus, TaskLease};
 use cas_project::cloud::request_trace::{ATTEMPT_ID_HEADER, RequestAttempt, TraceCloudMutation};
@@ -59,7 +59,7 @@ pub struct CloudCoordinator {
     /// supervisors of the same repo can find each other (cas-e477).
     canonical_id: Option<String>,
     /// The machine label registrations publish; `None` means
-    /// [`crate::cloud::peers::machine_label`] (cas-c7c7).
+    /// [`crate::peer_identity::machine_label`] (cas-c7c7).
     machine_label: Option<String>,
     factory_slot_id: Option<String>,
 }
@@ -167,7 +167,7 @@ const MAX_AGENT_PAGES: usize = 20;
 /// Cloud mutation transport. Construct once per logical attempt and clone the
 /// request for retries, preserving the diagnostic ID without implying replay
 /// safety. Separate services and signed object uploads must not use this.
-pub(crate) fn mutation_request(method: &str, url: &str) -> ureq::Request {
+pub fn mutation_request(method: &str, url: &str) -> ureq::Request {
     ureq::AgentBuilder::new()
         .middleware(TraceCloudMutation)
         .build()
@@ -210,7 +210,7 @@ impl CloudCoordinator {
     pub fn machine_label(&self) -> String {
         self.machine_label
             .clone()
-            .unwrap_or_else(crate::cloud::peers::machine_label)
+            .unwrap_or_else(crate::peer_identity::machine_label)
     }
 
     /// Register agents under this repo identity (cas-e477).
@@ -219,7 +219,7 @@ impl CloudCoordinator {
         self
     }
 
-    pub(crate) fn with_factory_slot_id(mut self, slot_id: Option<String>) -> Self {
+    pub fn with_factory_slot_id(mut self, slot_id: Option<String>) -> Self {
         self.factory_slot_id = slot_id.map(|id| id.trim().to_string()).filter(|id| !id.is_empty());
         self
     }
@@ -237,7 +237,7 @@ impl CloudCoordinator {
                 use sha2::{Digest, Sha256};
                 let machine = agent.machine_id.as_deref().map(str::trim).filter(|id| !id.is_empty())?;
                 let project = self.canonical_id.as_deref()
-                    .and_then(crate::cloud::normalize_project_canonical_id)?;
+                    .and_then(crate::normalize_project_canonical_id)?;
                 let session = agent.factory_session.as_deref()
                     .map(str::trim).filter(|id| !id.is_empty());
                 let identity = match session {
@@ -299,7 +299,7 @@ impl CloudCoordinator {
     /// `request` with the [`PROJECT_QUERY_KEY`] query parameter, when this
     /// coordinator has a canonical id (cas-f707). Shared by every project
     /// list call.
-    pub(crate) fn project_query(&self, request: ureq::Request) -> ureq::Request {
+    pub fn project_query(&self, request: ureq::Request) -> ureq::Request {
         match self.canonical_id.as_deref() {
             Some(canonical_id) => request.query(PROJECT_QUERY_KEY, canonical_id),
             None => request,
@@ -335,7 +335,7 @@ impl CloudCoordinator {
 
         let factory_id = self.factory_id(agent);
         let machine = self.machine_label();
-        let mut metadata = crate::cloud::peers::identity_metadata(
+        let mut metadata = crate::peer_identity::identity_metadata(
             agent,
             self.canonical_id.as_deref(),
             focus,
@@ -343,15 +343,15 @@ impl CloudCoordinator {
         );
         if let Some(branch) = branch.map(str::trim).filter(|branch| !branch.is_empty()) {
             metadata.insert(
-                crate::cloud::peers::META_BRANCH.to_string(),
+                crate::peer_identity::META_BRANCH.to_string(),
                 branch.to_string(),
             );
         }
         // cas-d58d: peers label this supervisor with the account it runs as.
         if let Some(email) = self.config.email.as_deref().map(str::trim).filter(|email| !email.is_empty()) {
-            metadata.insert(crate::cloud::peers::META_OWNER.to_string(), email.to_string());
+            metadata.insert(crate::peer_identity::META_OWNER.to_string(), email.to_string());
         }
-        let response = crate::cloud::mutation_request("POST", &url)
+        let response = crate::mutation_request("POST", &url)
             .timeout(self.timeout)
             .set("Authorization", &format!("Bearer {}", self.token()))
             .set("Content-Type", "application/json")
@@ -403,7 +403,7 @@ impl CloudCoordinator {
             .map_err(|error| CasError::Other(error.cause))
     }
 
-    pub(crate) fn shutdown_with_retry(&self) -> Result<u32, super::rate_limit::Failure> {
+    pub fn shutdown_with_retry(&self) -> Result<u32, super::rate_limit::Failure> {
         use super::rate_limit::{self, Failure};
         let agent_id = self.agent_id.as_ref().ok_or_else(|| Failure {
             cause: "No agent registered".into(),
@@ -605,7 +605,7 @@ impl CloudCoordinator {
             self.config.endpoint, task_id
         );
 
-        let response = crate::cloud::mutation_request("POST", &url)
+        let response = crate::mutation_request("POST", &url)
             .timeout(self.timeout)
             .set("Authorization", &format!("Bearer {}", self.token()))
             .set("Content-Type", "application/json")
@@ -678,7 +678,7 @@ impl CloudCoordinator {
     /// The singular route remains account-private in Cloud #155. If it
     /// has no own lock, read the authorized project list for a teammate.
     /// The flag excludes foreign locks from account-owned stale recovery.
-    pub(crate) fn get_visible_lock(
+    pub fn get_visible_lock(
         &self,
         task_id: &str,
     ) -> Result<Option<(LockInfo, bool)>, CasError> {
@@ -745,7 +745,7 @@ impl CloudCoordinator {
     }
 
     /// Authorization-sensitive callers accept only explicitly active wire locks.
-    pub(crate) fn list_active_locks(&self) -> Result<Vec<TaskLease>, CasError> {
+    pub fn list_active_locks(&self) -> Result<Vec<TaskLease>, CasError> {
         self.list_lock_records().map(|locks| locks.iter()
             .filter(|lock| lock.status == "active")
             .map(lock_info_to_lease).collect())
@@ -828,7 +828,7 @@ impl CloudCoordinator {
     ) -> Result<AgentInfo, HeartbeatError> {
         let url = format!("{}/api/agents/{}/heartbeat", self.config.endpoint, agent_id);
 
-        let request = crate::cloud::mutation_request("POST", &url)
+        let request = crate::mutation_request("POST", &url)
             .timeout(HEARTBEAT_TIMEOUT)
             .set("Authorization", &format!("Bearer {}", self.token()));
         let response = match metadata {
@@ -936,28 +936,10 @@ impl CloudCoordinator {
         }
         Ok(agents)
     }
-
-    /// The supervisors of `canonical_id` other than `self_id` (cas-e477).
-    pub fn list_repo_peers(
-        &self,
-        canonical_id: &str,
-        alias_class: &[String],
-        self_id: Option<&str>,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<Vec<crate::cloud::peers::Peer>, CasError> {
-        let agents = self.list_agent_infos()?;
-        Ok(crate::cloud::peers::repo_peers(
-            &agents,
-            canonical_id,
-            alias_class,
-            self_id,
-            now,
-        ))
-    }
 }
 
 /// Convert LockInfo to TaskLease
-pub(crate) fn lock_info_to_lease(info: &LockInfo) -> TaskLease {
+pub fn lock_info_to_lease(info: &LockInfo) -> TaskLease {
     use chrono::DateTime;
 
     let expires_at = DateTime::parse_from_rfc3339(&info.expires_at)
@@ -1039,7 +1021,7 @@ mod peer_tests;
 
 #[cfg(test)]
 mod tests {
-    use crate::cloud::coordinator::*;
+    use crate::coordinator::*;
 
     #[test]
     fn test_lock_info_conversion() {

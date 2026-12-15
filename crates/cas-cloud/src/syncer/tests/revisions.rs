@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::fixtures::decode_push_body;
-use crate::cloud::SyncQueue;
-use crate::cloud::syncer::*;
+use crate::SyncQueue;
+use crate::syncer::*;
 use crate::types::Task;
 
 // ---------------------------------------------------------------------------
@@ -16,7 +16,7 @@ use crate::types::Task;
 // ---------------------------------------------------------------------------
 
 fn revision_syncer() -> (tempfile::TempDir, CloudSyncer) {
-    use crate::cloud::{CloudConfig, CloudSyncerConfig};
+    use crate::{CloudConfig, CloudSyncerConfig};
 
     let temp = tempfile::TempDir::new().unwrap();
     // Pin the scratch root: the ephemeral-project guard refuses an unpinned
@@ -97,8 +97,8 @@ async fn revision_ten_beats_revision_nine() {
         "cas-c32f-ten",
         now,
         now - chrono::Duration::minutes(1),
-        crate::cloud::parse_wire_revision(Some(&serde_json::json!("9"))),
-        crate::cloud::parse_wire_revision(Some(&serde_json::json!("10"))),
+        crate::parse_wire_revision(Some(&serde_json::json!("9"))),
+        crate::parse_wire_revision(Some(&serde_json::json!("10"))),
         ConflictResolution::KeepRecent,
     );
     assert_eq!(action, ConflictAction::UseRemote);
@@ -214,7 +214,7 @@ async fn an_explicit_operator_strategy_outranks_the_revisions() {
 
 #[tokio::test]
 async fn the_revision_ledger_is_monotonic_and_scoped_per_entity_type() {
-    use crate::cloud::EntityType;
+    use crate::EntityType;
 
     let (_temp, syncer) = revision_syncer();
     let queue = syncer.queue();
@@ -292,7 +292,7 @@ fn a_stale_base_waits_for_reconciliation_rather_than_retrying() {
 
 #[tokio::test]
 async fn push_declares_the_stored_base_revision_and_omits_it_when_unknown() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -334,7 +334,7 @@ async fn push_declares_the_stored_base_revision_and_omits_it_when_unknown() {
             .enqueue(
                 EntityType::Task,
                 id,
-                crate::cloud::SyncOperation::Upsert,
+                crate::SyncOperation::Upsert,
                 Some(&serde_json::json!({"id": id, "title": "t"}).to_string()),
             )
             .unwrap();
@@ -343,7 +343,7 @@ async fn push_declares_the_stored_base_revision_and_omits_it_when_unknown() {
     let _rules = crate::store::open_rule_store_local(temp.path()).unwrap();
     let rule_payload = serde_json::json!({"id":"rule-unguarded","origin_project":"p"});
     queue.record_revision(EntityType::Rule, "rule-unguarded", 7).unwrap();
-    queue.enqueue(EntityType::Rule, "rule-unguarded", crate::cloud::SyncOperation::Upsert,
+    queue.enqueue(EntityType::Rule, "rule-unguarded", crate::SyncOperation::Upsert,
         Some(&rule_payload.to_string())).unwrap();
     Mock::given(method("POST")).and(path("/api/sync/push"))
         .and(|request: &wiremock::Request| decode_push_body(request).get("rules").is_some())
@@ -415,7 +415,7 @@ async fn push_declares_the_stored_base_revision_and_omits_it_when_unknown() {
 
 #[tokio::test]
 async fn a_rejected_stale_base_remains_guarded_until_reconciliation() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -455,7 +455,7 @@ async fn a_rejected_stale_base_remains_guarded_until_reconciliation() {
         .enqueue(
             EntityType::Task,
             "cas-c32f-lost",
-            crate::cloud::SyncOperation::Upsert,
+            crate::SyncOperation::Upsert,
             Some(&serde_json::json!({"id": "cas-c32f-lost", "title": "t"}).to_string()),
         )
         .unwrap();
@@ -490,7 +490,7 @@ async fn a_rejected_stale_base_remains_guarded_until_reconciliation() {
 /// the two ends are actually connected.
 #[tokio::test]
 async fn a_real_pull_lets_a_higher_local_revision_beat_a_newer_remote_timestamp() {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation};
     use crate::store::{
         open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local,
     };

@@ -1,7 +1,7 @@
 //! cas-e477: the coordinator's peer-discovery wire contract against the
 //! Cassy Cloud `/api/agents` routes (register, heartbeat, paged list).
 use super::*;
-use crate::cloud::peers::{META_CANONICAL_ID, META_FOCUS, META_ROLE};
+use crate::peer_identity::{META_CANONICAL_ID, META_FOCUS, META_ROLE};
 use crate::types::AgentRole;
 use serde_json::json;
 use wiremock::matchers::{body_partial_json, method, path, query_param};
@@ -70,7 +70,7 @@ fn coordinator(endpoint: &str) -> CloudCoordinator {
 
 #[tokio::test]
 async fn cas_9214_cloud_mutation_retries_keep_attempt_and_log_timeouts() {
-    use crate::cloud::{CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation, SyncQueue};
+    use crate::{CloudSyncer, CloudSyncerConfig, EntityType, SyncOperation, SyncQueue};
     use std::sync::{Arc, Mutex};
 
     let server = MockServer::start().await;
@@ -95,7 +95,7 @@ async fn cas_9214_cloud_mutation_retries_keep_attempt_and_log_timeouts() {
         let _subscriber = tracing::subscriber::set_default(captured_log.subscriber());
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        crate::cloud::set_canonical_id_in_config_toml(&root, "p").unwrap();
+        crate::set_canonical_id_in_config_toml(&root, "p").unwrap();
         let queue = Arc::new(SyncQueue::open(&root).unwrap());
         queue.init().unwrap();
         let mut task = crate::types::Task::new("correlation".into(), "private-payload".into());
@@ -301,7 +301,7 @@ async fn cas_f707_register_list_and_claim_calls_carry_the_canonical_id() {
         .and(body_partial_json(json!({
             PROJECT_SCOPE_KEY: REPO,
             "metadata": {
-                crate::cloud::peers::META_HOSTNAME: crate::cloud::peers::machine_label(),
+                crate::peer_identity::META_HOSTNAME: crate::peer_identity::machine_label(),
             },
         })))
         .respond_with(dispatch_receipt(
@@ -383,61 +383,6 @@ async fn cas_f707_register_list_and_claim_calls_carry_the_canonical_id() {
 }
 
 #[tokio::test]
-async fn cas_f707_peer_claims_send_the_canonical_id() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path(format!(
-            "/api/agents/tasks/{}/claim",
-            crate::cloud::peer_claims::claim_key(REPO, "cas-9")
-        )))
-        .and(body_partial_json(json!({
-            PROJECT_SCOPE_KEY: REPO,
-            // The holder names this machine as discovery does (cas-f707).
-            "reason": serde_json::to_string(&crate::cloud::peer_claims::ClaimHolder::new(
-                crate::cloud::peer_claims::ClaimKind::Task,
-                "alpha-sup",
-                REPO,
-            ))
-            .unwrap(),
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "status": "success",
-            "result": "claimed",
-            "lock": lock_json("cas-9"),
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let temp = tempfile::tempdir().unwrap();
-    let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
-    crate::cloud::set_canonical_id_in_config_toml(&cas_root, REPO).unwrap();
-    let endpoint = server.uri();
-    let config = CloudConfig {
-        endpoint,
-        token: Some("test-token".to_string()),
-        ..Default::default()
-    };
-    config.save_to_cas_dir(&cas_root).unwrap();
-    let outcome = tokio::task::spawn_blocking(move || {
-        let claims = crate::cloud::peer_claims::PeerClaims::for_project(&cas_root)
-            .expect("logged-in project with an identity");
-        claims.acquire(
-            "cas-9",
-            crate::cloud::peer_claims::ClaimKind::Task,
-            "sup-1",
-            "alpha-sup",
-            600,
-            &|_| false,
-        )
-    })
-    .await
-    .unwrap();
-    assert_eq!(outcome, crate::cloud::peer_claims::Acquire::Claimed);
-    server.verify().await;
-}
-
-#[tokio::test]
 async fn cas_f707_heartbeat_404_and_401_mean_register_again() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -516,34 +461,6 @@ async fn cas_4ac8_shutdown_and_release_retry_after_rate_limit() {
             "Retry-After was ignored"
         );
     }
-}
-
-#[tokio::test]
-async fn cas_4ac8_presence_names_rate_limiting() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/agents/register"))
-        .respond_with(ResponseTemplate::new(429))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let endpoint = server.uri();
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().to_path_buf();
-    let record = tokio::task::spawn_blocking(move || {
-        crate::cloud::presence::register_now(
-            &coordinator(&endpoint),
-            &root,
-            &Agent::new("sup-1".into(), "sup".into()),
-            chrono::Utc::now(),
-        )
-    })
-    .await
-    .unwrap();
-    assert!(
-        crate::cloud::presence::render_line(Some(&record), chrono::Utc::now())
-            .contains("rate limited")
-    );
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ macro_rules! fixture {
         (
             $name,
             include_str!(concat!(
-                "../../tests/fixtures/coordination_contract/v1/",
+                "../../../cas-cli/tests/fixtures/coordination_contract/v1/",
                 $name
             )),
         )
@@ -44,9 +44,9 @@ const FIXTURES: &[(&str, &str)] = &[
     fixture!("violet_read--external_ref.json"),
 ];
 
-const MANIFEST: &str = include_str!("../../tests/fixtures/coordination_contract/v1/MANIFEST.json");
+const MANIFEST: &str = include_str!("../../../cas-cli/tests/fixtures/coordination_contract/v1/MANIFEST.json");
 const CAPTURED: &str =
-    include_str!("../../tests/fixtures/coordination_contract/v1/captured/production-2026-10-16.json");
+    include_str!("../../../cas-cli/tests/fixtures/coordination_contract/v1/captured/production-2026-10-16.json");
 
 /// The stable machine-readable outcome and error codes (spec §6; Cloud's
 /// deployed set). Coordination ports branch on these, never on prose.

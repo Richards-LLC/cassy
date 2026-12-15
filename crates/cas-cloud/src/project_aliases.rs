@@ -41,7 +41,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::cloud::config::{canonical_project_id, set_project_aliases_in_config_toml};
+use crate::config::{canonical_project_id, set_project_aliases_in_config_toml};
 use crate::error::CasError;
 
 /// One project's identity record as the cloud reports it.
@@ -209,7 +209,7 @@ pub fn refresh_project_alias_record(
 ) -> Result<Vec<String>, CasError> {
     match fetch_project_alias_record(endpoint, token, project_id, team_id, timeout)? {
         Some(record) => {
-            let local = crate::cloud::config::project_aliases_from_config_toml(cas_root);
+            let local = crate::config::project_aliases_from_config_toml(cas_root);
             set_project_aliases_in_config_toml(
                 cas_root,
                 &union_project_aliases(&local, &record.aliases),
@@ -217,7 +217,7 @@ pub fn refresh_project_alias_record(
         }
         // No record for this project: leave whatever is cached alone rather
         // than erasing it on an endpoint that does not cover personal scope.
-        None => Ok(crate::cloud::config::project_aliases_from_config_toml(
+        None => Ok(crate::config::project_aliases_from_config_toml(
             cas_root,
         )),
     }

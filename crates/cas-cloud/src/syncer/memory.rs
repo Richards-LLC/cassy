@@ -68,7 +68,7 @@ pub enum MemorySyncOutcome {
 
 impl MemorySyncOutcome {
     /// Applied revisions and accepted mutations, in pull and push order.
-    pub(crate) fn transfer_counts(&self) -> (usize, usize) {
+    pub fn transfer_counts(&self) -> (usize, usize) {
         match self {
             Self::Legacy => (0, 0),
             Self::Protected { pulled, mutations } => (
@@ -86,12 +86,12 @@ impl MemorySyncOutcome {
 pub struct VersionedMemorySync<'a> {
     syncer: &'a CloudSyncer,
     store: SqliteStore,
-    pub(crate) scope: MemorySyncScope,
+    pub scope: MemorySyncScope,
     http: ureq::Agent,
 }
 
 impl CloudSyncer {
-    pub(crate) fn sync_project_memory(
+    pub fn sync_project_memory(
         &self,
         team_id: Option<&str>,
     ) -> Result<MemorySyncOutcome, CasError> {
@@ -141,7 +141,7 @@ impl CloudSyncer {
         memory.drain(refreshed)
     }
 
-    pub(crate) fn authenticated_memory(
+    pub fn authenticated_memory(
         &self,
         team_id: Option<&str>,
     ) -> Result<(VersionedMemorySync<'_>, MemorySyncState), CasError> {
@@ -389,7 +389,7 @@ impl VersionedMemorySync<'_> {
         Ok(MemorySyncOutcome::Protected { pulled, mutations })
     }
 
-    pub(crate) fn submit(
+    pub fn submit(
         &self,
         mut state: MemorySyncState,
         mutation: MemoryMutation,
@@ -399,7 +399,7 @@ impl VersionedMemorySync<'_> {
             .map(|(outcome, _)| outcome)
     }
 
-    pub(crate) fn read_revisions(
+    pub fn read_revisions(
         &self,
         state: MemorySyncState,
         id: &str,
@@ -791,5 +791,5 @@ fn protocol_error(message: &str) -> CasError {
     CasError::Other(format!("protected memory protocol error: {message}"))
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests;

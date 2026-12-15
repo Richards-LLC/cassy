@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use crate::cloud::SyncQueue;
-use crate::cloud::syncer::SyncResult;
+use crate::SyncQueue;
+use crate::syncer::SyncResult;
 use crate::store::TaskStore;
 use crate::types::Task;
 
-pub(super) fn team_dependency_fixture(
+pub fn team_dependency_fixture(
     dependency: &crate::types::Dependency,
     project_id: &str,
     operation: Option<&str>,
@@ -22,7 +22,7 @@ pub(super) fn team_dependency_fixture(
     raw
 }
 
-pub(crate) async fn pull_team_task_fixtures(
+pub async fn pull_team_task_fixtures(
     project_id: &str,
     tasks: Vec<serde_json::Value>,
     local_task: Option<Task>,
@@ -42,7 +42,7 @@ pub(crate) async fn pull_team_task_fixtures(
     .await
 }
 
-pub(super) async fn pull_team_task_and_dependency_fixtures(
+pub async fn pull_team_task_and_dependency_fixtures(
     project_id: &str,
     tasks: Vec<serde_json::Value>,
     local_tasks: Vec<Task>,
@@ -65,7 +65,7 @@ pub(super) async fn pull_team_task_and_dependency_fixtures(
     .await
 }
 
-pub(super) async fn pull_team_task_and_dependency_fixtures_with_pull_count(
+pub async fn pull_team_task_and_dependency_fixtures_with_pull_count(
     project_id: &str,
     tasks: Vec<serde_json::Value>,
     local_tasks: Vec<Task>,
@@ -91,7 +91,7 @@ pub(super) async fn pull_team_task_and_dependency_fixtures_with_pull_count(
     .await
 }
 
-pub(crate) async fn pull_team_fixtures_with_delivery(
+pub async fn pull_team_fixtures_with_delivery(
     project_id: &str,
     tasks: Vec<serde_json::Value>,
     local_tasks: Vec<Task>,
@@ -106,7 +106,7 @@ pub(crate) async fn pull_team_fixtures_with_delivery(
     Arc<dyn TaskStore>,
     Arc<SyncQueue>,
 ) {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig};
     use crate::store::{
         open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local,
     };
@@ -199,7 +199,7 @@ pub(crate) async fn pull_team_fixtures_with_delivery(
     }
     let rule_store = open_rule_store_local(temp.path()).unwrap();
     let skill_store = open_skill_store_local(temp.path()).unwrap();
-    let syncer = CloudSyncer::new(
+    let syncer = CloudSyncer::new_without_hooks(
         Arc::clone(&queue),
         CloudConfig {
             endpoint: server.uri(),
@@ -224,7 +224,7 @@ pub(crate) async fn pull_team_fixtures_with_delivery(
     (temp, result, task_store, queue)
 }
 
-pub(crate) fn decode_push_body(request: &wiremock::Request) -> serde_json::Value {
+pub fn decode_push_body(request: &wiremock::Request) -> serde_json::Value {
     use flate2::read::GzDecoder;
     use std::io::Read;
 

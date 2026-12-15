@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::cloud::{CloudConfig, EntityType, SyncQueue};
+use crate::{CloudConfig, EntityType, SyncQueue};
 use crate::error::CasError;
 use crate::types::{Entry, Rule, Skill};
 
@@ -19,23 +19,26 @@ mod entry_identity;
 pub use knowledge::{
     KNOWLEDGE_ENTITY, KnowledgePageRecord, KnowledgePullReport, knowledge_share_scope,
 };
-pub(crate) mod pull;
-pub(crate) use pull::{
+pub mod pull;
+pub use pull::{
     SyncWarningSummary, collect_sync_warnings, entity_matches_project,
     contains_proposal_provenance_marker, record_pulled_accepted_proposal,
     render_task_proposal_provenance, take_rendered_provenance,
 };
 mod push;
-pub(crate) use push::publish_task;
-pub(crate) mod quality_events;
+pub use push::{publish_task, set_client_build};
+pub mod quality_events;
 mod team_push;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-pub(crate) use memory::tests as memory_fixtures;
-#[cfg(test)]
-pub(crate) use tests::fixtures as task_fixtures;
+/// Memory sync fixtures, shared with the CLI's sync integration tests.
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::tests as memory_fixtures;
+/// Task pull fixtures, shared with the CLI's sync integration tests.
+#[cfg(any(test, feature = "test-support"))]
+#[path = "tests/fixtures.rs"]
+pub mod task_fixtures;
 #[cfg(test)]
 mod entry_collision_tests;
 
@@ -242,7 +245,7 @@ impl SyncResult {
     /// Retain a resolver-produced detail. Resolver calls that keep the local
     /// row are counted by their pull loop's `Skipped` branch; remote winners
     /// are counted here because their pull loop reports an applied update.
-    pub(crate) fn record_conflict_detail(&mut self, conflict: SyncConflict) {
+    pub fn record_conflict_detail(&mut self, conflict: SyncConflict) {
         if conflict.action == ConflictAction::UseRemote {
             self.conflicts_resolved += 1;
             self.conflicts_resolved_remote += 1;
@@ -561,7 +564,7 @@ impl CloudSyncer {
         let stored = self.queue.stored_origin_project(entity_type, entity_id)?;
         let Some(origin) = stored.or(payload_origin).filter(|origin| {
             origin.as_str() != "unknown"
-                && crate::cloud::project_ids_match(origin, expected_project)
+                && crate::project_ids_match(origin, expected_project)
         }) else {
             return Ok(false);
         };
@@ -571,7 +574,49 @@ impl CloudSyncer {
         }
         Ok(false)
     }
-    pub(crate) fn new_with_pull_hooks(
+
+    /// Create a syncer whose pulls run no host hooks: no task proof or QA
+    /// restore, and every parked-source check fails closed. Use it where a
+    /// syncer only pushes, or where the host has no hooks to offer.
+    pub fn new_without_hooks(
+        queue: Arc<SyncQueue>,
+        cloud_config: CloudConfig,
+        config: CloudSyncerConfig,
+    ) -> Self {
+        Self::new_with_pull_hooks(queue, cloud_config, config, None, &())
+    }
+
+    /// This crate's unit tests build hookless syncers under the CLI names.
+    #[cfg(test)]
+    pub(crate) fn new(
+        queue: Arc<SyncQueue>,
+        cloud_config: CloudConfig,
+        config: CloudSyncerConfig,
+    ) -> Self {
+        Self::new_without_hooks(queue, cloud_config, config)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_project(
+        queue: Arc<SyncQueue>,
+        cloud_config: CloudConfig,
+        config: CloudSyncerConfig,
+        project_canonical_id: String,
+        cas_root: &std::path::Path,
+    ) -> Self {
+        Self::new_with_pull_hooks(
+            queue,
+            cloud_config,
+            config,
+            Some((project_canonical_id, cas_root)),
+            &(),
+        )
+    }
+
+    /// Create a syncer that applies `pull_hooks` to pulled tasks. With
+    /// `project_scope`, personal push envelopes are pinned to that project
+    /// id and root; otherwise to the root that owns `queue`.
+    pub fn new_with_pull_hooks(
         queue: Arc<SyncQueue>,
         cloud_config: CloudConfig,
         config: CloudSyncerConfig,
@@ -585,7 +630,7 @@ impl CloudSyncer {
             Some((project_id, cas_root)) => (Some(project_id), cas_root),
             None => (None, queue.cas_dir()),
         };
-        let personal_push_git_remote = crate::cloud::normalized_git_remote_for_push(cas_root);
+        let personal_push_git_remote = crate::normalized_git_remote_for_push(cas_root);
         let push_cas_root = Some(cas_root.to_path_buf());
         Self {
             config,
@@ -610,8 +655,8 @@ impl CloudSyncer {
             // Existing isolated callers may intentionally provide a synthetic
             // identity for a non-git temp root. A real checkout has a remote,
             // so validate the explicit scope there before allowing a request.
-            if crate::cloud::normalized_git_remote_for_push(cas_root).is_some() {
-                let resolved = crate::cloud::resolve_canonical_id_for_sync(cas_root)?;
+            if crate::normalized_git_remote_for_push(cas_root).is_some() {
+                let resolved = crate::resolve_canonical_id_for_sync(cas_root)?;
                 if explicit != &resolved {
                     return Err(crate::error::CasError::Other(format!(
                         "Cannot sync `{}`: requested identity `{explicit}` does not match root identity `{resolved}`",
@@ -621,7 +666,7 @@ impl CloudSyncer {
             }
             return Ok(explicit.clone());
         }
-        crate::cloud::resolve_canonical_id_for_sync(cas_root)
+        crate::resolve_canonical_id_for_sync(cas_root)
     }
 
     /// Check if cloud sync is available (user logged in)
@@ -636,7 +681,7 @@ impl CloudSyncer {
 
     /// Requeue terminal cloud failures whose version gate is satisfied by the
     /// current client before either personal or team push reads the queue.
-    pub(crate) fn requeue_version_gated_items(&self) -> Result<usize, CasError> {
+    pub fn requeue_version_gated_items(&self) -> Result<usize, CasError> {
         let requeued = self
             .queue
             .requeue_version_gated_failures(cas_types::CAS_VERSION, self.config.max_retries)?;
@@ -688,7 +733,7 @@ impl CloudSyncer {
     /// when they do not. Those paths are the common case for personal pulls,
     /// so leaving them on the raw timestamp comparison would have made this
     /// feature reachable in tests and absent in practice.
-    pub(crate) fn remote_supersedes_local(
+    pub fn remote_supersedes_local(
         &self,
         entity_type: EntityType,
         entity_id: &str,
@@ -708,13 +753,13 @@ impl CloudSyncer {
     }
 
     /// Stage the server revision carried by a row about to be applied.
-    pub(crate) fn note_incoming_revision(
+    pub fn note_incoming_revision(
         &self,
         entity_type: EntityType,
         entity_id: &str,
         raw: &serde_json::Value,
     ) {
-        let Some(revision) = crate::cloud::wire_revision(raw) else {
+        let Some(revision) = crate::wire_revision(raw) else {
             return;
         };
         if let Ok(mut revisions) = self.incoming_revisions.lock() {
@@ -725,7 +770,7 @@ impl CloudSyncer {
         }
     }
 
-    pub(crate) fn clear_incoming_revisions(&self) {
+    pub fn clear_incoming_revisions(&self) {
         if let Ok(mut revisions) = self.incoming_revisions.lock() {
             revisions.clear();
         }
@@ -797,13 +842,13 @@ impl CloudSyncer {
         action
     }
 
-    pub(crate) fn clear_conflict_log(&self) {
+    pub fn clear_conflict_log(&self) {
         if let Ok(mut conflicts) = self.conflict_log.lock() {
             conflicts.clear();
         }
     }
 
-    pub(crate) fn take_conflict_log(&self) -> Vec<SyncConflict> {
+    pub fn take_conflict_log(&self) -> Vec<SyncConflict> {
         self.conflict_log
             .lock()
             .map(|mut conflicts| std::mem::take(&mut *conflicts))
@@ -939,7 +984,7 @@ struct TeamPushResponse {
 /// is useful only when it names a unique local queue row; malformed itemization
 /// must therefore retain the whole sub-batch for retry rather than guessing.
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct PushRejection {
+pub struct PushRejection {
     pub id: String,
     pub reason: PushRejectionReason,
     #[serde(default)]
@@ -948,14 +993,14 @@ pub(crate) struct PushRejection {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum PushRejectionReason {
+pub enum PushRejectionReason {
     ProjectMismatch,
     ScopeMismatch,
     RevisionConflict,
 }
 
 impl PushRejectionReason {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::ProjectMismatch => "project_mismatch",
             Self::ScopeMismatch => "scope_mismatch",
@@ -965,7 +1010,7 @@ impl PushRejectionReason {
 
     /// These identify an immutable ownership collision in the old global-key
     /// server identity model. Retrying cannot change the outcome.
-    pub(crate) fn is_permanent(&self) -> bool {
+    pub fn is_permanent(&self) -> bool {
         matches!(self, Self::ProjectMismatch | Self::ScopeMismatch)
     }
 }
@@ -977,7 +1022,7 @@ impl PushRejectionReason {
 /// these under the optional per-entity `invalid` sibling so clients can name
 /// the precise queue row instead of reducing it to an aggregate skip count.
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct PushInvalid {
+pub struct PushInvalid {
     pub id: String,
     pub reason: PushInvalidReason,
     /// Server-provided explanation; preserved as JSON so future cloud builds
@@ -987,12 +1032,12 @@ pub(crate) struct PushInvalid {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum PushInvalidReason {
+pub enum PushInvalidReason {
     InvalidRevision,
 }
 
 impl PushInvalidReason {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::InvalidRevision => "invalid_revision",
         }
@@ -1001,7 +1046,7 @@ impl PushInvalidReason {
 
 /// A server-itemized row that must remain visible in the local sync queue.
 #[derive(Debug, Clone)]
-pub(crate) enum PushItemizedFailure {
+pub enum PushItemizedFailure {
     Rejection(PushRejection),
     Invalid(PushInvalid),
 }
@@ -1011,7 +1056,7 @@ pub(crate) enum PushItemizedFailure {
 /// loss from a rejected write without retrying or parking neighboring rows.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum PushRowOutcome {
+pub enum PushRowOutcome {
     Inserted,
     Updated,
     SkippedLww,
@@ -1020,7 +1065,7 @@ pub(crate) enum PushRowOutcome {
 
 /// A complete per-row push result returned by newer cloud builds.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-pub(crate) struct PushRowResult {
+pub struct PushRowResult {
     pub id: String,
     pub outcome: PushRowOutcome,
     #[serde(default)]
@@ -1032,7 +1077,7 @@ pub(crate) struct PushRowResult {
 
 impl PushRowResult {
     /// Keep ownership visible even when the raw server response is hidden.
-    pub(crate) fn rejection_context(&self) -> String {
+    pub fn rejection_context(&self) -> String {
         let reason = self.reason.as_deref().unwrap_or("unspecified");
         match self.existing_canonical_id.as_deref() {
             Some(owner) if !owner.is_empty() => format!("{reason}; existing_project={owner}"),
@@ -1040,7 +1085,7 @@ impl PushRowResult {
         }
     }
 
-    pub(crate) fn acknowledges(&self) -> bool {
+    pub fn acknowledges(&self) -> bool {
         matches!(
             self.outcome,
             PushRowOutcome::Inserted | PushRowOutcome::Updated | PushRowOutcome::SkippedLww
@@ -1050,14 +1095,14 @@ impl PushRowResult {
     /// Rejection reasons which describe a temporary server-side condition.
     /// Unknown rejection reasons remain parked: losing a diagnostic row is
     /// worse than requiring an operator to explicitly requeue it.
-    pub(crate) fn rejection_is_retryable(&self) -> bool {
+    pub fn rejection_is_retryable(&self) -> bool {
         self.reason.as_deref().is_some_and(push_rejection_is_retryable)
     }
 }
 
 /// Share the queue's retry policy with operator advice so parked rejections
 /// never receive an immediate retry instruction from another surface.
-pub(crate) fn push_rejection_is_retryable(reason: &str) -> bool {
+pub fn push_rejection_is_retryable(reason: &str) -> bool {
     matches!(
         reason.to_ascii_lowercase().as_str(),
         // A stale revision needs a pull and payload reconciliation, not a
@@ -1121,7 +1166,7 @@ pub fn push_reason_hint(reason: &str) -> &'static str {
 /// Older cloud responses reject the whole batch with HTTP 409 instead of
 /// returning per-row results. Keep the reason on every affected queue row so
 /// doctor can report the same actionable identity failure as newer responses.
-pub(crate) fn push_reason_from_error(error: &CasError) -> Option<String> {
+pub fn push_reason_from_error(error: &CasError) -> Option<String> {
     let rendered = error.to_string();
     let lower = rendered.to_ascii_lowercase();
     [
@@ -1139,7 +1184,7 @@ pub(crate) fn push_reason_from_error(error: &CasError) -> Option<String> {
 /// Parse and validate a complete per-row result list for one entity response.
 /// A present list must cover exactly the submitted queue rows so an omitted
 /// result can never be mistaken for an acknowledgement.
-pub(crate) fn row_results_for(
+pub fn row_results_for(
     entity: &serde_json::Value,
     location: &str,
     queued_ids: impl Iterator<Item = String>,
@@ -1174,7 +1219,7 @@ pub(crate) fn row_results_for(
 }
 
 impl PushItemizedFailure {
-    pub(crate) fn id(&self) -> &str {
+    pub fn id(&self) -> &str {
         match self {
             Self::Rejection(rejection) => &rejection.id,
             Self::Invalid(invalid) => &invalid.id,
@@ -1188,7 +1233,7 @@ impl PushItemizedFailure {
 /// subset of skipped rows: the server also counts benign same-scope stale/no-op
 /// writes as skipped, but only identity collisions have actionable rejection
 /// details. Callers can safely fail the named rows and settle the remainder.
-pub(crate) fn itemized_rejections_for(
+pub fn itemized_rejections_for(
     entity: &serde_json::Value,
     location: &str,
     skipped: usize,
@@ -1233,7 +1278,7 @@ pub(crate) fn itemized_rejections_for(
 ///
 /// As with rejections, malformed itemization fails closed: accepting a 2xx
 /// without a unique local queue mapping would silently discard a row.
-pub(crate) fn itemized_invalids_for(
+pub fn itemized_invalids_for(
     entity: &serde_json::Value,
     location: &str,
     skipped: usize,
@@ -1277,7 +1322,7 @@ pub(crate) fn itemized_invalids_for(
 /// is an independent sibling for malformed revisions; the combined list must
 /// still be a subset of the server's aggregate skipped count and every id must
 /// map uniquely to this local sub-batch.
-pub(crate) fn itemized_failures_for(
+pub fn itemized_failures_for(
     entity: &serde_json::Value,
     location: &str,
     skipped: usize,
@@ -1345,7 +1390,7 @@ pub(crate) fn itemized_failures_for(
 ///
 /// See cas-f645 for the client defensive read; cas-d656 for the server.
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct PushResponse {
+pub struct PushResponse {
     /// Forward-looking top-level per-entity skip map. Kept as raw JSON so a
     /// malformed-but-present skip signal cannot deserialize away into the
     /// legacy "no skip report" path.
@@ -1406,7 +1451,7 @@ impl PushResponse {
         }
     }
 
-    pub(crate) fn itemized_failures_for(
+    pub fn itemized_failures_for(
         &self,
         entity_type: &str,
         skipped: usize,
@@ -1437,7 +1482,7 @@ impl PushResponse {
     /// Shape: `<type>.accepted[<id>] = {revision, canonical_id}`. Storing these
     /// keeps the client's base revision current without a follow-up pull; the
     /// next push for the row then declares a base the server will accept.
-    pub(crate) fn accepted_revisions_for(&self, entity_type: &str) -> HashMap<String, i64> {
+    pub fn accepted_revisions_for(&self, entity_type: &str) -> HashMap<String, i64> {
         let mut revisions = HashMap::new();
         let Some(accepted) = self
             .entity_detail(entity_type)
@@ -1448,14 +1493,14 @@ impl PushResponse {
             return revisions;
         };
         for (id, receipt) in accepted {
-            if let Some(revision) = crate::cloud::parse_wire_revision(receipt.get("revision")) {
+            if let Some(revision) = crate::parse_wire_revision(receipt.get("revision")) {
                 revisions.insert(id.clone(), revision);
             }
         }
         revisions
     }
 
-    pub(crate) fn row_results_for(
+    pub fn row_results_for(
         &self,
         entity_type: &str,
         queued_ids: impl Iterator<Item = String>,

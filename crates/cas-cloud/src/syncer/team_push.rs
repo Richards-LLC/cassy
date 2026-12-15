@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use crate::cloud::sync_queue::TaskRows;
-use crate::cloud::syncer::{
+use crate::sync_queue::TaskRows;
+use crate::syncer::{
     CloudSyncer, PushItemizedFailure, PushRowResult, SyncResult, TeamPushResponse,
     itemized_failures_for, row_results_for,
 };
-use crate::cloud::{EntityType, QueuedSync, SyncOperation, canonical_project_id_with_pin};
+use crate::{EntityType, QueuedSync, SyncOperation, canonical_project_id_with_pin};
 use crate::error::CasError;
 use chrono::Utc;
 
@@ -36,7 +36,7 @@ fn prepare_task_origin_project(value: &mut serde_json::Value, project_id: &str) 
             .map(str::trim)
             .filter(|origin| !origin.is_empty());
         if let Some(origin) = explicit_origin.filter(|origin| {
-            *origin != "unknown" && crate::cloud::project_ids_match(origin, project_id)
+            *origin != "unknown" && crate::project_ids_match(origin, project_id)
         }) {
             if let Some(canonical) = canonical_project_id_with_pin(origin, Some(project_id)) {
                 task.insert(
@@ -61,7 +61,7 @@ pub(super) fn stamp_row_origin_project(value: &mut serde_json::Value, project_id
             let origin = origin.trim();
             !origin.is_empty()
                 && origin != "unknown"
-                && crate::cloud::project_ids_match(origin, project_id)
+                && crate::project_ids_match(origin, project_id)
         });
     }
     if row.get("scope").and_then(serde_json::Value::as_str) == Some("global") {
@@ -87,7 +87,7 @@ fn stamp_task_dependency_origin_project(value: &mut serde_json::Value, project_i
         .map(str::trim)
         .filter(|origin| !origin.is_empty());
     if let Some(origin) = explicit_origin.filter(|origin| {
-        *origin != "unknown" && crate::cloud::project_ids_match(origin, project_id)
+        *origin != "unknown" && crate::project_ids_match(origin, project_id)
     }) {
         if let Some(canonical) = canonical_project_id_with_pin(origin, Some(project_id)) {
             object.insert(
@@ -265,7 +265,7 @@ impl CloudSyncer {
         let git_remote = self
             .push_cas_root
             .as_deref()
-            .and_then(crate::cloud::normalized_git_remote_for_push);
+            .and_then(crate::normalized_git_remote_for_push);
 
         let has_deletes = queued
             .iter()
@@ -528,7 +528,7 @@ impl CloudSyncer {
                             .and_then(serde_json::Value::as_object)
                         {
                             for (id, receipt) in accepted {
-                                if let Some(revision) = crate::cloud::parse_wire_revision(receipt.get("revision")) {
+                                if let Some(revision) = crate::parse_wire_revision(receipt.get("revision")) {
                                     let _ = self.queue.record_revision(entity_type, id, revision);
                                 }
                             }
@@ -710,7 +710,7 @@ impl CloudSyncer {
                     synced += accepted;
                 }
                 Err(e) => {
-                    let reason = crate::cloud::syncer::push_reason_from_error(&e);
+                    let reason = crate::syncer::push_reason_from_error(&e);
                     for item in &batch_items {
                         let _ = self.queue.mark_failed(item.id, &e.to_string());
                         if let Some(reason) = reason.as_deref() {
@@ -750,8 +750,8 @@ impl CloudSyncer {
                 let result = if canonical_unchanged
                     && matches!(
                         row.outcome,
-                        crate::cloud::syncer::PushRowOutcome::Inserted
-                            | crate::cloud::syncer::PushRowOutcome::Updated
+                        crate::syncer::PushRowOutcome::Inserted
+                            | crate::syncer::PushRowOutcome::Updated
                     ) {
                     self.queue.acknowledge_team_write(
                         item,
@@ -776,7 +776,7 @@ impl CloudSyncer {
             let diagnostic = format!(
                 "cloud rejected team {entity_key} {}: reason={context} ({}); server response: {raw_response}",
                 item.entity_id,
-                crate::cloud::syncer::push_reason_hint(reason)
+                crate::syncer::push_reason_hint(reason)
             );
             let _ = self
                 .queue
@@ -830,7 +830,7 @@ impl CloudSyncer {
             .map_err(|e| CasError::Other(format!("JSON serialization failed: {e}")))?;
         let compressed = Self::gzip_json(&json_bytes)?;
 
-        let request = crate::cloud::mutation_request("POST", &push_url)
+        let request = crate::mutation_request("POST", &push_url)
             .timeout(self.config.timeout)
             .set("Authorization", &format!("Bearer {token}"))
             .set("Content-Type", "application/json")
@@ -966,7 +966,7 @@ impl CloudSyncer {
         skipped: usize,
         queued_ids: impl Iterator<Item = String>,
     ) -> Result<
-        Option<std::collections::HashMap<String, crate::cloud::syncer::PushItemizedFailure>>,
+        Option<std::collections::HashMap<String, crate::syncer::PushItemizedFailure>>,
         String,
     > {
         let synced = response
@@ -1004,15 +1004,15 @@ impl CloudSyncer {
         // continuing to sync the fragmented per-remote bucket instead of the
         // team's slug.
         if let Some(cas_root) = self.push_cas_root.as_deref() {
-            let local_remote = crate::cloud::derive_canonical_id_from_git_remote(&cas_root);
-            let current_pin = crate::cloud::canonical_id_from_config_toml(&cas_root);
-            if let Some(adopted) = crate::cloud::should_adopt_canonical_id(
+            let local_remote = crate::derive_canonical_id_from_git_remote(&cas_root);
+            let current_pin = crate::canonical_id_from_config_toml(&cas_root);
+            if let Some(adopted) = crate::should_adopt_canonical_id(
                 local_remote.as_deref(),
                 body.git_remote.as_deref(),
                 body.canonical_id.as_deref(),
                 current_pin.as_deref(),
             ) {
-                match crate::cloud::set_canonical_id_in_config_toml(&cas_root, &adopted) {
+                match crate::set_canonical_id_in_config_toml(&cas_root, &adopted) {
                     Ok(()) => {
                         tracing::info!(
                             canonical_id = %adopted,
@@ -1085,7 +1085,7 @@ impl CloudSyncer {
             project_id.replace('/', "%2F")
         );
 
-        let response = crate::cloud::mutation_request("DELETE", &delete_url)
+        let response = crate::mutation_request("DELETE", &delete_url)
             .timeout(self.config.timeout)
             .set("Authorization", &format!("Bearer {token}"))
             .call();

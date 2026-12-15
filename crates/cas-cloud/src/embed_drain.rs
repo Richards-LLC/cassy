@@ -15,7 +15,7 @@
 //! Knowledge goes first because it is the corpus a user can see immediately in
 //! retrieval; history is the larger backfill and is happy to take several
 //! ticks. All three share the ONE chunk loop in
-//! [`crate::cloud::embeddings::drain_units`] — no forked pagination, no second
+//! [`crate::embeddings::drain_units`] — no forked pagination, no second
 //! copy of the 32-input cap.
 //!
 //! # Boundaries this drain declares rather than logs
@@ -38,8 +38,8 @@ use cas_store::{
     SqliteKnowledgeStore,
 };
 
-use crate::cloud::CloudConfig;
-use crate::cloud::embeddings::{
+use crate::CloudConfig;
+use crate::embeddings::{
     DEFAULT_EMBED_BATCH, EmbedReport, EmbedUnit, KnowledgeEmbedder, KnowledgeVectorCache,
     RateLimiter, drain_units_with_quarantine, embed_pending_pages, history_commit_key,
     history_doc_key,
@@ -176,7 +176,7 @@ fn commit_embedding_text_with_status(commit: &HistoryCommit) -> (String, bool) {
         Some(body) => format!("{}\n{}", commit.subject, body),
         None => commit.subject.clone(),
     };
-    crate::cloud::embeddings::cap_embedding_text_with_status(text)
+    crate::embeddings::cap_embedding_text_with_status(text)
 }
 
 /// Embedded text for a doc: `title + body` (spec §4.4).
@@ -197,7 +197,7 @@ fn doc_embedding_text_with_status(doc: &HistoryDoc) -> (String, bool) {
         (true, false) => body.to_string(),
         (true, true) => String::new(),
     };
-    crate::cloud::embeddings::cap_embedding_text_with_status(text)
+    crate::embeddings::cap_embedding_text_with_status(text)
 }
 
 /// Embed up to `limit` pending history units (commits first, then docs).
@@ -432,7 +432,7 @@ pub fn drain_all_pending_with(
     if code == CodeVectorDrain::Skip {
         return Ok(report);
     }
-    match crate::cloud::code_embeddings::embed_pending_code(cas_root, embedder, &limiter, limit) {
+    match crate::code_embeddings::embed_pending_code(cas_root, embedder, &limiter, limit) {
         Ok(code_report) => {
             report.capability_absent |= code_report.capability_absent;
             report.code = Some(code_report);
@@ -460,7 +460,7 @@ pub const DRAIN_BATCH: usize = DEFAULT_EMBED_BATCH;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cloud::embeddings::{
+    use crate::embeddings::{
         EmbeddingMeta, MAX_EMBED_INPUTS_PER_REQUEST, MAX_EMBED_TEXT_CHARS, VectorNamespace,
     };
     use cas_store::{IngestBatch, KnowledgePage, PageWrite, SqliteKnowledgeStore};
@@ -1104,8 +1104,8 @@ mod tests {
 
         assert!(text.chars().count() < MAX_EMBED_TEXT_CHARS);
         assert!(
-            crate::cloud::embeddings::estimate_embedding_tokens(&text)
-                <= crate::cloud::embeddings::MAX_EMBED_TEXT_BYTES
+            crate::embeddings::estimate_embedding_tokens(&text)
+                <= crate::embeddings::MAX_EMBED_TEXT_BYTES
         );
         assert!(
             text.starts_with("squash: everything"),

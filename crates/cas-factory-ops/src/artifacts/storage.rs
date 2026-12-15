@@ -127,7 +127,7 @@ pub fn mime_for(path: &Path) -> String {
     .to_string()
 }
 
-pub(crate) fn is_preview_image(mime: &str) -> bool {
+pub fn is_preview_image(mime: &str) -> bool {
     matches!(
         mime,
         "image/png" | "image/jpeg" | "image/webp" | "image/gif"

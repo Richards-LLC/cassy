@@ -246,7 +246,7 @@ pub fn observe_tool_result(
     observe_tool_result_as(cas_root, arguments, result, None, None);
 }
 
-pub(crate) fn observe_tool_result_as(
+pub fn observe_tool_result_as(
     cas_root: &Path,
     arguments: Option<&serde_json::Map<String, serde_json::Value>>,
     result: &std::result::Result<rmcp::model::CallToolResult, rmcp::ErrorData>,

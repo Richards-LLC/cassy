@@ -203,7 +203,7 @@ impl WorktreeManager {
     }
 
     /// Check if a branch is merged into another branch
-    pub(crate) fn is_branch_merged(&self, branch: &str, into: &str) -> WorktreeResult<bool> {
+    pub fn is_branch_merged(&self, branch: &str, into: &str) -> WorktreeResult<bool> {
         use crate::bounded_process::Command;
 
         let output = Command::new("git")

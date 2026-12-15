@@ -27,7 +27,7 @@ fn legacy_scope_arguments(runner: &Path) -> bool {
     version.is_some_and(|version| version < 254)
 }
 
-pub(crate) fn memory_high(configured_gib: u32, builders: usize, meminfo: &str) -> u64 {
+pub fn memory_high(configured_gib: u32, builders: usize, meminfo: &str) -> u64 {
     if configured_gib != 0 {
         return u64::from(configured_gib) * GIB;
     }
@@ -48,7 +48,7 @@ pub(crate) fn memory_high(configured_gib: u32, builders: usize, meminfo: &str) -
 /// Inject the executable, rather than invoking real systemd in tests. Scope
 /// mode execs locally and retains cwd, environment and inherited target leases.
 /// Wrap before installing pre_exec hooks; Command cannot clone those hooks.
-pub(crate) fn scope_command(
+pub fn scope_command(
     command: Command,
     runner: Option<&Path>,
     high: u64,
@@ -113,7 +113,7 @@ exec "$@"
 /// The daemon and supervisor inherit the factory's interactive cgroup. Once
 /// builds move to sibling systemd scopes, protect that interactive working set.
 /// Never lower an operator's stronger protection or make startup depend on it.
-pub(crate) fn protect_interactive_memory() {
+pub fn protect_interactive_memory() {
     #[cfg(target_os = "linux")]
     {
         let result = std::fs::read_to_string("/proc/self/cgroup").and_then(|membership| {

@@ -11,7 +11,7 @@ use cas_types::{Task, TaskStatus};
 const MARKER: &str = "G-CODE-CLAIM:";
 
 /// Gate codes claimed in a task's notes.
-pub(crate) fn claims(task: &Task) -> impl Iterator<Item = String> + '_ {
+pub fn claims(task: &Task) -> impl Iterator<Item = String> + '_ {
     task.notes.lines().filter_map(|line| {
         let after = line.split_once(MARKER)?.1.trim_start().strip_prefix("G-")?;
         let digits = after.split(|c: char| !c.is_ascii_digit()).next()?;
@@ -20,7 +20,7 @@ pub(crate) fn claims(task: &Task) -> impl Iterator<Item = String> + '_ {
 }
 
 /// Another task that reserved `code`. A cancelled task never delivers, so it keeps nothing.
-pub(crate) fn claimant<'a>(tasks: &'a [Task], task: &Task, code: &str) -> Option<&'a Task> {
+pub fn claimant<'a>(tasks: &'a [Task], task: &Task, code: &str) -> Option<&'a Task> {
     tasks.iter().find(|peer| {
         peer.id != task.id
             && peer.status != TaskStatus::Cancelled
@@ -30,13 +30,13 @@ pub(crate) fn claimant<'a>(tasks: &'a [Task], task: &Task, code: &str) -> Option
 }
 
 /// One past the highest `G-` number among `taken`, so a retired code is never handed out again.
-pub(crate) fn next_free<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
+pub fn next_free<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
     let highest = taken.into_iter().filter_map(|code| code.strip_prefix("G-")?.parse::<u32>().ok()).max();
     format!("G-{}", highest.unwrap_or(0) + 1)
 }
 
 /// Codes already declared in `repo` plus every code the registry ever retired.
-pub(crate) fn registered_codes(repo: &Path) -> anyhow::Result<Vec<String>> {
+pub fn registered_codes(repo: &Path) -> anyhow::Result<Vec<String>> {
     let mut codes: Vec<String> = super::declarations::scan(repo).map_err(anyhow::Error::msg)?
         .into_iter().map(|row| row.code).collect();
     let audit: serde_json::Value = serde_json::from_str(include_str!("retirements.json"))
@@ -47,7 +47,7 @@ pub(crate) fn registered_codes(repo: &Path) -> anyhow::Result<Vec<String>> {
 }
 
 /// Reserve the next free gate code for `task_id` and record the claim in its notes.
-pub(crate) fn claim_next(store: &dyn TaskStore, task_id: &str, registered: &[String]) -> anyhow::Result<String> {
+pub fn claim_next(store: &dyn TaskStore, task_id: &str, registered: &[String]) -> anyhow::Result<String> {
     store.get(task_id).with_context(|| format!("task {task_id}"))?;
     let claimed: Vec<String> = store.list(None)?.iter()
         .filter(|task| task.status != TaskStatus::Cancelled).flat_map(claims).collect();

@@ -13,12 +13,12 @@ use std::path::{Path, PathBuf};
 
 /// Short enough to leave room for Unix socket filenames. Full checkout identity
 /// lives in the private directory's marker, rather than its pathname.
-pub(crate) fn test_tmp_dir(cas_dir: &Path, worktree: &Path) -> PathBuf {
+pub fn test_tmp_dir(cas_dir: &Path, worktree: &Path) -> PathBuf {
     cas_types::factory_scratch::checkout_tmp_dir(&test_tmp_root(cas_dir), worktree)
 }
 
 /// The root every checkout's private temporary directory lives under.
-pub(crate) fn test_tmp_root(cas_dir: &Path) -> PathBuf {
+pub fn test_tmp_root(cas_dir: &Path) -> PathBuf {
     // Test fixtures must not inherit a checkout or protected .cas ancestry (#2085).
     configured_scratch_root(cas_dir).filter(|root| {
         !root.ancestors().any(|part| part.file_name().is_some_and(|name| name == ".cas"))
@@ -70,7 +70,7 @@ fn owned_test_tmp(cas_dir: &Path, worktree: &Path) -> io::Result<Option<PathBuf>
     Ok(Some(path))
 }
 
-pub(crate) fn prepare_test_tmp(cas_dir: &Path, worktree: &Path) -> io::Result<PathBuf> {
+pub fn prepare_test_tmp(cas_dir: &Path, worktree: &Path) -> io::Result<PathBuf> {
     let path = test_tmp_dir(cas_dir, worktree);
     let existing = existing_ancestor(&path)
         .ok_or_else(|| io::Error::other("capped temporary directory has no existing ancestor"))?
@@ -105,7 +105,7 @@ pub(crate) fn prepare_test_tmp(cas_dir: &Path, worktree: &Path) -> io::Result<Pa
 }
 
 /// Called only while the existing lane/lifetime locks and process guards hold.
-pub(crate) fn reclaim_test_tmp(cas_dir: &Path, worktree: &Path) -> io::Result<()> {
+pub fn reclaim_test_tmp(cas_dir: &Path, worktree: &Path) -> io::Result<()> {
     if let Some(path) = owned_test_tmp(cas_dir, worktree)? {
         std::fs::remove_dir_all(path)?;
     }
@@ -115,7 +115,7 @@ pub(crate) fn reclaim_test_tmp(cas_dir: &Path, worktree: &Path) -> io::Result<()
 /// The configured scratch root for one Cassy store, if it relocates anything.
 /// A value that is not absolute, or a config that cannot load, keeps the
 /// legacy layout and says so in the log rather than guessing a base.
-pub(crate) fn configured_scratch_root(cas_dir: &Path) -> Option<PathBuf> {
+pub fn configured_scratch_root(cas_dir: &Path) -> Option<PathBuf> {
     if !cas_dir.join("config.toml").exists() && !cas_dir.join("config.yaml").exists() {
         return None;
     }
@@ -137,14 +137,14 @@ pub(crate) fn configured_scratch_root(cas_dir: &Path) -> Option<PathBuf> {
 
 /// The filesystem probed by build admission and target-cache GC, including
 /// before a configured scratch directory has been created.
-pub(crate) fn build_filesystem(cas_dir: &Path, config: &crate::config::FactoryConfig) -> PathBuf {
+pub fn build_filesystem(cas_dir: &Path, config: &crate::config::FactoryConfig) -> PathBuf {
     let target = cas_types::factory_scratch::parse_scratch_root(config.scratch_root.as_deref())
         .unwrap_or_else(|| cas_dir.to_path_buf());
     existing_ancestor(&target).unwrap_or(&target).to_path_buf()
 }
 
 /// The private Cargo target directory of a worker checkout.
-pub(crate) fn worker_target_dir(worktree: &Path) -> PathBuf {
+pub fn worker_target_dir(worktree: &Path) -> PathBuf {
     let root = cas_types::factory_scratch::managed_worktree_store(worktree)
         .and_then(configured_scratch_root);
     cas_types::factory_scratch::worker_target_dir(root.as_deref(), worktree)
@@ -152,7 +152,7 @@ pub(crate) fn worker_target_dir(worktree: &Path) -> PathBuf {
 
 /// A vanished direct worker checkout, with no symlinked ancestors. This is
 /// path evidence only; target GC must separately prove durable provenance.
-pub(crate) fn removed_worker(cas_dir: &Path, worktree: &Path) -> bool {
+pub fn removed_worker(cas_dir: &Path, worktree: &Path) -> bool {
     let workers = cas_dir.join("worktrees");
     worktree.parent() == Some(workers.as_path())
         && workers.canonicalize().ok().as_ref() == Some(&workers)
@@ -161,7 +161,7 @@ pub(crate) fn removed_worker(cas_dir: &Path, worktree: &Path) -> bool {
 }
 
 /// Where published target baselines (`current` and `snapshots/`) live.
-pub(crate) fn build_cache_dir(cas_dir: &Path) -> PathBuf {
+pub fn build_cache_dir(cas_dir: &Path) -> PathBuf {
     cas_types::factory_scratch::build_cache_dir(
         configured_scratch_root(cas_dir).as_deref(),
         cas_dir,
@@ -171,14 +171,14 @@ pub(crate) fn build_cache_dir(cas_dir: &Path) -> PathBuf {
 /// The release scratch base under the configured root (cas-baa8): release-gate
 /// archives and assembly clones with their targets. `None` when unset, so the
 /// release resolver keeps its checkout-filesystem base.
-pub(crate) fn release_gate_base(cas_dir: &Path) -> Option<PathBuf> {
+pub fn release_gate_base(cas_dir: &Path) -> Option<PathBuf> {
     configured_scratch_root(cas_dir)
         .map(|root| cas_types::factory_scratch::release_gate_base(&root, cas_dir))
 }
 
 /// One regenerable cache that `factory.scratch_root` relocated.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RelocatedCache {
+pub struct RelocatedCache {
     /// `build-cache`, `target <worker>` or `release-gate`.
     pub label: String,
     pub path: PathBuf,
@@ -189,7 +189,7 @@ pub(crate) struct RelocatedCache {
 /// Every relocated cache under this project's scratch directory; empty when
 /// the root is unset (cas-baa8).
 #[cfg(test)]
-pub(crate) fn relocated_caches(cas_dir: &Path) -> Vec<RelocatedCache> {
+pub fn relocated_caches(cas_dir: &Path) -> Vec<RelocatedCache> {
     relocated_caches_with_targets(cas_dir, None, None)
 }
 
@@ -270,19 +270,19 @@ fn tree_bytes(path: &Path, deadline: std::time::Instant) -> (u64, bool) {
 
 /// The `gc_report` section naming the relocated caches. Read-only.
 #[cfg(test)]
-pub(crate) fn render_relocated(cas_dir: &Path) -> String {
+pub fn render_relocated(cas_dir: &Path) -> String {
     render_relocated_with_targets(cas_dir, None)
 }
 
 #[cfg(test)]
-pub(crate) fn render_relocated_with_targets(
+pub fn render_relocated_with_targets(
     cas_dir: &Path,
     targets: Option<&crate::factory_target_cache::TargetCacheReport>,
 ) -> String {
     render_relocated_until(cas_dir, targets, None)
 }
 
-pub(crate) fn render_relocated_until(cas_dir: &Path,
+pub fn render_relocated_until(cas_dir: &Path,
     targets: Option<&crate::factory_target_cache::TargetCacheReport>, deadline: Option<std::time::Instant>) -> String {
     let caches = relocated_caches_with_targets(cas_dir, targets, deadline);
     let Some(root) = configured_scratch_root(cas_dir) else {
@@ -349,12 +349,12 @@ fn bytes_label(bytes: u64) -> String {
 }
 
 /// True when `target` is not the checkout's in-tree `target/`.
-pub(crate) fn is_relocated(worktree: &Path, target: &Path) -> bool {
+pub fn is_relocated(worktree: &Path, target: &Path) -> bool {
     target != worktree.join("target")
 }
 
 /// The path itself, or its nearest existing ancestor.
-pub(crate) fn existing_ancestor(path: &Path) -> Option<&Path> {
+pub fn existing_ancestor(path: &Path) -> Option<&Path> {
     let mut current = path;
     while std::fs::symlink_metadata(current).is_err() {
         current = current.parent()?;
@@ -364,7 +364,7 @@ pub(crate) fn existing_ancestor(path: &Path) -> Option<&Path> {
 
 /// Device id of the filesystem that holds (or would hold) `path`.
 #[cfg(unix)]
-pub(crate) fn filesystem_id(path: &Path) -> io::Result<u64> {
+pub fn filesystem_id(path: &Path) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     let existing = existing_ancestor(path)
         .ok_or_else(|| io::Error::other(format!("no existing ancestor for {}", path.display())))?;
@@ -372,7 +372,7 @@ pub(crate) fn filesystem_id(path: &Path) -> io::Result<u64> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn filesystem_id(_path: &Path) -> io::Result<u64> {
+pub fn filesystem_id(_path: &Path) -> io::Result<u64> {
     Ok(0)
 }
 
@@ -386,14 +386,14 @@ pub(crate) fn filesystem_id(_path: &Path) -> io::Result<u64> {
     build_cache.display(),
     target.display()
 )]
-pub(crate) struct CrossFilesystemSeed {
+pub struct CrossFilesystemSeed {
     pub build_cache: PathBuf,
     pub build_cache_dev: u64,
     pub target: PathBuf,
     pub target_dev: u64,
 }
 
-pub(crate) fn ensure_same_filesystem(build_cache: &Path, target: &Path) -> anyhow::Result<()> {
+pub fn ensure_same_filesystem(build_cache: &Path, target: &Path) -> anyhow::Result<()> {
     ensure_same_filesystem_with(build_cache, target, filesystem_id)
 }
 

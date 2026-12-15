@@ -15,10 +15,10 @@ use serde::{Deserialize, Serialize};
 
 const BUDGET: Duration = Duration::from_secs(20);
 const ARTIFACT_DAYS: i64 = 14;
-pub(crate) const PRESSURE_PERCENT: u8 = 80;
+pub const PRESSURE_PERCENT: u8 = 80;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct SweepReport {
+pub struct SweepReport {
     pub at: i64,
     pub applied: bool,
     pub used_percent: u8,
@@ -36,7 +36,7 @@ pub(crate) struct SweepReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Row {
+pub struct Row {
     pub project: PathBuf,
     pub category: String,
     pub path: PathBuf,
@@ -133,19 +133,19 @@ fn evidence_keys(store: &cas_store::SqliteArtifactStore, task: &cas_types::Task)
 
 fn state_dir() -> PathBuf { crate::store::known_repos::host_cas_dir().join("retention") }
 
-pub(crate) fn last_report() -> Option<SweepReport> {
+pub fn last_report() -> Option<SweepReport> {
     let path = state_dir().join("last-sweep.json");
     (fs::metadata(&path).ok()?.len() <= 2 * 1024 * 1024)
         .then(|| fs::read(path).ok()).flatten()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
 }
 
-pub(crate) fn disk_percent(path: &Path) -> Option<u8> {
+pub fn disk_percent(path: &Path) -> Option<u8> {
     let space = crate::fs_space::fs_space(path).ok()?;
     (space.total_bytes > 0).then(|| ((u128::from(space.used_bytes()) * 100) / u128::from(space.total_bytes)).min(100) as u8)
 }
 
-pub(crate) fn automatic_due(last: Option<&SweepReport>, percent: u8, idle: bool, now: i64) -> bool {
+pub fn automatic_due(last: Option<&SweepReport>, percent: u8, idle: bool, now: i64) -> bool {
     if percent <= PRESSURE_PERCENT && !idle { return false; }
     last.is_none_or(|last| !last.applied
         || (percent > PRESSURE_PERCENT && last.used_percent <= PRESSURE_PERCENT)
@@ -154,11 +154,11 @@ pub(crate) fn automatic_due(last: Option<&SweepReport>, percent: u8, idle: bool,
 
 /// Called on the daemon's heartbeat as well as idle maintenance. The host lock
 /// serializes different projects; the persisted timestamp prevents scan storms.
-pub(crate) fn automatic(cas: &Path, idle: bool) {
+pub fn automatic(cas: &Path, idle: bool) {
     automatic_with_policy(&Application, cas, idle);
 }
 
-pub(crate) fn automatic_with_policy(policy: &impl ArtifactPolicy, cas: &Path, idle: bool) {
+pub fn automatic_with_policy(policy: &impl ArtifactPolicy, cas: &Path, idle: bool) {
     if !policy.automatic_retention_allowed(cas) {
         return;
     }
@@ -257,7 +257,7 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
 
 /// Explicit regenerable-file cleanup shares live/release reference protection,
 /// independently of the longer whole-directory and recent-note windows.
-pub(crate) fn protected_tasks(cas: &Path) -> Result<BTreeSet<String>> {
+pub fn protected_tasks(cas: &Path) -> Result<BTreeSet<String>> {
     let (projects, refs, _) = load_projects(cas, Instant::now() + BUDGET, false)?;
     let mut protected = BTreeSet::new();
     for project in projects {
@@ -447,17 +447,17 @@ fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<()>
     no_symlink_ancestors(&candidate.path)
 }
 
-pub(crate) fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
+pub fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
     sweep_until(&Application, cas, apply, Instant::now() + BUDGET)
 }
 
-pub(crate) fn preview(cas: &Path, deadline: Instant) -> Result<SweepReport> {
+pub fn preview(cas: &Path, deadline: Instant) -> Result<SweepReport> {
     sweep_until(&Application, cas, false, deadline)
 }
 
 /// Directories a sweep would reclaim now, largest first, from a scan bounded
 /// by `budget`. Empty when the scan finds nothing or cannot run.
-pub(crate) fn reclaimable_by_size(cas: &Path, budget: Duration) -> Vec<(PathBuf, u64)> {
+pub fn reclaimable_by_size(cas: &Path, budget: Duration) -> Vec<(PathBuf, u64)> {
     let Ok(report) = preview(cas, Instant::now() + budget) else { return Vec::new() };
     let mut found: Vec<_> = report.rows.into_iter()
         .filter(|row| row.disposition == "reclaimable" && row.bytes > 0)
@@ -466,7 +466,7 @@ pub(crate) fn reclaimable_by_size(cas: &Path, budget: Duration) -> Vec<(PathBuf,
     found
 }
 
-pub(crate) fn sweep_until(
+pub fn sweep_until(
     policy: &impl ArtifactPolicy,
     cas: &Path,
     apply: bool,

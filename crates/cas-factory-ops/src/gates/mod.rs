@@ -13,12 +13,12 @@
 //! false positives are recorded the same way.
 
 pub mod facts;
-pub(crate) mod claims;
-pub(crate) mod declarations;
+pub mod claims;
+pub mod declarations;
 // The mechanical source audit lives beside the build scripts, outside the
 // tree it scans. `cas gates audit` and the registry tests share this one copy.
 #[path = "../../gate_audit.rs"]
-pub(crate) mod gate_audit;
+pub mod gate_audit;
 
 use std::collections::BTreeSet;
 
@@ -165,7 +165,7 @@ fn tagged_codes(text: &str, prefix: &str) -> Vec<&'static str> {
 
 /// Carry accepted policy exceptions through a successful MCP response.
 /// The common observer deduplicates codes; a later refusal consumes none.
-pub(crate) fn append_override_tags(result: &mut rmcp::model::CallToolResult, codes: &[&'static str]) {
+pub fn append_override_tags(result: &mut rmcp::model::CallToolResult, codes: &[&'static str]) {
     if result.is_error != Some(true) && !codes.is_empty() {
         let text = codes.iter().fold(String::new(), |text, code| override_tag(code, text));
         result.content.push(rmcp::model::ContentBlock::text(text));

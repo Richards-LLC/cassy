@@ -27,7 +27,7 @@ fn default_manifest_path() -> PathBuf {
     "bundle.json".into()
 }
 
-pub(crate) fn valid_proof(line: &str, task: &str) -> bool {
+pub fn valid_proof(line: &str, task: &str) -> bool {
     parse(line).is_some_and(|proof| validate(&proof, task).is_ok())
 }
 
@@ -50,14 +50,14 @@ fn validate(proof: &EvidenceProof, task: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn prepare(
+pub fn prepare(
     context: &PublishContext<'_>,
     source: &Path,
 ) -> anyhow::Result<Option<(tempfile::TempDir, PathBuf)>> {
     archive::prepare(&context.roots, &context.task_id, source)
 }
 
-pub(crate) fn record(
+pub fn record(
     context: &PublishContext<'_>,
     manifest: &PublishOutcome,
     archive: &Path,
@@ -102,7 +102,7 @@ fn source_identity(path: &Path) -> PathBuf {
 
 /// Return a local producer citation only when the original host path is
 /// absent. Existing files retain their original validation and diagnostics.
-pub(crate) fn restore(
+pub fn restore(
     cas_root: &Path,
     task: &Task,
     notes: &str,

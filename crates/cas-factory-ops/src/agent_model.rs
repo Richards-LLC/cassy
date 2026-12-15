@@ -5,7 +5,7 @@ use std::path::Path;
 use cas_types::{Agent, AgentRole};
 use serde::{Deserialize, Serialize};
 
-pub(crate) fn metadata_prefix(role: AgentRole) -> Option<&'static str> {
+pub fn metadata_prefix(role: AgentRole) -> Option<&'static str> {
     match role {
         AgentRole::Worker => Some("worker"),
         AgentRole::Supervisor | AgentRole::Director => Some("supervisor"),
@@ -29,7 +29,7 @@ pub struct AgentModel {
 }
 
 impl AgentModel {
-    pub(crate) fn from_agent(agent: &Agent) -> Self {
+    pub fn from_agent(agent: &Agent) -> Self {
         let get = |suffix| {
             nonempty(
                 agent
@@ -59,7 +59,7 @@ fn nonempty(value: Option<&str>) -> Option<&str> {
 /// Record only the native session's durable row, including a rebound hook ID.
 /// Missing observations cannot invent a model. A native selection invalidates
 /// unreported prior effort, including a same-model effort-only selection.
-pub(crate) fn record(root: &Path, session_id: &str, model: Option<&str>, effort: Option<&str>) {
+pub fn record(root: &Path, session_id: &str, model: Option<&str>, effort: Option<&str>) {
     let model = nonempty(model);
     let effort = nonempty(effort);
     if model.is_none() && effort.is_none() {
@@ -103,7 +103,7 @@ pub(crate) fn record(root: &Path, session_id: &str, model: Option<&str>, effort:
     }
 }
 
-pub(crate) fn record_hook(root: &Path, event: &str, input: &crate::hooks::HookInput) {
+pub fn record_hook(root: &Path, event: &str, input: &crate::hooks::HookInput) {
     let model = match event {
         "SessionStart" => input.model.as_deref(),
         "PostModelSwitch" => input.to_model.as_deref(),

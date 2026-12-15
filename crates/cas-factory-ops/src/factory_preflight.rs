@@ -265,13 +265,13 @@ impl Default for DeploymentProvenance {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct RepositoryFacts {
-    pub(crate) selector: String,
-    pub(crate) target_branch: String,
+pub struct RepositoryFacts {
+    pub selector: String,
+    pub target_branch: String,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum RepositoryFailure {
+pub enum RepositoryFailure {
     Missing(&'static str),
     Wrong,
     Ambiguous,
@@ -297,7 +297,7 @@ struct ProxyFacts {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProxyEvidenceFailure {
+pub enum ProxyEvidenceFailure {
     #[cfg(feature = "mcp-proxy")]
     ConfigInvalid,
     Missing,
@@ -338,9 +338,9 @@ enum VersionProbe {
     TimedOut,
 }
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) trait FactoryPreflightHooks {
+pub trait FactoryPreflightHooks {
     fn repo_probe(
         &self,
         deadline: Deadline,
@@ -353,7 +353,7 @@ pub(crate) trait FactoryPreflightHooks {
 }
 
 /// One probe shares the collection deadline across provenance and checkout resolution.
-pub(crate) trait RepositoryProbe {
+pub trait RepositoryProbe {
     fn git_output(&self, root: &Path, args: &[&str]) -> Result<String, BoundedCommandError>;
     fn collect_repository_facts(
         &self,
@@ -379,7 +379,7 @@ pub fn collect_factory_preflight(
     )
 }
 
-pub(crate) fn collect_factory_preflight_with_hooks(
+pub fn collect_factory_preflight_with_hooks(
     invocation_root: &Path,
     cas_root: &Path,
     observed_via_mcp: bool,
@@ -698,7 +698,7 @@ fn shas_compatible(left: &str, right: &str) -> bool {
     valid_sha(left) && valid_sha(right) && (left.starts_with(right) || right.starts_with(left))
 }
 
-pub(crate) fn classify_repository(
+pub fn classify_repository(
     facts: Result<RepositoryFacts, RepositoryFailure>,
     findings: &mut Vec<PreflightFinding>,
 ) -> RepositoryPreflight {
@@ -1770,4 +1770,4 @@ fn state_label(state: ComponentState) -> &'static str {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub mod tests;

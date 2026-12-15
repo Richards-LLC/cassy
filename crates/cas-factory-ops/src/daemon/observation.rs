@@ -13,7 +13,7 @@ fn parse_learning_source_ids(source_id: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn process_observations(
+pub fn process_observations(
     store: &Arc<dyn Store>,
     config: &DaemonConfig,
 ) -> Result<usize, CasError> {

@@ -161,7 +161,7 @@ fn byte_agent(redirects: u32) -> ureq::Agent {
 }
 
 /// `https`, or loopback `http` so a test double can stand in.
-pub(crate) fn safe_url(raw: &str) -> bool {
+pub fn safe_url(raw: &str) -> bool {
     url::Url::parse(raw).is_ok_and(|url| {
         url.username().is_empty()
             && url.password().is_none()
@@ -171,7 +171,7 @@ pub(crate) fn safe_url(raw: &str) -> bool {
     })
 }
 
-pub(crate) fn download(view: &SignedView) -> Result<Vec<u8>, PostError> {
+pub fn download(view: &SignedView) -> Result<Vec<u8>, PostError> {
     let artifact = &view.artifact;
     super::require_available(artifact).map_err(|error| PostError::new("artifact_revoked", error.to_string()))?;
     if artifact.size_bytes == 0 || artifact.size_bytes > ARTIFACT_MAX_BYTES {

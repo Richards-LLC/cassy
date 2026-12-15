@@ -30,7 +30,7 @@ impl OwnRemoteAhead {
 }
 
 #[derive(Debug)]
-pub(crate) struct RetainedWorktree {
+pub struct RetainedWorktree {
     pub worker: String,
     pub task: Option<String>,
     pub path: PathBuf,
@@ -45,7 +45,7 @@ pub(crate) struct RetainedWorktree {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct RetainedInventory {
+pub struct RetainedInventory {
     pub entries: Vec<RetainedWorktree>,
     pub errors: Vec<String>,
 }
@@ -149,11 +149,11 @@ fn task_has_branch(task: &Task, branch: &str) -> bool {
 
 /// No network, ref mutation or index refresh. A shared deadline bounds the
 /// whole inventory; unknown counts and skipped probes remain visible.
-pub(crate) fn scan(cas_root: &Path) -> RetainedInventory {
+pub fn scan(cas_root: &Path) -> RetainedInventory {
     scan_until(cas_root, Instant::now() + Duration::from_secs(2))
 }
 
-pub(crate) fn scan_until(cas_root: &Path, deadline: Instant) -> RetainedInventory {
+pub fn scan_until(cas_root: &Path, deadline: Instant) -> RetainedInventory {
     let mut report = RetainedInventory::default();
     let repo = cas_root.parent().unwrap_or(cas_root);
     // A not-yet-initialized project has no Git worktrees to inspect.

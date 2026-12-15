@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::indexing::{collect_source_files, reconcile_code_tree};
 
-pub(crate) struct Worktrees {
+pub struct Worktrees {
     _temp: tempfile::TempDir,
     pub main: PathBuf,
     pub sibling: PathBuf,

@@ -21,13 +21,13 @@ use crate::daemon::indexing::{
 use crate::error::CasError;
 
 /// The checkout whose code this project indexes: the store's own checkout.
-pub(crate) fn canonical_code_root(cas_root: &Path) -> PathBuf {
+pub fn canonical_code_root(cas_root: &Path) -> PathBuf {
     cas_root.parent().unwrap_or(cas_root).to_path_buf()
 }
 
 /// Whether this process may write the shared code index.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CodeIndexRole {
+pub enum CodeIndexRole {
     /// The canonical checkout's process: indexes, reconciles and purges.
     Writer,
     /// Reads the canonical index; the reason names why it does not write.
@@ -35,13 +35,13 @@ pub(crate) enum CodeIndexRole {
 }
 
 impl CodeIndexRole {
-    pub(crate) fn is_writer(&self) -> bool {
+    pub fn is_writer(&self) -> bool {
         matches!(self, CodeIndexRole::Writer)
     }
 }
 
 /// Role of the current process, from its working directory and factory env.
-pub(crate) fn code_index_role(cas_root: &Path) -> CodeIndexRole {
+pub fn code_index_role(cas_root: &Path) -> CodeIndexRole {
     code_index_role_from(
         cas_root,
         &std::env::current_dir().unwrap_or_default(),
@@ -49,7 +49,7 @@ pub(crate) fn code_index_role(cas_root: &Path) -> CodeIndexRole {
     )
 }
 
-pub(crate) fn code_index_role_from(
+pub fn code_index_role_from(
     cas_root: &Path,
     cwd: &Path,
     factory_worker: bool,
@@ -105,7 +105,7 @@ fn canonical_checkouts(cas_root: &Path) -> Option<Vec<(PathBuf, String)>> {
 }
 
 /// Repository names the canonical index keeps (see [`canonical_checkouts`]).
-pub(crate) fn canonical_code_repositories(cas_root: &Path) -> Option<Vec<String>> {
+pub fn canonical_code_repositories(cas_root: &Path) -> Option<Vec<String>> {
     canonical_checkouts(cas_root)
         .map(|checkouts| checkouts.into_iter().map(|(_, name)| name).collect())
 }

@@ -26,7 +26,7 @@ pub fn journeys_for_paths_at(
 }
 
 /// Registry selection retains CSS/composition/fixture context from the delivery base.
-pub(crate) fn journeys_for_paths_at_with_base(
+pub fn journeys_for_paths_at_with_base(
     repo: &Path,
     head: &str,
     paths: &[String],

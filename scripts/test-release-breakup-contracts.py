@@ -17,6 +17,7 @@ import policy
 
 ROOT = policy.ROOT
 BUILD = "cas-cli/build.rs"
+FACTORY_OPS_BUILD = "crates/cas-factory-ops/build.rs"
 HUB = "cas-cli/src/hub/server.rs"
 TARGET = "aarch64-apple-darwin"
 ARTIFACT = f"cas-{TARGET}"
@@ -68,16 +69,19 @@ class ReleaseBreakupContracts(unittest.TestCase):
         return self.match(rf"^fn {function}\s*\(\s*\)\s*\{{(.*?)^\}}", source,
                           f"missing build function {function}").group(1)
 
-    def check_build_outputs(self, path):
+    CAS_BUILD_OUTPUTS = (
+        ("generate_commander_chunks", "commander_chunks.rs", HUB),
+        ("generate_commander_chunks", "commander_theme_specimen.rs", HUB),
+        ("generate_archive_fixture_sources", "archive_fixture_sources.rs",
+         "cas-cli/tests/builtin_archive_portability_test.rs"),
+    )
+    FACTORY_OPS_BUILD_OUTPUTS = (
+        ("generate_gate_registry", "gate_registry.rs", "crates/cas-factory-ops/src/gates/mod.rs"),
+    )
+
+    def check_build_outputs(self, path, outputs=CAS_BUILD_OUTPUTS):
         source = rust(path)
         main = self.body(source, "main")
-        outputs = (
-            ("generate_commander_chunks", "commander_chunks.rs", HUB),
-            ("generate_commander_chunks", "commander_theme_specimen.rs", HUB),
-            ("generate_archive_fixture_sources", "archive_fixture_sources.rs",
-             "cas-cli/tests/builtin_archive_portability_test.rs"),
-            ("generate_gate_registry", "gate_registry.rs", "cas-cli/src/gates/mod.rs"),
-        )
         for generator, name, consumer in outputs:
             self.assertRegex(main, rf"(?m)^\s*{generator}\(\);", f"main must generate {name}")
             body = self.body(source, generator)
@@ -95,6 +99,10 @@ class ReleaseBreakupContracts(unittest.TestCase):
         self.check_copies(BUILD, self.check_build_outputs,
                           ('fs::write(out.join("commander_chunks.rs")',
                            '// fs::write(out.join("commander_chunks.rs")', "missing OUT_DIR write"),
+                          ("    generate_archive_fixture_sources();", "",
+                           "main must generate archive_fixture_sources"))
+        self.check_copies(FACTORY_OPS_BUILD,
+                          lambda path: self.check_build_outputs(path, self.FACTORY_OPS_BUILD_OUTPUTS),
                           ("    generate_gate_registry();", "", "main must generate gate_registry"))
 
     def check_dist_embedding(self, path):

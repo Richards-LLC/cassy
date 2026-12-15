@@ -757,7 +757,7 @@ fn optional_degradation_is_redacted_warning_and_never_blocks() {
 }
 
 #[cfg(feature = "mcp-proxy")]
-pub(crate) fn report_with_cached_proxy(cas_root: &Path) -> FactoryPreflightReport {
+pub fn report_with_cached_proxy(cas_root: &Path) -> FactoryPreflightReport {
     let mut facts = healthy_facts();
     facts.proxy = collect_proxy_facts(cas_root, None, &Application);
     build_report(facts)

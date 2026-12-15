@@ -94,7 +94,7 @@ fn check_template_builds(run: &VisualQaRun, report: &Path, revision: &str, repo:
     Ok(())
 }
 
-pub(crate) fn check_batch_template_scope(dir: &Path, revision: &str, repo: &Path, registry_path: &str) -> Result<(), String> {
+pub fn check_batch_template_scope(dir: &Path, revision: &str, repo: &Path, registry_path: &str) -> Result<(), String> {
     let Ok(dir) = dir.canonicalize() else { return Ok(()) };
     let Ok(report) = resolve_bundle_file(&dir, "visual_qa_json", BATCH_VISUAL_REPORT) else { return Ok(()) };
     let Ok(run) = read_visual_qa_run(&report, "Batch template scope") else { return Ok(()) };
@@ -122,7 +122,7 @@ fn check_visual_build(run: &VisualQaRun, report: &Path, revision: &str, repo: &P
     Ok(())
 }
 
-pub(crate) struct BatchVisualCapture {
+pub struct BatchVisualCapture {
     pub path: PathBuf,
     pub cell: String,
     pub sha256: String,
@@ -133,7 +133,7 @@ pub(crate) struct BatchVisualCapture {
 }
 
 /// A batch walk's sweep: the reports that passed, its frames, and where it ran.
-pub(crate) struct BatchSweep {
+pub struct BatchSweep {
     pub reports: Vec<PathBuf>,
     pub captures: Vec<BatchVisualCapture>,
     /// The origins the runner opened and the build it read from them. Two sweeps of one
@@ -143,27 +143,27 @@ pub(crate) struct BatchSweep {
 }
 
 /// Where a batch walk's sweep report sits, relative to its ledger.
-pub(crate) const BATCH_VISUAL_REPORT: &str = "visual-qa/visual-qa.json";
+pub const BATCH_VISUAL_REPORT: &str = "visual-qa/visual-qa.json";
 /// The sweep flags that record what `check_visual_build` requires of that report.
-pub(crate) const BATCH_SWEEP_FLAGS: &str = "--strict --require-build";
+pub const BATCH_SWEEP_FLAGS: &str = "--strict --require-build";
 /// The agreed batch matrix: the runner is invoked with these viewports and schemes, and
 /// `missing_frame` requires a frame at each.
-pub(crate) const BATCH_SWEEP_VIEWPORTS: [(u64, u64); 3] = [(320, 568), (390, 844), (1440, 900)];
-pub(crate) const BATCH_SWEEP_SCHEMES: [&str; 2] = ["light", "dark"];
+pub const BATCH_SWEEP_VIEWPORTS: [(u64, u64); 3] = [(320, 568), (390, 844), (1440, 900)];
+pub const BATCH_SWEEP_SCHEMES: [&str; 2] = ["light", "dark"];
 
 /// The matrix as the walk fields state it, `320x568,390x844,1440x900/light,dark`.
-pub(crate) fn batch_matrix() -> String {
+pub fn batch_matrix() -> String {
     let viewports: Vec<String> = BATCH_SWEEP_VIEWPORTS.iter().map(|(width, height)| format!("{width}x{height}")).collect();
     format!("{}/{}", viewports.join(","), BATCH_SWEEP_SCHEMES.join(","))
 }
 
 /// The journey state a walk names for step `step` of a registry journey.
-pub(crate) fn walk_state(step: usize) -> String {
+pub fn walk_state(step: usize) -> String {
     format!("step-{step}")
 }
 
 /// The first frame of the matrix that `captures` lack or hold unreadable, for each of `states`.
-pub(crate) fn missing_frame(captures: &[BatchVisualCapture], states: &[Option<String>]) -> Option<String> {
+pub fn missing_frame(captures: &[BatchVisualCapture], states: &[Option<String>]) -> Option<String> {
     states.iter().find_map(|state| {
         BATCH_SWEEP_VIEWPORTS.iter().find_map(|&(width, height)| BATCH_SWEEP_SCHEMES.iter().find_map(|scheme| {
             let seen = captures.iter().any(|shot| {
@@ -177,7 +177,7 @@ pub(crate) fn missing_frame(captures: &[BatchVisualCapture], states: &[Option<St
     })
 }
 
-pub(crate) fn batch_visual_evidence(
+pub fn batch_visual_evidence(
     dir: &Path,
     not_before: i64,
     head: &str,
@@ -241,7 +241,7 @@ pub(crate) fn batch_visual_evidence(
 /// The defect this delivery's own strict sweep of `head` recorded, unless a scoped baseline
 /// shows it predates the delivery. Missing, stale or unreadable evidence is no failure:
 /// under `qa.visual_gate=release` the release walk owns it.
-pub(crate) fn batch_visual_failure(
+pub fn batch_visual_failure(
     dir: &Path,
     head: &str,
     base: Option<&str>,
@@ -269,7 +269,7 @@ pub(crate) fn batch_visual_failure(
 }
 
 /// Native Playwright results are evidence only for production walk journeys.
-pub(crate) const BATCH_JOURNEY_REPORT: &str = "journey-receipt.json";
+pub const BATCH_JOURNEY_REPORT: &str = "journey-receipt.json";
 
 #[derive(Deserialize)]
 struct BatchJourneyRun {
@@ -314,7 +314,7 @@ struct BatchJourneyCapture {
     shot: VisualQaScreenshot,
 }
 
-pub(crate) fn batch_journey_captures(dir: &Path, not_before: i64, head: &str) -> Result<Vec<(String, BatchVisualCapture)>, String> {
+pub fn batch_journey_captures(dir: &Path, not_before: i64, head: &str) -> Result<Vec<(String, BatchVisualCapture)>, String> {
     if !dir.join(BATCH_JOURNEY_REPORT).try_exists().map_err(|error| error.to_string())? { return Ok(Vec::new()); }
     let report = resolve_bundle_file(dir, "journey receipt", BATCH_JOURNEY_REPORT).map_err(|error| error.problem)?;
     let refused = |problem: &str| format!("{}: {problem}", report.display());

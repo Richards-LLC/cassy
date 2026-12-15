@@ -87,7 +87,7 @@ impl std::error::Error for JournalError {}
 
 /// Resolve file-reply authority for either supported client before allocating
 /// an upload. The registration comes from the authenticated caller, never args.
-pub(crate) fn reply_post(
+pub fn reply_post(
     cas_root: &Path,
     registration_id: &str,
     reply_to: &str,
@@ -160,7 +160,7 @@ pub trait VioletThreadResolver: Send + Sync {
 }
 
 /// Arguments shared by both thread identity resolvers.
-pub(crate) fn violet_identity_read_args(external_ref: &str) -> serde_json::Map<String, Value> {
+pub fn violet_identity_read_args(external_ref: &str) -> serde_json::Map<String, Value> {
     serde_json::Map::from_iter([
         ("external_ref".into(), json!(external_ref)),
         ("include_threads".into(), json!(false)),
@@ -172,14 +172,14 @@ pub(crate) fn violet_identity_read_args(external_ref: &str) -> serde_json::Map<S
 /// a dropped, reconnecting upstream the same way (via the proxy's structural
 /// classifier) and the service retries it within its reconnect window.
 #[cfg(feature = "mcp-proxy")]
-pub(crate) fn violet_proxy_outcome(
+pub fn violet_proxy_outcome(
     outcome: Result<anyhow::Result<Value>, tokio::time::error::Elapsed>,
 ) -> Result<Value, RemoteError> {
     violet_proxy_payload(outcome).and_then(decode_violet_result)
 }
 
 #[cfg(feature = "mcp-proxy")]
-pub(crate) fn violet_proxy_payload(
+pub fn violet_proxy_payload(
     outcome: Result<anyhow::Result<Value>, tokio::time::error::Elapsed>,
 ) -> Result<Value, RemoteError> {
     match outcome {
@@ -222,7 +222,7 @@ fn violet_payload(value: Value) -> Result<Value, RemoteError> {
 }
 
 /// Normalize Violet's identity-only `violet_read` response for the claim service.
-pub(crate) fn decode_violet_result(value: Value) -> Result<Value, RemoteError> {
+pub fn decode_violet_result(value: Value) -> Result<Value, RemoteError> {
     let payload = violet_payload(value)?;
     if payload.get("ok").is_some() {
         if payload.get("ok").and_then(Value::as_bool) == Some(false) {

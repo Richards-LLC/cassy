@@ -11,7 +11,7 @@ pub fn run_embedding_cycle(_config: &DaemonConfig) -> Result<EmbeddingResult, Ca
     Ok(EmbeddingResult::default())
 }
 
-pub(crate) fn generate_bm25_index(
+pub fn generate_bm25_index(
     store: &Arc<dyn Store>,
     config: &DaemonConfig,
 ) -> Result<crate::hybrid_search::IndexingResult, CasError> {
@@ -156,14 +156,14 @@ pub fn resolve_repository(file_path: &Path) -> (Option<PathBuf>, String) {
 /// The checkout whose code this project indexes: the store's own checkout,
 /// whatever directory the calling process runs in (cas-8256). Workers and
 /// linked worktrees read this index; they never index their own copy.
-pub(crate) fn code_project_root(cas_root: &Path) -> PathBuf {
+pub fn code_project_root(cas_root: &Path) -> PathBuf {
     crate::daemon::canonical_code_index::canonical_code_root(cas_root)
 }
 
 /// The checkout `start` belongs to when it shares the store's repository,
 /// otherwise the store's own checkout. Used to recognize a linked worktree
 /// of the store's repository (see `canonical_code_index::code_index_role`).
-pub(crate) fn code_project_root_from(cas_root: &Path, start: &Path) -> PathBuf {
+pub fn code_project_root_from(cas_root: &Path, start: &Path) -> PathBuf {
     let fallback = cas_root.parent().unwrap_or(cas_root);
     let Some(checkout) = resolve_repository(start).0 else {
         return fallback.to_path_buf();
@@ -178,7 +178,7 @@ pub(crate) fn code_project_root_from(cas_root: &Path, start: &Path) -> PathBuf {
 
 /// Canonicalize an existing ancestor as well as its missing suffix, so a
 /// deleted source or directory keeps its checkout/path ownership under aliases.
-pub(crate) fn canonical_source_path(path: &Path) -> PathBuf {
+pub fn canonical_source_path(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -197,7 +197,7 @@ pub(crate) fn canonical_source_path(path: &Path) -> PathBuf {
 /// Incidental recursive watcher events never grant authority over a nested
 /// checkout or a path outside the configured scan roots. Explicitly listing
 /// that nested root grants its own source scope.
-pub(crate) fn source_file_in_roots(path: &Path, roots: &[PathBuf]) -> bool {
+pub fn source_file_in_roots(path: &Path, roots: &[PathBuf]) -> bool {
     let path = canonical_source_path(path);
     let owner = resolve_repository(&path)
         .0
@@ -217,7 +217,7 @@ pub(crate) fn source_file_in_roots(path: &Path, roots: &[PathBuf]) -> bool {
 
 /// Checkout-scoped receipt in the existing TEXT key. Historical repository
 /// receipts remain intact, but cannot certify a different checkout's scan.
-pub(crate) fn code_scan_key(repo_root: &Path) -> String {
+pub fn code_scan_key(repo_root: &Path) -> String {
     let root = repo_root
         .canonicalize()
         .unwrap_or_else(|_| repo_root.to_path_buf());
@@ -227,7 +227,7 @@ pub(crate) fn code_scan_key(repo_root: &Path) -> String {
 /// code_files stores normalized absolute paths (including removal of `/`).
 /// Compare path components, not string prefixes, and reject a nested linked
 /// checkout even when its path lies under this checkout's directory.
-pub(crate) fn code_file_in_root(stored_path: &str, root: &Path) -> bool {
+pub fn code_file_in_root(stored_path: &str, root: &Path) -> bool {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for spelling in [root, canonical.as_path()] {
         let normalized = cas_store::SqliteCodeStore::normalize_path(&spelling.to_string_lossy());
@@ -253,7 +253,7 @@ pub(crate) fn code_file_in_root(stored_path: &str, root: &Path) -> bool {
 
 /// Current disk denominator, with the same undecodable-file policy as parsing.
 /// A receipt from yesterday or from another checkout never defines eligibility.
-pub(crate) fn checkout_source_files(
+pub fn checkout_source_files(
     root: &Path,
     extensions: &[String],
     excludes: &[String],
@@ -280,7 +280,7 @@ fn stored_source_path(stored_path: &str) -> PathBuf {
     }
 }
 
-pub(crate) fn checkout_indexed_file_count(
+pub fn checkout_indexed_file_count(
     files: &[cas_code::CodeFile],
     eligible: &[PathBuf],
 ) -> usize {
@@ -307,7 +307,7 @@ pub(crate) fn checkout_indexed_file_count(
 
 /// Current `HEAD` commit of a work tree, or `None` when git cannot answer
 /// (no git, unborn branch, not a repository).
-pub(crate) fn head_commit(repo_root: &Path) -> Option<String> {
+pub fn head_commit(repo_root: &Path) -> Option<String> {
     let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo_root)
@@ -328,14 +328,14 @@ pub(crate) fn head_commit(repo_root: &Path) -> Option<String> {
 /// the main `<cas_root>/index` tantivy index: the two carry incompatible schemas, and the main
 /// index is queried with an empty doc-type filter by `search_unified`, so writing tens of
 /// thousands of symbol documents there would silently reshape every memory search.
-pub(crate) fn code_index_dir(cas_root: &Path) -> PathBuf {
+pub fn code_index_dir(cas_root: &Path) -> PathBuf {
     cas_root.join("index").join("code")
 }
 
 /// Walk configured roots using gitignore plus explicit exclude globs.
 /// Shared by startup reconciliation, the manual command, and doctor so all
 /// three agree on the denominator called "eligible".
-pub(crate) fn collect_source_files(
+pub fn collect_source_files(
     roots: &[PathBuf],
     extensions: &[String],
     exclude_patterns: &[String],
@@ -410,7 +410,7 @@ fn is_wanted(path: &Path, wanted: &HashSet<String>) -> bool {
 /// Before cas-499c nothing ever wrote this index, so `.cas/index/code` never existed,
 /// `code_search_available` always returned false, and `code_search` answered every query with a
 /// stub pointing at a command that did not exist either.
-pub(crate) fn publish_code_symbols(
+pub fn publish_code_symbols(
     cas_root: &Path,
     symbols: &[cas_code::CodeSymbol],
     retired_ids: &[String],
@@ -448,7 +448,7 @@ pub(crate) fn publish_code_symbols(
 /// `failed to retire deleted source file: … LockBusy` and was counted as a
 /// permanent file failure, which is how one cas-src project accumulated 592 of
 /// them for files that had been deleted months earlier.
-pub(crate) fn is_index_lock_busy(error: &str) -> bool {
+pub fn is_index_lock_busy(error: &str) -> bool {
     let error = error.to_lowercase();
     error.contains("lockbusy")
         || error.contains("failed to acquire index lock")
@@ -456,7 +456,7 @@ pub(crate) fn is_index_lock_busy(error: &str) -> bool {
 }
 
 /// How long one indexing run may spend, in total, waiting for the BM25 writer.
-pub(crate) const WRITER_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+pub const WRITER_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[cfg(test)]
 thread_local! {
@@ -467,14 +467,14 @@ thread_local! {
 /// Shorten [`WRITER_LOCK_BUDGET`] for indexing runs on the calling thread, so
 /// tests that hold the writer need not wait out the production ten seconds.
 #[cfg(test)]
-pub(crate) fn set_writer_lock_budget_for_tests(budget: std::time::Duration) {
+pub fn set_writer_lock_budget_for_tests(budget: std::time::Duration) {
     // pin: shortening the budget in tests must not lower the production one.
     assert_eq!(WRITER_LOCK_BUDGET, std::time::Duration::from_secs(10));
     WRITER_LOCK_BUDGET_OVERRIDE.with(|cell| cell.set(Some(budget)));
 }
 
 /// The writer-lock budget for one indexing run.
-pub(crate) fn writer_lock_budget() -> std::time::Duration {
+pub fn writer_lock_budget() -> std::time::Duration {
     #[cfg(test)]
     if let Some(budget) = WRITER_LOCK_BUDGET_OVERRIDE.with(std::cell::Cell::get) {
         return budget;
@@ -489,19 +489,19 @@ pub(crate) fn writer_lock_budget() -> std::time::Duration {
 /// that is held for the whole run would wait its backoff 592 times. The budget
 /// is spent once — after that the caller can defer the rest of the sweep,
 /// retaining its durable manifest for the next run.
-pub(crate) struct WriterLockBudget {
+pub struct WriterLockBudget {
     remaining: std::time::Duration,
 }
 
 impl WriterLockBudget {
-    pub(crate) fn new(total: std::time::Duration) -> Self {
+    pub fn new(total: std::time::Duration) -> Self {
         Self { remaining: total }
     }
 
     /// Run `attempt`, retrying while it fails on a held writer lock and budget
     /// remains. Any other error returns immediately: only contention is
     /// transient.
-    pub(crate) fn run<T>(&mut self, attempt: impl Fn() -> Result<T, String>) -> Result<T, String> {
+    pub fn run<T>(&mut self, attempt: impl Fn() -> Result<T, String>) -> Result<T, String> {
         let mut delay = std::time::Duration::from_millis(50);
         loop {
             match attempt() {
@@ -522,7 +522,7 @@ impl WriterLockBudget {
 /// Indexing runs while logged out, so retirement may only open a cache that
 /// already exists. This keeps delete/rename cleanup local and guarantees the
 /// capability-absent path never materializes `index/code-vectors`.
-pub(crate) fn retire_cached_code_vectors(
+pub fn retire_cached_code_vectors(
     cas_root: &Path,
     symbol_ids: &[String],
 ) -> Result<(), String> {

@@ -7,10 +7,10 @@ use std::{
 };
 
 /// Application bindings shared by the QA workflows.
-pub(crate) struct Application;
+pub struct Application;
 
 #[cfg(test)]
-pub(crate) trait QaTestHooks {
+pub trait QaTestHooks {
     fn run_cli<'a>(&self, args: impl IntoIterator<Item = &'a str>) -> anyhow::Result<()>;
     fn check_ledger(&self, path: &Path, task: Option<&cas_types::Task>) -> Report;
     fn pre_tool_use(
@@ -151,7 +151,7 @@ impl Report {
     }
     /// A structurally valid ledger can still record failures (GH #1713); those are evidence, never a
     /// PASS receipt. `batch_receipt` and a production walk's `cas qa ledger check` both refuse by it.
-    pub(crate) fn fail_cells_refusal(&self) -> Option<String> {
+    pub fn fail_cells_refusal(&self) -> Option<String> {
         let failed: Vec<_> = self.rows.iter()
             .filter(|row| row.verdict == Verdict::Fail)
             .map(|row| format!("{} (line {}, defect {})", row.id, row.line, row.defect_task))
@@ -160,7 +160,7 @@ impl Report {
             "QA_BATCH_LEDGER_FAIL_CELLS — ledger records FAIL cells, so it cannot back a PASS receipt: {}", failed.join(", ")))
     }
     /// The refusal a production candidate's receipt would return for this ledger.
-    pub(crate) fn refuse_production_walk(&mut self, refusal: String) {
+    pub fn refuse_production_walk(&mut self, refusal: String) {
         // An unresolved candidate names its own cause and fix; it has no walk_ fields to publish.
         let remedy = if refusal.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED") {
             "fix the cause the refusal names, then rerun the check"
@@ -580,7 +580,7 @@ pub fn check_for_task(path: &Path, task: &cas_types::Task) -> Report {
     report
 }
 
-pub(crate) fn check_visual_capture(
+pub fn check_visual_capture(
     dir: &Path,
     task: &cas_types::Task,
     screenshots: &[crate::qa_evidence::BatchVisualCapture],
@@ -605,7 +605,7 @@ pub(crate) fn check_visual_capture(
     })
 }
 
-pub(crate) fn capture_matches(path: &Path, sha256: &str) -> bool {
+pub fn capture_matches(path: &Path, sha256: &str) -> bool {
     use std::io::{Cursor, Read};
 
     const LIMIT: usize = 25 * 1024 * 1024;
@@ -736,7 +736,7 @@ pub fn evidence_cell_path(ledger_dir: &Path, cell: &str) -> Option<std::path::Pa
 /// is here yet: [`evidence_cell_path`] read lexically, for a ledger whose
 /// captures another machine published (cas-e556). `None` for a cell that does
 /// not stay inside the ledger directory.
-pub(crate) fn evidence_cell_name(ledger_dir: &Path, cell: &str) -> Option<String> {
+pub fn evidence_cell_name(ledger_dir: &Path, cell: &str) -> Option<String> {
     use std::path::Component;
     let cited = Path::new(cell);
     let local = if cited.is_absolute() {

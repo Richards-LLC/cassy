@@ -135,7 +135,7 @@ impl TargetPushOutcome {
     }
 }
 
-pub(crate) fn first_line(text: &str) -> String {
+pub fn first_line(text: &str) -> String {
     text.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -143,7 +143,7 @@ pub(crate) fn first_line(text: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn classify_push_rejection(
+pub fn classify_push_rejection(
     branch: &str,
     default_branch: &str,
     local_sha: String,
@@ -246,7 +246,7 @@ impl GitOperations {
     /// Generic and git-agnostic on purpose so it's directly unit-testable
     /// against a deterministic child (e.g. `sleep`) instead of relying on a
     /// real network hang, which would be slow and unreliable in CI.
-    pub(crate) fn run_command_bounded(
+    pub fn run_command_bounded(
         mut cmd: Command,
         timeout: Duration,
     ) -> std::io::Result<Output> {
@@ -385,7 +385,7 @@ impl GitOperations {
     /// Same as [`Self::fetch_branch`] with an injectable timeout — the test
     /// seam that lets tests prove the bound actually fires without waiting
     /// out the default 10s.
-    pub(crate) fn fetch_branch_bounded(&self, branch: &str, timeout: Duration) -> Result<()> {
+    pub fn fetch_branch_bounded(&self, branch: &str, timeout: Duration) -> Result<()> {
         // A source-only fetch updates FETCH_HEAD but may leave origin/<branch>
         // stale when remote.origin.fetch tracks only another branch (cas-307e).
         // Preserve callers that already supply their exact destination.
@@ -914,7 +914,7 @@ impl GitOperations {
         self.reconcile_target_with_origin_bounded(target, FETCH_TIMEOUT)
     }
 
-    pub(crate) fn reconcile_target_with_origin_bounded(
+    pub fn reconcile_target_with_origin_bounded(
         &self,
         target: &str,
         timeout: Duration,
@@ -938,7 +938,7 @@ impl GitOperations {
 
     /// The reconcile above, against an `origin/<target>` the caller already
     /// fetched under the same target lock: merge admission's one origin read.
-    pub(crate) fn reconcile_target_with_fetched_origin(&self, target: &str) -> TargetReconcile {
+    pub fn reconcile_target_with_fetched_origin(&self, target: &str) -> TargetReconcile {
         let remote_ref = format!("origin/{target}");
         let Some(remote) = self.resolve_commit(&remote_ref) else {
             return TargetReconcile::NoRemote;
@@ -1044,7 +1044,7 @@ impl GitOperations {
 
     /// Read origin authority without advancing the local integration branch.
     /// CI refusal must still leave that branch untouched.
-    pub(crate) fn fetch_merge_target(&self, target: &str) -> Result<Option<String>> {
+    pub fn fetch_merge_target(&self, target: &str) -> Result<Option<String>> {
         if !self.has_origin_remote() { return Ok(None); }
         // cas-8315: the fetch and its ls-remote follow-up share one
         // FETCH_TIMEOUT, so an unreachable origin costs at most that, once.
@@ -1077,7 +1077,7 @@ impl GitOperations {
 
     /// A tracking ref is a cache. Only origin's answer can establish that a
     /// branch is still published, absent, or already at the requested tip.
-    pub(crate) fn origin_branch_tip(&self, branch: &str, timeout: Duration) -> Result<Option<String>> {
+    pub fn origin_branch_tip(&self, branch: &str, timeout: Duration) -> Result<Option<String>> {
         if timeout.is_zero() {
             return Err(GitError::CommandFailed("no time left to query origin".into()));
         }
@@ -1120,7 +1120,7 @@ impl GitOperations {
     /// Only ordinary merge publication may reconcile a peer's concurrent
     /// update. Transactional delivery pins a reviewed target and keeps its
     /// separate strict publication contract. The caller holds the target lock.
-    pub(crate) fn publish_merge_target_with_retry(&self, branch: &str) -> TargetPushOutcome {
+    pub fn publish_merge_target_with_retry(&self, branch: &str) -> TargetPushOutcome {
         let first = self.publish_branch_to_origin(branch);
         let TargetPushOutcome::NonFastForward { sha, reason, .. } = &first else { return first };
         let reconcile = (|| -> Result<()> {
@@ -1148,7 +1148,7 @@ impl GitOperations {
     /// Publish a detached merge against the observed origin tip. Peer
     /// reconciliation stays detached too, and gets at most one retry.
     // gate-audit[reconcile_peer]: selector Chooses a detached peer-reconciliation retry; both attempts run G-160 on the exact combined checkout before publication.
-    pub(crate) fn publish_merge_candidate(
+    pub fn publish_merge_candidate(
         &self,
         branch: &str,
         head: &str,
@@ -1257,7 +1257,7 @@ impl GitOperations {
 
     /// Same as [`Self::publish_branch_to_origin`] with an injectable timeout —
     /// the test seam for proving the bound fires without waiting out 30s.
-    pub(crate) fn publish_branch_to_origin_bounded(
+    pub fn publish_branch_to_origin_bounded(
         &self,
         branch: &str,
         timeout: Duration,
@@ -1318,7 +1318,7 @@ impl GitOperations {
 
     /// Publish an explicitly authorized source, including a new remote branch.
     /// Reuse target publication's clean exact-tip hook checkout and non-force push.
-    pub(crate) fn publish_pinned_source_to_origin(
+    pub fn publish_pinned_source_to_origin(
         &self,
         branch: &str,
         head: &str,

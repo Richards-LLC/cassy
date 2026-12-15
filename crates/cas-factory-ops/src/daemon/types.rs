@@ -17,17 +17,17 @@ pub struct MemoryDecayStatus {
 }
 
 impl MemoryDecayStatus {
-    pub(crate) fn path(cas_root: &std::path::Path) -> PathBuf {
+    pub fn path(cas_root: &std::path::Path) -> PathBuf {
         cas_root.join(MEMORY_DECAY_STATUS_FILE)
     }
 
-    pub(crate) fn read(cas_root: &std::path::Path) -> std::io::Result<Self> {
+    pub fn read(cas_root: &std::path::Path) -> std::io::Result<Self> {
         let bytes = std::fs::read(Self::path(cas_root))?;
         serde_json::from_slice(&bytes)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
     }
 
-    pub(crate) fn write(
+    pub fn write(
         cas_root: &std::path::Path,
         curated_entries_protected: usize,
         promoted_on_access: usize,

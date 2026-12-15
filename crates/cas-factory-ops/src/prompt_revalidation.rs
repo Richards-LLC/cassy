@@ -3,20 +3,20 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub(crate) use cas_types::{
+pub use cas_types::{
     LifecycleEnvelope, parse_lifecycle_envelope,
     parse_verification_dispatch_envelope,
 };
 
-pub(crate) struct Application;
+pub struct Application;
 
-pub(crate) enum DeliveryContent {
+pub enum DeliveryContent {
     Present,
     Dropped,
     Unknown,
 }
 
-pub(crate) trait PromptRevalidationHooks {
+pub trait PromptRevalidationHooks {
     fn measured_branch(&self, repo: &Path, task: &Task, assignee: &str) -> String;
     fn delivery_content(&self, repo: &Path, branch_tip: &str, target_tip: &str) -> DeliveryContent;
     fn supervisor_prefix(&self) -> &'static str;
@@ -58,7 +58,7 @@ fn assignment_phrase_end(prompt: &str) -> Option<usize> {
 
 /// Preserve the send-time task binding across daemon, hook and inbox delivery.
 /// An ambiguous current assignment has no task id: uncertainty must deliver.
-pub(crate) fn attach_assignment_envelope(message: &str, task_id: Option<&str>) -> String {
+pub fn attach_assignment_envelope(message: &str, task_id: Option<&str>) -> String {
     let task_attribute = task_id
         .map(|id| format!(" task_id=\"{}\"", xml_attribute_value(id)))
         .unwrap_or_default();
@@ -67,14 +67,14 @@ pub(crate) fn attach_assignment_envelope(message: &str, task_id: Option<&str>) -
 
 /// Queue advancement has already started the task. This server-owned intent
 /// asks the worker to continue it, rather than replay an obsolete start prompt.
-pub(crate) fn attach_queue_continuation(message: &str, task_id: &str) -> String {
+pub fn attach_queue_continuation(message: &str, task_id: &str) -> String {
     format!("<cas-assignment task_id=\"{}\" intent=\"continue\"/>\n{message}",
         xml_attribute_value(task_id))
 }
 
 /// A supervisor's answer about work this recipient already owns is conversation,
 /// not another instruction to start it. Ingress validates ownership first.
-pub(crate) fn attach_assignment_followup(message: &str, task_id: &str) -> String {
+pub fn attach_assignment_followup(message: &str, task_id: &str) -> String {
     format!("<cas-assignment task_id=\"{}\" intent=\"followup\"/>\n{message}",
         xml_attribute_value(task_id))
 }
@@ -86,7 +86,7 @@ fn is_queue_continuation(prompt: &str) -> bool {
 
 /// Caller text cannot supply a durable server assignment binding. Remove
 /// leading lookalikes at ingress before any server-authored framing is added.
-pub(crate) fn strip_assignment_envelopes(mut message: &str) -> &str {
+pub fn strip_assignment_envelopes(mut message: &str) -> &str {
     loop {
         let candidate = message.trim_start();
         if !(candidate.starts_with(ASSIGNMENT_ENVELOPE_OPEN)
@@ -101,7 +101,7 @@ pub(crate) fn strip_assignment_envelopes(mut message: &str) -> &str {
     }
 }
 
-pub(crate) fn is_assignment_prompt(prompt: &str) -> bool {
+pub fn is_assignment_prompt(prompt: &str) -> bool {
     assignment_phrase_end(prompt).is_some()
 }
 
@@ -112,7 +112,7 @@ pub(crate) fn is_assignment_prompt(prompt: &str) -> bool {
 /// fresh-looking `task start` instruction merely because it took a different
 /// transport. Spawn briefs use the same imperative shape and therefore belong
 /// to this contract too.
-pub(crate) fn assignment_solicited_task_id(prompt: &str) -> Option<String> {
+pub fn assignment_solicited_task_id(prompt: &str) -> Option<String> {
     // Quiet delivery can prefix the server envelope after ingress framing.
     let prompt = prompt
         .strip_prefix(cas_store::QUIET_MESSAGE_MARKER)
@@ -152,7 +152,7 @@ pub(crate) fn assignment_solicited_task_id(prompt: &str) -> Option<String> {
 /// worker halt only when the named task exists and belongs to that worker.
 /// Keep this parser narrow: the common supervisor form is `Task cas-xxxx is
 /// assigned`, while the factory incident form is `new task cas-xxxx assigned`.
-pub(crate) fn urgent_assignment_task_id(prompt: &str) -> Option<String> {
+pub fn urgent_assignment_task_id(prompt: &str) -> Option<String> {
     if let Some(id) = assignment_solicited_task_id(prompt) {
         return Some(id);
     }
@@ -181,7 +181,7 @@ pub(crate) fn urgent_assignment_task_id(prompt: &str) -> Option<String> {
 /// Terminal task states make an assignment's `task start` imperative stale.
 /// Missing/unreadable state deliberately returns false: delivery must fail
 /// open unless Cassy has positive terminal evidence.
-pub(crate) fn assignment_targets_terminal_task(prompt: &str, status: TaskStatus) -> Option<String> {
+pub fn assignment_targets_terminal_task(prompt: &str, status: TaskStatus) -> Option<String> {
     matches!(status, TaskStatus::Closed | TaskStatus::Cancelled)
         .then(|| assignment_solicited_task_id(prompt))
         .flatten()
@@ -193,7 +193,7 @@ pub(crate) fn assignment_targets_terminal_task(prompt: &str, status: TaskStatus)
 /// original `task start` boilerplate is no longer an actionable instruction.
 /// Require the same assignee so another worker's progress cannot suppress a
 /// message that this recipient may still need.
-pub(crate) fn assignment_targets_started_task(
+pub fn assignment_targets_started_task(
     prompt: &str,
     status: TaskStatus,
     assignee: Option<&str>,
@@ -218,7 +218,7 @@ pub(crate) fn assignment_targets_started_task(
 /// non-terminal progress is stale only when the addressed worker is still the
 /// task assignee. Missing or unreadable task state remains a delivery-fail-open
 /// condition in the callers that load the task record.
-pub(crate) fn assignment_stale_task(
+pub fn assignment_stale_task(
     prompt: &str,
     status: TaskStatus,
     assignee: Option<&str>,
@@ -229,7 +229,7 @@ pub(crate) fn assignment_stale_task(
         .map(|task_id| (task_id, status))
 }
 
-pub(crate) fn first_task_id_token(text: &str) -> Option<String> {
+pub fn first_task_id_token(text: &str) -> Option<String> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .find(|token| {
             let Some(suffix) = token
@@ -250,7 +250,7 @@ pub(crate) fn first_task_id_token(text: &str) -> Option<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct MergeRequestEnvelope {
+pub struct MergeRequestEnvelope {
     pub task_id: String,
     /// The tip the request is about, resolved LIVE at compose time unless
     /// source_freshness_unavailable marks it as unverified cached evidence.
@@ -287,7 +287,7 @@ pub(crate) struct MergeRequestEnvelope {
 /// cas-d511: a delivery waiting on the release verdict owes the worker no
 /// close (it would only answer WAITING FOR RELEASE VERDICT), so that notice is
 /// quiet and says so.
-pub(crate) fn delivery_pr_merged_envelope(
+pub fn delivery_pr_merged_envelope(
     task_id: &str,
     worker: &str,
     pr_number: u64,
@@ -309,7 +309,7 @@ pub(crate) fn delivery_pr_merged_envelope(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MergeRequestDecision {
+pub enum MergeRequestDecision {
     Pending { target_tip: String },
     AlreadyIntegrated { target_tip: String },
     Unverifiable,
@@ -329,7 +329,7 @@ pub(crate) enum MergeRequestDecision {
 ///   request_changes'd), so nothing is waiting on the supervisor at all, or
 /// - the task's delivery anchor no longer names this request's immutable tip.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MergeRequestDelivery {
+pub enum MergeRequestDelivery {
     /// Premise still holds — deliver, and tag the row so it can be retracted
     /// if the merge lands before the supervisor reads it.
     Deliver,
@@ -358,7 +358,7 @@ pub(crate) enum MergeRequestDelivery {
 /// the request is already satisfied, because the cost of wrongly suppressing
 /// a genuine merge request is a stalled task, while the cost of delivering a
 /// stale one is a supervisor round-trip.
-pub(crate) fn merge_request_delivery_decision(
+pub fn merge_request_delivery_decision(
     task: Option<&Task>,
     envelope: &MergeRequestEnvelope,
     git: &MergeRequestDecision,
@@ -431,7 +431,7 @@ pub(crate) fn merge_request_delivery_decision(
 /// `AwaitingMerge` task as still actionable here, but that can be a *later*
 /// close cycle. Naming both anchors keeps the worker from asking the
 /// supervisor to merge a declined or superseded tip.
-pub(crate) fn merge_request_anchor_invalidated_guidance(
+pub fn merge_request_anchor_invalidated_guidance(
     task_id: &str,
     branch_tip: &str,
     current_anchor: Option<&str>,
@@ -449,7 +449,7 @@ pub(crate) fn merge_request_anchor_invalidated_guidance(
 /// the task's parked anchor. The structured envelope carries the same values
 /// for transport-time validation; this sentence keeps the supervisor's view
 /// explicit about which tip is the current merge boundary.
-pub(crate) fn merge_request_anchor_advanced_note(previous: &str, current: &str) -> String {
+pub fn merge_request_anchor_advanced_note(previous: &str, current: &str) -> String {
     format!(
         "Cassy delivery note: anchor advanced from `{previous}` to `{current}`; this merge request is for the current branch tip."
     )
@@ -457,7 +457,7 @@ pub(crate) fn merge_request_anchor_advanced_note(previous: &str, current: &str) 
 
 /// Guidance sent to the worker when its merge request is suppressed because
 /// the task is no longer parked (cas-6eab).
-pub(crate) fn merge_request_moot_guidance(task_id: &str, status: TaskStatus) -> String {
+pub fn merge_request_moot_guidance(task_id: &str, status: TaskStatus) -> String {
     format!(
         "Cassy suppressed your merge request for {task_id}: the task is no longer awaiting a \
          merge (current status: {status}). Nothing is queued for the supervisor. Re-read the \
@@ -467,7 +467,7 @@ pub(crate) fn merge_request_moot_guidance(task_id: &str, status: TaskStatus) -> 
 
 /// Guidance sent when a worker retries the exact delivery tip a supervisor
 /// already declined with `request_changes`.
-pub(crate) fn merge_request_request_changes_guidance(
+pub fn merge_request_request_changes_guidance(
     task_id: &str,
     branch_tip: &str,
     status: TaskStatus,
@@ -478,7 +478,7 @@ pub(crate) fn merge_request_request_changes_guidance(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LifecyclePromptDecision {
+pub enum LifecyclePromptDecision {
     Deliver,
     SuppressStale { task_id: String },
     Unstructured,
@@ -504,7 +504,7 @@ pub(crate) enum LifecyclePromptDecision {
 /// FAILURE, and a wake-eligible one is a failure the factory cannot function
 /// without knowing about.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LifecycleStaleOutcome {
+pub enum LifecycleStaleOutcome {
     /// Payload still true — hand it to transport.
     Deliver,
     /// Payload expired and the recipient already got it. Quiet suppression.
@@ -525,7 +525,7 @@ pub(crate) enum LifecycleStaleOutcome {
 /// than assume it was harmless. A false alarm costs the supervisor one glance
 /// at `worker_status`; a missed one costs a parked lane an unbounded stall,
 /// which is exactly what happened.
-pub(crate) fn lifecycle_stale_outcome(
+pub fn lifecycle_stale_outcome(
     decision: &LifecyclePromptDecision,
     wake_eligible: bool,
     transport_delivered: bool,
@@ -552,7 +552,7 @@ pub(crate) fn lifecycle_stale_outcome(
 /// States what did not happen and what to do, in that order, without
 /// mentioning a queue stage or a prompt row — the reader is a supervisor
 /// deciding whether a lane is waiting on them, not someone debugging Cassy.
-pub(crate) fn undelivered_relay_notice(task_id: &str, summary: Option<&str>) -> String {
+pub fn undelivered_relay_notice(task_id: &str, summary: Option<&str>) -> String {
     let what = summary.unwrap_or("a task lifecycle transition");
     format!(
         "UNDELIVERED: the factory notified the supervisor that {task_id} needed them \
@@ -564,7 +564,7 @@ pub(crate) fn undelivered_relay_notice(task_id: &str, summary: Option<&str>) -> 
 
 /// Wake exhaustion is transport evidence, never evidence that a task moved on.
 /// Task inference from the summary is diagnostic only; it cannot withdraw a row.
-pub(crate) fn exhausted_wake_notice(
+pub fn exhausted_wake_notice(
     notification_id: i64,
     prompt: &str,
     summary: Option<&str>,
@@ -603,7 +603,7 @@ pub(crate) fn exhausted_wake_notice(
 /// A death notice cannot be "stale" the way a task transition can — the worker
 /// is still dead — so this says the opposite of the lifecycle notice: the fact
 /// is still true, nobody was told, go look.
-pub(crate) fn undelivered_worker_died_notice(worker_name: &str) -> String {
+pub fn undelivered_worker_died_notice(worker_name: &str) -> String {
     format!(
         "UNDELIVERED: the factory tried to tell the supervisor that worker {worker_name} died \
          and that message never arrived. The worker is still gone and any work it held is \
@@ -625,7 +625,7 @@ const WORKER_DIED_ENVELOPE_OPEN: &str = "<worker-died ";
 const SPAWN_PREASSIGN_FAILED_ENVELOPE_OPEN: &str = "<spawn-preassign-failed ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkerDiedEnvelope {
+pub struct WorkerDiedEnvelope {
     pub worker_id: String,
     pub worker_name: String,
     /// Death-incident identity — one incident yields one notice (cas-3dcb).
@@ -651,7 +651,7 @@ pub(crate) struct WorkerDiedEnvelope {
 /// structured envelope attributes and a quoted block, never spliced into the
 /// relay's own lines, so harness output cannot impersonate them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WorkerExitCause {
+pub struct WorkerExitCause {
     pub exit_code: Option<i32>,
     pub exit_signal: Option<String>,
     pub output_tail: Option<String>,
@@ -659,7 +659,7 @@ pub(crate) struct WorkerExitCause {
 
 impl WorkerExitCause {
     /// "terminated by signal …", "exited with code N" or a stated unknown.
-    pub(crate) fn status(&self) -> String {
+    pub fn status(&self) -> String {
         match self
             .exit_signal
             .as_deref()
@@ -717,7 +717,7 @@ impl WorkerExitCause {
 /// Render a worker-death relay for PTY injection into the supervisor's session.
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
-pub(crate) fn format_worker_died_relay(
+pub fn format_worker_died_relay(
     worker_id: &str,
     worker_name: &str,
     incident: &str,
@@ -741,7 +741,7 @@ pub(crate) fn format_worker_died_relay(
 /// [`format_worker_died_relay`] plus the harness exit cause (cas-2ffe). With
 /// `exit = None` the output is byte-identical to the original relay.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn format_worker_died_relay_with_exit(
+pub fn format_worker_died_relay_with_exit(
     worker_id: &str,
     worker_name: &str,
     incident: &str,
@@ -783,7 +783,7 @@ pub(crate) fn format_worker_died_relay_with_exit(
 /// holding or parking any task. The first notification remains the actionable
 /// durable row; the rest are retained here as forensic identities and marked
 /// coalesced in their two queue lanes before transport.
-pub(crate) fn format_coalesced_worker_died_relay(
+pub fn format_coalesced_worker_died_relay(
     worker_name: &str,
     worker_ids: &[String],
     incidents: &[String],
@@ -842,7 +842,7 @@ fn worker_died_i64_line(prompt: &str, prefix: &str) -> Vec<i64> {
 }
 
 /// Parse a worker-death relay envelope, if this prompt is one.
-pub(crate) fn parse_worker_died_envelope(prompt: &str) -> Option<WorkerDiedEnvelope> {
+pub fn parse_worker_died_envelope(prompt: &str) -> Option<WorkerDiedEnvelope> {
     let tag_end = prompt.find('>')?;
     let tag = &prompt[..tag_end];
     if !tag.starts_with(WORKER_DIED_ENVELOPE_OPEN) {
@@ -879,7 +879,7 @@ pub(crate) fn parse_worker_died_envelope(prompt: &str) -> Option<WorkerDiedEnvel
 /// is caller-settable, so the daemon corroborates it with the payload. Exactly
 /// Factory health relays use the same constrained envelope boundary as task
 /// lifecycle, worker-death, spawn, and CI alerts.
-pub(crate) fn is_supervisor_wake_envelope(prompt: &str) -> bool {
+pub fn is_supervisor_wake_envelope(prompt: &str) -> bool {
     parse_lifecycle_envelope(prompt).is_some()
         || parse_worker_died_envelope(prompt).is_some()
         || parse_spawn_preassign_failed_envelope(prompt)
@@ -889,13 +889,13 @@ pub(crate) fn is_supervisor_wake_envelope(prompt: &str) -> bool {
 }
 
 /// Worker idle/stall relay emitted by the factory daemon (cas-d4ae).
-pub(crate) fn parse_worker_attention_envelope(prompt: &str) -> bool {
+pub fn parse_worker_attention_envelope(prompt: &str) -> bool {
     cas_types::parse_worker_attention_envelope(prompt).is_some()
 }
 
 /// Spawn pre-assignment failures leave a registered worker idle and need the
 /// same supervisor wake/retry semantics as other factory lifecycle failures.
-pub(crate) fn parse_spawn_preassign_failed_envelope(prompt: &str) -> bool {
+pub fn parse_spawn_preassign_failed_envelope(prompt: &str) -> bool {
     prompt
         .strip_prefix(SPAWN_PREASSIGN_FAILED_ENVELOPE_OPEN)
         .is_some_and(|rest| {
@@ -910,11 +910,11 @@ pub(crate) fn parse_spawn_preassign_failed_envelope(prompt: &str) -> bool {
 /// small, strict envelope check beside the existing lifecycle/death checks
 /// preserves the supervisor PTY wake boundary: a caller-settable source alone
 /// can never type arbitrary content into the supervisor pane.
-pub(crate) fn parse_ci_red_run_envelope(prompt: &str) -> bool {
+pub fn parse_ci_red_run_envelope(prompt: &str) -> bool {
     cas_types::parse_ci_red_run_envelope(prompt).is_some()
 }
 
-pub(crate) fn select_unambiguous_merge_task<'a>(
+pub fn select_unambiguous_merge_task<'a>(
     parked_tasks: &'a [Task],
     worker: &str,
     explicit_task_id: Option<&str>,
@@ -935,7 +935,7 @@ pub(crate) fn select_unambiguous_merge_task<'a>(
 /// reopened task whose historical delivery anchors prove a prior
 /// request_changes cycle. Fresh-cycle tasks remain eligible when their live
 /// branch tip differs from those historical anchors.
-pub(crate) fn select_merge_request_task<'a>(
+pub fn select_merge_request_task<'a>(
     tasks: &'a [Task],
     worker: &str,
     explicit_task_id: Option<&str>,
@@ -987,14 +987,14 @@ pub(crate) fn select_merge_request_task<'a>(
 ///
 /// Shared by the compose path and the queued-delivery path (cas-b17c) so the
 /// two cannot disagree about which branch to resolve.
-pub(crate) fn merge_request_branch(
+pub fn merge_request_branch(
     task: Option<&cas_types::Task>,
     repo_root: Option<&Path>,
 ) -> Option<String> {
     merge_request_branch_with_hooks(task, repo_root, &Application)
 }
 
-pub(crate) fn merge_request_branch_with_hooks(
+pub fn merge_request_branch_with_hooks(
     task: Option<&cas_types::Task>,
     repo_root: Option<&Path>,
     hooks: &impl PromptRevalidationHooks,
@@ -1036,7 +1036,7 @@ pub(crate) fn merge_request_branch_with_hooks(
 /// nothing resolves it returns `None`, and the caller must treat that as
 /// unverifiable rather than falling back to the anchor. The anchor is kept by
 /// callers only as a reported datum so the drift is visible.
-pub(crate) fn resolve_live_branch_tip(
+pub fn resolve_live_branch_tip(
     repo_path: &Path,
     branch: &str,
     _recorded_anchor: Option<&str>,
@@ -1074,7 +1074,7 @@ pub(crate) fn resolve_live_branch_tip(
 /// Local delivery keeps its local authority. `Ok(false)` means freshness is
 /// unavailable: queue the request without an already-landed check. Only an
 /// unsafe refname refuses the request.
-pub(crate) fn refresh_merge_request_source(
+pub fn refresh_merge_request_source(
     repo_path: &Path,
     branch: &str,
     delivery_mode: cas_types::DeliveryMode,
@@ -1111,7 +1111,7 @@ pub(crate) fn refresh_merge_request_source(
 /// ref and the local ref, the newer of the two (the one containing the other),
 /// and origin when they have diverged. A repository with no origin keeps using
 /// its local ref, so local-merge delivery is unchanged.
-pub(crate) fn resolve_target_branch_tip(repo_path: &Path, target_branch: &str) -> Option<String> {
+pub fn resolve_target_branch_tip(repo_path: &Path, target_branch: &str) -> Option<String> {
     resolve_live_branch_tip(repo_path, target_branch, None)
 }
 
@@ -1124,7 +1124,7 @@ pub(crate) fn resolve_target_branch_tip(repo_path: &Path, target_branch: &str) -
 /// delivery: the cas-3508 request named 26d56299 on its new per-task branch,
 /// but the task still recorded the previous cycle's `parked_branch`, whose
 /// already-merged tip read as "merge already landed" on an unchanged target.
-pub(crate) fn merge_request_judged_tip(
+pub fn merge_request_judged_tip(
     repo_root: &Path,
     live_tip: Option<String>,
     requested_tip: &str,
@@ -1144,7 +1144,7 @@ pub(crate) fn merge_request_judged_tip(
 /// [`merge_request_judged_tip`] picks, judged against the envelope's target.
 /// "Already landed" therefore always means the requested delivery is on the
 /// target; an unchanged target keeps the request live.
-pub(crate) fn queued_merge_request_decision(
+pub fn queued_merge_request_decision(
     repo_root: &Path,
     task: Option<&Task>,
     envelope: &MergeRequestEnvelope,
@@ -1152,7 +1152,7 @@ pub(crate) fn queued_merge_request_decision(
     queued_merge_request_decision_with_hooks(repo_root, task, envelope, &Application)
 }
 
-pub(crate) fn queued_merge_request_decision_with_hooks(
+pub fn queued_merge_request_decision_with_hooks(
     repo_root: &Path,
     task: Option<&Task>,
     envelope: &MergeRequestEnvelope,
@@ -1169,7 +1169,7 @@ pub(crate) fn queued_merge_request_decision_with_hooks(
     revalidate_merge_request_with_hooks(repo_root, &judged, &envelope.target_branch, hooks)
 }
 
-pub(crate) fn revalidate_merge_request(
+pub fn revalidate_merge_request(
     repo_path: &Path,
     branch_tip: &str,
     target_branch: &str,
@@ -1177,7 +1177,7 @@ pub(crate) fn revalidate_merge_request(
     revalidate_merge_request_with_hooks(repo_path, branch_tip, target_branch, &Application)
 }
 
-pub(crate) fn revalidate_merge_request_with_hooks(
+pub fn revalidate_merge_request_with_hooks(
     repo_path: &Path,
     branch_tip: &str,
     target_branch: &str,
@@ -1203,7 +1203,7 @@ pub(crate) fn revalidate_merge_request_with_hooks(
     }
 }
 
-pub(crate) fn attach_merge_request_envelope(
+pub fn attach_merge_request_envelope(
     message: &str,
     envelope: &MergeRequestEnvelope,
 ) -> String {
@@ -1219,7 +1219,7 @@ pub(crate) fn attach_merge_request_envelope(
 /// byte-for-byte intact. Only the machine-readable receipt is refreshed: a
 /// queue delay can span several supervisor merges, so the tip captured when
 /// the worker enqueued the request is evidence about then, not now.
-pub(crate) fn refresh_merge_request_target_tip(prompt: &str, target_tip: &str) -> Option<String> {
+pub fn refresh_merge_request_target_tip(prompt: &str, target_tip: &str) -> Option<String> {
     let start = prompt.rfind(MERGE_ENVELOPE_OPEN)? + MERGE_ENVELOPE_OPEN.len();
     let end = prompt[start..].find(MERGE_ENVELOPE_CLOSE)? + start;
     let mut envelope: MergeRequestEnvelope = serde_json::from_str(&prompt[start..end]).ok()?;
@@ -1228,7 +1228,7 @@ pub(crate) fn refresh_merge_request_target_tip(prompt: &str, target_tip: &str) -
     Some(format!("{}{}{}", &prompt[..start], encoded, &prompt[end..]))
 }
 
-pub(crate) fn merge_landed_guidance(
+pub fn merge_landed_guidance(
     task_id: &str,
     branch_tip: &str,
     target_branch: &str,
@@ -1247,7 +1247,7 @@ pub(crate) fn merge_landed_guidance(
 /// "Merge already landed" was true of the anchor and false of the branch the
 /// worker asked about. The anchor stays frozen (GH #703), so the new commits
 /// are a new delivery: the supervisor reopens the cycle with `request_changes`.
-pub(crate) fn merge_request_beyond_landed_anchor_guidance(
+pub fn merge_request_beyond_landed_anchor_guidance(
     task_id: &str,
     anchor: &str,
     live_tip: &str,
@@ -1262,7 +1262,7 @@ pub(crate) fn merge_request_beyond_landed_anchor_guidance(
     )
 }
 
-pub(crate) fn merge_request_beyond_landed_anchor_guidance_with_hooks(
+pub fn merge_request_beyond_landed_anchor_guidance_with_hooks(
     task_id: &str,
     anchor: &str,
     live_tip: &str,
@@ -1280,7 +1280,7 @@ pub(crate) fn merge_request_beyond_landed_anchor_guidance_with_hooks(
     )
 }
 
-pub(crate) fn parse_merge_request_envelope(prompt: &str) -> Option<MergeRequestEnvelope> {
+pub fn parse_merge_request_envelope(prompt: &str) -> Option<MergeRequestEnvelope> {
     let start = prompt.rfind(MERGE_ENVELOPE_OPEN)? + MERGE_ENVELOPE_OPEN.len();
     let end = prompt[start..].find(MERGE_ENVELOPE_CLOSE)? + start;
     serde_json::from_str(&prompt[start..end]).ok()
@@ -1292,7 +1292,7 @@ pub(crate) fn parse_merge_request_envelope(prompt: &str) -> Option<MergeRequestE
 /// `task_id` addressed to `supervisor` in its factory session, so neither the
 /// supervisor_unread alarm nor the sender's stall bounce calls it unread.
 /// Only typed envelopes for exactly this task qualify; other mail is untouched.
-pub(crate) fn ack_merge_requests_acted_on(
+pub fn ack_merge_requests_acted_on(
     queue: &dyn cas_store::PromptQueueStore,
     supervisor: &cas_types::Agent,
     task_id: &str,
@@ -1316,7 +1316,7 @@ pub(crate) fn ack_merge_requests_acted_on(
 
 /// A worker's CAS-framed blocker escalation (cas-8725).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BlockerEnvelope {
+pub struct BlockerEnvelope {
     /// The registry display name CAS resolved for the sender. Reported, never
     /// trusted: the wake gate authenticates the sender from the row's stamped
     /// origin, not from this attribute.
@@ -1327,13 +1327,13 @@ pub(crate) struct BlockerEnvelope {
 
 /// A worker's explicitly typed status or ready action for its supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WorkerActionKind {
+pub enum WorkerActionKind {
     Status,
     Ready,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkerActionEnvelope {
+pub struct WorkerActionEnvelope {
     pub kind: WorkerActionKind,
     pub worker: String,
     pub task_id: Option<String>,
@@ -1343,7 +1343,7 @@ pub(crate) struct WorkerActionEnvelope {
 /// id or worker name is still data. Dropping the quote and angle characters
 /// keeps a hostile value from closing the tag early and inventing attributes —
 /// the parse would otherwise read a forged `task_id` out of the body.
-pub(crate) fn xml_attribute_value(value: &str) -> String {
+pub fn xml_attribute_value(value: &str) -> String {
     value
         .chars()
         .filter(|c| !matches!(c, '"' | '<' | '>' | '\n' | '\r'))
@@ -1353,7 +1353,7 @@ pub(crate) fn xml_attribute_value(value: &str) -> String {
 /// Escape CAS envelope openers in a worker-authored message before CAS adds
 /// its own typed suffix. The queue wake gate treats these tags as authority,
 /// so a worker's quoted transcript must remain ordinary text.
-pub(crate) fn neutralize_worker_authored_envelope_tags(message: &str) -> String {
+pub fn neutralize_worker_authored_envelope_tags(message: &str) -> String {
     message.replace("<cas-", "&lt;cas-")
 }
 
@@ -1363,7 +1363,7 @@ pub(crate) fn neutralize_worker_authored_envelope_tags(message: &str) -> String 
 /// The human body is untouched and comes first: the supervisor reads the
 /// worker's own words, and the envelope is the machine-readable receipt that
 /// says CAS — not the sender — classified this row as a blocker.
-pub(crate) fn attach_blocker_envelope(
+pub fn attach_blocker_envelope(
     message: &str,
     worker: &str,
     task_id: Option<&str>,
@@ -1384,7 +1384,7 @@ pub(crate) fn attach_blocker_envelope(
 /// Anchored on the trailing close tag rather than a bare substring search: a
 /// body that merely QUOTES the grammar (a transcript pasted into a status
 /// message) must not read as an envelope.
-pub(crate) fn parse_blocker_envelope(prompt: &str) -> Option<BlockerEnvelope> {
+pub fn parse_blocker_envelope(prompt: &str) -> Option<BlockerEnvelope> {
     if !prompt.ends_with(BLOCKER_ENVELOPE_CLOSE) {
         return None;
     }
@@ -1403,7 +1403,7 @@ pub(crate) fn parse_blocker_envelope(prompt: &str) -> Option<BlockerEnvelope> {
 /// Frame a typed worker status/ready message so it may wake an idle supervisor.
 ///
 /// This is a machine-readable type marker; the worker's words stay first.
-pub(crate) fn attach_worker_action_envelope(
+pub fn attach_worker_action_envelope(
     message: &str,
     kind: WorkerActionKind,
     worker: &str,
@@ -1424,7 +1424,7 @@ pub(crate) fn attach_worker_action_envelope(
 }
 
 /// Parse the typed worker action at the very end of a prompt.
-pub(crate) fn parse_worker_action_envelope(prompt: &str) -> Option<WorkerActionEnvelope> {
+pub fn parse_worker_action_envelope(prompt: &str) -> Option<WorkerActionEnvelope> {
     if !prompt.ends_with(WORKER_ACTION_ENVELOPE_CLOSE) {
         return None;
     }
@@ -1450,7 +1450,7 @@ pub(crate) fn parse_worker_action_envelope(prompt: &str) -> Option<WorkerActionE
 
 /// Build the verification-dispatch handoff CAS enqueues for the supervisor
 /// when a worker's close creates a dispatch (cas-8725).
-pub(crate) fn verification_dispatch_envelope(
+pub fn verification_dispatch_envelope(
     dispatch_id: &str,
     task_id: &str,
     owner: &str,
@@ -1494,7 +1494,7 @@ pub(crate) fn verification_dispatch_envelope(
 }
 
 /// The same durable dispatch identity, with its pre-publication continuation.
-pub(crate) fn candidate_verification_dispatch_envelope(
+pub fn candidate_verification_dispatch_envelope(
     dispatch: &cas_types::VerificationDispatch,
     worker: &str,
     reason: &str,
@@ -1523,7 +1523,7 @@ fn xml_attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 }
 
 #[cfg(test)]
-pub(crate) fn revalidate_lifecycle_prompt(
+pub fn revalidate_lifecycle_prompt(
     prompt: &str,
     current_status: TaskStatus,
     current_updated_at: DateTime<Utc>,
@@ -1538,7 +1538,7 @@ pub(crate) fn revalidate_lifecycle_prompt(
 /// cannot prove that an old relay is still current. Anchored parked relays are
 /// also tied to the merge boundary they announced; a changed or cleared anchor
 /// is positive evidence that a later decision superseded that relay.
-pub(crate) fn revalidate_lifecycle_prompt_against_task(
+pub fn revalidate_lifecycle_prompt_against_task(
     prompt: &str,
     task: &Task,
 ) -> LifecyclePromptDecision {

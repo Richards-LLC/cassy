@@ -47,7 +47,7 @@ pub fn list_task_metadata(cas_root: &Path, task_id: &str) -> anyhow::Result<Arti
     Ok(listing(task_id, store.list_for_task(task_id)?, notes))
 }
 
-pub(crate) fn list_task_metadata_with_conn(conn: &rusqlite::Connection, task_id: &str) -> anyhow::Result<ArtifactListing> {
+pub fn list_task_metadata_with_conn(conn: &rusqlite::Connection, task_id: &str) -> anyhow::Result<ArtifactListing> {
     use rusqlite::OptionalExtension;
     let notes = conn.query_row("SELECT notes FROM tasks WHERE id = ?1", [task_id], |row| row.get::<_, Option<String>>(0))
         .optional()?
@@ -109,7 +109,7 @@ pub fn committed_task_artifacts(cas_root: &Path, task_id: &str) -> anyhow::Resul
 
 /// Share every successful publication through the existing trusted task-note
 /// transport, including publications that did not request a prose proof note.
-pub(crate) fn record_published(
+pub fn record_published(
     cas_root: &Path,
     artifact: &PublishedArtifact,
 ) -> anyhow::Result<()> {
@@ -135,7 +135,7 @@ pub fn lookup_metadata(
     lookup_metadata_with_policy(&Application, cas_root, task_id, id)
 }
 
-pub(crate) fn lookup_metadata_with_policy(
+pub fn lookup_metadata_with_policy(
     policy: &impl ArtifactPolicy,
     cas_root: &Path,
     task_id: Option<&str>,
@@ -199,7 +199,7 @@ pub fn contains_proof_marker(note: &str) -> bool {
     note.lines().any(|line| line.starts_with("ARTIFACT_PROOF:"))
 }
 
-pub(crate) fn read_verified_text(
+pub fn read_verified_text(
     root: &Path, artifact: &PublishedArtifact, max_bytes: u64,
 ) -> anyhow::Result<String> {
     super::require_available(artifact)?;
@@ -222,7 +222,7 @@ pub(crate) fn read_verified_text(
     storage::read_verified_text(&path, artifact, max_bytes)
 }
 
-pub(crate) fn same_artifact(a: &PublishedArtifact, b: &PublishedArtifact) -> bool {
+pub fn same_artifact(a: &PublishedArtifact, b: &PublishedArtifact) -> bool {
     a.id == b.id
         && a.task_id == b.task_id
         && a.name == b.name
@@ -232,7 +232,7 @@ pub(crate) fn same_artifact(a: &PublishedArtifact, b: &PublishedArtifact) -> boo
         && a.cloud_artifact_id == b.cloud_artifact_id
 }
 
-pub(crate) fn validate(artifact: &PublishedArtifact, task_id: &str) -> anyhow::Result<()> {
+pub fn validate(artifact: &PublishedArtifact, task_id: &str) -> anyhow::Result<()> {
     validate_reference(artifact, task_id)?;
     anyhow::ensure!(
         artifact.status == "committed"
@@ -245,7 +245,7 @@ pub(crate) fn validate(artifact: &PublishedArtifact, task_id: &str) -> anyhow::R
     Ok(())
 }
 
-pub(crate) fn validate_reference(artifact: &PublishedArtifact, task_id: &str) -> anyhow::Result<()> {
+pub fn validate_reference(artifact: &PublishedArtifact, task_id: &str) -> anyhow::Result<()> {
     super::require_available(artifact)?;
     ArtifactRef {
         artifact_id: artifact.id.clone(),
@@ -280,7 +280,7 @@ pub(crate) fn validate_reference(artifact: &PublishedArtifact, task_id: &str) ->
 /// A pulled owner row can carry proof lines that were written by the source
 /// machine's trusted publisher. Carry each validated record with its complete
 /// note so the trusted sink can upgrade the raw copy without detaching proof.
-pub(crate) fn take_published_proof_notes(notes: &mut String, task_id: &str) -> Vec<String> {
+pub fn take_published_proof_notes(notes: &mut String, task_id: &str) -> Vec<String> {
     let mut trusted = Vec::new();
     let mut ordinary = Vec::new();
     for block in cas_store::task_note_markers::note_blocks(notes) {
@@ -392,7 +392,7 @@ pub fn prepare_note(
 
 /// A receiving host needs only the synced note, never the publisher's path
 /// or SQLite file. Reject conflicting records rather than choosing one.
-pub(crate) fn from_notes(
+pub fn from_notes(
     notes: &str,
     id: &str,
     task_id: &str,
@@ -672,7 +672,7 @@ fn publish_routed_evidence(
     publish_park_evidence(cas_root, task, proof_repo, &[])
 }
 
-pub(crate) fn publish_park_evidence(
+pub fn publish_park_evidence(
     cas_root: &Path,
     task: &cas_types::Task,
     proof_repo: &Path,
@@ -682,7 +682,7 @@ pub(crate) fn publish_park_evidence(
 }
 
 // gate-audit[allow_local]: selector Cloud task_not_found can select evidence bound to the publishing machine. Routed review still requires publication.
-pub(crate) fn publish_park_evidence_with_policy(
+pub fn publish_park_evidence_with_policy(
     policy: &impl ArtifactPolicy,
     cas_root: &Path,
     task: &cas_types::Task,
@@ -1063,11 +1063,11 @@ fn expand_report(
 /// never overwriting; silent on the machine and directory that published, where
 /// a missing capture is the ledger's own refusal and an older park's bytes
 /// must not revive it.
-pub(crate) fn restore_cited_evidence(cas_root: &Path, task: &cas_types::Task, ledger: &Path) {
+pub fn restore_cited_evidence(cas_root: &Path, task: &cas_types::Task, ledger: &Path) {
     restore_cited_evidence_with_policy(&Application, cas_root, task, ledger)
 }
 
-pub(crate) fn restore_cited_evidence_with_policy(
+pub fn restore_cited_evidence_with_policy(
     policy: &impl ArtifactPolicy,
     cas_root: &Path,
     task: &cas_types::Task,
@@ -1128,11 +1128,11 @@ pub(crate) fn restore_cited_evidence_with_policy(
 /// (cas-5601). Local files win. A failure leaves the verifier's own
 /// missing-evidence path; it never blocks the dispatch. A routed park's
 /// manifest is the exception: it must arrive byte-identical (cas-e571).
-pub(crate) fn materialize_peer_evidence(cas_root: &Path, task: &cas_types::Task) -> Result<(), String> {
+pub fn materialize_peer_evidence(cas_root: &Path, task: &cas_types::Task) -> Result<(), String> {
     materialize_peer_evidence_with_policy(&Application, cas_root, task)
 }
 
-pub(crate) fn materialize_peer_evidence_with_policy(
+pub fn materialize_peer_evidence_with_policy(
     policy: &impl ArtifactPolicy,
     cas_root: &Path,
     task: &cas_types::Task,
@@ -1200,16 +1200,16 @@ pub(crate) fn materialize_peer_evidence_with_policy(
 /// a one-commit delivery, its own `.cas`, and Cloud at `endpoint`. Tests set
 /// `CAS_ROOT` to `root` and the supervisor role before an attempt.
 #[cfg(test)]
-pub(crate) struct PeerReviewer {
+pub struct PeerReviewer {
     _dir: tempfile::TempDir,
     repo: PathBuf,
-    pub(crate) root: PathBuf,
+    pub root: PathBuf,
     task: cas_types::Task,
 }
 
 #[cfg(test)]
 impl PeerReviewer {
-    pub(crate) fn new(endpoint: &str, mut task: cas_types::Task) -> Self {
+    pub fn new(endpoint: &str, mut task: cas_types::Task) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().to_path_buf();
         let git = |args: &[&str]| {
@@ -1239,7 +1239,7 @@ impl PeerReviewer {
         Self { _dir: dir, repo, root, task }
     }
 
-    pub(crate) fn evidence_dir(&self) -> PathBuf {
+    pub fn evidence_dir(&self) -> PathBuf {
         Application.evidence_dir(&self.root, &self.task).unwrap()
     }
 }

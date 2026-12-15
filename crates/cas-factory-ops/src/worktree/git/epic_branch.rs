@@ -9,13 +9,13 @@ use crate::worktree::integration;
 use cas_pty::is_unsafe_terminal_character as unsafe_remedy_character;
 
 /// One network observation, reused by local preparation and publication.
-pub(crate) struct EpicPublicationObservation {
+pub struct EpicPublicationObservation {
     pub remote: Result<Option<bool>, String>,
     pub base_fetched: bool,
     pub previous_remote: bool,
 }
 
-pub(crate) struct EpicBranchReadiness {
+pub struct EpicBranchReadiness {
     pub notice: Option<String>,
     pub can_refresh_parent: bool,
 }
@@ -38,7 +38,7 @@ impl EpicBranchReadiness {
 impl GitOperations {
     /// Render copyable Git commands atomically, without shell expansion.
     /// Callers own Git's option/refspec semantics and any fixed separators.
-    pub(crate) fn git_remedies<const N: usize>(
+    pub fn git_remedies<const N: usize>(
         commands: [&[&str]; N],
     ) -> Result<[String; N], String> {
         Self::shell_remedies(commands.map(|args| ("git", args)))
@@ -46,7 +46,7 @@ impl GitOperations {
 
     /// The same atomic policy for a remedy that also needs a shell builtin,
     /// gh or cas. Command names and separators are supplied by the caller.
-    pub(crate) fn shell_remedies<const N: usize>(
+    pub fn shell_remedies<const N: usize>(
         commands: [(&str, &[&str]); N],
     ) -> Result<[String; N], String> {
         for (program, args) in commands {
@@ -85,7 +85,7 @@ impl GitOperations {
     }
 
     /// Display synced labels without hidden, reordered or terminal control text.
-    pub(crate) fn visible_git_label(value: &str) -> String {
+    pub fn visible_git_label(value: &str) -> String {
         value.chars().map(|character| {
             if unsafe_remedy_character(character) { character.escape_default().to_string() }
             else { character.to_string() }
@@ -97,7 +97,7 @@ impl GitOperations {
     /// Creation uses an empty expected-old lease; an existing remote is never
     /// overwritten by this operation. No recorded parent (`None`) means
     /// publish the existing local tip as-is; never infer a trunk refresh.
-    pub(crate) fn ensure_epic_published(
+    pub fn ensure_epic_published(
         &self,
         branch: &str,
         base: Option<&str>,
@@ -107,7 +107,7 @@ impl GitOperations {
         self.ensure_epic_published_observed(branch, base, &observation, origin)
     }
 
-    pub(crate) fn observe_epic_publication(
+    pub fn observe_epic_publication(
         &self,
         branch: &str,
         base: Option<&str>,
@@ -160,7 +160,7 @@ impl GitOperations {
 
     /// Read the commits unique to the first ref. Neither ref must be local.
     /// Subject alone does not establish Cassy ownership.
-    pub(crate) fn reconcile_commits_ahead(
+    pub fn reconcile_commits_ahead(
         &self, local: &str, upstream: &str,
     ) -> Result<super::ReconcileCommits, String> {
         let local = self.resolve_commit(local).ok_or("local branch does not resolve")?;
@@ -196,7 +196,7 @@ impl GitOperations {
     }
 
     /// Only attribute divergence when every unique commit on this side is a repair.
-    pub(crate) fn reconcile_commit_cause(&self, local: &str, upstream: &str) -> String {
+    pub fn reconcile_commit_cause(&self, local: &str, upstream: &str) -> String {
         match self.reconcile_commits_ahead(local, upstream) {
             Ok(commits) if commits.count > 0 && commits.count == commits.total => format!(
                 "\nCause: {} Cassy reconcile commit(s) not on '{}'.\nNext: push the reconcile commits to origin and open a PR.",
@@ -208,7 +208,7 @@ impl GitOperations {
 
     /// The same cached local/origin comparison used by legacy spawn preparation.
     /// Fetch is owned by the observation, so retries here add no network work.
-    pub(crate) fn shared_parent_ref(&self, branch: &str) -> Result<Option<String>, String> {
+    pub fn shared_parent_ref(&self, branch: &str) -> Result<Option<String>, String> {
         let branch_label = Self::visible_git_label(branch);
         if branch.starts_with("origin/") {
             return Ok(self.resolve_commit(branch).map(|_| branch.into()));
@@ -249,7 +249,7 @@ impl GitOperations {
         ))
     }
 
-    pub(crate) fn ensure_epic_published_observed(
+    pub fn ensure_epic_published_observed(
         &self,
         branch: &str,
         base: Option<&str>,
@@ -408,7 +408,7 @@ impl GitOperations {
 
     /// Missing refs do not prove deletion. Origin metadata only supplies an
     /// actionable host label; it never authorizes recreating or moving a ref.
-    pub(crate) fn missing_epic_branch_message(
+    pub fn missing_epic_branch_message(
         branch: &str,
         origin: Option<&cas_types::EpicBranchOrigin>,
         previously_published: bool,
@@ -460,7 +460,7 @@ impl GitOperations {
 
     /// Move only an ancestor ref, protecting every checkout that holds it.
     /// The expected old SHA prevents a concurrent writer from being overwritten.
-    pub(crate) fn advance_local_branch(
+    pub fn advance_local_branch(
         &self,
         branch: &str,
         from: &str,

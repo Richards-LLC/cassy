@@ -3,20 +3,33 @@
 //! Keep request instrumentation, project-file recovery guidance, gate
 //! reporting, and registered resource ownership with their current owners.
 //! Worktree operations decide when to consult them and retain the Git safety
-//! checks around those calls.
+//! checks around those calls. The `cas` host supplies the MCP and factory UI
+//! halves through [`crate::host`].
 
 use std::path::Path;
 
 use cas_types::Agent;
 
 pub(super) use crate::gates::tag;
-pub(super) use crate::mcp::tools::service::mutation_receipt::{
-    merge_outcome_unconfirmed, phase as mutation_phase,
-};
-pub(super) use crate::ui::factory::server_registry::ensure_worktree_unused_by_shared_servers;
+
+/// Request-local elapsed phase; the phase ends when the guard drops.
+pub(super) fn mutation_phase(name: &'static str) -> Box<dyn std::any::Any> {
+    crate::host::host().mutation_phase(name)
+}
+
+pub(super) fn merge_outcome_unconfirmed() {
+    crate::host::host().merge_outcome_unconfirmed();
+}
+
+pub(super) fn ensure_worktree_unused_by_shared_servers(
+    cas_root: &Path,
+    worktree: &Path,
+) -> std::io::Result<()> {
+    crate::host::host().ensure_worktree_unused_by_shared_servers(cas_root, worktree)
+}
 
 pub(super) fn supervision_is_live(agent: &Agent) -> bool {
-    crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live()
+    cas_runtime::agent_liveness::evaluate_supervision_liveness(agent).is_live()
 }
 
 /// This machine's hostname, as recorded on epic branch origins.
@@ -38,8 +51,8 @@ pub(super) fn after_worktree_removed(repo_root: &Path, worktree_path: &Path) {
 }
 
 pub(super) fn staged_sync_merge_guidance(repo_root: &Path) -> Option<&'static str> {
-    crate::cli::project_files::staged_sync_only(repo_root)
-        .unwrap_or(false)
+    crate::host::host()
+        .staged_sync_only(repo_root)
         .then_some(
             "\nCassy-managed sync changes are staged. Preserve and review them off the shared target. Run `cas update --sync` on a repair branch from the published target and submit a PR. Clear the reviewed residue from this checkout before retrying worktree_merge.",
         )

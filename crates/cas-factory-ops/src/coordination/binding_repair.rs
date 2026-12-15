@@ -2,7 +2,7 @@
 //! submitting -> direct HTTP response -> validated immutable receipt storage.
 #[cfg(test)]
 use super::binding_runtime::RuntimeInventory;
-pub(crate) use super::binding_runtime::RuntimeSnapshot;
+pub use super::binding_runtime::RuntimeSnapshot;
 use super::{
     binding_intake::{ChannelDisposition, IntakeJournal, IntakeScope, PauseOrigin},
     binding_reconciliation::{ReconciliationCode, ReconciliationRequest, ReconciliationResponse},
@@ -97,7 +97,7 @@ impl OrdinaryBindingClient {
         scope.validate()?;
         self.repair_with_inventory(cas_dir, scope, &RuntimeSnapshot::capture(false))
     }
-    pub(crate) fn repair_with_inventory(
+    pub fn repair_with_inventory(
         &self,
         cas_dir: &Path,
         scope: &IntakeScope,

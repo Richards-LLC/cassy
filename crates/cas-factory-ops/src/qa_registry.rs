@@ -10,9 +10,9 @@ pub use crate::config::qa_registry::DEFAULT_PATH;
 
 #[derive(Debug, thiserror::Error)]
 #[error("duplicate bug family {key:?} in {path}; family keys must be unique across inline and file entries")]
-pub(crate) struct DuplicateBugFamily {
-    pub(crate) key: String,
-    pub(crate) path: String,
+pub struct DuplicateBugFamily {
+    pub key: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -464,13 +464,13 @@ fn bug_family_key<'a>(registry_path: &str, path: &'a str) -> Option<&'a str> {
 }
 
 /// Inputs belonging to a registry, including its immediate per-family files.
-pub(crate) fn is_registry_input(registry_path: &str, path: &str) -> bool {
+pub fn is_registry_input(registry_path: &str, path: &str) -> bool {
     path == registry_path || bug_family_key(registry_path, path).is_some()
 }
 
 /// Use one caller-owned snapshot for both the registry and its family files.
 /// `paths` is that snapshot's inventory, never the current checkout for Git reads.
-pub(crate) fn load_with(
+pub fn load_with(
     registry_path: &str,
     paths: &[String],
     mut read: impl FnMut(&str) -> Result<Option<String>>,
@@ -588,7 +588,7 @@ pub fn matches_path<'a>(globs: impl IntoIterator<Item = &'a str>, path: &str) ->
 }
 
 /// `matches_path([raw], _)` compiled once, for matching one filter against many paths.
-pub(crate) fn path_matcher(raw: &str) -> impl Fn(&str) -> bool {
+pub fn path_matcher(raw: &str) -> impl Fn(&str) -> bool {
     let compiled = (!raw.starts_with('!')).then(|| pattern(raw).ok()).flatten();
     move |path: &str| compiled.as_ref().is_some_and(|p| pattern_matches(p, path))
 }

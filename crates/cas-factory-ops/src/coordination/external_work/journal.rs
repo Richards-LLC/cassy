@@ -321,7 +321,7 @@ impl SqliteRequestJournal {
     /// Advisory task preflight over the existing request journal. The service
     /// refreshes authority through Violet/Cloud; this cache never grants a post
     /// or a claim. Follow later renew/release/transfer receipts for the resource.
-    pub(crate) fn task_source_receipt(&self, source: &str, project: &str) -> Result<Option<Value>, JournalError> {
+    pub fn task_source_receipt(&self, source: &str, project: &str) -> Result<Option<Value>, JournalError> {
         Ok(self.source_receipts(source, project)?.into_iter().next().filter(|receipt| {
             receipt["resource"]["state"] == "claimed"
                 && receipt["visible_owner"]["registration_id"].is_string()
@@ -334,7 +334,7 @@ impl SqliteRequestJournal {
     /// Accepted claim receipts already durably capture the owner. Follow every
     /// later observed owner, including a peer's takeover, but never grant a
     /// reply intent or a message post from this historical evidence.
-    pub(crate) fn source_status_owner(&self, source: &str, project: &str) -> Result<Option<String>, JournalError> {
+    pub fn source_status_owner(&self, source: &str, project: &str) -> Result<Option<String>, JournalError> {
         let mut receipts = self.source_receipts(source, project)?;
         // A delayed response from an older claim must never undo an observed
         // takeover. Stable sorting retains observation order within one CAS

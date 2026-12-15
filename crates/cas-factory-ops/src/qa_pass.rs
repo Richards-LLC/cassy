@@ -68,7 +68,7 @@ pub fn is_non_surface_path(path: &str) -> bool {
 /// a checker, not a product surface: `scripts/visual-qa-fixtures/clip-box.html`
 /// matched `**/*.html` and gated cas-0d16 behind a QA bundle and an
 /// independent round. Only directory segments count, never the file name.
-pub(crate) fn fixture_directory(lower: &str) -> bool {
+pub fn fixture_directory(lower: &str) -> bool {
     let mut segments: Vec<&str> = lower.split('/').collect();
     segments.pop();
     segments.iter().any(|segment| {
@@ -251,7 +251,7 @@ pub fn waiver_head(
 }
 
 /// The delivery's registered worker name, independent of the assignee's id/name form.
-pub(crate) fn delivery_implementer(cas_root: &Path, task: &Task) -> String {
+pub fn delivery_implementer(cas_root: &Path, task: &Task) -> String {
     task.assignee
         .as_deref()
         .map(|assigned| {
@@ -279,7 +279,7 @@ pub(crate) fn delivery_implementer(cas_root: &Path, task: &Task) -> String {
 /// One QA branch binding for waivers and merge hooks (GH #1175/#1200).
 /// Recorded delivery branches survive reassignment and companion-task deliveries.
 /// An old round on the worker's plain lane must not hide its own task branch.
-pub(crate) fn delivery_branch(
+pub fn delivery_branch(
     task: &Task,
     passes: &[QaPass],
     implementer: &str,
@@ -345,7 +345,7 @@ pub fn branch_tip(repo: &Path, branch: &str) -> Option<String> {
 }
 
 /// Read the exact pushed head, rather than trusting a stale tracking ref.
-pub(crate) fn pushed_branch_tip(repo: &Path, branch: &str) -> Option<String> {
+pub fn pushed_branch_tip(repo: &Path, branch: &str) -> Option<String> {
     let remote_ref = format!("refs/heads/{branch}");
     let timeout = std::time::Duration::from_secs(10);
     let mut command = Command::new("git");
@@ -410,7 +410,7 @@ fn repo_git(repo: &Path) -> Command {
 /// (top-anchored pathspecs, whatever directory `repo` names), leaving out
 /// `excluded` paths. `--stable` ignored whitespace, and the relative `.`
 /// pathspec cut the patch to the caller's directory.
-pub(crate) fn change_patch_id_excluding(
+pub fn change_patch_id_excluding(
     repo: &Path,
     head: &str,
     target: &str,
@@ -452,7 +452,7 @@ pub const GENERATED_ARTIFACT_PATHS: &[&str] = &[
     ".codex/agents/task-verifier.toml",
 ];
 
-pub(crate) fn is_generated_artifact(path: &str) -> bool {
+pub fn is_generated_artifact(path: &str) -> bool {
     GENERATED_ARTIFACT_PATHS.iter().any(|generated| {
         path.strip_prefix(generated)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -505,7 +505,7 @@ const RENDERED_STYLE_AND_TEMPLATE_GLOBS: &[&str] = &[
     "**/*.mjml", "**/*.hbs", "**/*.handlebars", "**/*.liquid", "**/*.mustache",
 ];
 
-pub(crate) fn rendered_surface_paths(qa: &QaConfig, paths: &[String]) -> Vec<String> {
+pub fn rendered_surface_paths(qa: &QaConfig, paths: &[String]) -> Vec<String> {
     let rendered: Vec<String> = RENDERED_STYLE_AND_TEMPLATE_GLOBS.iter().map(|glob| (*glob).to_owned())
         .chain(qa.user_facing_paths.iter().cloned())
         .collect();
@@ -517,7 +517,7 @@ pub(crate) fn rendered_surface_paths(qa: &QaConfig, paths: &[String]) -> Vec<Str
     }).cloned().collect()
 }
 
-pub(crate) fn owes_visual_evidence(task: &Task, qa: &QaConfig, paths: &[String]) -> bool {
+pub fn owes_visual_evidence(task: &Task, qa: &QaConfig, paths: &[String]) -> bool {
     task.task_type != TaskType::Epic
         && !task.labels.iter().any(|label| label == QA_PASS_LABEL)
         && !rendered_surface_paths(qa, paths).is_empty()
@@ -533,7 +533,7 @@ fn logged_waiver(pass: &QaPass) -> bool {
 /// delivery's own `delivery_paths` render nothing, the latest verdict, if it
 /// is a waiver of a tip `head` descends from, is carried to `head` and logged.
 // gate-audit[logged_waiver]: selector Carries the G-171 supervisor waiver already issued and logged for an earlier tip of a delivery with no rendered-surface paths; does not issue a new waiver.
-pub(crate) fn tip_visual_waiver(
+pub fn tip_visual_waiver(
     cas_root: &Path,
     repo: &Path,
     task: &Task,
@@ -704,12 +704,12 @@ pub fn render_epic_qa_section(cas_root: &Path, children: &[Task]) -> String {
 }
 
 /// API-only reasons need HTTP evidence, including when a broad catalog matches.
-pub(crate) fn api_only_reasons(reasons: &[String]) -> bool {
+pub fn api_only_reasons(reasons: &[String]) -> bool {
     reasons.iter().any(|reason| reason.starts_with("api:"))
         && !reasons.iter().any(|reason| reason.starts_with("path:") || reason.starts_with("journeys:"))
 }
 
-pub(crate) fn validate_round_evidence(
+pub fn validate_round_evidence(
     cas_root: &Path,
     ledger_path: &Path,
     pass: &QaPass,

@@ -20,21 +20,21 @@ fn consolidated_source_ids(source_ids: &[String], entries: &[crate::types::Entry
 
 /// Apply memory decay to entries based on time and access patterns.
 #[cfg(test)]
-pub(crate) fn apply_memory_decay(store: &Arc<dyn Store>) -> Result<usize, CasError> {
+pub fn apply_memory_decay(store: &Arc<dyn Store>) -> Result<usize, CasError> {
     let result = apply_memory_decay_with_policy(store, 0.9, true)?;
     Ok(result.updated)
 }
 
 /// Counters produced by a single memory-decay cycle.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct MemoryDecayResult {
+pub struct MemoryDecayResult {
     pub updated: usize,
     pub curated_protected: usize,
     pub promoted_on_access: usize,
 }
 
 /// Apply memory decay with the configured curated-memory policy.
-pub(crate) fn apply_memory_decay_with_policy(
+pub fn apply_memory_decay_with_policy(
     store: &Arc<dyn Store>,
     curated_importance_floor: f32,
     _promote_on_access: bool,
@@ -143,7 +143,7 @@ pub(crate) fn apply_memory_decay_with_policy(
 }
 
 /// Run AI-powered consolidation.
-pub(crate) fn run_consolidation(
+pub fn run_consolidation(
     store: &Arc<dyn Store>,
     config: &DaemonConfig,
 ) -> Result<usize, CasError> {
@@ -269,7 +269,7 @@ mod tests {
 }
 
 /// Auto-prune stale entries.
-pub(crate) fn auto_prune(store: &Arc<dyn Store>) -> Result<usize, CasError> {
+pub fn auto_prune(store: &Arc<dyn Store>) -> Result<usize, CasError> {
     let entries = store.list_prunable(0.1)?;
     let mut pruned = 0;
 
@@ -284,7 +284,7 @@ pub(crate) fn auto_prune(store: &Arc<dyn Store>) -> Result<usize, CasError> {
 }
 
 /// Update entity summaries for entities that need refreshing.
-pub(crate) fn run_entity_summary_update(
+pub fn run_entity_summary_update(
     store: &Arc<dyn Store>,
     cas_root: &Path,
 ) -> Result<usize, CasError> {

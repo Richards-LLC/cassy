@@ -17,7 +17,7 @@ use crate::bounded_process::Command;
 use serde::Deserialize;
 
 pub use crate::config::meta::values::{is_local_origin, url_origin};
-pub(crate) use cas_core::secrets::first_secret;
+pub use cas_core::secrets::first_secret;
 
 #[path = "qa_journeys.rs"]
 pub mod journeys;
@@ -400,7 +400,7 @@ fn pair_declaration(
 /// Unreadable/non-manifest citations are advisory here; full Bundle validation
 /// handles them strictly. Returns whether pairs were declared. Only the caller
 /// authenticates and records explicit waivers of declared-pairs failures.
-pub(crate) fn validate_cited_pair_coverage(
+pub fn validate_cited_pair_coverage(
     ctx: &EvidenceContext<'_>,
 ) -> Result<bool, EvidenceRefusal> {
     let Some(cited) = cited_bundle_path(ctx.notes) else {
@@ -457,7 +457,7 @@ pub(crate) fn validate_cited_pair_coverage(
 
 /// System-added producer citations need a fresh timeline block so an earlier
 /// outcome's quoted hints cannot consume a restored bundle's actual citation.
-pub(crate) fn bundle_citation_note(path: impl std::fmt::Display) -> String {
+pub fn bundle_citation_note(path: impl std::fmt::Display) -> String {
     format!("[{}] 🧪 PLATFORM_PROOF {BUNDLE_CITATION} {path}",
         chrono::Utc::now().format("%Y-%m-%d %H:%M"))
 }
@@ -509,7 +509,7 @@ pub fn cited_bundle_path(notes: &str) -> Option<String> {
         .last()
 }
 
-pub(crate) fn expand_home(path: &str) -> PathBuf {
+pub fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
         Some(rest) => dirs::home_dir()
             .map(|home| home.join(rest))
@@ -1460,7 +1460,7 @@ fn resolve_inside_task_dir(
     Ok(resolved)
 }
 
-pub(crate) fn resolve_bundle_file(
+pub fn resolve_bundle_file(
     bundle_dir: &Path,
     key: &str,
     relative: &str,
@@ -1603,7 +1603,7 @@ pub fn validate_ledger(ctx: &EvidenceContext<'_>) -> Result<PathBuf, EvidenceRef
 }
 
 /// API evidence has two files: the ledger is the HTTP transcript itself.
-pub(crate) fn validate_api_evidence(ctx: &EvidenceContext<'_>) -> Result<PathBuf, EvidenceRefusal> {
+pub fn validate_api_evidence(ctx: &EvidenceContext<'_>) -> Result<PathBuf, EvidenceRefusal> {
     let fix = "capture request:, status: and body: per changed status/refusal in LEDGER.md against the named real build; record head_sha: and origin:, plus contracts.diff against vendored fixtures (cas-qa-craft references/evidence-bundle.md)";
     let refuse = |problem: &str| EvidenceRefusal::new(problem, fix);
     let root = ctx
@@ -2190,7 +2190,7 @@ pub fn delivery_range(
 /// Bound the first-parent search to the receipt's parent, rather than walking
 /// the target to its root. Unlike --boundary, this cannot mistake a merged
 /// second parent for a first-parent receipt. Roots have no delivery boundary.
-pub(crate) fn receipt_on_first_parent(repo: &Path, head: &str, target: &str) -> Option<bool> {
+pub fn receipt_on_first_parent(repo: &Path, head: &str, target: &str) -> Option<bool> {
     let full_head = git(
         repo,
         &["rev-parse", "--verify", &format!("{head}^{{commit}}")],
@@ -2204,7 +2204,7 @@ pub(crate) fn receipt_on_first_parent(repo: &Path, head: &str, target: &str) -> 
 
 /// A recorded base must resolve and precede the receipt. An unreadable supplied
 /// boundary cannot silently narrow a multi-commit delivery to its last commit.
-pub(crate) fn receipt_delivery_base(
+pub fn receipt_delivery_base(
     repo: &Path,
     head: &str,
     recorded_base: Option<&str>,
@@ -2252,7 +2252,7 @@ pub fn range_paths(repo: &Path, from: &str, to: &str) -> Option<Vec<String>> {
 /// runner resolves on macOS) ignores `-w` for `--name-only` and lists
 /// whitespace-only edits. `--quiet` honours `-w` on every build, so each
 /// listed path is confirmed with it.
-pub(crate) fn content_paths(repo: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+pub fn content_paths(repo: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
     let listing = Command::new("git")
         .args([
             "diff",

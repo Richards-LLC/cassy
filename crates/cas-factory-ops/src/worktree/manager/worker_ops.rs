@@ -68,7 +68,7 @@ pub struct CleanupReport {
 /// cas-2879: before a worker's worktree and branch are removed, keep every
 /// commit on no remote (and, with `include_dirty`, every uncommitted file)
 /// on a rescue ref. An error means the teardown must not go ahead.
-pub(crate) fn rescue_before_teardown(
+pub fn rescue_before_teardown(
     git: &GitOperations,
     worker_name: &str,
     worktree: &crate::types::Worktree,

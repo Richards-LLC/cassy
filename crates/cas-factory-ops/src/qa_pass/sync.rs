@@ -19,14 +19,14 @@ fn receipt_marker(receipt: &QaBatchReceipt) -> &'static str {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pass: QaPass,
     changed_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     production_candidate: Option<cas_store::ProductionCandidate>,
 }
 
-pub(crate) fn record(cas_root: &Path, task_id: &str) -> anyhow::Result<()> {
+pub fn record(cas_root: &Path, task_id: &str) -> anyhow::Result<()> {
     let store = crate::store::open_task_store(cas_root)?;
     let task = match store.get(task_id) {
         Ok(task) => task,
@@ -58,7 +58,7 @@ pub(crate) fn record(cas_root: &Path, task_id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn record_production_waiver(
+pub fn record_production_waiver(
     root: &Path, pass: &QaPass, candidate: cas_store::ProductionCandidate,
 ) -> anyhow::Result<()> {
     let snapshot = Snapshot { pass: pass.clone(), changed_at: Utc::now(), production_candidate: Some(candidate) };
@@ -69,7 +69,7 @@ pub(crate) fn record_production_waiver(
 /// Whether `id` holds a production waiver for `candidate`. `delivered` is the delivery's own tip
 /// when the candidate merges more than that delivery (a raw merge of a head that carries it);
 /// otherwise the candidate's source is the waived tip.
-pub(crate) fn has_production_waiver(
+pub fn has_production_waiver(
     root: &Path, repo: &Path, id: &str, candidate: &cas_store::ProductionCandidate, delivered: Option<&str>,
 ) -> Result<bool, String> {
     let passes = cas_store::list_qa_passes(root, id).map_err(|error| error.to_string())?;
@@ -106,7 +106,7 @@ fn waiver_covers(
 
 /// Publish a freshly recorded batch receipt on each task it lists, so a peer
 /// machine's close gate can accept it after task sync (cas-6048).
-pub(crate) fn record_batch(cas_root: &Path, receipt: &QaBatchReceipt) -> anyhow::Result<()> {
+pub fn record_batch(cas_root: &Path, receipt: &QaBatchReceipt) -> anyhow::Result<()> {
     let store = crate::store::open_task_store(cas_root)?;
     let line = format!("{}{}", receipt_marker(receipt), serde_json::to_string(receipt)?);
     for task_id in receipt.task_heads.keys() {

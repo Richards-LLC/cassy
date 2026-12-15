@@ -116,7 +116,7 @@ pub struct WorktreeManager {
     /// Git roots for worker worktrees. Most workers use `repo_root`, but a
     /// pre-assigned WorkTarget may place one in a sibling repository while the
     /// task store remains in the factory session repository.
-    pub(crate) worker_repo_roots: HashMap<String, PathBuf>,
+    pub worker_repo_roots: HashMap<String, PathBuf>,
 }
 
 mod epic_ops;
@@ -129,7 +129,7 @@ pub use worker_ops::{
 
 /// Where a merge into a target branch is executed (cas-4702 / GH #68).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MergeVenue {
+pub enum MergeVenue {
     /// The main checkout is already on the target branch — merge in place.
     /// HEAD does not move, and the working tree stays consistent with the
     /// branch it tracks.
@@ -142,7 +142,7 @@ pub(crate) enum MergeVenue {
 
 /// Pure venue decision — unit-tested. `main_head_branch` is the main
 /// checkout's current branch (`None` when detached or unresolvable).
-pub(crate) fn decide_merge_venue(
+pub fn decide_merge_venue(
     main_head_branch: Option<&str>,
     target_branch: &str,
 ) -> MergeVenue {
@@ -169,7 +169,7 @@ fn path_intersects(residue_path: &str, merge_path: &str) -> bool {
 /// Subset of shared-checkout residue that intersects the merge's touched
 /// paths. Empty means the merge and the residue are disjoint and the merge is
 /// safe to run (cas-4702 / GH #73).
-pub(crate) fn residue_overlapping_merge(
+pub fn residue_overlapping_merge(
     residue: &[PorcelainEntry],
     merge_paths: &[String],
 ) -> Vec<PorcelainEntry> {
@@ -188,7 +188,7 @@ pub(crate) fn residue_overlapping_merge(
 /// (GH #2151): a pushed branch's fresh origin ref, or a local_merge
 /// delivery's local ref alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SourceProof {
+pub enum SourceProof {
     /// `refs/remotes/origin/<branch>` after a fresh fetch matches the anchor.
     PushedRef,
     /// The local branch at the anchor is the delivery; there is no origin ref.
@@ -196,7 +196,7 @@ pub(crate) enum SourceProof {
 }
 
 impl WorktreeManager {
-    pub(crate) fn handoff_config(&self) -> WorktreeConfig { self.config.clone() }
+    pub fn handoff_config(&self) -> WorktreeConfig { self.config.clone() }
 
     fn worker_ref(&self, worker_name: &str) -> WorktreeResult<&Worktree> {
         self.workers
@@ -207,7 +207,7 @@ impl WorktreeManager {
     /// Resolve the merge venue for `target_branch` against the main
     /// checkout's live HEAD (cas-4702 / GH #68). A detached or unresolvable
     /// HEAD, or one on any other branch, means the merge must not run here.
-    pub(crate) fn merge_venue(&self, target_branch: &str) -> MergeVenue {
+    pub fn merge_venue(&self, target_branch: &str) -> MergeVenue {
         let head = self
             .git
             .current_branch()
@@ -445,7 +445,7 @@ impl WorktreeManager {
     /// [`Self::cleanup_merged_worktree`]. Transactional delivery uses this
     /// split so its ancestry-gated post-merge state can be durable before the
     /// source worktree is removed.
-    pub(crate) fn merge_preserving_worktree(
+    pub fn merge_preserving_worktree(
         &self,
         worktree: &mut Worktree,
         force: bool,
@@ -458,7 +458,7 @@ impl WorktreeManager {
     /// Merge one immutable reviewed source, retaining the worktree's branch
     /// identity for metadata and cleanup. All path checks and merge venues use
     /// the same resolved commit, even if the worker advances its branch.
-    pub(crate) fn merge_preserving_worktree_at(
+    pub fn merge_preserving_worktree_at(
         &self,
         worktree: &mut Worktree,
         force: bool,
@@ -470,7 +470,7 @@ impl WorktreeManager {
 
     // gate-audit[force]: bypass G-138 Caller-visible operation supplies the explicit successful dirty-source waiver tag.
     // gate-audit[accepted_by]: worktree_merge_attempt
-    pub(crate) fn merge_preserving_worktree_at_with_publication(
+    pub fn merge_preserving_worktree_at_with_publication(
         &self,
         worktree: &mut Worktree,
         force: bool,
@@ -648,7 +648,7 @@ impl WorktreeManager {
     /// merge consumes the immutable SHA. This operation deliberately has no
     /// cleanup option.
     // gate-audit[selector]: SourceProof is the delivery mode's source identity, not a waiver; both variants require the local ref at the exact anchor.
-    pub(crate) fn merge_parked_delivery_preserving_worktree(
+    pub fn merge_parked_delivery_preserving_worktree(
         &self,
         worktree: &mut Worktree,
         anchor: &str,
@@ -701,7 +701,7 @@ impl WorktreeManager {
     /// The dirty-tree decision belongs to `merge_preserving_worktree`; this
     /// method is intentionally only the destructive half of the existing
     /// merge-and-cleanup operation.
-    pub(crate) fn cleanup_merged_worktree(&self, worktree: &mut Worktree) -> WorktreeResult<()> {
+    pub fn cleanup_merged_worktree(&self, worktree: &mut Worktree) -> WorktreeResult<()> {
         // cas-006c: pass force=true to the low-level git removal here. The
         // merge preflight already vetted the tree with `will_cleanup=true`,
         // or the caller explicitly forced past that gate.

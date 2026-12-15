@@ -291,13 +291,13 @@ pub fn sweep_all_known(opts: SweepOptions) -> Result<SweepAllReport> {
     Ok(report)
 }
 
-pub(crate) fn registered_agents(repo_root: &Path) -> Result<Vec<Agent>> {
+pub fn registered_agents(repo_root: &Path) -> Result<Vec<Agent>> {
     Ok(crate::store::open_agent_store(&repo_root.join(".cas"))?.list(None)?)
 }
 
 /// Name of the live agent that owns `worktree_path`, by worker name or
 /// recorded `clone_path`. Liveness is `worker_status`'s authority.
-pub(crate) fn live_owner(agents: &[Agent], worktree_path: &Path) -> Option<String> {
+pub fn live_owner(agents: &[Agent], worktree_path: &Path) -> Option<String> {
     let name = worktree_path.file_name().and_then(|n| n.to_str());
     agents
         .iter()
@@ -431,7 +431,7 @@ fn uncommitted_count(worktree_path: &Path) -> std::io::Result<usize> {
 /// otherwise a repo where our parent fallback ("main") doesn't exist as a
 /// local ref would cause committed-but-unmerged worktrees to be silently
 /// classified as mergeable and deleted.
-pub(crate) fn unmerged_count(worktree_path: &Path, parent: &str) -> std::io::Result<usize> {
+pub fn unmerged_count(worktree_path: &Path, parent: &str) -> std::io::Result<usize> {
     let out = Command::new("git")
         .args(["rev-list", "--count", &format!("{parent}..HEAD")])
         .current_dir(worktree_path)
@@ -458,7 +458,7 @@ pub(crate) fn unmerged_count(worktree_path: &Path, parent: &str) -> std::io::Res
 /// Returns `None` when no local candidate can be verified; the caller
 /// treats this as "cannot classify merge state" and skips the worktree
 /// rather than falling back to a branch that may not exist.
-pub(crate) fn resolve_parent_branch(repo_root: &Path) -> Option<String> {
+pub fn resolve_parent_branch(repo_root: &Path) -> Option<String> {
     // 1. origin/HEAD symref.
     if let Ok(out) = Command::new("git")
         .args(["symbolic-ref", "refs/remotes/origin/HEAD"])

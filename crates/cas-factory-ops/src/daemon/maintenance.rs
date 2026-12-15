@@ -12,18 +12,18 @@ use crate::error::CasError;
 /// Most delete batches one telemetry-retention run commits (cas-e193): with
 /// [`cas_store::EVENT_PRUNE_MAX_BATCH`] rows each, a run removes at most
 /// 500,000 rows, and a larger backlog drains on the following runs.
-pub(crate) const EVENT_RETENTION_MAX_BATCHES: usize = 500;
+pub const EVENT_RETENTION_MAX_BATCHES: usize = 500;
 
 /// Pause between retention batches, with the connection lock released, so
 /// agents' event and task writes interleave with a backlog drain (cas-e193).
-pub(crate) const EVENT_RETENTION_BATCH_PAUSE: std::time::Duration =
+pub const EVENT_RETENTION_BATCH_PAUSE: std::time::Duration =
     std::time::Duration::from_millis(20);
 
 /// Delete telemetry events older than `factory.event_telemetry_retention_days`
 /// in bounded batches (cas-e193). Shared by the maintenance cycle and the
 /// canonical daemon's ungated retention tick; the window is re-read from
 /// config on every run, and 0 disables it.
-pub(crate) fn run_event_telemetry_retention(
+pub fn run_event_telemetry_retention(
     cas_root: &std::path::Path,
 ) -> Result<cas_store::EventPruneReport, String> {
     let days = crate::config::Config::load(cas_root)
@@ -47,11 +47,11 @@ pub(crate) fn run_event_telemetry_retention(
 }
 
 /// Most batches one prompt-table retention run commits per table (cas-f207).
-pub(crate) const PROMPT_RETENTION_MAX_BATCHES: usize = 200;
+pub const PROMPT_RETENTION_MAX_BATCHES: usize = 200;
 
 /// Per-table outcome of one prompt-table retention run (cas-f207).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct PromptTableRetentionReport {
+pub struct PromptTableRetentionReport {
     /// `prompts.messages_json` trimmed (`factory.prompt_transcript_retention_days`).
     pub transcripts: cas_store::retention::RetentionReport,
     /// Terminal `prompt_queue` rows deleted (`factory.prompt_retention_days`).
@@ -72,7 +72,7 @@ pub(crate) struct PromptTableRetentionReport {
 /// transactions of at most [`cas_store::retention::RETENTION_MAX_BATCH`] rows,
 /// with the lock released between batches. Shared by the canonical daemon's
 /// retention tick; each window is re-read from config and 0 disables it.
-pub(crate) fn run_prompt_table_retention(
+pub fn run_prompt_table_retention(
     cas_root: &std::path::Path,
 ) -> Result<PromptTableRetentionReport, String> {
     let factory = crate::config::Config::load(cas_root)
@@ -136,7 +136,7 @@ pub(crate) fn run_prompt_table_retention(
 /// exists has unknown identity and must be kept; ESRCH proves that PID exited.
 ///
 /// Non-worker agents retain the historical heartbeat-only cleanup policy.
-pub(crate) fn heartbeat_stale_agent_should_be_reaped(
+pub fn heartbeat_stale_agent_should_be_reaped(
     agent: &crate::types::Agent,
     find_live_worker_pid: impl FnOnce(&str) -> Option<u32>,
 ) -> bool {
@@ -164,7 +164,7 @@ pub(crate) fn heartbeat_stale_agent_should_be_reaped(
 /// A context reset can briefly expose both the pre-reset and post-reset rows.
 /// Reaping the older row would revoke leases that belong to the still-live
 /// worker, so every liveness consumer must make this choice before acting.
-pub(crate) fn newest_agent_for_identity(
+pub fn newest_agent_for_identity(
     store: &dyn crate::store::AgentStore,
     agent: &crate::types::Agent,
 ) -> Option<crate::types::Agent> {
@@ -441,8 +441,8 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
             let tasks = crate::store::open_task_store(&config.cas_root)?;
             for rule in &retired {
                 let version = rules.list_versions(&rule.id)?.first().map(|v| v.version).unwrap_or_default();
-                crate::rule_refs::file_cleanup(&config.cas_root, tasks.as_ref(), rule,
-                    &[crate::rule_refs::RuleChange::Retired], &format!("v{version}"))
+                crate::host::host()
+                    .file_retired_rule_cleanup(&config.cas_root, tasks.as_ref(), rule, &format!("v{version}"))
                     .map_err(|error| CasError::Other(error.to_string()))?;
             }
         }
@@ -451,7 +451,7 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
     if let Err(error) = draft_expiry { errors.push(format!("Draft rule expiry failed: {error}")); }
 
     // cas-56266: an expired stakeholder review lists the rule's cited sites.
-    if let Err(error) = crate::rule_refs::file_expired_review_cleanups(&config.cas_root) {
+    if let Err(error) = crate::host::host().file_expired_review_cleanups(&config.cas_root) {
         errors.push(format!("Rule review cleanup failed: {error:#}"));
     }
 

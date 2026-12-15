@@ -421,18 +421,18 @@ pub fn merge_head_branch(cwd: &Path, merge: &GithubMerge) -> Option<String> {
 
 /// The `owner/repo` a raw merge lands in: `gh` merges in `--repo`, else in the
 /// repository it runs in.
-pub(crate) fn merge_target_slug(cwd: &Path, merge: &GithubMerge) -> Option<String> {
+pub fn merge_target_slug(cwd: &Path, merge: &GithubMerge) -> Option<String> {
     merge.repo.as_deref().and_then(repo_slug).or_else(|| origin_slug(cwd))
 }
 
 /// The `owner/repo` of the repository a task's delivery lives in.
-pub(crate) fn task_origin_slug(cas_root: &Path, task: &Task) -> Option<String> {
+pub fn task_origin_slug(cas_root: &Path, task: &Task) -> Option<String> {
     origin_slug(&task_repo(cas_root, task))
 }
 
 /// A delivery belongs to a merge's repository unless both are known and differ
 /// (fail closed).
-pub(crate) fn repository_in_scope(target: Option<&str>, delivery: Option<&str>) -> bool {
+pub fn repository_in_scope(target: Option<&str>, delivery: Option<&str>) -> bool {
     match (target, delivery) {
         (Some(target), Some(delivery)) => target == delivery,
         _ => true,
@@ -847,7 +847,7 @@ fn delivery_repo(cas_root: &Path, task_id: &str) -> PathBuf {
 }
 
 /// [`delivery_repo`] for a task already in hand.
-pub(crate) fn task_repo(cas_root: &Path, task: &Task) -> PathBuf {
+pub fn task_repo(cas_root: &Path, task: &Task) -> PathBuf {
     task.deliverables
         .work_target
         .as_ref()

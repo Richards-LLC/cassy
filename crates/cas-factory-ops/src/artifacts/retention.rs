@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 
-pub(crate) mod host;
+pub mod host;
 
 /// The shortest retention after close that either surface accepts.
 pub const MIN_RETENTION_DAYS: i64 = 7;
@@ -30,7 +30,7 @@ pub fn artifact_root_usage(root: &Path) -> ArtifactRootUsage {
     artifact_root_usage_until(root, None)
 }
 
-pub(crate) fn artifact_root_usage_until(root: &Path,
+pub fn artifact_root_usage_until(root: &Path,
     deadline: Option<std::time::Instant>) -> ArtifactRootUsage {
     let mut usage = ArtifactRootUsage::default();
     for entry in walkdir::WalkDir::new(root).follow_links(false) {

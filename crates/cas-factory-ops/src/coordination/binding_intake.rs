@@ -23,7 +23,7 @@ pub struct IntakeScope {
 }
 
 impl IntakeScope {
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if Uuid::parse_str(&self.team_id).is_err()
             || self.canonical_project_id.trim().is_empty()
             || self.canonical_project_id.len() > 256

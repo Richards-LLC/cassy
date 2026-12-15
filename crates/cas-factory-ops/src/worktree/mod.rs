@@ -31,7 +31,7 @@ pub mod external_symlinks;
 pub mod git;
 mod integration;
 mod manager;
-pub(crate) mod retained;
+pub mod retained;
 pub mod sweep;
 pub mod target_lock;
 
@@ -40,8 +40,8 @@ pub use external_symlinks::{
     scan_external_symlinks_into, scan_project_node_modules_symlinks_into,
 };
 pub use git::{GitError, GitOperations, RescuedWork};
-pub(crate) use manager::WorktreeError;
-pub(crate) use manager::SourceProof;
+pub use manager::WorktreeError;
+pub use manager::SourceProof;
 pub use manager::{
     CleanupReport, DirtyWorktreeWarning, ExternalSymlinkWarning, RemoveOutcome, WorkerRemovalPlan,
     WorktreeConfig, WorktreeManager, WorktreeResult, node_modules_setup_instruction,
@@ -50,7 +50,7 @@ pub use manager::{
 
 /// The daemon's gate before attempting worktree removal at worker shutdown.
 /// The manager then checks dirt and inbound symlinks before deleting.
-pub(crate) fn should_finalize_worker_worktree(
+pub fn should_finalize_worker_worktree(
     preserve_worktree: bool,
     has_open_tasks: bool,
 ) -> bool {

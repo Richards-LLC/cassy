@@ -23,7 +23,7 @@
 pub mod cloud;
 pub mod paths;
 pub mod proof;
-pub(crate) mod qa;
+pub mod qa;
 pub mod retention;
 pub mod slack;
 mod storage;
@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 
 /// Host decisions used by proof and retention. The visibility predicate is
 /// created once per lookup so every task sees the same project snapshot.
-pub(crate) trait ArtifactPolicy {
+pub trait ArtifactPolicy {
     fn visible_tasks(&self, root: &Path) -> impl Fn(&cas_types::Task) -> bool;
     fn evidence_dir(&self, root: &Path, task: &cas_types::Task) -> anyhow::Result<PathBuf>;
     fn automatic_retention_allowed(&self, root: &Path) -> bool;
@@ -45,7 +45,7 @@ pub(crate) trait ArtifactPolicy {
 
 /// The existing entry points use the policy implemented by the application.
 /// Operations take the policy explicitly so another host can supply its own.
-pub(crate) struct Application;
+pub struct Application;
 
 use cloud::{
     ArtifactDigest, ArtifactUploadClient, BeginRequest, UploadFailure, ViewFailure, ViewUrlResponse,
@@ -54,7 +54,7 @@ use paths::PublishRoots;
 use storage::{HASH_CHUNK, PublishSource};
 
 pub use proof::{MetadataUnavailable, lookup_metadata};
-pub(crate) use storage::is_preview_image;
+pub use storage::is_preview_image;
 pub use storage::{ArtifactRevoked, PublishError, digest_file, mime_for, require_available};
 
 #[derive(Debug, serde::Serialize)]
@@ -143,7 +143,7 @@ pub enum PublishDisposition {
 /// Storage state without a QA warning wrapper. Renderers can match this
 /// exhaustively without assuming a recursive warning has been unwrapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StorageDisposition<'a> {
+pub enum StorageDisposition<'a> {
     Committed,
     CommittedMetadataUnavailable { reason: &'a str },
     StorageNotLive { reason: &'a str },
@@ -177,7 +177,7 @@ impl PublishDisposition {
         }
     }
 
-    pub(crate) fn storage_disposition(&self) -> StorageDisposition<'_> {
+    pub fn storage_disposition(&self) -> StorageDisposition<'_> {
         match self {
             Self::QaBundleNotPortable { storage, .. } => storage.storage_disposition(),
             Self::Committed { .. } => StorageDisposition::Committed,
@@ -235,12 +235,12 @@ pub struct PublishOutcome {
     pub disposition: PublishDisposition,
     /// The canonical path the bytes were read from.
     pub source: PathBuf,
-    pub(crate) cloud_task_missing: bool,
-    pub(crate) commander_preview_source_recorded: bool,
+    pub cloud_task_missing: bool,
+    pub commander_preview_source_recorded: bool,
 }
 
 impl PublishOutcome {
-    pub(crate) fn commander_preview_warning(&self) -> Option<&'static str> {
+    pub fn commander_preview_warning(&self) -> Option<&'static str> {
         (!self.disposition.is_committed()
             && is_preview_image(&self.artifact.mime)
             && (!self.commander_preview_source_recorded || self.artifact.status != "local"))

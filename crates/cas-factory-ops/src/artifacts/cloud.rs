@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 /// A task read from a project the bearer is allowed to see. Keep the scope
 /// beside its notes so a proof cannot be detached from its owner.
-pub(crate) struct ScopedTaskNotes {
+pub struct ScopedTaskNotes {
     pub team_id: Option<String>,
     pub project_id: String,
     pub notes: String,
@@ -394,7 +394,7 @@ impl ArtifactUploadClient {
 
     /// The current project's authenticated scope does not need account-wide
     /// discovery. A cold peer can resolve its own task even on a large account.
-    pub(crate) fn configured_task_notes(
+    pub fn configured_task_notes(
         &self,
         task_id: &str,
         deadline: Instant,
@@ -409,7 +409,7 @@ impl ArtifactUploadClient {
     /// Read one named task in every visible project, with a fixed read budget.
     /// A failed scope makes the result incomplete; callers must not interpret
     /// it as proof that the artifact is absent.
-    pub(crate) fn visible_task_notes(&self, task_id: &str, deadline: Instant) -> Result<Vec<ScopedTaskNotes>, String> {
+    pub fn visible_task_notes(&self, task_id: &str, deadline: Instant) -> Result<Vec<ScopedTaskNotes>, String> {
         validate_proof_task_id(task_id)?;
         let mut projects_url =
             url::Url::parse(&self.endpoint).map_err(|_| "invalid Cloud endpoint".to_string())?;
@@ -561,7 +561,7 @@ impl ArtifactUploadClient {
     }
 
     /// Share one publication budget across begin, PUT, complete and retries.
-    pub(crate) fn with_deadline(mut self, deadline: Instant) -> Self {
+    pub fn with_deadline(mut self, deadline: Instant) -> Self {
         self.deadline = Some(deadline);
         self
     }
@@ -590,7 +590,7 @@ impl ArtifactUploadClient {
         self.begin_request(&body)
     }
 
-    pub(crate) fn begin_theme_image(
+    pub fn begin_theme_image(
         &self,
         team_id: &str,
         mime: &str,

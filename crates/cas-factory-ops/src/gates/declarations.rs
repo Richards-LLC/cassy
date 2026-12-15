@@ -1,7 +1,7 @@
 //! Shared build-time and merge-publication gate registry validation.
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub(crate) struct GateDeclaration {
+pub struct GateDeclaration {
     pub family: char,
     pub number: u32,
     pub code: String,
@@ -12,12 +12,12 @@ pub(crate) struct GateDeclaration {
 }
 
 /// Repository-relative roots; workflow declarations live in scripts.
-pub(crate) const SCAN_ROOTS: &[&str] = &["cas-cli/src", "crates", "scripts"];
-pub(crate) const DELIVERY_STAGES: &[&str] = &["park", "close-after-merge", "epic-close", "merge-admission", "train-merge"];
+pub const SCAN_ROOTS: &[&str] = &["cas-cli/src", "crates", "scripts"];
+pub const DELIVERY_STAGES: &[&str] = &["park", "close-after-merge", "epic-close", "merge-admission", "train-merge"];
 
 const SKIP_DIRECTORIES: &[&str] = &["target", "node_modules", "tests", "fixtures", "gates"];
 
-pub(crate) fn is_declaration_source(path: &Path) -> bool {
+pub fn is_declaration_source(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
     let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
     matches!(extension, "rs" | "sh" | "py" | "registry")
@@ -27,7 +27,7 @@ pub(crate) fn is_declaration_source(path: &Path) -> bool {
             .any(|part| part.to_str().is_some_and(|name| SKIP_DIRECTORIES.contains(&name)))
 }
 
-pub(crate) fn scan(repo_root: &Path) -> Result<Vec<GateDeclaration>, String> {
+pub fn scan(repo_root: &Path) -> Result<Vec<GateDeclaration>, String> {
     let mut rows = Vec::new();
     let mut seen = BTreeMap::new();
     for root in SCAN_ROOTS {
@@ -82,7 +82,7 @@ fn collect(
 }
 
 /// Delivery-stage declarations require an explicit integrity/as-of policy.
-pub(crate) fn parse(line: &str) -> Result<Option<(String, String, String, Option<String>)>, String> {
+pub fn parse(line: &str) -> Result<Option<(String, String, String, Option<String>)>, String> {
     let trimmed = line.trim_start();
     let Some(body) = ["///", "//!", "//", "#", "<!--", "*"]
         .iter().find_map(|marker| trimmed.strip_prefix(marker))

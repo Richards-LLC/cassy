@@ -12,7 +12,7 @@ use crate::types::GitContext;
 
 use super::integration;
 
-pub(crate) mod branch_ops;
+pub mod branch_ops;
 mod epic_branch;
 mod porcelain;
 mod rescue;
@@ -25,7 +25,7 @@ pub use crate::git_evidence::{
     MANAGED_RECONCILE_SUBJECT, MANAGED_SYNC_PREFIX, MANAGED_SYNC_SUBJECT, is_managed_sync_commit,
 };
 
-pub(crate) struct ReconcileCommits {
+pub struct ReconcileCommits {
     pub count: usize,
     pub total: usize,
 }
@@ -193,7 +193,7 @@ const MERGE_DRIVERS_PY: &str = include_str!("../../../scripts/cas-merge-drivers.
 /// 2026-10-11 sweep met the opt-in on the second epic it merged. Best effort:
 /// without python3 the generated-output driver is still configured, and
 /// CHANGELOG and registry conflicts stay ordinary conflicts.
-pub(crate) fn ensure_merge_drivers(dir: &Path, incoming: &[&str]) {
+pub fn ensure_merge_drivers(dir: &Path, incoming: &[&str]) {
     let marks = |text: &str| {
         text.contains(GENERATED_MERGE_ATTRIBUTE)
             || text.contains(CHANGELOG_MERGE_ATTRIBUTE)
@@ -403,7 +403,7 @@ pub struct EpicBaseChoice {
 
 impl EpicBaseChoice {
     /// Trunk base with nothing noteworthy about HEAD.
-    pub(crate) fn plain(base_ref: impl Into<String>) -> Self {
+    pub fn plain(base_ref: impl Into<String>) -> Self {
         Self {
             base_ref: base_ref.into(),
             head_branch: None,
@@ -418,7 +418,7 @@ impl EpicBaseChoice {
 
 /// What happened to a linked checkout of the target after the ref moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CheckoutRefresh {
+pub enum CheckoutRefresh {
     /// Index and working tree were advanced to the new tip.
     Updated,
     /// Left exactly as it was, because advancing it would have overwritten
@@ -529,7 +529,7 @@ pub struct GitOperations {
     stale_checkout_notes: std::sync::Mutex<Vec<String>>,
 }
 
-pub(crate) type MergePublication<'a> = dyn FnMut(&str, &str) -> Result<String> + 'a;
+pub type MergePublication<'a> = dyn FnMut(&str, &str) -> Result<String> + 'a;
 
 /// `rev-parse --show-toplevel` answers in milliseconds. A Git child that blocks
 /// (a LaunchAgent reading ~/Documents) held `cas release installed` for 4h40m.
@@ -1509,7 +1509,7 @@ impl GitOperations {
 
     /// Run the real merge's regeneration step in an isolated checkout before
     /// sealing a review candidate. A stale or uncommitted result cannot be reviewed.
-    pub(crate) fn regenerated_candidate_tree(
+    pub fn regenerated_candidate_tree(
         &self,
         merged_head: &str,
         pre_merge_head: &str,
@@ -1590,7 +1590,7 @@ impl GitOperations {
     /// The manager validates scoped residue in the primary checkout before
     /// using this publication path. Other linked checkouts retain their
     /// existing clean-tree guard.
-    pub(crate) fn merge_branch_with_publication(
+    pub fn merge_branch_with_publication(
         &self,
         target_branch: &str,
         source_branch: &str,
@@ -1819,7 +1819,7 @@ impl GitOperations {
     /// Test seam for the receipt contract: records a note exactly as a real
     /// refusal does, without needing to drive a whole merge.
     #[cfg(test)]
-    pub(crate) fn record_stale_checkout_for_test(
+    pub fn record_stale_checkout_for_test(
         &self,
         branch: &str,
         path: &Path,
@@ -1855,7 +1855,7 @@ impl GitOperations {
     ///
     /// Refusal is not an error: the merge has already published. The checkout
     /// is simply left exactly as the operator has it, and the caller says so.
-    pub(crate) fn refresh_linked_checkout(
+    pub fn refresh_linked_checkout(
         &self,
         path: &Path,
         branch: &str,

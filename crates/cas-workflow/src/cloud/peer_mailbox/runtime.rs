@@ -1,6 +1,11 @@
 //! The factory's mailbox duty, including startup recovery and visible health.
 use super::*;
 use std::path::PathBuf;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::oneshot;
 use std::time::{Duration, Instant};
 use crate::factory_daemon_health::HealthWriteCadence;
 
@@ -77,6 +82,18 @@ pub struct PeerMailboxRuntime {
     health_cadence: std::sync::Mutex<HealthWriteCadence<MailboxHealth>>,
 }
 
+struct LocalRecipients {
+    agents: Vec<crate::types::Agent>,
+    history: RecipientHistory,
+    owner: Option<String>,
+}
+
+impl LocalRecipients {
+    fn workers<'a>(&'a self, root: &'a Path) -> Option<(&'a Path, &'a str)> {
+        self.owner.as_deref().map(|owner| (root, owner))
+    }
+}
+
 impl PeerMailboxRuntime {
     /// Always returns a runtime. Unavailable prerequisites are a retry state.
     pub fn start(cas_dir: &Path, factory_session: &str) -> Option<Self> {
@@ -148,7 +165,8 @@ impl PeerMailboxRuntime {
     }
 
     pub fn tick_blocking(&self) -> DeliveryReport {
-        let report = self.tick_inner();
+        let (mut report, _) = self.receive(None);
+        report.errors.extend(self.maintain());
         self.record_health(
             report.errors.is_empty(),
             &report.errors.join("; "),
@@ -158,48 +176,97 @@ impl PeerMailboxRuntime {
         report
     }
 
-    fn tick_inner(&self) -> DeliveryReport {
-        let run = || -> Result<DeliveryReport, String> {
+    fn local_recipients(&self, agents: &dyn AgentStore) -> Result<LocalRecipients, String> {
+        let history = retired_recipients(&self.cas_dir, &self.factory_session)
+            .unwrap_or_else(|error| RecipientHistory {
+                warning: Some(format!("retired peer identity lookup failed: {error}")),
+                ..Default::default()
+            });
+        let agents = agents.list(None).map_err(|error| error.to_string())?;
+        let mut session = agents.iter()
+            .filter(|a| a.factory_session.as_deref() == Some(self.factory_session.as_str()));
+        let owner = session.clone().find(|a| live_supervisor(a, self.hooks))
+            .or_else(|| session.find(|a| a.role == AgentRole::Worker
+                && a.metadata.contains_key("train_owner")))
+            .map(|a| a.id.clone());
+        Ok(LocalRecipients { agents, history, owner })
+    }
+
+    fn receive(&self, stop: Option<&AtomicBool>) -> (DeliveryReport, bool) {
+        let mut report = DeliveryReport::default();
+        let mut wait_supported = false;
+        let mut run = || -> Result<(), String> {
             let config = crate::cloud::CloudConfig::load_from_cas_dir(&self.cas_dir)
                 .map_err(|error| format!("could not load cloud config: {error}"))?;
-            let token = config
-                .token
-                .as_deref()
-                .filter(|token| !token.is_empty())
+            let token = config.token.as_deref().filter(|token| !token.is_empty())
                 .ok_or("not logged in to Cassy Cloud (`cas login`)")?;
             let mailbox = HttpPeerMailbox::new(&config.endpoint, token);
             let canonical_id = crate::cloud::resolve_canonical_id(&self.cas_dir)
                 .ok_or("project has no canonical id")?;
+            let aliases = crate::cloud::project_aliases_from_config_toml(&self.cas_dir);
             let queue = crate::store::open_prompt_queue_store(&self.cas_dir)
                 .map_err(|e| format!("could not open prompt queue: {e}"))?;
             let agents = crate::store::open_agent_store(&self.cas_dir)
                 .map_err(|e| format!("could not open agent store: {e}"))?;
-            // cas-4736: record epic split proposals and answers before ack.
-            let cas_dir = self.cas_dir.clone();
-            let history = match retired_recipients(&self.cas_dir, &self.factory_session) {
-                Ok(history) => history,
-                Err(error) => RecipientHistory {
-                    warning: Some(format!("retired peer identity lookup failed: {error}")),
-                    ..Default::default()
-                },
+            let local = self.local_recipients(agents.as_ref())?;
+            let Some(routing) = claim_routing(
+                self.hooks, &local.agents, &self.factory_session, &local.history,
+                local.workers(&self.cas_dir), &mut report,
+            ) else {
+                return Ok(());
             };
-            let local = agents.list(None).map_err(|error| error.to_string())?;
-            let owner = local.iter().find(|a| a.role == AgentRole::Supervisor
-                && a.factory_session.as_deref() == Some(self.factory_session.as_str()) && live_supervisor(a, self.hooks))
-                .or_else(|| local.iter().find(|a| a.role == AgentRole::Worker
-                    && a.factory_session.as_deref() == Some(self.factory_session.as_str())
-                    && a.metadata.contains_key("train_owner")));
-            let mut report = deliver_claimed_with_history(
-                self.hooks,
-                &mailbox,
-                queue.as_ref(),
-                agents.as_ref(),
-                &canonical_id,
-                &crate::cloud::project_aliases_from_config_toml(&self.cas_dir),
-                &self.factory_session,
-                &self.consumer_id,
-                &history,
-                owner.map(|owner| (self.cas_dir.as_path(), owner.id.as_str())),
+            let projects = claim_projects(&canonical_id, &aliases);
+            let recipients = routing.recipient_ids();
+            let batch = match stop {
+                Some(stop) if stop.load(Ordering::Relaxed) => return Ok(()),
+                Some(_) => mailbox.claim_waiting(&projects, &recipients, &self.consumer_id),
+                None => mailbox.claim_report(&projects, &recipients, &self.consumer_id)?,
+            };
+            wait_supported = batch.wait_supported;
+            let mut claimed = report.record_claim(batch);
+            report.retry_after = mailbox.retry_after();
+            if claimed.is_empty() || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+                return Ok(());
+            }
+
+            let (refreshed, fresh_aliases);
+            let (local, routing, aliases) = if stop.is_some() {
+                // A held lease was acquired against an earlier recipient snapshot.
+                // Use current local authority and leave departed recipients unacked.
+                let current = crate::cloud::CloudConfig::load_from_cas_dir(&self.cas_dir)
+                    .map_err(|error| format!("could not reload cloud config: {error}"))?;
+                if current.endpoint != config.endpoint || current.token != config.token
+                    || crate::cloud::resolve_canonical_id(&self.cas_dir).as_deref() != Some(canonical_id.as_str())
+                {
+                    return Err("mailbox configuration changed during claim".into());
+                }
+                fresh_aliases = crate::cloud::project_aliases_from_config_toml(&self.cas_dir);
+                refreshed = self.local_recipients(agents.as_ref())?;
+                let Some(mut fresh) = claim_routing(
+                    self.hooks, &refreshed.agents, &self.factory_session, &refreshed.history,
+                    refreshed.workers(&self.cas_dir), &mut report,
+                ) else {
+                    return Ok(());
+                };
+                fresh.routes.retain(|id, _| routing.contains(id));
+                fresh.inspections.retain(|id, _| routing.contains(id));
+                claimed.retain(|message| {
+                    let id = &message.recipient_agent_id;
+                    !routing.contains(id) || fresh.contains(id)
+                });
+                (&refreshed, fresh, &fresh_aliases)
+            } else {
+                (&local, routing, &aliases)
+            };
+            if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+                return Ok(());
+            }
+            let cas_dir = self.cas_dir.clone();
+            let has_owner = local.owner.is_some();
+            report = admit_claim(
+                self.hooks, &mailbox, queue.as_ref(), &canonical_id, aliases,
+                &self.factory_session, &self.consumer_id,
+                local.workers(&self.cas_dir), routing, claimed,
                 &|recipient, message| match train_parks::queue_key(message) {
                     Some(key) => Ok(Some(key)),
                     None => crate::cloud::epic_split::expiry_notice_key(&self.cas_dir, recipient, message),
@@ -218,7 +285,7 @@ impl PeerMailboxRuntime {
                     Ok(outcome)
                 },
                 &move |recipient, message| {
-                    if owner.is_none() { crate::efficiency_facts::peer_admitted(&cas_dir, message, chrono::Utc::now()); }
+                    if !has_owner { crate::efficiency_facts::peer_admitted(&cas_dir, message, chrono::Utc::now()); }
                     match crate::cloud::epic_split::ingest(&cas_dir, recipient, message)? {
                         crate::cloud::epic_split::Ingested::Ignored(why) => {
                             tracing::info!(message = %message.id, %why, "epic split message ignored");
@@ -231,35 +298,39 @@ impl PeerMailboxRuntime {
                     outbox::record_reply(&cas_dir, message)?;
                     Ok(PeerAckOutcome::Delivered)
                 },
+                std::mem::take(&mut report),
             );
             report.retry_after = mailbox.retry_after();
-            Ok(report)
+            Ok(())
         };
-        let mut report = run().unwrap_or_else(|error| DeliveryReport {
-            errors: vec![error],
-            ..Default::default()
-        });
-        // Admit linked replies before taking any due outbox lease. Outbound
-        // retries still run when the independent inbound claim fails.
+        if let Err(error) = run() {
+            report.errors.push(error);
+        }
+        (report, wait_supported)
+    }
+
+    fn maintain(&self) -> Vec<String> {
+        let mut errors = Vec::new();
         if let Err(error) = outbox::tick(&self.cas_dir, &self.factory_session) {
-            report.errors.push(format!("peer outbox: {error}"));
+            errors.push(format!("peer outbox: {error}"));
         }
         if let Err(error) = crate::cloud::epic_split::reconcile(
             &self.cas_dir, &self.factory_session, chrono::Utc::now(),
         ) {
-            report.errors.push(format!("epic split reconciliation: {error}"));
+            errors.push(format!("epic split reconciliation: {error}"));
         }
-        report
+        errors
     }
 }
 
-/// Nonblocking daemon duty: at most one claim task, retry with bounded
-/// exponential backoff, and log changes in the named failure cause.
-/// FactoryDaemon and integration tests call this same pass.
+/// One inbound claim at a time, with independent outbox and split maintenance.
 pub struct PeerMailboxPoller {
-    runtime: std::sync::Arc<PeerMailboxRuntime>,
+    runtime: Arc<PeerMailboxRuntime>,
+    stop: Arc<AtomicBool>,
     next_poll: Instant,
-    task: Option<tokio::task::JoinHandle<DeliveryReport>>,
+    task: Option<(Instant, oneshot::Receiver<(DeliveryReport, bool)>)>,
+    next_maintenance: Instant,
+    maintenance: Option<tokio::task::JoinHandle<()>>,
     failures: u32,
     last_error: String,
     last_warning: String,
@@ -267,73 +338,120 @@ pub struct PeerMailboxPoller {
 
 impl PeerMailboxPoller {
     pub fn new(root: &Path, session: &str) -> Self {
+        let now = Instant::now();
         Self {
-            runtime: std::sync::Arc::new(
-                PeerMailboxRuntime::start(root, session).expect("runtime always exists"),
-            ),
-            next_poll: Instant::now(),
+            runtime: Arc::new(PeerMailboxRuntime::start(root, session).expect("runtime always exists")),
+            stop: Arc::new(AtomicBool::new(false)),
+            next_poll: now,
             task: None,
+            next_maintenance: now,
+            maintenance: None,
             failures: 0,
             last_error: String::new(),
             last_warning: String::new(),
         }
     }
-    pub async fn poll(&mut self, now: Instant) -> Option<DeliveryReport> {
-        if self
-            .task
-            .as_ref()
-            .is_some_and(tokio::task::JoinHandle::is_finished)
+
+    pub fn poll(&mut self, now: Instant) -> Option<DeliveryReport> {
+        if now >= self.next_maintenance
+            && self.maintenance.as_ref().is_none_or(tokio::task::JoinHandle::is_finished)
         {
-            let report = self
-                .task
-                .take()
-                .expect("finished task")
-                .await
-                .unwrap_or_else(|e| DeliveryReport {
-                    errors: vec![format!("mailbox poll task failed: {e}")],
-                    ..Default::default()
-                });
-            let error = report.errors.join("; ");
-            let delay = if error.is_empty() {
-                self.failures = 0;
-                POLL_INTERVAL
-            } else {
-                self.failures = self.failures.saturating_add(1);
-                Duration::from_secs((5u64 << self.failures.saturating_sub(1).min(3)).min(30))
-            };
-            let delay = delay
-                .max(report.retry_after.unwrap_or_default())
-                .min(super::super::rate_limit::MAX_RETRY_AFTER);
-            if error != self.last_error {
-                if error.is_empty() {
-                    tracing::info!("peer mailbox receiving");
-                } else {
-                    tracing::warn!(cause=%error,"peer mailbox not receiving; retrying with backoff");
+            let runtime = Arc::clone(&self.runtime);
+            self.maintenance = Some(tokio::task::spawn_blocking(move || {
+                for error in runtime.maintain() {
+                    tracing::warn!(%error, "peer mailbox maintenance will retry");
                 }
-                self.last_error = error;
-            }
-            let warning = report.warnings.join("; ");
-            if warning != self.last_warning {
-                if !warning.is_empty() {
-                    tracing::warn!(cause=%warning, "peer mailbox receiving with recovery warning");
-                }
-                self.last_warning = warning;
-            }
-            self.runtime.record_health(
-                report.errors.is_empty(),
-                &report.errors.join("; "),
-                &report.warnings,
-                (!report.errors.is_empty()).then_some(delay),
-            );
-            self.next_poll = now + delay;
-            return Some(report);
+            }));
+            self.next_maintenance = now + POLL_INTERVAL;
         }
-        if self.task.is_none() && now >= self.next_poll {
-            let runtime = std::sync::Arc::clone(&self.runtime);
-            // The poller publishes once, after adding its retry/backoff deadline.
-            self.task = Some(tokio::task::spawn_blocking(move || runtime.tick_inner()));
+        if let Some((started, result)) = self.task.as_mut() {
+            use oneshot::error::TryRecvError;
+            let (report, supported) = match result.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Closed) => (DeliveryReport {
+                    errors: vec!["mailbox poll thread stopped before reporting".into()],
+                    ..Default::default()
+                }, false),
+            };
+            let started = *started;
+            self.task = None;
+            return Some(self.finish(now, started, report, supported));
+        }
+        if now < self.next_poll {
+            return None;
+        }
+        let runtime = Arc::clone(&self.runtime);
+        let stop = Arc::clone(&self.stop);
+        let (send, receive) = oneshot::channel();
+        // The synchronous HTTP request may outlast this daemon. Tokio joins
+        // its blocking pool on shutdown, so put the bounded wait on its own
+        // thread and check the stop flag before consuming returned leases.
+        match std::thread::Builder::new().name("peer-mailbox-claim".into()).spawn(move || {
+            let _ = send.send(runtime.receive(Some(&stop)));
+        }) {
+            Ok(_) => self.task = Some((now, receive)),
+            Err(error) => return Some(self.finish(now, now, DeliveryReport {
+                errors: vec![format!("could not start mailbox poll thread: {error}")],
+                ..Default::default()
+            }, false)),
         }
         None
+    }
+
+    fn finish(
+        &mut self,
+        now: Instant,
+        started: Instant,
+        report: DeliveryReport,
+        supported: bool,
+    ) -> DeliveryReport {
+        let error = report.errors.join("; ");
+        let delay = if error.is_empty() {
+            self.failures = 0;
+            if !supported {
+                POLL_INTERVAL
+            } else if report.delivered + report.duplicates + report.rejected > 0 {
+                Duration::ZERO
+            } else {
+                // A normal 25s empty wait can rearm immediately. Even a server
+                // that returns supported empty claims instantly gets at most
+                // the old idle request rate.
+                POLL_INTERVAL.saturating_sub(now.saturating_duration_since(started))
+            }
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            Duration::from_secs((5u64 << self.failures.saturating_sub(1).min(3)).min(30))
+        };
+        let delay = delay
+            .max(report.retry_after.unwrap_or_default())
+            .min(super::super::rate_limit::MAX_RETRY_AFTER);
+        if error != self.last_error {
+            if error.is_empty() {
+                tracing::info!("peer mailbox receiving");
+            } else {
+                tracing::warn!(cause=%error,"peer mailbox not receiving; retrying with backoff");
+            }
+            self.last_error = error.clone();
+        }
+        let warning = report.warnings.join("; ");
+        if warning != self.last_warning {
+            if !warning.is_empty() {
+                tracing::warn!(cause=%warning, "peer mailbox receiving with recovery warning");
+            }
+            self.last_warning = warning;
+        }
+        self.runtime.record_health(
+            error.is_empty(), &error, &report.warnings, (!error.is_empty()).then_some(delay),
+        );
+        self.next_poll = now + delay;
+        report
+    }
+}
+
+impl Drop for PeerMailboxPoller {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 

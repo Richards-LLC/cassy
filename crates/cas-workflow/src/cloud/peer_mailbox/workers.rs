@@ -31,7 +31,12 @@ impl WorkerDirectory {
         let mut supervisors = peers::repo_peers(&agents, &repo, &aliases, None, now);
         peers::mark_own(&mut supervisors, Some(&owner));
         supervisors.retain(|s| s.own == Some(true));
-        let workers = peers_detail::live_peer_workers(&supervisors, &agents, &aliases, now)
+        // G-113: an ended owner's train workers stay reachable through the
+        // slot successor that adopted their train.
+        let mut ended = peers::repo_ended_peers(&agents, &repo, &aliases, None, now);
+        ended.retain(|old| supervisors.iter().any(|new| crate::factory_session_scope::continues_owner(&agents, &old.agent_id, &new.agent_id, now)));
+        let roster = supervisors.iter().chain(&ended).cloned().collect::<Vec<_>>();
+        let workers = peers_detail::live_peer_workers(&roster, &agents, &aliases, now)
             .into_iter().filter(|worker| agents.iter().any(|a| a.id == worker.agent_id
                 && a.user_id.as_deref() == Some(owner.as_str()))).collect::<Vec<_>>();
         let locks = coordinator.list_active_locks().map_err(|e| e.to_string())?;
@@ -62,13 +67,16 @@ impl WorkerDirectory {
             let agent = agents.iter().find(|a| a.id == worker.agent_id).unwrap();
             let Some(train) = agent.metadata.get("train").and_then(|id| tasks.get(id).ok()) else { continue };
             let Some(owner) = train.epic_verification_owner.as_deref() else { continue };
+            let bound = worker.supervisor.agent_id.as_str();
             if train.is_terminal() || train.task_type != TaskType::Epic
-                || owner != worker.supervisor.agent_id
-                || agent.metadata.get("train_owner").map(String::as_str) != Some(owner)
-                || agent.metadata.get("train_owner_generation") != crate::factory_session_scope::train_owner_generation(&train).ok().as_ref()
+                || agent.metadata.get("train_owner").map(String::as_str) != Some(bound)
+                || agent.metadata.get("train_owner_generation") != Some(&crate::factory_session_scope::owner_generation(&train.id, bound))
             { continue; }
             let mut ids = BTreeSet::from([owner.to_string()]);
-            if let peers::SlotHolder::Successor { peer, .. } = peers::slot_holder(&supervisors, &worker.supervisor, !worker.supervisor.live) {
+            if owner != bound {
+                // Explicit adoption by the bound owner's own restart only.
+                if !crate::factory_session_scope::continues_owner(&agents, bound, owner, now) { continue; }
+            } else if let peers::SlotHolder::Successor { peer, .. } = peers::slot_holder(&supervisors, &worker.supervisor, !worker.supervisor.live) {
                 ids.insert(peer.agent_id.clone());
             }
             owners.insert(worker.agent_id.clone(), ids);

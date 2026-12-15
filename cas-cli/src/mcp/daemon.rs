@@ -2036,6 +2036,9 @@ impl EmbeddedDaemon {
                     let root = self.config.cas_root.clone();
                     tokio::task::spawn_blocking(move || {
                         crate::mcp::tools::service::close_continuation::recover(&root);
+                        for error in crate::cloud::peer_mailbox::train_parks::reseal_adopted(&root) {
+                            tracing::debug!(%error, "Train park re-seal deferred");
+                        }
                     });
                     // cas-1163: this process holds the credential to fulfill workers' requests.
                     let root = self.config.cas_root.clone();

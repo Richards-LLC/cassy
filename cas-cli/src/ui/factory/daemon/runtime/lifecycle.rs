@@ -1,6 +1,19 @@
 use crate::mcp::tools::core::task::lifecycle::supervisor_push::route_held_no_delivery_close;
 use crate::ui::factory::daemon::imports::*;
 
+impl FactoryDaemon {
+    /// Run the daemon main loop with TUI rendering.
+    pub async fn run(&mut self) -> anyhow::Result<()> {
+        #[cfg(unix)]
+        let _signals = super::super::process::shutdown_on_signals(Arc::clone(&self.shutdown))?;
+        crate::factory_build_memory::protect_interactive_memory();
+        // Backstop for every entry path: a gone client must not kill the
+        // daemon (cas-5918). The process entry points set it earlier.
+        crate::server_signals::ignore_sigpipe_for_server();
+        self.run_loop().await
+    }
+}
+
 /// The daemon's refresh tick: reminders and GitHub watcher results are
 /// handled at this cadence.
 pub(super) const DAEMON_REFRESH_INTERVAL: Duration = Duration::from_secs(2);

@@ -1,5 +1,5 @@
 use super::{DAEMON_REFRESH_INTERVAL, delivery_ci::persist_ci_watch_results};
-use crate::ui::factory::daemon::{imports::*, process, runtime};
+use crate::ui::factory::daemon::{imports::*, runtime};
 use std::future::poll_fn;
 use std::task::Poll;
 
@@ -247,14 +247,7 @@ impl FactoryDaemon {
         Arc::clone(&self.shutdown)
     }
 
-    /// Run the daemon main loop with TUI rendering
-    pub async fn run(&mut self) -> anyhow::Result<()> {
-        #[cfg(unix)]
-        let _signals = process::shutdown_on_signals(Arc::clone(&self.shutdown))?;
-        crate::factory_build_memory::protect_interactive_memory();
-        // Backstop for every entry path: a gone client must not kill the
-        // daemon (cas-5918). The process entry points set it earlier.
-        crate::server_signals::ignore_sigpipe_for_server();
+    pub(super) async fn run_loop(&mut self) -> anyhow::Result<()> {
         // GH #1363: daemon.log otherwise holds only stderr, so a healthy
         // session that spawned no worker left it empty.
         crate::ui::factory::record_daemon_lifecycle(

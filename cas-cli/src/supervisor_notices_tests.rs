@@ -50,7 +50,8 @@ fn cas_5c2c_review_orphan_resume_and_same_name_successor() {
 
 #[tokio::test]
 async fn remote_focus_conflict_uses_mailbox_and_operator_fallback() {
-    use crate::cloud::{CloudConfig, peer_claims::PeerHold};
+    use cas_project::cloud::CloudConfig;
+    use crate::cloud::peer_claims::PeerHold;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
         matchers::{method, path},
@@ -151,9 +152,7 @@ async fn remote_focus_conflict_uses_mailbox_and_operator_fallback() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].target, "operator");
     assert_eq!(rows[0].factory_session.as_deref(), Some("sender-session"));
-    let payload: crate::ui::factory::OperatorReplyPayload =
-        serde_json::from_str(&rows[0].prompt).unwrap();
-    assert_eq!(payload.schema_version, 2);
+    assert_eq!(Application.operator_schema(&rows[0].prompt).unwrap(), 2);
     assert!(rows[0].prompt.contains("cas-remote") && rows[0].prompt.contains("503"));
     // Renewing the same holder is still the same conflict episode.
     hold.expires_at = hold.expires_at.map(|at| at + chrono::Duration::minutes(1));
@@ -202,7 +201,7 @@ fn superseded_session_end_preserves_epic_ownership() {
     epic.task_type = TaskType::Epic;
     epic.epic_verification_owner = Some(agent.id.clone());
     tasks.add(&epic).unwrap();
-    crate::hooks::handlers::cleanup_agent_leases(&root, &agent.id);
+    Application.cleanup_agent_leases(&root, &agent.id);
     assert_eq!(
         tasks.get(&epic.id).unwrap().epic_verification_owner,
         epic.epic_verification_owner

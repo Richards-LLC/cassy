@@ -5,6 +5,14 @@ use std::path::Path;
 use cas_store::{AgentStore, NotificationPriority, QueueOrigin, SqliteAgentStore};
 use cas_types::{Agent, AgentRole};
 
+use crate::worker_lifecycle::Application;
+
+pub(crate) trait ContinuityHooks {
+    fn owned_by_project(&self, task: &cas_types::Task, root: &Path, project: &str) -> bool;
+    fn merge_guard(&self, root: &Path) -> impl Fn(&dyn cas_store::TaskStore, &cas_types::Task) -> bool;
+    fn review_path(&self, task: &cas_types::Task, repo: &Path) -> &'static str;
+}
+
 const SOURCE: &str = "supervisor-handoff";
 const RECOVERY_SOURCE: &str = "integrated-delivery-recovery";
 /// Prefix of the one-line pointer to an older unread handoff receipt.
@@ -22,11 +30,10 @@ const RECOVERY_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 /// recovery. This is an actionable list, not the bounded historical preview.
 /// Close remains the authority: startup never adopts, resolves or closes work.
 fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant) -> anyhow::Result<String> {
-    use crate::mcp::tools::core::task::{lifecycle::review_tier, task_owned_by_project};
     use cas_types::{TaskStatus, VerificationStatus};
-    let Some(project) = crate::cloud::resolve_canonical_id(root) else { return Ok(String::new()) };
+    let Some(project) = cas_project::cloud::resolve_canonical_id(root) else { return Ok(String::new()) };
     let tasks = crate::store::open_task_store(root)?;
-    let core = crate::mcp::CasCore::with_daemon(root.to_path_buf(), None, None);
+    let merge_allowed = Application.merge_guard(root);
     let verifications = crate::store::open_verification_store(root)?;
     let mut parked = tasks.list(Some(TaskStatus::AwaitingMerge))?;
     parked.sort_by(|a, b| a.id.cmp(&b.id));
@@ -34,7 +41,7 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
     let mut skipped = Vec::new();
     let mut unchecked = Vec::new();
     for task in parked {
-        if !task_owned_by_project(&task, root, Some(&project))
+        if !Application.owned_by_project(&task, root, &project)
             || task.deliverables.merge_conflicted
         {
             continue;
@@ -46,7 +53,7 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
         }
         let Ok((repo, target)) = crate::qa_batch::task_context(root, &task) else { continue };
         if crate::qa_batch::integration_state(&repo, anchor, &target) != Some(true)
-            || core.guard_direct_update_close_merge_state(tasks.as_ref(), &task, None).is_err()
+            || !merge_allowed(tasks.as_ref(), &task)
         {
             continue;
         }
@@ -73,11 +80,7 @@ fn integrated_recovery(root: &Path, agent_id: &str, deadline: std::time::Instant
         }) {
             continue;
         }
-        let review = match review_tier::tier_for_delivery(&task, &repo).map(|decision| decision.tier) {
-            Some(review_tier::VerificationTier::Mechanical) => "mechanical close gates",
-            Some(review_tier::VerificationTier::Adversarial) => "dedicated verifier and adversarial probe",
-            _ => "dedicated verifier",
-        };
+        let review = Application.review_path(&task, &repo);
         let hold = match dispatch.as_ref().map(|dispatch| dispatch.state) {
             _ if task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Override => "CI override; independent QA must be rechecked",
             Some(cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed | cas_types::VerificationDispatchState::TimedOut) => "expired verification request",

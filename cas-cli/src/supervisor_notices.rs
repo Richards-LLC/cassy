@@ -5,9 +5,22 @@ use std::path::Path;
 use cas_store::{NotificationPriority, NotifyIdempotentResult, QueueOrigin};
 use cas_types::{Agent, AgentRole, TaskType};
 
+use crate::worker_lifecycle::Application;
 use crate::store::{
     open_agent_store, open_prompt_queue_store, open_supervisor_queue_store, open_task_store,
 };
+
+pub(crate) trait NoticeHooks {
+    const GATE_HOLD_QUEUED: &'static str;
+    fn wake_daemon(&self, root: &Path);
+    fn operator_blocker(&self, message: &str, summary: &str) -> serde_json::Result<String>;
+    fn inherited_target(&self, epic: &cas_types::Task) -> Option<cas_types::WorkTarget>;
+
+    #[cfg(test)]
+    fn operator_schema(&self, prompt: &str) -> serde_json::Result<u32>;
+    #[cfg(test)]
+    fn cleanup_agent_leases(&self, root: &Path, agent: &str);
+}
 
 pub(crate) fn is_live(agent: &Agent) -> bool {
     agent.role == AgentRole::Supervisor
@@ -157,7 +170,7 @@ pub(crate) fn hold_continues_automatically(reason: &str) -> bool {
     matches!(
         reason,
         cas_types::CI_PENDING_RETRY_ARMED
-            | crate::mcp::tools::core::workflow::gate_hold::GATE_HOLD_QUEUED
+            | Application::GATE_HOLD_QUEUED
             | "candidate_preparation_pending"
             | "automatic_verifier_scheduled"
             | "verifier_replacement_scheduled"
@@ -237,7 +250,7 @@ fn enqueue_notice(
     // The ending owner may have no live daemon. Keep operator notices in the
     // durable project outbox until a connected daemon adopts its own session.
     if recipient.id == "operator" {
-        crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
+        Application.wake_daemon(root);
         return Ok(());
     }
     let body = format!(
@@ -254,7 +267,7 @@ fn enqueue_notice(
         Some(&QueueOrigin::Daemon),
     )?;
     sq.mark_prompt_delivered(id)?;
-    crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
+    Application.wake_daemon(root);
     Ok(())
 }
 
@@ -262,21 +275,7 @@ pub(crate) fn operator_prompt(
     message: &str,
     summary: &str,
 ) -> Result<String, crate::error::CasError> {
-    Ok(serde_json::to_string(
-        &crate::ui::factory::OperatorReplyPayload {
-            schema_version: 2,
-            reply_to: None,
-            message: message.to_string(),
-            summary: summary.to_string(),
-            device_id: "*".into(),
-            operator_label: None,
-            kind: crate::ui::factory::OperatorTurnKind::Blocker,
-            options: Vec::new(),
-            attachments: Vec::new(),
-            reply_to_session: None,
-            task_id: None,
-        },
-    )?)
+    Ok(Application.operator_blocker(message, summary)?)
 }
 
 /// Called by a daemon with a connected Commander, without network or discovery.
@@ -455,8 +454,7 @@ pub(crate) fn integration_overlap(
     focused: &cas_types::Task,
     session: &str,
 ) -> Result<(), crate::error::CasError> {
-    use crate::mcp::tools::core::task::repo_context::inherited_work_target_from_epic;
-    let Some(lane) = inherited_work_target_from_epic(focused) else {
+    let Some(lane) = Application.inherited_target(focused) else {
         return Ok(());
     };
     let agents = open_agent_store(root)?.list(None)?;
@@ -470,7 +468,7 @@ pub(crate) fn integration_overlap(
         .into_iter()
         .filter(|t| t.task_type == TaskType::Epic && !t.is_terminal() && t.id != focused.id)
     {
-        let Some(other_lane) = inherited_work_target_from_epic(&other) else {
+        let Some(other_lane) = Application.inherited_target(&other) else {
             continue;
         };
         let same_repo = lane.repo_selector == other_lane.repo_selector;
@@ -571,7 +569,7 @@ async fn remote_focus_conflict_delivery(
         if hold.live != Some(true) || hold.is_expired(chrono::Utc::now()) {
             return Err("remote focus holder is not confirmed live".into());
         }
-        let project = crate::cloud::resolve_canonical_id(&root_owned)
+        let project = cas_project::cloud::resolve_canonical_id(&root_owned)
             .ok_or("project identity unavailable")?;
         let mailbox = http_mailbox(&root_owned).ok_or("Cassy Cloud mailbox unavailable")?;
         let key = format!(

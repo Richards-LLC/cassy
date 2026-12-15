@@ -10,6 +10,8 @@
 
 use std::path::{Component, Path};
 
+use crate::worker_lifecycle::{Application, WorkerHooks};
+
 use cas_mux::worker_sandbox::{LaunchInputs, ProfileRoots, canonical_spelling, claude_sandbox_block};
 use cas_types::factory_claude::WorkerSandbox;
 use cas_types::{Agent, TaskStatus, TaskType};
@@ -168,7 +170,7 @@ pub(crate) fn relaunch_for_started_task(cas_root: &Path, worker: &Agent, task_id
     if spawns.has_pending_spawn(&worker.name, Some(session))? {
         return Ok(true);
     }
-    let spec = crate::mcp::tools::service::factory_ops::resolve_worker_relaunch_spec(worker)?;
+    let spec = Application.relaunch_spec(worker)?;
     spawns.enqueue_recycle(&worker.name, Some(&serde_json::to_string(&spec)?), Some(session))?;
     let _ = cas_factory::notify_daemon(cas_root);
     Ok(true)
@@ -189,6 +191,13 @@ pub(crate) fn refresh_worker_launch(cas_root: &Path, worker: &Agent, task_id: &s
             worker.name,
         )),
     }
+}
+
+#[cfg(test)]
+pub(crate) trait SandboxTestHooks {
+    fn spawn_spec_json(&self, cli: &str) -> Result<String, String>;
+    fn apply_worker_metadata(&self, worker: &mut Agent);
+    fn register_worker(&self, agents: &dyn cas_store::AgentStore, worker: &Agent) -> cas_store::Result<Agent>;
 }
 
 #[cfg(test)]

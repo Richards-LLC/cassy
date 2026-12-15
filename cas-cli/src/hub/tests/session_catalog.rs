@@ -206,7 +206,6 @@ async fn launch_profiles_follow_the_resolved_projects_account_policy() {
 #[test]
 fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() {
     use crate::store::{AgentStore, SqliteAgentStore, init_cas_dir};
-    use crate::ui::factory::{SessionInfo, create_metadata};
     use cas_types::{AgentRole, AgentStatus, AgentType};
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -223,7 +222,7 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     let session = SessionInfo {
         name: session_name.to_string(),
         // Exactly what every session file on a live machine carries: no workers.
-        metadata: create_metadata(
+        metadata: Application::create_metadata(
             session_name,
             std::process::id(),
             "supervisor-agent",
@@ -341,7 +340,7 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     init_cas_dir(empty_project.path()).unwrap();
     let empty = SessionInfo {
         name: "hub-roster-empty".to_string(),
-        metadata: create_metadata(
+        metadata: Application::create_metadata(
             "hub-roster-empty",
             std::process::id(),
             "supervisor-agent",
@@ -362,7 +361,7 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     // With no registry to read, the daemon roster is still better than nothing.
     let unreachable = SessionInfo {
         name: "hub-roster-fallback".to_string(),
-        metadata: create_metadata(
+        metadata: Application::create_metadata(
             "hub-roster-fallback",
             std::process::id(),
             "supervisor-agent",
@@ -484,7 +483,6 @@ async fn sessions_catalog_lists_live_supervisors_with_empty_rosters() {
 #[test]
 fn e335_catalog_passes_keep_listed_registries_open() {
     use crate::store::init_cas_dir;
-    use crate::ui::factory::{SessionInfo, create_metadata};
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = private_tempdir();
@@ -492,7 +490,7 @@ fn e335_catalog_passes_keep_listed_registries_open() {
     let session_name = "hub-pinned-registry";
     let session = SessionInfo {
         name: session_name.to_string(),
-        metadata: create_metadata(
+        metadata: Application::create_metadata(
             session_name,
             std::process::id(),
             "supervisor-agent",
@@ -570,7 +568,7 @@ async fn ended_dismissal_is_shared_durable_and_generation_bound() {
     let mut f = ops_fixture([Scope::SessionRead].into_iter().collect());
     let mut ended = fixture_session("ended-a");
     ended.started_at = Some("2026-10-31T10:00:00Z".into());
-    ended.ended = Some(crate::ui::factory::SessionEndOutcome {
+    ended.ended = Some(SessionEndOutcome {
         at: "2026-10-31T11:00:00Z".into(), reason: "prompt_input_exit".into(),
         workers_stopped: vec![], orphans: vec![], unverified: vec![],
         worker_states: vec![],
@@ -649,7 +647,7 @@ async fn launch_refuses_a_gateway_route_without_a_ready_hub_and_launches_nothing
     let mut scopes = control_scopes();
     scopes.insert(Scope::SessionLaunch);
     let fixture = ops_fixture(scopes);
-    let manager = crate::ui::factory::SessionManager::new();
+    let manager = Application::session_manager();
     for (routing, status, code) in [("gateway", StatusCode::UNPROCESSABLE_ENTITY, "gateway_unavailable"), ("sideways", StatusCode::BAD_REQUEST, "invalid_routing")] {
         let name = format!("gw-refused-{routing}");
         let (got, body) = fixture
@@ -777,23 +775,22 @@ async fn projects_list_live_session_folders_only_to_pairings_that_read_sessions_
 /// `git rev-parse`, several times per row, thousands of times a minute.
 #[test]
 fn idle_minute_of_catalog_and_status_reads_spawns_no_git() {
-    use crate::ui::factory::{SessionEndOutcome, SessionManager, create_metadata};
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let manager = SessionManager::new();
+    let manager = Application::session_manager();
     let mut live = Vec::new();
     for project in ["alpha", "beta"] {
         let dir = env.home().join(project);
         std::fs::create_dir_all(&dir).unwrap();
         assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
         crate::store::init_cas_dir(&dir).unwrap();
-        let ended = create_metadata(&format!("{project}-ended"), std::process::id(), "supervisor", &[], None, dir.to_str(), None);
+        let ended = Application::create_metadata(&format!("{project}-ended"), std::process::id(), "supervisor", &[], None, dir.to_str(), None);
         manager.save_metadata(&ended).unwrap();
         manager.record_ended(&ended.name, SessionEndOutcome {
             at: "2026-12-08T18:00:00Z".into(), reason: "prompt_input_exit".into(),
             workers_stopped: vec![], worker_states: vec![], orphans: vec![], unverified: vec![],
         }).unwrap();
         manager.remove_metadata(&ended.name).unwrap();
-        let session = create_metadata(&format!("{project}-live"), std::process::id(), "supervisor", &[], None, dir.to_str(), Some(4173));
+        let session = Application::create_metadata(&format!("{project}-live"), std::process::id(), "supervisor", &[], None, dir.to_str(), Some(4173));
         manager.save_metadata(&session).unwrap();
         live.push(session.name);
     }
@@ -831,7 +828,7 @@ fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
     crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
     let session = SessionInfo {
         name: "badge-session".into(),
-        metadata: crate::ui::factory::create_metadata("badge-session", std::process::id(), "lead", &[], None, project.path().to_str(), Some(4173)),
+        metadata: Application::create_metadata("badge-session", std::process::id(), "lead", &[], None, project.path().to_str(), Some(4173)),
         is_running: true, socket_exists: true,
     };
     let observed = ServerVersion { name: "lead".into(), role: AgentRole::Supervisor,

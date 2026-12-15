@@ -42,3 +42,50 @@ pub(crate) trait HubFactoryHooks {
     #[cfg(target_os = "linux")]
     fn remove_scope(scope: &Path);
 }
+
+#[cfg(test)]
+use super::factory_wire::{ProtocolCapability, SessionEndOutcome};
+
+#[cfg(test)]
+pub(crate) trait HubFactoryTestHooks: HubFactoryHooks {
+    fn daemon_capabilities() -> Vec<ProtocolCapability>;
+    fn mint_relay_token(root: &Path, session: &str) -> anyhow::Result<String>;
+    async fn accept_relay(
+        stream: tokio::net::TcpStream,
+        expected: Option<&str>,
+    ) -> Result<
+        (
+            tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+            bool,
+        ),
+        tokio_tungstenite::tungstenite::Error,
+    >;
+
+    fn session_manager() -> impl TestSessionManager;
+    fn metadata_path(name: &str) -> PathBuf;
+    fn worker_holds(name: &str) -> Option<std::collections::HashSet<String>>;
+    fn create_metadata(
+        name: &str,
+        pid: u32,
+        supervisor: &str,
+        workers: &[String],
+        epic: Option<&str>,
+        project: Option<&str>,
+        port: Option<u16>,
+    ) -> SessionMetadata;
+}
+
+/// Keep one registry handle across each fixture's writes and read-back checks.
+#[cfg(test)]
+pub(crate) trait TestSessionManager {
+    fn save_metadata(&self, metadata: &SessionMetadata) -> io::Result<()>;
+    fn save_daemon_metadata(
+        &self,
+        metadata: SessionMetadata,
+        root: &Path,
+    ) -> io::Result<SessionMetadata>;
+    fn record_ended(&self, name: &str, ended: SessionEndOutcome) -> io::Result<()>;
+    fn remove_metadata(&self, name: &str) -> io::Result<()>;
+    fn find_session(&self, name: Option<&str>) -> io::Result<Option<SessionInfo>>;
+    fn list_sessions_read_only(&self) -> io::Result<Vec<SessionInfo>>;
+}

@@ -71,7 +71,7 @@ fn operator_reply_relay_reaches_another_authenticated_device() {
         summary: "reply".into(),
         device_id: "phone".into(),
         operator_label: None,
-        kind: crate::ui::factory::OperatorTurnKind::Answer,
+        kind: crate::hub::factory_wire::OperatorTurnKind::Answer,
         options: Vec::new(),
         attachments: Vec::new(),
         notice: None,
@@ -316,7 +316,7 @@ async fn h1_real_daemon_connector_transforms_welcome_preserves_output_and_one_up
             vec![b"scrollback\n".to_vec()],
         )])),
         protocol_version: PROTOCOL_VERSION,
-        capabilities: daemon_capabilities(),
+        capabilities: Application::daemon_capabilities(),
         pane_bootstrap: vec![PaneBootstrap {
             pane_id: "worker-1".into(),
             epoch: 1_723_456_789_012,
@@ -710,7 +710,7 @@ fn hub_history_response_is_consumed_by_only_the_requesting_socket() {
 fn hub_history_response_summary_exposes_shape_without_turn_content() {
     let frame = serde_json::to_vec(&DaemonMessage::ConversationHistory {
         request_id: "history-2".into(),
-        messages: vec![crate::ui::factory::ConversationHistoryMessage {
+        messages: vec![crate::hub::factory_wire::ConversationHistoryMessage {
             client_ref: None,
             notification_id: 41,
             target: "supervisor".into(),
@@ -747,7 +747,7 @@ fn hub_history_response_summary_exposes_shape_without_turn_content() {
 /// spoofed labels (and even `operator_verified: true`) keeps none of them.
 #[test]
 fn hub_stamps_send_message_attribution_from_the_device_session_not_the_client() {
-    use crate::ui::factory::MessageAttribution;
+    use crate::hub::factory_wire::MessageAttribution;
     use std::collections::BTreeSet;
 
     let scopes: BTreeSet<Scope> = [Scope::PaneRead, Scope::MessageSend].into_iter().collect();

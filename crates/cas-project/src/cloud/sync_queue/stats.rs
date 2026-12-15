@@ -237,7 +237,9 @@ impl SyncQueue {
         let conn = self.conn.lock().unwrap();
         let queued = conn
             .prepare("SELECT created_at FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2")?
-            .query_map(params![entity_type.as_str(), entity_id], |row| row.get::<_, String>(0))?
+            .query_map(params![entity_type.as_str(), entity_id], |row| {
+                row.get::<_, String>(0)
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(queued
             .iter()

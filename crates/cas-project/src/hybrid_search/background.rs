@@ -143,7 +143,6 @@ impl BackgroundIndexer {
         // Index all entries with single commit
         let count = self.index.index_entries_batch_and_merge(entries)?;
 
-        // Acknowledge what was indexed; an entry edited since stays pending.
         store.mark_entries_indexed(entries)?;
 
         Ok(count)
@@ -314,7 +313,10 @@ mod tests {
         store.update(&future).expect("edit future");
 
         let indexer = BackgroundIndexer::in_memory().expect("indexer");
-        let one = IndexingConfig { batch_size: 1, max_per_run: 1 };
+        let one = IndexingConfig {
+            batch_size: 1,
+            max_per_run: 1,
+        };
         // Read for indexing, then a newer edit lands before the ack.
         let read = store.list_pending_index(1).expect("read pending");
         assert_eq!(read[0].id, "future");
@@ -328,7 +330,10 @@ mod tests {
             assert_eq!((pass.indexed, pass.errors.len()), (1, 0));
         }
         assert_eq!(indexer.pending_count(&store).expect("pending"), 0);
-        assert_eq!(indexer.process_pending(&store, &one).expect("idle").indexed, 0);
+        assert_eq!(
+            indexer.process_pending(&store, &one).expect("idle").indexed,
+            0
+        );
     }
 
     #[test]

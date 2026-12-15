@@ -510,3 +510,48 @@ async fn cas_e29c_missing_birth_legacy_collisions_use_distinct_stable_local_reco
         assert!(f.entries.list_archived().unwrap().is_empty());
     }
 }
+
+/// GH #2919: feedback keeps a memory's edit revision, so a pull dates the
+/// still-queued feedback by when it was queued. An older snapshot with a tied
+/// or missing revision cannot undo it; a newer snapshot still wins.
+#[tokio::test]
+async fn pull_keeps_queued_feedback_against_an_older_snapshot() {
+    let _env = TestEnvGuard::temp_home();
+    let now = Utc::now();
+    for (revision, remote_at, helpful) in [
+        (Some("3"), now - chrono::Duration::hours(1), 1),
+        (None, now - chrono::Duration::hours(1), 1),
+        (Some("3"), now + chrono::Duration::hours(1), 0),
+    ] {
+        let mut local = Entry::new("mem-feedback".into(), "reviewed memory".into());
+        local.created = Utc.with_ymd_and_hms(2026, 7, 21, 9, 0, 0).unwrap();
+        local.origin_project = Some(PROJECT.into());
+        let f = Fixture::new(false, &local, &local).await;
+        rusqlite::Connection::open(f.root.join("cas.db"))
+            .unwrap()
+            .execute(
+                "UPDATE entries SET updated_at = '2026-08-09T12:00:00+00:00' WHERE id = ?1",
+                [&local.id],
+            )
+            .unwrap();
+        let editing = SyncingEntryStore::new(f.entries.clone(), f.syncer.queue.clone());
+        let mut reviewed = editing.get(&local.id).unwrap();
+        reviewed.helpful_count += 1;
+        editing.update(&reviewed).unwrap();
+
+        let mut wire = serde_json::to_value(&local).unwrap();
+        wire["project_id"] = serde_json::json!(PROJECT);
+        wire["updated_at"] = serde_json::json!(remote_at.to_rfc3339());
+        if let Some(revision) = revision {
+            wire["revision"] = serde_json::json!(revision);
+        }
+        f.respond_wires(vec![wire], "2026-12-15T12:00:00Z").await;
+        let result = f.pull().unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            f.entries.get(&local.id).unwrap().helpful_count,
+            helpful,
+            "revision {revision:?}, remote updated at {remote_at}"
+        );
+    }
+}

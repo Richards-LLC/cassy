@@ -167,8 +167,6 @@ impl MarkdownStore {
             }
         }
 
-        // Newest first, equal times by id descending: directory order is
-        // arbitrary, and `recent` truncates this list.
         entries.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
         Ok(entries)
     }
@@ -662,7 +660,6 @@ mod tests {
         let store = MarkdownStore::open(temp.path()).unwrap();
         store.init().unwrap();
         let created = Utc::now();
-        // Written out of id order, so directory order cannot pass for id order.
         for id in ["mem-b", "mem-d", "mem-a", "mem-e", "mem-c"] {
             let mut entry = Entry::new(id.into(), format!("{id} body"));
             entry.created = created;
@@ -671,7 +668,11 @@ mod tests {
         let ranked = store.recent_ranked(3).unwrap();
         let ids: Vec<_> = ranked.iter().map(|(_, entry)| entry.id.as_str()).collect();
         assert_eq!(ids, ["mem-e", "mem-d", "mem-c"]);
-        assert!(ranked.iter().all(|(at, entry)| *at == created && entry.created == created));
+        assert!(
+            ranked
+                .iter()
+                .all(|(at, entry)| *at == created && entry.created == created)
+        );
     }
 
     #[test]

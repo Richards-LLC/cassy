@@ -4,6 +4,7 @@ use crate::cloud::syncer::task_fixtures::{
     decode_push_body, pull_team_fixtures_with_delivery, pull_team_task_fixtures,
 };
 use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, ConflictResolution, SyncQueue};
+use crate::store::TaskStore;
 use crate::types::{Task, TaskStatus};
 
 /// A receiver can append a note after an owner closed the same delivery.
@@ -788,7 +789,6 @@ fn parked_retarget_in_one_minute_survives_a_later_unrelated_note_cas_095a() {
 async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note, reopen_note};
     use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local};
-    use cas_store::AgentStore;
     use cas_types::{Agent, AgentRole, FactoryBranchStart, PortablePremergeApproval, WorkTarget, WorkerCompletionReceiptInput, WorkerDeliveryState};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{method, path}};
 

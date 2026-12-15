@@ -104,7 +104,7 @@ impl BoundedRepoProbe {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoundedRepoError {
+pub enum BoundedRepoError {
     TimedOut,
     CandidateLimit,
     Unavailable,

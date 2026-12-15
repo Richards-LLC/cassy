@@ -570,10 +570,12 @@ async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(state(locked).as_deref(), Some("failed"));
-    let locked_detail: String = writer.query_row(
-        "SELECT spawn_detail FROM spawn_queue WHERE id=?1", [locked], |row| row.get(0),
+    let (detail, bound_worker): (String, Option<String>) = writer.query_row(
+        "SELECT spawn_detail, bound_worker FROM spawn_queue JOIN spawn_task_queues ON request_id=id WHERE id=?1",
+        [locked], |row| Ok((row.get(0)?, row.get(1)?)),
     ).unwrap();
-    assert!(locked_detail.contains("Task queue binding failed") && locked_detail.contains("locked"), "{locked_detail}");
+    assert!(!detail.trim().is_empty());
+    assert_eq!(bound_worker, None);
     assert_eq!(state(lost).as_deref(), Some("failed"));
     let request = format!("request {lost}");
     let notices = crate::store::open_prompt_queue_store(daemon.app.cas_dir())

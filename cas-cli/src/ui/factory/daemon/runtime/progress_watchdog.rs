@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn unreadable_refusal_does_not_hide_other_work_cas_6583() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let mut owner = Agent::new_with_role("owner".into(), "supervisor".into(), AgentRole::Supervisor);
@@ -428,7 +428,7 @@ mod tests {
     #[tokio::test]
     async fn missing_delivery_wake_is_a_one_cycle_defect_cas_f16b() {
         const SESSION: &str = "unarmed-delivery-f16b";
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn configured_active_work_check_is_armed_then_retired_cas_4ba5() {
         const SESSION: &str = "active-check-4ba5";
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn dependency_wait_does_not_stall_cas_74d3() {
         const SESSION: &str = "dependency-wait-74d3";
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn held_worker_does_not_stall_cas_74d3() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         for by_id in [false, true] {
             let session = format!("held-worker-74d3-{by_id}");
             env.set("CAS_FACTORY_SESSION", &session);
@@ -665,7 +665,7 @@ mod tests {
     #[test]
     fn operator_blocked_epic_does_not_stall_cas_e239() {
         const SESSION: &str = "operator-blocked-epic-e239";
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let mut supervisor = Agent::new("supervisor-e239".into(), "supervisor".into());
@@ -734,7 +734,7 @@ mod tests {
     #[test]
     fn held_deliveries_and_release_commits_are_not_stalls_cas_e239() {
         const SESSION: &str = "held-release-e239";
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let git = |args: &[&str]| assert!(crate::bounded_process::Command::new("git").arg("-C").arg(temp.path())
@@ -781,7 +781,7 @@ mod tests {
     #[test]
     fn external_review_hold_quiets_a_parked_delivery_until_its_deadline_gh2278() {
         const SESSION: &str = "external-review-2278";
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let agents = crate::store::open_agent_store(&cas_dir).unwrap();
@@ -823,7 +823,7 @@ mod tests {
     #[test]
     fn only_locally_actionable_work_pages_cas_c1fb() {
         use cas_store::{EpicSplit, SplitDirection, SplitState};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = env.home().join("project");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
@@ -927,7 +927,7 @@ mod tests {
     #[tokio::test]
     async fn plain_close_parameter_error_does_not_hold_stall_escalation_cas_098dd() {
         const SESSION: &str = "bad-close-parameter-098dd";
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         env.set("CAS_ROOT", &root);
@@ -958,7 +958,7 @@ mod tests {
     #[tokio::test]
     async fn gate_refused_close_is_reported_without_a_stall_page_cas_098dd() {
         const SESSION: &str = "gate-refused-098dd";
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", SESSION);
         env.set("CAS_AGENT_ROLE", "supervisor");
         let repo = env.home().join("project");
@@ -1056,7 +1056,7 @@ mod tests {
     #[test]
     fn an_overnight_silent_live_peer_wakes_the_supervisor_at_n_and_pages_the_operator_at_2n_gh1500() {
         const SESSION: &str = "overnight-silent-peer";
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let agents = crate::store::open_agent_store(&cas_dir).unwrap();

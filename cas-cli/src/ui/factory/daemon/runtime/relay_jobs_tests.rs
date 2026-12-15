@@ -237,7 +237,7 @@ async fn disconnected_worker_mcp_relays_once_per_lost_channel_cas_3c8a1() {
     use crate::factory_tools_ready::{FRONT_PID_ENV, await_launch_listing, note_tools_listed};
     use std::process::Stdio;
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     let worker = relay_worker();
@@ -602,7 +602,7 @@ async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
         .status().unwrap().success());
     let trace = tempfile::tempdir().unwrap();
     let log = trace.path().join("git.log");
-    let mut env = crate::test_support::TestEnvGuard::new();
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("GIT_TRACE", &log);
     let mut daemon = daemon_on_lanes(&cas_dir);
     let (release, wait) = std::sync::mpsc::channel::<()>();
@@ -744,7 +744,7 @@ fn c4491f_unread_assignment_is_checked_before_it_is_delivered() {
 fn cas_b2da7_recovered_assignment_surfaces_at_turn_start() {
     use crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox;
     use cas_store::QueueOrigin;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "provision-test");
     env.set("CAS_AGENT_ROLE", "worker");
     env.set("CAS_AGENT_NAME", relay_worker());
@@ -1057,7 +1057,7 @@ fn persisted_epic(path: &std::path::Path) -> Option<String> {
 #[test]
 fn c5e72_epic_focus_change_writes_nothing_on_the_loop() {
     let home = tempfile::tempdir().unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let (mut daemon, path) = daemon_with_session_metadata(&cas_dir, "focus-off-loop");
@@ -1088,7 +1088,7 @@ fn c5e72_epic_focus_change_writes_nothing_on_the_loop() {
 fn c5e72_rapid_focus_changes_persist_the_last() {
     use crate::ui::factory::director::DirectorEvent;
     let home = tempfile::tempdir().unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let (mut daemon, path) = daemon_with_session_metadata(&cas_dir, "focus-last-wins");
@@ -1126,7 +1126,7 @@ fn c5e72_rapid_focus_changes_persist_the_last() {
 #[test]
 fn c5e72_removed_worker_hold_clears_off_the_loop() {
     let home = tempfile::tempdir().unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let (mut daemon, path) = daemon_with_session_metadata(&cas_dir, "hold-off-loop");
@@ -1185,7 +1185,7 @@ async fn cas_26c8_a_retrying_group_does_not_hold_back_a_later_death() {
 #[test]
 fn c54a2_focus_change_just_before_shutdown_persists() {
     let home = tempfile::tempdir().unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let (mut daemon, path) = daemon_with_session_metadata(&cas_dir, "focus-at-shutdown");
@@ -1854,7 +1854,7 @@ async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
         panic!("the requester must be killed during its retry");
     }
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     // The production GUI socket lives under HOME. Keep its spelling within
     // macOS's Unix socket path limit even under the capped runner's TMPDIR.
     let socket_home = crate::test_paths::short_socket_tempdir();

@@ -8,7 +8,7 @@ fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
         LifecyclePushResult, LifecycleTransition, emit_task_lifecycle_transition,
     };
     let home = tempfile::TempDir::new().unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[
+    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
         ("HOME", Some(home.path().to_str().unwrap())),
         ("CAS_FACTORY_SESSION", None),
     ]);
@@ -76,7 +76,7 @@ fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
 #[test]
 fn ct2_p3_dead_owner_notice_rerouted() {
     let _env =
-        crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "ended-session")]);
+        crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "ended-session")]);
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let agents = open_agent_store(&root).unwrap();
@@ -183,7 +183,7 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
         LifecycleTransition, drain_lifecycle_outbox_with_agents, emit_task_lifecycle_transition,
     };
     let _env =
-        crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "old-session")]);
+        crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "old-session")]);
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let agents = open_agent_store(&root).unwrap();

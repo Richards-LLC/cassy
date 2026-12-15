@@ -889,7 +889,7 @@ mod verifier_tests {
             VERIFIER_FACTORY_REQUEST_TIMEOUT, VERIFIER_FACTORY_STORE_BUDGET,
         };
         assert!(VERIFIER_FACTORY_STORE_BUDGET < VERIFIER_FACTORY_REQUEST_TIMEOUT);
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let mut daemon = super::super::provisioning_tests::daemon(&root);

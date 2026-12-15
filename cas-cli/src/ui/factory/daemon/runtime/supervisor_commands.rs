@@ -1504,7 +1504,7 @@ mod tests {
     async fn queued_command_survives_daemon_restart_and_is_typed_once_cas_7d2d() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
         if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::queued_command_survives_daemon_restart_and_is_typed_once_cas_7d2d") { return; }
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         fn restart(mut daemon: FactoryDaemon) -> FactoryDaemon {
             let root = daemon.app.cas_dir().to_path_buf();
             let name = daemon.app.supervisor_name().to_owned();
@@ -1820,7 +1820,7 @@ mod tests {
     async fn an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
         if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it") { return; }
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
         let name = daemon.app.supervisor_name().to_owned();
         let owner: Owner = ("device-a".into(), "reload".into());

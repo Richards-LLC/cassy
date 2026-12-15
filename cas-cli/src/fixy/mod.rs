@@ -15,13 +15,14 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde_json::{Map, Value, json};
 
-pub use crate::config::meta::values::fixy_base_url as base_url;
+pub use cas_runtime::config::meta::values::fixy_base_url as base_url;
 pub use client::{DEFAULT_BASE_URL, Download, FixyClient, FixyError, Item, Me, Project, Workspace, WorkspaceStatus};
 pub use resource::{Child, Created, ItemRef, create_item, edit_item, mime_of, move_item, record_id, replace, resolve, show_item, upload};
 pub use sync::{Mapping, SyncReport, resolve_mapping, sync};
 pub use writeback::{PushReport, after_task_change, push, queue_report};
 
-use crate::config::Config;
+use crate::theme::ops::{Host, ThemeFixyHost};
+use cas_runtime::config::Config;
 
 pub const KEY_NAME: &str = "FIXY_API_KEY";
 
@@ -65,7 +66,7 @@ fn read_key(path: &Path) -> anyhow::Result<String> {
 
 /// A client using the saved key.
 pub fn client(cas_dir: &Path, config: &Config) -> anyhow::Result<FixyClient> {
-    let path = crate::hub::find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)?
+    let path = Host::find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)?
         .context("no Fixy key is saved; run `cas fixy connect`")?;
     FixyClient::new(&base_url(config), &read_key(&path)?)
 }
@@ -82,7 +83,7 @@ pub struct Connection {
 /// `enter` returns and save it where Commander saves this project's
 /// secrets; a key Fixy refuses is never saved.
 pub fn connect(cas_dir: &Path, config: &Config, enter: impl FnOnce() -> anyhow::Result<String>) -> anyhow::Result<Connection> {
-    if let Some(key_path) = crate::hub::find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)? {
+    if let Some(key_path) = Host::find_saved_secret(cas_dir, project_dir(cas_dir), KEY_NAME)? {
         let me = FixyClient::new(&base_url(config), &read_key(&key_path)?)?
             .me()
             .with_context(|| format!("checking the key saved in {}", key_path.display()))?;
@@ -92,7 +93,7 @@ pub fn connect(cas_dir: &Path, config: &Config, enter: impl FnOnce() -> anyhow::
     let key = key.trim();
     anyhow::ensure!(!key.is_empty(), "no key entered");
     let me = FixyClient::new(&base_url(config), key)?.me().context("checking the key; nothing saved")?;
-    let key_path = crate::hub::save_secret(cas_dir, project_dir(cas_dir), KEY_NAME, key)?;
+    let key_path = Host::save_secret(cas_dir, project_dir(cas_dir), KEY_NAME, key)?;
     Ok(Connection { me, key_path, saved: true })
 }
 

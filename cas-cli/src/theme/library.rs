@@ -13,7 +13,7 @@ use crate::artifacts::{
         cloud::{ArtifactDigest, ArtifactUploadClient, UploadFailure, UploadStep},
     slack::safe_url,
 };
-use crate::cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
+use cas_cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 
 use super::{Background, Refusal, RefusalCode, Solved, ThemeSpec, css, solver};
 use super::store::autosave::is_staging_name;
@@ -549,7 +549,7 @@ pub(super) fn decode_for<T: DeserializeOwned>(
 ) -> Result<T, Refusal> {
     let response = result.map_err(|error| match error {
         ureq::Error::Status(400, _) => Refusal::new(RefusalCode::OutOfBounds, format!("Cloud rejected the {resource} library request; check the name, description, spec and machine label")),
-        ureq::Error::Status(401, _) => unavailable(crate::cloud::auth::EXPIRED_MESSAGE),
+        ureq::Error::Status(401, _) => unavailable(cas_cloud::auth::EXPIRED_MESSAGE),
         ureq::Error::Status(403, _) => unavailable(format!("this Cloud account cannot access the team's {resource} library (HTTP 403)")),
         ureq::Error::Status(404, _) => Refusal::new(RefusalCode::LibraryNotFound, format!("Cloud could not find this entry in the team's {resource} library")),
         ureq::Error::Status(409, _) => Refusal::new(RefusalCode::LibraryNameTaken, format!("a saved {resource} already uses that name")),
@@ -565,14 +565,18 @@ pub(super) fn decode_for<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::{CasCore, CasService};
     use crate::test_env_guard::TestEnvGuard;
-    use crate::theme::{capture::Shots, ops::Themes, store::Author};
+    use crate::theme::ops::{Host, ThemeFixyTestHost, Themes};
+    use crate::theme::{capture::Shots, store::Author};
     use base64::Engine;
     use rmcp::handler::server::wrapper::Parameters;
     use std::{collections::BTreeMap, sync::Mutex};
     use wiremock::matchers::{body_bytes, body_json, header, method, path, path_regex};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    type CasCore = <Host as ThemeFixyTestHost>::CasCore;
+    type CasService = <Host as ThemeFixyTestHost>::CasService;
+    type HubRuntimePaths = <Host as ThemeFixyTestHost>::HubRuntimePaths;
 
     #[tokio::test]
     async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
@@ -1088,7 +1092,7 @@ mod tests {
         agent.role = crate::types::AgentRole::Standard;
         agent_store.update(&agent).unwrap();
         let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
-        let hub = crate::hub::HubRuntimePaths::for_home(env.home());
+        let hub = HubRuntimePaths::for_home(env.home());
         let target_root = hub.root().to_owned();
         let store = ThemeStore::new(&target_root);
         let endpoint_for_preview = endpoint.clone();

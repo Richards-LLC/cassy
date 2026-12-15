@@ -22,6 +22,40 @@ use super::{
     ThemeSpec, colourways, contrast, default_colourway, solve, surface,
 };
 
+/// Application services used by themes and Fixy, bound at compile time by the CLI.
+pub(crate) struct Host;
+
+pub(crate) trait ThemeFixyHost {
+    fn find_saved_secret(cas_dir: &Path, project: &Path, name: &str) -> anyhow::Result<Option<PathBuf>>;
+    fn save_secret(cas_dir: &Path, project: &Path, name: &str, value: &str) -> anyhow::Result<PathBuf>;
+    fn default_hub_root() -> anyhow::Result<PathBuf>;
+    fn hub_running(root: &Path) -> bool;
+    fn paired_browsers(root: &Path, now: DateTime<Utc>) -> Option<usize>;
+    fn machine_id(root: &Path) -> anyhow::Result<String>;
+    fn commander_capture_asset(name: &str) -> Option<(&'static [u8], &'static str)>;
+    fn scene_wrapper() -> String;
+    fn scene_wrapper_csp(frame_ancestor: &str) -> String;
+    fn scene_csp(frame_ancestor: &str) -> String;
+}
+
+/// Keep integration tests on the real MCP and command paths.
+#[cfg(test)]
+pub(crate) trait ThemeFixyTestHost {
+    type CasCore;
+    type CasService;
+    type IdRequest;
+    type TaskCloseRequest;
+    type FixyCommands;
+    type HubRuntimePaths;
+
+    fn run_fixy(
+        command: &Self::FixyCommands,
+        cas_root: &Path,
+        json: bool,
+        confirm: &dyn Fn(&str) -> anyhow::Result<bool>,
+    ) -> anyhow::Result<()>;
+}
+
 /// A preview is good for this long, then `set` wants a fresh one.
 pub fn preview_ttl() -> Duration {
     Duration::minutes(30)
@@ -139,8 +173,7 @@ impl Themes {
 
     /// This user's machine hub: `~/.cas/hub`.
     pub fn for_user() -> Result<Self, Refusal> {
-        let paths = crate::hub::HubRuntimePaths::default_for_user().map_err(unwritable)?;
-        Ok(Self::new(paths.root()))
+        Ok(Self::new(&Host::default_hub_root().map_err(unwritable)?))
     }
 
     pub(crate) fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
@@ -424,7 +457,7 @@ impl Themes {
         // repainted, is not known here, so neither is claimed.
         applied["applied"] = json!({
             "hubs_written": 1,
-            "browsers_paired": crate::hub::paired_browsers(&self.hub_root, now),
+            "browsers_paired": Host::paired_browsers(&self.hub_root, now),
         });
         if let Some(captured) = captured {
             applied["seen_captures"] = json!(captured);
@@ -532,7 +565,7 @@ impl Themes {
     }
 
     fn hub_running(&self) -> bool {
-        !crate::hub::HubRuntimePaths::new(&self.hub_root).lock_holders().is_empty()
+        Host::hub_running(&self.hub_root)
     }
 }
 

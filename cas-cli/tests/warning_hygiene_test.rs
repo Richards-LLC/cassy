@@ -1,4 +1,10 @@
-//! Source-level regression checks for platform and test-crate warning hygiene.
+//! Regression checks for platform and test-crate build boundaries.
+
+#[test]
+fn runtime_safeguards_stay_enabled_with_test_support() {
+    // Cargo enables cas-runtime's test-support feature through cas's dev-dependencies.
+    assert!(!cas::in_unit_test_process());
+}
 
 fn assert_preceded_by(source: &str, item: &str, attribute: &str) {
     let item_offset = source

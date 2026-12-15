@@ -23,6 +23,26 @@ compile_error!(
      `panic = \"abort\"` from the build profile."
 );
 
+pub use cas_runtime::in_unit_test_process;
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod unit_test_process {
+    // The loader calls this before the test harness starts any test threads.
+    #[used]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+    static INIT: extern "C" fn() = mark_unit_test_process;
+
+    extern "C" fn mark_unit_test_process() {
+        cas_runtime::mark_unit_test_process();
+    }
+
+    #[test]
+    fn runtime_recognizes_cas_unit_test_process() {
+        assert!(cas_runtime::in_unit_test_process());
+    }
+}
+
 /// Wire the library's PTY launches into the CLI process's footprint counter.
 #[doc(hidden)]
 pub fn init_process_accounting() {

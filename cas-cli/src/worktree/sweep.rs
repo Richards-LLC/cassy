@@ -20,6 +20,8 @@ use tracing::{debug, warn};
 
 use crate::worktree::{ExternalSymlink, scan_project_node_modules_symlinks_into};
 
+use super::integration;
+
 pub mod opportunistic;
 
 /// Options controlling what the sweep is allowed to do.
@@ -305,8 +307,7 @@ pub(crate) fn live_owner(agents: &[Agent], worktree_path: &Path) -> Option<Strin
                     .metadata
                     .get("clone_path")
                     .is_some_and(|recorded| same_dir(Path::new(recorded), worktree_path));
-            owns && crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent)
-                .is_live()
+            owns && integration::supervision_is_live(agent)
         })
         .map(|agent| agent.name.clone())
 }
@@ -514,11 +515,7 @@ fn branch_exists(repo_root: &Path, reference: &str) -> bool {
 
 fn remove_worktree_forced(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()> {
     remove_worktree_dir_forced(repo_root, worktree_path)?;
-    // cas-8256: a removed worktree's code-index copy goes with it.
-    crate::daemon::canonical_code_index::purge_removed_worktree_code_index(
-        repo_root,
-        worktree_path,
-    );
+    integration::after_worktree_removed(repo_root, worktree_path);
     Ok(())
 }
 

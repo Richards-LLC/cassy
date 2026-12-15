@@ -1,7 +1,7 @@
 //! Legacy memory collisions through both real HTTP pull routes (cas-25eb1).
 use super::*;
 use crate::store::*;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use crate::types::Entry;
 use chrono::{TimeZone, Utc};
 use wiremock::matchers::{method, path};

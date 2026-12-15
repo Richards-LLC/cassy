@@ -28,12 +28,12 @@ pub(crate) struct Fixture {
     remote: tempfile::TempDir,
     pub(crate) app: FactoryApp,
     pub(crate) event: DirectorEvent,
-    pub(crate) _env: crate::test_support::TestEnvGuard,
+    pub(crate) _env: crate::test_env_guard::TestEnvGuard,
 }
 
 impl Fixture {
     pub(crate) fn new() -> Self {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = tempfile::tempdir().unwrap();
         let remote = tempfile::tempdir().unwrap();
         git(remote.path(), &["init", "-q", "--bare"]);
@@ -1781,7 +1781,7 @@ fn cas_d49a_merged_delivery_with_exited_job_wakes_once_across_lost_reads_and_res
 /// including when no required checks exist.
 #[test]
 fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);

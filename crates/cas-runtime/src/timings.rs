@@ -125,7 +125,7 @@ impl Mark {
 }
 
 fn global_path() -> Option<PathBuf> {
-    if cfg!(any(test, feature = "test-support")) {
+    if crate::in_unit_test_process() {
         return None;
     }
     dirs::home_dir().map(|home| home.join(".cas").join(FILE))

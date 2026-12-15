@@ -257,7 +257,7 @@ fn walk(dir: &Path, depth: usize, max: usize, out: &mut Vec<PathBuf>) {
 mod tests {
     use super::*;
     use crate::store::known_repos::ensure_host_schema;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     #[test]
     fn list_tracked_flags_healthy_correctly() {

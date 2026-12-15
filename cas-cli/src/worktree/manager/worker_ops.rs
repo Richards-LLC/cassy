@@ -6,6 +6,7 @@ use crate::worktree::external_symlinks::{
     ExternalSymlink, scan_external_symlinks_into, scan_project_node_modules_symlinks_into,
 };
 use crate::worktree::git::{GitError, GitOperations, RescuedWork};
+use crate::worktree::integration;
 use crate::worktree::manager::{
     WorktreeError, WorktreeManager, WorktreeResult, provision_worker_project_config,
 };
@@ -539,10 +540,7 @@ pub fn remove_worker_worktree_io(
     let worktree = &plan.worktree;
     let git = GitOperations::new(plan.repo_root.clone());
     if worktree.path.exists() {
-        crate::ui::factory::server_registry::ensure_worktree_unused_by_shared_servers(
-            cas_root,
-            &worktree.path,
-        )?;
+        integration::ensure_worktree_unused_by_shared_servers(cas_root, &worktree.path)?;
         // cas-df97: live external symlinks block regardless of dirty
         // state — this is the actual production path
         // (finalize_worker_worktree) that the reported incident went

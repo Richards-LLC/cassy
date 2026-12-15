@@ -1,4 +1,5 @@
 use crate::hooks::handlers::*;
+use crate::hooks::integration;
 
 pub(crate) fn detect_significant_activity(
     tool_name: &str,
@@ -398,7 +399,7 @@ pub(crate) fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
             && let Some(session) = holder.factory_session.as_deref()
             && (spawn_queue.as_ref().is_some_and(|queue| {
                 queue.has_pending_spawn(&holder.name, Some(session)).unwrap_or(true)
-            }) || crate::mcp::tools::service::agent_liveness::has_live_agent_named(
+            }) || integration::has_live_agent_named(
                 agents.iter().filter(|agent| agent.factory_session.as_deref() == Some(session)),
                 &holder.name,
             ))

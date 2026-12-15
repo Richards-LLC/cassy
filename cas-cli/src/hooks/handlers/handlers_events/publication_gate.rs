@@ -9,10 +9,13 @@
 //! open verification-type tasks. An operator's `PUBLICATION OVERRIDE:` note on
 //! the epic, recorded within the last few hours, lets one through, and each use
 //! is logged back onto the epic.
+
 use std::path::Path;
 
 use cas_types::{Task, TaskType};
 use serde_json::Value;
+
+use crate::hooks::integration;
 
 /// How long a recorded `PUBLICATION OVERRIDE:` note authorizes posting.
 const OVERRIDE_WINDOW_HOURS: i64 = 6;
@@ -284,7 +287,7 @@ fn post_release_denial(posts: &[Value], root: &Path, accepted_override_codes: &m
             continue;
         }
         let epic = explicit_epic(&post, store.as_ref())
-            .or_else(crate::ui::factory::preferred_epic_id_from_session_metadata);
+            .or_else(integration::preferred_epic_id_from_session_metadata);
         let Some(epic) = epic.and_then(|id| store.get(&id).ok()) else {
             return Some("RELEASE NOTES BLOCKED (post_release_pending): name epic_id (or task_id) so Cassy can check its post-release receipt.".into());
         };

@@ -1,5 +1,13 @@
 use crate::hooks::handlers::session_budget::{DegradationPriority, SessionContextAssembler};
 use crate::hooks::handlers::*;
+use crate::hooks::integration;
+
+mod session_analysis;
+mod worktree_assertion;
+
+pub use session_analysis::generate_session_title_sync;
+pub(crate) use session_analysis::{extract_learnings_sync, generate_session_summary_sync};
+use worktree_assertion::build_worker_worktree_assertion;
 
 /// The banner is authored against the canonical `mcp__cas__` prefix and then
 /// remapped to the reader's own harness prefix (cas-dc1b, M36). It is added
@@ -101,7 +109,7 @@ pub fn handle_session_start(
 
         // Capture disagreement before re-registration repairs it so a
         // supervisor does not begin factory work with a silently broken row.
-        let configured_role = crate::mcp::daemon::parse_agent_role_hint(agent_role.as_deref());
+        let configured_role = integration::parse_agent_role_hint(agent_role.as_deref());
         let registered_role = stores
             .agents()
             .and_then(|store| store.get(&input.session_id).ok())
@@ -115,7 +123,7 @@ pub fn handle_session_start(
         // Helper to register agent directly in database
         let register_directly = |stores: &mut HookStores| {
             if let Some(agent_store) = stores.agents() {
-                match crate::mcp::daemon::register_session_start_agent(
+                match integration::register_session_start_agent(
                     cas_root,
                     agent_store.as_ref(),
                     &input.session_id,
@@ -141,7 +149,7 @@ pub fn handle_session_start(
         register_directly(&mut stores);
         crate::agent_model::record_hook(cas_root, "SessionStart", input);
         {
-            use crate::mcp::socket::{DaemonEvent, send_event};
+            use crate::hooks::integration::{DaemonEvent, send_event};
             let event = DaemonEvent::SessionStart {
                 session_id: input.session_id.clone(),
                 agent_name: agent_name.clone(),
@@ -328,7 +336,7 @@ pub fn handle_session_start(
     }
 
     // gate[N-63 notice]: Configured Slack channels
-    if let Some(channels) = crate::cli::session_start_channels(cas_root, chrono::Utc::now()) {
+    if let Some(channels) = integration::session_start_channels(cas_root, chrono::Utc::now()) {
         assembler.append_degradable_with_priority(
             "Configured Slack channels",
             channels.clone(),
@@ -1598,8 +1606,7 @@ fn working_tree_skill_fingerprint(cas_root: &Path) -> Option<String> {
 /// 1. `config.integrations.session_start_warn == true` (project-level
 ///    `.cas/config.toml`; the spec scopes the flag to project config).
 /// 2. The repo root resolves (cas_root parent).
-/// 3. At least one platform's [`crate::cli::integrate::types::VerifyReport`]
-///    returns `has_stale() == true`.
+/// 3. At least one platform reports stale integration data.
 ///
 /// `McpUnreachable` and `not_configured` are deliberately silent here: they
 /// aren't actionable enough to displace the codemap freshness banner that
@@ -1622,8 +1629,7 @@ pub(crate) fn build_integrations_session_start_banner(
         return None;
     }
     let repo_root = cas_root.parent()?;
-    let reports = crate::cli::integrate::doctor::collect_reports(repo_root);
-    let body = crate::cli::integrate::doctor::session_start_banner_text(&reports, true)?;
+    let body = integration::integrations_banner_text(repo_root)?;
     let safe_body = escape_xml_text(&body);
     Some(format!(
         "<integrations-freshness severity=\"info\">\n{safe_body}\n</integrations-freshness>"
@@ -1647,117 +1653,6 @@ fn escape_xml_text(s: &str) -> String {
         }
     }
     out
-}
-
-// ── Worker worktree assertion (cas-bea2, LAYER 3) ─────────────────────────
-
-/// Prepend a critical warning to `context` if the session cwd of an isolated
-/// factory worker is:
-/// - outside the assigned worktree (`CAS_CLONE_PATH`), OR
-/// - NOT on a `factory/<name>` branch (allowlist semantics: main, master,
-///   staging, epic/*, arbitrary branches, and detached HEAD are all denied —
-///   fail-closed).
-///
-/// Only fires when `CAS_AGENT_ROLE=worker` AND `CAS_CLONE_PATH` is set.
-/// Non-factory sessions and non-isolated workers are silent pass-through.
-/// Best-effort: git failures and absent env vars are treated as "no mismatch".
-pub(crate) fn build_worker_worktree_assertion(cwd: &str, context: String) -> String {
-    let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
-    if !role.eq_ignore_ascii_case("worker") {
-        return context;
-    }
-    let clone_path = match std::env::var("CAS_CLONE_PATH") {
-        Ok(p) if !p.is_empty() => p,
-        _ => return context,
-    };
-
-    let mut warnings: Vec<String> = Vec::new();
-
-    // Check 1: session cwd is inside the assigned worktree
-    let cwd_path = std::path::Path::new(cwd);
-    let worktree_path = std::path::Path::new(&clone_path);
-    if !cwd_path.starts_with(worktree_path) {
-        let change_dir =
-            crate::worktree::GitOperations::shell_remedies([("cd", &[clone_path.as_str()][..])])
-                .map(|[command]| command)
-                .unwrap_or_else(|refusal| refusal);
-        let cwd = crate::worktree::GitOperations::visible_git_label(cwd);
-        let clone_path = crate::worktree::GitOperations::visible_git_label(&clone_path);
-        warnings.push(format!(
-            "⚠️  CWD MISMATCH: Session cwd ({cwd}) is outside your assigned worktree \
-            ({clone_path}).\n   Run: {change_dir}"
-        ));
-    }
-
-    // Check 2: HEAD must be on a factory/<name> branch (allowlist).
-    // Detached HEAD is also warned — fail-closed.
-    let worker_name =
-        std::env::var("CAS_AGENT_NAME").unwrap_or_else(|_| "<worker-name>".to_string());
-    let branch_result = crate::bounded_process::Command::new("git")
-        .args(["-C", cwd, "symbolic-ref", "--short", "HEAD"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
-    let lane = format!("factory/{worker_name}");
-    let switch =
-        crate::worktree::GitOperations::git_remedies([&["switch", &lane]]).map(|[switch]| switch);
-    match branch_result {
-        None => {
-            let switch = switch.clone().unwrap_or_else(|refusal| refusal);
-            warnings.push(format!(
-                "⚠️  DETACHED HEAD: Cannot determine current branch.\n   \
-                Switch first: {switch}"
-            ));
-        }
-        Some(ref branch) if !branch.starts_with("factory/") => {
-            let switch = switch.unwrap_or_else(|refusal| refusal);
-            let branch = crate::worktree::GitOperations::visible_git_label(branch);
-            warnings.push(format!(
-                "⚠️  WRONG BRANCH: HEAD is on '{branch}', not your factory branch. \
-                Switch first:\n   {switch}"
-            ));
-        }
-        // cas-dc08: a factory branch is allowed only when the one ownership
-        // resolver calls it this worker's own; a sibling's or an unrecognized
-        // suffix warns like any other wrong branch.
-        Some(ref branch) => {
-            let registered = crate::store::find_cas_root_ignoring_env(cwd_path)
-                .map(|root| crate::factory_isolation::registered_factory_names(&root))
-                .unwrap_or_default();
-            use crate::factory_isolation::BranchOwnership;
-            let owner = match crate::factory_isolation::branch_ownership(&worker_name, Some(branch), &registered) {
-                ownership if ownership.is_own() => None,
-                BranchOwnership::Sibling { owner } => Some(format!("worker {owner}'s branch")),
-                _ => Some("not one of your factory branches".to_string()),
-            };
-            if let Some(owner) = owner {
-                let switch = switch.unwrap_or_else(|refusal| refusal);
-                let branch = crate::worktree::GitOperations::visible_git_label(branch);
-                warnings.push(format!(
-                    "⚠️  WRONG BRANCH: HEAD is on '{branch}' ({owner}).\n   \
-                    Workers may only commit on factory/{worker_name} or \
-                    factory/{worker_name}-<task-id>. Switch first:\n   {switch}"
-                ));
-            }
-        }
-    }
-
-    if warnings.is_empty() {
-        return context;
-    }
-
-    let banner = format!(
-        "<worker-worktree-alert severity=\"critical\">\n{}\n</worker-worktree-alert>",
-        warnings.join("\n\n")
-    );
-
-    // Prepend: critical alerts must appear before other context
-    if context.is_empty() {
-        banner
-    } else {
-        format!("{banner}\n{context}")
-    }
 }
 
 /// Compute session outcome based on metrics and friction events
@@ -1791,7 +1686,7 @@ pub fn handle_session_end(
             std::env::var("CAS_FACTORY_SESSION")
                 .ok()
                 .and_then(|session| {
-                    crate::ui::factory::supervisor_progress_from_session_metadata_named(&session)
+                    integration::supervisor_progress_from_session_metadata_named(&session)
                 })
                 .map(|(_, tracker)| tracker.actionable_idle_minutes_at(chrono::Utc::now()))
         } else {
@@ -1842,7 +1737,7 @@ pub fn handle_session_end(
     // Notify daemon via socket that session ended
     {
         use crate::agent_id::get_cc_pid_for_hook;
-        use crate::mcp::socket::{DaemonEvent, send_event};
+        use crate::hooks::integration::{DaemonEvent, send_event};
         let cc_pid = get_cc_pid_for_hook();
         let event = DaemonEvent::SessionEnd {
             session_id: input.session_id.clone(),
@@ -2041,314 +1936,6 @@ mod session_end_reminder_tests {
             "SessionEnd must write the deterministic current-state snapshot"
         );
     }
-}
-
-/// Generate session summary using AI (synchronous wrapper with timeout)
-pub(crate) fn generate_session_summary_sync(
-    observations: &[&Entry],
-) -> Result<SessionSummary, MemError> {
-    use std::time::Duration;
-    use tokio::runtime::Runtime;
-
-    let rt =
-        Runtime::new().map_err(|e| MemError::Other(format!("Failed to create runtime: {e}")))?;
-
-    // 5 second timeout to prevent blocking the hook for too long
-    rt.block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            generate_session_summary_async(observations),
-        )
-        .await
-        .map_err(|_| MemError::Other("AI summary generation timed out after 5s".to_string()))?
-    })
-}
-
-/// Generate session summary using AI
-async fn generate_session_summary_async(
-    observations: &[&Entry],
-) -> Result<SessionSummary, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
-    use cas_claude::QueryOptions;
-
-    // Build prompt from observations
-    let obs_text: String = observations
-        .iter()
-        .take(50) // Limit to prevent token overflow
-        .map(|e| {
-            format!(
-                "- [{}] {}",
-                e.source_tool.as_deref().unwrap_or("?"),
-                e.content
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    let prompt_text = format!(
-        r#"Analyze these observations from a coding session and generate a structured summary.
-
-## Observations
-{obs_text}
-
-## Task
-Generate a JSON summary with:
-- summary: 1-2 sentence overview of what was accomplished
-- decisions: Array of key decisions made (architectural, design, etc.)
-- tasks_completed: Array of tasks that were finished
-- key_learnings: Array of important discoveries or patterns learned
-- follow_up_tasks: Array of suggested next tasks
-
-Respond with JSON only, no markdown:
-{{"summary": "...", "decisions": [...], "tasks_completed": [...], "key_learnings": [...], "follow_up_tasks": [...]}}"#
-    );
-
-    let result = traced_prompt(
-        &prompt_text,
-        QueryOptions::new()
-            .model("claude-opus-5-5")
-            .max_turns(1)
-            .extra_arg("--effort")
-            .extra_arg("low"),
-        "session_summary",
-    )
-    .await
-    .map_err(|e| MemError::Other(format!("AI summary failed: {e}")))?;
-
-    let response_text = result.text();
-
-    // Parse JSON response
-    let json_str = response_text
-        .find('{')
-        .and_then(|start| {
-            response_text
-                .rfind('}')
-                .map(|end| &response_text[start..=end])
-        })
-        .unwrap_or(response_text);
-
-    serde_json::from_str(json_str)
-        .map_err(|e| MemError::Parse(format!("Failed to parse summary: {e}")))
-}
-
-/// Generate session title (synchronous wrapper with timeout)
-pub fn generate_session_title_sync(observations: &[&Entry]) -> Result<String, MemError> {
-    use std::time::Duration;
-    use tokio::runtime::Runtime;
-
-    let rt =
-        Runtime::new().map_err(|e| MemError::Other(format!("Failed to create runtime: {e}")))?;
-
-    // 15 second timeout - claude CLI spawn can take a few seconds
-    rt.block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(15),
-            generate_session_title_async(observations),
-        )
-        .await
-        .map_err(|_| MemError::Other("Title generation timed out after 15s".to_string()))?
-    })
-}
-
-/// Generate a concise session title using AI
-async fn generate_session_title_async(observations: &[&Entry]) -> Result<String, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
-    use cas_claude::QueryOptions;
-
-    if observations.is_empty() {
-        return Ok("Empty session".to_string());
-    }
-
-    // Build a brief summary of what happened
-    let obs_text: String = observations
-        .iter()
-        .take(20) // Limit to key observations
-        .map(|e| {
-            let tool = e.source_tool.as_deref().unwrap_or("?");
-            let content = truncate_display(&e.content, 100);
-            format!("- [{tool}] {content}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    let prompt_text = format!(
-        r#"Generate a 5-8 word title summarizing this coding session.
-
-## Session Activity
-{obs_text}
-
-## Examples of good titles:
-- "Implemented user authentication flow"
-- "Fixed payment processing bug"
-- "Refactored database queries for performance"
-- "Added dark mode support"
-- "Set up CI/CD pipeline"
-
-Respond with ONLY the title, no quotes or punctuation at the end."#
-    );
-
-    let result = traced_prompt(
-        &prompt_text,
-        QueryOptions::new()
-            .model("claude-opus-5-5")
-            .max_turns(1)
-            .extra_arg("--effort")
-            .extra_arg("low"),
-        "session_title",
-    )
-    .await
-    .map_err(|e| MemError::Other(format!("Title generation failed: {e}")))?;
-
-    let title = result.text().trim().to_string();
-
-    // Clean up the title - remove quotes if present
-    let title = title.trim_matches('"').trim_matches('\'').to_string();
-
-    // Ensure reasonable length
-    if title.chars().count() > 100 {
-        Ok(title.chars().take(100).collect())
-    } else if title.is_empty() {
-        Ok("Coding session".to_string())
-    } else {
-        Ok(title)
-    }
-}
-
-/// Extract learnings from transcript (synchronous wrapper with timeout)
-pub(crate) fn extract_learnings_sync(
-    transcript_path: &str,
-    file_paths: &[String],
-) -> Result<Vec<ExtractedLearning>, MemError> {
-    use std::time::Duration;
-    use tokio::runtime::Runtime;
-
-    let rt =
-        Runtime::new().map_err(|e| MemError::Other(format!("Failed to create runtime: {e}")))?;
-
-    // 5 second timeout to prevent blocking the hook for too long
-    rt.block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            extract_learnings_async(transcript_path, file_paths),
-        )
-        .await
-        .map_err(|_| MemError::Other("Learning extraction timed out after 5s".to_string()))?
-    })
-}
-
-/// Extract learnings from transcript using AI
-///
-/// Reads the transcript, sends it to the model to identify project conventions
-/// that the user taught Claude during the session.
-async fn extract_learnings_async(
-    transcript_path: &str,
-    file_paths: &[String],
-) -> Result<Vec<ExtractedLearning>, MemError> {
-    use crate::tracing::claude_wrapper::traced_prompt;
-    use cas_claude::QueryOptions;
-
-    // Read the transcript file
-    let transcript = std::fs::read_to_string(transcript_path)
-        .map_err(|e| MemError::Other(format!("Failed to read transcript: {e}")))?;
-
-    // Skip if transcript is too short (likely no meaningful interaction)
-    if transcript.len() < 500 {
-        return Ok(vec![]);
-    }
-
-    // Truncate transcript if too long (keep last 50k chars - most recent context)
-    // Find a valid char boundary to avoid slicing in the middle of multi-byte UTF-8 chars
-    let transcript_excerpt = if transcript.len() > 50000 {
-        let mut start = transcript.len() - 50000;
-        // Walk forward to find a valid UTF-8 char boundary
-        while start < transcript.len() && !transcript.is_char_boundary(start) {
-            start += 1;
-        }
-        &transcript[start..]
-    } else {
-        &transcript
-    };
-
-    // Build file context from observed paths
-    let file_context = if file_paths.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\n\n## Files Modified This Session\n{}",
-            file_paths
-                .iter()
-                .take(20)
-                .map(|p| format!("- {p}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    };
-
-    let prompt_text = format!(
-        r#"Analyze this Claude Code session transcript and extract project-specific rules or conventions that the USER TAUGHT Claude.
-
-## What to Look For
-- User corrections: "No, don't do X, instead do Y"
-- User preferences: "Always use X pattern", "Never import from Y"
-- API corrections: "That function doesn't exist, use Z instead"
-- Framework conventions: "In this project we use X for Y"
-- Style rules: "We don't use useEffect here", "Always use generated types"
-
-## What to IGNORE
-- General programming knowledge (not project-specific)
-- Claude's own discoveries without user confirmation
-- One-off fixes that aren't conventions
-- Debugging steps
-
-## Transcript
-{transcript_excerpt}
-{file_context}
-
-## Task
-Extract 0-5 project-specific rules the user taught. For each, include:
-- content: The rule in imperative form ("Use X", "Never Y", "Always Z")
-- path_pattern: Glob pattern for files this applies to (e.g., "**/*.tsx", "lib/**/*.ex") or null if global
-- confidence: 0.7-1.0 based on how explicit the user was
-- tags: Relevant tags like ["react", "elixir", "testing"]
-
-Respond with JSON array only, no markdown:
-[{{"content": "...", "path_pattern": "...", "confidence": 0.9, "tags": ["..."]}}]
-
-If no clear learnings found, respond with: []"#
-    );
-
-    let result = traced_prompt(
-        &prompt_text,
-        QueryOptions::new()
-            .model("claude-opus-5-5")
-            .max_turns(1)
-            .extra_arg("--effort")
-            .extra_arg("low"),
-        "learning_extraction",
-    )
-    .await
-    .map_err(|e| MemError::Other(format!("Learning extraction failed: {e}")))?;
-
-    let response_text = result.text();
-
-    // Parse JSON response
-    let json_str = response_text
-        .find('[')
-        .and_then(|start| {
-            response_text
-                .rfind(']')
-                .map(|end| &response_text[start..=end])
-        })
-        .unwrap_or("[]");
-
-    let learnings: Vec<ExtractedLearning> = serde_json::from_str(json_str)
-        .map_err(|e| MemError::Parse(format!("Failed to parse learnings: {e}")))?;
-
-    // Filter out low-confidence learnings
-    Ok(learnings
-        .into_iter()
-        .filter(|l| l.confidence >= 0.7)
-        .collect())
 }
 
 // ─── session-learn: 7-signal memory classifier (cas-6156 / EPIC cas-ebea) ─────

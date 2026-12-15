@@ -209,11 +209,6 @@ impl Store for SyncingEntryStore {
         Ok(())
     }
 
-    fn update_explicit(&self, entry: &Entry) -> Result<()> {
-        self.inner.update_explicit(entry)?;
-        self.queue_persisted(&entry.id)
-    }
-
     fn update_if_unmodified(
         &self,
         entry: &Entry,
@@ -267,6 +262,10 @@ impl Store for SyncingEntryStore {
 
     fn recent_timestamp(&self, entry: &Entry) -> Result<chrono::DateTime<chrono::Utc>> {
         self.inner.recent_timestamp(entry)
+    }
+
+    fn conflict_timestamp(&self, entry: &Entry) -> Result<chrono::DateTime<chrono::Utc>> {
+        self.inner.conflict_timestamp(entry)
     }
 
     fn archive(&self, id: &str) -> Result<()> {
@@ -502,12 +501,13 @@ mod tests {
         assert_eq!(store.recent_timestamp(&entry).unwrap(), merged_at);
         assert_eq!(store.recent_ranked(1).unwrap()[0].0, merged_at);
 
-        // An explicit tier change advances the inner revision and is queued.
+        // A tier change keeps the revision but is queued, and the wrapper
+        // reports the conflict clock the write advanced.
         queue.clear().unwrap();
         entry.memory_tier = MemoryTier::Cold;
-        store.update_explicit(&entry).unwrap();
-        let tiered_at = store.recent_timestamp(&entry).unwrap();
-        assert!(tiered_at > merged_at);
+        store.update(&entry).unwrap();
+        assert_eq!(store.recent_timestamp(&entry).unwrap(), merged_at);
+        assert!(store.conflict_timestamp(&entry).unwrap() > merged_at);
         assert_eq!(queue.pending(10, 5).unwrap().len(), 1);
 
         // An archive landing as the merge commits: the wrapper queues the row
@@ -522,7 +522,7 @@ mod tests {
         queue.clear().unwrap();
         entry.content = "Merged as archived".to_string();
         let (archived_at, persisted) = store
-            .update_if_unmodified(&entry, tiered_at)
+            .update_if_unmodified(&entry, merged_at)
             .unwrap()
             .unwrap();
         assert!(persisted.archived);

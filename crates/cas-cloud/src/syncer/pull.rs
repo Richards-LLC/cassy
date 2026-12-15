@@ -1246,13 +1246,7 @@ impl CloudSyncer {
         // Re-check after the get→add race too: a recovery key must never
         // overwrite a concurrent insert belonging to another creation.
         super::entry_identity::verify_recovery_birth(&local, &remote)?;
-        // Feedback and review keep the edit revision (GH #2919), so a local
-        // change still queued for push is dated by when it was queued.
-        let edited_at = store.recent_timestamp(&local)?;
-        let local_time = self
-            .queue
-            .pending_entity_change_at(EntityType::Entry, &local.id)?
-            .map_or(edited_at, |queued_at| queued_at.max(edited_at));
+        let local_time = store.conflict_timestamp(&local)?;
         let action = self.resolve_conflict(
             "entry",
             &remote.id,

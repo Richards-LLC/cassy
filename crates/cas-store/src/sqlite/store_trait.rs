@@ -26,11 +26,7 @@ impl Store for SqliteStore {
     }
 
     fn update(&self, entry: &Entry) -> Result<()> {
-        self.store_update(entry, false)
-    }
-
-    fn update_explicit(&self, entry: &Entry) -> Result<()> {
-        self.store_update(entry, true)
+        self.store_update(entry)
     }
 
     fn record_recall_access(&self, id: &str, promote: bool) -> Result<()> {
@@ -80,6 +76,10 @@ impl Store for SqliteStore {
 
     fn recent_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
         self.store_recent_timestamp(entry)
+    }
+
+    fn conflict_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
+        self.store_conflict_timestamp(entry)
     }
 
     fn archive(&self, id: &str) -> Result<()> {

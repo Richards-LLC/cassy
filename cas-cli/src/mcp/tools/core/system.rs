@@ -497,7 +497,7 @@ impl CasCore {
         };
 
         entry.memory_tier = tier;
-        store.update_explicit(&entry).map_err(|e| McpError {
+        store.update(&entry).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to update: {e}")),
             data: None,

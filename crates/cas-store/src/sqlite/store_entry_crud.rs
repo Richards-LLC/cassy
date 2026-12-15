@@ -169,16 +169,17 @@ impl SqliteStore {
             .ok_or_else(|| StoreError::EntryNotFound(id.to_string()))?;
         Ok(entry)
     }
-    pub(crate) fn store_update(&self, entry: &Entry, explicit: bool) -> Result<()> {
+    pub(crate) fn store_update(&self, entry: &Entry) -> Result<()> {
         let timer = TraceTimer::new();
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            // Only an edit or an explicit change moves the revision. Maintenance
-            // (decay, access, feedback, review, sync metadata) keeps it, so a
-            // sweep cannot promote old memories in `recent` (GH #2919).
+            // Only an edit moves the revision. Maintenance (decay, access,
+            // feedback, review, tier, sync metadata) keeps it, so a sweep cannot
+            // promote old memories in `recent` (GH #2919). Every write moves
+            // changed_at, the clock cloud conflict resolution compares.
             let revision = Self::stored_entry(&tx, &entry.id)?
-                .filter(|(_, current)| explicit || Self::edited_fields_differ(current, entry))
+                .filter(|(_, current)| Self::edited_fields_differ(current, entry))
                 .map(|(prior, _)| Self::next_revision(prior).to_rfc3339());
             let result = tx.execute(
             "UPDATE entries SET type = ?1, tags = ?2, content = ?3, title = ?4,
@@ -189,7 +190,7 @@ impl SqliteStore {
              last_reviewed = ?22, pending_embedding = ?23, belief_type = ?24, confidence = ?25, domain = ?26, branch = ?27,
              updated_at = COALESCE(?28, updated_at), scope = ?29, share = ?30, source_ids = ?31,
              indexed_at = CASE WHEN ?28 IS NULL THEN indexed_at END,
-             origin_project = COALESCE(?33, origin_project)
+             origin_project = COALESCE(?33, origin_project), changed_at = ?34
              WHERE id = ?32",
             params![
                 entry.entry_type.to_string(),
@@ -225,6 +226,7 @@ impl SqliteStore {
                 Self::source_ids_to_string(&entry.source_ids),
                 entry.id,
                 entry.origin_project.as_ref(),
+                Utc::now().to_rfc3339(),
             ],
         );
 
@@ -258,8 +260,7 @@ impl SqliteStore {
 
     /// Whether `next` writes anything beyond maintenance metadata: feedback,
     /// access, decay, tier, review and pending-work flags. Every other written
-    /// field is an edit, including the share, scope and archive changes cloud
-    /// conflict resolution orders by this timestamp.
+    /// field is an edit, including share, scope and archive changes.
     pub(super) fn edited_fields_differ(current: &Entry, next: &Entry) -> bool {
         current.entry_type != next.entry_type
             || current.tags != next.tags
@@ -515,6 +516,25 @@ impl SqliteStore {
             "SELECT created, updated_at FROM entries WHERE id = ?",
             params![entry.id],
             |row| Self::row_revision(row, 0, 1),
+        )?)
+    }
+
+    /// The later of the row's revision and its last local write of any field.
+    /// Rows last written before changed_at existed keep their revision, which
+    /// every write advanced then.
+    pub(crate) fn store_conflict_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        Ok(conn.query_row(
+            "SELECT created, updated_at, changed_at FROM entries WHERE id = ?",
+            params![entry.id],
+            |row| {
+                let revision = Self::row_revision(row, 0, 1)?;
+                let changed_at = row.get::<_, Option<String>>(2)?;
+                Ok(changed_at
+                    .as_deref()
+                    .and_then(Self::parse_datetime)
+                    .map_or(revision, |changed| changed.max(revision)))
+            },
         )?)
     }
 

@@ -439,14 +439,6 @@ pub trait Store: Send + Sync {
         self.update(&entry)
     }
 
-    /// Write an explicit user change, such as a tier the user set. Unlike
-    /// [`Store::update`], it always advances the revision, so cloud conflict
-    /// resolution keeps it over an older remote snapshot even when only
-    /// maintenance fields changed.
-    fn update_explicit(&self, entry: &Entry) -> Result<()> {
-        self.update(entry)
-    }
-
     /// Update an entry only if its current lifecycle timestamp still equals
     /// `expected_updated_at`. On success, returns the new revision with the
     /// row as written; `None` is an optimistic-concurrency conflict. SQLite
@@ -521,6 +513,13 @@ pub trait Store: Send + Sync {
     /// Stores that do not track updates fall back to the creation time.
     fn recent_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
         Ok(entry.created)
+    }
+
+    /// The clock cloud conflict resolution compares with a remote snapshot.
+    /// Unlike [`Store::recent_timestamp`], every local write advances it,
+    /// including feedback, review and tier changes.
+    fn conflict_timestamp(&self, entry: &Entry) -> Result<DateTime<Utc>> {
+        self.recent_timestamp(entry)
     }
 
     /// Archive an entry

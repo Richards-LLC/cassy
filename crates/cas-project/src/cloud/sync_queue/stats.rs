@@ -227,27 +227,6 @@ impl SyncQueue {
         )?)
     }
 
-    /// When this machine last queued a still-pending change to the row. It
-    /// dates local writes, such as feedback, that keep the row's own revision.
-    pub fn pending_entity_change_at(
-        &self,
-        entity_type: EntityType,
-        entity_id: &str,
-    ) -> Result<Option<DateTime<Utc>>, CasError> {
-        let conn = self.conn.lock().unwrap();
-        let queued = conn
-            .prepare("SELECT created_at FROM sync_queue WHERE entity_type = ?1 AND entity_id = ?2")?
-            .query_map(params![entity_type.as_str(), entity_id], |row| {
-                row.get::<_, String>(0)
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(queued
-            .iter()
-            .filter_map(|at| DateTime::parse_from_rfc3339(at).ok())
-            .map(|at| at.with_timezone(&Utc))
-            .max())
-    }
-
     pub fn list_conflicts(&self, limit: usize) -> Result<Vec<SyncConflictRecord>, CasError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

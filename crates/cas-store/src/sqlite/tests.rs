@@ -523,6 +523,8 @@ fn test_recent_resurfaces_an_old_entry_updated_later() {
         ranked(),
         vec![("p-newer-memory".to_string(), newer_at), ("p-old-handoff".to_string(), revision)]
     );
+    // Cloud conflict resolution still sees the sweep as this machine's write.
+    assert!(store.conflict_timestamp(&swept_old).unwrap() > newer_at);
 
     let mut updated_old = store.get(&old.id).unwrap();
     updated_old.content.push_str(" with latest session notes");
@@ -534,18 +536,10 @@ fn test_recent_resurfaces_an_old_entry_updated_later() {
         vec![("p-old-handoff".to_string(), edited_at), ("p-newer-memory".to_string(), newer_at)]
     );
 
-    // An unshare is an edit too: cloud conflict resolution orders a local
-    // privacy change against remote snapshots by this timestamp.
+    // An unshare is an edit too.
     updated_old.share = Some(ShareScope::Private);
     store.update(&updated_old).unwrap();
     assert!(store.recent_timestamp(&updated_old).unwrap() > edited_at);
-
-    // An explicit tier change is ordered like an edit; the same change from
-    // the sweep above is not.
-    let unshared_at = store.recent_timestamp(&updated_old).unwrap();
-    updated_old.memory_tier = MemoryTier::Working;
-    store.update_explicit(&updated_old).unwrap();
-    assert!(store.recent_timestamp(&updated_old).unwrap() > unshared_at);
 
     // A caller holding the pre-edit revision is still refused.
     updated_old.content = "stale overwrite".to_string();

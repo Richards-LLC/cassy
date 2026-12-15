@@ -680,7 +680,7 @@ mod tests {
         use crate::bounded_process::Command;
         use std::process::Stdio;
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, root, predecessor, _) = fixture();
         let root = root.canonicalize().unwrap();
         let predecessor = predecessor.canonicalize().unwrap();
@@ -759,7 +759,7 @@ mod tests {
         use crate::bounded_process::Command;
         use std::process::Stdio;
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_temp, root, predecessor, _) = fixture();
         let root = root.canonicalize().unwrap();
         let predecessor = predecessor.canonicalize().unwrap();
@@ -802,7 +802,7 @@ mod tests {
         use super::super::owner;
         use cas_types::{Agent, AgentRole, Task, TaskStatus};
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, root, worker, _) = fixture();
         let root = root.canonicalize().unwrap();
         let worker = worker.canonicalize().unwrap();
@@ -868,7 +868,7 @@ mod tests {
         use super::super::owner;
         use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, root, predecessor, _) = fixture();
         let root = root.canonicalize().unwrap();
         let predecessor = predecessor.canonicalize().unwrap();

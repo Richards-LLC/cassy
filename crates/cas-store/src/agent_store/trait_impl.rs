@@ -15,8 +15,9 @@ impl AgentStore for SqliteAgentStore {
         prior: Option<&Agent>,
         retired: Option<&super::continuity::SessionEnd>,
         configured_role: Option<cas_types::AgentRole>,
-    ) -> Result<()> {
-        self.agent_register_mcp(agent, prior, retired, configured_role)
+        public: bool,
+    ) -> Result<Agent> {
+        self.agent_register_mcp(agent, prior, retired, configured_role, public)
     }
     fn get(&self, id: &str) -> Result<Agent> {
         self.agent_get(id)
@@ -43,10 +44,19 @@ impl AgentStore for SqliteAgentStore {
         self.agent_list_failed_startup(timeout_secs)
     }
     fn heartbeat(&self, id: &str) -> Result<()> {
-        self.agent_heartbeat(id)
+        self.agent_heartbeat(id, None).map(drop)
+    }
+    fn heartbeat_registration(&self, agent: &Agent) -> Result<bool> {
+        self.agent_heartbeat(&agent.id, Some(agent))
+    }
+    fn mark_stale_registration(&self, agent: &Agent) -> Result<bool> {
+        self.agent_mark_stale(&agent.id, Some(agent))
+    }
+    fn restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool> {
+        self.agent_restamp_worker(agent, pid, start)
     }
     fn mark_stale(&self, id: &str) -> Result<()> {
-        self.agent_mark_stale(id)
+        self.agent_mark_stale(id, None).map(drop)
     }
     fn revive(&self, id: &str) -> Result<()> {
         self.agent_revive(id)

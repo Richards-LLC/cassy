@@ -115,7 +115,7 @@ pub use trace_archive::{
 pub use agent_store::{
     AGENT_SCHEMA, AGENT_SESSION_END_SCHEMA, AgentStore, LeaseHistoryEntry, SqliteAgentStore,
     factory_name_extends,
-    continuity::SessionEnd as SupervisorLaneSnapshot,
+    continuity::{SessionEnd as SupervisorLaneSnapshot, same_registration},
 };
 
 // Event store for activity tracking (sidecar)

@@ -713,7 +713,8 @@ impl CasCore {
         prior: Option<&crate::types::Agent>,
         retired: Option<&cas_store::SupervisorLaneSnapshot>,
         role: Option<crate::types::AgentRole>,
-    ) -> Result<(), McpError> {
+        public: bool,
+    ) -> Result<crate::types::Agent, McpError> {
         let mut agent = crate::mcp::daemon::prepare_registration(store, agent)
             .map_err(Self::registration_error)?;
         if agent.is_alive()
@@ -726,7 +727,7 @@ impl CasCore {
         if let Some(before) = BEFORE_MCP_WRITE.take() {
             before();
         }
-        store.register_mcp(&agent, prior, retired, role).map_err(Self::registration_error)
+        store.register_mcp(&agent, prior, retired, role, public).map_err(Self::registration_error)
     }
 
     fn registration_error(error: crate::store::StoreError) -> McpError {
@@ -790,11 +791,8 @@ impl CasCore {
                         agent.status = crate::types::AgentStatus::Active;
                         agent.last_heartbeat = chrono::Utc::now();
                     }
-                    agent_store.register_mcp(&agent, Some(&prior), None, None)
+                    agent = agent_store.register_mcp(&agent, Some(&prior), None, None, false)
                         .map_err(Self::registration_error)?;
-                    if prior.is_alive() {
-                        return Ok(());
-                    }
                 } else {
                     if repair {
                         agent_store.update(&agent).map_err(Self::registration_error)?;
@@ -803,15 +801,12 @@ impl CasCore {
                         return Ok(());
                     }
                     agent_store.revive(agent_id).map_err(Self::registration_error)?;
+                    agent = agent_store.get(agent_id).map_err(Self::registration_error)?;
                 }
 
                 // Resume heartbeats
                 if let Some(ref daemon) = self.daemon {
-                    let id_clone = agent_id.to_string();
-                    let daemon_clone = Arc::clone(daemon);
-                    tokio::spawn(async move {
-                        daemon_clone.set_agent_id(id_clone).await;
-                    });
+                    daemon.bind_heartbeat(agent);
                 }
 
                 Ok(())
@@ -850,15 +845,13 @@ impl CasCore {
 
                 let retired = self.retired_supervisor(&mut agent, true)?;
                 crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
-                Self::register_mcp(agent_store.as_ref(), &agent, None, retired.as_ref(), configured_role)?;
+                let agent = Self::register_mcp(
+                    agent_store.as_ref(), &agent, None, retired.as_ref(), configured_role, false,
+                )?;
 
                 // Start heartbeats
                 if let Some(ref daemon) = self.daemon {
-                    let id_clone = agent_id.to_string();
-                    let daemon_clone = Arc::clone(daemon);
-                    tokio::spawn(async move {
-                        daemon_clone.set_agent_id(id_clone).await;
-                    });
+                    daemon.bind_heartbeat(agent);
                 }
 
                 Ok(())
@@ -1068,15 +1061,14 @@ impl CasCore {
             agent.cc_session_id = Some(session_id.clone());
         }
 
-        Self::register_mcp(
+        let registered = Self::register_mcp(
             agent_store.as_ref(), &agent, prior.as_ref(), retired.as_ref(), configured_role,
+            source == AgentIdentitySource::PublicRegistration,
         )?;
 
         crate::mcp::tools::service::mutation_receipt::registration_committed(&canonical_id, &session_id);
         self.bind_agent_identity(canonical_id.clone(), bind_source)?;
-        if let Ok(registered) = agent_store.get(&canonical_id)
-            && let Err(error) = crate::supervisor_continuity::resume(&self.cas_root, &registered)
-        {
+        if let Err(error) = crate::supervisor_continuity::resume(&self.cas_root, &registered) {
             warn!(%error, "supervisor handoff publication will retry at startup");
         }
 
@@ -1110,11 +1102,7 @@ impl CasCore {
         // Tell the daemon to send heartbeats for this agent
         // This keeps the agent alive and prevents it from being marked as dead
         if let Some(ref daemon) = self.daemon {
-            let session_id_clone = canonical_id.clone();
-            let daemon_clone = Arc::clone(daemon);
-            tokio::spawn(async move {
-                daemon_clone.set_agent_id(session_id_clone).await;
-            });
+            daemon.bind_heartbeat(registered);
         }
 
         Ok(canonical_id)

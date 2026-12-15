@@ -350,17 +350,9 @@ pub(super) async fn prepare_service_with_credentials(
                 agent_name,
                 &session_id[..8.min(session_id.len())]
             );
-            match core.register_agent(session_id, agent_name, None) {
-                Ok(agent_id) => {
-                    // Bind the canonical owner before activating the service.
-                    // A resumed session may use a different registry ID.
-                    if let Some(ref daemon) = daemon {
-                        daemon.set_agent_id(agent_id).await;
-                    }
-                }
-                Err(e) => {
-                    eprintln!("[Cassy] Eager registration failed: {e}");
-                }
+            // register_agent binds the committed canonical row before returning.
+            if let Err(e) = core.register_agent(session_id, agent_name, None) {
+                eprintln!("[Cassy] Eager registration failed: {e}");
             }
         }
     }

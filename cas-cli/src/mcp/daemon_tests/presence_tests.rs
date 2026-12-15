@@ -1,6 +1,6 @@
 //! cas-f707: cloud presence driven through the embedded daemon, against a
 //! stateful fake of the Cassy Cloud agent registry. The daemon's own entry
-//! points run here (SessionStart, the heartbeat tick, `set_agent_id`), not
+//! points run here (SessionStart, the heartbeat tick, `bind_heartbeat`), not
 //! the library calls they make.
 
 use super::*;
@@ -355,7 +355,7 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
     config.save(&fx.cas_root).unwrap();
     let me = "sup-f707-eager";
     // The eager MCP registration writes the row, then hands the id to the
-    // daemon (mcp/server register_agent_with_hints → set_agent_id).
+    // daemon (mcp/server register_agent_with_hints → bind_heartbeat).
     let store = crate::store::open_agent_store(&fx.cas_root).unwrap();
     let mut agent = Agent::new(me.to_string(), "eager-sup".to_string());
     agent.role = AgentRole::Supervisor;
@@ -365,7 +365,8 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
     agent.cc_session_id = Some("after-clear".into());
     store.register(&agent).unwrap();
 
-    daemon.set_agent_id(me.to_string()).await;
+    let daemon = Arc::new(daemon);
+    daemon.bind_heartbeat(store.get(me).unwrap());
     daemon.await_cloud_presence().await;
 
     assert_eq!(fx.cloud.state().registrations.len(), 1);
@@ -415,6 +416,10 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         let mut unrelated = original.clone();
         unrelated.registered_at -= chrono::Duration::seconds(1);
         assert!(record_harness_end(&fx.cas_root, "after-clear", Some(&unrelated), exit).unwrap().is_none());
+        assert!(registry.current_supervisor_registration(&resumed).unwrap());
+        let mut foreign = original.clone();
+        foreign.pid = Some(std::process::id());
+        assert!(record_harness_end(&fx.cas_root, "after-clear", Some(&foreign), exit).unwrap().is_none());
         assert!(registry.current_supervisor_registration(&resumed).unwrap());
 
         // The hook read the original registration before transport teardown.
@@ -505,6 +510,50 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
             assert!(store.get(id).is_err());
             assert!(!fx.cloud.state().agents.contains_key(id));
         }
+        // SessionEnd observed the first backend. A new backend under the
+        // same harness retains the epoch and owns the leases at capture.
+        let id = "backend-swap";
+        let mut backend = resumed.clone();
+        backend.id = id.into();
+        backend.name = id.into();
+        backend.cc_session_id = Some(id.into());
+        backend.metadata.insert(PPID_STARTTIME_KEY.into(), start.to_string());
+        backend.metadata.remove("recovered_session_end");
+        store.register(&backend).unwrap();
+        let observed = store.get(id).unwrap();
+        let tasks = crate::store::open_task_store(&fx.cas_root).unwrap();
+        let task = "cas-swap";
+        tasks.add(&Task::new(task.into(), "Leased during swap".into())).unwrap();
+        store.try_claim(task, id, 600, None).unwrap();
+        store.try_claim_worktree("swap", id, 600).unwrap();
+        store.add_working_epic(id, "cas-owner").unwrap();
+        let mut epic = Task::new("cas-owner".into(), "Owner".into());
+        epic.task_type = cas_types::TaskType::Epic;
+        epic.epic_verification_owner = Some(id.into());
+        tasks.add(&epic).unwrap();
+        backend.pid = Some(i32::MAX as u32);
+        backend.pid_starttime = Some(42);
+        store.register(&backend).unwrap();
+        assert_eq!(store.get(id).unwrap().registered_at, observed.registered_at);
+        let mut other = observed.clone();
+        other.ppid = Some(std::process::id());
+        assert!(record_harness_end(&fx.cas_root, id, Some(&other), exit).unwrap().is_none());
+        crate::supervisor_notices::orphan_epics(&fx.cas_root, &observed).unwrap();
+        assert!(registry.current_supervisor_registration(&backend).unwrap());
+        assert_eq!(tasks.get(&epic.id).unwrap().epic_verification_owner.as_deref(), Some(id));
+        assert!(store.get_lease(task).unwrap().is_some());
+        assert!(store.get_worktree_lease("swap").unwrap().is_some());
+        let released = crate::hooks::handlers::cleanup_observed_agent_leases(
+            &fx.cas_root, id, exit, store.as_ref(), Some(observed),
+        ).unwrap();
+        assert_eq!(released, [task]);
+        assert!(store.get_lease(task).unwrap().is_none());
+        assert!(store.get_worktree_lease("swap").unwrap().is_none());
+        assert!(store.get_working_epics(id).unwrap().is_empty());
+        assert!(tasks.get(&epic.id).unwrap().epic_verification_owner.is_none());
+        assert!(store.get(id).is_err());
+        assert_eq!(registry.last_supervisor_end(id).unwrap().unwrap().1.pid, backend.pid);
+
         // Commit the competing writer after authentication, just before
         // the real registration call. Both paths must lose without side effects.
         for cached in [false, true] {
@@ -661,10 +710,10 @@ async fn cas_f707_eager_supervisor_then_session_start_registers_once() {
         Some(Arc::clone(&daemon)),
     );
 
-    // mcp/server/runtime.rs eager registration: the row, then set_agent_id.
+    // mcp/server/runtime.rs eager registration: the row, then bind_heartbeat.
     core.register_agent(me.to_string(), "zen-viper-42".to_string(), None)
         .unwrap();
-    daemon.set_agent_id(me.to_string()).await;
+    assert_eq!(daemon.heartbeat_id().as_deref(), Some(me));
     daemon.await_cloud_presence().await;
     let agent = crate::store::open_agent_store(&fx.cas_root)
         .unwrap()
@@ -1022,10 +1071,10 @@ async fn cas_4ac8_heartbeat_without_owned_agent_drains_without_resurrection() {
             cc_pid: Some(our_cc_pid()),
         })
         .await;
-    assert!(daemon.agent_id.read().await.is_none());
+    assert!(daemon.heartbeat_id().is_none());
     heartbeat_tick(&daemon).await;
     heartbeat_tick(&daemon).await;
-    assert!(daemon.agent_id.read().await.is_none());
+    assert!(daemon.heartbeat_id().is_none());
     assert!(
         crate::store::open_agent_store(&fx.cas_root)
             .unwrap()
@@ -1190,10 +1239,10 @@ async fn cas_4ac8_round3_failed_unregister_real_start_is_new_incarnation() {
     assert!(registry.session_end_recorded(id).unwrap());
     let before = agents.get(id).unwrap().last_heartbeat;
     heartbeat_tick(&daemon).await;
-    assert!(daemon.agent_id.read().await.is_none());
+    assert!(daemon.heartbeat_id().is_none());
     let unowned = daemon_for(&fx.cas_root);
     heartbeat_tick(&unowned).await;
-    assert!(unowned.agent_id.read().await.is_none());
+    assert!(unowned.heartbeat_id().is_none());
     assert_eq!(agents.get(id).unwrap().last_heartbeat, before);
     let resumed = daemon_for(&fx.cas_root);
     session_start(&resumed, id, "resuming").await;
@@ -1284,8 +1333,9 @@ async fn cas_4ac8_round4_panicked_presence_pass_does_not_disable_later_kick() {
     *daemon.presence_task.lock().await = Some(failed);
     let id = "panic-recovery";
     let agent = crate::types::Agent::new(id.into(), id.into());
-    crate::store::open_agent_store(&fx.cas_root).unwrap().register(&agent).unwrap();
-    daemon.kick_cloud_presence(id.into()).await;
+    let store = open_agent_store(&fx.cas_root).unwrap();
+    store.register(&agent).unwrap();
+    daemon.kick_cloud_presence(Some(Arc::new(store.get(id).unwrap()))).await;
     tokio::time::timeout(std::time::Duration::from_secs(2), daemon.await_cloud_presence()).await
         .expect("a panicked pass must not leave presence permanently pending");
     assert!(fx.cloud.state().agents.contains_key(id));
@@ -1296,8 +1346,9 @@ async fn cas_4ac8_round4_unicode_id_presence_completes() {
     let (fx, daemon) = fixture("cas-571d").await;
     let id = "ééé中-agent";
     let agent = crate::types::Agent::new(id.into(), id.into());
-    crate::store::open_agent_store(&fx.cas_root).unwrap().register(&agent).unwrap();
-    daemon.kick_cloud_presence(id.into()).await;
+    let store = open_agent_store(&fx.cas_root).unwrap();
+    store.register(&agent).unwrap();
+    daemon.kick_cloud_presence(Some(Arc::new(store.get(id).unwrap()))).await;
     tokio::time::timeout(std::time::Duration::from_secs(2), daemon.await_cloud_presence()).await
         .expect("Unicode id must not panic in presence logging");
     assert!(fx.cloud.state().agents.contains_key(id));
@@ -1439,7 +1490,7 @@ async fn cas_9735_old_core_after_clear_keeps_new_session_heartbeat() {
         }
         session_start(&daemon, new_id, "supervisor").await;
         daemon.await_cloud_presence().await;
-        assert_eq!(daemon.agent_id.read().await.as_deref(), Some(new_id));
+        assert_eq!(daemon.heartbeat_id().as_deref(), Some(new_id));
         let result = service
             .coordination(rmcp::handler::server::wrapper::Parameters(
                 serde_json::from_value::<cas_mcp::types::CoordinationRequest>(
@@ -1454,7 +1505,7 @@ async fn cas_9735_old_core_after_clear_keeps_new_session_heartbeat() {
         tokio::spawn(async {}).await.unwrap();
         daemon.await_cloud_presence().await;
         assert_eq!(
-            daemon.agent_id.read().await.as_deref(),
+            daemon.heartbeat_id().as_deref(),
             Some(new_id),
             "old-core recovery stole heartbeat ownership (retained={retained})"
         );
@@ -1484,7 +1535,7 @@ async fn cas_9735_old_core_after_clear_keeps_new_session_heartbeat() {
             .unwrap();
         assert!(store.get(new_id).unwrap().last_heartbeat > before);
         assert_eq!(store.get(old_id).unwrap().last_heartbeat, old_heartbeat, "daemon must not keep S locally alive");
-        assert_eq!(daemon.agent_id.read().await.as_deref(), Some(new_id));
+        assert_eq!(daemon.heartbeat_id().as_deref(), Some(new_id));
         assert_eq!(
             fx.cloud
                 .state()
@@ -1536,7 +1587,7 @@ async fn cas_9735_unowned_daemon_adopts_live_pid_registration() {
     for invalid in [recycled, foreign, unstamped] {
         store.update(&invalid).unwrap();
         heartbeat_tick(&daemon).await;
-        assert!(daemon.agent_id.read().await.is_none());
+        assert!(daemon.heartbeat_id().is_none());
         assert!(!daemon.pid_sessions.read().await.contains_key(&our_cc_pid()));
         assert!(fx.cloud.state().registrations.is_empty());
     }
@@ -1545,7 +1596,7 @@ async fn cas_9735_unowned_daemon_adopts_live_pid_registration() {
         .await
         .unwrap();
     assert_eq!(
-        daemon.agent_id.read().await.as_deref(),
+        daemon.heartbeat_id().as_deref(),
         Some(agent.id.as_str())
     );
     assert!(store.get(&agent.id).unwrap().last_heartbeat > agent.last_heartbeat);
@@ -1554,6 +1605,39 @@ async fn cas_9735_unowned_daemon_adopts_live_pid_registration() {
         matches!(daemon.handle_socket_event(DaemonEvent::GetSession { cc_pid: our_cc_pid() }).await,
         DaemonResponse::Session { session_id } if session_id == agent.id)
     );
+
+    // Hold a presence pass open so the old registration is demonstrably
+    // pending before a same-ID successor takes over.
+    let owner = daemon.owner().clone().unwrap();
+    let (finish, waiting) = tokio::sync::oneshot::channel();
+    *daemon.presence_pending.lock().unwrap() = Some(Default::default());
+    *daemon.presence_task.lock().await = Some(tokio::spawn(async move { waiting.await.unwrap() }));
+    daemon.kick_cloud_presence(Some(owner.clone())).await;
+    assert_eq!(daemon.presence_pending.lock().unwrap().as_ref().unwrap().len(), 1);
+    let beats = fx.cloud.state().heartbeats.len();
+    let mut successor = store.get(&agent.id).unwrap();
+    successor.factory_session = Some("successor-factory".into());
+    store.register(&successor).unwrap();
+    store.try_claim_worktree("successor", &agent.id, 600).unwrap();
+    let before = store.get(&agent.id).unwrap();
+    assert_eq!(before.registered_at, owner.registered_at);
+    assert!(!store.heartbeat_registration(&owner).unwrap());
+    assert!(!store.mark_stale_registration(&owner).unwrap());
+    assert!(!store.restamp_worker(&owner, std::process::id(), 42).unwrap());
+    assert!(crate::cloud::peer_claims::renew_agent_claims_if_due(&fx.cas_root, &owner).is_none());
+    finish.send(()).unwrap();
+    let pass = daemon.presence_task.lock().await.take().unwrap();
+    pass.await.unwrap();
+    daemon.send_agent_heartbeat().await;
+    daemon.await_cloud_presence().await;
+    assert!(daemon.heartbeat_id().is_none());
+    let after = store.get(&agent.id).unwrap();
+    assert!(after.is_alive());
+    assert_eq!(after.last_heartbeat, before.last_heartbeat);
+    assert_eq!(after.pid, before.pid);
+    assert_eq!(store.get_worktree_lease("successor").unwrap().unwrap().renewal_count, 0);
+    assert_eq!(fx.cloud.state().heartbeats.len(), beats);
+    assert_eq!(fx.cloud.state().registrations.len(), 1);
 }
 
 #[cfg(unix)]
@@ -1601,7 +1685,7 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     prior.cc_session_id = Some(id.into());
     prior.last_heartbeat -= chrono::Duration::seconds(41);
     store.register(&prior).unwrap();
-    daemon.kick_cloud_presence(id.into()).await;
+    daemon.kick_cloud_presence(Some(Arc::new(store.get(id).unwrap()))).await;
     daemon.await_cloud_presence().await;
     fx.cloud.state().agents.get_mut(id).unwrap()["last_heartbeat"] =
         json!(Utc::now() - chrono::Duration::seconds(7064));
@@ -1639,8 +1723,10 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     let owner = core
         .register_agent(id.into(), prior.name.clone(), None)
         .unwrap();
-    daemon.set_agent_id(owner).await;
+    assert_eq!(daemon.heartbeat_id().as_deref(), Some(owner.as_str()));
+    let before = store.get(id).unwrap();
     heartbeat_tick(&daemon).await;
+    assert!(store.get(id).unwrap().last_heartbeat > before.last_heartbeat);
     assert_eq!(store.get(id).unwrap().pid, Some(std::process::id()));
     assert_eq!(fx.cloud.state().heartbeats.last(), Some(&(id.into(), 200)));
     assert_eq!(live_ids(), [id]);
@@ -1739,7 +1825,7 @@ async fn cas_9735_clear_context_keeps_durable_worker_heartbeat_and_lease() {
         tokio::time::timeout(std::time::Duration::from_secs(2), heartbeat_tick(&daemon))
             .await
             .unwrap();
-        assert_eq!(daemon.agent_id.read().await.as_deref(), Some(old_id));
+        assert_eq!(daemon.heartbeat_id().as_deref(), Some(old_id));
         assert_eq!(store.list(None).unwrap().len(), 1);
         assert_eq!(
             store.get(old_id).unwrap().cc_session_id.as_deref(),
@@ -1767,9 +1853,10 @@ async fn cas_9735_startup_pid_adoption_replaces_mcp_bootstrap_owner() {
     let store = crate::store::open_agent_store(&fx.cas_root).unwrap();
     let mut cached = Agent::new("cached-mcp-session".into(), "cached-mcp".into());
     cached.pid = Some(std::process::id());
+    stamp_pid_fingerprint(&mut cached, std::process::id());
     cached.role = AgentRole::Supervisor;
     store.register(&cached).unwrap();
-    daemon.set_agent_id(cached.id.clone()).await;
+    daemon.bind_heartbeat(store.get(&cached.id).unwrap());
     daemon.await_cloud_presence().await;
     let mut current = Agent::new("current-pid-session".into(), "current-harness".into());
     current.pid = Some(our_cc_pid());
@@ -1789,6 +1876,6 @@ async fn cas_9735_startup_pid_adoption_replaces_mcp_bootstrap_owner() {
     tokio::time::timeout(std::time::Duration::from_secs(3), running).await.unwrap().unwrap().unwrap();
     daemon.await_cloud_presence().await;
     assert!(adopted.is_ok(), "real daemon startup must adopt the harness PID");
-    assert_eq!(daemon.agent_id.read().await.as_deref(), Some(current.id.as_str()));
+    assert_eq!(daemon.heartbeat_id().as_deref(), Some(current.id.as_str()));
     assert!(fx.cloud.state().agents.contains_key(&current.id));
 }

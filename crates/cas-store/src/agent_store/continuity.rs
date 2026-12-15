@@ -334,14 +334,36 @@ fn decode(payload: String, reason: String) -> Result<SessionEnd> {
     Ok(handoff)
 }
 
-// A heartbeat may advance between inspection and commit. A change of
-// incarnation, transcript, process or lane invalidates the ownership proof.
-pub(super) fn same_registration(a: &Agent, b: &Agent) -> bool {
+/// A heartbeat may advance between inspection and commit. A change of
+/// incarnation, transcript, process or lane invalidates the ownership proof.
+pub fn same_registration(a: &Agent, b: &Agent) -> bool {
     a.id == b.id && a.registered_at == b.registered_at && a.role == b.role
         && a.name == b.name && a.machine_id == b.machine_id && a.factory_session == b.factory_session
         && a.cc_session_id == b.cc_session_id && a.pid == b.pid && a.ppid == b.ppid
         && a.pid_starttime == b.pid_starttime
         && a.metadata.get("ppid_starttime") == b.metadata.get("ppid_starttime")
+}
+
+// SessionEnd belongs to the harness, which can outlive several MCP children.
+// A direct SessionStart stores that same process in pid instead of ppid.
+fn harness(agent: &Agent) -> (Option<u32>, Option<u64>) {
+    match agent.ppid {
+        Some(parent) => (Some(parent), agent.metadata.get("ppid_starttime").and_then(|v| v.parse().ok())),
+        None => (agent.pid, agent.pid_starttime),
+    }
+}
+
+fn same_harness(a: (Option<u32>, Option<u64>), b: (Option<u32>, Option<u64>)) -> bool {
+    a.0 == b.0 && a.1.zip(b.1).is_none_or(|(x, y)| x == y)
+}
+
+fn matches_receipt(agent: &Agent, end: &SessionEnd) -> bool {
+    let owner = match end.ppid {
+        Some(parent) => (Some(parent), end.parent_starttime),
+        None => (end.pid, end.pid_starttime),
+    };
+    agent.id == end.agent_id && agent.factory_session == end.factory_session
+        && same_harness(harness(agent), owner)
 }
 
 /// Run under the registration write lock, before the upsert can retire
@@ -351,6 +373,7 @@ pub(super) fn check_mcp_registration(
     agent: &Agent,
     prior: Option<&Agent>,
     retired: Option<&SessionEnd>,
+    reconcile: bool,
 ) -> Result<()> {
     let changed = || StoreError::Other(format!("Registration changed for {}", agent.id));
     let current = SqliteAgentStore::get_with_conn(conn, &agent.id)?;
@@ -381,6 +404,9 @@ pub(super) fn check_mcp_registration(
         _ => return Err(changed()),
     }
 
+    if !reconcile {
+        return Ok(());
+    }
     // Cached reconnects can supply a generic name. Check the original lane
     // as well as the one reconciliation would otherwise take over.
     if agent.role == AgentRole::Supervisor || retired.is_some()
@@ -409,12 +435,27 @@ impl SqliteAgentStore {
     /// Record observed cause before any destructive retirement. Unknown stays
     /// unknown: heartbeat/PID absence alone cannot prove a crash or operator exit.
     pub fn record_session_end(&self, id: &str, reason: Option<&str>) -> Result<()> {
+        self.capture_registration(id, reason, None).map(drop)
+    }
+
+    /// An orphan notice must not record a second end against a successor
+    /// that reused the ID after the terminal hook captured its predecessor.
+    pub fn record_registration_end(&self, agent: &Agent) -> Result<bool> {
+        self.capture_registration(&agent.id, None, Some(agent))
+    }
+
+    fn capture_registration(&self, id: &str, reason: Option<&str>, expected: Option<&Agent>) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            if let Some(agent) = expected
+                && !Self::get_with_conn(&tx, id)?.is_some_and(|row| same_registration(agent, &row))
+            {
+                return Ok(false);
+            }
             capture(&tx, id, reason)?;
             tx.commit()?;
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -431,18 +472,24 @@ impl SqliteAgentStore {
             let conn = self.lock_conn()?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
             if let Some(agent) = observed
-                && tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM agents WHERE role='supervisor' AND id=? AND registered_at=?
-                     AND COALESCE(cc_session_id,id)=?)",
-                    params![agent.id, agent.registered_at.to_rfc3339(), session],
-                    |row| row.get::<_, bool>(0),
-                )?
+                && let Some(current) = Self::get_with_conn(&tx, &agent.id)?
+                && current.role == AgentRole::Supervisor
+                && agent.cc_session_id.as_deref().unwrap_or(&agent.id) == session
+                && current.registered_at == agent.registered_at
+                && current.factory_session == agent.factory_session
+                && current.cc_session_id.as_deref().unwrap_or(&current.id) == session
+                && same_harness(harness(agent), harness(&current))
             {
-                capture(&tx, &agent.id, Some(reason))?;
+                capture(&tx, &current.id, Some(reason))?;
                 tx.commit()?;
-                return Ok(Some(agent.clone()));
+                return Ok(Some(current));
             }
 
+            let owns = |end: &SessionEnd| observed.map_or_else(
+                || owns_retired(end),
+                |agent| agent.registered_at.to_rfc3339() == end.registered_at
+                    && matches_receipt(agent, end),
+            );
             // A transport reconnect can replace the row between hook lookup
             // and capture. Follow only the receipt for the observed epoch,
             // or prove harness ownership if lookup found no row. An explicit
@@ -459,12 +506,15 @@ impl SqliteAgentStore {
                     |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
                 ).optional()?;
                 if let Some((id, payload, previous)) = recovered
-                    && (observed.is_some() || owns_retired(&decode(payload, previous)?))
+                    && let Some(current) = Self::get_with_conn(&tx, &id)?
+                    && {
+                        let end = decode(payload, previous)?;
+                        owns(&end) && matches_receipt(&current, &end)
+                    }
                 {
-                    let current = Self::get_with_conn(&tx, &id)?;
                     capture(&tx, &id, Some(reason))?;
                     tx.commit()?;
-                    return Ok(current);
+                    return Ok(Some(current));
                 }
             }
 
@@ -480,10 +530,7 @@ impl SqliteAgentStore {
                 let end = decode(payload, previous)?;
                 if end.cc_session_id.as_deref().unwrap_or(&end.agent_id) == session
                     && (SessionEnd::is_transport_reason(&end.reason) || end.direct_unregister)
-                    && observed.map_or_else(
-                        || owns_retired(&end),
-                        |agent| agent.id == end.agent_id && agent.registered_at.to_rfc3339() == end.registered_at,
-                    )
+                    && owns(&end)
                 {
                     promote_end(&tx, &end.agent_id, &end.registered_at, &end.reason, reason)?;
                 }
@@ -614,17 +661,24 @@ impl SqliteAgentStore {
     /// Match the queued supervisor and its retirement receipt in one SQLite snapshot.
     pub fn current_supervisor_registration(&self, agent: &Agent) -> Result<bool> {
         let conn = self.lock_conn()?;
+        Self::supervisor_matches(&conn, agent)
+    }
+
+    pub(super) fn supervisor_matches(conn: &Connection, agent: &Agent) -> Result<bool> {
         Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM agents a
              WHERE a.id=? AND a.role='supervisor' AND a.status IN ('active','idle')
                AND a.registered_at=? AND a.cc_session_id IS ? AND a.factory_session IS ?
                AND a.machine_id IS ? AND a.pid IS ? AND a.pid_starttime IS ?
+               AND a.ppid IS ? AND json_extract(a.metadata,'$.ppid_starttime') IS ?
+               AND a.name=?
                AND NOT EXISTS (SELECT 1 FROM agent_session_ends e
                                WHERE e.agent_id=a.id AND e.registered_at=a.registered_at))",
             params![
                 agent.id, agent.registered_at.to_rfc3339(), agent.cc_session_id,
                 agent.factory_session, agent.machine_id, agent.pid,
-                agent.pid_starttime.map(|v| v as i64),
+                agent.pid_starttime.map(|v| v as i64), agent.ppid,
+                agent.metadata.get("ppid_starttime"), agent.name,
             ],
             |row| row.get(0),
         )?)

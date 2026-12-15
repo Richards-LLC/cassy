@@ -1205,6 +1205,10 @@ pub struct RenewReport {
 /// expired in the cloud) is claimed again. When a peer took it meanwhile, the
 /// report names the peer as a conflict instead.
 pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
+    renew_current_claims(cas_root, agent_id, || true)
+}
+
+fn renew_current_claims(cas_root: &Path, agent_id: &str, owns: impl Fn() -> bool) -> RenewReport {
     let mut report = RenewReport::default();
     super::crown::observe(cas_root, agent_id);
     let Some(claims) = PeerClaims::for_project(cas_root) else {
@@ -1277,6 +1281,7 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
                 .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
                 .is_some_and(|keys| keys.contains(&task_id))
             { continue; }
+            if !owns() { return report; }
             match active_source_task(cas_root, &task_id) {
                 Ok(Some(task)) => source_task = Some(task),
                 Ok(None) => {
@@ -1288,6 +1293,7 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
             }
             Some(fence)
         } else { None };
+        if !owns() { return report; }
         match claims.renew(&task_id, agent_id, duration) {
             Ok(()) => {
                 report.renewed += 1;
@@ -1299,9 +1305,11 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
         }
         let kind = kind_of(&task_id);
         let holder_name = source_task.as_ref().map(|task| format!("{name} (task {})", task.id)).unwrap_or_else(|| name.clone());
+        if !owns() { return report; }
         let mut answer = claims.acquire(&task_id, kind, agent_id, &holder_name, duration, &is_local);
         // This agent's local lease already won, so the claim belongs here.
         if lease_backed && let Acquire::LocalHolder(from) = &answer {
+            if !owns() { return report; }
             answer = claims.take_from_local(&task_id, kind, from, agent_id, &name, duration);
         }
         match answer {
@@ -1336,6 +1344,7 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
     }
     // cas-4736: a supervisor's share of a binding epic split is claimed by
     // the supervisor itself, without a local lease.
+    if !owns() { return report; }
     report.renewed += crate::cloud::epic_split::renew_split_claims(cas_root, &claims, agent_id, duration);
     report
 }
@@ -1422,11 +1431,25 @@ fn notify_claim_lost(
 pub const RENEW_EVERY: Duration = Duration::from_secs(120);
 
 /// [`renew_agent_claims`] at most once per [`RENEW_EVERY`] per agent.
-pub fn renew_agent_claims_if_due(cas_root: &Path, agent_id: &str) -> Option<RenewReport> {
+pub fn renew_agent_claims_if_due(cas_root: &Path, owner: &crate::types::Agent) -> Option<RenewReport> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::Instant;
     static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let agent_id = &owner.id;
+    // The queued pass can run after another backend has reused the ID, or
+    // lose ownership while waiting on a claim fence or a Cloud response.
+    let store = cas_store::SqliteAgentStore::open(cas_root).ok()?;
+    let owns = || {
+        if owner.role == crate::types::AgentRole::Supervisor {
+            store.current_supervisor_registration(owner).unwrap_or(false)
+                && !super::shutdown::is_ended(cas_root, owner).unwrap_or(true)
+        } else {
+            cas_store::AgentStore::get(&store, agent_id)
+                .is_ok_and(|row| row.is_alive() && cas_store::same_registration(owner, &row))
+        }
+    };
+    if !owns() { return None; }
     {
         let mut last = LAST.get_or_init(Default::default).lock().ok()?;
         let now = Instant::now();
@@ -1438,7 +1461,7 @@ pub fn renew_agent_claims_if_due(cas_root: &Path, agent_id: &str) -> Option<Rene
         }
         last.insert(agent_id.to_string(), now);
     }
-    Some(renew_agent_claims(cas_root, agent_id))
+    Some(renew_current_claims(cas_root, agent_id, owns))
 }
 
 /// Release the cloud claim on `task_id` held by any agent of this database.

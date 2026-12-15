@@ -213,7 +213,7 @@ pub(super) fn shutdown_worktree_cleanup_verdict(
         return format!("worktree {} kept (nonterminal tasks)", path.display());
     }
     if let Err(error) =
-        crate::ui::factory::server_registry::ensure_worktree_unused_by_shared_servers(cas_root, path)
+        Application::ensure_worktree_unused_by_shared_servers(cas_root, path)
     {
         return format!("worktree {} kept ({error})", path.display());
     }

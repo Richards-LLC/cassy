@@ -32,6 +32,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+pub(crate) struct Application;
+
+pub(crate) trait PermissionRelayHooks {
+    fn redact_credentials(&self, text: &str) -> String;
+    fn lock_inbox(&self, path: &Path) -> anyhow::Result<std::fs::File>;
+    fn replace_inbox(&self, path: &Path, contents: &[u8]) -> std::io::Result<()>;
+}
+
 /// Claude Code's lead mailbox name for a teammate permission request.
 pub const TEAM_LEAD: &str = "team-lead";
 /// A request CAS did not already allow wakes the supervisor after this long.
@@ -126,7 +134,7 @@ fn excerpt(input: &Value) -> String {
     if collapsed.chars().count() > COMMAND_EXCERPT_CHARS {
         out.push('…');
     }
-    crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(&out)
+    Application.redact_credentials(&out)
 }
 
 /// Every unread `permission_request` in a lead inbox, oldest first. Rows
@@ -220,7 +228,7 @@ fn with_locked_inbox<T>(
     }
     // cas-c312: hold the stable inbox lock, and replace the inbox whole so a
     // lock-free reader never parses a truncated file.
-    let file = crate::ui::factory::daemon::runtime::teams::open_locked_inbox(path)
+    let file = Application.lock_inbox(path)
         .map_err(|error| anyhow::anyhow!("cannot lock {}: {error}", path.display()))?;
     let result = (|| -> anyhow::Result<T> {
         let mut rows: Vec<Value> = match std::fs::read_to_string(path) {
@@ -229,7 +237,7 @@ fn with_locked_inbox<T>(
             Err(error) => return Err(error.into()),
         };
         let value = operation(&mut rows);
-        crate::ui::factory::daemon::runtime::teams::replace_inbox_file(
+        Application.replace_inbox(
             path,
             serde_json::to_string_pretty(&rows)?.as_bytes(),
         )?;

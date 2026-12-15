@@ -16,6 +16,17 @@ use cas_store::{
 };
 use chrono::{DateTime, Duration, Utc};
 
+use crate::qa_ledger::Application;
+
+pub(crate) trait QualityHooks {
+    fn receipt_cycle(
+        &self,
+        connection: &rusqlite::Connection,
+        dispatch: &cas_types::VerificationDispatch,
+    ) -> Result<Option<String>, String>;
+    fn backfill_quality_turns(&self, root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize>;
+}
+
 /// Check id of the `worktree_merge` admission gate; its last row for a task tells
 /// a tool merge from a hand merge.
 pub(crate) const MERGE_GATE_CHECK: &str = "worktree_merge";
@@ -355,7 +366,7 @@ fn review_cycle(root: &Path, verification: &cas_types::Verification) -> Option<S
             }
             _ => {
                 let connection = crate::qa_batch::release_close::read_connection(root).ok()?;
-                return crate::mcp::tools::core::workflow::premerge_verification::cycle::receipt_cycle(&connection,dispatch)
+                return Application.receipt_cycle(&connection, dispatch)
                     .ok()?.filter(|id| cycles.iter().any(|cycle| cycle.cycle_id==*id));
             }
         }
@@ -1065,7 +1076,7 @@ pub(crate) fn backfill(cas_root: &Path, since: DateTime<Utc>) -> anyhow::Result<
         event.title = title;
         inserted += usize::from(emit(cas_root, &event));
     }
-    inserted += crate::ui::factory::daemon::runtime::backfill_quality_turns(cas_root, since)?;
+    inserted += Application.backfill_quality_turns(cas_root, since)?;
     inserted += estimates::backfill_tasks(cas_root, since)?;
     Ok(inserted)
 }

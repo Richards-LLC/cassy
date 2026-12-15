@@ -1,3 +1,5 @@
+mod theme_show_tests;
+
 use crate::support::*;
 use cas::mcp::tools::*;
 use cas::store::{open_agent_store, open_verification_store};

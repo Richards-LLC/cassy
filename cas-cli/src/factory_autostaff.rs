@@ -18,6 +18,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AutostaffConfig;
 
+pub(crate) struct Application;
+
+pub(crate) trait AutostaffHooks {
+    fn spawner(
+        &self, root: &Path, session: &str,
+    ) -> impl std::ops::AsyncFn(serde_json::Value) -> Result<(), String>;
+    fn morning_reply(&self, message: String) -> serde_json::Result<String>;
+
+    #[cfg(test)]
+    fn declare_main_target(&self, root: &Path) -> Result<Option<cas_types::WorkTarget>, String>;
+}
+
 /// The brief every autostaffed worker reads before task start.
 pub(crate) const SPAWN_BRIEF: &str = "Autostaffed by the factory daemon under the operator's standing policy. \
 Reproduce on main first; if it is already fixed, block the task citing the fixing commit. \
@@ -167,7 +179,7 @@ pub(crate) async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc
         .iter()
         .filter(|agent| {
             agent.factory_session.as_deref() == Some(session)
-                && crate::mcp::tools::service::agent_liveness::is_live_factory_worker(agent)
+                && cas_runtime::agent_liveness::is_live_factory_worker(agent)
         })
         .count();
     let booting: Vec<_> = queue
@@ -216,12 +228,7 @@ pub(crate) async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc
             .then_with(|| left.id.cmp(&right.id))
     });
 
-    let core = crate::mcp::CasCore::with_daemon(cas_root.to_path_buf(), None, None);
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::CasService::new(core);
-    let ctx = crate::ops::fleet::FleetContext::operator(session);
+    let spawn = Application.spawner(cas_root, session);
     let mut spawned = 0;
     let mut refused = 0;
     for task in candidates {
@@ -237,12 +244,8 @@ pub(crate) async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc
                 request[key] = serde_json::json!(value);
             }
         }
-        let outcome = match serde_json::from_value(request) {
-            Ok(request) => service.factory_spawn_workers_in(&ctx, request).await.map_err(|error| error.message.to_string()),
-            Err(error) => Err(error.to_string()),
-        };
-        match outcome {
-            Ok(_) => {
+        match spawn(request).await {
+            Ok(()) => {
                 spawned += 1;
                 state.staffed.insert(task.id.clone(), now);
                 tracing::info!(session, task_id = %task.id, priority = task.priority.0,
@@ -381,21 +384,7 @@ pub(crate) fn morning_report(
         closed_issues: github.closed_issues(since),
         auto_spawns: state.staffed.values().filter(|at| **at >= since).count(),
     };
-    let line = report.to_string();
-    let payload = serde_json::to_string(&crate::ui::factory::OperatorReplyPayload {
-        schema_version: 2,
-        reply_to: None,
-        message: line,
-        summary: "Autostaff morning report".to_string(),
-        device_id: "*".to_string(),
-        operator_label: None,
-        kind: crate::ui::factory::OperatorTurnKind::Status,
-        options: Vec::new(),
-        attachments: Vec::new(),
-        reply_to_session: None,
-        task_id: None,
-    })
-    .ok()?;
+    let payload = Application.morning_reply(report.to_string()).ok()?;
     let dedupe = format!("autostaff-morning:{session}:{}", local.date_naive());
     if let Err(error) = queue.record_operator_turn(&cas_store::OperatorTurn {
         source: "autostaff",
@@ -429,7 +418,7 @@ pub(crate) struct Trigger {
 
 impl Trigger {
     /// Whether this snapshot differs from the last one seen.
-    pub(crate) fn changed(&mut self, data: &crate::ui::factory::DirectorData) -> bool {
+    pub(crate) fn changed(&mut self, data: &cas_factory::DirectorData) -> bool {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for task in data.ready_tasks.iter().chain(&data.in_progress_tasks) {

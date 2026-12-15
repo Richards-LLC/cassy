@@ -454,6 +454,7 @@ enum ControlEvent {
 pub mod cloud_client;
 mod fork_first;
 mod imports;
+pub(crate) mod mcp_hooks;
 mod process;
 pub mod reexec;
 pub(crate) mod runtime;

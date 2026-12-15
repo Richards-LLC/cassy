@@ -3,6 +3,7 @@
 //! Only typed facts survive a line: no prompts, arguments, commands or results
 //! are retained or exported. A no-op means no successful action was observed;
 //! it is not a model judgment about the usefulness of a turn.
+use crate::ui::factory::daemon::mcp_hooks::{AgyStep, ContextUsage, MCP};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -21,12 +22,6 @@ use crate::ui::factory::daemon::HOOKS;
 use super::commander_mirror::{RolloutOwnership, codex_rollout_owns_recipient, no_action_reply};
 use super::work_events::{
     SupervisorSource, WorkEventScope, codex_call, published_success, result_facts,
-};
-use crate::mcp::tools::service::factory_ops::{
-    ContextUsage, context_usage, grok_context_window, resolve_codex_mirror_transcript,
-};
-use crate::mcp::tools::service::harness_observation::{
-    AgyStep, agy_step, agy_step_time, context_limit_exceeded,
 };
 
 #[derive(Default)]
@@ -381,7 +376,7 @@ fn candidate(name: &str, input: &Value) -> Option<(TurnAction, bool)> {
     // cas-d511: merges, spawns, verdicts and subagent checks are actions too.
     for tool in ["factory", "verification"] {
         if short.ends_with(tool) {
-            if !crate::mcp::tools::service::potentially_mutating_call(tool, action)
+            if !(MCP.potentially_mutating_call)(tool, action)
                 || action.ends_with("status")
             {
                 return None;
@@ -712,20 +707,20 @@ impl Cursor {
             return;
         }
         let at = if self.source.cli == cas_mux::SupervisorCli::Agy {
-            agy_step_time(value)
+            (MCP.agy_step_time)(value)
         } else {
             timestamp(value)
         };
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
-        let hard_limit = agent.role == AgentRole::Supervisor && context_limit_exceeded(value, self.source.cli);
+        let hard_limit = agent.role == AgentRole::Supervisor && (MCP.context_limit_exceeded)(value, self.source.cli);
         if agent.role == AgentRole::Supervisor
-            && let Some(mut usage) = context_usage(value, self.source.cli)
+            && let Some(mut usage) = (MCP.context_usage)(value, self.source.cli)
         {
             usage.model_context_window = usage.model_context_window
                 .or(self.context_usage.and_then(|previous| previous.model_context_window))
                 .or_else(|| {
                     (self.source.cli == cas_mux::SupervisorCli::Grok)
-                        .then(|| grok_context_window(&self.path))
+                        .then(|| (MCP.grok_context_window)(&self.path))
                         .flatten()
                 });
             self.context_usage = Some(usage);
@@ -836,7 +831,7 @@ impl Cursor {
             return;
         }
         if self.source.cli == cas_mux::SupervisorCli::Agy {
-            match agy_step(value) {
+            match (MCP.agy_step)(value) {
                 AgyStep::TurnStart => {
                     let id = value["step_index"].as_u64().unwrap_or_default().to_string();
                     self.pending = Some(Pending::new(&id, at, self.usage));
@@ -1202,7 +1197,7 @@ impl Scanner {
             }
             let moved = source.cli == cas_mux::SupervisorCli::Agy
                 && self.cursors.get(&key).is_some_and(|cursor| {
-                    crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
+                    (MCP.resolve_worker_transcript_path_for_account)(
                         None, &source.harness_session, source.cli, None,
                     )
                     .is_some_and(|path| path != cursor.path)
@@ -1247,7 +1242,7 @@ impl Scanner {
                         project.to_str()
                     };
                     cwd.and_then(|cwd| {
-                        resolve_codex_mirror_transcript(
+                        (MCP.resolve_codex_mirror_transcript)(
                             Some(cwd),
                             source.account_dir.as_deref(),
                             &|path| {
@@ -1271,16 +1266,14 @@ impl Scanner {
                     } else {
                         "sessions"
                     };
-                    crate::mcp::tools::service::factory_ops::transcript_path_from_resolution(
-                        crate::mcp::tools::service::factory_ops::resolve_transcript_in_roots(
-                            &[PathBuf::from(account).join(directory)],
-                            project.to_str(),
-                            &source.harness_session,
-                            source.cli,
-                        ),
+                    (MCP.transcript_path_in_roots)(
+                        &[PathBuf::from(account).join(directory)],
+                        project.to_str(),
+                        &source.harness_session,
+                        source.cli,
                     )
                 } else {
-                    crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
+                    (MCP.resolve_worker_transcript_path_for_account)(
                         project.to_str(), &source.harness_session, source.cli, None)
                 };
                 let Some(path) = path else {
@@ -1395,7 +1388,7 @@ pub(crate) fn backfill_quality_turns(root: &Path, since: DateTime<Utc>) -> anyho
             .filter(|source| source.cli == cas_mux::SupervisorCli::Codex && source.harness_session.starts_with("codex-"))
             .filter_map(|source| {
                 let agent = agents.iter().find(|agent| agent.id == source.agent_id)?;
-                let path = resolve_codex_mirror_transcript(None, source.account_dir.as_deref(), &|path| {
+                let path = (MCP.resolve_codex_mirror_transcript)(None, source.account_dir.as_deref(), &|path| {
                     contains_recorded_codex_turn(path, agent, &source.harness_session, &scope, &recorded[&agent.id])
                 })?;
                 Some((source.agent_id, path))

@@ -815,7 +815,7 @@ mod tests {
 
     #[tokio::test]
     async fn omitted_role_skill_can_be_discovered_and_loaded_cas_1a8cc() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let core = CasCore::with_daemon(root, None, None);
@@ -843,7 +843,7 @@ mod tests {
     /// worktree, and `skill action=show` returned the main checkout's body.
     #[tokio::test]
     async fn skill_show_serves_the_callers_worktree_skill_gh_1702() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let main = temp.path().join("main");
         let git = |dir: &std::path::Path, args: &[&str]| assert!(crate::bounded_process::Command::new("git").current_dir(dir)

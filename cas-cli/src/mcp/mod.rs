@@ -43,6 +43,7 @@
 //! `cas_maintenance_run` to trigger immediate maintenance.
 
 pub(crate) mod daemon;
+mod daemon_hooks;
 mod host;
 mod peer_mailbox;
 mod preflight_hooks;

@@ -1,14 +1,42 @@
 //! `server_start` / `server_stop` / `server_list` (cas-7c93, GH #87).
 //!
 //! The sanctioned lifecycle for servers an agent needs to keep running. The
-//! process work lives in [`crate::ui::factory::server_registry`]; this file is
+//! process work lives in the host behind [`ServerRegistryHooks`]; this file is
 //! the MCP surface over it, and the operator-facing rendering that answers
 //! "what is listening and who started it" without `ps`/`lsof` archaeology.
 
 use crate::mcp::tools::service::imports::*;
-use crate::ui::factory::server_registry::{
-    self, RegisteredServer, ServerLiveness, ServerSpec, ServerState, StopOutcome,
-};
+use crate::mcp::tools::Application;
+use std::{io, path::Path};
+
+/// Keep the registry's original records (including process fingerprints) intact
+/// between lookup, authorization and stop.
+pub(crate) trait ServerRegistryHooks {
+    type Record;
+    type Spec;
+    type State;
+    type Liveness;
+    type StopOutcome;
+
+    fn find(root: &Path, handle: &str) -> io::Result<Option<Self::Record>>;
+    fn list(root: &Path) -> io::Result<Vec<Self::Record>>;
+    fn refresh(root: &Path) -> io::Result<Vec<Self::Record>>;
+    fn prune_history(root: &Path, records: &[Self::Record]) -> io::Result<usize>;
+    fn start(root: &Path, spec: &Self::Spec) -> io::Result<Self::Record>;
+    fn stop(root: &Path, record: &Self::Record) -> io::Result<Self::StopOutcome>;
+    fn liveness(record: &Self::Record) -> Self::Liveness;
+    fn listening_ports(record: &Self::Record) -> Vec<u16>;
+    fn live_descendant_count(record: &Self::Record) -> usize;
+
+    #[cfg(test)]
+    fn write_record(root: &Path, record: &Self::Record) -> io::Result<()>;
+}
+
+type RegisteredServer = <Application as ServerRegistryHooks>::Record;
+type ServerSpec = <Application as ServerRegistryHooks>::Spec;
+type ServerState = <Application as ServerRegistryHooks>::State;
+type ServerLiveness = <Application as ServerRegistryHooks>::Liveness;
+type StopOutcome = <Application as ServerRegistryHooks>::StopOutcome;
 
 const DEFAULT_SERVER_LIST_LIMIT: usize = 20;
 const MAX_SERVER_LIST_LIMIT: usize = 50;
@@ -248,12 +276,12 @@ impl CasService {
             .map(str::to_string)
             .unwrap_or_else(|| default_server_name(command));
 
-        if let Some(existing) = server_registry::find(&self.inner.cas_root, &name)
+        if let Some(existing) = Application::find(&self.inner.cas_root, &name)
             .ok()
             .flatten()
             .filter(|record| {
                 record.state == ServerState::Running
-                    && matches!(server_registry::liveness(record), ServerLiveness::Live)
+                    && matches!(Application::liveness(record), ServerLiveness::Live)
             })
         {
             return Err(Self::error(
@@ -293,12 +321,12 @@ impl CasService {
         };
 
         if let Some(port) = port {
-            let claimed: Vec<(u16, String)> = server_registry::list(&self.inner.cas_root)
+            let claimed: Vec<(u16, String)> = Application::list(&self.inner.cas_root)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|record| {
                     record.state == ServerState::Running
-                        && matches!(server_registry::liveness(record), ServerLiveness::Live)
+                        && matches!(Application::liveness(record), ServerLiveness::Live)
                 })
                 .filter_map(|record| {
                     Some((record.expected_port?, record.owner_worker.unwrap_or(record.name)))
@@ -324,7 +352,7 @@ impl CasService {
             }
         }
 
-        let record = server_registry::start(&self.inner.cas_root, &spec).map_err(|e| {
+        let record = Application::start(&self.inner.cas_root, &spec).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("server_start failed: {e}"),
@@ -379,7 +407,7 @@ impl CasService {
                 )
             })?;
 
-        let record = server_registry::find(&self.inner.cas_root, handle)
+        let record = Application::find(&self.inner.cas_root, handle)
             .map_err(|e| {
                 Self::error(
                     ErrorCode::INTERNAL_ERROR,
@@ -412,7 +440,7 @@ impl CasService {
             ));
         }
 
-        let outcome = server_registry::stop(&self.inner.cas_root, &record).map_err(|e| {
+        let outcome = Application::stop(&self.inner.cas_root, &record).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("server_stop failed: {e}"),
@@ -497,7 +525,7 @@ impl CasService {
             .min(MAX_SERVER_LIST_LIMIT);
         // Reconcile before reporting: a listing that shows a long-dead pid as
         // running is worse than no listing at all.
-        let records = server_registry::refresh(&self.inner.cas_root).map_err(|e| {
+        let records = Application::refresh(&self.inner.cas_root).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to read the server registry: {e}"),
@@ -506,7 +534,7 @@ impl CasService {
 
         // Keep the registry bounded: terminal entries age out, live ones never
         // do. Best-effort — a failed prune must not deny the listing.
-        let _ = server_registry::prune_history(&self.inner.cas_root, &records);
+        let _ = Application::prune_history(&self.inner.cas_root, &records);
 
         let task_filter = req
             .task_id
@@ -530,7 +558,7 @@ impl CasService {
                 continue;
             }
             let liveness = if record.state == ServerState::Running {
-                server_registry::liveness(record)
+                Application::liveness(record)
             } else {
                 ServerLiveness::Gone
             };
@@ -552,8 +580,8 @@ impl CasService {
                     record.state == ServerState::Running && liveness == ServerLiveness::Live;
                 let (ports, descendants) = if observed {
                     (
-                        server_registry::listening_ports(record),
-                        server_registry::live_descendant_count(record),
+                        Application::listening_ports(record),
+                        Application::live_descendant_count(record),
                     )
                 } else {
                     (Vec::new(), 0)

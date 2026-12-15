@@ -244,7 +244,7 @@ impl CasService {
             // merge-base. A live worker owns its checkout; Cassy must never
             // initiate a checkout/rebase there. Force only overrides the WIP
             // and in-progress-task gates for stale/offline worker records.
-            if crate::mcp::tools::service::agent_liveness::is_live_factory_worker(&worker) {
+            if cas_runtime::agent_liveness::is_live_factory_worker(&worker) {
                 skipped.push(format!(
                     "{} (live worker owns this worktree — refusing Cassy-driven rebase/checkout, even with force=true)",
                     worker.name
@@ -477,16 +477,16 @@ impl CasService {
             host_registry_pids.len(),
             orphan_processes.processes.len(),
             orphan_processes.servers.len(),
-            orphan_processes.reapable_count(),
+            Application::reapable_count(&orphan_processes),
         ));
         // cas-c634: reminders whose issuer and recipient are both gone; no
         // live agent would otherwise see them held or expiring.
         out.push_str(&format!(
             "Orphaned reminders (issuer and recipient gone): {}\n",
-            crate::ui::factory::daemon::runtime::external_wake::orphaned_reminder_count(
+            Application::orphaned_reminder_count(
                 &self.inner.cas_root,
                 chrono::Utc::now(),
-                &crate::mcp::tools::service::agent_liveness::agent_process_is_alive,
+                &cas_runtime::agent_liveness::agent_process_is_alive,
             )
         ));
         out.push_str(&retained.render());
@@ -518,7 +518,7 @@ impl CasService {
         // after the store-backed inventories, they can no longer shift the
         // line offsets of those inventories' rows from one page to the next.
         let mut host = String::new();
-        host.push_str(&orphan_processes.render());
+        host.push_str(&Application::render_orphans(&orphan_processes));
         host.push_str(&crate::factory_target_cache::scratch::render_until(&self.inner.cas_root, false, Some(report_deadline)));
         // cas-baa8: caches factory.scratch_root moved off the checkout.
         host.push_str(&crate::factory_scratch::render_relocated_until(
@@ -603,7 +603,7 @@ impl CasService {
                     record.worker_name,
                     record.factory_session,
                     record.pgid,
-                    crate::ui::factory::process_groups::age(record).as_secs(),
+                    Application::group_age(record).as_secs(),
                 ));
             }
             out.push_str(
@@ -779,15 +779,9 @@ impl CasService {
 
         // Dead/recycled records are safe to discard. Live groups are reaped
         // only through gc_cleanup's existing explicit force gate.
-        for record in
-            crate::ui::factory::process_groups::list(&self.inner.cas_root).unwrap_or_default()
-        {
-            if matches!(
-                crate::ui::factory::process_groups::status(&record),
-                crate::ui::factory::process_groups::ProcessGroupStatus::Gone
-                    | crate::ui::factory::process_groups::ProcessGroupStatus::FingerprintMismatch
-            ) && crate::ui::factory::process_groups::untrack(&self.inner.cas_root, record.pgid)
-                .is_ok()
+        for record in Application::process_groups(&self.inner.cas_root).unwrap_or_default() {
+            if Application::group_is_stale(&record)
+                && Application::untrack_group(&self.inner.cas_root, record.pgid).is_ok()
             {
                 stale_process_group_records_removed += 1;
             }
@@ -802,8 +796,8 @@ impl CasService {
                     live_owned_process_groups_skipped += 1;
                     continue;
                 }
-                match crate::ui::factory::process_groups::reap(&self.inner.cas_root, record).await {
-                    Ok(crate::ui::factory::process_groups::ReapOutcome::Reaped) => {
+                match Application::reap_group(&self.inner.cas_root, record).await {
+                    Ok(outcome) if outcome == Application::REAPED => {
                         orphan_process_groups_reaped += 1;
                     }
                     Ok(_) => stale_process_group_records_removed += 1,
@@ -826,7 +820,7 @@ impl CasService {
             if agent.role == AgentRole::Supervisor || agent.role == AgentRole::Director {
                 continue;
             }
-            if crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(&agent)
+            if cas_runtime::agent_liveness::evaluate_supervision_liveness(&agent)
                 .is_live()
             {
                 continue;
@@ -847,7 +841,7 @@ impl CasService {
                 if agent.role == AgentRole::Supervisor || agent.role == AgentRole::Director {
                     continue;
                 }
-                if crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(&agent)
+                if cas_runtime::agent_liveness::evaluate_supervision_liveness(&agent)
                     .is_live()
                 {
                     continue;
@@ -948,9 +942,9 @@ impl CasService {
         // alone stays a preview here exactly as it does for warm caches.
         // The scan is re-run now rather than reusing the report's snapshot, and
         // each kill revalidates its own fingerprint again immediately before
-        // signalling (see `orphan_gc::cleanup`).
+        // signalling (see `Application::cleanup_orphans`).
         let orphan_processes = scan_orphan_processes(&self.inner.cas_root, &live_workers);
-        let orphan_process_summary = crate::ui::factory::orphan_gc::cleanup(
+        let orphan_process_summary = Application::cleanup_orphans(
             &self.inner.cas_root,
             &orphan_processes,
             target_cache_mutation_authorized,
@@ -1052,9 +1046,9 @@ impl CasService {
         // Always show WHY a candidate was left alone — a silently filtered
         // orphan is indistinguishable from one Cassy never saw, and that is the
         // difference between "the port is free" and a wasted morning.
-        if !orphan_processes.is_empty() {
+        if !Application::orphans_empty(&orphan_processes) {
             output.push('\n');
-            output.push_str(&orphan_processes.render());
+            output.push_str(&Application::render_orphans(&orphan_processes));
         }
         if !req.force.unwrap_or(false) && !orphan_process_groups.is_empty() {
             output.push_str(&format!(

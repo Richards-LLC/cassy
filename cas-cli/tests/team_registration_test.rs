@@ -5,7 +5,7 @@
 //!
 //! The server only learned about a project as a side effect of a *non-empty*
 //! team push: `CloudSyncer::push_team` returns early when the team queue has
-//! no rows (`cloud/syncer/team_push.rs`), so a clean install — nothing written
+//! no rows (`crates/cas-cloud/src/syncer/team_push.rs`), so a clean install — nothing written
 //! since the team was configured — issued no `POST /api/teams/{id}/sync/push`
 //! at all. `cas cloud sync` printed "✓ Push complete / ✓ Pull complete" and
 //! exited 0 while the project stayed unknown to the team, after which

@@ -1,5 +1,6 @@
 //! QA output is independent of native process/turn liveness. Read only on a
 //! worker-status request or the existing director snapshot/delivery jobs.
+use crate::qa_ledger::Application;
 use cas_types::{TaskStatus, TaskType};
 use chrono::{DateTime, Utc};
 use std::{
@@ -7,6 +8,26 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+
+pub(crate) trait WalkHooks {
+    fn session_scope(&self, session: &str) -> (Option<String>, Option<HashSet<String>>);
+    fn waiting_for_input(
+        &self,
+        root: &Path,
+        agent: &cas_types::Agent,
+        now: DateTime<Utc>,
+        stall_secs: i64,
+    ) -> bool;
+
+    #[cfg(test)]
+    fn busy_summary(&self, transcript: &Path, now: DateTime<Utc>) -> String;
+    #[cfg(test)]
+    fn session_writer(
+        &self,
+        session: &str,
+        workers: &[String],
+    ) -> impl FnMut(Option<String>, Vec<String>);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Advisory {
@@ -62,9 +83,7 @@ pub(crate) fn read(
         project.as_deref(),
     )?;
     let agents = crate::store::open_agent_store(cas_dir)?.list(None)?;
-    let focus =
-        crate::ui::factory::preferred_epic_focus_from_session_metadata_named(session).epic_id;
-    let held = crate::ui::factory::session_progress_named(session).held_workers;
+    let (focus, held) = Application.session_scope(session);
     let candidates: Vec<_> = data
         .ready_tasks
         .iter()
@@ -176,10 +195,7 @@ pub(crate) fn read(
             && !data.ready_tasks.iter().chain(&data.in_progress_tasks).any(|task|
                 task.assignee.as_deref().is_some_and(|id| id == worker.id || id == worker.name))
             && agents.iter().find(|agent| agent.id == worker.id).is_some_and(|agent| {
-                let observed = crate::mcp::tools::service::factory_ops::worker_liveness_for_agent(
-                    cas_dir, agent, now, config.factory().stall_threshold_secs as i64);
-                matches!(observed.state, crate::mcp::tools::service::worker_liveness::Liveness::WaitingForInput
-                    | crate::mcp::tools::service::worker_liveness::Liveness::AwaitingFirstPrompt)
+                Application.waiting_for_input(cas_dir, agent, now, config.factory().stall_threshold_secs as i64)
             })
     }));
     // gate[W-11 watchdog]: QA walk critical-path split hint (qa-split)
@@ -286,17 +302,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let busy = crate::mcp::tools::service::worker_liveness::observe(
-            cas_mux::SupervisorCli::Codex,
-            Some(&transcript),
-            crate::mcp::tools::service::worker_liveness::ProcessEvidence {
-                alive: Some(true),
-                cpu_busy: Some(true),
-                detail: "native tool execution".into(),
-            },
-            now,
-            300,
-        );
+        let busy = Application.busy_summary(&transcript, now);
         assert_eq!(progress(&ledger, now).unwrap().1, 480);
         // Reformatting/replacing the file (fresh mtime) is not a result.
         std::fs::write(
@@ -311,7 +317,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(progress(&ledger, now).unwrap().1, 0);
-        assert!(busy.summary("walk").contains("liveness: executing"));
+        assert!(busy.contains("liveness: executing"));
         for invalid in [
             "cells=1",
             "progress_at: unknown",
@@ -392,17 +398,8 @@ mod tests {
             "worker_account_dir".into(),
             account.to_str().unwrap().into(),
         );
-        let mut metadata = crate::ui::factory::create_metadata(
-            session,
-            1,
-            "supervisor",
-            &["walker".into(), "helper".into()],
-            None,
-            None,
-            None,
-        );
-        let path = crate::ui::factory::metadata_path(session);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let workers = ["walker".into(), "helper".into()];
+        let mut write_session = Application.session_writer(session, &workers);
         let artifact_dir = crate::config::project_factory_artifacts_root(&cas_dir,
             &crate::config::resolved_factory_artifacts_root(None)).join(&lane.id);
         std::fs::create_dir_all(&artifact_dir).unwrap();
@@ -442,17 +439,17 @@ mod tests {
             for task in [&lane, &second, &reserved] {
                 tasks.update(task).unwrap();
             }
-            metadata.pinned_epic_id = match case {
+            let focus = match case {
                 "unfocused" => None,
                 "foreign epic" => Some("cas-other".into()),
                 _ => Some(epic.id.clone()),
             };
-            metadata.held_workers = match case {
+            let held = match case {
                 "held helper" => vec!["helper".into()],
                 "held lane" => vec!["walker".into()],
                 _ => vec![],
             };
-            std::fs::write(&path, serde_json::to_vec(&metadata).unwrap()).unwrap();
+            write_session(focus, held);
             helper.factory_session = Some(
                 if case == "foreign helper" {
                     "other-session"

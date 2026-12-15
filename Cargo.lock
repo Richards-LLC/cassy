@@ -643,6 +643,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cas-claude",
+ "cas-cloud",
  "cas-code",
  "cas-core",
  "cas-diffs",
@@ -758,6 +759,38 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+]
+
+[[package]]
+name = "cas-cloud"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-code",
+ "cas-core",
+ "cas-project",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "chrono",
+ "dirs",
+ "flate2",
+ "fs2",
+ "hex",
+ "hostname",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "url",
+ "urlencoding",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

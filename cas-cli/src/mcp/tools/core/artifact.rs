@@ -7,8 +7,7 @@
 //! agent would get subtly wrong, so they live in [`crate::artifacts`].
 //!
 //! These handlers are deliberately thin: the CLI at `cas artifact …` and this
-//! tool call the same `publish`/store functions and render through the same
-//! `render_artifact_line`, so the two surfaces cannot drift.
+//! tool call the same `publish`/store functions.
 
 use crate::mcp::tools::core::imports::*;
 
@@ -20,7 +19,29 @@ use crate::artifacts::{
     PublishContext, PublishOutcome, StorageDisposition, cloud::ArtifactUploadClient,
     paths::PublishRoots, publish,
 };
-use crate::cli::render_artifact_line;
+
+// Match the CLI artifact listing, including decimal units and revoked status.
+fn human_size(bytes: u64) -> String {
+    const KB: u64 = 1_000;
+    const MB: u64 = 1_000_000;
+    const GB: u64 = 1_000_000_000;
+    match bytes {
+        bytes if bytes < KB => format!("{bytes} B"),
+        bytes if bytes < MB => format!("{} KB", bytes.div_ceil(KB)),
+        bytes if bytes < GB => format!("{:.1} MB", bytes as f64 / MB as f64),
+        bytes => format!("{:.1} GB", bytes as f64 / GB as f64),
+    }
+}
+
+fn render_artifact_line(artifact: &PublishedArtifact) -> String {
+    format!(
+        "{} - {} - {} [{}]",
+        artifact.name,
+        human_size(artifact.size_bytes),
+        artifact.id,
+        artifact.access_status()
+    )
+}
 
 impl CasCore {
     /// Shared CLI/MCP authority boundary. No role environment override is accepted.
@@ -358,7 +379,7 @@ mod tests {
 
     #[tokio::test]
     async fn artifact_revoke_supervisor_tombstone_cas_6d35() {
-        use crate::test_support::TestEnvGuard;
+        use crate::test_env_guard::TestEnvGuard;
         use crate::mcp::tools::service::CasService;
         use cas_store::{AgentStore, NewArtifact};
         use cas_types::{Agent, AgentRole, AgentStatus};

@@ -12,6 +12,7 @@ use cas::{cli, config, duplicate_check, error, logging, sentry, store};
 
 fn main() -> ExitCode {
     cas::init_process_accounting();
+    cas::cloud::set_client_build(option_env!("CAS_GIT_HASH").unwrap_or("unknown"));
     #[cfg(target_os = "macos")]
     if std::env::args_os().skip(1).eq(["--internal-sign-installed"]) {
         return match cli::sign_installed_macos() {

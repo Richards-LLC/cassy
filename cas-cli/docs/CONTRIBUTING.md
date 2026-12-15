@@ -53,7 +53,7 @@ long-lived Phoenix channels) and the feature it fronts — the Hetzner Slack
 bridge / web terminal — is paused (see `project_claude_code_account_banned`).
 
 Re-enable only when a Phoenix-capable backend is reachable. The REST-based
-cloud syncer (`cas-cli/src/cloud/syncer/`) is independent of this flag and
+cloud syncer (`crates/cas-cloud/src/syncer/`) is independent of this flag and
 always runs when logged in.
 
 ### Retained dependency failures
@@ -324,7 +324,7 @@ A section removed from this file is owned by the code and tests below.
 | Claude factory launch options | `crates/cas-types/src/factory_claude.rs`; `cas-cli/src/worker_sandbox_profile.rs` |
 | Factory launch diagnostics | `cas-cli/src/cli/factory/mod.rs` |
 | Epic lanes shared across hosts | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `cas-cli/src/worktree/git/epic_branch.rs` |
-| Cloud cleanup and rate limits | `cas-cli/src/cloud/shutdown.rs`; `cas-cli/src/cloud/rate_limit.rs` |
+| Cloud cleanup and rate limits | `cas-cli/src/cloud/shutdown.rs`; `crates/cas-cloud/src/rate_limit.rs` |
 | Project issue repository reads | `crates/cas-runtime/src/config/mod.rs`; `crates/cas-runtime/src/config/mod_tests.rs` |
 | Peer work awareness | `cas-cli/src/cloud/epic_split.rs`; `cas-cli/src/cloud/peers_detail.rs` |
 | Project capture configuration | `crates/cas-runtime/src/config/qa_capture.rs`; `cas-cli/src/cli/deliverable.rs` |
@@ -336,7 +336,7 @@ A section removed from this file is owned by the code and tests below.
 | Explicit hub stops during updates | `cas-cli/src/cli/hub.rs` |
 | Bounded MCP status reads | `cas-cli/src/mcp/tools/service/factory_ops.rs`; `cas-cli/src/mcp/tools/core/task/query.rs` |
 | Default Codex worker account | `crates/cas-runtime/src/config/meta/seed/coordination.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
-| Cloud reader slots | `cas-cli/src/cloud/coordinator.rs`; `crates/cas-runtime/src/config/meta/seed/coordination.rs` |
+| Cloud reader slots | `crates/cas-cloud/src/coordinator.rs`; `crates/cas-runtime/src/config/meta/seed/coordination.rs` |
 | Divergent unparked task migrations | `cas-cli/src/mcp/tools/core/task/update.rs` |
 | Bounded MCP task reads | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `cas-cli/src/mcp/tools/core/task/query.rs` |
 | Policy hygiene and stakeholder evidence | `cas-cli/src/mcp/tools/core/rule_drift.rs`; `cas-cli/src/mcp/tools/core/rules.rs` |

@@ -1,3 +1,4 @@
+use super::subdir_test_hooks::{SubdirTestApp, SubdirTestMcpHooks, TEST};
 use super::{
     SupervisorWakeClass, WakeSender,
     append_spawn_audit, append_spawn_audit_line, boot_hook_review_detail, boot_model_error_detail,
@@ -107,10 +108,7 @@ async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
 /// that brief, so the worker has it before it can start the task.
 #[tokio::test]
 async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LIFECYCLE_SOURCE_PREFIX, VERIFICATION_DISPATCH_SOURCE_PREFIX,
-        emit_verification_dispatch_handoff,
-    };
+    use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_SOURCE_PREFIX, MCP};
     use super::super::lifecycle::worker_attention_tests::record_bound_rejection;
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -186,17 +184,16 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     agents.register(&supervisor).unwrap();
     record_bound_rejection(&cas_dir, &task.id, "ver-first");
     record_bound_rejection(&cas_dir, &task.id, "ver-second");
-    let review = crate::mcp::tools::core::task::repeat_review::publish_test_review(
+    let review = SubdirTestApp::publish_test_review(
         &cas_dir, &task.id, &supervisor.id,
     ).await;
-    let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing(supervisor.id);
+    let inspect_queue = SubdirTestApp::queue_inspector(&cas_dir, supervisor.id);
     let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&cas_dir).unwrap();
     let mut queue = queues.get("factory-session", &worker.name).unwrap();
     queue.pending = vec![task.id.clone()];
     queues.save("factory-session", &worker.name, &mut queue).unwrap();
     crate::worker_task_queue::reconcile_worker_task_queues(&cas_dir, "factory-session").await.unwrap();
-    let queue_state = core.inspect_worker_task_queue(&worker.name).unwrap();
+    let queue_state = inspect_queue(&worker.name);
     let task = tasks.get(&task.id).unwrap();
     assert_eq!(task.status, cas_types::TaskStatus::InProgress, "{queue_state}");
     let cursor = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&cas_dir).unwrap()
@@ -218,7 +215,7 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     ).is_none(), "an initial assignment still waiting for transport must become a continuation");
     queue.record_recipient_transport_delivered(row.id, &worker.name).unwrap();
     queue.mark_transport_delivered(row.id).unwrap();
-    let repair_brief = crate::mcp::tools::core::task::repeat_review::mismatch_brief(&review);
+    let repair_brief = (MCP.mismatch_brief)(&review);
     crate::task_assignment::enqueue_queued(&cas_dir, &task, cursor.dispatch_revision, true, &repair_brief).unwrap();
     assert!(queue.peek_all(10).unwrap().iter().all(|row| row.target != worker.name),
         "a handed-off startup must not create another worker turn");
@@ -233,12 +230,12 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     assert!(!prompt.contains("Old brief"), "{prompt}");
     // pin: a note after the brief is not part of it.
     assert!(!prompt.contains("a later note"), "{prompt}");
-    emit_verification_dispatch_handoff(
+    (TEST.emit_verification_dispatch_handoff)(
         &cas_dir, queue.as_ref(), "vd-focus", &task.id, "supervisor",
         chrono::Utc::now() + chrono::Duration::minutes(10), &worker.name, None, None, None,
     ).unwrap();
     let handoff = queue.peek_all(10).unwrap().into_iter()
-        .find(|row| row.source == format!("{VERIFICATION_DISPATCH_SOURCE_PREFIX}vd-focus")).unwrap();
+        .find(|row| row.source == format!("{}vd-focus", TEST.verification_dispatch_source_prefix)).unwrap();
     assert_eq!(handoff.target, "supervisor");
     assert!(handoff.prompt.contains(focus), "{}", handoff.prompt);
     assert_eq!(super::latest_spawn_brief("no brief here"), None);
@@ -1403,7 +1400,7 @@ fn spawn_verification_carries_the_task_id_to_registration() {
 #[tokio::test]
 async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
     if let Ok(root) = std::env::var("CAS_4CDD_DIAG_ROOT") {
-        crate::cli::factory::wedged::execute_is_wedged(
+        (TEST.execute_is_wedged)(
             Some(std::path::Path::new(&root)),
             &std::env::var("CAS_4CDD_DIAG_SELECTOR").unwrap(), true,
         ).unwrap();
@@ -1463,8 +1460,8 @@ async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
         let task = tasks.get(task_id).unwrap();
         assert_eq!(task.status, TaskStatus::Open);
         assert_eq!(task.assignee.as_deref(), if has_pane { None } else { Some(worker) });
-        assert!(crate::cli::factory::wedged::execute_debug(Some(&cas_dir), worker, 20).is_ok());
-        assert!(crate::cli::factory::wedged::execute_debug(Some(&cas_dir), &request.to_string(), 20).is_ok());
+        assert!((TEST.execute_debug)(Some(&cas_dir), worker, 20).is_ok());
+        assert!((TEST.execute_debug)(Some(&cas_dir), &request.to_string(), 20).is_ok());
         for selector in [worker.to_string(), request.to_string()] {
             let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "ui::factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd", "--nocapture"])
@@ -1530,7 +1527,7 @@ async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_3b23
         agent.role = cas_types::AgentRole::Worker;
         agent.factory_session = Some(daemon.session_name.clone());
         agent.pid = Some(std::process::id());
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
         agent.metadata.insert("clone_path".into(), temp.path().display().to_string());
         let account = temp.path().join("claude-account");
         agent.metadata.insert("worker_account_dir".into(), account.display().to_string());
@@ -1612,12 +1609,12 @@ async fn post_registration_verification_tolerates_cas_server_wait_gh_1173() {
     agent.status = AgentStatus::Active;
     agent.factory_session = Some(daemon.session_name.clone());
     let unavailable_pid = (2_000_000..2_000_100)
-        .find(|pid| !crate::mcp::daemon::pid_alive(*pid))
+        .find(|pid| !cas_runtime::process_liveness::pid_alive(*pid))
         .expect("the fixture needs an unavailable MCP child pid");
     agent.pid = Some(unavailable_pid);
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, unavailable_pid);
+    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, unavailable_pid);
     assert!(
-        !crate::mcp::tools::service::factory_ops::agent_process_is_alive(&agent),
+        !cas_runtime::agent_liveness::agent_process_is_alive(&agent),
         "the fixture must represent an unavailable server child"
     );
     crate::store::open_agent_store(&cas_dir)

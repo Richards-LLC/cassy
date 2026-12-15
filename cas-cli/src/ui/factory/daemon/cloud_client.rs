@@ -8,6 +8,7 @@
 //! Topic: `factory:{factory_id}`
 //!
 
+use crate::ui::factory::daemon::mcp_hooks::MCP;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::fmt;
@@ -941,7 +942,7 @@ fn handle_cloud_command(
                 let cli = params.get("cli").and_then(|v| v.as_str());
                 let model = params.get("model").and_then(|v| v.as_str());
                 let effort = params.get("effort").and_then(|v| v.as_str());
-                match crate::mcp::tools::service::factory_ops::build_spawn_spec_json_with_project_config(
+                match (MCP.build_spawn_spec_json_with_project_config)(
                     cli,
                     model,
                     effort,

@@ -12,9 +12,17 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+
+pub(crate) struct Application;
+
+pub(crate) trait StandbyResumer {
+    async fn resume_as_operator(&self, root: &Path, session: &str) -> Result<String, rmcp::ErrorData>;
+    async fn resume_from_env(&self, root: PathBuf, session: &str) -> Result<String, rmcp::ErrorData>;
+}
 
 /// A worker that held tasks when the session went on standby.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +55,12 @@ fn path(cas_root: &Path, session: &str) -> PathBuf {
 pub fn enter(cas_root: &Path, standby: &Standby) -> std::io::Result<()> {
     let path = path(cas_root, &standby.session);
     let body = serde_json::to_string_pretty(standby).map_err(io::Error::other)?;
-    crate::cli::integrate::fs::atomic_write_create_dirs(&path, &body).map_err(io::Error::other)
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))
+            .map_err(io::Error::other)?;
+    }
+    cas_runtime::fs_stamp::atomic_write(&path, &body).map_err(io::Error::other)
 }
 
 /// The recorded standby, if this session is on standby.
@@ -90,10 +103,7 @@ pub(crate) fn try_resume_lock(cas_root: &Path, session: &str) -> io::Result<Opti
 
 /// Resume the session owned by the daemon that accepted the verified send.
 pub(crate) async fn resume_for_commander(cas_root: &Path, session: &str) -> Result<String, rmcp::ErrorData> {
-    let ctx = crate::ops::fleet::FleetContext::operator(session);
-    let core = crate::mcp::CasCore::with_daemon(cas_root.to_path_buf(), None, None);
-    crate::mcp::CasService::new(core, #[cfg(feature = "mcp-proxy")] None)
-        .standby_resume(&ctx, session, None).await
+    Application.resume_as_operator(cas_root, session).await
 }
 
 /// The supervisor's current handoff, the one resume tells it to reload.
@@ -114,10 +124,7 @@ pub fn resume_for_operator_message(cas_root: &Path, session: &str) -> Option<Str
     let (root, session) = (cas_root.to_path_buf(), session.to_string());
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        runtime.block_on(async {
-            let core = crate::mcp::CasCore::with_daemon(root, None, None);
-            crate::mcp::CasService::new(core, #[cfg(feature = "mcp-proxy")] None).standby_resume_from_env(&session).await.ok()
-        })
+        runtime.block_on(Application.resume_from_env(root, &session)).ok()
     })
     .join()
     .ok()

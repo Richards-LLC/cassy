@@ -1428,7 +1428,7 @@ impl FactoryDaemon {
                     for name in &workers_to_stop {
                         if !retired.contains(name) && !self.app.worker_names().contains(name)
                             && self.app.mux.get(name).is_none()
-                            && !crate::mcp::tools::service::agent_liveness::has_live_agent_named(&agents, name)
+                            && !cas_runtime::agent_liveness::has_live_agent_named(&agents, name)
                         {
                             retired.push(name.clone());
                         }

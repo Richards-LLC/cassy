@@ -9,6 +9,7 @@ use crate::cloud::{
     CloudConfig, CloudSyncer, CloudSyncerConfig, MemoryChange, MemoryMutation,
     MemoryMutationOutcome, SyncQueue, VersionedMemorySync,
 };
+use crate::cloud::CloudSyncerExt;
 use crate::error::CasError;
 
 impl CasService {

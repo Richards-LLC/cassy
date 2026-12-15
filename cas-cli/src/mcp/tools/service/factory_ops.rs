@@ -1,5 +1,7 @@
 pub(crate) mod usage_limits;
 mod spawn_names;
+pub(crate) mod ui_hooks;
+use ui_hooks::{Application, FactoryOpsUiHooks, OrphanReport, SessionMetadata, TrackedProcessGroup};
 use crate::factory_target_cache::missing_gitdir_checkouts;
 use crate::factory_auth_health::{codex_home_path, installed_codex_version, resolve_lane_account_models};
 use crate::mcp::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
@@ -48,16 +50,21 @@ pub(crate) use worker_git::*;
 /// Heartbeat age at which a worker is considered **stale** and becomes
 /// eligible for the opportunistic prune in `factory_worker_status`.
 ///
-/// Re-exported from [`super::agent_liveness`] (cas-e98e single source of
+/// Re-exported from [`cas_runtime::agent_liveness`] (cas-e98e single source of
 /// truth). Callers/tests that assert the 30s pin continue to use this
 /// name.
-pub(crate) use super::agent_liveness::WORKER_STALE_SECS;
+pub(crate) use cas_runtime::agent_liveness::WORKER_STALE_SECS;
 
 // Process-alive probes live in `agent_liveness` (cas-e98e). Re-export so
 // existing call sites and tests keep compiling.
-pub(crate) use super::agent_liveness::agent_process_is_alive;
+pub(crate) use cas_runtime::agent_liveness::agent_process_is_alive;
 
 use crate::factory_context_reset::claude_project_slug as escaped_project_slug;
+
+fn read_session_metadata(session: &str) -> Option<SessionMetadata> {
+    let raw = std::fs::read_to_string(Application::metadata_path(session)).ok()?;
+    serde_json::from_str(&raw).ok()
+}
 
 /// Resolve the ref used by `sync_all_workers` without touching worker clones.
 ///
@@ -136,9 +143,7 @@ fn resolve_sync_all_workers_target(
     }
 
     if let Some(factory_session) = current_factory_session() {
-        use crate::ui::factory::{SessionMetadata, metadata_path};
-
-        let path = metadata_path(&factory_session);
+        let path = Application::metadata_path(&factory_session);
         let data = std::fs::read_to_string(&path).map_err(|e| {
             format!(
                 "sync_all_workers: cannot validate factory session {factory_session} metadata: {e}"
@@ -221,7 +226,6 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         use crate::mcp::tools::types::validate_delivery_mode;
         use crate::store::{open_agent_store, open_spawn_queue_store, open_task_store};
-        use crate::ui::factory::{metadata_path, persist_session_metadata_delivery_mode_at};
         use cas_types::{TaskStatus, TaskType};
 
         if let Some(hold) = cas_store::project_hold::notice(&self.inner.cas_root) {
@@ -358,7 +362,7 @@ impl CasService {
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                 let target = crate::mcp::tools::core::task::repo_context::effective_task_work_target(&task, epic.as_ref());
                 let effective = target.as_ref().map(|target| target.target_branch.as_str());
-                let normalize = crate::ui::factory::daemon::runtime::ci_watch::normalize_external_target_branch;
+                let normalize = Application::normalize_external_target_branch;
                 if requested.trim().is_empty() || effective.is_none_or(|target| normalize(requested) != normalize(target)) {
                     let mut error = Self::error(ErrorCode::INVALID_PARAMS, format!(
                         "Spawn target mismatch for {task_id}: requested branch {requested:?}, effective task target {}. Nothing was queued. Persist the intended target with task action=update id={task_id} target_branch=<branch>, then retry spawn_workers. A spawn brief does not change delivery authority.",
@@ -432,7 +436,7 @@ impl CasService {
                             ),
                         )
                     })?;
-                    let alive = crate::mcp::tools::service::agent_liveness::has_live_agent_named(
+                    let alive = cas_runtime::agent_liveness::has_live_agent_named(
                         &registered_agents,
                         assignee,
                     );
@@ -496,10 +500,7 @@ impl CasService {
             None => ctx
                 .factory_session
                 .as_deref()
-                .and_then(|session| std::fs::read_to_string(metadata_path(session)).ok())
-                .and_then(|raw| {
-                    serde_json::from_str::<crate::ui::factory::SessionMetadata>(&raw).ok()
-                })
+                .and_then(read_session_metadata)
                 .and_then(|metadata| metadata.pinned_epic_id.or(metadata.epic_id))
                 .map(|epic| epic.trim().to_string())
                 .filter(|epic| !epic.is_empty())
@@ -646,10 +647,10 @@ impl CasService {
             && let Ok(repo) = crate::worktree::GitOperations::detect_repo_root(&self.inner.cas_root)
         {
             let focused_branch = ctx.factory_session.as_deref()
-                .and_then(crate::ui::factory::preferred_epic_id_from_session_metadata_named)
+                .and_then(Application::preferred_epic_id)
                 .and_then(|id| task_store.get(&id).ok())
                 .and_then(|epic| epic.branch);
-            retarget_notice = crate::ui::factory::preflight_spawn_base(
+            retarget_notice = Application::preflight_spawn_base(
                 &self.inner.cas_root,
                 &repo,
                 req.task_id.as_deref(),
@@ -1061,7 +1062,7 @@ impl CasService {
                     "delivery_mode requires an active factory session (CAS_FACTORY_SESSION is not set)",
                 )
             })?;
-            persist_session_metadata_delivery_mode_at(&metadata_path(session), delivery_mode)
+            Application::persist_delivery_mode(&Application::metadata_path(session), delivery_mode)
                 .map_err(|error| {
                     Self::error(
                         ErrorCode::INTERNAL_ERROR,
@@ -1086,10 +1087,7 @@ impl CasService {
         let triage_notice = crate::finding_triage::staffing_notice(&self.inner.cas_root, &source_ids);
         let brief_delivery_note = match (spawn_brief.as_deref(), req.task_id.as_deref()) {
             (Some(brief), Some(task_id)) => {
-                let note = crate::ui::factory::daemon::runtime::queue_and_events::spawn_brief_note(
-                    brief,
-                    chrono::Utc::now(),
-                );
+                let note = Application::spawn_brief_note(brief, chrono::Utc::now());
                 task_store.append_note(task_id, &note).map_err(|e| {
                     Self::error(
                         ErrorCode::INTERNAL_ERROR,
@@ -1204,10 +1202,7 @@ impl CasService {
             .as_deref()
             .and_then(|task_id| task_store.get(task_id).ok())
             .or_else(|| {
-                let session = ctx.factory_session.clone()?;
-                let raw = std::fs::read_to_string(metadata_path(&session)).ok()?;
-                let metadata =
-                    serde_json::from_str::<crate::ui::factory::SessionMetadata>(&raw).ok()?;
+                let metadata = read_session_metadata(ctx.factory_session.as_deref()?)?;
                 let epic_id = metadata
                     .pinned_epic_id
                     .or(metadata.epic_id)
@@ -1224,7 +1219,7 @@ impl CasService {
         let release_subject = req.task_id.as_deref()
             .and_then(|id| task_store.get(id).ok())
             .or_else(|| ctx.factory_session.as_deref()
-                .and_then(crate::ui::factory::preferred_epic_id_from_session_metadata_named)
+                .and_then(Application::preferred_epic_id)
                 .and_then(|id| task_store.get(&id).ok()));
         let release_notice = release_subject.as_ref().map(|subject| {
             crate::mcp::tools::core::task::lifecycle::epic_lane::published_release_note(
@@ -1859,7 +1854,7 @@ impl CasService {
             lost.iter()
                 .filter_map(|(name, _, restored)| restored.is_ok().then_some(name)),
         ) {
-            match crate::ui::factory::enqueue_context_resume_brief(
+            match Application::enqueue_context_resume_brief(
                 &self.inner.cas_root,
                 &resume_source,
                 factory_session.as_deref(),
@@ -1989,20 +1984,17 @@ mod tests {
         tasks.add(&epic).expect("add active epic");
 
         if let Some(daemon_build_hash) = daemon_build_hash {
-            let sessions = crate::ui::factory::SessionManager::new();
-            sessions.ensure_dir().expect("create session directory");
-            let mut metadata = crate::ui::factory::create_metadata(
+            Application::ensure_sessions_dir().expect("create session directory");
+            let mut metadata = Application::create_metadata(
                 session,
                 std::process::id(),
                 "supervisor",
                 &[],
-                None,
                 Some(cas_root.to_string_lossy().as_ref()),
-                None,
             );
             metadata.daemon_build_hash = Some(daemon_build_hash.to_string());
             std::fs::write(
-                crate::ui::factory::metadata_path(session),
+                Application::metadata_path(session),
                 serde_json::to_vec(&metadata).expect("encode session metadata"),
             )
             .expect("write session metadata");
@@ -2011,7 +2003,7 @@ mod tests {
         #[cfg(unix)]
         if let Some(pinned_build) = pinned_build {
             use std::os::unix::fs::PermissionsExt;
-            let pin = crate::ui::factory::provisioner_pin_path(session);
+            let pin = Application::provisioner_pin_path(session);
             std::fs::create_dir_all(pin.parent().unwrap()).unwrap();
             std::fs::write(&pin, format!("#!/bin/sh\necho {pinned_build}\n")).unwrap();
             std::fs::set_permissions(&pin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2119,30 +2111,27 @@ mod tests {
                 DependencyType::ParentChild,
             ))
             .unwrap();
-        let mut metadata = crate::ui::factory::create_metadata(
+        let mut metadata = Application::create_metadata(
             "dead-session",
             i32::MAX as u32,
             "old-supervisor",
-            &[worker.name.clone()],
-            None,
+            std::slice::from_ref(&worker.name),
             env.home().to_str(),
-            None,
         );
         metadata.daemon_pid_starttime = Some(1);
-        std::fs::create_dir_all(crate::ui::factory::sessions_dir()).unwrap();
+        Application::ensure_sessions_dir().unwrap();
         std::fs::write(
-            crate::ui::factory::metadata_path("dead-session"),
+            Application::metadata_path("dead-session"),
             serde_json::to_vec(&metadata).unwrap(),
         )
         .unwrap();
-        crate::ui::factory::daemon::runtime::teams::TeamsManager::new("dead-session")
-            .init_team_config(
-                &[worker.name.clone()],
-                env.home(),
-                &std::collections::HashMap::new(),
-                "old-supervisor",
-            )
-            .unwrap();
+        Application::init_team(
+            "dead-session",
+            std::slice::from_ref(&worker.name),
+            env.home(),
+            "old-supervisor",
+        )
+        .unwrap();
         let core = CasCore::with_daemon(root, None, None);
         core.set_agent_id_for_testing(if caller == "orphan-id" {
             caller.into()

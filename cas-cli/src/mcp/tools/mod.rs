@@ -25,6 +25,25 @@ pub use types::*;
 pub mod service;
 pub use service::CasService;
 
+/// Application bindings supplied by the factory host.
+pub(crate) struct Application;
+
+pub(crate) trait SupervisorBuildHooks {
+    fn supervisor_build(root: &std::path::Path, session: &str, name: &str) -> Option<String>;
+}
+
+#[cfg(test)]
+pub(crate) trait FactoryTestHooks {
+    const WORKER_PRE_PUSH_HOOK: &'static str;
+    fn assert_blocker_wake(prompt: &cas_store::QueuedPrompt, name: &str);
+    fn assign_worker(root: &std::path::Path, task_id: &str, worker: &str);
+    fn settle_shutdown(
+        root: &std::path::Path,
+        agents: &dyn cas_store::AgentStore,
+        agent: &cas_types::Agent,
+    ) -> usize;
+}
+
 pub(crate) mod traffic_limits;
 
 // ============================================================================

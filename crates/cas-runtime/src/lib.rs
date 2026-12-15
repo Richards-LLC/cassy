@@ -28,6 +28,7 @@ pub mod internal_llm;
 pub mod light_lane;
 pub mod logging;
 pub mod otel;
+pub mod process_liveness;
 pub mod server_signals;
 pub mod skill_validation;
 pub mod telemetry;

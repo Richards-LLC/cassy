@@ -1,5 +1,11 @@
 //! Per-member release finalization and scoped parent acceptance evidence.
 //! This is internal authority, never a caller-supplied close override.
+#[cfg(test)]
+use super::production::integration::lifecycle_race_hook;
+use super::production::integration::{
+    CassyMergeClose, FORCE_VERIFIER_LABEL, VerificationTier, approved_dispatch,
+    delivery_tip_ci_conclusion, read_report_verdict, tier_for_delivery,
+};
 use super::*;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -554,7 +560,7 @@ impl ReleaseClose {
         // independent verdict; the inventory itself stays untouched.
         let accounted = |child: &Task| self.delivery(&child.id).is_some()
             || ((crate::qa_pass::is_no_code(child) || child.deliverables.evidence_only.is_some())
-                && crate::mcp::tools::core::task::lifecycle::report_proof::read_report_verdict(&conn, verification_on, child, child)
+                && read_report_verdict(&conn, verification_on, child, child)
                     .is_ok_and(|report| !report.covered() || report.approval().is_some()));
         for child in &leaves {
             if child.status != cas_types::TaskStatus::Closed || !accounted(child) || self.member_error(&child.id).is_some() {
@@ -730,11 +736,10 @@ pub(super) fn carried_approval(task: &Task, anchor: &str) -> bool {
 /// Preview and apply share every decision; only the guarded close write differs.
 pub(crate) fn reconcile_members(
     root: &Path, repo: &Path, inventory: &ReleaseInventory, write: bool,
-    checkpoint: &mut impl FnMut(&str, crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose) -> Result<(), String>,
-) -> Result<BTreeMap<String, crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose>, String> {
+    checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<(), String>,
+) -> Result<BTreeMap<String, CassyMergeClose>, String> {
     use cas_store::TaskStore;
     use cas_types::TaskStatus;
-    use crate::mcp::tools::core::task::lifecycle::{merge_close::CassyMergeClose, report_proof, review_tier::{self, VerificationTier}};
     let tasks = read_tasks(root)?;
     let receipts = read_receipts(root, &inventory.scope.project_id)?;
     let review = ReleaseClose::prepare(root, repo, inventory)?;
@@ -783,13 +788,13 @@ pub(crate) fn reconcile_members(
                 anchors.push(anchor);
             }
             let tier_zero = delivery.anchor.as_deref().is_some_and(|anchor| {
-                !task.labels.iter().any(|label| label == review_tier::FORCE_VERIFIER_LABEL)
+                !task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL)
                     && (delivery.base_sha.as_deref() == Some(anchor)
-                        || review_tier::tier_for_delivery(&task, repo).is_some_and(|d| d.tier == VerificationTier::Mechanical))
+                        || tier_for_delivery(&task, repo).is_some_and(|d| d.tier == VerificationTier::Mechanical))
             });
             let conn = read_connection(root)?;
             let no_review = no_local_review(&conn, &task.id)?;
-            let report = report_proof::read_report_verdict(&conn, verification_on, &task, &task)
+            let report = read_report_verdict(&conn, verification_on, &task, &task)
                 .map_err(|_| "REVIEW_MISSING".to_string())?;
             if report.covered() && report.approval().is_none() {
                 if write && !already_closed {
@@ -798,7 +803,7 @@ pub(crate) fn reconcile_members(
                 return Err("REVIEW_MISSING".into());
             }
             let exempt = !report.covered() && delivery.membership != ReleaseMembership::ExplicitNoCode && no_review
-                && !task.labels.iter().any(|label| label == review_tier::FORCE_VERIFIER_LABEL)
+                && !task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL)
                 && (tier_zero || task.depth == cas_types::TaskDepth::Light
                     || crate::rapid_response::verification_was_exempted(root, repo, &task));
             let mut approved = !anchors.is_empty();
@@ -806,7 +811,7 @@ pub(crate) fn reconcile_members(
                 if ancestor(repo, anchor, &inventory.scope.final_release_sha) != Some(true) {
                     return Err("RELEASE_ANCHOR_NOT_SHIPPED".into());
                 }
-                let dispatch_approval = crate::mcp::tools::core::workflow::premerge_verification::cycle::approved(
+                let dispatch_approval = approved_dispatch(
                     root, repo, &task, anchor, &inventory.scope.final_release_sha)?;
                 if let Some(approval) = &dispatch_approval {
                     legacy_approvals += usize::from(approval.legacy);
@@ -821,7 +826,7 @@ pub(crate) fn reconcile_members(
                         // without rewriting history during a cut preview.
                         && (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Green
                             || (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Advisory
-                                && crate::mcp::tools::core::workflow::delivery_tip_ci_conclusion(anchor, repo) == "success"))
+                                && delivery_tip_ci_conclusion(anchor, repo) == "success"))
                 }) {
                     return Err("LANE_CI_MISSING".into());
                 }
@@ -838,7 +843,7 @@ pub(crate) fn reconcile_members(
             if already_closed { return Ok(CassyMergeClose::AlreadyClosed); }
             if write {
                 #[cfg(test)]
-                crate::mcp::tools::core::task::lifecycle::close_ops::lifecycle_race_hook::fire(&task.id);
+                lifecycle_race_hook::fire(&task.id);
                 let mut closed = task.clone();
                 closed.status = TaskStatus::Closed;
                 closed.closed_at = Some(chrono::Utc::now());
@@ -848,7 +853,7 @@ pub(crate) fn reconcile_members(
                 closed.pending_worktree_merge = false;
                 let store = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
                 #[cfg(test)]
-                crate::mcp::tools::core::task::lifecycle::close_ops::lifecycle_race_hook::fire_before_cas(&task.id);
+                lifecycle_race_hook::fire_before_cas(&task.id);
                 // The proof is rechecked in the Closed write's own transaction.
                 store.update_if_current_guarded(&closed, &task, &|conn: &rusqlite::Connection| {
                     report.recheck(conn, &task, &task, &task).map_err(|change| change.to_string())

@@ -1,9 +1,14 @@
+#[path = "integration.rs"]
+pub(super) mod integration;
+
+use self::integration::{
+    CANDIDATE_COMMIT_PREFIX, prepared_merge_tree, regenerated_merge_tree, resolve_default_branch,
+    resolve_task_commit_receipt_window, task_attribution, task_commit_identity, task_owned_by_project,
+};
 use super::{ancestor, commit};
 use crate::config::{Config, QaConfig};
 use crate::delivery_identity::{changed_paths, merged_tree};
 use crate::git_evidence::git_text;
-use crate::mcp::tools::core::task::lifecycle::close_ops::{resolve_task_commit_receipt_window, task_attribution, task_commit_identity};
-use crate::mcp::tools::core::task::repo_context;
 use crate::qa_evidence::{BATCH_JOURNEY_REPORT, BATCH_SWEEP_FLAGS, BATCH_VISUAL_REPORT, BatchVisualCapture, batch_matrix, missing_frame, walk_state};
 use crate::qa_ledger::{Report, Row, Verdict, evidence_cell_path};
 use crate::store::open_task_store;
@@ -13,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn branch(root: &Path, repo: &Path) -> Option<String> {
-    let default = repo_context::resolve_default_branch(repo).ok()?;
+    let default = resolve_default_branch(repo).ok()?;
     Config::configured_epic_base_branch(repo)
         .or_else(|| Config::load(root).ok()?.factory().epic_base_branch)
         .is_none_or(|target| target == default)
@@ -107,7 +112,7 @@ fn recording_candidate(
     let parents = git_text(repo, &["show", "-s", "--format=%P", head]).ok_or_else(unresolved)?;
     let parents: Vec<_> = parents.split_ascii_whitespace().collect();
     let prepared = git_text(repo, &["show", "-s", "--format=%s", head])
-        .is_some_and(|subject| subject.starts_with(crate::mcp::tools::core::workflow::premerge_verification::CANDIDATE_COMMIT_PREFIX));
+        .is_some_and(|subject| subject.starts_with(CANDIDATE_COMMIT_PREFIX));
     let fork = (!prepared).then(|| git_text(repo, &["merge-base", &base, head])).flatten();
     let (walked, source) = match parents.as_slice() {
         // Production moved after this candidate was prepared: its first parent is the base it walked.
@@ -123,7 +128,7 @@ fn recording_candidate(
     let carry = if walked == base { None } else {
         let cause = || if prepared { unresolved() } else { lacks() };
         let qa = Config::load(root).map_err(|_| unresolved())?.qa();
-        let rebuilt = crate::mcp::tools::core::workflow::premerge_verification::prepared_merge_tree(repo, &base, source);
+        let rebuilt = prepared_merge_tree(repo, &base, source);
         let (previous, current) = match rebuilt {
             Some(current) => (tree.clone(), current),
             // Without a new prepared tree, check the base's contribution. Merge admission
@@ -491,7 +496,7 @@ fn scoped_deliveries(
     let mut deliveries = Vec::new();
     for id in deferred {
         let task = store.get(&id).map_err(|error| error.to_string())?;
-        if !crate::mcp::tools::core::task::task_owned_by_project(&task, root, Some(&project)) {
+        if !task_owned_by_project(&task, root, Some(&project)) {
             continue;
         }
         let Some(anchor) = super::resolved_delivery_anchor(repo, &task, target) else { continue };
@@ -750,7 +755,6 @@ fn standalone_candidate(
     if task.task_type == cas_types::TaskType::Epic || target != production {
         return merge_tree_candidate(repo, &base, source).map(Some);
     }
-    use crate::mcp::tools::core::workflow::premerge_verification::{prepared_merge_tree, regenerated_merge_tree};
     let tree = match prepared_merge_tree(repo, &base, source) {
         Some(tree) => tree,
         None => regenerated_merge_tree(repo, &base, source)?,

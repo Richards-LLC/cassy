@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn coordination_help_describes_flags_and_fits_eighty_columns() {
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         env.set("COLUMNS", "60");
         let mut command = Cli::command().term_width(80);
         command.build();

@@ -230,7 +230,7 @@ fn record(
         log_offset: log.map(std::fs::metadata).transpose()?.map_or(0, |meta| meta.len()),
         started_at: now,
         pid: attended,
-        fingerprint: attended.and_then(crate::mcp::daemon::read_pid_starttime),
+        fingerprint: attended.and_then(cas_runtime::server_signals::read_pid_starttime),
         finished_at: None,
         exit_code: None,
         notified: attended.is_some(),
@@ -244,7 +244,7 @@ pub(crate) fn bind(root: &Path, id: &str, pid: u32) -> Result<()> {
     let _lock = lock(root)?;
     let mut run = load(root, id)?;
     run.pid = Some(pid);
-    run.fingerprint = crate::mcp::daemon::read_pid_starttime(pid);
+    run.fingerprint = cas_runtime::server_signals::read_pid_starttime(pid);
     save(root, &run)
 }
 
@@ -320,7 +320,7 @@ pub(crate) async fn stop_before_recycle(root: &Path, workers: &[&cas_types::Agen
             let (Some(pid), Some(fingerprint)) = (run.pid, run.fingerprint) else {
                 bail!("Detached run {} has not bound its process identity; retry recycle after launch", run.id);
             };
-            if !crate::mcp::daemon::pid_matches_fingerprint(pid, fingerprint) { continue; }
+            if !cas_runtime::server_signals::pid_matches_fingerprint(pid, fingerprint) { continue; }
             #[cfg(unix)]
             {
                 // Signal only the durably recorded process incarnation. Its
@@ -334,7 +334,7 @@ pub(crate) async fn stop_before_recycle(root: &Path, workers: &[&cas_types::Agen
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
             loop {
                 if load(&root, &run.id)?.finished_at.is_some()
-                    || !crate::mcp::daemon::pid_matches_fingerprint(pid, fingerprint)
+                    || !cas_runtime::server_signals::pid_matches_fingerprint(pid, fingerprint)
                 { break; }
                 if std::time::Instant::now() >= deadline {
                     return Err(TransientOwner(format!(
@@ -360,8 +360,8 @@ fn alive(run: &Run, now: DateTime<Utc>) -> bool {
             || now.signed_duration_since(run.started_at) < chrono::Duration::minutes(2),
             |pid| {
                 run.fingerprint.map_or_else(
-                    || crate::mcp::daemon::pid_alive(pid),
-                    |fingerprint| crate::mcp::daemon::pid_matches_fingerprint(pid, fingerprint),
+                    || cas_runtime::server_signals::pid_alive(pid),
+                    |fingerprint| cas_runtime::server_signals::pid_matches_fingerprint(pid, fingerprint),
                 )
             },
         )
@@ -488,7 +488,7 @@ fn notify(root: &Path, run: &mut Run) -> Result<()> {
     )?;
     run.notified = true;
     save(root, run)?;
-    crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(root);
+    cas_runtime::factory_session::wake_daemon_after_enqueue(root);
     Ok(())
 }
 
@@ -564,6 +564,14 @@ pub(crate) fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) 
 }
 
 #[cfg(test)]
+pub(crate) struct Application;
+
+#[cfg(test)]
+pub(crate) trait WorkerCheckCli {
+    fn execute_worker_check(&self, root: &Path, argv: &[&str]) -> anyhow::Result<()>;
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -629,8 +637,7 @@ mod tests {
                 .unwrap()
                 .running
         );
-        use clap::Parser;
-        let cli = crate::cli::Cli::try_parse_from([
+        let result = Application.execute_worker_check(&root, &[
             "cas",
             "factory",
             "worker-check",
@@ -640,12 +647,7 @@ mod tests {
             &id,
             "--",
             "invalid-producer-request",
-        ])
-        .unwrap();
-        let Some(crate::cli::Commands::Factory(args)) = &cli.command else {
-            panic!("factory command");
-        };
-        let result = crate::cli::factory::execute(args, &cli, Some(&root));
+        ]);
         assert!(result.is_err(), "keep the producer exit result");
         assert!(
             result

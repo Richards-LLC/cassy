@@ -199,8 +199,14 @@ pub fn transcript_records_clear(path: &Path) -> bool {
 /// failure loop reported by GH #751. The paired failure markers avoid treating
 /// an ordinary user sentence containing "prompt is too long" as a harness
 /// failure.
+pub(crate) struct Application;
+
+pub(crate) trait TranscriptReader {
+    fn jsonl_tail(&self, path: &Path, window: u64) -> Option<(u64, String)>;
+}
+
 pub fn transcript_has_prompt_overflow_failure(path: &Path) -> bool {
-    let Some((_, tail)) = crate::mcp::tools::service::worker_liveness::read_jsonl_tail(
+    let Some((_, tail)) = Application.jsonl_tail(
         path,
         TRANSCRIPT_FAILURE_TAIL_BYTES,
     ) else {
@@ -672,7 +678,7 @@ mod tests {
         // Reacquire the shared lock before inspecting the restored ambient
         // value; sibling tests may use their own overrides between scopes.
         // This lock drops before the ambient restore fixture does.
-        let _lock = crate::hooks::test_env_lock();
+        let _lock = cas_runtime::test_env_guard::test_env_lock();
         assert_eq!(
             panic.downcast_ref::<&str>(),
             Some(&"simulated assertion failure after timeout override")

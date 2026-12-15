@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn isolated_spawn_retries_generated_branch_collisions_before_binding_cas_b088() {
     use cas_store::SpawnQueueStore;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_BUILD_GUARD", "off");
     let project = tempfile::tempdir().unwrap();
     let repo = project.path();
@@ -92,7 +92,7 @@ fn chatgpt_standard_lane_refuses_a_model_absent_from_target_account_catalog() {
 async fn standard_lane_account_admission_cas_8f40() {
     use cas_store::SpawnQueueStore;
     use std::os::unix::fs::PermissionsExt;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let bin = env.home().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let codex = bin.join("codex");
@@ -269,7 +269,7 @@ fn a_registry_default_model_falls_back_but_an_explicit_one_refuses_cas_3857() {
 #[test]
 fn codex_spawn_requires_selected_account_cas_cba9() {
     use std::os::unix::fs::PermissionsExt;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let bin = env.home().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let codex = bin.join("codex");
@@ -345,7 +345,7 @@ fn codex_spawn_requires_selected_account_cas_cba9() {
 #[test]
 fn parallel_codex_spawns_resolve_the_single_spawn_account_cas_9ab7() {
     use std::os::unix::fs::PermissionsExt;
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let bin = env.home().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let codex = bin.join("codex");
@@ -403,7 +403,7 @@ fn a_logged_out_account_refuses_the_spawn_by_name_before_any_worktree_exists() {
 
 #[test]
 fn a_refusal_names_the_default_account_when_the_caller_named_none() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for inherited in [None, Some("")] {
         match inherited {
             Some(value) => env.set("CODEX_HOME", value),
@@ -806,7 +806,7 @@ fn long_titles_are_truncated() {
 #[tokio::test]
 async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
     use cas_types::Task;
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().expect("temp project");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
@@ -926,7 +926,7 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
 #[tokio::test]
 async fn spawn_response_surfaces_related_recall_for_active_epic_cas_0efb() {
     use cas_types::{Entry, Task, TaskType};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_SESSION_ID", "spawn-recall");
 
     let temp = tempfile::tempdir().expect("temp project");

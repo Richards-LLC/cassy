@@ -857,6 +857,7 @@ dependencies = [
  "dotenvy",
  "fs2",
  "hex",
+ "hostname",
  "libc",
  "png",
  "regex",

@@ -2,9 +2,10 @@
 //!
 //! The idle-factory wake asks the supervisor to staff ready work. A task whose
 //! notes leave an unresolved blocker or hold decision
-//! ([`TaskWorkflowHooks::notes_await_decision`]), or whose container is parked (blocked or
-//! labelled backlog), is not work a worker can start, so it is gated like the
-//! other tasks staffing refuses. Structured fields only: a title never decides.
+//! ([`notes_await_decision`](crate::backlog_hygiene::TaskWorkflowHooks::notes_await_decision)),
+//! or whose container is parked (blocked or labelled backlog), is not work a
+//! worker can start, so it is gated like the other tasks staffing refuses.
+//! Structured fields only: a title never decides.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -13,7 +14,6 @@ use cas_factory::DirectorData;
 use cas_types::{Task, TaskStatus, TaskType};
 
 use crate::account_registry::RootAccountHost;
-use crate::backlog_hygiene::TaskWorkflowHooks;
 
 /// `container` is the task's parent epic, when it has one.
 fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {

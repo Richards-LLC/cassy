@@ -9,7 +9,6 @@ use url::Url;
 
 use super::{AppliedTheme, ThemeChoice};
 use crate::host::Application;
-use crate::theme::ops::ThemeFixyHost;
 use cas_cloud::{CloudConfig, mutation_request};
 
 pub(super) fn config_path(hub_root: &Path) -> Option<PathBuf> {

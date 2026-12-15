@@ -22,7 +22,6 @@ pub use sync::{Mapping, SyncReport, resolve_mapping, sync};
 pub use writeback::{PushReport, after_task_change, push, queue_report};
 
 use crate::host::Application;
-use crate::theme::ops::ThemeFixyHost;
 use cas_runtime::config::Config;
 
 pub const KEY_NAME: &str = "FIXY_API_KEY";

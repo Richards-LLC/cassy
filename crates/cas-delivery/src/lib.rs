@@ -14,21 +14,20 @@ use cas_factory_ops::{artifacts, gates, qa_evidence, qa_pass, qa_registry};
 use cas_project::{history, hybrid_search, store};
 use cas_runtime::{
     bounded_process, builtins, config, error, fs_stamp, gh_budget, git_evidence, github_repo,
-    harness_policy, timings,
+    harness_policy, test_paths, timings,
 };
 use cas_types as types;
 use cas_workflow::{
-    account_registry, accounts, backlog_hygiene, claude_credentials, cloud, factory_build_routing,
-    factory_delivery_wake, factory_isolation, factory_supervisor_overlap, factory_worker_check,
-    github_issue_attach, qa_impact, qa_ledger, qa_post_release, quality_ledger,
-    supervisor_message_wakes, supervisor_notices, task_ownership, worker_lifecycle,
-    worker_task_queue,
+    account_registry, accounts, backlog_hygiene, claude_credentials, cloud, factory_delivery_wake,
+    factory_isolation, factory_supervisor_overlap, factory_worker_check, github_issue_attach,
+    qa_impact, qa_ledger, qa_post_release, quality_ledger, supervisor_message_wakes,
+    supervisor_notices, task_ownership, worker_task_queue,
 };
 
 pub use error::{CasError, Result};
 
 #[cfg(test)]
-use cas_runtime::{test_env_guard, test_paths};
+use cas_runtime::test_env_guard;
 
 #[cfg(test)]
 #[path = "../../cas-core/src/test_child.rs"]

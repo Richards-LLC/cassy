@@ -26,7 +26,6 @@ use std::time::{Duration, Instant, SystemTime};
 use cas_runtime::bounded_process::Command;
 use serde::{Deserialize, Serialize};
 
-use super::ops::ThemeFixyHost;
 use super::render::{self, Line};
 use super::store::ThemeChoice;
 use super::{PairCheck, PairKind, Scheme, skin};

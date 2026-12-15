@@ -26,6 +26,7 @@ pub const BACKOFF: Duration = Duration::from_secs(120);
 const QUOTA_WINDOW: Duration = Duration::from_secs(3600);
 const QUOTA_REFUSAL: &str = "GitHub API quota exhausted";
 const BACKOFF_REFUSAL: &str = "GitHub rate-limit backoff";
+const UNAUTHENTICATED: &str = "GitHub credential unavailable";
 const STAMP: &str = "gh-backoff";
 /// Beside the stamp, so an older binary still reads the stamp as one number.
 const CAUSE: &str = "gh-backoff.cause";
@@ -169,13 +170,20 @@ impl GhCall {
     }
 
     /// Records the call; a rate-limit response arms the hold and comes back
-    /// as the same reset-bearing refusal every held call gets.
+    /// as the same reset-bearing refusal every held call gets. One that came
+    /// from a call `gh` sent without a credential arms nothing (cas-5f03).
     pub fn finish<E>(self, result: Result<Output, E>) -> Result<Output, E> {
         let ms = self.started.elapsed().as_millis();
-        let limit = result.as_ref().ok().filter(|output| !output.status.success()).and_then(rate_limit_kind);
-        let outcome = match (&result, limit) {
-            (_, Some(limit)) => {
-                arm(quota_wait(&self.program, limit), Some((limit, &self.class, &self.caller)));
+        let limit = result
+            .as_ref()
+            .ok()
+            .filter(|output| !output.status.success())
+            .and_then(|output| rate_limit_kind(output, &self.class));
+        let wait = limit.map(|limit| (limit, quota_wait(&self.program, limit)));
+        let outcome = match (&result, wait) {
+            (_, Some((_, None))) => "unauthenticated".to_string(),
+            (_, Some((limit, Some(wait)))) => {
+                arm(wait, Some((limit, &self.class, &self.caller)));
                 "rate-limited".to_string()
             }
             (Ok(output), None) if output.status.success() => "ok".to_string(),
@@ -185,10 +193,23 @@ impl GhCall {
             (Err(_), None) => "error".to_string(),
         };
         record_line(&self.agent, &self.caller, &self.class, ms, &outcome);
-        match limit {
-            Some(_) => Ok(failed_output(refusal(backoff_remaining().unwrap_or(BACKOFF)))),
+        match wait {
+            Some((_, Some(_))) => Ok(failed_output(refusal(backoff_remaining().unwrap_or(BACKOFF)))),
+            Some((_, None)) => result.map(|output| self.without_credential(output)),
             None => result,
         }
+    }
+
+    /// GitHub's anonymous refusal, which can name this machine's address,
+    /// replaced by what failed and how to supply the missing credential.
+    fn without_credential(&self, output: Output) -> Output {
+        let message = format!(
+            "{UNAUTHENTICATED}: `{}` from {} reached GitHub without a credential and was refused. \
+             No machine-wide hold was set, so authenticated Cassy processes keep their quota. \
+             Supply GH_TOKEN or GITHUB_TOKEN to this process, or repair `gh auth login` for its user.",
+            self.class, self.caller
+        );
+        Output { stderr: message.into_bytes(), ..output }
     }
 }
 
@@ -207,15 +228,23 @@ pub fn output(command: &mut Command, timeout: Duration) -> std::io::Result<Outpu
 /// read from the free `rate_limit` endpoint, so callers wait for it instead
 /// of probing every two minutes into a refusal. A secondary limit, or an
 /// unreadable reset, keeps [`BACKOFF`].
-fn quota_wait(program: &Path, limit: Limit) -> Duration {
+///
+/// `None` when `gh` holds no credential (cas-5f03): the limit it hit is this
+/// process's anonymous allowance, not the user's quota, and a machine-wide
+/// hold would stop authenticated processes that still have quota.
+fn quota_wait(program: &Path, limit: Limit) -> Option<Duration> {
     let resource = match limit {
         Limit::Core => "core",
         Limit::GraphQl => "graphql",
-        Limit::Secondary => return BACKOFF,
+        Limit::Secondary => return Some(BACKOFF),
     };
-    quota(program, resource).map_or(BACKOFF, |quota| {
+    let Some(answer) = rate_limit(program) else { return Some(BACKOFF) };
+    if unauthenticated(&answer) {
+        return None;
+    }
+    Some(budget(&answer, resource).map_or(BACKOFF, |quota| {
         Duration::from_secs(quota.reset.saturating_sub(now_secs())).clamp(BACKOFF, QUOTA_WINDOW)
-    })
+    }))
 }
 
 /// One of GitHub's hourly quotas for this user, as its free `rate_limit`
@@ -228,6 +257,13 @@ pub struct CoreBudget {
 }
 
 fn quota(program: &Path, resource: &str) -> Option<CoreBudget> {
+    budget(&rate_limit(program)?, resource)
+}
+
+/// The free `rate_limit` answer. Only an authenticated answer is kept for
+/// other processes to name in their refusals: an anonymous one describes
+/// this process alone (cas-5f03).
+fn rate_limit(program: &Path) -> Option<serde_json::Value> {
     if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
@@ -239,10 +275,20 @@ fn quota(program: &Path, resource: &str) -> Option<CoreBudget> {
             .ok()
             .filter(|output| output.status.success())?;
     let answer: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    if !unauthenticated(&answer) {
+        remember(RATE_LIMIT_KEY, &output.stdout);
+    }
+    Some(answer)
+}
+
+fn budget(answer: &serde_json::Value, resource: &str) -> Option<CoreBudget> {
     let field = |name: &str| answer["resources"][resource][name].as_u64();
-    let budget = CoreBudget { remaining: field("remaining")?, limit: field("limit")?, reset: field("reset")? };
-    remember(RATE_LIMIT_KEY, &output.stdout);
-    Some(budget)
+    Some(CoreBudget { remaining: field("remaining")?, limit: field("limit")?, reset: field("reset")? })
+}
+
+/// GitHub grants an anonymous caller no GraphQL quota at all.
+fn unauthenticated(answer: &serde_json::Value) -> bool {
+    answer["resources"]["graphql"]["limit"].as_u64() == Some(0)
 }
 
 fn refusal(remaining: Duration) -> String {
@@ -385,7 +431,8 @@ fn failed_output(stderr: String) -> Output {
 /// GitHub's own refusal phrases on `gh`'s stderr: core ("API rate limit
 /// exceeded"), secondary ("secondary rate limit") and GraphQL ("already
 /// exceeded", `RATE_LIMITED`). Response bodies on stdout are never read.
-fn rate_limit_kind(output: &Output) -> Option<Limit> {
+/// The generic phrase on a GraphQL call is the GraphQL quota (cas-5f03).
+fn rate_limit_kind(output: &Output, class: &str) -> Option<Limit> {
     let text = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let has = |phrase: &str| text.contains(phrase);
     if has("secondary rate limit") {
@@ -393,7 +440,7 @@ fn rate_limit_kind(output: &Output) -> Option<Limit> {
     } else if has("api rate limit already exceeded") || has("rate_limited") {
         Some(Limit::GraphQl)
     } else if has("api rate limit exceeded") {
-        Some(Limit::Core)
+        Some(if graphql_class(class) { Limit::GraphQl } else { Limit::Core })
     } else {
         None
     }

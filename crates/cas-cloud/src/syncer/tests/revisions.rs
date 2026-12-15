@@ -603,6 +603,7 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     };
     use crate::types::Entry;
     use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType};
+    use cas_store::Store;
     use std::collections::HashMap;
     use std::sync::Mutex;
     use wiremock::matchers::{method, path};

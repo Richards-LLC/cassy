@@ -95,6 +95,7 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.contains("merge_queue")
         || path.starts_with("cas-cli/src/hooks/")
         || path == "crates/cas-factory-ops/src/worktree/git/porcelain.rs"
+        || path == "cas-cli/src/ops/workflow_host.rs"
         || path == "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs"
         || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/")
         || path.ends_with("lifecycle/review_tier.rs")

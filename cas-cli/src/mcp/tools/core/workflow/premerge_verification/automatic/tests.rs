@@ -1261,8 +1261,9 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
 }
 
 /// cas-3857 (2026-12-07): the verifier crashed with model_not_found on a
-/// ChatGPT account whose catalogue lacks gpt-6.1-sol. It now runs the next
-/// listed registry model and names the model it replaced.
+/// ChatGPT account whose catalogue lacks its model. It now runs the next
+/// listed registry model and names the model it replaced. cas-1c89: the
+/// verifier is gpt-6.3-astra; a catalogue without it keeps the stock gpt-6.1-sol.
 #[test]
 fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_3857() {
     let home = tempfile::tempdir().unwrap();
@@ -1276,9 +1277,11 @@ fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_385
     let installed = || Some("codex-cli 99.0.0".to_string());
 
     catalogue(&["gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"]);
-    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6-sol".to_string(), Some("gpt-6.1-sol".to_string()))));
-    catalogue(&["gpt-6.1-sol"]);
-    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.1-sol".to_string(), None)));
+    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
+    catalogue(&["gpt-6.1-sol", "gpt-6-sol"]);
+    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.1-sol".to_string(), Some("gpt-6.3-astra".to_string()))));
+    catalogue(&["gpt-6.3-astra", "gpt-6.1-sol"]);
+    assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.3-astra".to_string(), None)));
     catalogue(&["gpt-6-astra"]);
     assert!(codex_verifier_model(&account, &installed).is_err());
 }
@@ -1345,7 +1348,7 @@ fi
 [ -f "$CODEX_HOME/auth.json" ] || { echo '401 Unauthorized: Missing bearer' >&2; exit 1; }
 [ "$CAS_INTERNAL_LLM" = 1 ] && [ -z "$CAS_AGENT_ROLE$CAS_AGENT_ID$CAS_SESSION_ID" ] || exit 2
 while [ "$#" -gt 1 ] && [ "$1" != --model ]; do shift; done
-expected_model=gpt-6.1-sol
+expected_model=gpt-6.3-astra
 if [ "$CAS_TEST_VERIFIER_STATUS" = narrow_catalogue ]; then
     printf '%s\n' "$2" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
     expected_model=gpt-6-sol
@@ -1366,6 +1369,7 @@ cat "$CAS_TEST_VERIFIER_RESPONSE"
 if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
     account=${CLAUDE_CONFIG_DIR##*/}
     printf '%s\n' "$account" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
+    [ "$3" = claude-opus-5-5 ] && [ "$5" = xhigh ] || { printf 'unexpected verifier route: %s\n' "$*" >&2; exit 2; }
     # cas-7323: the spare account answers; every other one is refused. A refusal
     # prints CAS_TEST_CLAUDE_STDOUT and may record CAS_TEST_CLAUDE_RECORD in the
     # run's own session transcript, where Claude Code writes it.
@@ -2007,6 +2011,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     ];
     let mut ids = vec!["cas-credit-retry", "cas-credit-exhausted"];
     ids.extend(claude_cases.iter().map(|case| case.0));
+    ids.push("cas-1c89-codex-delivery");
     ids.push("cas-verifier-catalogue");
     let (_dir, core, _, dispatches) = contention_fixture(&ids);
     env.set("CAS_ROOT", &core.cas_root);
@@ -2083,4 +2088,25 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     assert!(crate::account_selection::launch_choice(&accounts, provider, now, &policy).recommended.is_none());
     let eligible = crate::account_selection::launch_choice(&accounts, provider, now + chrono::Duration::hours(1), &policy);
     assert_eq!(eligible.recommended.unwrap().account.name, "main");
+
+    // cas-1c89 (#8070): a Codex delivery is reviewed by Claude Opus 5.5 first;
+    // once every Claude account is spent it falls back to Codex gpt-6.3-astra.
+    let (task, dispatch) = quota_dispatches.last().unwrap();
+    let mut worker = cas_types::Agent::new_with_role("codex-delivery".into(), "codex-delivery".into(), cas_types::AgentRole::Worker);
+    worker.metadata.insert("worker_cli".into(), "codex".into());
+    core.open_agent_store().unwrap().register(&worker).unwrap();
+    let mut task = task.clone();
+    task.assignee = Some(worker.name.clone());
+    for folder in [".codex", ".codex-review", ".claude-review"] {
+        let _ = std::fs::remove_file(env.home().join(folder).join(crate::account_selection::EXHAUSTION_MARKER));
+    }
+    crate::account_selection::mark_exhausted(&spare, chrono::Utc::now()).unwrap();
+    env.remove("CAS_TEST_CLAUDE_STDOUT");
+    env.remove("CAS_TEST_CLAUDE_RECORD");
+    env.set("CAS_TEST_VERIFIER_STATUS", "one_exhausted");
+    std::fs::write(&launches, "").unwrap();
+    launch_local(&core, &task, dispatch).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&launches).unwrap().lines().collect::<Vec<_>>(), [".claude-review", ".codex", ".codex-review"]);
+    let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
+    assert_eq!(verdict.status, VerificationStatus::Rejected);
 }

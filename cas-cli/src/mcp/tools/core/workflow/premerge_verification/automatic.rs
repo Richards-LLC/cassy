@@ -242,16 +242,19 @@ fn codex_verifier_model(
     account: &crate::account_registry::Account,
     installed: &dyn Fn() -> Option<String>,
 ) -> Result<(String, Option<String>), String> {
+    use crate::factory_auth_health::{CodexModelSupport, codex_account_model_support, codex_model_for_account};
     let recipe = verifier_recipe(cas_mux::SupervisorCli::Codex)?;
-    let model = crate::factory_auth_health::codex_model_for_account(
-        &account.folder,
-        &recipe.model,
-        chrono::Utc::now(),
-        installed,
-    )
-    .ok_or_else(|| format!("codex account {} lists neither {} nor its registry fallbacks", account.name, recipe.model))?;
-    let replaced = (!model.eq_ignore_ascii_case(&recipe.model)).then(|| recipe.model.clone());
-    Ok((model, replaced))
+    let now = chrono::Utc::now();
+    if !matches!(codex_account_model_support(&account.folder, &recipe.model, now, installed), CodexModelSupport::Unsupported { .. }) {
+        return Ok((recipe.model.clone(), None));
+    }
+    // A catalogue without the verifier's model runs the stock Codex spawn's
+    // catalogue-safe chain: the stock model, then its registry fallbacks.
+    let stock = cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex);
+    let model = codex_model_for_account(&account.folder, stock, now, installed).ok_or_else(|| format!(
+        "codex account {} lists neither {}, {stock} nor their registry fallbacks", account.name, recipe.model,
+    ))?;
+    Ok((model, Some(recipe.model.clone())))
 }
 
 enum LaunchFailure {
@@ -259,17 +262,44 @@ enum LaunchFailure {
     Environment(String),
 }
 
-fn launch_accounts(root: &Path, worktree: &Path) -> Result<Launch, LaunchFailure> {
+/// Operator decision #8070 (2026-12-15): the verifier runs on the provider
+/// opposite the delivery's harness, then falls back to the other provider.
+fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 2] {
+    use cas_mux::SupervisorCli::{Claude, Codex};
+    if delivery == Codex { [Claude, Codex] } else { [Codex, Claude] }
+}
+
+/// The harness that wrote the delivery: its assignee's recorded worker CLI,
+/// or Claude (the stock worker harness) when the assignee is unregistered.
+fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
+    let agents = core.open_agent_store().ok();
+    task.assignee
+        .as_deref()
+        .zip(agents.as_deref())
+        .and_then(|(assignee, agents)| crate::mcp::tools::core::task::resolve_agent_identity(agents, assignee))
+        .map_or(cas_mux::SupervisorCli::Claude, |worker| {
+            crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&worker)
+        })
+}
+
+fn launch_accounts(root: &Path, worktree: &Path, delivery: cas_mux::SupervisorCli) -> Result<Launch, LaunchFailure> {
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
-    let resolve = |cli, account: &crate::account_registry::Account| {
-        Application::launch_environment(cli, &account.name, root)
-            .map_err(LaunchFailure::Environment)
-    };
-    let (codex, codex_exhausted) = match launch_account(Provider::Codex, root) {
-        Ok(account) => {
-            let cli = SupervisorCli::Codex;
-            let environment = resolve(cli, &account)?;
+    let mut refusals = Vec::new();
+    let mut exhausted = false;
+    for cli in verifier_order(delivery) {
+        let (provider, label) = if cli == SupervisorCli::Codex { (Provider::Codex, "Codex") } else { (Provider::Claude, "Claude") };
+        let account = match launch_account(provider, root) {
+            Ok(account) => account,
+            Err((refusal, spent)) => {
+                refusals.push(refusal);
+                exhausted |= spent;
+                continue;
+            }
+        };
+        let environment = Application::launch_environment(cli, &account.name, root)
+            .map_err(LaunchFailure::Environment)?;
+        let (model, replaced) = if cli == SupervisorCli::Codex {
             let version = std::cell::OnceCell::new();
             let installed = || {
                 version.get_or_init(|| crate::factory_auth_health::codex_version(
@@ -278,35 +308,34 @@ fn launch_accounts(root: &Path, worktree: &Path) -> Result<Launch, LaunchFailure
                 )).clone()
             };
             match codex_verifier_model(&account, &installed) {
-                Ok((model, replaced)) => {
-                    let notice = replaced.map(|from| format!(
-                        "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
-                    ));
-                    return Ok(Launch { cli, account, environment, model: Some(model), notice });
+                Ok((model, replaced)) => (Some(model), replaced),
+                Err(refusal) => {
+                    refusals.push(refusal);
+                    continue;
                 }
-                Err(reason) => (reason, false),
             }
+        } else {
+            (None, None)
+        };
+        let mut notices = Vec::new();
+        if !refusals.is_empty() {
+            notices.push(format!("Automatic verifier ran on {label} account {}: {}.", account.name, refusals.join("; ")));
         }
-        Err(refusal) => refusal,
-    };
-    match launch_account(Provider::Claude, root) {
-        Ok(account) => {
-            let cli = SupervisorCli::Claude;
-            let environment = resolve(cli, &account)?;
-            let notice = Some(format!("Automatic verifier ran on Claude account {}: {codex}.", account.name));
-            Ok(Launch { cli, account, environment, model: None, notice })
+        if let (Some(model), Some(from)) = (&model, replaced) {
+            notices.push(format!(
+                "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
+            ));
         }
-        Err((claude, claude_exhausted)) => Err(LaunchFailure::Accounts {
-            detail: format!("{codex}; {claude}"),
-            exhausted: codex_exhausted || claude_exhausted,
-        }),
+        let notice = (!notices.is_empty()).then(|| notices.join(" "));
+        return Ok(Launch { cli, account, environment, model, notice });
     }
+    Err(LaunchFailure::Accounts { detail: refusals.join("; "), exhausted })
 }
 
 fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::RouteRecipe, String> {
     let recipe_name = match cli {
-        cas_mux::SupervisorCli::Codex => "codex_sol_6_1",
-        cas_mux::SupervisorCli::Claude => "claude_opus_5_5",
+        cas_mux::SupervisorCli::Codex => "codex_astra_6_3_high",
+        cas_mux::SupervisorCli::Claude => "claude_opus_5_5_xhigh",
         other => return Err(format!("unsupported verifier harness: {other:?}")),
     };
     cas_factory::registry()
@@ -708,8 +737,9 @@ pub(super) fn launch_local(
     // its stderr. The exact dispatch and candidate remain unchanged.
     let output = attempt_output(&core.cas_root, dispatch)?;
     let root = core.cas_root.clone();
+    let delivery = delivery_harness(core, task);
     launch_with_runner(core, task, dispatch, output, move |dispatch, input, output| {
-        run_with_failover(&root, &worktree, dispatch, input, output)
+        run_with_failover(&root, &worktree, delivery, dispatch, input, output)
     })
 }
 
@@ -946,13 +976,14 @@ enum HarnessRun {
 fn run_with_failover(
     root: &Path,
     worktree: &Path,
+    delivery: cas_mux::SupervisorCli,
     dispatch: &VerificationDispatch,
     input: &Path,
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
     let mut attempted = std::collections::HashSet::new();
     loop {
-        let Launch { cli, account, environment, model, notice } = match launch_accounts(root, worktree) {
+        let Launch { cli, account, environment, model, notice } = match launch_accounts(root, worktree, delivery) {
             Ok(candidate) => candidate,
             Err(LaunchFailure::Accounts { detail, exhausted }) if exhausted || !attempted.is_empty() => {
                 return Ok((HarnessRun::AccountsExhausted(detail), None));

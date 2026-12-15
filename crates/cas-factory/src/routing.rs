@@ -2100,6 +2100,7 @@ candidates = ["primary", "fallback"]
             registry.recipes.get_mut(id).unwrap().status = RecipeStatus::Suspended;
             registry.recipes.get_mut(id).unwrap().reason = Some("maintenance".into());
         }
+        let logged_out = "Claude account is logged out";
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
             recipe_route_identity(&registry.recipes["claude_opus_5_5_xhigh"], "default"),
@@ -2107,7 +2108,7 @@ candidates = ["primary", "fallback"]
                 CapabilityAvailability::Unavailable,
                 CapabilitySnapshot::now_ms(),
             )
-            .with_reason("Claude account is logged out"),
+            .with_reason(logged_out),
         );
         let error = resolve_lane_from_registry("standard", &snapshot, &registry)
             .unwrap_err()
@@ -2115,7 +2116,7 @@ candidates = ["primary", "fallback"]
 
         for detail in [
             "claude_opus_5_5_xhigh",
-            "Claude account is logged out",
+            logged_out,
             "codex_astra_6_3_high",
             "codex_sol_6_2",
             "maintenance",

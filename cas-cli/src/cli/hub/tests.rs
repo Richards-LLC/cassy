@@ -908,9 +908,14 @@ fn update_transport_failure_is_a_warning_with_working_recovery() {
 fn replaced_hub_image_is_detected_despite_matching_version() {
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("cas");
-    std::fs::copy("/bin/sleep", &binary).unwrap();
+    // Not /bin/sleep: a uutils multicall refuses to run under another name.
+    std::fs::copy("/bin/sh", &binary).unwrap();
     let mut child = (0..50)
-        .find_map(|_| match std::process::Command::new(&binary).arg("30").spawn() {
+        .find_map(|_| match std::process::Command::new(&binary)
+            .args(["-c", "read line"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+        {
             Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 None
@@ -920,7 +925,7 @@ fn replaced_hub_image_is_detected_despite_matching_version() {
         .expect("spawn copied binary");
     assert!(!process_image_replaced(child.id()));
     std::fs::remove_file(&binary).unwrap();
-    std::fs::copy("/bin/sleep", &binary).unwrap();
+    std::fs::copy("/bin/sh", &binary).unwrap();
     let replaced = process_image_replaced(child.id());
     let _ = child.kill();
     let _ = child.wait();

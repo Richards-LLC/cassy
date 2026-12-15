@@ -71,7 +71,7 @@ impl CasCore {
                 let cas_config = crate::config::Config::load(&self.cas_root).unwrap_or_default();
                 let archive_max_bytes = cas_config.daemon().archive_max_bytes;
                 let memory_decay = cas_config.memory().decay;
-                let daemon_config = crate::daemon::DaemonConfig {
+                let daemon_config = cas_factory_ops::daemon::DaemonConfig {
                     cas_root: self.cas_root.clone(),
                     archive_max_bytes,
                     curated_importance_floor: memory_decay.curated_importance_floor,
@@ -79,7 +79,7 @@ impl CasCore {
                     ..Default::default()
                 };
 
-                match crate::daemon::run_maintenance(&daemon_config) {
+                match cas_factory_ops::daemon::run_maintenance(&daemon_config) {
                     Ok(result) => Ok(Self::success(format!(
                         "Maintenance completed in {:.2}s:\n- Observations: {}\n- Decay applied: {}\n- Trace archives evicted: {}\n- Errors: {}",
                         result.duration_secs,

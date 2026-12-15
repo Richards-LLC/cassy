@@ -304,7 +304,7 @@ impl CasCore {
         tasks.get(&task.id).ok()
     }
 
-    pub(crate) fn rebind_task_branch(
+    pub fn rebind_task_branch(
         &self,
         id: &str,
         branch: &str,

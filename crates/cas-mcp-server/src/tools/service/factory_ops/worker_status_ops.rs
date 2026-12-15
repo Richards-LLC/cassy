@@ -262,7 +262,7 @@ impl CasService {
             .unwrap_or_default();
         if let Ok(stale_agents) = store.list_stale(worker_stale_threshold_secs) {
             for agent in stale_agents {
-                if crate::daemon::newest_agent_for_identity(store.as_ref(), &agent)
+                if cas_factory_ops::daemon::newest_agent_for_identity(store.as_ref(), &agent)
                     .is_some_and(|newest| newest.id != agent.id)
                 {
                     continue;

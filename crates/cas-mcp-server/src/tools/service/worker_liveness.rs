@@ -19,7 +19,7 @@ const TAIL_BYTES: u64 = 256 * 1024;
 const LONG_RECORD_PREFIX: u64 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Liveness {
+pub enum Liveness {
     /// cas-5129 (GH #1054): a live Claude harness with no transcript yet. Its
     /// session has never received a prompt, which is not the same as working.
     AwaitingFirstPrompt,
@@ -51,7 +51,7 @@ impl Observation {
     pub(crate) fn summary(&self, name: &str) -> String {
         format!("liveness: {} | {name}", self.state.as_str())
     }
-    pub(crate) fn detail(&self) -> String {
+    pub fn detail(&self) -> String {
         format!("liveness: {} ({})", self.state.as_str(), self.evidence)
     }
 }

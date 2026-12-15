@@ -812,7 +812,7 @@ impl CasService {
         let stale_agents = agent_store.list_stale(stale_after).unwrap_or_default();
         let mut stale_marked = 0usize;
         for agent in stale_agents {
-            if crate::daemon::newest_agent_for_identity(agent_store.as_ref(), &agent)
+            if cas_factory_ops::daemon::newest_agent_for_identity(agent_store.as_ref(), &agent)
                 .is_some_and(|newest| newest.id != agent.id)
             {
                 continue;
@@ -834,7 +834,7 @@ impl CasService {
         let mut dead_agent_records_purged = 0usize;
         for status in [AgentStatus::Stale, AgentStatus::Shutdown] {
             for agent in agent_store.list(Some(status)).unwrap_or_default() {
-                if crate::daemon::newest_agent_for_identity(agent_store.as_ref(), &agent)
+                if cas_factory_ops::daemon::newest_agent_for_identity(agent_store.as_ref(), &agent)
                     .is_some_and(|newest| newest.id != agent.id)
                 {
                     continue;

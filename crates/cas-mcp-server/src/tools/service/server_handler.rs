@@ -584,7 +584,7 @@ impl CasService {
             .await
     }
 
-    pub(crate) async fn call_with_deadline_and_grace<F>(
+    pub async fn call_with_deadline_and_grace<F>(
         &self,
         tool_name: &str,
         arguments: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -974,7 +974,7 @@ impl CasService {
     /// that its top-level transcript does not show (a subagent, such as a
     /// task-verifier, sharing this server) neither surfaces nor consumes mail,
     /// and never receives mail deferred from an earlier response.
-    async fn append_factory_context_for_caller(
+    pub async fn append_factory_context_for_caller(
         &self,
         result: Result<rmcp::model::CallToolResult, rmcp::ErrorData>,
         mut budget: std::time::Duration,

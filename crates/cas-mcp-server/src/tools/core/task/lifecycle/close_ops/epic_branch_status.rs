@@ -75,7 +75,7 @@ pub(crate) struct EpicStatusOptions {
 }
 
 impl EpicStatusOptions {
-    #[cfg(test)] // cas-38e7: test-only delegate to the live gate
+    #[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
     pub(crate) const fn full_unbounded() -> Self {
         Self {
             offset: 0,
@@ -525,7 +525,7 @@ pub(super) fn reanchored_delivery_content_in_parent(
 /// `blocks_epic_close()` so a valid anchor still blocks when its content proof
 /// reports a real drop or an unknown result even if the live branch count is
 /// zero.
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
 pub fn collect_epic_branch_statuses(
     subtasks: &[Task],
     parent_branch: &str,
@@ -1628,7 +1628,7 @@ pub(super) fn memoized_branch_content_direction(
 /// Render the per-child branch statuses as a Markdown report for the
 /// supervisor-facing `factory_epic_status` action. Stable shape; the
 /// snapshot test in `epic_status_gate_tests` pins the exact layout.
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
 pub(crate) fn render_epic_status_report(
     epic_id: &str,
     parent_branch: &str,
@@ -1643,7 +1643,7 @@ pub(crate) fn render_epic_status_report(
 /// `stacked_on` is trunk-first, so the landing order is that list followed by
 /// this epic's own branch. An empty slice renders exactly the pre-existing
 /// report, which is why the plain [`render_epic_status_report`] delegates here.
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
 pub(crate) fn render_epic_status_report_with_stack(
     epic_id: &str,
     parent_branch: &str,

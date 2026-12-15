@@ -1874,7 +1874,7 @@ exec "$CAS_TEST_REAL_GIT" "$@"
                 Command::new(std::env::current_exe().unwrap())
                     .args([
                         "--exact",
-                        "mcp::tools::core::task::repo_context::tests::unreachable_known_roots_are_bounded_and_negatively_cached",
+                        "tools::core::task::repo_context::tests::unreachable_known_roots_are_bounded_and_negatively_cached",
                         "--nocapture",
                     ])
                     .env(CHILD_ROOT, fixtures.path())
@@ -2008,7 +2008,7 @@ exec "$CAS_TEST_REAL_GIT" "$@"
             let output = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "mcp::tools::core::task::repo_context::tests::declared_repo_b_resolves_from_repo_a_spawn_context",
+                    "tools::core::task::repo_context::tests::declared_repo_b_resolves_from_repo_a_spawn_context",
                     "--nocapture",
                 ])
                 .env("CAS_TEST_CALLER_PROBE_FIXTURE", fixtures.path())

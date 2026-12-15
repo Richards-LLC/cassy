@@ -183,13 +183,13 @@ pub struct CasService {
         std::sync::Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<Option<String>>>>>,
     message_sweep_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// A tool future may outlive its response; backend retirement waits for it.
-    pub(crate) tool_work: Arc<ToolWork>,
+    pub tool_work: Arc<ToolWork>,
 }
 
 /// Nonblocking accounting: an abandoned idle request must never stop tools
 /// from starting after the front's independent switch timeout.
 #[derive(Default)]
-pub(crate) struct ToolWork {
+pub struct ToolWork {
     active: AtomicUsize,
     idle: tokio::sync::Notify,
 }
@@ -210,7 +210,7 @@ impl ToolWork {
         ToolWorkPermit(self.clone())
     }
 
-    pub(crate) async fn wait_idle(&self) {
+    pub async fn wait_idle(&self) {
         loop {
             let changed = self.idle.notified();
             tokio::pin!(changed);
@@ -1892,7 +1892,7 @@ pub mod agent_liveness;
 pub mod agent_search_system;
 #[cfg(feature = "mcp-proxy")]
 mod artifact_post;
-mod coordination_external_work;
+pub mod coordination_external_work;
 mod candidate_ops;
 mod core;
 mod db_branch_ops;
@@ -1900,7 +1900,7 @@ mod epic_split_ops;
 #[cfg(feature = "mcp-proxy")]
 mod external_verification;
 pub mod factory_ops;
-pub(crate) mod factory_remind;
+pub mod factory_remind;
 mod fixy_ops;
 pub mod harness_observation;
 pub mod mutation_receipt;

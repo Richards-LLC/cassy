@@ -186,7 +186,7 @@ impl CasCore {
         });
     }
 
-    pub(super) fn park_task_awaiting_merge(
+    pub fn park_task_awaiting_merge(
         &self,
         task_store: &dyn cas_store::TaskStore,
         task: &Task,
@@ -290,7 +290,7 @@ impl CasCore {
                         parked.deliverables.parked_branch.as_deref().unwrap_or("recorded delivery branch"),
                         parked.deliverables.factory_branch_anchor.as_deref().unwrap_or("recorded delivery tip")),
                 );
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 lifecycle_race_hook::fire_after_park(&task.id);
                 // cas-0ba7: the owner is woken below and merges only once Cloud
                 // reports this park, so publish it now rather than on the next tick.
@@ -531,7 +531,7 @@ impl CasCore {
     }
 
 
-    pub(crate) fn advance_awaiting_merge_anchor(
+    pub fn advance_awaiting_merge_anchor(
         &self,
         task_store: &dyn cas_store::TaskStore,
         task: &Task,

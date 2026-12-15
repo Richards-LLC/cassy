@@ -98,7 +98,7 @@ async fn codex_lane_account_admission_cas_8f40() {
     let codex = bin.join("codex");
     std::fs::write(&codex, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 99.0.0'; else echo 'Logged in using ChatGPT'; fi\n").unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let test_name = "mcp::tools::service::factory_ops::spawn_lifecycle_tests::cases::codex_lane_account_admission_cas_8f40";
+    let test_name = "tools::service::factory_ops::spawn_lifecycle_tests::cases::codex_lane_account_admission_cas_8f40";
     if std::env::var_os("CODEX_LANE_ADMISSION_CHILD").is_none() {
         let paths = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
         let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
@@ -277,7 +277,7 @@ fn codex_spawn_requires_selected_account_cas_cba9() {
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
     if std::env::var_os("CODEX_SPAWN_FIXTURE_CHILD").is_none() {
         let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "mcp::tools::service::factory_ops::spawn_lifecycle_tests::cases::codex_spawn_requires_selected_account_cas_cba9", "--nocapture"])
+            .args(["--exact", "tools::service::factory_ops::spawn_lifecycle_tests::cases::codex_spawn_requires_selected_account_cas_cba9", "--nocapture"])
             .env("PATH", &bin)
             .env("CODEX_SPAWN_FIXTURE_CHILD", "1")
             .output().unwrap();
@@ -355,7 +355,7 @@ fn parallel_codex_spawns_resolve_the_single_spawn_account_cas_9ab7() {
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
     if std::env::var_os("CODEX_SPAWN_FIXTURE_CHILD").is_none() {
         let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "mcp::tools::service::factory_ops::spawn_lifecycle_tests::cases::parallel_codex_spawns_resolve_the_single_spawn_account_cas_9ab7", "--nocapture"])
+            .args(["--exact", "tools::service::factory_ops::spawn_lifecycle_tests::cases::parallel_codex_spawns_resolve_the_single_spawn_account_cas_9ab7", "--nocapture"])
             // `sleep` for the contended probe; the fake codex stays first.
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("CODEX_SPAWN_FIXTURE_CHILD", "1")

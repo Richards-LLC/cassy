@@ -37,7 +37,7 @@ use crate::cloud::{
     CloudConfig, CloudCoordinator, CloudSyncer, CloudSyncerConfig, SyncQueue, SyncResult,
     maybe_mark_personal_scope_notice,
 };
-use crate::daemon::{CodeWatcher, DaemonConfig, DaemonRunResult, WatcherConfig};
+use cas_factory_ops::daemon::{CodeWatcher, DaemonConfig, DaemonRunResult, WatcherConfig};
 use crate::error::CasError;
 use crate::socket::{self, DaemonEvent, DaemonResponse};
 use crate::store::open_agent_store;
@@ -1247,7 +1247,7 @@ impl EmbeddedDaemon {
             let watcher_guard = watcher
                 .lock()
                 .map_err(|e| CasError::Other(format!("Watcher lock error: {e}")))?;
-            crate::daemon::run_code_index_cycle(&watcher_guard, &cas_root)
+            cas_factory_ops::daemon::run_code_index_cycle(&watcher_guard, &cas_root)
         })
         .await
         .map_err(|e| CasError::Other(format!("Task join error: {e}")))??;
@@ -1350,7 +1350,7 @@ impl EmbeddedDaemon {
     async fn run_event_retention_cycle(&self) {
         let cas_root = self.config.cas_root.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            crate::daemon::run_event_telemetry_retention(&cas_root)
+            cas_factory_ops::daemon::run_event_telemetry_retention(&cas_root)
         })
         .await;
         match outcome {
@@ -1381,7 +1381,7 @@ impl EmbeddedDaemon {
     async fn run_prompt_table_retention_cycle(&self) {
         let cas_root = self.config.cas_root.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            crate::daemon::run_prompt_table_retention(&cas_root)
+            cas_factory_ops::daemon::run_prompt_table_retention(&cas_root)
         })
         .await;
         match outcome {
@@ -1422,7 +1422,7 @@ impl EmbeddedDaemon {
 
         // Run in blocking task
         let mut result =
-            tokio::task::spawn_blocking(move || crate::daemon::run_maintenance(&daemon_config))
+            tokio::task::spawn_blocking(move || cas_factory_ops::daemon::run_maintenance(&daemon_config))
                 .await
                 .map_err(|e| CasError::Other(format!("Task join error: {e}")))??;
 
@@ -1444,7 +1444,7 @@ impl EmbeddedDaemon {
             // This is only for crash detection - normal cleanup via SessionEnd hook
             if let Ok(stale_agents) = agent_store.list_stale(600) {
                 for agent in stale_agents {
-                    if crate::daemon::newest_agent_for_identity(agent_store.as_ref(), &agent)
+                    if cas_factory_ops::daemon::newest_agent_for_identity(agent_store.as_ref(), &agent)
                         .is_some_and(|newest| newest.id != agent.id)
                     {
                         tracing::debug!(
@@ -1454,7 +1454,7 @@ impl EmbeddedDaemon {
                         );
                         continue;
                     }
-                    if !crate::daemon::heartbeat_stale_agent_should_be_reaped(&agent, |name| {
+                    if !cas_factory_ops::daemon::heartbeat_stale_agent_should_be_reaped(&agent, |name| {
                         find_worker_pid(&RealProcessTable, name).filter(|pid| pid_alive(*pid))
                     }) {
                         tracing::warn!(
@@ -1544,7 +1544,7 @@ impl EmbeddedDaemon {
         let sample_size = self.config.relevance_sampling_sample_size;
         let cooldown_secs = self.config.relevance_sampling_interval_secs;
         tokio::task::spawn_blocking(move || {
-            crate::daemon::relevance::run_unconfigured_injected_relevance_sampling(
+            cas_factory_ops::daemon::relevance::run_unconfigured_injected_relevance_sampling(
                 &cas_root,
                 sample_size,
                 cooldown_secs,
@@ -1828,7 +1828,7 @@ impl EmbeddedDaemon {
             if let Some(mut id) = heartbeat_id {
                 if let Ok(agent) = store.get(&id)
                     && let Some(newest) =
-                        crate::daemon::newest_agent_for_identity(store.as_ref(), &agent)
+                        cas_factory_ops::daemon::newest_agent_for_identity(store.as_ref(), &agent)
                     && newest.id != id
                     // Reviving an old MCP row refreshes its local heartbeat,
                     // but does not supersede its ended-incarnation fence.
@@ -2244,7 +2244,7 @@ fn init_code_watcher(config: &EmbeddedDaemonConfig) -> Option<Arc<std::sync::Mut
 
     // Build watch paths - use configured paths or default to project root
     let watch_paths = if config.code_watch_paths.is_empty() {
-        vec![crate::daemon::indexing::code_project_root(&config.cas_root)]
+        vec![cas_factory_ops::daemon::indexing::code_project_root(&config.cas_root)]
     } else {
         config.code_watch_paths.clone()
     };
@@ -2264,7 +2264,7 @@ fn init_code_watcher(config: &EmbeddedDaemonConfig) -> Option<Arc<std::sync::Mut
     let extensions = config.code_extensions.clone();
     let excludes = config.code_exclude_patterns.clone();
     if let Err(e) = watcher.start_with_initial_scan(|| {
-        crate::daemon::indexing::collect_source_files(&scan_paths, &extensions, &excludes)
+        cas_factory_ops::daemon::indexing::collect_source_files(&scan_paths, &extensions, &excludes)
     }) {
         eprintln!("[Cassy] Failed to start code watcher: {e}");
         return None;

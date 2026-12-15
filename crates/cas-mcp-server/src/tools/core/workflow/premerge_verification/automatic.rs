@@ -8,12 +8,12 @@ use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
 
-const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
+pub const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
 const PROOF_DRIFT_CODE: &str = "verifier_dispatch_proof_drift";
 const REPORT_PROOF_MISSING_CODE: &str = "verifier_dispatch_report_proof_missing";
 const CORRECTION_ECHO_CHARS: usize = 32 * 1024;
 
-pub(super) fn owns(root: &Path, dispatch: &VerificationDispatch) -> bool {
+pub fn owns(root: &Path, dispatch: &VerificationDispatch) -> bool {
     dispatch.verifier_agent_id.as_deref().is_some_and(|id| {
         crate::store::open_agent_store(root)
             .ok()
@@ -263,7 +263,7 @@ enum LaunchFailure {
 
 /// Operator decision #8070 (2026-12-15): the verifier runs on the provider
 /// opposite the delivery's harness, then falls back to the other provider.
-fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 2] {
+pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 2] {
     use cas_mux::SupervisorCli::{Claude, Codex};
     if delivery == Codex { [Claude, Codex] } else { [Codex, Claude] }
 }
@@ -271,7 +271,7 @@ fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 
 /// The harness that wrote the delivery: a supervisor assignee's registered
 /// supervisor CLI, any other assignee's worker CLI, or Claude (the stock
 /// worker harness) when the assignee is unregistered.
-fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
+pub fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
     use crate::tools::service::factory_ops::{supervisor_cli_from_agent, worker_cli_from_agent};
     let agents = core.open_agent_store().ok();
     task.assignee
@@ -530,7 +530,7 @@ pub(super) fn store_refusal(error: &cas_store::StoreError) -> String {
 /// doubling delay for up to `window` and spends no attempt (cas-111e), and
 /// anything else is retried with a growing delay. Returns the attempts spent
 /// and the true blocker.
-fn request_with_retry(
+pub fn request_with_retry(
     attempts: u32,
     delay: std::time::Duration,
     window: std::time::Duration,
@@ -674,7 +674,7 @@ pub(super) fn launch_dispatch(root: &Path, id: &str, session: Option<&str>) -> R
     Err("verification_owner_handoff_scope: missing owner's claimed local successor is unavailable".into())
 }
 
-pub(crate) fn launch(
+pub fn launch(
     core: &CasCore, task: &Task, dispatch: &VerificationDispatch,
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     launch_with_factory(
@@ -720,7 +720,7 @@ fn launch_with_factory(
     launch_local(core, task, &dispatch)
 }
 
-pub(super) fn launch_local(
+pub fn launch_local(
     core: &CasCore,
     task: &Task,
     dispatch: &VerificationDispatch,
@@ -752,8 +752,8 @@ fn attempt_output(root: &Path, dispatch: &VerificationDispatch) -> Result<PathBu
     Ok(directory.join("verdict.json"))
 }
 
-#[cfg(test)]
-pub(crate) fn launch_with_preparation(
+#[cfg(any(test, feature = "test-support"))]
+pub fn launch_with_preparation(
     core: &CasCore,
     task: &Task,
     dispatch: &VerificationDispatch,
@@ -1250,7 +1250,7 @@ const PROVIDER_POLICY_REFUSAL: &str = "flagged for possible cybersecurity risk";
 const PROVIDER_POLICY_CODE: &str = "verifier_provider_policy";
 const ACCOUNTS_EXHAUSTED_CODE: &str = "verifier_accounts_exhausted";
 
-pub(crate) fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {
+pub fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {
     verdict.status == VerificationStatus::SupervisorCall
         && refusal_code(&verdict.summary) == ACCOUNTS_EXHAUSTED_CODE
 }

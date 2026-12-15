@@ -24,7 +24,7 @@ fn recipient_had_delivery(report: Option<&cas_store::MessageDeliveryReport>) -> 
 }
 
 impl CasService {
-    pub(in crate::tools::service) async fn inbox_poll(
+    pub async fn inbox_poll(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {

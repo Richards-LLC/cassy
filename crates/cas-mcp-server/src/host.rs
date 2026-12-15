@@ -109,6 +109,14 @@ pub trait McpAppHost: Send + Sync {
         &self,
         cas_root: &Path,
     ) -> (Vec<crate::knowledge::sources::SymbolLite>, bool);
+
+    /// Delete the secrets an operator reply to `answered` confirms were used.
+    fn confirm_secret_use(
+        &self,
+        cas_dir: &Path,
+        factory_session: &str,
+        answered: i64,
+    ) -> anyhow::Result<Vec<String>>;
 }
 
 static HOST: OnceLock<&'static dyn McpAppHost> = OnceLock::new();

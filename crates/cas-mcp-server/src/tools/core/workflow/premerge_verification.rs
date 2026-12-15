@@ -17,7 +17,7 @@ use crate::tools::core::imports::*;
 use crate::tools::core::task::lifecycle::{repository_proof, review_tier};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct Candidate {
+pub struct Candidate {
     pub cas_root: PathBuf,
     pub task_id: String,
     pub repository: PathBuf,
@@ -222,7 +222,7 @@ fn candidate_preparation_notice(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct InheritedSupervisorCall {
+pub struct InheritedSupervisorCall {
     pub prior_dispatch_id: String,
     pub question_verification_id: String,
     pub answer_verification_id: String,
@@ -300,7 +300,7 @@ fn inherited_supervisor_call_for_candidate(
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Approval {
+pub struct Approval {
     pub candidate: Candidate,
     pub dispatch_id: String,
     pub verdict_id: String,
@@ -343,14 +343,14 @@ mod review_scope;
 #[cfg(test)]
 pub(crate) use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
 #[cfg(unix)]
-mod factory_launch;
+pub mod factory_launch;
 #[cfg(unix)]
-pub(crate) use factory_launch::launch as launch_factory_verifier;
+pub use factory_launch::launch as launch_factory_verifier;
 #[cfg(test)]
 pub(crate) use factory_launch::launch_with as launch_factory_verifier_with;
 /// The requester's launch entrypoint, for a test that runs it in a child process.
-#[cfg(test)]
-pub(crate) use automatic::launch as launch_automatic_verifier;
+#[cfg(any(test, feature = "test-support"))]
+pub use automatic::launch as launch_automatic_verifier;
 
 pub const VERIFIER_FACTORY_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
@@ -387,7 +387,7 @@ fn commit_candidate_key(repo: &Path, head: &str) -> Result<Option<String>, Strin
     Ok(Some(key.to_string()))
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
+pub fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&git_bytes(repo, args)?).trim().to_string())
 }
 
@@ -563,7 +563,7 @@ fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpError {
     )
 }
 
-pub(crate) fn queued_dispatch(error: &McpError) -> Option<&str> {
+pub fn queued_dispatch(error: &McpError) -> Option<&str> {
     let data = error.data.as_ref()?;
     matches!(
         data["reason"].as_str(),
@@ -953,7 +953,7 @@ fn hash_plan_context(root: &Path, task: &Task, hash: &mut Sha256) -> Result<(), 
     Ok(())
 }
 
-fn context_digest(root: &Path, task: &Task) -> Result<String, String> {
+pub fn context_digest(root: &Path, task: &Task) -> Result<String, String> {
     let mut hash = Sha256::new();
     hash.update(b"cas-premerge-candidate-v2-regenerated\0");
     hash_plan_context(root, task, &mut hash)?;
@@ -1041,7 +1041,7 @@ fn approved_candidate_occurrence(candidate: &Candidate) -> String {
         candidate.target_sha, candidate.context_digest)
 }
 
-pub(crate) fn candidate_for_dispatch(root: &Path, dispatch: &VerificationDispatch) -> Result<Option<Candidate>, String> {
+pub fn candidate_for_dispatch(root: &Path, dispatch: &VerificationDispatch) -> Result<Option<Candidate>, String> {
     Ok(bound_candidate(root, dispatch)?.map(|(candidate, _)| candidate))
 }
 
@@ -1138,7 +1138,7 @@ impl Candidate {
     }
 
     /// Independently reviewed siblings cannot widen this delivery's approval.
-    fn tree_on(&self, target: &str) -> Result<String, String> {
+    pub fn tree_on(&self, target: &str) -> Result<String, String> {
         self.tree_on_with_policy(target, TargetAdvancePolicy::ExistingProof)
     }
 
@@ -1260,7 +1260,7 @@ impl Candidate {
         Ok(parent)
     }
 
-    pub(crate) fn verify_landing(&self, landed: &str) -> Result<(), String> {
+    pub fn verify_landing(&self, landed: &str) -> Result<(), String> {
         let expected = self.tree_on(&self.landing_base(landed)?)?;
         self.verify_landed_tree(landed, &expected)
     }
@@ -1566,7 +1566,7 @@ impl CasCore {
     }
 
     // gate[N-15 notice]: Candidate verification handoff or automatic verifier launch
-    pub(crate) fn emit_premerge_review_handoff(
+    pub fn emit_premerge_review_handoff(
         &self,
         task: &Task,
         dispatch: &VerificationDispatch,
@@ -1792,7 +1792,7 @@ impl CasCore {
     /// Return a reusable approval, or dispatch this delivery's existing task
     /// verifier and return a hold. This runs before acquiring the target lock.
     // gate[G-104 merge-admission as-of]: Pre-merge verification hold on the candidate
-    pub(crate) fn prepare_premerge_verification(
+    pub fn prepare_premerge_verification(
         &self,
         task: &Task,
         repo: &Path,
@@ -2173,7 +2173,7 @@ impl CasCore {
         self.build_verification_candidate(task, repo, source, target, context_digest(&self.cas_root, task).map_err(fail)?, None)
     }
 
-    fn build_verification_candidate(
+    pub fn build_verification_candidate(
         &self,
         task: &Task,
         repo: &Path,
@@ -2224,7 +2224,7 @@ impl CasCore {
         }
     }
 
-    fn build_verification_candidate_sync(
+    pub fn build_verification_candidate_sync(
         &self,
         task: &Task,
         repo: &Path,

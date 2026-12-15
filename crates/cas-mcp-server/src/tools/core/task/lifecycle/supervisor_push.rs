@@ -1179,7 +1179,7 @@ pub fn emit_task_lifecycle_transition(
 /// transitions need this extra identity because `AwaitingMerge` is reusable
 /// after a supervisor requests changes.
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn emit_task_lifecycle_transition_with_branch_tip(
     supervisor_queue: &dyn SupervisorQueueStore,
     prompt_queue: Option<&dyn PromptQueueStore>,

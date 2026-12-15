@@ -892,55 +892,6 @@ async fn relayed_hard_rule_approval_requires_verified_verbatim_source() {
 }
 
 #[tokio::test]
-async fn relayed_hard_rule_approval_accepts_a_verified_reply_to_an_ask() {
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let (dir, service) = policy_service();
-    register_policy_supervisor(&service);
-    let cas_dir = dir.path().join(".cas");
-    let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
-    let ask = queue
-        .enqueue_urgent_with_outcome(
-            "supervisor",
-            "operator",
-            "Keep the review rule?",
-            Some("factory-1"),
-            Some("ask"),
-            Some(cas_store::NotificationPriority::Normal),
-            false,
-            Some(&cas_store::QueueOrigin::Daemon),
-        )
-        .unwrap()
-        .id();
-    let words = "Review prompt changes in pull requests.";
-    // The real Commander ingress wraps a reply's stored prompt.
-    let reply = crate::daemon::FactoryTestHost::enqueue_verified_operator_reply(
-        &cas_dir, "factory-1", "supervisor", words, ask,
-    )
-    .unwrap()
-    .id();
-    let wrapped = queue.queued_prompt(reply).unwrap().unwrap().prompt;
-    assert_ne!(wrapped, words);
-
-    let create = |quote: &str| {
-        json!({
-            "action": "create", "content": format!("HARD RULE: {quote}"), "stakeholder": "Operator",
-            "stakeholder_quote": quote, "stakeholder_scope": "Prompt changes",
-            "review_after": "2100-01-01T00:00:00Z", "approval_notification_id": reply,
-        })
-    };
-    let store = service.inner.open_rule_store().unwrap();
-    let error = rule_request(&service, create("Use pull requests."))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
-    assert!(store.list().unwrap().is_empty());
-    rule_request(&service, create(words)).await.unwrap();
-    let saved = store.list().unwrap().pop().unwrap().stakeholder.unwrap();
-    assert_eq!(saved.quote, words);
-    assert_eq!(saved.approval.unwrap().notification_id, reply);
-}
-
-#[tokio::test]
 async fn rule_drift_reports_generated_and_peer_status_without_mutating_policy() {
     use cas_types::{Rule, RuleStatus};
     let (dir, service) = policy_service();

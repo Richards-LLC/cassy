@@ -4,13 +4,13 @@ const EXTERNAL_BRANCH_CONTAINED_EVENT: &str = "branch_contained_in";
 const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
 const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
 
-pub(crate) enum WorkflowSelection {
+pub enum WorkflowSelection {
     Resolved(u64),
     Unknown,
     Ambiguous(Vec<(u64, String)>),
 }
 
-pub(crate) struct ReminderHooks {
+pub struct ReminderHooks {
     pub filter_string: fn(&serde_json::Value, &[&str]) -> Option<String>,
     pub normalize_target: fn(&str) -> &str,
     pub valid_ci_filter: fn(&serde_json::Value) -> bool,
@@ -70,13 +70,13 @@ fn is_external_reminder_event(event_type: &str) -> bool {
 
 /// GH #1207: the `remind_filter` contract of one external event. `required`
 /// names each field with the JSON keys that supply it, preferred key first.
-struct ExternalFilterSpec {
+pub struct ExternalFilterSpec {
     required: &'static [(&'static str, &'static [&'static str])],
     optional: &'static [&'static str],
-    example: &'static str,
+    pub example: &'static str,
 }
 
-fn external_filter_spec(event_type: &str) -> Option<ExternalFilterSpec> {
+pub fn external_filter_spec(event_type: &str) -> Option<ExternalFilterSpec> {
     match event_type {
         EXTERNAL_BRANCH_CONTAINED_EVENT => Some(ExternalFilterSpec {
             required: &[
@@ -104,7 +104,7 @@ fn external_filter_spec(event_type: &str) -> Option<ExternalFilterSpec> {
 /// (GH #1207). Callers used to learn the contract one rejection at a time:
 /// first cross_session, then a missing key, while an unknown key such as
 /// `branch` on `ci_completed` was silently ignored.
-fn validate_external_reminder(
+pub fn validate_external_reminder(
     event_type: &str,
     filter: Option<&serde_json::Value>,
     cross_session: bool,
@@ -962,8 +962,6 @@ fn ended_reminder_desc(reminder: &cas_store::Reminder) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::daemon::FactoryTestHost;
-
     fn validate_external_reminder(
         event_type: &str,
         filter: Option<&serde_json::Value>,
@@ -977,99 +975,6 @@ mod tests {
             ttl_secs,
             crate::host::host().reminder_hooks(),
         )
-    }
-
-    #[cfg(unix)]
-    #[tokio::test(flavor = "current_thread")]
-    async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let temp = tempfile::tempdir().unwrap();
-        for args in [
-            vec!["init", "-q"],
-            vec!["remote", "add", "origin", "https://github.com/org/repo.git"],
-        ] {
-            assert!(crate::bounded_process::Command::new("git").args(args).current_dir(temp.path())
-                .status().unwrap().success());
-        }
-        let workflows = serde_json::json!([{"workflows": [
-            {"id": 17, "name": "Pull request CI", "path": ".github/workflows/ci.yml"},
-            {"id": 18, "name": "Other", "path": ".github/workflows/other.yml"},
-            {"id": 19, "name": "CI", "path": ".github/workflows/lane.yml"},
-            {"id": 20, "name": "CI", "path": ".github/workflows/full-validation.yml"}
-        ]}]);
-        std::fs::write(temp.path().join("workflows.json"), workflows.to_string()).unwrap();
-        let sha = "a".repeat(40);
-        let runs = |status: &str| serde_json::json!({"workflow_runs": [
-            {"id": 101, "workflow_id": 17, "name": "Pull request CI", "head_branch": "main",
-             "head_sha": sha, "html_url": "https://github.test/runs/101", "status": status,
-             "conclusion": null, "event": "push"},
-            {"id": 102, "workflow_id": 18, "name": "Pull request CI", "head_branch": "main",
-             "head_sha": sha, "html_url": "https://github.test/runs/102", "status": "completed",
-             "conclusion": "success", "event": "push"}
-        ]});
-        std::fs::write(temp.path().join("runs.json"), runs("in_progress").to_string()).unwrap();
-        let gh = temp.path().join("gh");
-        crate::test_paths::warm_stub(&gh, &format!(
-            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'repo view org/repo') printf '%s' '{{\"nameWithOwner\":\"org/repo\"}}' ;;\n'api -X GET') case \"$4\" in\nrepos/org/repo/actions/workflows) cat '{dir}/workflows.json' ;;\nrepos/org/repo/actions/runs) cat '{dir}/runs.json' ;;\nrepos/org/repo/commits/*/check-runs) printf '%s' '{{\"check_runs\":[]}}' ;;\n*) exit 97 ;;\nesac ;;\n*) exit 98 ;;\nesac\n",
-            dir = temp.path().display(),
-        ));
-        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
-        let cas_root = temp.path().join(".cas");
-        std::fs::create_dir_all(&cas_root).unwrap();
-        let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
-        let agent = cas_types::Agent::new("ci-owner".into(), "ci-owner".into());
-        core.open_agent_store().unwrap().register(&agent).unwrap();
-        core.set_agent_id_for_testing(agent.id.clone());
-        #[cfg(feature = "mcp-proxy")]
-        let service = crate::tools::service::CasService::new(core, None);
-        #[cfg(not(feature = "mcp-proxy"))]
-        let service = crate::tools::service::CasService::new(core);
-        let request = |selector: &str| serde_json::from_value(serde_json::json!({
-            "action": "remind", "remind_message": "CI completion", "remind_event": "ci_completed",
-            "cross_session": true,
-            "remind_filter": serde_json::json!({"sha": sha, "workflow": selector}).to_string(),
-        })).unwrap();
-        let reminders = crate::store::open_reminder_store(&cas_root).unwrap();
-        for (selector, code) in [("CI", "workflow_selector_ambiguous"), ("missing.yml", "workflow_selector_invalid")] {
-            let error = service.factory_remind(request(selector)).await.unwrap_err();
-            assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
-            assert_eq!(error.data.unwrap()["error_code"], code);
-            assert!(reminders.list_pending_for_target(&agent.id).unwrap().is_empty());
-        }
-        for selector in ["Pull request CI", "ci.yml", "17"] {
-            service.factory_remind(request(selector)).await.unwrap();
-        }
-        let pending = reminders.list_pending_for_target(&agent.id).unwrap();
-        assert_eq!(pending.len(), 3);
-        // A transport is one poll's view of GitHub (it reads the run list once,
-        // cas-0bc1), so each poll builds its own, as the daemon does.
-        let transport = FactoryTestHost::ci_transport(temp.path()).unwrap();
-        for reminder in &pending {
-            let filter = reminder.trigger_filter.as_ref().unwrap();
-            assert_eq!(filter["workflow"], "17");
-            assert!(FactoryTestHost::ci_completed_runs(&transport, filter).unwrap().is_none());
-        }
-        std::fs::write(temp.path().join("runs.json"), runs("completed").to_string()).unwrap();
-        let transport = FactoryTestHost::ci_transport(temp.path()).unwrap();
-        for reminder in &pending {
-            let filter = reminder.trigger_filter.as_ref().unwrap();
-            let completed = FactoryTestHost::ci_completed_runs(&transport, filter).unwrap().unwrap();
-            assert_eq!(completed.iter().map(|run| run.id).collect::<Vec<_>>(), vec![101]);
-        }
-        // cas-a746: the refusal's own example selector resolves once the
-        // commit has a run under that name, binding the workflow that ran.
-        let example: serde_json::Value = serde_json::from_str(
-            super::external_filter_spec("ci_completed").unwrap().example).unwrap();
-        let mut with_lane = runs("completed");
-        with_lane["workflow_runs"].as_array_mut().unwrap().push(serde_json::json!(
-            {"id": 103, "workflow_id": 19, "name": "CI", "head_branch": "main", "head_sha": sha,
-             "html_url": "https://github.test/runs/103", "status": "completed",
-             "conclusion": "success", "event": "push"}));
-        std::fs::write(temp.path().join("runs.json"), with_lane.to_string()).unwrap();
-        service.factory_remind(request(example["workflow"].as_str().unwrap())).await.unwrap();
-        let bound: Vec<_> = reminders.list_pending_for_target(&agent.id).unwrap().into_iter()
-            .map(|reminder| reminder.trigger_filter.unwrap()["workflow"].clone()).collect();
-        assert!(bound.contains(&serde_json::json!("19")), "{bound:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1200,42 +1105,6 @@ mod tests {
         assert!(pending.iter().any(|row| row.trigger_type == cas_store::ReminderTriggerType::Event));
 
 
-    }
-
-    #[test]
-    fn cas_3349_validated_aliases_are_parseable() {
-        let parse = |filter: &serde_json::Value| {
-            FactoryTestHost::parse_external_wake_condition("branch_contained_in", filter)
-        };
-
-        // A malformed preferred key must not hide a usable legacy alias.
-        for invalid in [serde_json::json!(""), serde_json::json!(" \t"),
-            serde_json::json!(null), serde_json::json!(17), serde_json::json!("two refs")]
-        {
-            for commit_key in ["branch_tip", "branch", "sha"] {
-                let filter = serde_json::json!({
-                    "commit": invalid,
-                    commit_key: "abc123",
-                    "target_branch": invalid,
-                    "target": "origin/main",
-                });
-                validate_external_reminder("branch_contained_in", Some(&filter), true, 0)
-                    .expect("valid aliases are accepted at creation");
-                assert_eq!(
-                    parse(&filter),
-                    Ok(FactoryTestHost::branch_contained("abc123", "main")),
-                    "accepted reminder must be executable: {filter}"
-                );
-            }
-            let filter = serde_json::json!({"commit": invalid, "target_branch": "main"});
-            assert!(validate_external_reminder("branch_contained_in", Some(&filter), true, 0).is_err());
-            assert!(parse(&filter).is_err());
-        }
-        let filter = serde_json::json!({"commit": "first", "branch_tip": "second", "target_branch": "main", "target": "staging"});
-        assert_eq!(
-            parse(&filter),
-            Ok(FactoryTestHost::branch_contained("first", "main"))
-        );
     }
 
     #[test]

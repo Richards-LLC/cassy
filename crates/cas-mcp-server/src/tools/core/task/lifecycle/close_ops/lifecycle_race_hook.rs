@@ -19,7 +19,7 @@ pub(crate) fn before_park(task_id: &str, hook: impl FnOnce() + Send + 'static) {
     HOOKS.lock().unwrap().push((task_id.to_string(), Phase::BeforePark, Box::new(hook)));
 }
 
-pub(crate) fn after_park(task_id: &str, hook: impl FnOnce() + Send + 'static) {
+pub fn after_park(task_id: &str, hook: impl FnOnce() + Send + 'static) {
     HOOKS.lock().unwrap().push((task_id.to_string(), Phase::AfterPark, Box::new(hook)));
 }
 

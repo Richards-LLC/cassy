@@ -70,7 +70,7 @@ pub(crate) mod config;
 // The Clap-backed classifier the PreToolUse hook gives the operator gate.
 pub(crate) mod operator_classifier;
 mod config_tui;
-mod coordination;
+pub(crate) mod coordination;
 mod device;
 mod doctor;
 // cas-728b: pub(crate) so ui::factory::director::events can reach

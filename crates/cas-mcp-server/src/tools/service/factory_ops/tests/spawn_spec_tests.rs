@@ -1388,7 +1388,7 @@ effort = "high"
 /// probe coverage without exposing the temporary environment to peers.
 #[test]
 fn resolved_codex_spec_falls_back_to_claude_when_codex_unavailable() {
-    const CHILD_TEST: &str = "mcp::tools::service::factory_ops::tests::spawn_spec_tests::\
+    const CHILD_TEST: &str = "tools::service::factory_ops::tests::spawn_spec_tests::\
             resolved_codex_spec_falls_back_to_claude_when_codex_unavailable_in_isolated_child";
 
     let home = tempfile::TempDir::new().expect("isolated child HOME");

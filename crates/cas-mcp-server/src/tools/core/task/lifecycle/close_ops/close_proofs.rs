@@ -717,7 +717,7 @@ pub(super) fn validate_risk_close_proofs_with_base_and_target_and_cache(
 /// a supervisor proof_scope_fix (status, proof_targets, notes). Apply only the
 /// flag edit to the current row, guarded by its clock, and retry if another
 /// write wins between the read and the write. The snapshot names the task.
-pub(super) fn persist_close_flags(
+pub fn persist_close_flags(
     task_store: &dyn cas_store::TaskStore,
     snapshot: &Task,
     edit: impl Fn(&mut Task),

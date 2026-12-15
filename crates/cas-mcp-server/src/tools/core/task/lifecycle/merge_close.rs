@@ -172,6 +172,32 @@ pub enum CassyMergeClose {
     Held(String),
 }
 
+/// A release member's close, in Cassy's own outcome.
+impl From<cas_workflow::qa_batch::integration::MemberClose> for CassyMergeClose {
+    fn from(outcome: cas_workflow::qa_batch::integration::MemberClose) -> Self {
+        use cas_workflow::qa_batch::integration::MemberClose;
+        match outcome {
+            MemberClose::NotEligible => CassyMergeClose::NotEligible,
+            MemberClose::Closed { notice } => CassyMergeClose::Closed { notice },
+            MemberClose::AlreadyClosed => CassyMergeClose::AlreadyClosed,
+            MemberClose::Held(reason) => CassyMergeClose::Held(reason),
+        }
+    }
+}
+
+/// Cassy's merge close, as the workflow's release member outcome.
+impl From<CassyMergeClose> for cas_workflow::qa_batch::integration::MemberClose {
+    fn from(outcome: CassyMergeClose) -> Self {
+        use cas_workflow::qa_batch::integration::MemberClose;
+        match outcome {
+            CassyMergeClose::NotEligible => MemberClose::NotEligible,
+            CassyMergeClose::Closed { notice } => MemberClose::Closed { notice },
+            CassyMergeClose::AlreadyClosed => MemberClose::AlreadyClosed,
+            CassyMergeClose::Held(reason) => MemberClose::Held(reason),
+        }
+    }
+}
+
 impl CassyMergeClose {
     /// One receipt line for the caller's response.
     /// cas-3fc8: what the post-commit note says this close concluded.
@@ -182,7 +208,7 @@ impl CassyMergeClose {
         }
     }
 
-    pub(crate) fn receipt(&self, task_id: &str) -> String {
+    pub fn receipt(&self, task_id: &str) -> String {
         match self {
             Self::NotEligible => String::new(),
             Self::Closed { notice } => {
@@ -632,7 +658,7 @@ impl CasCore {
 
     /// Close a delivery that carries a recorded green merge, with the parked
     /// close reason and the task's own delivered commit as receipt.
-    pub(crate) async fn close_green_merged_delivery(&self, task_id: &str) -> CassyMergeClose {
+    pub async fn close_green_merged_delivery(&self, task_id: &str) -> CassyMergeClose {
         self.close_green_merged_delivery_after_verdict(task_id, None).await
     }
 
@@ -1332,5 +1358,66 @@ mod tests {
         // The mock store, like a failing one, cannot append a trusted note.
         let unrecorded = core.record_verdict_release(&store, &task, &release());
         assert!(unrecorded.iter().any(|failure| failure.contains("close-authority note")), "{unrecorded:?}");
+    }
+}
+
+/// The delivery wake's reconciler: the factory supervisor's own `CasCore`.
+impl crate::factory_delivery_wake::DeliveryReconciler for crate::CasCore {
+    fn park_observed_delivery(
+        &self,
+        writer: &dyn cas_store::TaskStore,
+        task: &cas_types::Task,
+        landed: &str,
+        branch: &str,
+        tip: &str,
+    ) -> Result<(), String> {
+        crate::CasCore::park_observed_delivery(self, writer, task, landed, branch, tip)
+    }
+
+    fn close_contained(
+        &self,
+        task_id: &str,
+        landed: &str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = crate::factory_delivery_wake::CloseObservation> + Send + '_>,
+    > {
+        let (task_id, landed) = (task_id.to_owned(), landed.to_owned());
+        Box::pin(async move {
+            let outcome = super::close_ops::as_contained_reconcile_close(self.close_after_published_merge(
+                &task_id,
+                &landed,
+                cas_types::MergeCiAdmission::Advisory,
+                None,
+            ))
+            .await;
+            crate::factory_delivery_wake::CloseObservation {
+                followup: outcome.followup(&task_id),
+                held_gate: match outcome {
+                    CassyMergeClose::Held(gate) => Some(gate),
+                    _ => None,
+                },
+            }
+        })
+    }
+
+    fn follow_parked_push(
+        &self,
+        supervisor: &dyn crate::factory_delivery_wake::DeliveryReconciler,
+        writer: &dyn cas_store::TaskStore,
+        task: &cas_types::Task,
+        project: &std::path::Path,
+        target: &str,
+        branch: &str,
+        tip: &str,
+    ) -> bool {
+        // The application's `DeliveryWakeHooks::reconciler` builds every reconciler as a `CasCore`.
+        let Some(supervisor) = supervisor.as_any().downcast_ref::<crate::CasCore>() else {
+            return false;
+        };
+        crate::CasCore::follow_parked_push(self, supervisor, writer, task, project, target, branch, tip)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }

@@ -24,7 +24,7 @@ pub(crate) use routing::{resolve_worker_supervisor_target, target_is_reserved_so
 /// teams-inbox writer already treats this exact token as the signal for an
 /// *intentional* redelivery (see `daemon::runtime::teams`), so the same marker
 /// means the same thing on both delivery channels.
-pub(crate) const INBOX_REDELIVERY_MARKER: &str = "[redelivery]";
+pub const INBOX_REDELIVERY_MARKER: &str = "[redelivery]";
 
 /// Durable provenance rendered with every queue-backed message (cas-4a27).
 ///
@@ -36,10 +36,10 @@ pub(crate) const INBOX_REDELIVERY_MARKER: &str = "[redelivery]";
 /// valid but still worth calling out as late to the recipient.
 pub(crate) const MESSAGE_PROVENANCE_STALE_AFTER_SECS: i64 = 5 * 60;
 
-pub(crate) const COMMANDER_REPLY_CONTRACT_POINTER: &str =
+pub const COMMANDER_REPLY_CONTRACT_POINTER: &str =
     "Reply contract, with the diagram, callout, table and colored-code forms Commander renders: see `cas-supervisor/references/operator-reply.md`.";
 
-pub(crate) fn queued_message_provenance_at(
+pub fn queued_message_provenance_at(
     message: &cas_store::QueuedPrompt,
     observed_at: chrono::DateTime<chrono::Utc>,
 ) -> String {
@@ -182,8 +182,8 @@ mod pending_deadline_tests;
 #[cfg(test)]
 mod provenance_tests;
 
-#[cfg(test)]
-fn response_text(result: rmcp::model::CallToolResult) -> String {
+#[cfg(any(test, feature = "test-support"))]
+pub fn response_text(result: rmcp::model::CallToolResult) -> String {
     result
         .content
         .into_iter()

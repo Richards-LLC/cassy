@@ -806,18 +806,18 @@ pub(crate) fn find_squash_tree_match(
 
 /// Owns the persisted note boundary for one close request. Every helper that
 /// persists audit notes uses this tracker, including upkeep and epic adoption.
-pub(super) struct CloseNoteTracker<'a> {
+pub struct CloseNoteTracker<'a> {
     pub(super) store: &'a dyn cas_store::TaskStore,
     pub(super) persisted_bytes: usize,
     pub(super) override_codes: std::collections::BTreeSet<&'static str>,
 }
 
 impl<'a> CloseNoteTracker<'a> {
-    pub(super) fn new(store: &'a dyn cas_store::TaskStore, task: &Task) -> Self {
+    pub fn new(store: &'a dyn cas_store::TaskStore, task: &Task) -> Self {
         Self { store, persisted_bytes: task.notes.len(), override_codes: Default::default() }
     }
 
-    pub(super) fn record(&mut self, task: &mut Task, note: &str) {
+    pub fn record(&mut self, task: &mut Task, note: &str) {
         self.override_codes.extend(crate::gates::override_codes_in(note));
         if append_close_decision_note(self.store, task, note) {
             self.persisted_bytes = task.notes.len();
@@ -942,7 +942,7 @@ pub(super) fn update_close_snapshot_preserving_notes(
     unreachable!("the final guarded update returns its result")
 }
 
-pub(super) fn append_close_decision_note(task_store: &dyn cas_store::TaskStore, task: &mut Task, note: &str) -> bool {
+pub fn append_close_decision_note(task_store: &dyn cas_store::TaskStore, task: &mut Task, note: &str) -> bool {
     let _phase = crate::tools::service::mutation_receipt::phase("notes");
     if task.notes.contains(note) {
         return false;

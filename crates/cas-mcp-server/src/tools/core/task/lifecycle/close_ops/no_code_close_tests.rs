@@ -16,7 +16,7 @@ const WORKER: &str = "nocode-worker";
 const LANE: &str = "factory/nocode-worker";
 /// Another task's delivery, named by its task id as factory commits are.
 const OTHER: &str = "fix(cas-a0b1): another task's delivery";
-const PROOF: &str = "https://example.test/deploys/month";
+pub const PROOF: &str = "https://example.test/deploys/month";
 
 /// cas-3d72: throwaway native-proof workflows are explicitly non-delivery;
 /// neither their stale anchor nor the worker's next task may become a merge.
@@ -141,25 +141,25 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-struct Fixture {
+pub struct Fixture {
     dir: tempfile::TempDir,
     _origin: tempfile::TempDir,
-    worker: CasService,
-    supervisor: CasService,
+    pub worker: CasService,
+    pub supervisor: CasService,
     /// The worker lane's tip: another task's unmerged delivery.
     foreign_tip: String,
 }
 
 impl Fixture {
-    fn cas_dir(&self) -> PathBuf {
+    pub fn cas_dir(&self) -> PathBuf {
         self.dir.path().join(".cas")
     }
 
-    fn task(&self, id: &str) -> Task {
+    pub fn task(&self, id: &str) -> Task {
         open_task_store(&self.cas_dir()).unwrap().get(id).unwrap()
     }
 
-    fn put(&self, task: &Task) {
+    pub fn put(&self, task: &Task) {
         let store = open_task_store(&self.cas_dir()).unwrap();
         if store.get(&task.id).is_ok() {
             store.update(task).unwrap();
@@ -181,7 +181,7 @@ impl Fixture {
     }
 }
 
-async fn call(service: &CasService, request: serde_json::Value) -> String {
+pub async fn call(service: &CasService, request: serde_json::Value) -> String {
     let request = serde_json::from_value(request).unwrap();
     service
         .task(Parameters(request))
@@ -200,7 +200,7 @@ async fn call(service: &CasService, request: serde_json::Value) -> String {
 /// A repository whose `target` is on origin and whose worker lane ends in
 /// another task's delivery, pushed but not merged; the worker works in a
 /// linked worktree on that lane, as a factory worker does.
-fn fixture(env: &mut TestEnvGuard, target: &str) -> Fixture {
+pub fn fixture(env: &mut TestEnvGuard, target: &str) -> Fixture {
     let origin = tempfile::tempdir().unwrap();
     git(origin.path(), &["init", "-q", "--bare"]);
     let dir = tempfile::tempdir().unwrap();
@@ -279,7 +279,7 @@ fn fixture(env: &mut TestEnvGuard, target: &str) -> Fixture {
     }
 }
 
-fn assigned(id: &str, task_type: TaskType, target: &str) -> Task {
+pub fn assigned(id: &str, task_type: TaskType, target: &str) -> Task {
     let mut task = Task::new(id.into(), format!("no-code {id}"));
     task.task_type = task_type;
     task.status = TaskStatus::InProgress;
@@ -391,7 +391,7 @@ async fn retired_assignee_keeps_required_verification_cas_8826() {
     }
 }
 
-fn claim(f: &Fixture, id: &str) {
+pub fn claim(f: &Fixture, id: &str) {
     open_agent_store(&f.cas_dir())
         .unwrap()
         .try_claim(id, "nocode-worker-session", 1800, Some("assigned"))
@@ -2289,5 +2289,7 @@ async fn parked_ops_task_closes_by_evidence_on_its_pull_request_cas_b38a() {
     );
 }
 
+#[cfg(test)]
 mod review_and_evidence;
+#[cfg(test)]
 mod lane_reuse;

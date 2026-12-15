@@ -6,7 +6,7 @@ mod registry_upkeep;
 mod report_quality;
 mod fast_lane_gate;
 mod proof_claims;
-pub(crate) mod gate_preflight;
+pub mod gate_preflight;
 pub(crate) use gate_preflight::is_merge_handoff;
 use crate::tools::core::task::close_refusal;
 #[cfg(test)]
@@ -73,7 +73,7 @@ use close_context::{
     already_closed_message, apply_no_code_close_proof, ASSIGNEE_STALE_SECS,
     CloseVerificationDispatch, delivery_audit_text_is_portable, ExternalVerificationCloseReceipt,
     in_cassy_merge_close, in_contained_reconcile_close, no_code_close_proof,
-    NonIntegrationCloseReceipt, ParkSource, prepare_no_code_close_metadata,
+    NonIntegrationCloseReceipt, prepare_no_code_close_metadata,
     published_delivery_proof, request_close_verification_dispatch, TaskCloseDisposition,
     terminal_close_lock, validate_completion_artifact_path, verdict_close_owner,
 };
@@ -84,6 +84,7 @@ pub(crate) use close_context::{
     SupervisorAuthorityError,
 };
 pub(super) use close_context::gate_supervisor_authority_error;
+pub use close_context::ParkSource;
 mod close_proofs;
 pub(crate) use close_proofs::{
     assembly_proof_line, has_recorded_code_delivery, platform_risk_implausibility,
@@ -94,10 +95,11 @@ use close_proofs::{
     BuildProofs, close_build_proofs, close_task_delivery_tip, concurrent_close_change,
     declared_risk_close_gaps, epic_assembly_proof_instruction, epic_build_proof_basis,
     has_delivery_to_measure, matching_assembly_proof, negative_result_missing_receipts,
-    only_close_owned_changes, only_notes_changed, ops_only_epic_close_note, persist_close_flags,
+    only_close_owned_changes, only_notes_changed, ops_only_epic_close_note,
     request_changes_role_gate, same_except_close_audit, snapshot_gate_range, validate_loaded_proof,
     validate_negative_result_reference, validate_risk_close_proofs_with_base_and_target_and_cache,
 };
+pub use close_proofs::persist_close_flags;
 #[cfg(test)]
 use close_proofs::{
     close_delivered_tip, validate_risk_close_proofs, validate_risk_close_proofs_with_base,
@@ -305,8 +307,9 @@ mod verification_dispatch_tests;
 mod epic_delivery_window_tests;
 
 /// Test-only lifecycle boundaries for concurrent corrections and handoffs.
-#[cfg(test)]
-pub(crate) mod lifecycle_race_hook;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod lifecycle_race_hook;
 
 #[cfg(test)]
 mod close_flag_race_tests;
@@ -796,8 +799,9 @@ mod lightweight_lint_tests;
 #[cfg(test)]
 mod search_manifest_gate_tests;
 
-#[cfg(test)]
-mod merge_state_gate_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod merge_state_gate_tests;
 
 #[cfg(test)]
 mod merge_conflict_detection_tests;
@@ -823,14 +827,17 @@ mod zero_diff_spike_close_tests;
 #[cfg(test)]
 mod identical_delivery_tests;
 
-#[cfg(test)]
-mod recovery_delivery_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod recovery_delivery_tests;
 
-#[cfg(test)]
-mod no_code_close_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod no_code_close_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 #[path = "close_ops/blast_radius_park_tests.rs"]
-mod blast_radius_park_tests;
+pub mod blast_radius_park_tests;
 #[cfg(test)]
 #[path = "close_ops/dead_code_tests.rs"]
 mod dead_code_tests;

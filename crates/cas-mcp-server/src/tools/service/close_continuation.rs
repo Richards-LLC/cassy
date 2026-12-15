@@ -229,7 +229,7 @@ impl Drop for LateClose {
 
 /// A lock proves execution/recording still owns the promise. No PID reuse or
 /// elapsed-time guess can mistake a slow close for a dead one.
-pub(crate) fn recover(root: &Path) {
+pub fn recover(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root.join("close-continuations")) else {
         return;
     };

@@ -252,13 +252,13 @@ pub(super) async fn prepare_service_with_credentials(
         let code_config = cas_config.code();
         let daemon_config = cas_config.daemon();
         let cloud_config = cas_config.cloud.clone().unwrap_or_default();
-        let project_dir = crate::daemon::indexing::code_project_root(&cas_root);
+        let project_dir = cas_factory_ops::daemon::indexing::code_project_root(&cas_root);
         // cas-8256: one code index per project. Only the canonical checkout's
         // process indexes, reconciles and purges; a factory worker or linked
         // worktree reads the canonical index through the shared store.
-        let code_role = crate::daemon::canonical_code_index::code_index_role(&cas_root);
+        let code_role = cas_factory_ops::daemon::canonical_code_index::code_index_role(&cas_root);
         match &code_role {
-            crate::daemon::canonical_code_index::CodeIndexRole::Reader(reason) => {
+            cas_factory_ops::daemon::canonical_code_index::CodeIndexRole::Reader(reason) => {
                 if code_config.enabled {
                     eprintln!(
                         "[Cassy] Code indexing off in this process: {reason}; \
@@ -266,10 +266,10 @@ pub(super) async fn prepare_service_with_credentials(
                     );
                 }
             }
-            crate::daemon::canonical_code_index::CodeIndexRole::Writer => {
+            cas_factory_ops::daemon::canonical_code_index::CodeIndexRole::Writer => {
                 let purge_root = cas_root.clone();
                 tokio::task::spawn_blocking(move || {
-                    match crate::daemon::canonical_code_index::purge_non_canonical_code_index(
+                    match cas_factory_ops::daemon::canonical_code_index::purge_non_canonical_code_index(
                         &purge_root,
                         cas_store::WriteBatching::background(),
                     ) {

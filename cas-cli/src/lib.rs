@@ -284,6 +284,34 @@ mod hooks_app_tests {
     mod workspace_contract;
 }
 
+/// Tests that drive `cas_mcp_server` through this application host.
+#[cfg(test)]
+mod mcp_app_tests {
+    mod coordination_external_work;
+    mod daemon_session_identity;
+    mod factory_ops_lifecycle;
+    mod factory_remind;
+    mod fast_lane_receipt_close;
+    mod memory_lifecycle;
+    mod message_provenance;
+    mod no_code_close_watchdog;
+    mod operator_delivery;
+    mod park_completion_wakes;
+    mod post_merge_message_inbox;
+    mod premerge_automatic_verifier;
+    mod premerge_candidate_regeneration;
+    mod premerge_factory_launch;
+    mod presence_tests;
+    mod qa_evidence_ledger_preflight;
+    mod rebind_ledger;
+    mod rebound_delivery_push_guard;
+    mod recovery_delivery_close;
+    mod recovery_guidance;
+    mod server_handler;
+    mod verification_tools;
+    mod worker_liveness;
+}
+
 /// Tests that drive `cas_workflow` through this application host.
 #[cfg(test)]
 mod workflow_app_tests {

@@ -241,7 +241,7 @@ async fn retargeted_remote_only_epic_parks_unmerged_delivery_cas_1cc7() {
     );
 }
 
-fn git_command(dir: &std::path::Path, args: &[&str]) -> Command {
+pub fn git_command(dir: &std::path::Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
         .args(args)
@@ -255,7 +255,7 @@ fn git_command(dir: &std::path::Path, args: &[&str]) -> Command {
     command
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) {
+pub fn git(dir: &std::path::Path, args: &[&str]) {
     let status = git_command(dir, args).status().expect("git");
     assert!(status.success(), "git {args:?} failed");
 }
@@ -480,7 +480,7 @@ fn head_sha(dir: &std::path::Path) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-fn commit_local(p: &std::path::Path, path: &str, message: &str) -> String {
+pub fn commit_local(p: &std::path::Path, path: &str, message: &str) -> String {
     std::fs::write(p.join(path), format!("// {message}\n")).unwrap();
     git(p, &["add", path]);
     git(p, &["commit", "-q", "-m", message]);
@@ -617,9 +617,14 @@ fn rev_parse_local(dir: &std::path::Path, refname: &str) -> String {
     sha
 }
 
-mod park;
+pub mod park;
+#[cfg(test)]
 mod merge_gate;
+#[cfg(test)]
 mod supervisor_close;
+#[cfg(test)]
 mod attribution;
+#[cfg(test)]
 mod delivery_content;
+#[cfg(test)]
 mod awaiting_merge_anchor;

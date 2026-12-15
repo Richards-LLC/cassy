@@ -456,7 +456,7 @@ impl CasService {
         // cas-2f55: replying to the hub's "saved" message confirms use of
         // a secret the operator chose to delete after use.
         let used = match req.in_reply_to.map(|answered| {
-            Application::confirm_secret_use(&self.inner.cas_root, factory_session, answered)
+            crate::host::host().confirm_secret_use(&self.inner.cas_root, factory_session, answered)
         }) {
             Some(Ok(removed)) if !removed.is_empty() => {
                 format!("\nSecret deleted after use: {}", removed.join(", "))

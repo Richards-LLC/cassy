@@ -82,7 +82,7 @@ pub struct CasCore {
     /// Cached search index (lazily initialized, opened once per server lifetime)
     pub(crate) cached_search_index: OnceLock<SearchIndex>,
     /// Cached config (lazily initialized, loaded once per server lifetime)
-    pub(crate) cached_config: OnceLock<Config>,
+    pub cached_config: OnceLock<Config>,
 }
 
 #[derive(Default)]
@@ -221,7 +221,7 @@ impl CasCore {
     }
 
     /// Get rule store (cached)
-    pub(crate) fn open_rule_store(&self) -> Result<Arc<dyn RuleStore>, McpError> {
+    pub fn open_rule_store(&self) -> Result<Arc<dyn RuleStore>, McpError> {
         Self::cached_or_init(&self.cached_rule_store, || {
             open_rule_store(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -390,7 +390,7 @@ impl CasCore {
     }
 
     /// Create success result with text content
-    pub(crate) fn success(text: impl Into<String>) -> CallToolResult {
+    pub fn success(text: impl Into<String>) -> CallToolResult {
         CallToolResult::success(vec![ContentBlock::text(text.into())])
     }
 

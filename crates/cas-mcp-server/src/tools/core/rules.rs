@@ -2094,7 +2094,7 @@ mod tests {
         let mut rule = store.get("rule-904").unwrap();
         rule.review_after = Some(chrono::Utc::now() - chrono::Duration::days(1));
         store.update(&rule).unwrap();
-        let config = crate::daemon::DaemonConfig {
+        let config = cas_factory_ops::daemon::DaemonConfig {
             cas_root: core.cas_root.clone(),
             process_observations: false,
             consolidate_memories: false,
@@ -2104,10 +2104,10 @@ mod tests {
             index_code: false,
             index_bm25: false,
             agent_purge_age_hours: 0,
-            ..crate::daemon::DaemonConfig::default()
+            ..cas_factory_ops::daemon::DaemonConfig::default()
         };
         for _ in 0..2 {
-            crate::daemon::run_maintenance(&config).unwrap();
+            cas_factory_ops::daemon::run_maintenance(&config).unwrap();
         }
         let listed = cleanup_task(temp.path(), &core, "rule-904");
         assert!(listed.contains("src/sms.rs:1") && listed.contains("tests/sms.rs:1"), "{listed}");

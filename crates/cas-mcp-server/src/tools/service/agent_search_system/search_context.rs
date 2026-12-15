@@ -309,7 +309,7 @@ impl CasService {
             Ok(config) => {
                 let sampler_enabled = config.daemon().relevance_sampling_enabled;
                 let judge_configured =
-                    crate::daemon::relevance::SCHEDULED_RELEVANCE_JUDGE_CONFIGURED;
+                    cas_factory_ops::daemon::relevance::SCHEDULED_RELEVANCE_JUDGE_CONFIGURED;
                 serde_json::json!({
                     "status": "unavailable",
                     "reason": if !sampler_enabled {

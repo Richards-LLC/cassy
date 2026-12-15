@@ -34,7 +34,7 @@ pub(crate) fn key(refusal: &Refusal) -> String {
     )
 }
 
-pub(crate) fn current(store: &dyn TaskStore, task: &Task) -> Result<Option<Refusal>> {
+pub fn current(store: &dyn TaskStore, task: &Task) -> Result<Option<Refusal>> {
     let Some(state) = store.get_execution_state(&task.id)? else {
         return Ok(None);
     };

@@ -185,3 +185,21 @@ pub(crate) fn read_report_verdict(
         _ => ReportGate::Mint { proof, stale: None },
     })
 }
+
+impl cas_workflow::qa_batch::integration::ReportVerdict for ReportGate {
+    fn covered(&self) -> bool {
+        ReportGate::covered(self)
+    }
+
+    fn approved(&self) -> bool {
+        self.approval().is_some()
+    }
+
+    fn retire_stale(self: Box<Self>, root: &Path) -> Result<(), String> {
+        ReportGate::retire_stale(*self, root).map(drop)
+    }
+
+    fn recheck(&self, conn: &Connection, task: &Task) -> Result<(), &'static str> {
+        ReportGate::recheck(self, conn, task, task, task)
+    }
+}

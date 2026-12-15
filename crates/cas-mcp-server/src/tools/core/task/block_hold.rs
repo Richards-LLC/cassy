@@ -288,7 +288,7 @@ fn blocked_only_by_verification_wait_inner(
 
 /// cas-16e1: the one note a worker records to wait, blocked, on a pending
 /// verification dispatch without waking its supervisor.
-pub(crate) fn verification_wait_note(dispatch_id: &str) -> String {
+pub fn verification_wait_note(dispatch_id: &str) -> String {
     format!("Verification required: exact dispatch {dispatch_id} must record a verdict before close.")
 }
 

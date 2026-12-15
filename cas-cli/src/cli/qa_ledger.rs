@@ -346,8 +346,8 @@ mod batch_evidence {
             self, repo_context,
             lifecycle::{
                 close_ops::{self, DeliveryContentPresence, TaskDeliveryRange},
-                merge_close::{CassyMergeClose, delivery_tip_belongs_to_task},
-                report_proof::{self, ReportGate},
+                merge_close::delivery_tip_belongs_to_task,
+                report_proof,
                 review_tier::{FORCE_VERIFIER_LABEL, VerificationTier, tier_for_delivery},
             },
         },
@@ -355,35 +355,11 @@ mod batch_evidence {
     };
     use crate::ops::workflow_host::Host;
     use crate::qa_batch::integration::{
-        DeliveryApproval, DeliveryContent, DeliveryEvidence, DeliveryRange, MemberClose, ReportVerdict,
+        DeliveryApproval, DeliveryContent, DeliveryEvidence, DeliveryRange, ReportVerdict,
         ReviewEvidence,
     };
     use cas_types::{Agent, Task, WorkTarget};
     use std::path::{Path, PathBuf};
-
-    /// A release member's close, in the application's own outcome.
-    impl From<MemberClose> for CassyMergeClose {
-        fn from(outcome: MemberClose) -> Self {
-            match outcome {
-                MemberClose::NotEligible => CassyMergeClose::NotEligible,
-                MemberClose::Closed { notice } => CassyMergeClose::Closed { notice },
-                MemberClose::AlreadyClosed => CassyMergeClose::AlreadyClosed,
-                MemberClose::Held(reason) => CassyMergeClose::Held(reason),
-            }
-        }
-    }
-
-    /// The application's merge close, as the workflow's release member outcome.
-    impl From<CassyMergeClose> for MemberClose {
-        fn from(outcome: CassyMergeClose) -> Self {
-            match outcome {
-                CassyMergeClose::NotEligible => MemberClose::NotEligible,
-                CassyMergeClose::Closed { notice } => MemberClose::Closed { notice },
-                CassyMergeClose::AlreadyClosed => MemberClose::AlreadyClosed,
-                CassyMergeClose::Held(reason) => MemberClose::Held(reason),
-            }
-        }
-    }
 
     impl DeliveryEvidence for Host {
         fn owns_task(&self, task: &Task, root: &Path, project: Option<&str>) -> bool {
@@ -512,24 +488,6 @@ mod batch_evidence {
 
         fn regenerated_tree(&self, repo: &Path, base: &str, source: &str) -> Result<String, String> {
             premerge::regenerated_merge_tree(repo, base, source)
-        }
-    }
-
-    impl ReportVerdict for ReportGate {
-        fn covered(&self) -> bool {
-            ReportGate::covered(self)
-        }
-
-        fn approved(&self) -> bool {
-            self.approval().is_some()
-        }
-
-        fn retire_stale(self: Box<Self>, root: &Path) -> Result<(), String> {
-            ReportGate::retire_stale(*self, root).map(drop)
-        }
-
-        fn recheck(&self, conn: &rusqlite::Connection, task: &Task) -> Result<(), &'static str> {
-            ReportGate::recheck(self, conn, task, task, task)
         }
     }
 

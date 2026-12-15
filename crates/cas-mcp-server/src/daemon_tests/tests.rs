@@ -654,7 +654,7 @@ fn liveness_prefers_newest_same_name_worker_row_for_claude_and_codex() {
         agent_store.register(&old).expect("register old row");
         agent_store.register(&newest).expect("register newest row");
 
-        let resolved = crate::daemon::newest_agent_for_identity(agent_store.as_ref(), &old)
+        let resolved = cas_factory_ops::daemon::newest_agent_for_identity(agent_store.as_ref(), &old)
             .expect("newest duplicate row is discoverable");
         assert_eq!(resolved.id, newest.id);
     }

@@ -158,6 +158,15 @@ impl McpAppHost for Host {
             crate::cli::knowledge_symbols_with_limit(cas_root, crate::cli::KNOWLEDGE_MAX_SYMBOLS);
         (symbols, truncated)
     }
+
+    fn confirm_secret_use(
+        &self,
+        cas_dir: &Path,
+        factory_session: &str,
+        answered: i64,
+    ) -> anyhow::Result<Vec<String>> {
+        crate::hub::secret_auto_delete::confirm_use(cas_dir, factory_session, answered)
+    }
 }
 
 /// Reap the worker's tracked process groups that belong to this lane.

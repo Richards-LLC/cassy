@@ -13,7 +13,7 @@ use crate::factory_worker_check::{named_filter, stability::rust::filter_matches}
 const MAX_RECORDED: usize = 20;
 
 /// Remember the failing tests a CI run or merge-queue ejection named.
-pub(crate) fn record_failing_tests(root: &Path, task_id: &str, names: &[String]) {
+pub fn record_failing_tests(root: &Path, task_id: &str, names: &[String]) {
     if names.is_empty() {
         return;
     }

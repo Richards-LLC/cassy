@@ -584,7 +584,7 @@ impl CasCore {
             .await
     }
 
-    pub(crate) async fn cas_task_update_with_target(
+    pub async fn cas_task_update_with_target(
         &self,
         req: TaskUpdateRequest,
         target_repo: Option<&str>,

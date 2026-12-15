@@ -130,10 +130,7 @@ pub use sync_queue::{
     UNAUTHORED_PULL_STATEMENTS,
     parse_wire_revision, wire_revision,
 };
-pub(crate) use sync_queue::{
-    DependencyEndpointState, TaskSyncFulfillMode, TaskSyncFulfillResult, TaskSyncIntent,
-    TaskSyncPayload, TaskSyncRecoveryRecord,
-};
+pub(crate) use sync_queue::DependencyEndpointState;
 pub use syncer::{
     MemoryChange, MemoryMutation, MemoryMutationOutcome, MemorySyncOutcome, VersionedMemorySync,
 };

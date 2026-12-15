@@ -91,7 +91,6 @@ pub const FEATURES: &[Feature] = &[
                 Claude,
                 by_test(
                     "cas-cli/src/mcp/tools/service/tool_schema.rs",
-        "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
                     "core_tools_publish_always_load_by_role",
                 ),
             ),
@@ -386,6 +385,7 @@ mod tests {
         "cas-cli/src/mcp/tools/service/factory_ops.rs",
         "cas-cli/src/mcp/tools/service/harness_observation.rs",
         "cas-cli/src/mcp/tools/service/tool_schema.rs",
+        "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
         "crates/cas-pty/src/agy_config.rs",
     );
 

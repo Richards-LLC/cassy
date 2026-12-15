@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn inherited_root_handoff_is_not_a_delivery_cas_6583() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path();
         let git = |args: &[&str]| {
@@ -1329,7 +1329,7 @@ test('renders an example', async ({ page }) => {
     #[test]
     fn changed_test_gated_to_another_os_is_proven_on_that_os_gh2320() {
         use crate::factory_worker_check::stability::{self, Identity, Proof};
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         // The incident (a Linux-only test parked from macOS), then its mirror.
         for (host, other) in [("macos", "linux"), ("linux", "macos")] {
             PARK_HOST_OS.set(host);
@@ -1501,7 +1501,7 @@ test('renders an example', async ({ page }) => {
     #[test]
     fn javascript_deletion_anchor_table_cas_31eb() {
         use crate::factory_worker_check::{javascript, stability, widened};
-        let _env = crate::test_support::TestEnvGuard::new();
+        let _env = crate::test_env_guard::TestEnvGuard::new();
         let imports = "import { describe, test } from 'node:test';\nimport { appendFileSync } from 'node:fs';\n";
         let callback = "const options = {};\nconst callback = () => {\n  appendFileSync('runs', 'x');\n};\n";
         let registration = "test('kept', options, callback);\n";
@@ -1566,7 +1566,7 @@ test('renders an example', async ({ page }) => {
     #[test]
     fn uncertain_js_input_runs_file_or_package_once_before_park_cas_31eb() {
         use crate::factory_worker_check::{javascript, stability, widened, PassingTests};
-        let _env = crate::test_support::TestEnvGuard::new();
+        let _env = crate::test_env_guard::TestEnvGuard::new();
         for (package, mixed) in [(false, false), (true, false), (false, true), (true, true)] {
             let root = tempfile::tempdir().unwrap();
             let repo = root.path().join("worktrees/worker");
@@ -1767,7 +1767,7 @@ raise SystemExit(1 if failed else 0)
     #[test]
     fn package_proof_resolves_and_accepts_covering_specs_gh2266() {
         use crate::factory_worker_check::{stability, widened};
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("worktrees/worker");
         let write = |path: &str, body: &str| {
@@ -1922,7 +1922,7 @@ sys.exit(0 if ok else 1)
     fn source_related_tests_fixture(runner: &str, source: &str, changed: &str) {
         use crate::factory_worker_check::{javascript, stability, widened, PassingTests};
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_BUILD_GUARD", "off");
         env.remove("CAS_SESSION_ID");
         let root = tempfile::tempdir().unwrap();
@@ -2017,7 +2017,7 @@ sys.exit(0 if ok else 1)
     fn jest_package_scope_command_runs_and_proves_gh2252() {
         use crate::factory_worker_check::{javascript, stability, widened, PassingTests};
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_BUILD_GUARD", "off");
         env.remove("CAS_SESSION_ID");
         let root = tempfile::tempdir().unwrap();

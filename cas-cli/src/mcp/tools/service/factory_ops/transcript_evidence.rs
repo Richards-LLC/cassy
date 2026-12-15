@@ -416,7 +416,7 @@ pub(crate) fn effective_transcript_age(
 /// isn't a classification those harnesses support today; a stalled/crashed
 /// worker still correctly falls into `Starved`/`Dead`/`Unverified` via the
 /// other signals.
-pub(super) fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
+pub(crate) fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
     match cli {
         cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Codex => false,
         // cas-7296 owns OpenCode crash evidence.
@@ -427,7 +427,7 @@ pub(super) fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli
     }
 }
 
-pub(super) fn read_last_lines(path: &Path, tail: usize) -> Result<Vec<String>> {
+pub(crate) fn read_last_lines(path: &Path, tail: usize) -> Result<Vec<String>> {
     cas_store::lane_guard::note_blocking_call(cas_store::lane_guard::BlockingKind::Transcript, "transcript tail");
     let f = std::fs::File::open(path)?;
     // cas-4513 correctness P2: delegates to the shared helper which

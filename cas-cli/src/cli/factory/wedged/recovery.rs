@@ -10,7 +10,9 @@ use crate::agent_id::{macos_bsd_info, process_executable};
 #[cfg(target_os = "linux")]
 use super::is_zombie_state;
 #[cfg(target_os = "macos")]
-use super::{ResolvedWorker, process::macos_descendant_pids};
+use super::ResolvedWorker;
+#[cfg(target_os = "macos")]
+use cas_runtime::worker_process::macos_descendant_pids;
 use super::{RealProcessTable, find_worker_pid, resolve_worker};
 
 /// Convert `pid` to its process GROUP LEADER's pid via `getpgid()` (cas-a91b).

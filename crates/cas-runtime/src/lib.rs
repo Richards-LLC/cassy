@@ -38,6 +38,7 @@ pub mod test_env_guard;
 pub mod test_paths;
 pub mod timings;
 pub mod tracing;
+pub mod worker_process;
 
 static UNIT_TEST_PROCESS: AtomicBool = AtomicBool::new(false);
 

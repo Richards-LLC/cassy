@@ -125,7 +125,7 @@ pub(crate) fn worker_stall_evidence(
         WorkerClonePathResolve::NotOnDisk { .. } => None,
     };
     let worktree_activity_age = clone_path.as_deref()
-        .and_then(crate::cli::factory::wedged::worktree_recent_edit_age);
+        .and_then(worktree_recent_edit_age);
     Some(WorkerStallEvidence {
         executing: observation.state == super::super::worker_liveness::Liveness::Executing,
         detail: observation.detail(),

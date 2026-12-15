@@ -7,22 +7,20 @@ use std::time::Duration;
 #[cfg(target_os = "macos")]
 use std::time::SystemTime;
 
-#[cfg(target_os = "macos")]
-use crate::agent_id::{macos_bsd_info, process_executable};
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use super::process_commandline;
-
-pub(crate) use cas_runtime::agent_liveness::{
-    ProcessTable, RealProcessTable, agent_name_from_cmdline, find_worker_pid,
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+use crate::agent_liveness::agent_name_from_cmdline;
+#[cfg(test)]
+use crate::agent_liveness::{
+    ProcessTable, agent_name_from_environ, environ_candidate_score, find_worker_pid,
 };
-// Preserve the original helper paths for process-table consumers.
-#[allow(unused_imports)]
-pub(crate) use cas_runtime::agent_liveness::{agent_name_from_environ, environ_candidate_score};
+#[cfg(target_os = "macos")]
+use crate::process_liveness::{macos_bsd_info, process_executable};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::process_liveness::{process_commandline, read_pid_starttime};
 
 /// A descendant process that is doing worker-owned work in the background.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BackgroundProcess {
+pub struct BackgroundProcess {
     pub command: String,
     pub age_secs: u64,
 }
@@ -31,13 +29,13 @@ pub(crate) struct BackgroundProcess {
 /// available. `Unavailable` is deliberately distinct from an empty list: an
 /// inaccessible `/proc` must never be rendered as "no background jobs".
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BackgroundProcessState {
+pub enum BackgroundProcessState {
     Available(Vec<BackgroundProcess>),
     Unavailable,
 }
 
 impl BackgroundProcessState {
-    pub(crate) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         matches!(self, Self::Available(processes) if !processes.is_empty())
     }
 }
@@ -51,7 +49,7 @@ impl BackgroundProcessState {
 /// traversal or uptime clock cannot be read, return `Unavailable` rather than
 /// pretending there are no jobs (cas-058e's fail-honest contract). macOS uses
 /// libproc's parent relation and epoch-based start fingerprints instead.
-pub(crate) fn background_processes_for(root_pid: u32) -> BackgroundProcessState {
+pub fn background_processes_for(root_pid: u32) -> BackgroundProcessState {
     #[cfg(target_os = "linux")]
     {
         let Some(uptime_secs) = proc_uptime_secs() else {
@@ -82,7 +80,7 @@ pub(crate) fn background_processes_for(root_pid: u32) -> BackgroundProcessState 
                     continue;
                 }
                 queue.push_back(child);
-                let Some(start_ticks) = crate::mcp::daemon::read_pid_starttime(child) else {
+                let Some(start_ticks) = read_pid_starttime(child) else {
                     // The process exited during the walk. It is no longer a
                     // running job; continue rather than reporting stale data.
                     continue;
@@ -122,7 +120,7 @@ pub(crate) fn background_processes_for(root_pid: u32) -> BackgroundProcessState 
                     continue;
                 }
                 queue.push_back(child);
-                let Some(start_micros) = crate::mcp::daemon::read_pid_starttime(child) else {
+                let Some(start_micros) = read_pid_starttime(child) else {
                     continue;
                 };
                 let raw = process_commandline(child);
@@ -161,10 +159,10 @@ pub(crate) fn background_processes_for(root_pid: u32) -> BackgroundProcessState 
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn macos_descendant_pids(parent: u32) -> Option<Vec<u32>> {
+pub fn macos_descendant_pids(parent: u32) -> Option<Vec<u32>> {
     // libproc reports zero for both an empty list and an error. Prove the
     // parent exists and clear errno so a failed root scan stays unavailable.
-    crate::mcp::daemon::read_pid_starttime(parent)?;
+    read_pid_starttime(parent)?;
     let mut pids = vec![0 as libc::pid_t; 64];
     loop {
         // SAFETY: __error returns this thread's errno; libproc writes only
@@ -359,7 +357,7 @@ fn is_codex_tool_host(raw: &[u8]) -> bool {
 
 /// Sum of user+system jiffies from `/proc/<pid>/stat` (fields 14 and 15
 /// after the parenthesized `comm`). `None` when unreadable or non-Linux.
-pub(crate) fn process_cpu_ticks(pid: u32) -> Option<u64> {
+pub fn process_cpu_ticks(pid: u32) -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         process_cpu_sample(pid).map(|(_, ticks)| ticks)
@@ -377,7 +375,7 @@ pub(crate) fn process_cpu_ticks(pid: u32) -> Option<u64> {
 /// MCP sidecars and their descendants cannot supply either signal.
 /// Keep counters separate: summing lifetime ticks before taking a delta would
 /// mistake a newly attached process for activity and lose work when one exits.
-pub(crate) fn worker_cpu_samples(root_pid: u32) -> Option<Vec<(u32, String, u64)>> {
+pub fn worker_cpu_samples(root_pid: u32) -> Option<Vec<(u32, String, u64)>> {
     #[cfg(target_os = "linux")]
     {
         let mut queue = VecDeque::from([root_pid]);
@@ -434,10 +432,10 @@ fn process_cpu_sample(pid: u32) -> Option<(String, u64)> {
 /// when a quiet harness is waiting on a non-Rust child that only writes logs.
 /// Never include the harness's own timers or persistent service subtrees.
 /// Each counter is fenced by the kernel's parent and start-time identities.
-pub(crate) fn worker_child_samples(root: u32) -> Option<Vec<(u32, u64, u64, u64)>> {
+pub fn worker_child_samples(root: u32) -> Option<Vec<(u32, u64, u64, u64)>> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let root_start = crate::mcp::daemon::read_pid_starttime(root)?;
+        let root_start = read_pid_starttime(root)?;
         let mut queue = VecDeque::from([(root, root_start)]);
         let mut visited = HashSet::from([root]);
         let mut samples = Vec::new();
@@ -450,7 +448,7 @@ pub(crate) fn worker_child_samples(root: u32) -> Option<Vec<(u32, u64, u64, u64)
             for pid in children {
                 if visited.len() >= 1024 { return None; }
                 if !visited.insert(pid) { continue; }
-                let Some(start) = crate::mcp::daemon::read_pid_starttime(pid) else { continue };
+                let Some(start) = read_pid_starttime(pid) else { continue };
                 let Some(raw) = process_commandline(pid).filter(|raw| !raw.is_empty()) else { continue };
                 let command = raw.split(|byte| *byte == 0).next()
                     .and_then(|arg| std::str::from_utf8(arg).ok())
@@ -460,24 +458,24 @@ pub(crate) fn worker_child_samples(root: u32) -> Option<Vec<(u32, u64, u64, u64)
                 // cannot prove work; daemon/MCP service subtrees cannot either.
                 if sidecar && !is_codex_tool_host(&raw) { continue; }
                 if process_parent(pid) != Some(parent)
-                    || crate::mcp::daemon::read_pid_starttime(parent) != Some(parent_start) { continue; }
+                    || read_pid_starttime(parent) != Some(parent_start) { continue; }
                 queue.push_back((pid, start));
                 if sidecar { continue; }
                 if let Some((cpu, written)) = child_counters(pid)
-                    && crate::mcp::daemon::read_pid_starttime(pid) == Some(start)
+                    && read_pid_starttime(pid) == Some(start)
                     && process_parent(pid) == Some(parent)
                 {
                     samples.push((pid, start, cpu, written));
                 }
             }
         }
-        (crate::mcp::daemon::read_pid_starttime(root) == Some(root_start)).then_some(samples)
+        (read_pid_starttime(root) == Some(root_start)).then_some(samples)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     { let _ = root; None }
 }
 
-pub(crate) fn process_parent(pid: u32) -> Option<u32> {
+pub fn process_parent(pid: u32) -> Option<u32> {
     #[cfg(target_os = "linux")]
     { parent_pid_from_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?) }
     #[cfg(target_os = "macos")]
@@ -513,7 +511,7 @@ fn child_counters(pid: u32) -> Option<(u64, u64)> {
 /// True when `pid` consumed CPU between two short samples — the mid-
 /// inference signal for codex workers whose rollout path is unresolved
 /// (cas-c655). 50 ms ceiling keeps `is-wedged` snappy.
-pub(crate) fn process_cpu_busy(pid: u32) -> bool {
+pub fn process_cpu_busy(pid: u32) -> bool {
     let Some(t1) = process_cpu_ticks(pid) else {
         return false;
     };
@@ -524,14 +522,238 @@ pub(crate) fn process_cpu_busy(pid: u32) -> bool {
     t2 > t1
 }
 
+/// How long an unread Claude Code team permission request must remain pending
+/// before it is an operator-visible approval hang rather than a transient
+/// routing delay. The inbox is the authoritative signal because Claude can
+/// suspend before writing the corresponding `tool_use` to its transcript.
+pub const LEADER_APPROVAL_PENDING_THRESHOLD_SECS: u64 = 5 * 60;
+
+const PENDING_COMMAND_EXCERPT_CHARS: usize = 240;
+
+/// A Claude Code team permission request that is still waiting in the lead's
+/// inbox. This deliberately carries a bounded command excerpt: it is enough
+/// to identify the blocked operation without copying a potentially large or
+/// secret-bearing tool payload into every status poll.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingPermission {
+    pub request_id: Option<String>,
+    pub tool_name: String,
+    pub command_excerpt: String,
+    pub age_secs: u64,
+}
+
+fn command_excerpt(command: &str) -> String {
+    let collapsed = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut excerpt: String = collapsed
+        .chars()
+        .take(PENDING_COMMAND_EXCERPT_CHARS)
+        .collect();
+    if collapsed.chars().count() > PENDING_COMMAND_EXCERPT_CHARS {
+        excerpt.push('…');
+    }
+    excerpt
+}
+
+fn claude_config_root(account_dir: Option<&str>) -> Option<PathBuf> {
+    let expand_home = |value: &str| {
+        value.strip_prefix("~/").map_or_else(
+            || PathBuf::from(value),
+            |suffix| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|home| home.join(suffix))
+                    .unwrap_or_else(|| PathBuf::from(value))
+            },
+        )
+    };
+    let configured = account_dir
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(expand_home)
+        .or_else(|| {
+            std::env::var_os("CLAUDE_CONFIG_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        });
+    configured.or_else(|| {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join(".claude"))
+    })
+}
+
+fn pending_permission_from_inbox(
+    inbox: &serde_json::Value,
+    worker_name: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<PendingPermission> {
+    let mut newest: Option<(chrono::DateTime<chrono::Utc>, PendingPermission)> = None;
+    for entry in inbox.as_array()? {
+        if entry.get("from").and_then(serde_json::Value::as_str) != Some(worker_name)
+            || entry.get("read").and_then(serde_json::Value::as_bool) != Some(false)
+        {
+            continue;
+        }
+        let Some(text) = entry.get("text").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let Ok(request) = serde_json::from_str::<serde_json::Value>(text) else {
+            continue;
+        };
+        if request.get("type").and_then(serde_json::Value::as_str) != Some("permission_request") {
+            continue;
+        }
+        let timestamp = entry
+            .get("timestamp")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&chrono::Utc));
+        let Some(timestamp) = timestamp else {
+            continue;
+        };
+        let tool_name = request
+            .get("tool_name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        let command = request
+            .get("input")
+            .and_then(|input| input.get("command"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let pending = PendingPermission {
+            request_id: request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            tool_name,
+            command_excerpt: command_excerpt(command),
+            age_secs: (now - timestamp).num_seconds().max(0) as u64,
+        };
+        if newest
+            .as_ref()
+            .is_none_or(|(newest_timestamp, _)| timestamp > *newest_timestamp)
+        {
+            newest = Some((timestamp, pending));
+        }
+    }
+    newest.map(|(_, pending)| pending)
+}
+
+/// Read Claude Code's durable team-lead inbox. This is intentionally
+/// best-effort: missing/unreadable state means the caller must fall back to
+/// transcript and process evidence, never that a permission wait is present.
+pub fn pending_permission_for_worker(
+    worker_name: &str,
+    factory_session: Option<&str>,
+    account_dir: Option<&str>,
+) -> Option<PendingPermission> {
+    let session = factory_session?.trim();
+    if session.is_empty() {
+        return None;
+    }
+    let path = claude_config_root(account_dir)?
+        .join("teams")
+        .join(session)
+        .join("inboxes")
+        .join("team-lead.json");
+    let body = std::fs::read_to_string(path).ok()?;
+    let inbox = serde_json::from_str(&body).ok()?;
+    pending_permission_from_inbox(&inbox, worker_name, chrono::Utc::now())
+}
+
+/// A pending team permission request is a hang only when the worker process
+/// remains alive and the process table proves there is no child doing the
+/// requested work. `Unavailable` is not treated as an empty process list.
+pub fn is_leader_approval_hang(
+    pid_alive: bool,
+    pending_permission: Option<&PendingPermission>,
+    background_processes: &BackgroundProcessState,
+) -> bool {
+    pid_alive
+        && pending_permission
+            .is_some_and(|pending| pending.age_secs >= LEADER_APPROVAL_PENDING_THRESHOLD_SECS)
+        && matches!(
+            background_processes,
+            BackgroundProcessState::Available(processes) if processes.is_empty()
+        )
+}
+
+/// Shared positive-work predicate for every liveness surface. A transcript
+/// can say that no tool call is in flight while a background `cargo`/`rustc`
+/// descendant is still running, so neither signal alone is authoritative.
+pub fn has_active_work(
+    in_flight_tool_call: bool,
+    background_processes: &BackgroundProcessState,
+) -> bool {
+    in_flight_tool_call || background_processes.is_active()
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     use std::io::{BufRead, BufReader};
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    use super::super::has_active_work;
     use super::*;
+
+    #[test]
+    fn pending_permission_parser_uses_newest_unread_request_and_excerpt() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-09-06T18:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let inbox = serde_json::json!([
+            {
+                "from": "worker",
+                "read": false,
+                "timestamp": "2026-09-06T17:50:00Z",
+                "text": serde_json::json!({
+                    "type": "permission_request",
+                    "request_id": "old",
+                    "tool_name": "Bash",
+                    "input": {"command": "echo old"}
+                }).to_string()
+            },
+            {
+                "from": "worker",
+                "read": false,
+                "timestamp": "2026-09-06T17:54:00Z",
+                "text": serde_json::json!({
+                    "type": "permission_request",
+                    "request_id": "new",
+                    "tool_name": "Bash",
+                    "input": {"command": "python3 - <<'PY'\nrewrite target\nPY"}
+                }).to_string()
+            },
+            {
+                "from": "other-worker",
+                "read": false,
+                "timestamp": "2026-09-06T17:59:00Z",
+                "text": serde_json::json!({
+                    "type": "permission_request",
+                    "request_id": "other",
+                    "tool_name": "Bash",
+                    "input": {"command": "echo other"}
+                }).to_string()
+            },
+            {
+                "from": "worker",
+                "read": true,
+                "timestamp": "2026-09-06T17:59:30Z",
+                "text": serde_json::json!({"type": "permission_request"}).to_string()
+            }
+        ]);
+        let pending = pending_permission_from_inbox(&inbox, "worker", now)
+            .expect("unread worker permission request");
+        assert_eq!(pending.request_id.as_deref(), Some("new"));
+        assert_eq!(pending.tool_name, "Bash");
+        assert_eq!(pending.age_secs, 360);
+        assert_eq!(
+            pending.command_excerpt,
+            "python3 - <<'PY' rewrite target PY"
+        );
+    }
+
 
     #[test]
     fn environ_candidate_score_prefers_codex_over_cas_serve() {

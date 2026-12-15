@@ -13,7 +13,6 @@ stems = [
     "accounts_tests",
     "agent_id",
     "agent_model",
-    "ai_enrichment",
     "async_runtime",
     "backlog_hygiene",
     "backlog_hygiene_tests",
@@ -28,7 +27,6 @@ stems = [
     "delivery_identity",
     "deterministic_red",
     "deterministic_red_tests",
-    "duplicate_check",
     "efficiency_facts",
     "epic_design_review",
     "epic_eta",
@@ -75,8 +73,6 @@ stems = [
     "lib",
     "main",
     "maintenance_jobs",
-    "memory_recall",
-    "memory_secrets",
     "model_eval",
     "opencode_preflight",
     "peer_ask_gate",
@@ -122,7 +118,6 @@ stems = [
     "task_assignment",
     "task_ownership",
     "task_simulators",
-    "temp_hygiene",
     "tools_manifest",
     "worker_lifecycle",
     "worker_sandbox_profile",
@@ -186,7 +181,6 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/src/cli/release_report.rs" = 4236
 "cas-cli/src/cli/update.rs" = 6159
 "cas-cli/src/cli/update_tests/tests.rs" = 4274
-"cas-cli/src/cloud/config.rs" = 4313
 "cas-cli/src/cloud/syncer/pull.rs" = 5926
 "cas-cli/src/cloud/syncer/tests.rs" = 6837
 "cas-cli/src/coordination/external_work.rs" = 3564
@@ -212,7 +206,6 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/src/mcp/tools/service/agent_search_system/message.rs" = 9052
 "cas-cli/src/mcp/tools/service/factory_ops.rs" = 24305
 "cas-cli/src/mcp/tools/service/server_handler.rs" = 3796
-"cas-cli/src/migration/mod.rs" = 3061
 "cas-cli/src/prompt_revalidation.rs" = 3315
 "cas-cli/src/qa_evidence.rs" = 3544
 "cas-cli/src/ui/factory/app/mod.rs" = 9131
@@ -234,6 +227,8 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/tests/worktree_surface_test.rs" = 8149
 "crates/cas-mcp-proxy/src/lib.rs" = 4946
 "crates/cas-mux/src/mux_tests/tests.rs" = 4351
+"crates/cas-project/src/cloud/config.rs" = 4313
+"crates/cas-project/src/migration/mod.rs" = 3061
 "crates/cas-pty/src/pty.rs" = 8026
 "crates/cas-runtime/src/builtins.rs" = 9429
 "crates/cas-runtime/src/config/settings.rs" = 3126

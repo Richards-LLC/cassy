@@ -4,7 +4,7 @@
 
 The root `Cargo.toml` defines a workspace. `cas-cli/` is the main binary crate; `crates/` contains library crates.
 
-**Core data flow**: CLI commands and MCP tool calls both go through the store trait abstractions in `cas-cli/src/store/`, which wraps `cas-store` (SQLite) with notification and sync layers.
+**Core data flow**: CLI commands and MCP tool calls both go through the store trait abstractions in `crates/cas-project/src/store/`, which wraps `cas-store` (SQLite) with notification and sync layers.
 
 On Unix, `cas serve` owns a stable, bounded JSON-line front in `mcp/server/front.rs` and a private backend child in `mcp/server/backend.rs`. Standby backends negotiate initialize and the complete paginated tool catalog without starting the active runtime. A private, parent-validated control socket authorizes activation, idle acknowledgements and retirement. Replacement waits for both request directions and partial frames, confirms the new backend before retiring the old child, and never replays client calls. The front owns real session shutdown and records separate front/serving versions under `.cas/mcp-fronts/`; `factory_binary_skew.rs` accepts only live fingerprinted serving receipts. The existing factory identity guard and daemon SessionStart/startup/heartbeat adoption validate the original harness rather than treating the front as the harness. Startup and compatibility deferrals wait for a later installed identity; a drain timeout retries the same image at a later idle boundary. Schema mismatch diagnostics name the changed tool.
 
@@ -96,7 +96,7 @@ must preserve distinct rows before they reach the client.
 
 `cas knowledge build --dry-run --json` returns report counts and `pending_sources`, the complete ordered list of paths that need distillation before the `--max-sources` cap. `sources_deferred` counts paths beyond that cap. Plain dry-run output lists the same plan. Previews make no model calls and do not change knowledge pages or source ledger rows, so a caller can check whether CODEMAP is among the first five sources before running a bounded build.
 
-**Search reality check:** every "search" above except the knowledge surface goes through the live Tantivy BM25/hybrid implementation in `cas-cli/src/hybrid_search/` (doc types `entry`/`task`/`rule`/`skill`/`spec`/`code_symbol`/`code_file`). `cas-core/src/search/` supplies only shared temporal/artifact types. The knowledge surface has its own SQLite FTS5 index instead. **Neither is semantic on its own.** There is no local embedder; the semantic channel exists only when the cloud does — see below.
+**Search reality check:** every "search" above except the knowledge surface goes through the live Tantivy BM25/hybrid implementation in `crates/cas-project/src/hybrid_search/` (doc types `entry`/`task`/`rule`/`skill`/`spec`/`code_symbol`/`code_file`). `cas-core/src/search/` supplies only shared temporal/artifact types. The knowledge surface has its own SQLite FTS5 index instead. **Neither is semantic on its own.** There is no local embedder; the semantic channel exists only when the cloud does — see below.
 
 ### The local/cloud boundary for project knowledge
 
@@ -152,7 +152,7 @@ errors and leaves the pull successful (cas-963f).
 
 ### Key Patterns
 
-**Store trait hierarchy**: `cas-store` defines traits (`Store`, `TaskStore`, `RuleStore`, `SkillStore`, `EntityStore`, `AgentStore`, `VerificationStore`, `WorktreeStore`). `SqliteStore` implements all of them. `cas-cli/src/store/` wraps these with notification and sync decorators.
+**Store trait hierarchy**: `cas-store` defines traits (`Store`, `TaskStore`, `RuleStore`, `SkillStore`, `EntityStore`, `AgentStore`, `VerificationStore`, `WorktreeStore`). `SqliteStore` implements all of them. `crates/cas-project/src/store/` wraps these with notification and sync decorators.
 
 **CasCore (MCP server)**: Lives in `cas-cli/src/mcp/server/mod.rs`. Caches all store instances in `OnceLock` fields — each store type opened exactly once per server lifetime. Has an embedded daemon for background maintenance: code re-index every 60s, agent heartbeat every 30s, full maintenance every 30min, cloud sync on its own interval. It does **not** generate embeddings — `daemon::indexing::run_embedding_cycle` is a no-op stub kept for signature compatibility.
 
@@ -166,13 +166,13 @@ follow-up; its result is retained as a task note. Intermediate audit writes neve
 authorize a completed close. Inclusive phase timings distinguish gate work from
 post-commit continuation without adding a gate.
 
-**CasContext**: In `cas-cli/src/store/mod.rs`. Resolves the `.cas/` directory once at CLI entry points and passes it through — enables deterministic test behavior.
+**CasContext**: In `crates/cas-project/src/store/mod.rs`. Resolves the `.cas/` directory once at CLI entry points and passes it through — enables deterministic test behavior.
 
 **Hook scoring**: `cas-cli/src/hooks/scorer.rs` ranks context items (memories, tasks, rules, skills) by relevance for injection into SessionStart context, staying within a token budget.
 
 **Factory worker commit guard** (`cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs`, `check_worker_git_commit_scope`): Fires for ALL factory workers (`CAS_AGENT_ROLE=worker` + `CAS_FACTORY_MODE`) on every `git commit` / `git merge` Bash command. Denies commits to protected branches (`main`, `master`, `staging`, detached HEAD) regardless of whether the worker has an isolated worktree (`CAS_CLONE_PATH`). Isolated workers also get a cwd-outside-worktree guard. Non-isolated (standalone-task) workers that run in the shared primary checkout are therefore prevented from committing to `main` (cas-ba04 fix). The only bypass is switching to a non-protected branch — `--no-verify` does NOT bypass this guard (it only skips git hooks, not the Claude Code PreToolUse harness).
 
-**Team scope resolution chain** (`cas-cli/src/cloud/config.rs::active_team_id`, cas-ea2f5): When a write is dual-enqueued to the team push queue, the team UUID is resolved at `open_store` time via a four-step chain. (0) Kill-switch: if `team_auto_promote = Some(false)` in the project `.cas/cloud.json`, the result is always `None` — no team dual-enqueue regardless of other config. (1) Project-level explicit override: `team_id` in the project `.cas/cloud.json` wins unconditionally; set via `cas cloud team set <uuid>`. (2) User default: `default_team_id` in `~/.cas/cloud.json`, populated by `cas cloud team default <slug>` or automatically by `fetch_and_cache_teams` (`cloud/me.rs`) on `cas login`. (3) Implicit single-team auto-pick: if `teams[]` has exactly one entry and no `default_team_id` is set, that team is used automatically — no configuration needed. (4) `None` — ambiguous (0 or ≥2 teams without a nominated default) or not logged in. The testable inner `active_team_id_with_user_config(user_cfg: Option<&CloudConfig>)` accepts an injected user config for unit tests without disk I/O; the production `active_team_id()` reads from `user_level_cloud_json_path()` (honours the `CAS_USER_CLOUD_JSON` test-seam env var).
+**Team scope resolution chain** (`crates/cas-project/src/cloud/config.rs::active_team_id`, cas-ea2f5): When a write is dual-enqueued to the team push queue, the team UUID is resolved at `open_store` time via a four-step chain. (0) Kill-switch: if `team_auto_promote = Some(false)` in the project `.cas/cloud.json`, the result is always `None` — no team dual-enqueue regardless of other config. (1) Project-level explicit override: `team_id` in the project `.cas/cloud.json` wins unconditionally; set via `cas cloud team set <uuid>`. (2) User default: `default_team_id` in `~/.cas/cloud.json`, populated by `cas cloud team default <slug>` or automatically by `fetch_and_cache_teams` (`cloud/me.rs`) on `cas login`. (3) Implicit single-team auto-pick: if `teams[]` has exactly one entry and no `default_team_id` is set, that team is used automatically — no configuration needed. (4) `None` — ambiguous (0 or ≥2 teams without a nominated default) or not logged in. The testable inner `active_team_id_with_user_config(user_cfg: Option<&CloudConfig>)` accepts an injected user config for unit tests without disk I/O; the production `active_team_id()` reads from `user_level_cloud_json_path()` (honours the `CAS_USER_CLOUD_JSON` test-seam env var).
 
 ### Shutdown ownership and dead registrations
 

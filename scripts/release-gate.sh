@@ -1938,7 +1938,7 @@ check_communication_slos() {
 }
 
 check_migration_registry() {
-    if ! lane_touches cas-cli/src/migration scripts/check-migration-registry.py; then
+    if ! lane_touches crates/cas-project/src/migration cas-cli/src/migration scripts/check-migration-registry.py; then
         printf 'migration-registry: no migration change\n'
         return 0
     fi
@@ -2654,7 +2654,7 @@ fast_row_fix() {
         builtin-doc-hygiene) printf 'remove the private operator data identified by the row log' ;;
         journey-catalog) printf 'make the docs/qa/journeys.md steps match the spec test.step titles (python3 scripts/journeys-for-diff.py --check) fix what python3 scripts/doc-fragments.py check reports, and own new surface files that cas qa journeys --check --base <ref> names' ;;
         builtin-skill-limits) printf 'shorten the skill description, size or line count under the limits the row log prints' ;;
-        migration-registry) printf 'declare the migration module and register it in order in cas-cli/src/migration/migrations/mod.rs' ;;
+        migration-registry) printf 'declare the migration module and register it in order in crates/cas-project/src/migration/migrations/mod.rs' ;;
         ci-script-tests-changed) printf 'run the failing script test the row log names directly and fix it' ;;
         *) printf 'read the row log and rerun this command after fixing' ;;
     esac

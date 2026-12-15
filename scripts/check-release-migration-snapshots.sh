@@ -10,7 +10,9 @@ set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
-migration_registry="cas-cli/src/migration/migrations/mod.rs"
+migration_registry="crates/cas-project/src/migration/migrations/mod.rs"
+# Fixture repositories and checkouts from before the cas-project extraction.
+[[ -f "$migration_registry" ]] || migration_registry="cas-cli/src/migration/migrations/mod.rs"
 cargo_bin="${CARGO:-cargo}"
 
 if ! previous_tag="$(git describe --tags --abbrev=0 HEAD 2>/dev/null)"; then

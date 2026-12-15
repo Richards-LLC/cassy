@@ -67,7 +67,7 @@ const COMPILE_TIME_CHECKOUT_READ_ALLOWLIST: &[(&str, &str)] = &[];
 // every generated test-bearing source.
 const FIXTURE_PARENT_SOURCE_PATHS: &[&str] = &[
     "cas-cli/src/mcp/tools/core/task/repo_context.rs",
-    "cas-cli/src/store/known_repos.rs",
+    "crates/cas-project/src/store/known_repos.rs",
     "cas-cli/src/worktree/discovery.rs",
     "cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs",
 ];

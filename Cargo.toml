@@ -19,6 +19,7 @@ members = [
     "crates/cas-mcp-proxy",
     "crates/cas-claude",
     "crates/cas-runtime",
+    "crates/cas-project",
     "crates/ghostty_vt_sys",
     "crates/ghostty_vt",
 ]

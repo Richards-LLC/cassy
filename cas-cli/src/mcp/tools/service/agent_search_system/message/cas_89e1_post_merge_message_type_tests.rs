@@ -1,4 +1,4 @@
-use super::response_text;
+use super::{INBOX_REDELIVERY_MARKER, response_text};
 use crate::bounded_process::Command;
 use crate::mcp::tools::service::imports::*;
 use crate::prompt_revalidation::assignment_solicited_task_id;

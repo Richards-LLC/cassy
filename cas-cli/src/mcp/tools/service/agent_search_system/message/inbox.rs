@@ -1,7 +1,7 @@
 use super::{
-    INBOX_REDELIVERY_MARKER, InboxRedelivery, commander_reply_framing, first_message_provenance,
-    inbox_redelivery_decision, inbox_row_is_stale_replay, queued_message_provenance,
-    withhold_lifecycle_at_inbox_pop,
+    INBOX_REDELIVERY_MARKER, INBOX_REPLAY_AFTER_SECS, InboxRedelivery, commander_reply_framing,
+    first_message_provenance, inbox_redelivery_decision, inbox_row_is_stale_replay,
+    queued_message_provenance, withhold_lifecycle_at_inbox_pop,
 };
 use crate::mcp::tools::service::imports::*;
 use crate::prompt_revalidation::{assignment_solicited_task_id, assignment_stale_task};

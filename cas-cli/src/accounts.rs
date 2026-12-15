@@ -23,6 +23,21 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::Serialize;
 
+use crate::factory_build_routing::Application;
+
+/// Account discovery and launch use the same profile policy as the CLI.
+pub(crate) trait FinalRootCleanupHooks {
+    type LaunchEnvironment;
+
+    fn is_account_profile_name(name: &str) -> bool;
+    fn claude_login_state(profile: &str, folder: &Path) -> crate::account_registry::LoginState;
+    fn launch_environment(
+        cli: cas_mux::SupervisorCli,
+        profile: &str,
+        root: &Path,
+    ) -> Result<Self::LaunchEnvironment, String>;
+}
+
 /// The providers whose account directories share a base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -342,7 +357,7 @@ pub(crate) fn discover_aliases(provider: Provider, home: &Path) -> io::Result<Ve
                 continue;
             };
             if provider.retiring().contains(&label.as_str())
-                || !crate::cli::account_picker::is_account_profile_name(name)
+                || !Application::is_account_profile_name(name)
                 || !real_dir(&entry.path())
             {
                 continue;
@@ -387,8 +402,7 @@ pub(crate) fn preserve_claude_auth_scope(provider: Provider, home: &Path, folder
     } else {
         "named"
     };
-    crate::cli::claude::probe_login_state(profile, folder)
-        != crate::account_registry::LoginState::LoggedOut
+    Application::claude_login_state(profile, folder) != crate::account_registry::LoginState::LoggedOut
 }
 
 /// Build the plan for `provider` under `home`. Reads only.

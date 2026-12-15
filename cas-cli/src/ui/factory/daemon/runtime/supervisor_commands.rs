@@ -1433,6 +1433,7 @@ impl FactoryDaemon {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
     use super::*;
 
     #[test]
@@ -1486,7 +1487,7 @@ mod tests {
         let store = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
         let mut agent = store.get("single-sup").unwrap();
         agent.pid = Some(pid);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, pid);
         store.update(&agent).unwrap();
         let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
         epoch.pid = Some(pid.into()); epoch.version = version.map(str::to_owned);
@@ -1808,7 +1809,7 @@ mod tests {
         let home = dirs::home_dir().unwrap();
         let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join(".grok/.cas-grok-usage.json")).unwrap()).unwrap();
         assert_eq!(stored["windows"][0]["used_percent"].as_f64(), Some(12.0));
-        assert!(crate::cli::limits::grok_usage(&home).observed_at.is_some(), "the reader finds what the daemon wrote");
+        assert!(DaemonLifecycleHost::grok_usage(&home).observed_at.is_some(), "the reader finds what the daemon wrote");
         daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
         let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-usage".into(), owner).await.unwrap()
             else { panic!("status returns a receipt") };

@@ -1,13 +1,20 @@
 //! Severity × reach on the existing finding, task-label and spawn paths.
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use cas_types::{FindingReach, FindingSeverity, FindingTriage, Priority, Task};
+
+pub(crate) struct Application;
+
+pub(crate) trait FindingTriageHooks {
+    fn task_metadata_repo(&self, root: &Path, task: &Task) -> Result<PathBuf, String>;
+}
 
 fn main_journeys(root: &Path, task: Option<&Task>) -> BTreeSet<String> {
     let path = crate::config::Config::load(root)
         .map(|c| c.qa().registry.path).unwrap_or_else(|_| crate::qa_registry::DEFAULT_PATH.into());
     let repo = match task {
-        Some(task) => match crate::mcp::tools::core::task::repo_context::resolve_task_metadata_repo(root, task) {
+        Some(task) => match Application.task_metadata_repo(root, task) {
             Ok(repo) => repo,
             Err(error) => {
                 tracing::warn!(task_id = %task.id, %error, "task journey registry could not be resolved");

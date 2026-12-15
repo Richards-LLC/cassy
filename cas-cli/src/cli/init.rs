@@ -1506,13 +1506,19 @@ pub(crate) use crate::cli::init::docs_and_skill::{
 pub use crate::cli::init::docs_and_skill::{generate_cas_skill, update_agents_md, update_claude_md};
 
 #[cfg(test)]
+pub(super) trait StyledColors {
+    type Guard;
+    fn styled_colors(&self) -> Self::Guard;
+}
+
+#[cfg(test)]
 mod integration_flag_tests {
     use super::*;
 
     #[test]
     fn init_welcome_and_guidance_use_terminal_foreground() {
         let mut env = crate::test_env_guard::TestEnvGuard::new();
-        let _colors = crate::test_support::StyledColorGuard::new(&env);
+        let _colors = env.styled_colors();
         env.set("LC_ALL", "C.UTF-8");
         let mut output = Vec::new();
         let mut write =

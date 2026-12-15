@@ -593,13 +593,23 @@ pub(crate) enum IssueAction {
     Skipped,
 }
 
+pub(crate) struct Application;
+
+pub(crate) trait IssueReconcileHooks {
+    type DeliveryClose;
+
+    fn blocks_issue_close(&self, close: &Self::DeliveryClose) -> bool;
+}
+
+type DeliveryClose = <Application as IssueReconcileHooks>::DeliveryClose;
+
 /// Called after release task closes. Re-read status and membership before any
 /// GitHub write; close results alone never prove shipping or current task state.
 pub(crate) fn reconcile_release_issues(
     root: &Path,
     repo: &Path,
     inventory: &crate::qa_batch::ReleaseInventory,
-    close_results: &BTreeMap<String, crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose>,
+    close_results: &BTreeMap<String, DeliveryClose>,
 ) -> Vec<IssueOutcome> {
     let failed = |error: String| vec![IssueOutcome {
         issue: inventory.scope.repository.clone(), action: IssueAction::Failed,
@@ -627,7 +637,7 @@ fn reconcile_issues(
     root: &Path,
     repo: &Path,
     inventory: &crate::qa_batch::ReleaseInventory,
-    close_results: &BTreeMap<String, crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose>,
+    close_results: &BTreeMap<String, DeliveryClose>,
     tasks: &BTreeMap<String, Task>,
 ) -> Vec<IssueOutcome> {
     let default_repo = Some(inventory.scope.repository.as_str());
@@ -679,11 +689,10 @@ fn reconcile_owned_issues(
     root: &Path,
     repo: &Path,
     inventory: &crate::qa_batch::ReleaseInventory,
-    close_results: &BTreeMap<String, crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose>,
+    close_results: &BTreeMap<String, DeliveryClose>,
     tasks: &BTreeMap<String, Task>,
     issues: BTreeMap<(String, u64), IssueRef>,
 ) -> Vec<IssueOutcome> {
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     let default_repo = Some(inventory.scope.repository.as_str());
     // Terminal fixes from older releases may be outside the incoming scope;
     // include every referencing task before asking the same resolver again.
@@ -736,7 +745,8 @@ fn reconcile_owned_issues(
         let remaining: Vec<_> = linked.iter().filter(|t| {
             t.status != TaskStatus::Closed || !shipped.contains(t.id.as_str())
                 || quarantined.contains(t.id.as_str())
-                || matches!(close_results.get(&t.id), Some(CassyMergeClose::Held(_) | CassyMergeClose::NotEligible))
+                || close_results.get(&t.id)
+                    .is_some_and(|close| Application.blocks_issue_close(close))
         }).map(|t| t.id.as_str()).collect();
         if !remaining.is_empty() {
             outcome.action = IssueAction::Partial;

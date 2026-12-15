@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     HubState, authorize, generic_not_found, internal_error, launch_error, unauthorized,
-    unauthorized_for, verified_attribution, with_cors,
+    unauthorized_for, valid_session_name, verified_attribution, with_cors,
 };
 use crate::hub::{HubAction, Scope, SessionReadModel};
-use crate::ui::factory::{MessageAttribution, valid_session_name};
+use crate::hub::factory_hooks::{Application, HubFactoryHooks};
+use crate::hub::factory_wire::MessageAttribution;
 
 /// End one factory session from Commander (cas-55a4): the operator's way to
 /// retire a stale session that still looks live. It needs `factory:manage`,
@@ -575,7 +576,7 @@ pub(super) async fn session_write_grant<R: SessionReadModel>(
             &attribution,
         ) && matches!(outcome, cas_store::EnqueueOutcome::Created(_))
         {
-            crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(&cas_dir);
+            Application::wake_daemon_after_enqueue(&cas_dir);
         }
         Ok(body)
     })

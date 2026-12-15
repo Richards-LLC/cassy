@@ -1,10 +1,4 @@
-#[path = "integration.rs"]
-pub(super) mod integration;
-
-use self::integration::{
-    CANDIDATE_COMMIT_PREFIX, prepared_merge_tree, regenerated_merge_tree, resolve_default_branch,
-    resolve_task_commit_receipt_window, task_attribution, task_commit_identity, task_owned_by_project,
-};
+use super::integration::{Application, DeliveryEvidence};
 use super::{ancestor, commit};
 use crate::config::{Config, QaConfig};
 use crate::delivery_identity::{changed_paths, merged_tree};
@@ -18,7 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn branch(root: &Path, repo: &Path) -> Option<String> {
-    let default = resolve_default_branch(repo).ok()?;
+    branch_with(&Application, root, repo)
+}
+
+fn branch_with(evidence: &impl DeliveryEvidence, root: &Path, repo: &Path) -> Option<String> {
+    let default = evidence.default_branch(repo).ok()?;
     Config::configured_epic_base_branch(repo)
         .or_else(|| Config::load(root).ok()?.factory().epic_base_branch)
         .is_none_or(|target| target == default)
@@ -68,11 +66,16 @@ pub(super) fn rendered_journeys(
 pub(super) fn delivery_paths(
     root: &Path, repo: &Path, task: &Task, anchor: &str, target: &str,
 ) -> Result<Vec<String>, String> {
+    delivery_paths_with(&Application, root, repo, task, anchor, target)
+}
+
+fn delivery_paths_with(
+    evidence: &impl DeliveryEvidence, root: &Path, repo: &Path, task: &Task, anchor: &str, target: &str,
+) -> Result<Vec<String>, String> {
     let history = crate::store::open_agent_store(root).map_err(|error| error.to_string())?
         .get_lease_history(&task.id, None)
         .map_err(|error| error.to_string())?;
-    let window = resolve_task_commit_receipt_window(task.created_at, &history, task_commit_identity(task, Some(anchor.into())));
-    Ok(match task_attribution::qa_paths(repo, target, &window, Some(anchor)) {
+    Ok(match evidence.qa_paths(repo, target, &history, task, anchor) {
         Some(paths) => paths,
         None => crate::qa_evidence::content_paths(repo, &format!("{anchor}^1"), anchor)?,
     })
@@ -99,6 +102,7 @@ fn landed_owes_release(root: &Path, repo: &Path, id: &str, anchor: &str, branch:
 }
 
 fn recording_candidate(
+    evidence: &impl DeliveryEvidence,
     root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str, release_walk: bool,
 ) -> Result<Option<(ProductionCandidate, Vec<(String, usize)>, Option<ProductionCarry>)>, String> {
     let Some(branch) = deferred_branch(root, repo, task, anchor, release_walk)? else { return Ok(None) };
@@ -112,7 +116,7 @@ fn recording_candidate(
     let parents = git_text(repo, &["show", "-s", "--format=%P", head]).ok_or_else(unresolved)?;
     let parents: Vec<_> = parents.split_ascii_whitespace().collect();
     let prepared = git_text(repo, &["show", "-s", "--format=%s", head])
-        .is_some_and(|subject| subject.starts_with(CANDIDATE_COMMIT_PREFIX));
+        .is_some_and(|subject| evidence.is_candidate_subject(&subject));
     let fork = (!prepared).then(|| git_text(repo, &["merge-base", &base, head])).flatten();
     let (walked, source) = match parents.as_slice() {
         // Production moved after this candidate was prepared: its first parent is the base it walked.
@@ -128,7 +132,7 @@ fn recording_candidate(
     let carry = if walked == base { None } else {
         let cause = || if prepared { unresolved() } else { lacks() };
         let qa = Config::load(root).map_err(|_| unresolved())?.qa();
-        let rebuilt = prepared_merge_tree(repo, &base, source);
+        let rebuilt = evidence.prepared_tree(repo, &base, source);
         let (previous, current) = match rebuilt {
             Some(current) => (tree.clone(), current),
             // Without a new prepared tree, check the base's contribution. Merge admission
@@ -249,7 +253,7 @@ pub(super) struct ValidatedWalk {
 impl Walk {
     /// `release_walk`: the receipt is a release walk's, which stands for the deliveries landed on production that it owes.
     pub(super) fn cover(&mut self, root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str, release_walk: bool) -> Result<(), String> {
-        let Some((candidate, journeys, carry)) = recording_candidate(root, repo, task, anchor, head, release_walk)? else {
+        let Some((candidate, journeys, carry)) = recording_candidate(&Application, root, repo, task, anchor, head, release_walk)? else {
             if !release_walk {
                 self.uncovered.push((task.clone(), repo.to_path_buf(), anchor.to_owned(), head.to_owned()));
             }
@@ -474,16 +478,17 @@ fn release_owes(root: &Path, repo: &Path, project: &str, id: &str, anchor: &str,
 pub(crate) fn release_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    scoped_deliveries(root, repo, target, base, source, release_owns_visual(root))
+    scoped_deliveries(&Application, root, repo, target, base, source, release_owns_visual(root))
 }
 
 pub(crate) fn affected_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    scoped_deliveries(root, repo, target, base, source, false)
+    scoped_deliveries(&Application, root, repo, target, base, source, false)
 }
 
 fn scoped_deliveries(
+    evidence: &impl DeliveryEvidence,
     root: &Path, repo: &Path, target: &str, base: &str, source: &str, release: bool,
 ) -> Result<Vec<(String, String)>, String> {
     let deferred = cas_store::production_qa_batch_deferrals(root).map_err(|error| error.to_string())?;
@@ -496,7 +501,7 @@ fn scoped_deliveries(
     let mut deliveries = Vec::new();
     for id in deferred {
         let task = store.get(&id).map_err(|error| error.to_string())?;
-        if !task_owned_by_project(&task, root, Some(&project)) {
+        if !evidence.owns_task(&task, root, Some(&project)) {
             continue;
         }
         let Some(anchor) = super::resolved_delivery_anchor(repo, &task, target) else { continue };
@@ -730,13 +735,14 @@ pub(crate) fn listed_tip(root: &Path, repo: &Path, task: &Task) -> Option<String
 pub(crate) fn candidate_for_waiver(
     root: &Path, repo: &Path, task: &Task, target: &str, source: &str,
 ) -> Result<Option<ProductionCandidate>, String> {
-    match standalone_candidate(root, repo, task, target, source) {
+    match standalone_candidate(&Application, root, repo, task, target, source) {
         Err(_) if listed_tip(root, repo, task).as_deref() == Some(source) => Ok(None),
         result => result,
     }
 }
 
 fn standalone_candidate(
+    evidence: &impl DeliveryEvidence,
     root: &Path, repo: &Path, task: &Task, target: &str, source: &str,
 ) -> Result<Option<ProductionCandidate>, String> {
     let Some(production) = branch(root, repo) else { return Ok(None) };
@@ -755,9 +761,9 @@ fn standalone_candidate(
     if task.task_type == cas_types::TaskType::Epic || target != production {
         return merge_tree_candidate(repo, &base, source).map(Some);
     }
-    let tree = match prepared_merge_tree(repo, &base, source) {
+    let tree = match evidence.prepared_tree(repo, &base, source) {
         Some(tree) => tree,
-        None => regenerated_merge_tree(repo, &base, source)?,
+        None => evidence.regenerated_tree(repo, &base, source)?,
     };
     Ok(Some(ProductionCandidate { source_sha: source.into(), base_sha: base, tree }))
 }

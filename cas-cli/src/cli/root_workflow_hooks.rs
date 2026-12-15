@@ -219,3 +219,154 @@ mod project_hold {
         }
     }
 }
+
+#[cfg(test)]
+impl super::init::StyledColors for crate::test_env_guard::TestEnvGuard {
+    type Guard = crate::test_support::StyledColorGuard;
+
+    fn styled_colors(&self) -> Self::Guard {
+        Self::Guard::new(self)
+    }
+}
+
+impl crate::accounts::FinalRootCleanupHooks for Application {
+    type LaunchEnvironment = crate::hub::launch_env::LaunchEnvironment;
+
+    fn is_account_profile_name(name: &str) -> bool {
+        super::account_picker::is_account_profile_name(name)
+    }
+
+    fn claude_login_state(profile: &str, folder: &Path) -> crate::account_registry::LoginState {
+        super::claude::probe_login_state(profile, folder)
+    }
+
+    fn launch_environment(
+        cli: cas_mux::SupervisorCli,
+        profile: &str,
+        root: &Path,
+    ) -> Result<Self::LaunchEnvironment, String> {
+        crate::hub::launch_env::resolve_for_project(cli, Some(profile), Some(root))
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl crate::factory_target_cache::TargetCacheHooks for Application {
+    type ProcessGroup = crate::ui::factory::process_groups::TrackedProcessGroup;
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    type Core = CasCore;
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    type Service = crate::mcp::CasService;
+
+    #[cfg(target_os = "macos")]
+    fn live_target_cache_worktrees(
+        agents: &dyn cas_store::AgentStore,
+        root: &Path,
+    ) -> Vec<PathBuf> {
+        crate::mcp::tools::service::factory_ops::live_target_cache_worktrees(agents, root)
+    }
+
+    fn shutdown_worktree_safety(path: &Path, local: bool, targets: &[String]) -> (String, bool) {
+        crate::mcp::tools::service::factory_ops::shutdown_worktree_safety(path, local, targets)
+    }
+
+    fn process_groups(root: &Path) -> std::io::Result<Vec<Self::ProcessGroup>> {
+        crate::ui::factory::process_groups::list(root)
+    }
+
+    fn group_may_be_live(group: &Self::ProcessGroup) -> bool {
+        crate::ui::factory::process_groups::may_be_live(group)
+    }
+
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    fn track_group(
+        root: &Path,
+        worker: &str,
+        session: &str,
+        pgid: u32,
+    ) -> std::io::Result<Self::ProcessGroup> {
+        crate::ui::factory::process_groups::track(root, worker, session, pgid)
+    }
+}
+
+mod snapshot {
+    use super::*;
+    use crate::hooks::handlers::handlers_middle::factory_inbox;
+    use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
+    use crate::supervisor_message_wakes::{self, BatchFacts};
+    use crate::ui::factory::daemon::runtime::{
+        progress_watchdog, prompt_queue_jobs, queue_and_events::RowFacts,
+    };
+    use cas_store::QueuedPrompt;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    impl crate::state_snapshot::host::SnapshotHooks for Application {
+        type RowFacts = RowFacts;
+
+        const STALL_WINDOWS: &'static [(&'static str, i64)] = &[
+            (
+                "supervisor_stalled",
+                crate::ui::factory::SUPERVISOR_STALL_REFIRE_SECS,
+            ),
+            ("progress_stalled", progress_watchdog::QUIET_SECS),
+        ];
+        const STARTUP_SOURCE: &'static str = queue_and_events::SUPERVISOR_STARTUP_SOURCE;
+
+        fn answered_blocker_alert(root: &Path, row: &QueuedPrompt) -> bool {
+            task::block_hold::answered_blocker_alert(root, row)
+        }
+
+        fn operator_clock() -> String {
+            message::operator_clock_at(chrono::Utc::now())
+        }
+
+        fn owns_factory_inbox(input: &HookInput) -> bool {
+            factory_inbox::owns_factory_inbox(input)
+        }
+
+        fn is_peer_copy(prompt: &str) -> bool {
+            message::parse_peer_copy(prompt).is_some()
+        }
+
+        fn wake_ledger(root: &Path) -> anyhow::Result<Arc<Mutex<rusqlite::Connection>>> {
+            prompt_queue_jobs::job_thread_store(
+                "supervisor_message_wakes",
+                root,
+                supervisor_message_wakes::open_ledger,
+            )
+        }
+
+        fn prompt_queue(root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>> {
+            prompt_queue_jobs::job_thread_prompt_queue(root)
+        }
+
+        fn transcript_path(root: &Path, agent: &cas_types::Agent) -> Option<PathBuf> {
+            factory_ops::worker_transcript_path_for_agent(root, agent)
+        }
+
+        fn wake_named_ids(prompt: &str) -> Vec<i64> {
+            factory_inbox::wake_named_ids(prompt)
+        }
+    }
+
+    impl BatchFacts for HashMap<i64, RowFacts> {
+        fn can_batch(&self, id: i64) -> bool {
+            self.get(&id).is_some_and(|fact| {
+                fact.assignment_stale.is_none()
+                    && fact.deferred_inbox.is_none()
+                    && fact.lifecycle_task.is_none()
+                    && fact.merge_request.is_none()
+            })
+        }
+
+        fn set_senders(&mut self, id: i64, senders: Vec<String>) {
+            self.entry(id).or_default().message_senders = senders;
+        }
+
+        fn set_batch(&mut self, id: i64, passengers: Vec<QueuedPrompt>, senders: Vec<String>) {
+            let fact = self.get_mut(&id).unwrap();
+            fact.message_batch = passengers;
+            fact.message_senders = senders;
+        }
+    }
+}

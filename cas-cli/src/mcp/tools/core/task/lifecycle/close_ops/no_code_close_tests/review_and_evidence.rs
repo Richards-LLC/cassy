@@ -951,7 +951,7 @@ async fn pending_close_dispatch_suppresses_only_its_watchdog_relay_cas_31d9d() {
     assert!(crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap().list_pending(SESSION).unwrap().iter()
         .all(|notice| !notice.payload.contains("close_continuation_failed")));
     let queue = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap();
-    let sweep = |at| crate::ui::factory::daemon::runtime::progress_watchdog::sweep(&f.cas_dir(), SESSION, at);
+    let sweep = |at| crate::mcp::host::task_tests::sweep_progress(&f.cas_dir(), SESSION, at);
     let relays = || queue.peek_all(100).unwrap().into_iter()
         .filter(|row| row.prompt.contains("progress_close_refused")).collect::<Vec<_>>();
     for minutes in [0, 45, 90] {

@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::store::open_agent_store;
-use crate::ui::factory::{DaemonMessage, SessionInfo, SessionManager};
+use self::factory_hooks::{Application, HubFactoryHooks};
+use self::factory_wire::{DaemonMessage, EndedSession, SessionEndOutcome, SessionInfo};
 
 mod accounts;
 mod attention;
@@ -22,6 +23,8 @@ mod connector;
 mod death;
 mod discovery;
 mod events;
+pub(crate) mod factory_hooks;
+mod factory_wire;
 mod connection_recovery;
 mod identity;
 pub mod idle_sync;
@@ -601,7 +604,7 @@ pub struct HubSession {
     #[serde(default)]
     pub standby: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended: Option<crate::ui::factory::SessionEndOutcome>,
+    pub ended: Option<SessionEndOutcome>,
     /// Hub-owned navigation preference; the session and its history remain readable.
     #[serde(default)]
     pub dismissed: bool,
@@ -878,7 +881,7 @@ impl LocalSessionReadModel {
             .collect()
     }
 
-    fn project_with_ends(&self, sessions: &[SessionInfo], ended: Vec<crate::ui::factory::EndedSession>) -> Vec<HubSession> {
+    fn project_with_ends(&self, sessions: &[SessionInfo], ended: Vec<EndedSession>) -> Vec<HubSession> {
         let mut rows = self.project(sessions);
         for receipt in ended {
             // A same-name replacement owns the conversation; old receipts cannot end it.
@@ -1097,7 +1100,7 @@ fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSession
         machine_online: Some(true),
         project_dir: session.metadata.project_dir.clone(),
         supervisor: session.metadata.supervisor.name.clone(),
-        workers: session.project_worker_names(),
+        workers: Application::project_worker_names(session),
         epic_id: session.metadata.epic_id.clone(),
         ws_port: session.metadata.ws_port,
         liveness: if !session.is_running {
@@ -1211,8 +1214,8 @@ fn has_live_supervisor(session: &SessionInfo, hooks: &HubRuntimeHooks) -> bool {
 
 impl SessionReadModel for LocalSessionReadModel {
     fn list_sessions(&self) -> Result<Vec<HubSession>> {
-        let manager = SessionManager::new();
-        Ok(self.project_with_ends(&manager.list_sessions()?, manager.ended_sessions()?))
+        let (sessions, ended) = Application::sessions_with_ends()?;
+        Ok(self.project_with_ends(&sessions, ended))
     }
 
     fn installed_version(&self) -> Option<String> {

@@ -139,10 +139,9 @@ pub struct ParityContext {
     /// Tantivy index directory; defaults to the schema-versioned resolver
     /// below `<cas_dir>/index/`.
     pub index_dir: PathBuf,
-    /// Global memory store directory (the host's `~/.cas`, see
-    /// [`crate::cli::retrieval_parity::resolve_global_cas_dir`]), when it holds
-    /// a readable database. Only the `session_merge` channel reads it,
-    /// mirroring `merge_entries`.
+    /// Global memory store directory (the host's `~/.cas`) when it holds a
+    /// readable database. Only the `session_merge` channel reads it, mirroring
+    /// `merge_entries`.
     pub global_cas_dir: Option<PathBuf>,
     /// Why a *requested* global store could not be used. `None` means either
     /// "no global store was asked for" (project-only run) or "the one asked for
@@ -161,7 +160,7 @@ impl ParityContext {
     pub fn new(cas_dir: &Path) -> Self {
         Self {
             cas_dir: cas_dir.to_path_buf(),
-            index_dir: crate::hybrid_search::tantivy_index_dir(cas_dir),
+            index_dir: cas_project::hybrid_search::tantivy_index_dir(cas_dir),
             global_cas_dir: None,
             global_unavailable: None,
         }

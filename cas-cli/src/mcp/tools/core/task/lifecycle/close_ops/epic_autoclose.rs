@@ -98,15 +98,13 @@ pub(crate) enum OwnerProcess {
 /// The daemon's own liveness gate (cas-2749/cas-ea46/cas-3e56): the
 /// registered pid + starttime, then a scan for a live process by name.
 pub(crate) fn owner_process(agent: &cas_types::Agent) -> OwnerProcess {
+    use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
     use crate::mcp::daemon::{LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint};
     match evaluate_liveness(agent, pid_alive, pid_matches_fingerprint) {
         LivenessOutcome::NoPidRecorded => OwnerProcess::Unknown,
         LivenessOutcome::Alive { .. } => OwnerProcess::Alive,
         LivenessOutcome::Dead { .. } => {
-            let by_name = crate::cli::factory::wedged::find_worker_pid(
-                &crate::cli::factory::wedged::RealProcessTable,
-                &agent.name,
-            );
+            let by_name = find_worker_pid(&RealProcessTable, &agent.name);
             if by_name.is_some() {
                 OwnerProcess::Alive
             } else {

@@ -498,7 +498,7 @@ async fn resume_release_sync_accepts_shipped_but_refuses_unshipped_foreign_commi
 #[tokio::test]
 async fn request_changes_accepts_missing_class_audit_cas_09b9() {
     use std::io::Write;
-    use crate::ui::factory::daemon::runtime::{ci_watch, merge_queue_ejection};
+    use crate::mcp::host::task_tests::poll_ci_failure_count;
     let mut env = TestEnvGuard::temp_home();
     let f = fixture(&mut env);
     let repo = f.dir.path();
@@ -593,22 +593,17 @@ esac
         }
         zip.finish().unwrap();
     };
-    let poll = || {
-        ci_watch::read_github(&root, repo, "class-audit-session",
-            &std::collections::BTreeSet::from([BRANCH.to_string()]),
-            &Default::default(), &Default::default(), &Default::default(),
-            &merge_queue_ejection::FailedRunLookups::default()).unwrap()
-    };
+    let failure_count = || poll_ci_failure_count(&root, repo, "class-audit-session", BRANCH);
     // Inherited-only receipts and stale-head receipts do not trigger, even
     // when log text appears to attribute a named failure to this delivery.
     for (head, caused, artifact_id) in [(f.final_tip.as_str(), false, 901), (f.predecessor.as_str(), true, 902)] {
         write_receipt(head, caused, artifact_id);
-        assert_eq!(poll().failures.len(), 1);
+        assert_eq!(failure_count(), 1);
         assert!(tasks.get_execution_state(TASK).unwrap().is_none_or(|state|
             state.get("failing_tests").is_none()));
     }
     write_receipt(&f.final_tip, true, 903);
-    assert_eq!(poll().failures.len(), 1);
+    assert_eq!(failure_count(), 1);
     assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap_or_default()["failing_tests"],
         serde_json::json!(["ui::list::sorts", "ui::list::filters"]));
     // The merge-queue producer uses this same sink. Its distinct name and a
@@ -617,7 +612,7 @@ esac
         &["ui::grid::renders".into(), "ui::list::sorts".into()]);
     let expected = serde_json::json!(["ui::list::sorts", "ui::list::filters", "ui::grid::renders"]);
     assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], expected);
-    assert_eq!(poll().failures.len(), 1);
+    assert_eq!(failure_count(), 1);
     assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], expected);
     let supervisor = CasCore::with_daemon(root.clone(), None, None);
     supervisor.set_agent_id_for_testing("supervisor-session".into());
@@ -2448,7 +2443,8 @@ async fn parked_close_survives_worker_shutdown_cas_d893() {
         let root = f.dir.path().join(".cas");
         let listener = UnixListener::bind(root.join("close.sock")).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let mut app = crate::ui::factory::FactoryApp::for_test_at(root.clone());
+        use crate::mcp::host::task_tests::{WorkerShutdown, close_worker};
+        let mut app = close_worker(root.clone());
         let mut child_env = vec![("CAS_D893_CHILD".into(), root.to_string_lossy().into_owned()),
             ("CAS_ROOT".into(), root.to_string_lossy().into_owned())];
         if fail_sync { child_env.push(("CAS_D893_FAIL_SYNC".into(), "1".into())); }
@@ -2750,13 +2746,13 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     let repo = f.dir.path();
     let root = repo.join(".cas");
     let sweep = |tip: &str, green_for_minutes: i64| {
-        let run: crate::ui::factory::daemon::runtime::ci_watch::CiRun = serde_json::from_value(serde_json::json!({
+        let run = serde_json::json!({
             "id": 1, "name": "CI", "head_branch": BRANCH, "head_sha": tip,
             "html_url": "https://github.test/runs/1", "status": "completed",
             "conclusion": "success", "event": "push",
             "updated_at": (chrono::Utc::now() - chrono::Duration::minutes(green_for_minutes)).to_rfc3339(),
-        })).unwrap();
-        crate::factory_delivery_wake::wake_green_unmerged(&root, "reconcile-fixture", &[run]).unwrap();
+        });
+        crate::mcp::host::task_tests::wake_green_unmerged(&root, "reconcile-fixture", run);
         crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap()
             .into_iter().filter(|row| row.prompt.contains("kind=\"green_unmerged_delivery\"")).count()
     };

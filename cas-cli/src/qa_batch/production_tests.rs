@@ -1,4 +1,5 @@
 use super::*;
+use integration::BatchTestEvidence;
 use cas_types::{Agent, AgentRole, TaskStatus};
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -172,7 +173,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         // cas-0d3a: before publishing, `cas qa ledger check` refuses the ledger exactly when the
         // receipt for the candidate it names would.
         if check_named {
-            let local = crate::cli::qa_ledger::check_task(&root, &ledger, &owner);
+            let local = Application.ledger_check_task(&root, &ledger, &owner);
             let walk = local.diagnostics.iter().find(|d| d.code == "production_walk").map(|d| code(d.message.clone()));
             let expected = receipt.as_ref().err().cloned().map(code)
                 .filter(|code| code.starts_with("PRODUCTION_") || code.starts_with("QA_BATCH_LEDGER_"));
@@ -199,16 +200,8 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         std::fs::write(&response, serde_json::json!({
             "baseRefName": target, "baseRefOid": pr_base, "headRefOid": source,
         }).to_string()).unwrap();
-        let input = crate::hooks::HookInput {
-            session_id: "raw-production-merge".into(), cwd: repo.display().to_string(),
-            hook_event_name: "PreToolUse".into(), tool_name: Some("Bash".into()),
-            agent_role: Some(role.into()),
-            tool_input: Some(serde_json::json!({"command": command})),
-            ..Default::default()
-        };
-        let output = crate::hooks::handlers::handle_pre_tool_use(&input, Some(&root)).unwrap();
-        crate::gates::facts::hook_denial(&output).map(|reason| {
-            assert!(crate::gates::codes_in(reason).contains(&"G-173"), "{reason}");
+        Application.raw_merge_denial(&root, repo, role, command).map(|reason| {
+            assert!(crate::gates::codes_in(&reason).contains(&"G-173"), "{reason}");
             reason.split_ascii_whitespace().next().unwrap().to_owned()
         })
     };
@@ -321,7 +314,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     }
     let prepare = |candidate: &cas_store::ProductionCandidate| git(repo, &[
         "commit-tree", &candidate.tree, "-p", &candidate.base_sha, "-p", &candidate.source_sha,
-        "-m", &format!("{}fixture", crate::mcp::tools::core::workflow::premerge_verification::CANDIDATE_COMMIT_PREFIX),
+        "-m", &format!("{}fixture", Application.candidate_prefix()),
     ]);
     let synthetic = prepare(&candidate);
     let waiver_candidate = || production::candidate_for_waiver(&root, repo, &task, "main", &source);
@@ -442,11 +435,11 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         base_sha: same_tree.clone(), source_sha: source.clone(), tree: git(repo, &["rev-parse", &format!("{source}^{{tree}}")]),
     }));
     assert_eq!(resolved.production_carry, None);
-    assert!(crate::cli::qa_ledger::check_task(&root, &ledger, &owner).diagnostics.iter().all(|d| d.code != "production_walk"));
+    assert!(Application.ledger_check_task(&root, &ledger, &owner).diagnostics.iter().all(|d| d.code != "production_walk"));
     let error = receipt_at(&restyled).unwrap_err();
     assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
     assert!(error.contains(&restyled), "{error}");
-    let local = crate::cli::qa_ledger::check_task(&root, &ledger, &owner);
+    let local = Application.ledger_check_task(&root, &ledger, &owner);
     let walk = local.diagnostics.iter().find(|d| d.code == "production_walk").unwrap();
     assert_eq!(code(walk.message.clone()), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
     assert!(!walk.remedy.contains("walk_"), "{walk:?}");
@@ -536,7 +529,7 @@ fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
     let walked = write_sweep(repo, &source);
     let text = walk_text(&task.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
     let (ledger, artifact) = publish_text(&artifacts, &root, repo, &owner, &text);
-    let local = crate::cli::qa_ledger::check_task(&root, &ledger, &owner);
+    let local = Application.ledger_check_task(&root, &ledger, &owner);
     assert!(local.diagnostics.iter().all(|d| d.code != "production_walk"), "{:?}", local.diagnostics);
     let receipt = prepare_receipt(
         &root, &recorder, "external-reviewer", &[task.id.clone()], &source,
@@ -632,7 +625,7 @@ fn walk_then_moves(change: &str, on_branch: bool) -> BehindMain {
     }
     let receipt = prepare_receipt(&root, &recorder, "external-reviewer", &[task.id.clone()], if on_branch { &moved } else { &source },
         &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA);
-    let production_walk = crate::cli::qa_ledger::check_task(&root, &ledger, &owner).diagnostics.into_iter()
+    let production_walk = Application.ledger_check_task(&root, &ledger, &owner).diagnostics.into_iter()
         .find(|diagnostic| diagnostic.code == "production_walk").map(|diagnostic| diagnostic.message);
     BehindMain { base, moved, source, receipt, production_walk }
 }
@@ -1197,7 +1190,7 @@ fn worker_close_requires_a_sweep_capture_and_ignores_native_journey_receipts() {
             body.replace("FAIL=0; PASS=1", "FAIL=1; PASS=0").replace("| PASS |", "| FAIL |")
         } else { body };
         std::fs::write(dir.join("LEDGER.md"), body).unwrap();
-        crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::check_batch_visual_evidence(
+        Application.visual_evidence(
             &root, &task, &dir, repo, &head, None,
         )
     };

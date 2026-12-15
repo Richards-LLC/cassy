@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, broadcast, mpsc};
 
 use super::DaemonDeathDiagnostic;
-use crate::ui::factory::DaemonMessage;
+use crate::hub::factory_wire::DaemonMessage;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -298,7 +298,7 @@ impl MachineEventBus {
         if let Some(supervisor) = panes
             .into_iter()
             .flatten()
-            .find(|pane| pane.kind == crate::ui::factory::PaneKind::Supervisor)
+            .find(|pane| pane.kind == crate::hub::factory_wire::PaneKind::Supervisor)
         {
             self.supervisor_panes
                 .lock()

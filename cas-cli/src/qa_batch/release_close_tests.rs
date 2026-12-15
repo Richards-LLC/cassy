@@ -1,9 +1,13 @@
 use super::*;
+use integration::BatchTestEvidence;
+use release_close::*;
 use cas_types::{FactoryBranchStart, TaskStatus, WorkTarget};
+
+type Candidate = <Application as BatchTestEvidence>::Candidate;
+type CycleStamp = <Application as BatchTestEvidence>::CycleStamp;
 
 #[test]
 fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
@@ -346,7 +350,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
 
 #[test]
 fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     use cas_types::{MergeCiAdmission, TaskDepth};
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
@@ -597,8 +600,7 @@ fn unregistered_reconcile_queues_parent_review_cas_d47d() {
     }).unwrap();
     artifacts.mark_uploaded("art-report", "cloud-report").unwrap();
     artifacts.mark_committed("art-report", None).unwrap();
-    let core = crate::mcp::CasCore::for_cli(root.clone());
-    assert!(core.get_agent_id().is_err());
+    assert!(!Application.cli_has_agent(&root));
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
     assert!(inventory.exceptions.is_empty(), "{:?}", inventory.exceptions);
     assert!(!inventory.deliveries.iter().any(|d| d.task_id == report.id));
@@ -610,8 +612,7 @@ fn unregistered_reconcile_queues_parent_review_cas_d47d() {
         Some(crate::release_reconcile::ParentOutcome::Held { gate, .. }) if gate.contains("RELEASE_PARENT_MEMBER_HELD: cas-report")),
         "{:?}", unreviewed.parents);
     let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
-    let reviewed = crate::mcp::tools::core::task::lifecycle::report_proof::require_report_verdict(&root, true, &report, &report)
-        .unwrap().proof_to_record().unwrap();
+    let reviewed = Application.report_proof(&root, &report).unwrap().unwrap();
     let report_dispatch = cas_store::create_verification_dispatch_reviewing_with_conn(
         &conn, &report.id, &reviewer.id, &reviewer.id, &cas_types::VerificationProofBoundary::task(),
         Some(&reviewed), chrono::Utc::now() + chrono::Duration::hours(1), false,
@@ -789,7 +790,7 @@ fn published_train_closes_members_independently_cas_734b() {
             peer_premerge: None, repository_root: repo.display().to_string(), worktree_root: repo.display().to_string(),
             head_commit: synthetic, state_digest: "fixture-digest".into(), target_branch: None, anchor_commits: vec![],
         };
-        let candidate = crate::mcp::tools::core::workflow::premerge_verification::Candidate {
+        let candidate = Candidate {
             cas_root: root.clone(), task_id: id.into(), repository: repo.clone(),
             source_branch: "factory/cas-candidate".into(), source_sha: source.clone(),
             target_branch: "main".into(), target_sha: base.clone(), tree: tree.clone(),
@@ -879,7 +880,6 @@ fn published_train_closes_members_independently_cas_734b() {
     env.set("CAS_CLONE_PATH", &repo);
     assert_eq!(snapshot(&root), before);
     assert_eq!(snapshot(&cache), cache_before);
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     // Stale generations and unbound report approval hold only their member.
     let mut stale = inventory.clone();
     stale.deliveries.iter_mut().find(|d| d.task_id == "cas-approved").unwrap().generation = "stale".into();
@@ -917,7 +917,7 @@ fn published_train_closes_members_independently_cas_734b() {
     cut.no_code_members.clear();
     let cut_inventory = resolve_release_inventory(&root, &repo, &cut).unwrap();
     assert!(!cut_inventory.deliveries.iter().any(|d| d.task_id == "cas-closed-report"));
-    let cut_preview = crate::cli::release_automation::ReleasePreview::from_members(cut.clone(),
+    let cut_preview = Application.preview(cut.clone(),
         crate::release_reconcile::preview_release(&root, &repo, &cut_inventory).unwrap());
     let shown = serde_json::to_value(&cut_preview).unwrap();
     assert_eq!(shown["would_close"], 0);
@@ -931,8 +931,7 @@ fn published_train_closes_members_independently_cas_734b() {
     let held = crate::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     for id in later.task_heads.keys() {
         assert!(matches!(held.get(id), Some(CassyMergeClose::Held(reason)) if reason == "REVIEW_MISSING"));
-        use crate::mcp::tools::core::workflow::premerge_verification::cycle;
-        let current = cycle::current(&conn, &tasks.get(id).unwrap(), &anchor).unwrap();
+        let current = Application.current_cycle(&conn, &tasks.get(id).unwrap(), &anchor).unwrap();
         let mut reviewed = boundary.clone();
         reviewed.receipt_id = current.clone();
         let dispatch = cas_store::create_verification_dispatch_bound(&root, id, "worker", "supervisor",
@@ -944,7 +943,7 @@ fn published_train_closes_members_independently_cas_734b() {
         if let Some(cycle_id) = current {
             let event = cas_types::Event::new(cas_types::EventType::VerificationAdded,
                 cas_types::EventEntityType::Verification, &verdict, "review")
-                .with_metadata(serde_json::to_value(cycle::Stamp {
+                .with_metadata(serde_json::to_value(CycleStamp {
                     cycle_id, approved_anchor: anchor.clone(), dispatch_id: dispatch.id,
                     verdict_id: verdict, registry_version: Some(crate::gates::registry_version_in_force()),
                     reviewed_scope: None,
@@ -959,7 +958,6 @@ fn published_train_closes_members_independently_cas_734b() {
     assert!(complete.complete, "{complete:?}");
     assert!(complete.residuals.is_empty());
     assert!(!complete.exceptions.is_empty());
-    use crate::mcp::tools::core::task::lifecycle::{close_ops::lifecycle_race_hook, report_proof::require_report_verdict};
     let agents = crate::store::open_agent_store(&root).unwrap();
     agents.init().unwrap();
     agents.register(&cas_types::Agent::new_with_role(
@@ -984,7 +982,7 @@ fn published_train_closes_members_independently_cas_734b() {
         artifacts.mark_uploaded(&artifact, &id.replacen("cas", "cloud", 1)).unwrap();
         artifacts.mark_committed(&artifact, None).unwrap();
         let report = tasks.get(id).unwrap();
-        let reviewed = require_report_verdict(&root, true, &report, &report).unwrap().proof_to_record().unwrap();
+        let reviewed = Application.report_proof(&root, &report).unwrap().unwrap();
         let dispatch = cas_store::create_verification_dispatch_reviewing_with_conn(
             &conn, id, "supervisor", "supervisor", &cas_types::VerificationProofBoundary::task(),
             Some(&reviewed), chrono::Utc::now() + chrono::Duration::hours(1), false,
@@ -1028,14 +1026,14 @@ fn published_train_closes_members_independently_cas_734b() {
         cas_types::VerificationDispatchState::Resolved,
     );
     let withdrawn = root.clone();
-    lifecycle_race_hook::before_terminal_write("cas-revoked-report", move || {
+    Application.before_terminal_write("cas-revoked-report", move || {
         cas_store::SqliteArtifactStore::open(&withdrawn).unwrap()
             .revoke("art-revoked-report", "supervisor", "Report withdrawn").unwrap();
     });
     // An artifact-only revocation leaves the task row alone, so only the
     // proof recheck inside the Closed write's transaction can catch it.
     let withdrawn = root.clone();
-    lifecycle_race_hook::before_terminal_cas("cas-final-revoked-report", move || {
+    Application.before_terminal_cas("cas-final-revoked-report", move || {
         cas_store::SqliteArtifactStore::open(&withdrawn).unwrap()
             .revoke("art-final-revoked-report", "supervisor", "Report withdrawn").unwrap();
     });
@@ -1058,7 +1056,6 @@ fn published_train_closes_members_independently_cas_734b() {
 /// 2026-11-12 and release close then read it as REVIEW_MISSING.
 #[test]
 fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
@@ -1150,7 +1147,6 @@ fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
 /// carried on its task row, bound to that exact anchor and delivery cycle.
 #[test]
 fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();
@@ -1225,7 +1221,6 @@ fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
 /// approval, then a recovery reopen moved the same anchor into cycle 2.
 #[test]
 fn administrative_corrections_keep_merged_delivery_approval_cas_ed55() {
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = env.home().join("release");
     std::fs::create_dir_all(&repo).unwrap();

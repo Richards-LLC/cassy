@@ -238,6 +238,200 @@ fn section_rule(fmt: &mut Formatter<'_>) -> std::io::Result<()> {
     fmt.newline()
 }
 
+mod workflow_hooks {
+    use std::path::{Path, PathBuf};
+
+    use cas_types::{Task, WorkTarget};
+
+    use crate::mcp::tools::core::task::{
+        lifecycle::{merge_close::{self, CassyMergeClose}, review_loop, review_tier},
+        repo_context, resolve_agent_identity,
+    };
+    use crate::ui::factory::{OperatorReplyPayload, OperatorTurnKind};
+    use crate::{
+        fast_lane, fast_lane_walk, finding_triage, github_issue_attach, issue_reconcile,
+        peer_ask_gate,
+    };
+
+    impl peer_ask_gate::PeerAskHooks for peer_ask_gate::Application {
+        fn is_local_agent(&self, store: &dyn cas_store::AgentStore, token: &str) -> bool {
+            resolve_agent_identity(store, token).is_some()
+        }
+    }
+
+    impl issue_reconcile::IssueReconcileHooks for issue_reconcile::Application {
+        type DeliveryClose = CassyMergeClose;
+
+        fn blocks_issue_close(&self, close: &Self::DeliveryClose) -> bool {
+            matches!(close, CassyMergeClose::Held(_) | CassyMergeClose::NotEligible)
+        }
+    }
+
+    impl fast_lane::FastLaneHooks for fast_lane::Application {
+        const FINDING_LABEL: &'static str = review_loop::FINDING_LABEL;
+
+        fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String> {
+            match review_tier::tier_for_paths(paths) {
+                Some((review_tier::VerificationTier::Adversarial, reason)) => Some(reason),
+                _ => None,
+            }
+        }
+    }
+
+    impl fast_lane_walk::FastLaneWalkHooks for fast_lane_walk::Application {
+        fn operator_ask_payload(
+            &self,
+            message: String,
+            summary: String,
+            options: Vec<String>,
+        ) -> serde_json::Result<String> {
+            serde_json::to_string(&OperatorReplyPayload {
+                schema_version: 2,
+                reply_to: None,
+                message,
+                summary,
+                device_id: "*".into(),
+                operator_label: None,
+                kind: OperatorTurnKind::Ask,
+                options,
+                attachments: Vec::new(),
+                reply_to_session: None,
+                task_id: None,
+            })
+        }
+
+        fn delivery_repo_target(
+            &self,
+            root: &Path,
+            target: &WorkTarget,
+        ) -> Result<(PathBuf, String), String> {
+            let context = repo_context::resolve_repo_context(root, target)?;
+            Ok((context.repo_root, context.target_branch))
+        }
+
+        fn return_delivery_for_source_fix(
+            &self,
+            root: &Path,
+            owner: &str,
+            task: &Task,
+            repo: &Path,
+            target: &str,
+            reason: &str,
+        ) -> Result<String, String> {
+            merge_close::return_merged_delivery_for_source_fix(root, owner, task, repo, target, reason)
+        }
+    }
+
+    impl github_issue_attach::IssueAttachmentHooks for github_issue_attach::Application {
+        fn redact_known_credentials(&self, input: &str) -> String {
+            crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(input)
+        }
+    }
+
+    impl finding_triage::FindingTriageHooks for finding_triage::Application {
+        fn task_metadata_repo(&self, root: &Path, task: &Task) -> Result<PathBuf, String> {
+            repo_context::resolve_task_metadata_repo(root, task)
+        }
+    }
+
+    #[cfg(test)]
+    mod test_hooks {
+        use super::*;
+        use crate::epic_design_review::{self, DesignReviewTestHooks, TestCore, TestStaffingService};
+        use crate::mcp::{CasCore, CasService, tools::TaskStartRequest};
+        use crate::peer_ask_gate::{OperatorNotice, PeerAskTestHooks, TestMerge};
+        use rmcp::{ErrorData, handler::server::wrapper::Parameters, model::CallToolResult};
+        use serde_json::Value;
+        use std::sync::Arc;
+
+        impl PeerAskTestHooks for peer_ask_gate::Application {
+            fn operator_notice(&self, prompt: &str) -> serde_json::Result<OperatorNotice> {
+                let payload: OperatorReplyPayload = serde_json::from_str(prompt)?;
+                Ok(OperatorNotice {
+                    kind: payload.kind.as_str(),
+                    summary: payload.summary,
+                    message: payload.message,
+                })
+            }
+
+            fn merge_core(&self, root: &Path, supervisor: String) -> impl TestMerge {
+                let core = CasCore::with_daemon(root.to_path_buf(), None, None);
+                core.set_agent_id_for_testing(supervisor);
+                core
+            }
+        }
+
+        impl TestMerge for CasCore {
+            async fn merge(&self, branch: &str, task: &str) -> Result<CallToolResult, ErrorData> {
+                self.worktree_merge(branch, false, Some(task), false, Some(false), false, None)
+                    .await
+            }
+        }
+
+        impl DesignReviewTestHooks for epic_design_review::Application {
+            fn core(&self, root: &Path) -> impl TestCore {
+                CasCore::with_daemon(root.to_path_buf(), None, None)
+            }
+
+            fn staffing_service(&self, root: &Path) -> impl TestStaffingService {
+                let core = CasCore::with_daemon(root.to_path_buf(), None, None);
+                CasService::new(
+                    core,
+                    #[cfg(feature = "mcp-proxy")]
+                    None,
+                )
+            }
+        }
+
+        impl TestCore for CasCore {
+            fn open_task_store(&self) -> Result<Arc<dyn cas_store::TaskStore>, ErrorData> {
+                CasCore::open_task_store(self)
+            }
+
+            fn open_agent_store(&self) -> Result<Arc<dyn cas_store::AgentStore>, ErrorData> {
+                CasCore::open_agent_store(self)
+            }
+
+            fn set_agent_id_for_testing(&self, agent: String) {
+                CasCore::set_agent_id_for_testing(self, agent);
+            }
+
+            async fn start(&self, id: &str) -> Result<(), ErrorData> {
+                self.cas_task_start_with_options(Parameters(TaskStartRequest {
+                    id: id.into(),
+                    brief: Some(true),
+                    force: None,
+                }))
+                .await
+                .map(drop)
+            }
+
+            async fn create(&self, request: Value) -> Result<(), ErrorData> {
+                self.cas_task_create(Parameters(serde_json::from_value(request).unwrap()))
+                    .await
+                    .map(drop)
+            }
+
+            async fn update(&self, request: Value) -> Result<(), ErrorData> {
+                self.cas_task_update(Parameters(serde_json::from_value(request).unwrap()))
+                    .await
+                    .map(drop)
+            }
+        }
+
+        impl TestStaffingService for CasService {
+            async fn spawn_workers(&self, session: &str, request: Value) -> Result<(), ErrorData> {
+                self.factory_spawn_workers_in(
+                    &crate::ops::fleet::FleetContext::operator(session),
+                    serde_json::from_value(request).unwrap(),
+                )
+                .await
+                .map(drop)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod cas_867a_tests {
     use super::*;

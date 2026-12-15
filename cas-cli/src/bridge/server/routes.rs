@@ -1,7 +1,9 @@
 use anyhow::{Context, Result};
+use cas_project::store::open_supervisor_queue_store;
 use cas_store::{EventStore, SqliteEventStore};
 use tiny_http::{Method, Response, StatusCode};
 
+use super::{BridgeServerHooks, BridgeServerHost};
 use crate::bridge::server::http::{error_response, json_response, json_response_bytes, url_decode};
 use crate::bridge::server::session::{
     allowed_agent_names, cas_root_for_session_with_fallback, filter_events_for_session_agents,
@@ -12,7 +14,6 @@ use crate::bridge::server::types::{
     InboxCountJson, InboxPeekJson, InboxPollJson, MessageRequest, MessageResponse, PaneTailJson,
     PingJson, TargetsJson, session_json,
 };
-use crate::store::open_supervisor_queue_store;
 
 pub(crate) fn handle_session_routes(
     req: &mut tiny_http::Request,
@@ -327,7 +328,7 @@ pub(crate) fn handle_session_routes(
                 msg.target.clone()
             };
 
-            let message_id = crate::ui::factory::enqueue_external_message(
+            let message_id = BridgeServerHost::enqueue_external_message(
                 &cas_root,
                 &from,
                 &resolved_target,

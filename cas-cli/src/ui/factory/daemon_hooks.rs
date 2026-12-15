@@ -90,6 +90,11 @@ impl Host for CliHost {
     }
 
     #[cfg(feature = "mcp-proxy")]
+    fn source_reactions_pass_budget(&self) -> std::time::Duration {
+        crate::coordination::source_reactions::PASS_BUDGET
+    }
+
+    #[cfg(feature = "mcp-proxy")]
     fn reconcile_source_reactions(
         &self,
         root: &Path,

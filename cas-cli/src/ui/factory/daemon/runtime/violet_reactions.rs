@@ -3,8 +3,7 @@
 pub(crate) fn reconcile(root: &std::path::Path, registration: &str, session: &str) {
     use super::violet_activity::ProxyChannelReader;
     use crate::ui::factory::daemon::{hooks, services::VioletFailure};
-    let deadline =
-        crate::bounded_process::Deadline::after(crate::coordination::source_reactions::PASS_BUDGET);
+    let deadline = crate::bounded_process::Deadline::after(hooks().source_reactions_pass_budget());
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

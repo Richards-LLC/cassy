@@ -38,6 +38,8 @@ pub(crate) trait Host: Send + Sync {
     fn record_grok_usage(&self, home: &Path, screen: &str, now: DateTime<Local>) -> Option<String>;
     #[cfg(feature = "mcp-proxy")]
     fn violet_credentials(&self) -> std::collections::BTreeMap<String, String>;
+    #[cfg(feature = "mcp-proxy")]
+    fn source_reactions_pass_budget(&self) -> std::time::Duration;
     /// Reconcile receipted source posts through `call`, converting its
     /// failures to the host's Violet error.
     #[cfg(feature = "mcp-proxy")]

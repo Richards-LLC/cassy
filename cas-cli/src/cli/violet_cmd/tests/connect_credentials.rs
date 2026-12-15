@@ -1,5 +1,5 @@
 use super::super::hub::connect_config;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use cmcp_core::config::{ServerConfig, VIOLET_SERVER, violet_hub_url};
 use std::path::Path;
 

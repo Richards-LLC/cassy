@@ -1717,9 +1717,10 @@ done
         default, poll, *graces = map(int, re.findall(r'^(?:pickup_seconds="\$\{HEAVY_PICKUP_SECONDS:-|poll_seconds="\$\{HEAVY_POLL_SECONDS:-|(?:yield|shard)_pickup_seconds=)(\d+)', script, re.M))
         self.assertEqual(len(graces), 2)
         archive = jobs['fast-validation-suite-build']['timeout-minutes']
-        self.assertEqual(self.gh_value(archive, {}), 25)
+        self.assertEqual(self.gh_value(archive, {}), 26)
         for grace in (default, *graces):
             minutes = self.gh_value(archive, {'needs.ci-diff.outputs.heavy-pickup-seconds': str(grace)})
+            self.assertEqual(minutes, 30 if grace == 240 else 26)
             self.assertGreaterEqual(minutes * 60 - grace - poll, 1313, grace)
             self.assertLessEqual(minutes, 30, 'the merge queue check window')
 

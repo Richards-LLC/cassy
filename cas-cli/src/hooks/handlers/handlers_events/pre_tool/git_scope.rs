@@ -1,6 +1,7 @@
 //! Worker Git history-write, push and checkout-scope guards.
 
 use super::*;
+use crate::hooks::integration;
 
 // ── Worker commit guard helpers (cas-bea2, LAYER 1) ───────────────────────
 //
@@ -397,9 +398,9 @@ pub(crate) fn worker_delivery_mode() -> cas_types::DeliveryMode {
         return cas_types::DeliveryMode::PushBranch;
     };
     let session = session.to_string_lossy();
-    let data = std::fs::read_to_string(crate::ui::factory::metadata_path(&session)).ok();
+    let data = std::fs::read_to_string(integration::metadata_path(&session)).ok();
     data.and_then(|data| {
-        serde_json::from_str::<crate::ui::factory::SessionMetadata>(&data)
+        serde_json::from_str::<integration::SessionMetadata>(&data)
             .ok()
             .map(|metadata| metadata.delivery_mode)
     })

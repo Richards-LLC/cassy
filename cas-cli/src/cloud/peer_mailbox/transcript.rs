@@ -1,5 +1,5 @@
 //! Bounded supervisor transcript queries over the own-account mailbox.
-use super::{ClaimedPeerMessage, PeerAckOutcome, PeerMailbox, PeerScope, PeerSend};
+use super::{ClaimedPeerMessage, MailboxHooks, PeerAckOutcome, PeerMailbox, PeerScope, PeerSend};
 use crate::types::{Agent, AgentRole};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -203,7 +203,8 @@ fn own_supervisor(
     let Some(supervisor) = supervisor else {
         return forbidden("a worker may read only its own supervisor's current transcript");
     };
-    let (session, text, scan_truncated) = excerpt(root, &supervisor, query)?;
+    let (session, text, scan_truncated) =
+        excerpt(&MailboxHooks::APPLICATION, root, &supervisor, query)?;
     let header = format!("Supervisor transcript response: session {session}");
     Ok(Reply::Excerpt(cap(render(&header, &text, scan_truncated))))
 }
@@ -212,7 +213,7 @@ fn own_worker(root: &Path, worker: &Agent, query: &Query) -> Result<Reply, Refus
     if query.session != "current" {
         return forbidden("a supervisor may read only its own worker's current transcript");
     }
-    let (session, text, scan_truncated) = excerpt(root, worker, query)?;
+    let (session, text, scan_truncated) = excerpt(&MailboxHooks::APPLICATION, root, worker, query)?;
     let header = format!("Worker transcript response: session {session}");
     Ok(Reply::Excerpt(cap(render(&header, &text, scan_truncated))))
 }
@@ -225,6 +226,7 @@ fn is_claude_conversation(record: &serde_json::Value) -> bool {
 }
 
 fn excerpt(
+    hooks: &MailboxHooks,
     root: &Path,
     recipient: &Agent,
     query: &Query,
@@ -251,24 +253,7 @@ fn excerpt(
         .cc_session_id
         .as_deref()
         .ok_or("transcript session is unavailable")?;
-    use crate::mcp::tools::service::factory_ops as ops;
-    let (cli, account_key) = if agent.role == AgentRole::Worker {
-        (ops::worker_cli_from_agent(&agent), "worker_account_dir")
-    } else {
-        (
-            ops::supervisor_cli_from_agent(&agent),
-            "supervisor_account_dir",
-        )
-    };
-    // No cwd: a Codex rollout is matched by cwd when its id does not name the
-    // session, and a shared cwd is not authority to disclose that transcript.
-    let path = ops::resolve_worker_transcript_path_for_account(
-        None,
-        session,
-        cli,
-        agent.metadata.get(account_key).map(String::as_str),
-    )
-    .ok_or("transcript is unavailable")?;
+    let (path, cli) = (hooks.transcript)(&agent, session).ok_or("transcript is unavailable")?;
     let mut file = File::open(path).map_err(|_| "transcript is unreadable")?;
     let meta = file
         .metadata()
@@ -305,8 +290,7 @@ fn excerpt(
         .collect::<Vec<_>>()
         .join("\n");
     let scrubbed = crate::ai_enrichment::redact_string(&scrubbed);
-    let scrubbed =
-        crate::hooks::handlers::handlers_events::message_display::redact_secrets(scrubbed).0;
+    let scrubbed = (hooks.redact_secrets)(scrubbed);
     let lines: Vec<_> = scrubbed.lines().collect();
     let mut include = vec![false; lines.len()];
     for (i, _) in lines
@@ -353,6 +337,7 @@ fn cap(mut body: String) -> String {
 /// Runs before prompt admission. Cloud-stamped user scope is the authority;
 /// a same-repo teammate's project-scope message cannot read transcripts.
 pub(super) fn serve(
+    hooks: &MailboxHooks,
     root: &Path,
     mailbox: &dyn PeerMailbox,
     recipient: &Agent,
@@ -370,7 +355,7 @@ pub(super) fn serve(
     } else {
         serde_json::from_str::<Query>(raw)
             .map_err(|_| "invalid transcript query".to_string())
-            .and_then(|query| excerpt(root, recipient, &query))
+            .and_then(|query| excerpt(hooks, root, recipient, &query))
     };
     let text = match result {
         Ok((session, text, scan_truncated)) => {
@@ -438,15 +423,16 @@ mod tests {
         .unwrap();
         cas_pty::record_agy_conversation_in(&state, "cas-sup-1", "conv-mine").unwrap();
 
+        let hooks = &MailboxHooks::APPLICATION;
         let (session, text, scan_truncated) =
-            excerpt(&root, &agy_supervisor("cas-sup-1"), &query("widget")).unwrap();
+            excerpt(hooks, &root, &agy_supervisor("cas-sup-1"), &query("widget")).unwrap();
         assert_eq!(session, "cas-sup-1");
         assert!(text.contains("ship the widget fix"), "{text}");
         assert!(!text.contains("hunter2-planted"), "{text}");
         assert!(!text.contains("unrelated reply"), "{text}");
         assert!(!scan_truncated);
 
-        let refused = excerpt(&root, &agy_supervisor("cas-sup-2"), &query("widget")).unwrap_err();
+        let refused = excerpt(hooks, &root, &agy_supervisor("cas-sup-2"), &query("widget")).unwrap_err();
         assert_eq!(refused, "transcript is unavailable");
     }
 

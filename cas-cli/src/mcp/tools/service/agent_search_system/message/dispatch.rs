@@ -433,7 +433,6 @@ impl CasService {
             };
             use cas_types::AgentRole;
             use rusqlite::Connection;
-            use std::collections::HashSet;
 
             let display_name = open_agent_store(&self.inner.cas_root)
                 .ok()
@@ -462,35 +461,15 @@ impl CasService {
                     return Ok(false);
                 }
 
-                let manager = crate::ui::factory::SessionManager::new();
-                let sessions = manager
-                    .list_sessions()
+                let target_vec = (self.messages.session_targets)(&agent_name)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
-
-                let session = sessions
-                    .into_iter()
-                    .find(|session| session.metadata.supervisor.name == agent_name);
-
-                let Some(session) = session else {
-                    return Ok(false);
-                };
-
-                let mut targets: HashSet<String> = HashSet::new();
-                targets.insert(session.metadata.supervisor.name.clone());
-                targets.insert("all_workers".to_string());
-                for worker in &session.metadata.workers {
-                    targets.insert(worker.name.clone());
-                }
-
-                if targets.is_empty() {
+                if target_vec.is_empty() {
                     return Ok(false);
                 }
 
                 let db_path = self.inner.cas_root.join("cas.db");
                 let conn = Connection::open(&db_path)?;
 
-                let mut target_vec: Vec<String> = targets.into_iter().collect();
-                target_vec.sort();
                 let placeholders = std::iter::repeat_n("?", target_vec.len())
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -1963,21 +1942,12 @@ impl CasService {
             // The original PTY master died with its daemon. Deliver to the
             // surviving Claude team's actual inbox; the next hook/turn renders
             // and receipts the body. This does not claim an idle model wake.
-            let teams = crate::ui::factory::daemon::runtime::teams::TeamsManager::new(
-                worker.factory_session.as_deref().ok_or_else(|| {
-                    Self::error(
-                        ErrorCode::INTERNAL_ERROR,
-                        "Adopted worker has no original factory session",
-                    )
-                })?,
-            );
-            let view = teams.view_for_config_dir(
-                worker
-                    .metadata
-                    .get("worker_account_dir")
-                    .map(String::as_str),
-            );
-            let inbox = view.as_ref().unwrap_or(&teams);
+            let session = worker.factory_session.as_deref().ok_or_else(|| {
+                Self::error(
+                    ErrorCode::INTERNAL_ERROR,
+                    "Adopted worker has no original factory session",
+                )
+            })?;
             let row = queue
                 .queued_prompt(message_id)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
@@ -1995,14 +1965,7 @@ impl CasService {
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
                     .ok_or_else(|| Self::error(ErrorCode::INTERNAL_ERROR, "recovery row unavailable"))?;
                 let row = delivery.into_prompt();
-                let body = crate::ui::factory::daemon::runtime::queue_and_events::teams_body_fallback_text(&row);
-                if let Err(error) = inbox.write_to_inbox(
-                    &worker.name,
-                    &row.source,
-                    &body,
-                    row.summary.as_deref(),
-                    None,
-                ) {
+                if let Err(error) = (self.messages.write_recovery)(session, worker, &row) {
                     let _ =
                         queue.release_recipient_transport_claim(message_id, &worker.name, token);
                     return Err(Self::error(
@@ -2242,7 +2205,7 @@ impl CasService {
             )
         } else if urgent && let Some(report) = send_report.as_ref().filter(|report| interrupt_held_for_tool_call(report)) {
             let interrupt_at = report.enqueued_at
-                + chrono::Duration::from_std(crate::ui::factory::daemon::runtime::queue_and_events::URGENT_TOOL_CALL_HOLD)
+                + chrono::Duration::from_std(RECEIPT_POLICY.urgent_hold)
                     .unwrap_or_default();
             format!(
                 "held #{message_id} → {resolved_target}: recipient has a tool call in flight; \
@@ -2305,7 +2268,7 @@ impl CasService {
         } else {
             "created"
         };
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = cas_runtime::config::operator_policy::append_factory_session_event(
             &self.inner.cas_root,
             "coordination_message",
             &[

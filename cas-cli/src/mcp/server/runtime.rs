@@ -3,26 +3,26 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
-use crate::mcp::server::CasCore;
+use crate::mcp::server::{CasCore, ServerHooks};
 use crate::store::open_agent_store;
 
 /// Run the MCP server with 13 meta-tools (11 Cassy + 2 proxy)
-pub async fn run_server() -> anyhow::Result<()> {
+pub(in crate::mcp) async fn run_server(hooks: ServerHooks) -> anyhow::Result<()> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     return tokio::select! {
-        result = run_transport() => result,
+        result = run_transport(hooks) => result,
         () = super::memory::reclaim_when_idle() => unreachable!("allocator maintenance ended"),
     };
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    run_transport().await
+    run_transport(hooks).await
 }
 
 
-async fn run_transport() -> anyhow::Result<()> {
+async fn run_transport(hooks: ServerHooks) -> anyhow::Result<()> {
     #[cfg(unix)]
-    { super::front::run().await }
+    { super::front::run(hooks.classify_parent).await }
     #[cfg(not(unix))]
-    { run_server_impl().await }
+    { run_server_impl(hooks).await }
 }
 
 // Startup pull is an apply-remote path: using the normal openers here wraps
@@ -149,15 +149,6 @@ pub(super) type PreparedService = (
 );
 
 /// Build the active service only after the stable front authorizes activation.
-pub(super) async fn prepare_service(cas_root: std::path::PathBuf) -> anyhow::Result<PreparedService> {
-    prepare_service_with_credentials(
-        cas_root,
-        #[cfg(feature = "mcp-proxy")]
-        crate::cli::integrate::violet::load_machine_credentials_into_process_env_except,
-    )
-    .await
-}
-
 pub(super) async fn prepare_service_with_credentials(
     cas_root: std::path::PathBuf,
     #[cfg(feature = "mcp-proxy")] load_proxy_credentials: fn(&[String]) -> anyhow::Result<usize>,
@@ -537,7 +528,7 @@ pub(super) async fn prepare_service_with_credentials(
 
 /// Direct transport for platforms without Unix backend control pipes.
 #[cfg(not(unix))]
-async fn run_server_impl() -> anyhow::Result<()> {
+async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
     use rmcp::ServiceExt;
     let cas_root = resolve_mcp_serve_root()?;
     // Parent-death watchdog (cas-82d6c). Armed before any store is opened so a
@@ -546,7 +537,7 @@ async fn run_server_impl() -> anyhow::Result<()> {
     // hold the database mid-migration indefinitely. See `parent_watchdog` for
     // why stdin EOF is not sufficient and why the server reaps itself rather
     // than being reaped.
-    let parent_watchdog = crate::mcp::server::parent_watchdog::spawn();
+    let parent_watchdog = crate::mcp::server::parent_watchdog::spawn(hooks.classify_parent);
 
     // cas-2a49 (GH #1143): start reading stdin now, ahead of the multi-second
     // store, daemon and proxy boot. A client's pre-initialize version probe
@@ -555,7 +546,12 @@ async fn run_server_impl() -> anyhow::Result<()> {
     let guarded_stdin =
         crate::mcp::server::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
 
-    let (service, daemon) = prepare_service(cas_root.clone()).await?;
+    let (service, daemon) = prepare_service_with_credentials(
+        cas_root.clone(),
+        #[cfg(feature = "mcp-proxy")]
+        hooks.load_proxy_credentials,
+    )
+    .await?;
     let server = service.serve((guarded_stdin, tokio::io::stdout())).await?;
     // Two ways out: the transport ends (stdin EOF / client disconnect), or the
     // watchdog proves the harness that spawned us is gone. The second exists
@@ -1568,7 +1564,7 @@ mod tests {
     #[cfg(feature = "mcp-proxy")]
     #[test]
     fn worker_proxy_strips_denied_literal_stdio_env_before_connect_and_reload_gh_1047() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = project.path().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
@@ -1618,7 +1614,7 @@ env = { DENIED_LITERAL_FIXTURE_TOKEN = "synthetic-denied", ALLOWED_LITERAL_FIXTU
             crate::test_env_guard::AmbientEnvRestore::set("XDG_CONFIG_HOME", inherited.path());
         // The shared guard redirects XDG and scrubs provider credentials;
         // keep the poisoned ambient config above to prove that boundary.
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
@@ -1728,7 +1724,7 @@ url = "https://context7.invalid/mcp"
     };
     use crate::cloud::{CloudConfig, EntityType, SyncQueue};
     use crate::store::{init_cas_dir, open_store, open_task_store};
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::types::{Entry, Task};
     use std::sync::Arc;
     use tempfile::TempDir;
@@ -1891,7 +1887,7 @@ url = "https://context7.invalid/mcp"
             .expect("private backend startup source")
             .1;
         let watchdog = body
-            .find("parent_watchdog::spawn()")
+            .find("parent_watchdog::spawn(")
             .expect("startup watchdog arm");
         let migration = body
             .find("check_migrations(&root)")

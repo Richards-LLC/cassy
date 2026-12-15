@@ -1,6 +1,7 @@
 use super::{
     MESSAGE_PROVENANCE_STALE_AFTER_SECS, OperatorClass, operator_class, queued_message_provenance,
 };
+use crate::mcp::tools::service::RECEIPT_POLICY;
 
 /// The operator's host-local clock, including its actual zone abbreviation.
 /// Chrono's Local offset formats `%Z` as a numeric offset; libc retains the
@@ -239,7 +240,7 @@ pub(crate) fn recipient_verdict(
             report.target, report.stage
         );
     }
-    let threshold = crate::ui::factory::daemon::runtime::queue_and_events::delivery_stalled_threshold_before_abandonment(escalate_after_secs);
+    let threshold = (RECEIPT_POLICY.stalled_threshold)(escalate_after_secs);
     let escalation = if let Some(notice) = report.channel_stalled_notice_id {
         format!("sender alert: notice {notice} recorded; further notices paused until the recipient reads or acknowledges a message")
     } else if let Some(at) = report.delivery_stalled_notified_at {

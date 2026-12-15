@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::config::operator_policy::{InvocationClass, InvocationClassifier};
+use crate::hooks::integration;
 
 /// Heading of every agent-config write refusal; tests name the guard by it.
 pub(super) const CASSY_CONFIG_DENIAL: &str = "🚫 CASSY CONFIG";
@@ -180,7 +181,7 @@ pub(super) fn operator_policy_command_denial(command: &str) -> Option<String> {
 
 /// The CLI parser's reading of one `cas` invocation (the words after `cas`).
 pub(super) fn classify_cas_invocation(args: &[String]) -> InvocationClass {
-    crate::cli::operator_classifier::CliInvocationClassifier.classify(args)
+    integration::CliInvocationClassifier.classify(args)
 }
 
 /// Replace command substitutions that resolve the `cas` binary

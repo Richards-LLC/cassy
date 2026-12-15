@@ -2,6 +2,7 @@
 
 use cas_mux::SupervisorCli;
 
+use crate::ui::factory::daemon::HOOKS;
 use super::frame_pty_payload;
 
 /// Prepare the exact machine turn for PTY injection.
@@ -42,11 +43,11 @@ pub(crate) fn register_pty_machine_payload(
             source.to_string(),
         );
         move || {
-            if let Err(error) = crate::hooks::delivery_provenance::register(
+            if let Err(error) = (HOOKS.register_provenance)(
                 &cas_dir,
                 &recipient,
                 &payload,
-                crate::hooks::delivery_provenance::origin_for_source(&source),
+                &source,
                 notification_id,
             ) {
                 // Do not make the durable queue unavailable because its

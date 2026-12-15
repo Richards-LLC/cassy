@@ -225,7 +225,8 @@ pub(super) fn serve_foreground_logged(
         record.transport_warning = transport_warning;
         paths.write_process_record(&record)?;
 
-        let catalog = SessionCatalog::new(LocalSessionReadModel::default());
+        let hooks = crate::hub::HubRuntimeHooks::default();
+        let catalog = SessionCatalog::new(LocalSessionReadModel::with_hooks(hooks));
         let events = MachineEventBus::open(1024, paths.events_path())?;
         let attention_task = ai_enrichment.enabled.then(|| {
             let receiver = events.enable_enrichment();
@@ -250,12 +251,13 @@ pub(super) fn serve_foreground_logged(
             },
             cloud_devices: load_cloud_device_suggestions(),
         };
-        let mut state = HubState::new(
+        let mut state = HubState::new_with_hooks(
             catalog.clone(),
             Arc::new(PreAuthAuthorizer),
             machine,
             connector,
             events.clone(),
+            hooks,
         )
         .with_auth(auth)
         .with_effective_origin(format!("http://{actual}"))

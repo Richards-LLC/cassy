@@ -384,7 +384,7 @@ pub(crate) fn show_enhanced_dry_run(
 mod claude_md_preview_tests {
     use super::compute_claude_md_change;
     use crate::cli::init::update_claude_md;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use std::fs;
 
     /// Skills audit L6 F6: `cas update --dry-run` promised to add a block below

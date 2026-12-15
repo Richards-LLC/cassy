@@ -7,8 +7,8 @@ fn write(path: &Path, text: &str) {
 }
 
 // Claude owns the auth-status protocol; fixtures never invoke an installed client.
-fn claude_status_fixture(body: &str) -> crate::test_support::TestEnvGuard {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+fn claude_status_fixture(body: &str) -> crate::test_env_guard::TestEnvGuard {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let bin = env.home().join("bin");
     let client = bin.join("claude");
     std::fs::create_dir_all(&bin).unwrap();

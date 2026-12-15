@@ -489,7 +489,7 @@ mod tests {
     use crate::config::operator_policy::{
         OperatorWriteGrant, OperatorWriteMode, OperatorWritePolicy, OperatorWriteRoot,
     };
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn agent() -> InvocationContext {
         InvocationContext {

@@ -81,7 +81,9 @@ fn check_violet(
     root: &Path,
     deadline: Instant,
 ) -> Result<String, ()> {
-    use crate::cli::violet_hub::{cli_caller, connect_config, decode_tool_result};
+    use crate::hooks::integration::{
+        cli_caller, connect_config, decode_tool_result, install_proxy_policy,
+    };
     use cmcp_core::{ProxyEngine, config::VIOLET_SERVER};
 
     if targets(&references(handoff)).is_empty() {
@@ -107,7 +109,7 @@ fn check_violet(
             let engine = ProxyEngine::from_configs(config.servers.clone())
                 .await
                 .map_err(|_| ())?;
-            crate::mcp::install_proxy_policy(&engine, &config).await;
+            install_proxy_policy(&engine, &config).await;
             Ok::<_, ()>(engine)
         })
         .await

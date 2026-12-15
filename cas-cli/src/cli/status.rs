@@ -241,7 +241,7 @@ fn section_rule(fmt: &mut Formatter<'_>) -> std::io::Result<()> {
 #[cfg(test)]
 mod cas_867a_tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn rule_under(locale: &str) -> String {
         let _env = TestEnvGuard::with_vars(&[("LC_ALL", locale)]);

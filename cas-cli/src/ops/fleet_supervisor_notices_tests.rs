@@ -5,7 +5,7 @@ use cas_types::{Agent, AgentRole, Task, TaskStatus, TaskType, WorkTarget};
 fn cas_5c2c_review_integration_conflict_notifies_both() {
     let home = tempfile::TempDir::new().unwrap();
     let _env =
-        crate::test_support::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
+        crate::test_env_guard::TestEnvGuard::with_vars(&[("HOME", home.path().to_str().unwrap())]);
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let agents = crate::store::open_agent_store(&root).unwrap();

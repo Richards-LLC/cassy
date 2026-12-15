@@ -113,8 +113,7 @@ fn starting_an_ungranted_task_relaunches_the_sandboxed_worker() {
     env.set(cas_mux::worker_sandbox::SANDBOX_ENV, cas_mux::worker_sandbox::SHADOW);
     env.set(cas_mux::worker_sandbox::TASKS_ENV, "cas-a");
     let mut spawned: cas_mux::WorkerSpec = serde_json::from_str(
-        &crate::mcp::tools::service::factory_ops::build_spawn_spec_json(Some("claude"), None, None)
-            .unwrap(),
+        &Application.spawn_spec_json("claude").unwrap(),
     )
     .unwrap();
     spawned.name = Some(worker.name.clone());
@@ -137,14 +136,9 @@ fn starting_an_ungranted_task_relaunches_the_sandboxed_worker() {
             env.set(&key, &value);
         }
     }
-    crate::mcp::daemon::apply_factory_worker_metadata(&mut worker, None);
+    Application.apply_worker_metadata(&mut worker);
     let agents = crate::store::open_agent_store(&root).unwrap();
-    crate::mcp::daemon::register_with_role_reconciliation(
-        agents.as_ref(),
-        &worker,
-        Some(AgentRole::Worker),
-    )
-    .unwrap();
+    Application.register_worker(agents.as_ref(), &worker).unwrap();
     let hook = serde_json::from_value(serde_json::json!({
         "session_id": worker.id,
         "hook_event_name": "SessionStart",

@@ -926,7 +926,7 @@ mod tests {
         store.add(&held).unwrap();
         store.add_dependency(&Dependency::new(held.id.clone(), train.id.clone(), DependencyType::ParentChild)).unwrap();
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let _cwd = env.enter_dir(repo);
         let key = operation_key("release-fixture", &tag, &release_reconcile::final_tree(repo, &anchor).unwrap());
         let load = || cas_store::release_reconcile_store::load_release_operation(&root, &key).unwrap().unwrap();
@@ -976,7 +976,7 @@ cat '{}'
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
         let reconciler = Recording { recipient: owner.id.clone(), calls: Default::default(), done: Default::default() };
         let launch = |pr: u64| promoted_with(&root, pr, None, &reconciler).map(drop);

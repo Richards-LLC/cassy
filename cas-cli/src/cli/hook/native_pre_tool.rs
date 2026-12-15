@@ -58,7 +58,7 @@ pub(super) fn process_native_input<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_store::EventStore;
     use cas_types::EventType;
 

@@ -918,7 +918,7 @@ mod tests {
     #[test]
     fn remove_keeps_credentials_until_folder_deletion_and_reports_keychain_remedy() {
         use std::os::unix::process::ExitStatusExt;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let target = Target {
             provider: Provider::Claude,
             name: "idle".into(),
@@ -1045,7 +1045,7 @@ mod tests {
             "corrupt",
             "malformed",
         ] {
-            let env = crate::test_support::TestEnvGuard::temp_home();
+            let env = crate::test_env_guard::TestEnvGuard::temp_home();
             let root = env.home().join(".cas");
             if schema == "corrupt" {
                 std::fs::write(root.join("cas.db"), "not a sqlite database").unwrap();
@@ -1090,7 +1090,7 @@ mod tests {
 
     #[test]
     fn remove_enabled_account_preserves_policy_bytes_and_absence() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let target = Target {
             provider: Provider::Codex,
             name: "idle".into(),
@@ -1127,7 +1127,7 @@ mod tests {
 
     #[test]
     fn macos_claude_login_keeps_the_path_used_by_the_official_binary() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home();
         let dir = home.join(".claude-typed");
         {
@@ -1167,7 +1167,7 @@ mod tests {
     #[test]
     fn legacy_registered_account_stays_protected_without_modern_columns() {
         for with_pid_starttime in [false, true] {
-            let env = crate::test_support::TestEnvGuard::temp_home();
+            let env = crate::test_env_guard::TestEnvGuard::temp_home();
             let conn = legacy_agent_db(&env.home().join(".cas"), with_pid_starttime);
             let folder = env.home().join(".codex-busy");
             std::fs::create_dir(&folder).unwrap();
@@ -1194,7 +1194,7 @@ mod tests {
     #[test]
     fn registered_factory_account_is_busy_without_a_live_process() {
         use crate::store::{AgentStore, SqliteAgentStore};
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = env.home().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
         let store = SqliteAgentStore::open(&root).unwrap();

@@ -1511,7 +1511,7 @@ mod integration_flag_tests {
 
     #[test]
     fn init_welcome_and_guidance_use_terminal_foreground() {
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let _colors = crate::test_support::StyledColorGuard::new(&env);
         env.set("LC_ALL", "C.UTF-8");
         let mut output = Vec::new();
@@ -1544,7 +1544,7 @@ mod integration_flag_tests {
         assert!(CASSY_WORDMARK
             .iter()
             .all(|row| row.chars().count() <= INIT_WORDMARK_WIDTH));
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let frame = "╭─╮\n│ ● → Cassy │\n╰─╯\n";
         let mut remaining_decor = Vec::new();
         env.remove("LANG");
@@ -1588,7 +1588,7 @@ mod integration_flag_tests {
     #[test]
     fn init_next_steps_box_has_one_width_for_every_row() {
         use ratatui::text::Line;
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         for locale in ["C", "C.UTF-8"] {
             env.set("LC_ALL", locale);
             let mut output = String::new();
@@ -1610,7 +1610,7 @@ mod integration_flag_tests {
     #[test]
     fn completed_phase_rows_fit_80_and_120_columns_without_splitting_items() {
         use ratatui::text::Line;
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let rows = [
             (
                 "Setting up factory tooling",

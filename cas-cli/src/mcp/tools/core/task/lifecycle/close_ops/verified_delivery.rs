@@ -8,7 +8,7 @@ mod missing_manifest_tests {
 
     #[test]
     fn verified_delivery_missing_candidate_names_path_and_dispatch_cas_97b0() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         let run = |args: &[&str]| {
@@ -104,7 +104,7 @@ mod batch_landed_tests {
 
     #[test]
     fn batch_receipt_carries_an_anchor_past_the_reviewed_source_cas_47c2c() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         git(repo, &["init", "-q", "-b", "main"]);

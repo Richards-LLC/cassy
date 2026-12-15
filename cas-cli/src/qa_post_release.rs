@@ -194,7 +194,7 @@ mod tests {
     /// supervisor notice per uncovered set naming the exact batch_receipt call.
     #[tokio::test]
     async fn batch_receipt_offer_names_live_parked_deliveries_once_per_set_cas_3a25() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path();
         let git = |args: &[&str]| {
@@ -420,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_batch_overdue_is_withheld_at_inbox_boundaries_cas_0f7b() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_AGENT_ROLE", "supervisor");
         env.set("CAS_AGENT_NAME", "batch-owner");
         env.set("CAS_FACTORY_SESSION", "batch-session");
@@ -532,7 +532,7 @@ mod tests {
         // Exercise the persisted start -> real bounded probe -> final receipt path.
         use cas_store::TaskStore;
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("QA_READ_TOKEN", "read-only-test-token");
         env.set("POST_RELEASE_PRIVATE", "must-not-inherit");
         let dir = tempfile::tempdir().unwrap();
@@ -1476,7 +1476,7 @@ fn start_landed(cas_root: &Path) -> Result<()> {
 #[cfg(test)]
 #[test]
 fn terminal_close_hold_notices_retire_before_transport_gh1813() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "close-holds");
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -1519,7 +1519,7 @@ fn terminal_close_hold_notices_retire_before_transport_gh1813() {
 #[test]
 fn closed_or_superseded_recovery_notices_retire_before_transport_gh2485() {
     use cas_types::{AgentRole, Task, TaskStatus};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "stale-notices");
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();

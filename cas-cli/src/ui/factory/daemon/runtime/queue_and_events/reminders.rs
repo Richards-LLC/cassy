@@ -1,5 +1,5 @@
 use crate::store::open_prompt_queue_store;
-use crate::ui::factory::daemon::FactoryDaemon;
+use crate::ui::factory::daemon::{FactoryDaemon, HOOKS};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -397,7 +397,7 @@ pub(super) fn run_reminder_scan(scan: ReminderScanInput) {
             }
             continue;
         }
-        if let Err(error) = crate::cli::release_adapters::promotion_from_reminder(&cas_dir, reminder) {
+        if let Err(error) = (HOOKS.promotion_from_reminder)(&cas_dir, reminder) {
             tracing::warn!(%error, "pending promotion closeout did not start; reminder remains pending");
             continue;
         }

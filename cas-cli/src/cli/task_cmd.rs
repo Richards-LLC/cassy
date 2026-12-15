@@ -105,7 +105,7 @@ mod tests {
 
     #[tokio::test]
     async fn qa_walk_cadence_follows_the_epic_to_a_peer() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let local = tempfile::tempdir().unwrap();
         let remote = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(local.path()).unwrap();

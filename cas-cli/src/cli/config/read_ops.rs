@@ -1179,7 +1179,7 @@ mod tests {
     #[test]
     fn canonical_project_config_set_redirects_without_mutation_cas_7e73() {
         use clap::Parser;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = env.home().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
         let original = "[project]\ncanonical_id = \"cas-src\"\n";
@@ -1194,7 +1194,7 @@ mod tests {
 
     #[test]
     fn draft_rule_ttl_round_trips_and_resets() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = env.home().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
         let key = "rules.draft_ttl_days";
@@ -1212,7 +1212,7 @@ mod tests {
     /// GH #1921: an unset project limit resolves the user's machine-wide value.
     #[test]
     fn project_without_override_reads_and_resets_to_user_max_workers_cas_65b9() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let user = env.home().join(".cas");
         let project = env.home().join("project/.cas");
         std::fs::create_dir_all(&user).unwrap();
@@ -1242,7 +1242,7 @@ mod tests {
 
     #[test]
     fn empty_project_asset_root_overrides_user_root_cas_9a64() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = |name: &str, config: &str| {
             let root = env.home().join(name).join(".cas");
             std::fs::create_dir_all(&root).unwrap();
@@ -1374,7 +1374,7 @@ mod tests {
 
     #[test]
     fn config_reset_removes_canonical_toml_path_for_registry_alias() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         std::fs::write(
@@ -1393,7 +1393,7 @@ mod tests {
     #[test]
     fn cas_337b_config_reset_removes_key_and_restores_fallback() {
         use clap::Parser;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = env.home().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
         let original = "# keep host policy\n[hub]\ntailscale_serve = false\n";
@@ -1413,7 +1413,7 @@ mod tests {
 
     #[test]
     fn config_get_explains_raw_blank_cassy_filing_fallback_cas_02a3() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let key = "issues.components.cassy";
         let default = crate::config::DEFAULT_CASSY_ISSUES_REPO;

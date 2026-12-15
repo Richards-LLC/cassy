@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn line_editor_d_removes_override_and_restores_hub_fallback() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let host_root = crate::config::host_config_dir();
         std::fs::create_dir_all(&host_root).unwrap();
         std::fs::write(
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn line_editor_d_on_absent_default_preserves_config_file() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = env.home().join(".cas");
         std::fs::create_dir_all(&root).unwrap();
         let original = "# keep this comment\n";

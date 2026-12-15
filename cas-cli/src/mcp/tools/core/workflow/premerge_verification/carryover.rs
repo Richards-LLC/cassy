@@ -305,7 +305,7 @@ pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, targ
         || current.deliverables.delivery_cycle != auth.cycle || scope(&core.cas_root,&current).map_err(fail)? != auth.scope { return Err(fail("retarget carry raced a task change")); }
     if minted { write_once(&path,&auth).map_err(fail)?; }
     let mapping = Mapping { authorization:auth, candidate_key:candidate_manifest_key(&candidate).map_err(fail)?, target_catch_up };
-    crate::cli::integrate::fs::atomic_write(&original.directory().map_err(fail)?.join("carryover.json"), &serde_json::to_string(&mapping).map_err(fail)?).map_err(fail)?;
+    cas_runtime::fs_stamp::atomic_write(&original.directory().map_err(fail)?.join("carryover.json"), &serde_json::to_string(&mapping).map_err(fail)?).map_err(fail)?;
     cas_store::carry_forward_approved_verification(&core.cas_root,&current,&dispatch.id,&verdict.id).map_err(fail)?;
     let mut carried = current.clone();
     carried.deliverables.premerge_approval = Some(cas_types::PortablePremergeApproval {

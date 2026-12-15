@@ -1471,7 +1471,7 @@ mod tests {
     #[tokio::test]
     async fn cas_4bd8_open_list_accounts_for_quarantined_mixed_rows_and_release() {
         use cas_types::TaskType;
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let core = CasCore::with_daemon(root.clone(), None, None);
@@ -1563,7 +1563,7 @@ mod tests {
     #[tokio::test]
     async fn cas_4bd8_filters_count_only_matching_quarantine_and_empty_results() {
         use cas_types::TaskType;
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let core = CasCore::with_daemon(root.clone(), None, None);

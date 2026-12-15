@@ -16,6 +16,7 @@ pub mod bounded_process;
 pub mod builtins;
 pub mod config;
 pub mod error;
+pub mod factory_session;
 pub mod footprint_budget;
 pub mod fs_stamp;
 pub mod gh_budget;
@@ -38,6 +39,7 @@ pub mod test_env_guard;
 pub mod test_paths;
 pub mod timings;
 pub mod tracing;
+pub mod worker_process;
 
 static UNIT_TEST_PROCESS: AtomicBool = AtomicBool::new(false);
 

@@ -1,5 +1,6 @@
 //! Machine-local account catalog and allowlisted lifecycle. Browser keys are
 //! provider-qualified aliases; credentials and absolute profile paths never leave here.
+use super::{HubRuntimeHooks, UsageReading};
 use crate::account_registry::{Account, LoginState, UsageSource, UsageWindow};
 use crate::accounts::Provider;
 use anyhow::{Result, bail, ensure};
@@ -54,11 +55,11 @@ pub(super) struct Row {
 }
 const OPERATIONS: [&str; 5] = ["remove", "disable", "enable", "rename", "set_default"];
 
-pub(super) fn catalog(home: &Path) -> Result<Catalog> {
-    catalog_from(home, crate::account_registry::collect(home)?)
+pub(super) fn catalog(home: &Path, hooks: &HubRuntimeHooks) -> Result<Catalog> {
+    catalog_from(home, crate::account_registry::collect(home)?, hooks)
 }
 
-pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>) -> Result<Catalog> {
+pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>, hooks: &HubRuntimeHooks) -> Result<Catalog> {
     let config = crate::config::Config::load(&home.join(".cas"))?;
     let defaults = config.hub.as_ref().and_then(|h| h.launch_profiles.as_ref());
     let policy = crate::account_selection::load_policy(None);
@@ -119,7 +120,7 @@ pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>) -> Result<Catalo
             })
             .collect(),
     });
-    rows.push(antigravity_row(crate::cli::limits::antigravity_usage()));
+    rows.push(antigravity_row((hooks.antigravity_usage)()));
     // The reader gives every account the same source; say it once for the machine.
     let quota_source = match accounts.iter().map(|account| &account.usage_source).find(|source| **source != UsageSource::Local) {
         None => QuotaSource { state: "off", reason: None, last_read_at: None },
@@ -129,7 +130,7 @@ pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>) -> Result<Catalo
     Ok(Catalog { accounts: rows, quota_source })
 }
 
-fn antigravity_row(usage: crate::cli::limits::AccountUsage) -> Row {
+fn antigravity_row(usage: UsageReading) -> Row {
     Row {
         key: "antigravity:default".into(),
         provider: "antigravity".into(),
@@ -217,7 +218,7 @@ pub(super) struct Operation {
     pub new_name: Option<String>,
 }
 impl Operation {
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, hooks: &HubRuntimeHooks) -> Result<()> {
         ensure!(
             OPERATIONS.contains(&self.operation.as_str()),
             "Unsupported account operation"
@@ -253,7 +254,7 @@ impl Operation {
                 name == name.trim(),
                 "Account name cannot contain surrounding whitespace"
             );
-            crate::cli::account_picker::validate_new_profile_name(name, "main")
+            (hooks.validate_profile)(name, "main")
                 .map_err(anyhow::Error::msg)?;
         }
         Ok(())
@@ -262,8 +263,8 @@ impl Operation {
 
 /// Re-resolve under the hub's operation lock. Reuse the CLI's lifecycle guards
 /// and shared-base handling; a browser can never supply a filesystem path.
-pub(super) fn apply(home: &Path, op: &Operation) -> Result<()> {
-    op.validate()?;
+pub(super) fn apply(home: &Path, op: &Operation, hooks: &HubRuntimeHooks) -> Result<()> {
+    op.validate(hooks)?;
     let target = crate::account_lifecycle::resolve(home, &op.account)?;
     // Load before touching the profile, so malformed configuration fails closed.
     let root = home.join(".cas");
@@ -319,12 +320,11 @@ pub(super) fn apply(home: &Path, op: &Operation) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::limits::AccountUsage;
 
     #[test]
     fn antigravity_row_lists_its_windows_or_says_why_it_has_none() {
-        let usage = |windows: Vec<UsageWindow>, rejected: bool, note: Option<&str>| AccountUsage {
-            observed_at: None, plan: None, windows, rejected, authenticated: false, note: note.map(str::to_owned),
+        let usage = |windows: Vec<UsageWindow>, rejected: bool, note: Option<&str>| UsageReading {
+            observed_at: None, windows, rejected, note: note.map(str::to_owned),
         };
         let window = UsageWindow { name: "Gemini models 5h".into(), used_percent: Some(25.0), resets_at: None };
         let row = serde_json::to_value(antigravity_row(usage(vec![window], false, None))).unwrap();

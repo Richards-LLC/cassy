@@ -48,11 +48,12 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     } else {
         None
     };
+    let hooks = state.hooks;
     let claude_root = project_cas_root.clone();
     let gateway_root = project_cas_root.clone();
     let (claude, codex, grok, agy, gateway) = tokio::join!(
-        tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_for_project(cas_mux::SupervisorCli::Claude, claude_root.as_deref())),
-        tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_for_project(cas_mux::SupervisorCli::Codex, project_cas_root.as_deref())),
+        tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_with_hooks(cas_mux::SupervisorCli::Claude, claude_root.as_deref(), &hooks)),
+        tokio::task::spawn_blocking(move || crate::hub::launch_env::profiles_with_hooks(cas_mux::SupervisorCli::Codex, project_cas_root.as_deref(), &hooks)),
         tokio::task::spawn_blocking(|| {
             crate::hub::launch_env::resolve(cas_mux::SupervisorCli::Grok, None).map(|_| Vec::new())
         }),
@@ -168,7 +169,7 @@ pub(super) async fn launch_session<R: SessionReadModel>(
     };
     let launches = state.launches.clone();
     let response = match tokio::task::spawn_blocking(move || {
-        launch_session_blocking(request, &auth, &context, &launches)
+        launch_session_blocking(request, &auth, &context, &launches, &state.hooks)
     })
     .await
     {
@@ -292,6 +293,7 @@ fn launch_session_blocking(
     auth: &AuthStore,
     context: &AuthContext,
     launches: &Mutex<HashMap<std::path::PathBuf, (String, Instant, String)>>,
+    hooks: &crate::hub::HubRuntimeHooks,
 ) -> Response {
     let mut trace = crate::timings::Trace::new(crate::timings::Kind::Launch);
     trace.mark("accepted");
@@ -359,7 +361,7 @@ fn launch_session_blocking(
         }
     }
     let chosen_profile = if let Some(profile) = request.profile.as_deref() {
-        let profiles = match crate::hub::launch_env::profiles_for_project(supervisor_cli, Some(&project_cas_root)) {
+        let profiles = match crate::hub::launch_env::profiles_with_hooks(supervisor_cli, Some(&project_cas_root), hooks) {
             Ok(profiles) => profiles,
             Err(error) => {
                 return launch_error(

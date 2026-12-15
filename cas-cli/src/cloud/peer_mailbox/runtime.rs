@@ -70,6 +70,7 @@ pub fn mailbox_status_section(root: &Path, session: Option<&str>) -> String {
 /// Allocated even before login; credentials, canonical id and aliases reload
 /// on every tick, so login, token replacement and identity repair recover.
 pub struct PeerMailboxRuntime {
+    hooks: &'static MailboxHooks,
     cas_dir: PathBuf,
     factory_session: String,
     consumer_id: String,
@@ -77,9 +78,13 @@ pub struct PeerMailboxRuntime {
 }
 
 impl PeerMailboxRuntime {
-    /// Always returns a runtime; unavailable prerequisites are a retry state.
-    pub fn start(cas_dir: &Path, factory_session: &str) -> Option<Self> {
+    pub(crate) fn with_hooks(
+        cas_dir: &Path,
+        factory_session: &str,
+        hooks: &'static MailboxHooks,
+    ) -> Self {
         let runtime = Self {
+            hooks,
             health_cadence: std::sync::Mutex::new(HealthWriteCadence::default()),
             cas_dir: cas_dir.to_path_buf(),
             factory_session: factory_session.to_string(),
@@ -92,7 +97,7 @@ impl PeerMailboxRuntime {
             .collect(),
         };
         runtime.record_health(false, "waiting for first mailbox poll", &[], None);
-        Some(runtime)
+        runtime
     }
 
     fn record_health(
@@ -171,11 +176,12 @@ impl PeerMailboxRuntime {
             };
             let local = agents.list(None).map_err(|error| error.to_string())?;
             let owner = local.iter().find(|a| a.role == AgentRole::Supervisor
-                && a.factory_session.as_deref() == Some(self.factory_session.as_str()) && live_supervisor(a))
+                && a.factory_session.as_deref() == Some(self.factory_session.as_str()) && live_supervisor(a, self.hooks))
                 .or_else(|| local.iter().find(|a| a.role == AgentRole::Worker
                     && a.factory_session.as_deref() == Some(self.factory_session.as_str())
                     && a.metadata.contains_key("train_owner")));
             let mut report = deliver_claimed_with_history(
+                self.hooks,
                 &mailbox,
                 queue.as_ref(),
                 agents.as_ref(),
@@ -190,13 +196,13 @@ impl PeerMailboxRuntime {
                     None => crate::cloud::epic_split::expiry_notice_key(&self.cas_dir, recipient, message),
                 },
                 &|recipient, message| {
-                    if crate::mcp::tools::core::workflow::premerge_verification::legacy_peer_approval(message) {
+                    if (self.hooks.legacy_approval)(message) {
                         return Ok(Some(PeerAckOutcome::Rejected));
                     }
                     let outcome = if let Some(outcome) = train_parks::ingest(&self.cas_dir, recipient, message)? { Some(outcome) }
                     else if let Some(outcome) = verification_answers::ingest(&self.cas_dir, recipient, message)? { Some(outcome) }
                     else if let Some(outcome) = build_routes::ingest(&self.cas_dir, &self.factory_session, recipient, message)? { Some(outcome) }
-                    else { transcript::serve(&self.cas_dir, &mailbox, recipient, message)? };
+                    else { transcript::serve(self.hooks, &self.cas_dir, &mailbox, recipient, message)? };
                     if matches!(outcome, Some(PeerAckOutcome::Delivered)) {
                         crate::efficiency_facts::peer_admitted(&self.cas_dir, message, chrono::Utc::now());
                     }
@@ -350,7 +356,7 @@ mod rate_limit_tests {
         let mut agent = crate::types::Agent::new("supervisor".into(), "supervisor".into());
         agent.role = AgentRole::Supervisor;
         agent.pid = Some(std::process::id());
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
         agent.factory_session = Some("factory-retry".into());
         crate::store::open_agent_store(&root)
             .unwrap()

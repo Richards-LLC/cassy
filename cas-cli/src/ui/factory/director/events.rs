@@ -10,6 +10,7 @@ pub use event::DirectorEvent;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use super::integration;
 use crate::ui::factory::director::data::{AgentSummary, DirectorData, TaskSummary};
 use cas_types::TaskStatus;
 use chrono::{DateTime, Utc};
@@ -1139,7 +1140,6 @@ pub(crate) fn run_worker_health_probe(
     cas_root: Option<&std::path::Path>,
     request: &WorkerHealthRequest,
 ) -> WorkerHealthReport {
-    use crate::cli::factory::wedged;
     let Some(cas_root) = cas_root else {
         return WorkerHealthReport::verdict(request, true);
     };
@@ -1155,7 +1155,7 @@ pub(crate) fn run_worker_health_probe(
     {
         return WorkerHealthReport::verdict(request, false);
     }
-    let Ok(resolved) = wedged::resolve_worker(cas_root, &request.worker) else {
+    let Ok(resolved) = integration::resolve_worker(cas_root, &request.worker) else {
         return WorkerHealthReport::verdict(request, true);
     };
     let Some(path) = resolved.transcript_path.as_deref() else {
@@ -1167,12 +1167,12 @@ pub(crate) fn run_worker_health_probe(
         .and_then(|store| store.list(None).ok())
         .and_then(|agents| agents.into_iter().filter(|agent| agent.name == request.worker)
             .max_by_key(|agent| agent.registered_at))
-        .and_then(|agent| crate::mcp::tools::service::worker_liveness::child_progress(&agent, request.requested_at))
+        .and_then(|agent| integration::child_progress(&agent, request.requested_at))
         .is_some_and(|at| (request.requested_at - at).num_seconds() < request.threshold_secs as i64);
-    let age = wedged::transcript_mtime_age(path);
-    let window = wedged::activity_fresh_window(resolved.cli)
+    let age = integration::transcript_mtime_age(path);
+    let window = integration::activity_fresh_window(resolved.cli)
         .max(Duration::from_secs(request.threshold_secs));
-    let in_flight = wedged::transcript_has_in_flight_tool_call(path, resolved.cli);
+    let in_flight = integration::transcript_has_in_flight_tool_call(path, resolved.cli);
     let transcript_confirms =
         transcript_confirms_stall_for_age_with_background(age, window, in_flight, background_active);
     let now = request.requested_at;
@@ -1180,7 +1180,7 @@ pub(crate) fn run_worker_health_probe(
     // execution evidence `worker_status` reports and the clone's HEAD commit
     // age are consulted first (on this job's thread, never the loop).
     let evidence = if transcript_confirms {
-        crate::mcp::tools::service::factory_ops::worker_stall_evidence(
+        integration::worker_stall_evidence(
             cas_root,
             &request.worker,
             now,
@@ -1372,7 +1372,7 @@ pub struct DirectorEventDetector {
     /// against transcript mtime — the same liveness signal
     /// `cas factory is-wedged` reads (cas-4513) — before firing/escalating:
     /// a transcript written within the harness-specific
-    /// [`activity_fresh_window`](crate::cli::factory::wedged::activity_fresh_window)
+    /// [`activity_fresh_window`](integration::activity_fresh_window)
     /// (Codex 5m; Claude/Grok 60s; cas-ab80) means the worker is actively
     /// producing output even though no *checkpoint-class* event has landed
     /// yet, so the checkpoint-age-only signal alone is unreliable. `None`
@@ -1402,7 +1402,7 @@ pub struct DirectorEventDetector {
     /// `transcript_age_override` so tests can exercise the suppression path
     /// without a real transcript file. `None` per-worker (missing from the
     /// map) means "no in-flight call" — production resolves this via
-    /// `wedged::transcript_has_in_flight_tool_call`.
+    /// `integration::transcript_has_in_flight_tool_call`.
     transcript_in_flight_override: Option<HashMap<String, bool>>,
     /// (cas-9bf6) Test-only override for the `worker_status` execution
     /// evidence the stall probe consults after the transcript: per worker,
@@ -1777,7 +1777,7 @@ impl DirectorEventDetector {
             .transcript_window_override
             .as_ref()
             .and_then(|m| m.get(worker_name).copied())
-            .unwrap_or(crate::cli::factory::wedged::TRANSCRIPT_FRESH_WINDOW);
+            .unwrap_or(integration::TRANSCRIPT_FRESH_WINDOW);
         let in_flight = self
             .transcript_in_flight_override
             .as_ref()
@@ -2474,8 +2474,7 @@ impl DirectorEventDetector {
                 .as_deref()
                 .and_then(|root| super::prompts::idle_worker_liveness(root, &resolved_name));
             let harness_busy = observed_liveness.as_ref().is_some_and(|observation| {
-                observation.state
-                    != crate::mcp::tools::service::worker_liveness::Liveness::WaitingForInput
+                observation.state != integration::Liveness::WaitingForInput
             });
             if harness_busy
                 || (observed_liveness.is_none() && has_fresh_heartbeat && has_recent_activity)
@@ -2813,11 +2812,11 @@ impl DirectorEventDetector {
 /// Codex/Claude workers with unresolved rollouts/transcripts.
 ///
 /// cas-ab80: freshness window is harness-specific via
-/// [`activity_fresh_window`](crate::cli::factory::wedged::activity_fresh_window),
+/// [`activity_fresh_window`](integration::activity_fresh_window),
 /// matching `is-wedged`.
 ///
 /// cas-7e85: also consults
-/// [`transcript_has_in_flight_tool_call`](crate::cli::factory::wedged::transcript_has_in_flight_tool_call)
+/// [`transcript_has_in_flight_tool_call`](integration::transcript_has_in_flight_tool_call)
 /// — the SAME function `cas factory is-wedged` uses — so an outstanding
 /// tool call (e.g. a worker sleeping on a backgrounded `cargo test`) never
 /// confirms a stall here while is-wedged would call the worker Alive.
@@ -2828,22 +2827,22 @@ fn transcript_confirms_stall_for_path(
     transcript_confirms_stall_for_path_with_background(
         transcript_path,
         cli,
-        &crate::cli::factory::wedged::BackgroundProcessState::Unavailable,
+        &integration::BackgroundProcessState::Unavailable,
     )
 }
 
 fn transcript_confirms_stall_for_path_with_background(
     transcript_path: Option<&std::path::Path>,
     cli: cas_mux::SupervisorCli,
-    background_processes: &crate::cli::factory::wedged::BackgroundProcessState,
+    background_processes: &integration::BackgroundProcessState,
 ) -> bool {
     let Some(path) = transcript_path else {
         return false;
     };
-    let window = crate::cli::factory::wedged::activity_fresh_window(cli);
-    let in_flight = crate::cli::factory::wedged::transcript_has_in_flight_tool_call(path, cli);
+    let window = integration::activity_fresh_window(cli);
+    let in_flight = integration::transcript_has_in_flight_tool_call(path, cli);
     transcript_confirms_stall_for_age_with_background(
-        crate::cli::factory::wedged::transcript_mtime_age(path),
+        integration::transcript_mtime_age(path),
         window,
         in_flight,
         background_processes.is_active(),
@@ -2861,7 +2860,7 @@ fn transcript_confirms_stall_for_path_with_background(
 /// - `None` → **do not confirm** (unresolved/missing telemetry is not starvation)
 ///
 /// `fresh_window` must come from
-/// [`activity_fresh_window`](crate::cli::factory::wedged::activity_fresh_window)
+/// [`activity_fresh_window`](integration::activity_fresh_window)
 /// (or the same constants) so director and is-wedged agree.
 #[cfg(test)]
 fn transcript_confirms_stall_for_age(

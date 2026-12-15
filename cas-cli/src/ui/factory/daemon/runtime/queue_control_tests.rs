@@ -5,7 +5,7 @@ use cas_store::wait_budget;
 fn codex_supervisor_rollout_releases_idle_wake_and_keeps_tool_calls_busy() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (busy, synthetic) in [(false, false), (true, false), (false, true), (true, true)] {
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -548,7 +548,7 @@ async fn cas_7b6b_round2_deliver_and_park_use_prepared_inputs_under_c6() {
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("claude-config");
     std::fs::create_dir_all(config.join("teams/provision-test/inboxes")).unwrap();
-    let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[(
+    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[(
         "CLAUDE_CONFIG_DIR",
         config.to_str(),
     )]);
@@ -902,7 +902,7 @@ fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
 /// when it was already reported at 60 s, long before it turned orphan at 24 h.
 #[test]
 fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
-    let _home = crate::test_support::TestEnvGuard::temp_home();
+    let _home = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);

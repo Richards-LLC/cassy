@@ -27,7 +27,7 @@ pub(super) struct EndSessionReceipt {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-enum EndSessionReceiptOutcome {
+pub(crate) enum EndSessionReceiptOutcome {
     Ended,
     CleanedStale,
 }
@@ -85,12 +85,12 @@ pub(super) async fn end_session<R: SessionReadModel>(
     }
     let name = session.clone();
     let outcome =
-        tokio::task::spawn_blocking(move || crate::cli::factory::end_session_by_name(&name)).await;
+        tokio::task::spawn_blocking(move || (state.hooks.end_session)(&name)).await;
     if let Some((auth, context)) = audited.as_ref() {
         let (audit_outcome, detail) = match &outcome {
-            Ok(Ok(crate::cli::factory::EndSessionOutcome::NotFound)) => ("not_found", None),
-            Ok(Ok(crate::cli::factory::EndSessionOutcome::Ended)) => ("ended", None),
-            Ok(Ok(_)) => ("cleaned_stale", None),
+            Ok(Ok(None)) => ("not_found", None),
+            Ok(Ok(Some(EndSessionReceiptOutcome::Ended))) => ("ended", None),
+            Ok(Ok(Some(EndSessionReceiptOutcome::CleanedStale))) => ("cleaned_stale", None),
             Ok(Err(error)) => ("failed", Some(error.to_string())),
             Err(error) => ("failed", Some(error.to_string())),
         };
@@ -107,15 +107,11 @@ pub(super) async fn end_session<R: SessionReadModel>(
         }
     }
     let response = match outcome {
-        Ok(Ok(crate::cli::factory::EndSessionOutcome::NotFound)) => generic_not_found(),
-        Ok(Ok(outcome)) => {
-            let ended = outcome == crate::cli::factory::EndSessionOutcome::Ended;
+        Ok(Ok(None)) => generic_not_found(),
+        Ok(Ok(Some(outcome))) => {
+            let ended = matches!(outcome, EndSessionReceiptOutcome::Ended);
             tracing::info!(session = %session, device = %device, ended, "Commander ended a factory session");
-            Json(EndSessionReceipt {
-                session,
-                outcome: if ended { EndSessionReceiptOutcome::Ended } else { EndSessionReceiptOutcome::CleanedStale },
-            })
-            .into_response()
+            Json(EndSessionReceipt { session, outcome }).into_response()
         }
         Ok(Err(error)) => launch_error(
             StatusCode::INTERNAL_SERVER_ERROR,

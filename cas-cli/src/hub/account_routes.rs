@@ -17,9 +17,9 @@ pub(super) async fn list<R: SessionReadModel>(
     ) {
         return with_cors(unauthorized_for(&error), &headers);
     }
-    let result = tokio::task::spawn_blocking(|| {
+    let result = tokio::task::spawn_blocking(move || {
         let home = dirs::home_dir().context("home unavailable")?;
-        accounts::catalog(&home)
+        accounts::catalog(&home, &state.hooks)
     })
     .await;
     let response = match result {
@@ -58,7 +58,7 @@ pub(super) async fn operate<R: SessionReadModel>(
         ),
         Err(error) => return with_cors(unauthorized_for(&error), &headers),
     };
-    if let Err(error) = op.validate() {
+    if let Err(error) = op.validate(&state.hooks) {
         return with_cors(
             launch_error(
                 StatusCode::BAD_REQUEST,
@@ -88,7 +88,7 @@ pub(super) async fn operate<R: SessionReadModel>(
         )?;
         let outcome = dirs::home_dir()
             .context("home unavailable")
-            .and_then(|home| accounts::apply(&home, &op));
+            .and_then(|home| accounts::apply(&home, &op, &state.hooks));
         let verdict = if outcome.is_ok() { "allowed" } else { "failed" };
         // Report an outcome-audit failure even if disk already changed; the UI
         // refreshes after a refusal and never claims the mutation rolled back.
@@ -142,13 +142,13 @@ pub(super) async fn check_usage<R: SessionReadModel>(
             // Resolve an alias from discovery; never turn browser input into a path.
             let accounts = crate::account_registry::discover_with(provider, &home, false, |_, _| crate::account_registry::LoginState::Unknown)?;
             if let Some(account) = accounts.into_iter().find(|account| format!("{}:{}", provider.name(), account.name) == query.account) {
-                return Ok::<_, anyhow::Error>(Some(crate::cli::limits::check_account_usage(&home, provider, &account.folder)));
+                return Ok::<_, anyhow::Error>(Some((state.hooks.check_usage)(&home, provider, &account.folder)));
             }
         }
         Ok(None)
     }).await;
     let response = match result {
-        Ok(Ok(Some(usage))) => Json(usage).into_response(),
+        Ok(Ok(Some(response))) => response,
         Ok(Ok(None)) => launch_error(StatusCode::NOT_FOUND, "account_missing", "Account not found on this machine. Refresh accounts and try again."),
         _ => launch_error(StatusCode::SERVICE_UNAVAILABLE, "usage_unavailable", "Could not read this account's native usage snapshot. Try again."),
     };

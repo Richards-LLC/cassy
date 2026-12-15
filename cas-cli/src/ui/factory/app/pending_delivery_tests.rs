@@ -15,7 +15,7 @@ fn active_ready_epic(stores: &DirectorStores, task_id: &str) {
 
 #[test]
 fn task_ready_omits_contained_delivery_cas_cc6b() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let output = crate::bounded_process::Command::new("git").current_dir(project.path()).args(args).output().unwrap();
@@ -70,7 +70,7 @@ fn task_ready_omits_contained_delivery_cas_cc6b() {
 }
 
 #[cfg(unix)]
-fn pending_delivery_fixture(env: &mut crate::test_support::TestEnvGuard) -> tempfile::TempDir {
+fn pending_delivery_fixture(env: &mut crate::test_env_guard::TestEnvGuard) -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
 
     let project = tempfile::tempdir().unwrap();
@@ -179,7 +179,7 @@ async fn pending_delivery_is_listed_for_merge_not_staffing() {
     use crate::mcp::CasCore;
     use crate::mcp::tools::{TaskAvailableRequest, TaskListRequest, TaskReadyBlockedRequest};
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = pending_delivery_fixture(&mut env);
     let cas = project.path().join(".cas");
     let core = CasCore::with_daemon(cas.clone(), None, None);
@@ -214,7 +214,7 @@ async fn pending_delivery_is_listed_for_merge_not_staffing() {
 async fn pending_delivery_refuses_spawn_before_provisioning() {
     use crate::mcp::{CasCore, CasService};
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = pending_delivery_fixture(&mut env);
     let cas = project.path().join(".cas");
     let core = CasCore::with_daemon(cas.clone(), None, None);

@@ -1,4 +1,5 @@
 use crate::hooks::handlers::*;
+use crate::hooks::integration;
 
 pub fn add_loop_completion_note(
     cas_root: &std::path::Path,
@@ -507,7 +508,7 @@ pub(crate) fn emit_worker_final_git_state(
     cwd: &std::path::Path,
     session_id: &str,
 ) {
-    use crate::mcp::tools::service::factory_ops::collect_worker_git_status;
+    use crate::hooks::integration::collect_worker_git_status;
     use cas_store::{EventStore, SqliteEventStore};
     use cas_types::{Event, EventEntityType, EventType};
 
@@ -528,7 +529,7 @@ pub(crate) fn emit_worker_final_git_state(
     let summary = format!(
         "checkpoint git-state: {} @ {} [{}] {} ahead:{} behind:{} PR: {}",
         gs.branch,
-        crate::mcp::tools::service::factory_ops::head_sha_for_display(&gs.head_sha),
+        integration::head_sha_for_display(&gs.head_sha),
         dirty_tag,
         pushed_tag,
         gs.ahead,
@@ -739,7 +740,7 @@ mod tests_b3 {
     /// This is a compile-time assertion; if it compiles, the contract holds.
     #[test]
     fn worker_git_status_struct_is_pub_crate_from_factory_ops() {
-        use crate::mcp::tools::service::factory_ops::{WorkerGitStatus, WorkerPrUrl};
+        use crate::hooks::integration::{WorkerGitStatus, WorkerPrUrl};
         // Constructing it proves visibility — no runtime behavior needed.
         let _ = WorkerGitStatus {
             branch: "factory/x".to_string(),

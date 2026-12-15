@@ -2,6 +2,7 @@ use std::path::Path;
 
 use cas_types::{TaskStatus, TaskType};
 
+use super::super::integration::is_pushed_task_delivery;
 use crate::git_evidence::{
     BoundedFetch, KnownUnmergedCount, fetch_parent_branch_result, known_unmerged_factory_commits,
     resolve_ref_commit_sha,
@@ -313,10 +314,7 @@ pub(crate) fn refresh_ci_merge_signal(
             if resolve(&original.factory_branch).as_deref() != Some(&original.factory_tip)
                 || fetch_parent_branch_result(repo_root, &original.factory_branch) != BoundedFetch::Succeeded
                 || resolve(&format!("origin/{}", original.factory_branch)).as_deref() != Some(&original.factory_tip)
-                || crate::mcp::tools::core::task::lifecycle::merge_close::pushed_delivery_tip(
-                    repo_root, task, &original.factory_branch, &original.factory_tip,
-                ).is_err()
-                || !crate::mcp::tools::core::task::lifecycle::merge_close::delivery_tip_belongs_to_task(
+                || !is_pushed_task_delivery(
                     repo_root, task, &original.factory_branch, &original.factory_tip,
                 )
             { return false; }

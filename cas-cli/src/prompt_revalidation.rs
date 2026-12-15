@@ -2,10 +2,25 @@ use cas_types::{Task, TaskStatus};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
 pub(crate) use cas_types::{
     LifecycleEnvelope, parse_lifecycle_envelope,
     parse_verification_dispatch_envelope,
 };
+
+pub(crate) struct Application;
+
+pub(crate) enum DeliveryContent {
+    Present,
+    Dropped,
+    Unknown,
+}
+
+pub(crate) trait PromptRevalidationHooks {
+    fn measured_branch(&self, repo: &Path, task: &Task, assignee: &str) -> String;
+    fn delivery_content(&self, repo: &Path, branch_tip: &str, target_tip: &str) -> DeliveryContent;
+    fn supervisor_prefix(&self) -> &'static str;
+}
 
 const MERGE_ENVELOPE_OPEN: &str = "<cas-merge-request>";
 const MERGE_ENVELOPE_CLOSE: &str = "</cas-merge-request>";
@@ -976,6 +991,14 @@ pub(crate) fn merge_request_branch(
     task: Option<&cas_types::Task>,
     repo_root: Option<&Path>,
 ) -> Option<String> {
+    merge_request_branch_with_hooks(task, repo_root, &Application)
+}
+
+pub(crate) fn merge_request_branch_with_hooks(
+    task: Option<&cas_types::Task>,
+    repo_root: Option<&Path>,
+    hooks: &impl PromptRevalidationHooks,
+) -> Option<String> {
     let task = task?;
     if let Some(parked) = task.deliverables.parked_branch.clone() {
         return Some(parked);
@@ -984,9 +1007,7 @@ pub(crate) fn merge_request_branch(
     let Some(repo_root) = repo_root else {
         return Some(format!("factory/{assignee}"));
     };
-    let branch = crate::mcp::tools::core::task::lifecycle::close_ops::close_measured_factory_branch(
-        repo_root, task, assignee,
-    );
+    let branch = hooks.measured_branch(repo_root, task, assignee);
     // The live-tip resolver reads both the local and the origin ref itself.
     Some(
         branch
@@ -1128,20 +1149,39 @@ pub(crate) fn queued_merge_request_decision(
     task: Option<&Task>,
     envelope: &MergeRequestEnvelope,
 ) -> MergeRequestDecision {
+    queued_merge_request_decision_with_hooks(repo_root, task, envelope, &Application)
+}
+
+pub(crate) fn queued_merge_request_decision_with_hooks(
+    repo_root: &Path,
+    task: Option<&Task>,
+    envelope: &MergeRequestEnvelope,
+    hooks: &impl PromptRevalidationHooks,
+) -> MergeRequestDecision {
     if envelope.source_freshness_unavailable.is_some() {
         return MergeRequestDecision::Unverifiable;
     }
-    let live_branch_tip = merge_request_branch(task, Some(repo_root)).and_then(|branch| {
-        resolve_live_branch_tip(repo_root, &branch, Some(envelope.branch_tip.as_str()))
-    });
+    let live_branch_tip = merge_request_branch_with_hooks(task, Some(repo_root), hooks)
+        .and_then(|branch| {
+            resolve_live_branch_tip(repo_root, &branch, Some(envelope.branch_tip.as_str()))
+        });
     let judged = merge_request_judged_tip(repo_root, live_branch_tip, &envelope.branch_tip);
-    revalidate_merge_request(repo_root, &judged, &envelope.target_branch)
+    revalidate_merge_request_with_hooks(repo_root, &judged, &envelope.target_branch, hooks)
 }
 
 pub(crate) fn revalidate_merge_request(
     repo_path: &Path,
     branch_tip: &str,
     target_branch: &str,
+) -> MergeRequestDecision {
+    revalidate_merge_request_with_hooks(repo_path, branch_tip, target_branch, &Application)
+}
+
+pub(crate) fn revalidate_merge_request_with_hooks(
+    repo_path: &Path,
+    branch_tip: &str,
+    target_branch: &str,
+    hooks: &impl PromptRevalidationHooks,
 ) -> MergeRequestDecision {
     let Some(target_tip) = resolve_target_branch_tip(repo_path, target_branch) else {
         return MergeRequestDecision::Unverifiable;
@@ -1151,25 +1191,12 @@ pub(crate) fn revalidate_merge_request(
         branch_tip,
         &target_tip,
     ) {
-        match crate::mcp::tools::core::task::lifecycle::close_ops::delivery_content_presence_on_target(
-            repo_path,
-            branch_tip,
-            &target_tip,
-        ) {
-            crate::mcp::tools::core::task::lifecycle::close_ops::DeliveryContentPresence::Present { .. } => {
-                MergeRequestDecision::AlreadyIntegrated { target_tip }
-            }
-            crate::mcp::tools::core::task::lifecycle::close_ops::DeliveryContentPresence::Superseded { .. } => {
-                MergeRequestDecision::AlreadyIntegrated { target_tip }
-            }
+        match hooks.delivery_content(repo_path, branch_tip, &target_tip) {
+            DeliveryContent::Present => MergeRequestDecision::AlreadyIntegrated { target_tip },
             // cas-b278: a reachable commit with absent hunks is still pending
             // delivery. Never suppress its supervisor alert as "landed".
-            crate::mcp::tools::core::task::lifecycle::close_ops::DeliveryContentPresence::Dropped { .. } => {
-                MergeRequestDecision::Pending { target_tip }
-            }
-            crate::mcp::tools::core::task::lifecycle::close_ops::DeliveryContentPresence::Unknown { .. } => {
-                MergeRequestDecision::Unverifiable
-            }
+            DeliveryContent::Dropped => MergeRequestDecision::Pending { target_tip },
+            DeliveryContent::Unknown => MergeRequestDecision::Unverifiable,
         }
     } else {
         MergeRequestDecision::Pending { target_tip }
@@ -1226,7 +1253,23 @@ pub(crate) fn merge_request_beyond_landed_anchor_guidance(
     live_tip: &str,
     target_branch: &str,
 ) -> String {
-    let supervisor_prefix = crate::mcp::tools::core::guidance::supervisor_prefix();
+    merge_request_beyond_landed_anchor_guidance_with_hooks(
+        task_id,
+        anchor,
+        live_tip,
+        target_branch,
+        &Application,
+    )
+}
+
+pub(crate) fn merge_request_beyond_landed_anchor_guidance_with_hooks(
+    task_id: &str,
+    anchor: &str,
+    live_tip: &str,
+    target_branch: &str,
+    hooks: &impl PromptRevalidationHooks,
+) -> String {
+    let supervisor_prefix = hooks.supervisor_prefix();
     format!(
         "No merge request was queued: task {task_id}'s delivery anchor {anchor} already \
          landed on {target_branch}, but the pushed factory branch tip {live_tip} is not on \
@@ -1581,17 +1624,3 @@ mod tests;
 
 #[cfg(test)]
 mod cas_3dcb_worker_died_relay_tests;
-
-/// cas-ec74 — the producer half of cas-0147, proved end to end.
-///
-/// cas-0147 fixed the CONSUMER (this module's staleness gate) so a
-/// microsecond of clock drift no longer destroyed a notification. cas-ec74
-/// fixes the PRODUCER so the drift does not exist in the first place: the
-/// store returns the stamp it persisted, and the occurrence is derived from
-/// that return value instead of from a second `Utc::now()`.
-///
-/// These tests drive a real `SqliteTaskStore` rather than fabricated
-/// timestamps, so they fail if either half regresses — a store that stops
-/// returning its persisted stamp, or a gate that goes back to exact equality.
-#[cfg(test)]
-mod cas_ec74_producer_round_trip_tests;

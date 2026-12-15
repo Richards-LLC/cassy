@@ -95,7 +95,7 @@ struct ReadHook {
     #[cfg(test)]
     liveness_panics: bool,
     #[cfg(test)]
-    process_table: Option<fn() -> Box<dyn crate::cli::factory::wedged::ProcessTable>>,
+    process_table: Option<fn() -> Box<dyn cas_runtime::agent_liveness::ProcessTable>>,
 }
 
 /// The [`ReadHook::run`] name of the idle-worker liveness job.
@@ -377,7 +377,7 @@ impl DirectorRefresh {
     #[cfg(test)]
     pub(crate) fn with_process_table(
         mut self,
-        table: fn() -> Box<dyn crate::cli::factory::wedged::ProcessTable>,
+        table: fn() -> Box<dyn cas_runtime::agent_liveness::ProcessTable>,
     ) -> Self {
         self.hook.process_table = Some(table);
         self

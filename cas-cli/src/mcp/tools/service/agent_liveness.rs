@@ -7,13 +7,11 @@ pub use cas_runtime::agent_liveness::{
     agent_process_is_alive_with, evaluate_supervision_liveness, evaluate_supervision_liveness_with,
     has_live_agent_named, is_live_factory_worker,
 };
-pub(crate) use cas_runtime::agent_liveness::{
-    should_keep_worker_pane_with_table, verifier_is_running,
-};
+pub(crate) use cas_runtime::agent_liveness::verifier_is_running;
 // Keep the crate-visible probes available at their original paths.
 #[allow(unused_imports)]
 pub(crate) use cas_runtime::agent_liveness::{
-    agent_process_is_alive_with_table, agent_registration_is_live,
+    agent_process_is_alive_with_table, agent_registration_is_live, should_keep_worker_pane_with_table,
 };
 
 #[cfg(test)]

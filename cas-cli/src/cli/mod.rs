@@ -11,6 +11,8 @@ pub(crate) mod claude;
 mod claude_md;
 pub(crate) mod codex;
 mod codemap_cmd;
+#[cfg(test)]
+pub(crate) mod director_integration_tests;
 pub(crate) mod gates_cmd;
 // Keep cross-layer tests in the gates::registry_tests CI selection.
 #[cfg(test)]
@@ -21,6 +23,7 @@ pub(crate) mod fixy_cmd;
 mod history_cmd;
 mod install_on_publish;
 mod artifact_cmd;
+mod artifact_policy;
 pub use artifact_cmd::render_artifact_line;
 pub(crate) mod hub;
 mod hub_operator;

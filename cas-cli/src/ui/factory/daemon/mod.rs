@@ -457,6 +457,11 @@ mod imports;
 mod process;
 pub mod reexec;
 pub(crate) mod runtime;
+pub(crate) mod services;
+
+const HOOKS: services::DaemonRuntimeHooks = <super::DaemonHost as services::Host>::HOOKS;
+#[cfg(feature = "mcp-proxy")]
+type VioletError = <super::DaemonHost as services::Host>::VioletError;
 
 pub use fork_first::{DaemonInitPhase, ForkFirstResult, fork_first_daemon};
 pub use process::{
@@ -581,7 +586,7 @@ mod tests {
         // feature detection. CI intentionally has no `claude` binary, so pin
         // the capability probe just as cas-pty's PTY argument tests do.
         let _env =
-            crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_EFFORT_SUPPORTED", "1")]);
+            crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_EFFORT_SUPPORTED", "1")]);
         let explicit_spec = WorkerSpec {
             name: Some("effort-worker".to_string()),
             cli: SupervisorCli::Claude,

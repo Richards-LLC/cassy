@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::artifacts::proof::take_published_proof_notes;
 use crate::cloud::syncer::pull::{PullHooks, TaskProofs};
-use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
+use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue};
 use crate::error::CasError;
 use crate::git_evidence::detect_repo_root;
 use crate::mcp::tools::core::task::repo_context::resolve_repo_context;
@@ -16,18 +16,29 @@ use crate::worktree::GitOperations;
 
 struct CliPullHooks;
 
+/// Cloud sync wrapper installing Cassy's task proof, QA receipt and parked-delivery hooks.
+///
+/// Wraps [`cas_cloud::CloudSyncer`] via [`std::ops::Deref`] so instance method calls
+/// (`syncer.is_available()`, `syncer.sync()`, etc.) resolve automatically. Downstream code
+/// referencing associated function paths (such as `CloudSyncer::is_available`) should migrate
+/// to closures (`|syncer| syncer.is_available()`) or `cas_cloud::CloudSyncer::<method>`.
+pub struct CloudSyncer(cas_cloud::CloudSyncer);
+
+impl std::ops::Deref for CloudSyncer {
+    type Target = cas_cloud::CloudSyncer;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 impl CloudSyncer {
     /// Create a syncer for the project that owns the queue.
-    pub fn new(
-        queue: Arc<SyncQueue>,
-        cloud_config: CloudConfig,
-        config: CloudSyncerConfig,
-    ) -> Self {
-        Self::new_with_pull_hooks(queue, cloud_config, config, None, &CliPullHooks)
+    pub fn new(queue: Arc<SyncQueue>, cloud_config: CloudConfig, config: CloudSyncerConfig) -> Self {
+        Self(cas_cloud::CloudSyncer::new_with_pull_hooks(queue, cloud_config, config, None, &CliPullHooks))
     }
 
-    /// Create a syncer whose personal push envelopes are pinned to the same
-    /// project root that owns `queue` and `cloud_config`.
+    /// Pin personal pushes to the project that owns the queue and config.
     pub fn new_for_project(
         queue: Arc<SyncQueue>,
         cloud_config: CloudConfig,
@@ -35,13 +46,13 @@ impl CloudSyncer {
         project_canonical_id: String,
         cas_root: &Path,
     ) -> Self {
-        Self::new_with_pull_hooks(
+        Self(cas_cloud::CloudSyncer::new_with_pull_hooks(
             queue,
             cloud_config,
             config,
             Some((project_canonical_id, cas_root)),
             &CliPullHooks,
-        )
+        ))
     }
 }
 

@@ -282,7 +282,7 @@ mod tests {
         fs::write(target.join("debug/.cargo-lock"), b"").unwrap();
         let mut agent = cas_types::Agent::new("retired-owner".into(), "retired".into());
         agent.pid = Some(i32::MAX as u32);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
         agent.pid_starttime = Some(1);
         agent.status = cas_types::AgentStatus::Shutdown;
         agent
@@ -507,9 +507,9 @@ mod tests {
         );
         let agents = crate::store::open_agent_store(&cas).unwrap();
         agents.register(&supervisor).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(cas.clone(), None, None);
+        let core = integration::CasCore::with_daemon(cas.clone(), None, None);
         core.set_agent_id_for_testing(supervisor.id.clone());
-        let service = crate::mcp::CasService::new(core, None);
+        let service = integration::CasService::new(core, None);
         let request = |force, dry_run| {
             serde_json::json!({"action":"gc_cleanup", "full":true,
             "reclaim_unknown_target": target, "force":force, "dry_run":dry_run})
@@ -579,7 +579,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     async fn legacy_mcp_request(
-        service: &crate::mcp::CasService,
+        service: &integration::CasService,
         target: &Path,
         dry_run: bool,
     ) -> serde_json::Value {
@@ -628,7 +628,7 @@ mod tests {
             fs::read_to_string(cas.join("config.toml")).unwrap()
         );
         fs::write(cas.join("config.toml"), &config).unwrap();
-        let core = crate::mcp::CasCore::with_daemon(cas.clone(), None, None);
+        let core = integration::CasCore::with_daemon(cas.clone(), None, None);
         core.set_agent_id_for_testing("supervisor".into());
         let supervisor = cas_types::Agent::new_with_role(
             "supervisor".into(),
@@ -639,7 +639,7 @@ mod tests {
             .unwrap()
             .register(&supervisor)
             .unwrap();
-        let service = crate::mcp::CasService::new(core, None);
+        let service = integration::CasService::new(core, None);
         let checkout = cas.join("epic-missing-gitdir");
         fs::create_dir_all(&checkout).unwrap();
         fs::write(

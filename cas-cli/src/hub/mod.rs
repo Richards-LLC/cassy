@@ -31,6 +31,7 @@ pub mod open_files;
 pub mod operator_inbox;
 pub mod projects;
 mod runtime;
+mod runtime_hooks;
 pub mod secret_auto_delete;
 mod chunk_assets;
 mod server;
@@ -72,6 +73,8 @@ pub use runtime::{
     HubInstanceLock, HubLockHolder, HubLockOwner, HubProcessRecord, HubRuntimePaths,
     processes_holding_file,
 };
+pub(crate) use runtime_hooks::{HubRuntimeHooks, UsageReading};
+pub(crate) use server::EndSessionReceiptOutcome;
 pub use server::{HubState, router, watch_theme};
 pub(crate) use server::artifact_proxy;
 pub(crate) use server::commander_capture_asset;
@@ -664,6 +667,7 @@ fn hub_restart_command(program: &std::path::Path, bind: &str, port: u16) -> crat
 /// registries never go idle and are never swept.
 #[derive(Clone, Default)]
 pub struct LocalSessionReadModel {
+    hooks: HubRuntimeHooks,
     registries: Arc<std::sync::Mutex<HashMap<std::path::PathBuf, PinnedRegistry>>>,
     /// Last activity per session, read at most once per
     /// [`LAST_ACTIVITY_TTL`] so a device's five-second catalog refresh does
@@ -806,6 +810,10 @@ fn session_cas_root(session: &SessionInfo) -> Option<std::path::PathBuf> {
 }
 
 impl LocalSessionReadModel {
+    pub(crate) fn with_hooks(hooks: HubRuntimeHooks) -> Self {
+        Self { hooks, ..Self::default() }
+    }
+
     /// Project discovered sessions onto the wire shape, holding each listed
     /// project's registry open for the whole pass and until the project stops
     /// being listed.
@@ -814,7 +822,7 @@ impl LocalSessionReadModel {
         sessions
             .iter()
             .map(|session| {
-                let mut projected = hub_session(session);
+                let mut projected = project_session(session, &self.hooks);
                 let cas_root = session_cas_root(session);
                 projected.standby = cas_root.as_deref()
                     .is_some_and(|root| crate::factory_standby::active(root, &session.name));
@@ -885,7 +893,7 @@ impl LocalSessionReadModel {
                 is_running: false,
                 socket_exists: false,
             };
-            let identity = hub_session(&recorded);
+            let identity = project_session(&recorded, &self.hooks);
             let cas_root = session_cas_root(&recorded);
             let project = cas_root.as_deref().and_then(|root| {
                 cloud_project_id(root).or_else(|| {
@@ -1053,7 +1061,7 @@ pub(crate) fn activity_label(source: &str, target: &str) -> String {
 /// registry, the same source the factory TUI counts — because the session file
 /// this metadata is read from carries an empty `workers[]` even for a session
 /// running five of them, which made every session report "0 workers".
-fn hub_session(session: &SessionInfo) -> HubSession {
+fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSession {
     let account = supervisor_account(session);
     let home = dirs::home_dir();
     let selector = account.as_ref().and_then(|account| account.selector.as_deref());
@@ -1063,8 +1071,8 @@ fn hub_session(session: &SessionInfo) -> HubSession {
     });
     let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
     let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
-        .and_then(|(account, home)| session_account::usage(account.cli, home, selector));
-    let agents = session_agent_models(session);
+        .and_then(|(account, home)| session_account::usage(account.cli, home, selector, hooks));
+    let agents = session_agent_models(session, hooks);
     let supervisor = agents.iter().find(|agent| agent.role == "supervisor" && agent.name == session.metadata.supervisor.name);
     let model = supervisor.and_then(|agent| agent.model.clone());
     let effort = supervisor.and_then(|agent| agent.effort.clone());
@@ -1099,7 +1107,7 @@ fn hub_session(session: &SessionInfo) -> HubSession {
         } else {
             DaemonLiveness::Live
         },
-        dormant: !has_live_supervisor(session),
+        dormant: !has_live_supervisor(session, hooks),
         standby: false,
         ended: None,
         dismissed: false,
@@ -1118,7 +1126,12 @@ fn hub_session(session: &SessionInfo) -> HubSession {
     }
 }
 
-pub(crate) fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_model::AgentModel> {
+#[cfg(test)]
+fn hub_session(session: &SessionInfo) -> HubSession {
+    project_session(session, &HubRuntimeHooks::default())
+}
+
+pub(crate) fn session_agent_models(session: &SessionInfo, hooks: &HubRuntimeHooks) -> Vec<crate::agent_model::AgentModel> {
     let agents = session_cas_root(session)
         .and_then(|root| open_agent_store(&root).ok())
         .and_then(|store| store.list(None).ok())
@@ -1127,7 +1140,7 @@ pub(crate) fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_mo
         .filter(|agent| agent.visible_to_factory_session(Some(&session.name))
             && crate::agent_model::metadata_prefix(agent.role).is_some())
         .collect();
-    crate::mcp::tools::service::factory_ops::dedupe_authoritative_agents(agents).0
+    (hooks.authoritative_agents)(agents)
         .iter().map(crate::agent_model::AgentModel::from_agent).collect()
 }
 
@@ -1174,7 +1187,7 @@ fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
 /// pane's harness is responsive. Require the worker_status fresh-heartbeat
 /// band (a surviving process alone is not a reachable conversation), scoped to the
 /// recorded supervisor name.
-fn has_live_supervisor(session: &SessionInfo) -> bool {
+fn has_live_supervisor(session: &SessionInfo, hooks: &HubRuntimeHooks) -> bool {
     let supervisor_name = session.metadata.supervisor.name.trim();
     if supervisor_name.is_empty() {
         return false;
@@ -1192,12 +1205,7 @@ fn has_live_supervisor(session: &SessionInfo) -> bool {
         agent.role == cas_types::AgentRole::Supervisor
             && agent.factory_session.as_deref() == Some(session.name.as_str())
             && agent.name == supervisor_name
-            && crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness_with(
-                agent,
-                false,
-                crate::mcp::tools::service::agent_liveness::WORKER_STALE_SECS,
-            )
-            .is_live()
+            && (hooks.supervisor_live)(agent)
     })
 }
 

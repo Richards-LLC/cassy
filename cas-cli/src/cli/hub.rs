@@ -16,6 +16,7 @@ use crate::hub::{
 };
 
 mod lifecycle;
+mod runtime_hooks;
 mod server;
 #[cfg(test)]
 mod tests;

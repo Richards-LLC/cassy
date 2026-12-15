@@ -1873,6 +1873,10 @@ pub fn lease_duration_secs(cas_root: &Path) -> u32 {
 }
 
 #[cfg(test)]
+#[path = "peer_claims_wire_tests.rs"]
+mod wire_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

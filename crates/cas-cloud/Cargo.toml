@@ -1,0 +1,50 @@
+[package]
+name = "cas-cloud"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Cloud layer for Cassy: sync, coordination, auth, embeddings and task proposals"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Sync fixtures (syncer::memory_fixtures, syncer::task_fixtures and the
+# note-merge checks) for dependent crates' tests; enabled only through their
+# dev-dependencies, never in a release build.
+test-support = ["dep:wiremock"]
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-core = { path = "../cas-core" }
+cas-code = { path = "../cas-code" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+
+anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+flate2 = "1.0"
+fs2 = "0.4"
+hex = "0.4.3"
+hostname = "0.4"
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10.9"
+tempfile = "3.14"
+tracing = "0.1.44"
+ureq = { version = "2.12", features = ["json", "tls"] }
+url = "2.5"
+urlencoding = "2.1"
+uuid = { version = "1.11", features = ["v4"] }
+wiremock = { version = "0.6", optional = true }
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
+wiremock = "0.6"

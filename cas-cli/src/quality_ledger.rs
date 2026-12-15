@@ -1152,7 +1152,7 @@ mod tests {
     #[test]
     fn review_backfill_binds_the_reviewed_cycle_without_recounting_legacy_checks() {
         for cycle_bound in [false,true] {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let tasks = crate::store::open_task_store(&root).unwrap();
@@ -1219,7 +1219,7 @@ mod tests {
     #[test]
     fn backfill_does_not_count_dispatch_markers_as_failed_checks() {
         use cas_store::{RetrievalHitIdentity, RetrievalStore};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("ledger-project");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();

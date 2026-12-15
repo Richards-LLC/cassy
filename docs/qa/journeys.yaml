@@ -4717,8 +4717,8 @@ journeys:
   - cas-cli/src/mcp/daemon.rs
   - cas-cli/src/mcp/daemon/**
   - cas-cli/src/mcp/daemon_tests/tests.rs
-  - cas-cli/src/cloud/sync_lease.rs
-  - cas-cli/src/cloud/syncer/**
+  - crates/cas-cloud/src/sync_lease.rs
+  - crates/cas-cloud/src/syncer/**
   - crates/cas-project/**
   - cas-cli/src/cli/cloud.rs
   - cas-cli/src/cli/cloud/**
@@ -4760,6 +4760,8 @@ journeys:
   - cas-cli/src/worktree/git/**
   - scripts/cas-merge-drivers.py
   - .gitattributes
+  - cas-cli/src/mcp/tools/core/workflow_bindings.rs
+  - cas-cli/src/mcp/tools/core/workflow_bindings/**
   - cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs
   - cas-cli/src/mcp/tools/core/workflow/worktree_ops/**
   - cas-cli/src/cli/factory/worktree_ops.rs
@@ -6855,8 +6857,8 @@ journeys:
   - hub-web/src/styles.css
   - cas-cli/src/agent_model.rs
   - crates/cas-store/src/task_store.rs
-  - cas-cli/src/cloud/syncer/pull.rs
-  - cas-cli/src/cloud/syncer/pull/**
+  - crates/cas-cloud/src/syncer/pull.rs
+  - crates/cas-cloud/src/syncer/pull/**
   - cas-cli/src/supervisor_auto_clear.rs
   - cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs
   - cas-cli/src/ui/factory/daemon/runtime/supervisor_auto_clear_tests.rs
@@ -6864,6 +6866,9 @@ journeys:
   - cas-cli/src/cli/factory/wedged.rs
   - cas-cli/src/mcp/tools/service/worker_liveness.rs
   - cas-cli/src/mcp/tools/service/worker_liveness/tests.rs
+  - crates/cas-runtime/src/worker_process.rs
+  - cas-cli/src/mcp/tools/service/factory_ops/worker_git.rs
+  - cas-cli/src/ops/bridge.rs
   - cas-cli/src/bridge/server/session.rs
   - cas-cli/src/bridge/server/types.rs
   - crates/cas-pty/src/pty.rs

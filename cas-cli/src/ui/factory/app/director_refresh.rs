@@ -27,11 +27,10 @@ use cas_factory::SourceChangesInfo;
 
 use super::delivery_evidence::{CiStatusRequest, StallExternalEvidence, ParkedFactsMap, StallEvidenceRequest};
 use super::{
-    CasDbFingerprint, FactoryApp, PhantomWorkerTarget, SessionEpicFocus, SessionProgressRead,
+    CasDbFingerprint, FactoryApp, Observation, PhantomWorkerTarget, SERVICES, SessionEpicFocus, SessionProgressRead,
     merge_director_data_preserving_git, preferred_epic_focus_from_session_metadata_named,
     stall_session_progress_named, unfiltered_snapshot_from,
 };
-use crate::mcp::tools::service::worker_liveness::Observation;
 use crate::ui::factory::director::{
     DirectorData, DirectorEvent, DirectorStores, Prompt, TranscriptFingerprint,
     transcript_fingerprint,
@@ -119,13 +118,13 @@ enum DirectorLoad {
 impl DirectorRefreshRequest {
     /// Read the store (and git when due). Runs on any thread.
     pub(crate) fn read(&self, stores: Option<&DirectorStores>) -> DirectorRefreshLoad {
-        self.read_with_process_table(stores, &crate::cli::factory::wedged::RealProcessTable)
+        self.read_with_process_table(stores, &cas_runtime::agent_liveness::RealProcessTable)
     }
 
     pub(crate) fn read_with_process_table(
         &self,
         stores: Option<&DirectorStores>,
-        process_table: &dyn crate::cli::factory::wedged::ProcessTable,
+        process_table: &dyn cas_runtime::agent_liveness::ProcessTable,
     ) -> DirectorRefreshLoad {
         let fingerprint = CasDbFingerprint::from_cas_dir(&self.cas_dir);
         let db_changed = self.previous_fingerprint != Some(fingerprint);
@@ -280,7 +279,7 @@ pub(crate) struct DeliveryInputs {
     pub(super) data: anyhow::Result<DirectorData>,
     pub(super) blocks_deps: Vec<cas_types::Dependency>,
     /// Liveness of each idle worker, observed off the loop.
-    pub(super) idle_liveness: HashMap<String, Option<Observation>>,
+    pub(super) idle_liveness: IdleLivenessMap,
     /// Supervisor-stall store facts against the fresh read; `None` when the
     /// read failed (uncertain) or no `SupervisorStalled` event needs them.
     pub(super) facts: Option<ParkedFactsMap>,
@@ -439,7 +438,7 @@ impl DeliveryRequest {
                 .filter(|agent| self.idle_workers.contains(&agent.name) || self.blocked_tasks.iter().any(|id|
                     fresh.ready_tasks.iter().any(|task| task.id == *id
                         && [Some(agent.name.as_str()), Some(agent.id.as_str())].contains(&task.assignee.as_deref()))))
-                .filter(|agent| crate::mcp::tools::core::task::block_hold::worker_has_answered_blocker(
+                .filter(|agent| (SERVICES.answered_blocker)(
                     &self.cas_dir, &agent.id, &self.supervisor,
                 )).map(|agent| agent.name.clone()).collect()).unwrap_or_default(),
             recycling_workers: (!self.recycle_candidates.is_empty())

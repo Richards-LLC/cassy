@@ -55,6 +55,8 @@
 //! - Detach with Ctrl+D keeps daemon running
 
 mod app;
+mod app_services;
+use app_services::CliHost as AppHost;
 pub(crate) use app::{preferred_epic_focus_from_session_metadata_named, session_progress_named};
 pub(crate) use app::provisioning::{provisioner_executable, strip_deleted_suffix};
 pub(crate) use app::provisioning::{
@@ -72,6 +74,8 @@ mod boot;
 mod buffer_backend;
 mod client;
 pub(crate) mod daemon;
+mod daemon_hooks;
+use daemon_hooks::CliHost as DaemonHost;
 mod director;
 #[cfg(test)]
 pub(crate) use director::{run_worker_health_probe, WorkerHealthRequest};
@@ -164,6 +168,8 @@ pub use protocol::{
     WorkChangedFile, WorkChangedFiles, WorkLineCounts, daemon_capabilities, valid_secret_name,
 };
 pub use renderer::{FactoryViewMode, MissionControlFocus};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use session::session_fixtures;
 pub use session::{
     SessionInfo, SessionManager, SessionEndOutcome, create_metadata, daemon_log_path, daemon_trace_log_path,
     generate_session_name, metadata_path, panic_log_path, provisioner_pin_path, session_log_dir,

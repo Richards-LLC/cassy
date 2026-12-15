@@ -10,8 +10,6 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 #[cfg(unix)]
-use std::path::PathBuf;
-#[cfg(unix)]
 static MCP_FRONT_HARNESS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 
 /// Only the backend's validated private parent socket establishes this value.
@@ -98,116 +96,15 @@ pub fn get_parent_of_pid(pid: u32) -> Option<u32> {
     fields.get(1)?.parse().ok()
 }
 
+pub(crate) use cas_runtime::process_liveness::process_commandline;
+#[cfg(unix)]
+pub(crate) use cas_runtime::process_liveness::process_executable;
+#[cfg(target_os = "macos")]
+pub(crate) use cas_runtime::process_liveness::macos_bsd_info;
+
 #[cfg(target_os = "macos")]
 pub fn get_parent_of_pid(pid: u32) -> Option<u32> {
     Some(macos_bsd_info(pid)?.pbi_ppid)
-}
-
-/// libproc's BSD info for `pid`; `None` for a zombie or a reaped process.
-#[cfg(target_os = "macos")]
-pub(crate) fn macos_bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
-    let size = std::mem::size_of::<libc::proc_bsdinfo>();
-    // SAFETY: libproc writes at most the allocated structure and keeps no pointer.
-    let read = unsafe {
-        libc::proc_pidinfo(
-            pid.try_into().ok()?,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            info.as_mut_ptr().cast(),
-            size as libc::c_int,
-        )
-    };
-    if read != size as libc::c_int {
-        return None;
-    }
-    // SAFETY: exact-size success initializes all fields.
-    Some(unsafe { info.assume_init() })
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn process_executable(pid: u32) -> Option<PathBuf> {
-    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn process_executable(pid: u32) -> Option<PathBuf> {
-    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    // SAFETY: proc_pidpath writes at most the supplied buffer size and does
-    // not retain its pointer. The returned byte count bounds every read.
-    let written = unsafe {
-        libc::proc_pidpath(
-            pid.try_into().ok()?,
-            path.as_mut_ptr().cast(),
-            path.len() as u32,
-        )
-    };
-    if written <= 0 {
-        return None;
-    }
-    let bytes = path.get(..written as usize)?;
-    let end = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
-    use std::os::unix::ffi::OsStrExt;
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&bytes[..end])))
-}
-
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-pub(crate) fn process_executable(_pid: u32) -> Option<PathBuf> {
-    None
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn process_commandline(pid: u32) -> Option<Vec<u8>> {
-    std::fs::read(format!("/proc/{pid}/cmdline")).ok()
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn process_commandline(pid: u32) -> Option<Vec<u8>> {
-    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.try_into().ok()?];
-    // SAFETY: sysconf is a read-only query without pointer arguments.
-    let max = usize::try_from(unsafe { libc::sysconf(libc::_SC_ARG_MAX) }).ok()?;
-    let mut raw = vec![0u8; max];
-    let mut size = raw.len();
-    // SAFETY: sysctl writes at most `size` bytes into the allocated buffer.
-    // The MIB and size pointers live through the call and are not retained.
-    if unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            mib.len() as u32,
-            raw.as_mut_ptr().cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    } != 0
-    {
-        return None;
-    }
-    raw.truncate(size);
-    macos_process_argv(&raw).map(<[u8]>::to_vec)
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn macos_process_argv(raw: &[u8]) -> Option<&[u8]> {
-    // KERN_PROCARGS2: argc, executable path, NUL padding, argv, environ.
-    let argc = i32::from_ne_bytes(raw.get(..4)?.try_into().ok()?);
-    if argc <= 0 {
-        return None;
-    }
-    let mut start = 4 + raw.get(4..)?.iter().position(|byte| *byte == 0)?;
-    while raw.get(start) == Some(&0) {
-        start += 1;
-    }
-    let mut end = start;
-    for _ in 0..argc {
-        end += raw.get(end..)?.iter().position(|byte| *byte == 0)? + 1;
-    }
-    raw.get(start..end)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn process_commandline(_pid: u32) -> Option<Vec<u8>> {
-    None
 }
 
 #[cfg(windows)]
@@ -482,23 +379,6 @@ pub fn get_cc_pid_for_hook() -> u32 {
 #[cfg(test)]
 mod tests {
     use crate::agent_id::*;
-
-    #[test]
-    fn macos_procargs_preserves_subcommands_without_the_exec_path_or_environment() {
-        for path in ["/usr/local/bin/cas", "/Application Support/cas"] {
-            let mut raw = 3_i32.to_ne_bytes().to_vec();
-            raw.extend_from_slice(format!("{path}\0\0\0{path}\0hub\0serve\0TOKEN=private\0").as_bytes());
-            let argv = macos_process_argv(&raw).unwrap();
-            assert_eq!(
-                String::from_utf8_lossy(argv).replace('\0', " ").trim_end(),
-                format!("{path} hub serve")
-            );
-            assert!(macos_process_argv(&raw[..4]).is_none());
-            let unterminated = &raw[..raw.len() - b"\0TOKEN=private\0".len()];
-            assert!(macos_process_argv(unterminated).is_none());
-        }
-        assert!(macos_process_argv(&0_i32.to_ne_bytes()).is_none());
-    }
 
     #[test]
     fn test_machine_hash_consistent() {

@@ -19,7 +19,7 @@ use crate::ui::components::Formatter;
 use crate::ui::theme::ActiveTheme;
 
 mod knowledge;
-mod pull_hooks;
+pub(crate) mod pull_hooks;
 mod purge;
 mod queue;
 mod status;

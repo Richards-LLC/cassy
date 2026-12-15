@@ -1,7 +1,7 @@
 //! Tests for the per-(team_id, project_canonical_id) watermark scope on team
 //! pulls (task cas-53d5, EPIC cas-ffc4).
 //!
-//! Before this fix, `CloudSyncer::pull_team` (cas-cli/src/cloud/syncer/pull.rs)
+//! Before this fix, `CloudSyncer::pull_team` (crates/cas-cloud/src/syncer/pull.rs)
 //! stored its pull watermark under `last_team_pull_at_{team_id}` only. A user
 //! working on team T across two projects (P1 and P2) would:
 //!

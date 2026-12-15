@@ -576,7 +576,7 @@ mod tests {
                 run_cli("no");
                 return;
             }
-            let mut env = crate::test_support::TestEnvGuard::temp_home();
+            let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
             let root = crate::store::init_cas_dir(env.home()).unwrap();
             env.set("CAS_ROOT", &root);
             env.set("CAS_SESSION_ID", "cli-owner");

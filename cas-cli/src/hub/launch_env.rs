@@ -458,10 +458,16 @@ pub fn profiles_for_project(
     cli: SupervisorCli,
     cas_root: Option<&Path>,
 ) -> Result<Vec<LaunchProfile>, LaunchError> {
-    let (main_dir, prefix) = match cli {
-        SupervisorCli::Claude => (".claude", ".claude-"),
-        SupervisorCli::Codex => (".codex", ".codex-"),
-        _ => return Ok(Vec::new()),
+    profiles_with_hooks(cli, cas_root, &Default::default())
+}
+
+pub(super) fn profiles_with_hooks(
+    cli: SupervisorCli,
+    cas_root: Option<&Path>,
+    hooks: &super::HubRuntimeHooks,
+) -> Result<Vec<LaunchProfile>, LaunchError> {
+    let Some(provider) = provider(cli) else {
+        return Ok(Vec::new());
     };
     let home = dirs::home_dir().ok_or_else(|| LaunchError::ProbeFailed {
         cli: cli_name(cli),
@@ -477,13 +483,8 @@ pub fn profiles_for_project(
             std::env::var_os(key).and_then(|dir| profile_name_from_dir(cli, &home, Path::new(&dir)))
         })
         .unwrap_or_else(|| "main".into());
-    let layout = crate::cli::account_picker::ProfileLayout {
-        main_dir,
-        named_prefix: prefix,
-        main_name: "main",
-    };
-    let scanned = crate::cli::account_picker::scan_profiles_with(layout, &home, None, |_, _| {
-        crate::cli::account_picker::LoginState::Unknown
+    let scanned = crate::account_registry::discover_with(provider, &home, true, |_, _| {
+        crate::account_registry::LoginState::Unknown
     })
     .map_err(|error| LaunchError::ProbeFailed {
         cli: cli_name(cli),
@@ -534,11 +535,11 @@ pub fn profiles_for_project(
                             SupervisorCli::Claude => "CLAUDE_CONFIG_DIR",
                             _ => "CODEX_HOME",
                         };
-                        set.push((OsString::from(key), p.directory.as_os_str().to_owned()));
+                        set.push((OsString::from(key), p.folder.as_os_str().to_owned()));
                         if cli == SupervisorCli::Claude {
                             set.push((
                                 OsString::from("CLAUDE_SECURESTORAGE_CONFIG_DIR"),
-                                p.directory.as_os_str().to_owned(),
+                                p.folder.as_os_str().to_owned(),
                             ));
                         }
                     }
@@ -558,30 +559,30 @@ pub fn profiles_for_project(
             .map(|handle| handle.join().expect("profile status thread panicked"))
             .collect()
     });
-    if let Some(provider) = provider(cli) {
-        if let Ok(mut accounts) = crate::account_registry::collect_for(provider, &home, true) {
-            // The service's login-shell binary/path above is authoritative for
-            // Codex too; a missing bare CLI on a service PATH is not logout.
-            for account in &mut accounts {
-                if let Some(row) = rows.iter().find(|row| row.name == account.name) {
-                    if row.logged_in && !account.flags.stale_login {
-                        account.login_state = crate::account_registry::LoginState::LoggedIn;
-                    }
+    if let Ok(mut accounts) = crate::account_registry::collect_for(provider, &home, true) {
+        // The service's login-shell binary/path above is authoritative for
+        // Codex too; a missing bare CLI on a service PATH is not logout.
+        for account in &mut accounts {
+            if let Some(row) = rows.iter().find(|row| row.name == account.name) {
+                if row.logged_in && !account.flags.stale_login {
+                    account.login_state = crate::account_registry::LoginState::LoggedIn;
                 }
             }
-            mark_recommendation(
-                &mut rows,
-                &accounts,
-                provider,
-                chrono::Utc::now(),
-                &crate::account_selection::load_policy(cas_root),
-            );
         }
+        mark_recommendation(
+            hooks,
+            &mut rows,
+            &accounts,
+            provider,
+            chrono::Utc::now(),
+            &crate::account_selection::load_policy(cas_root),
+        );
     }
     Ok(rows)
 }
 
 fn mark_recommendation(
+    hooks: &super::HubRuntimeHooks,
     rows: &mut [LaunchProfile],
     accounts: &[crate::account_registry::Account],
     provider: crate::accounts::Provider,
@@ -591,7 +592,7 @@ fn mark_recommendation(
     let selection = crate::account_selection::recommend(accounts, provider, now, policy);
     for row in rows {
         row.usage = accounts.iter().find(|account| account.name == row.name)
-            .and_then(|account| crate::cli::limits::summarize_account_at(account, now));
+            .and_then(|account| (hooks.summarize_account)(account, now));
         if let Some(account) = accounts.iter().find(|account| account.name == row.name) {
             row.windows = account.windows.clone();
             row.usage_observed_at = account.usage_observed_at;
@@ -854,9 +855,9 @@ mod tests {
         crate::test_paths::warm_stub(&client, "#!/bin/sh\nprintf '%s' '{\"loggedIn\":false}'\n");
         env.set("CAS_TEST_CLAUDE_BIN", &client);
         // The retired-main premise needs confirmed logout even on macOS.
-        assert_eq!(
-            crate::cli::claude::probe_login_state("main", &h.join(".claude")),
-            crate::account_registry::LoginState::LoggedOut
+        assert!(
+            !probe_login(SupervisorCli::Claude, &client, &[], &["CLAUDE_CONFIG_DIR".into()])
+                .unwrap()
         );
         for (provider, cli, key) in [
             (crate::accounts::Provider::Claude, SupervisorCli::Claude, "CLAUDE_CONFIG_DIR"),
@@ -934,7 +935,7 @@ mod tests {
             let account = accounts.iter().find(|account| account.name == "chosen").unwrap();
             assert_eq!(account.plan.as_deref(), Some("pro"), "retain native rollout plan metadata");
             assert!(account.email.is_none() && account.identity.is_none(), "secret-only identity stays unknown");
-            let catalog = serde_json::to_value(crate::hub::accounts::catalog(&home).unwrap()).unwrap();
+            let catalog = serde_json::to_value(crate::hub::accounts::catalog(&home, &Default::default()).unwrap()).unwrap();
             let displayed = catalog["accounts"].as_array().unwrap().iter().find(|row| row["key"] == "codex:chosen").unwrap();
             assert_eq!(displayed["display_name"], "chosen", "Accounts must retain the alias when credential-free Codex identity is unknown");
             assert_eq!(displayed["location"], format!("~/{}chosen", Provider::Codex.prefix()), "Accounts say where a profile lives, home-relative only");
@@ -1026,8 +1027,8 @@ mod tests {
             accounts[0].usage_observed_at = Some("2026-10-27T09:00:00Z".parse().unwrap());
             if provider == crate::accounts::Provider::Claude { accounts[0].windows.push(crate::account_registry::UsageWindow { name: "extra usage".into(), used_percent: None, resets_at: None }); }
             let mut rows = vec![LaunchProfile { name: "chosen".into(), logged_in: true, is_default: false, recommendation: None, usage: None, windows: Vec::new(), usage_observed_at: None, usage_source: None, usage_last_read_at: None, exclusion: None }];
-            mark_recommendation(&mut rows, &accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
-            assert_eq!(rows[0].recommendation.as_deref(), Some(format!("{}, 41% left", crate::cli::limits::format_reset(Some("2026-10-27T18:00:00Z".parse().unwrap()), "2026-10-27T12:00:00Z".parse().unwrap())).as_str()), "{cli:?}");
+            mark_recommendation(&Default::default(), &mut rows, &accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
+            assert_eq!(rows[0].recommendation.as_deref(), Some("resets Tue 2:00 PM ET (in 6h), 41% left"), "{cli:?}");
             assert_eq!(rows[0].windows, accounts[0].windows);
             assert_eq!(rows[0].usage_observed_at, accounts[0].usage_observed_at);
             for name in ["5h", "weekly"] {
@@ -1050,18 +1051,18 @@ mod tests {
             duplicate.flags.duplicate_of = Some(idle_accounts[0].folder.clone());
             idle_accounts.extend([later, duplicate]);
             rows.extend(["later", "duplicate"].map(|name| LaunchProfile { name: name.into(), logged_in: true, is_default: false, recommendation: None, usage: None, windows: Vec::new(), usage_observed_at: None, usage_source: None, usage_last_read_at: None, exclusion: None }));
-            mark_recommendation(&mut rows, &idle_accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
-            assert_eq!(rows[0].recommendation.as_deref(), Some(format!("{}, 90% left", crate::cli::limits::format_reset(Some("2026-10-27T18:00:00Z".parse().unwrap()), "2026-10-27T12:00:00Z".parse().unwrap())).as_str()));
-            assert_eq!(rows[1].exclusion.as_deref(), Some(format!("resets later than chosen; {}", crate::cli::limits::format_reset(Some("2026-10-30T00:00:00Z".parse().unwrap()), "2026-10-27T12:00:00Z".parse().unwrap())).as_str()));
+            mark_recommendation(&Default::default(), &mut rows, &idle_accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
+            assert_eq!(rows[0].recommendation.as_deref(), Some("resets Tue 2:00 PM ET (in 6h), 90% left"));
+            assert_eq!(rows[1].exclusion.as_deref(), Some("resets later than chosen; resets Thu Oct 29 8:00 PM ET (in 2d 12h)"));
             assert_eq!(rows[2].exclusion.as_deref(), Some("duplicate of chosen"));
             assert!(rows[1].logged_in && rows[2].logged_in, "exclusions stay manually selectable");
             let mut unknown_reset_accounts = accounts.clone();
             unknown_reset_accounts[0].windows[1].resets_at = None;
             unknown_reset_accounts.push(crate::account_selection::tests::row(provider, "later", 60, 70.0, 20.0));
-            mark_recommendation(&mut rows, &unknown_reset_accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
+            mark_recommendation(&Default::default(), &mut rows, &unknown_reset_accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
             assert_eq!(rows[0].exclusion.as_deref(), Some("weekly reset unknown; known resets first"));
             unknown_reset_accounts[1].flags.disabled = true;
-            mark_recommendation(&mut rows, &unknown_reset_accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
+            mark_recommendation(&Default::default(), &mut rows, &unknown_reset_accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
             assert_eq!(rows[0].recommendation.as_deref(), Some("weekly reset unknown, 41% left"));
 
             assert_eq!(choose_profile_name(Some("other"), None, Some("chosen")), "other");
@@ -1073,6 +1074,7 @@ mod tests {
             )
             .unwrap();
             mark_recommendation(
+                &Default::default(),
                 &mut rows,
                 &accounts,
                 provider,

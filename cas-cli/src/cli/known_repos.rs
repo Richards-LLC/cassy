@@ -464,7 +464,7 @@ fn execute_seed(scan_home: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     #[test]
     fn prune_invalid_reports_then_removes_container_and_archive_rows() {

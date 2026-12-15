@@ -747,7 +747,7 @@ impl GhCiTransport {
     }
 
     fn merge_queue_listing(&self, fresh: bool) -> Result<Vec<MergeQueuePullRequest>, CiWatchError> {
-        let repo = crate::cli::integrate::github::RepoRef::from_owner_slash_repo(&self.repo)
+        let repo = cas_runtime::git_evidence::RepoRef::from_owner_slash_repo(&self.repo)
             .ok_or_else(|| {
                 CiWatchError::Unavailable(
                     "invalid GitHub repository for merge-queue watcher".to_string(),
@@ -1152,7 +1152,7 @@ impl CiTransport for GhCiTransport {
         &self,
         branches: &[&str],
     ) -> Result<BTreeMap<String, Vec<DeliveryPullRequest>>, CiWatchError> {
-        let repo = crate::cli::integrate::github::RepoRef::from_owner_slash_repo(&self.repo)
+        let repo = cas_runtime::git_evidence::RepoRef::from_owner_slash_repo(&self.repo)
             .ok_or_else(|| CiWatchError::Unavailable("invalid GitHub repository for the delivery PR lookup".to_string()))?;
         let mut found = BTreeMap::new();
         for chunk in branches.chunks(DELIVERY_PR_BATCH) {

@@ -109,7 +109,7 @@ pub(crate) async fn diagnose_disconnect(
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
-    if crate::mcp::daemon::pid_matches_fingerprint(identity.pid, identity.pid_starttime) {
+    if cas_runtime::process_liveness::pid_matches_fingerprint(identity.pid, identity.pid_starttime) {
         DaemonDeathDiagnostic {
             cause: DaemonDeathCause::TransportLost,
             next_action: "The daemon process is still alive with the expected process-start \
@@ -122,7 +122,7 @@ pub(crate) async fn diagnose_disconnect(
 }
 
 fn identity_for(session: impl Into<String>, pid: u32) -> Option<DaemonIdentity> {
-    crate::mcp::daemon::read_pid_starttime(pid).map(|pid_starttime| DaemonIdentity {
+    cas_runtime::process_liveness::read_pid_starttime(pid).map(|pid_starttime| DaemonIdentity {
         session: session.into(),
         pid,
         pid_starttime,
@@ -230,7 +230,7 @@ impl Drop for ForkedDaemonReaper {
 
 #[cfg(target_os = "linux")]
 fn process_is_live_non_zombie(identity: &DaemonIdentity) -> bool {
-    if !crate::mcp::daemon::pid_matches_fingerprint(
+    if !cas_runtime::process_liveness::pid_matches_fingerprint(
         identity.pid,
         identity.pid_starttime,
     ) {

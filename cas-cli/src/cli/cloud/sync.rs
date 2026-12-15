@@ -783,7 +783,7 @@ fn ensure_team_project_registration_with_output(
         return Ok(());
     };
 
-    // Same resolver the team push uses (`cloud/syncer/team_push.rs`), so the
+    // Same resolver the team push uses (`crates/cas-cloud/src/syncer/team_push.rs`), so the
     // bucket we register is exactly the bucket rows are pushed into.
     let canonical_id = crate::cloud::resolve_canonical_id_for_sync(cas_root).map_err(|error| {
         anyhow::anyhow!(

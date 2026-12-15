@@ -1372,6 +1372,8 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/", "close gate"),
     ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
     ("cas-cli/src/mcp/tools/core/task/lifecycle/merge_close/", "merge gate"),
+    ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", "merge gate"),
+    ("cas-cli/src/mcp/tools/core/workflow_bindings/", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow/worktree_ops/", "merge gate"),
 ];
@@ -1752,6 +1754,8 @@ mod tests {
             ("mcp/tools/core/task/lifecycle/close_ops/close_context.rs", Some("close gate")),
             ("mcp/tools/core/task/lifecycle/merge_close.rs", Some("merge gate")),
             ("mcp/tools/core/task/lifecycle/merge_close/receipt.rs", Some("merge gate")),
+            ("mcp/tools/core/workflow_bindings.rs", Some("merge gate")),
+            ("mcp/tools/core/workflow_bindings/verifier_socket.rs", Some("merge gate")),
             ("mcp/tools/core/workflow/worktree_ops.rs", Some("merge gate")),
             ("mcp/tools/core/workflow/worktree_ops/merge_attempt.rs", Some("merge gate")),
             ("mcp/tools/core/workflow/worktree_ops_extra/merge.rs", None),

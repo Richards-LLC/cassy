@@ -267,7 +267,7 @@ pub(super) mod worker_attention_tests {
             AgentSummary, DirectorData, DirectorEvent, DirectorEventDetector,
         };
         let _env =
-            crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "ct2-idle")]);
+            crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "ct2-idle")]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         register_supervisor(&cas_dir, "ct2-idle");
@@ -365,7 +365,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "idle-factory");
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -423,7 +423,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn ct2_p2_stall_episodes_relay_once_per_worker_task_cas_3e412() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "ct2-stall")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "ct2-stall")]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         register_supervisor(&cas_dir, "ct2-stall");
@@ -454,7 +454,7 @@ pub(super) mod worker_attention_tests {
         use cas_types::{NoDeliveryCloseIntent, Task, TaskStatus, Verification, VerificationProvenance, VerificationStatus};
 
         let session = "artifact-close";
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", session)]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", session)]);
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         register_supervisor(&root, session);
@@ -630,7 +630,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn gh_1163_delivery_stall_relays_coalesce_concurrent_messages_for_one_worker() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "worker-attention-test",
         )]);
@@ -706,7 +706,7 @@ pub(super) mod worker_attention_tests {
     /// it as a blocker (Daemon-stamped cas-blocker envelope), not as routine.
     #[test]
     fn ready_merge_wakes_the_supervisor_as_a_blocker_cas_207e() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "ready-work-blocker-test",
         )]);
@@ -758,7 +758,7 @@ pub(super) mod worker_attention_tests {
     #[test]
     fn sweep_recovers_daemon_repeat_notice_once_gh2373() {
         use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType, WorkTarget};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "repeat-review-sweep");
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -813,7 +813,7 @@ pub(super) mod worker_attention_tests {
     #[test]
     fn an_expired_verification_dispatch_wakes_the_supervisor_once_gh1302() {
         use super::super::queue_and_events::SupervisorWakeClass;
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "dispatch-expiry-test",
         )]);
@@ -867,7 +867,7 @@ pub(super) mod worker_attention_tests {
     /// each expiry relay names whether no progress or the ceiling stopped it.
     #[test]
     fn a_progressing_verifier_keeps_its_dispatch_until_the_hard_cap_cas_d4b7() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
             ("CAS_FACTORY_SESSION", "dispatch-progress-test"),
             ("CAS_FACTORY_DISABLE_TARGET_SEED", "1"),
         ]);
@@ -954,7 +954,7 @@ pub(super) mod worker_attention_tests {
     /// oldest twenty forever.
     #[test]
     fn expired_dispatches_past_one_sweeps_cap_are_reached_on_the_next_sweep() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "dispatch-burst-test",
         )]);
@@ -1005,7 +1005,7 @@ pub(super) mod worker_attention_tests {
     /// not page the operator again.
     #[test]
     fn an_operator_flagged_idle_page_reaches_the_operator_once_per_episode_gh1302() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "idle-page-test",
         )]);
@@ -1036,7 +1036,7 @@ pub(super) mod worker_attention_tests {
     /// must see the relay's task and retire it once the task is terminal.
     #[test]
     fn cas_58aa_task_scoped_attention_relay_expires_when_its_task_closed() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-2201")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-2201")]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         register_supervisor(&cas_dir, "relay-2201");
@@ -1066,7 +1066,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn taskless_idle_and_escalated_stall_use_durable_wake_relay() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "worker-attention-test",
         )]);
@@ -1136,7 +1136,7 @@ pub(super) mod worker_attention_tests {
     /// replay of the same group stays one wake.
     #[test]
     fn simultaneous_worker_deaths_wake_the_supervisor_once_cas_2ffe() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "correlated-deaths-test",
         )]);
@@ -1184,7 +1184,7 @@ pub(super) mod worker_attention_tests {
     async fn ct2_p2_died_together_folds() {
         use crate::mcp::tools::service::orphan_recovery::recover_worker_deferring_relay;
         use super::super::queue_and_events::{DeferredWorkerDeath, ObservedWorkerExit};
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "provision-test",
         )]);
@@ -1324,7 +1324,7 @@ pub(super) mod worker_attention_tests {
             death_incident_key, recover_worker_deferring_relay,
         };
         use cas_store::SupervisorQueueStore;
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "provision-test",
         )]);
@@ -1428,7 +1428,7 @@ pub(super) mod worker_attention_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn the_death_sweep_reports_giving_up_once_cas_ff42() {
         use cas_store::SupervisorQueueStore;
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "provision-test",
         )]);
@@ -1477,7 +1477,7 @@ pub(super) mod worker_attention_tests {
     /// cas-26c8 review L: pin the folded relay's L2 signal on the normal path.
     #[test]
     fn folded_relay_reports_its_prompt_enqueued_cas_26c8() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "folded-signal",
         )]);
@@ -1606,7 +1606,7 @@ pub(super) mod worker_attention_tests {
     async fn a_live_director_is_prompted_with_its_fold_copy_cas_ff42() {
         use crate::mcp::tools::service::orphan_recovery::recover_worker_deferring_relay;
         use super::super::queue_and_events::{DeferredWorkerDeath, ObservedWorkerExit};
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "provision-test",
         )]);
@@ -1675,7 +1675,7 @@ pub(super) mod worker_attention_tests {
     /// approve/deny commands. Repeat scans replay it idempotently.
     #[test]
     fn a_pending_leader_approval_wakes_the_supervisor_once_cas_4143() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "approval-pending-test",
         )]);
@@ -1716,7 +1716,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn lifecycle_recovery_stalled_close_uses_registered_recipient_harness() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
             ("CAS_FACTORY_SESSION", "recovery-matrix"),
             ("CAS_FACTORY_SUPERVISOR_CLI", "opencode"),
             ("CAS_FACTORY_WORKER_CLI", "codex"),
@@ -1856,7 +1856,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn lifecycle_recovery_missing_and_shutdown_recipient_route_to_operator() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
             ("CAS_FACTORY_SESSION", "recovery-unknown"),
             ("CAS_FACTORY_SUPERVISOR_CLI", "codex"),
         ]);
@@ -1910,7 +1910,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn merged_close_blocked_supervisor_stall_relays_once_without_repeat_merge_demand() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "merged-close-blocked-test",
         )]);
@@ -1972,7 +1972,7 @@ pub(super) mod worker_attention_tests {
     #[test]
     fn cas_f439_close_notices_dedupe_each_delivery_across_queue_changes() {
         use crate::ui::factory::director::{DirectorEvent, MergedCloseBlockedTask, SupervisorActionableState};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "contained-close-test");
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -2013,7 +2013,7 @@ pub(super) mod worker_attention_tests {
     /// instead, on the one channel that does reach an idle pane.
     #[test]
     fn the_supervisor_unread_relay_is_wake_shaped_and_fires_once_per_backlog_head() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "supervisor-unread-test",
         )]);
@@ -2062,7 +2062,7 @@ pub(super) mod worker_attention_tests {
 
     #[tokio::test]
     async fn late_listed_merge_queue_run_still_returns_task_for_repair_cas_738f() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "late-queue-run");
         let cas_dir = crate::store::init_cas_dir(env.home()).unwrap();
         register_supervisor(&cas_dir, "late-queue-run");
@@ -2106,7 +2106,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn merge_queue_ejection_after_repeat_rejection_returns_worker_cas_09b9() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "repeat-review-ejection");
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         register_supervisor(&root, "repeat-review-ejection");
@@ -2139,7 +2139,7 @@ pub(super) mod worker_attention_tests {
     /// but a retired owner never read it. The same relay now relaunches it.
     #[test]
     fn merge_queue_ejection_relaunches_a_retired_owner_cas_1909() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "retired-owner-ejection");
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         register_supervisor(&root, "retired-owner-ejection");
@@ -2169,7 +2169,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn merge_queue_ejection_relays_to_supervisor_and_worker_once_and_notes_task() {
-        let mut env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_FACTORY_SESSION",
             "merge-queue-ejection-test",
         )]);
@@ -2313,7 +2313,7 @@ pub(super) mod worker_attention_tests {
     /// cycle, so the task returns Open instead of paging the operator.
     #[test]
     fn manual_repair_old_run_is_seen_and_the_next_failure_is_cycle_one_cas_f2ea() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "manual-repair")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "manual-repair")]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         register_supervisor(&cas_dir, "manual-repair");
@@ -2341,7 +2341,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn cas_160f_unregistered_or_sessionless_worker_cannot_wake_ambient_supervisor() {
-        let mut env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "local-watcher")]);
+        let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "local-watcher")]);
         for sessionless in [false, true] {
             let temp = tempfile::TempDir::new().unwrap();
             let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -2386,7 +2386,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn pr_lane_failure_only_wakes_the_local_worker_owner_cas_6aa7() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
         for local_worker in [false, true] {
             let (_temp, cas_dir) = delivery_relay_fixture(local_worker);
             let failure = crate::ui::factory::daemon::runtime::ci_watch::PrLaneFailure {
@@ -2424,7 +2424,7 @@ pub(super) mod worker_attention_tests {
     /// retired owner is relaunched under its own name first.
     #[test]
     fn red_pr_lane_returns_the_task_to_a_live_or_retired_owner_cas_1909() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
         for retired in [false, true] {
             let (_temp, cas_dir) = delivery_relay_fixture(false);
             let mut worker = Agent::new_with_role("owner-id".into(), "delivery-worker".into(), AgentRole::Worker);
@@ -2484,7 +2484,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn merged_delivery_only_wakes_the_local_worker_and_records_once_cas_6aa7() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
         for local_worker in [false, true] {
             let (_temp, cas_dir) = delivery_relay_fixture(local_worker);
             let task_store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -2567,7 +2567,7 @@ pub(super) mod worker_attention_tests {
 
     #[test]
     fn delivery_merge_timeout_only_wakes_the_local_worker_owner_cas_6aa7() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
         for local_worker in [false, true] {
             let (_temp, cas_dir) = delivery_relay_fixture(local_worker);
             let task_store = crate::store::open_task_store_cached(&cas_dir).unwrap();
@@ -2603,7 +2603,7 @@ pub(super) mod worker_attention_tests {
     /// decoded must not stop a live merged delivery's escalation.
     #[test]
     fn delivery_merge_timeout_scan_never_reads_terminal_tasks_cas_1d2a() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);
         let (_temp, cas_dir) = delivery_relay_fixture(true);
         let task_store = crate::store::open_task_store_cached(&cas_dir).unwrap();
         let mut live = cas_types::Task::new("cas-1d2a-live".into(), "delivery".into());
@@ -2636,7 +2636,7 @@ mod communication_summary_tests {
         use std::io::Read;
         use std::os::unix::net::UnixStream;
         for owned in [true, false] {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let repo = project.path();
         let outside = tempfile::tempdir().unwrap();
@@ -2816,7 +2816,7 @@ done
 
     #[tokio::test]
     async fn idle_control_ticks_adopt_staged_cleanup_cas_70a2() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
         let agents = crate::store::open_agent_store(&root).unwrap();
@@ -2841,7 +2841,7 @@ done
 
     #[tokio::test]
     async fn factory_teardown_queues_the_supervisors_cloud_shutdown_cas_e14c() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
         let mut config = crate::cloud::CloudConfig::default();
@@ -2875,7 +2875,7 @@ done
     #[tokio::test]
     async fn held_cleanup_cannot_hold_daemon_exit_past_budget_cas_af63() {
         use crate::ui::factory::app::render_and_ops::epic_workers::{WorkerCleanupJob, CrashCleanupOutcome};
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
         let mut daemon = super::super::provisioning_tests::daemon(&root);

@@ -927,7 +927,7 @@ mod tests {
     async fn accepted_proposal_starts_in_its_target_and_foreign_rows_stay_fenced_cas_8a252() {
         // CI has none of these; clear them so a local run cannot pass on an
         // ambient session (CAS_SESSION_ID auto-registers a caller).
-        let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
             ("CAS_SESSION_ID", None),
             ("CAS_AGENT_NAME", None),
             ("CAS_AGENT_ROLE", None),

@@ -2,4 +2,7 @@
 //! (fleet-operations brief, cas-9886). Each operation is one function both
 //! surfaces call, so they share preconditions, effects and audit semantics.
 
+pub(crate) mod bridge;
 pub(crate) mod fleet;
+mod routing_hooks;
+mod workflow_hooks;

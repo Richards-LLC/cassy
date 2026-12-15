@@ -37,7 +37,7 @@ fn spec(name: &str, command: &str, cwd: &Path, shared: bool) -> ServerSpec {
 
 fn wait_until_gone(pid: u32) -> bool {
     for _ in 0..80 {
-        if !crate::mcp::daemon::pid_alive(pid) {
+        if !process_liveness::pid_alive(pid) {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -167,8 +167,8 @@ fn server_stop_reaps_script_wrapped_cas_factory_descendants() {
          session/group (workload pgid {workload_group} sid {workload_session}; \
          registry pgid {registry_group} sid {registry_session})"
     );
-    assert!(crate::mcp::daemon::pid_alive(record.pid));
-    assert!(crate::mcp::daemon::pid_alive(workload_pid));
+    assert!(process_liveness::pid_alive(record.pid));
+    assert!(process_liveness::pid_alive(workload_pid));
 
     let outcome = stop(&cas_root, &record).unwrap();
     assert!(matches!(outcome, StopOutcome::Stopped { .. }));
@@ -381,7 +381,7 @@ fn refresh_marks_dead_pids_dead_and_never_resurrects_them() {
     // stay terminal — this is the resurrection the issue forbids.
     let mut resurrected = refreshed[0].clone();
     resurrected.pid = std::process::id();
-    resurrected.pid_starttime = crate::mcp::daemon::read_pid_starttime(std::process::id());
+    resurrected.pid_starttime = process_liveness::read_pid_starttime(std::process::id());
     write_record(&cas_root, &resurrected).unwrap();
 
     let again = refresh(&cas_root).unwrap();
@@ -414,7 +414,7 @@ fn stop_refuses_to_signal_a_reused_pid() {
         StopOutcome::RefusedUnverified(ServerLiveness::Replaced)
     );
     // Still here — the assertion below only runs because we were not killed.
-    assert!(crate::mcp::daemon::pid_alive(std::process::id()));
+    assert!(process_liveness::pid_alive(std::process::id()));
 
     let after = find(&cas_root, &record.id).unwrap().unwrap();
     assert_eq!(after.state, ServerState::Dead);

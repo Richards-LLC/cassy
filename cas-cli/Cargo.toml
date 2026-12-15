@@ -74,6 +74,9 @@ cas-runtime = { path = "../crates/cas-runtime" }
 # Project layer: stores, migrations, sync, search, history, knowledge and memory.
 cas-project = { path = "../crates/cas-project" }
 
+# Cloud layer: sync, coordination, auth, embeddings and task proposals.
+cas-cloud = { path = "../crates/cas-cloud" }
+
 # CLI Framework
 clap = { version = "4.5", features = ["derive", "env", "string", "wrap_help"] }
 
@@ -258,6 +261,7 @@ cas-tui-test = { path = "../crates/cas-tui-test" }
 # Test hooks and hermetic gates inside the runtime crate.
 cas-runtime = { path = "../crates/cas-runtime", features = ["test-support"] }
 cas-project = { path = "../crates/cas-project", features = ["test-support"] }
+cas-cloud = { path = "../crates/cas-cloud", features = ["test-support"] }
 
 # Snapshot testing
 insta = { version = "1.42", features = ["yaml", "json", "redactions"] }

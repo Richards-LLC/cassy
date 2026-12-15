@@ -52,6 +52,7 @@ mod artifact_views;
 mod device_auth;
 mod launch;
 mod operations;
+pub(crate) use operations::EndSessionReceiptOutcome;
 
 #[cfg(test)]
 mod machine_protocol_tests;
@@ -83,6 +84,7 @@ struct PublicationState {
 
 #[derive(Clone)]
 pub struct HubState<R: SessionReadModel> {
+    hooks: super::HubRuntimeHooks,
     catalog: SessionCatalog<R>,
     authorizer: Arc<dyn HubAuthorizer>,
     machine: MachineIdentity,
@@ -118,7 +120,19 @@ impl<R: SessionReadModel> HubState<R> {
         connector: DaemonConnector,
         events: MachineEventBus,
     ) -> Self {
+        Self::new_with_hooks(catalog, authorizer, machine, connector, events, Default::default())
+    }
+
+    pub(crate) fn new_with_hooks(
+        catalog: SessionCatalog<R>,
+        authorizer: Arc<dyn HubAuthorizer>,
+        machine: MachineIdentity,
+        connector: DaemonConnector,
+        events: MachineEventBus,
+        hooks: super::HubRuntimeHooks,
+    ) -> Self {
         Self {
+            hooks,
             catalog,
             authorizer,
             machine,
@@ -1091,8 +1105,7 @@ async fn sessions<R: SessionReadModel>(
             with_cors(
             Json(SessionsResponse {
                 schema_version: super::HUB_SCHEMA_VERSION,
-                freshness_threshold_secs:
-                    crate::mcp::tools::service::agent_liveness::WORKER_STALE_SECS,
+                freshness_threshold_secs: state.hooks.worker_stale_secs,
                 stopped_sessions,
                 sessions,
             })
@@ -1346,7 +1359,7 @@ async fn quality<R: SessionReadModel>(
         let session = crate::bridge::server::session::resolve_session_by_name(&session)?;
         let root =
             crate::bridge::server::session::cas_root_for_session_with_fallback(&session, None)?;
-        crate::cli::ledger::quality_reports(&root, 5)
+        (state.hooks.quality_reports)(&root, 5)
     })
     .await
     {

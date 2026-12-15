@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn qa_critical_path_requires_one_remaining_scoped_lane_and_eligible_idle_worker() {
         use cas_store::TaskStore;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let cas_dir = crate::store::init_cas_dir(project.path()).unwrap();
         crate::config::Config::default().save(&cas_dir).unwrap();

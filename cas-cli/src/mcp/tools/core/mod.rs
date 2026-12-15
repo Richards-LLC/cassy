@@ -15,5 +15,6 @@ mod system;
 pub(crate) mod task;
 mod task_extensions;
 pub(crate) mod workflow;
+mod workflow_bindings;
 
 // truncate_str is defined in the parent module (tools/mod.rs) and re-exported via imports.rs

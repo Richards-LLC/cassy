@@ -34,6 +34,19 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
+/// Host decisions used by proof and retention. The visibility predicate is
+/// created once per lookup so every task sees the same project snapshot.
+pub(crate) trait ArtifactPolicy {
+    fn visible_tasks(&self, root: &Path) -> impl Fn(&cas_types::Task) -> bool;
+    fn evidence_dir(&self, root: &Path, task: &cas_types::Task) -> anyhow::Result<PathBuf>;
+    fn automatic_retention_allowed(&self, root: &Path) -> bool;
+    fn supervision_is_live(&self, agent: &cas_types::Agent) -> bool;
+}
+
+/// The existing entry points use the policy implemented by the application.
+/// Operations take the policy explicitly so another host can supply its own.
+pub(crate) struct Application;
+
 use cloud::{
     ArtifactDigest, ArtifactUploadClient, BeginRequest, UploadFailure, ViewFailure, ViewUrlResponse,
 };

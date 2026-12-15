@@ -43,6 +43,9 @@
 //! `cas_maintenance_run` to trigger immediate maintenance.
 
 pub(crate) mod daemon;
+mod host;
+mod peer_mailbox;
+mod preflight_hooks;
 mod server;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub(crate) use server::memory::configure_allocator as configure_serve_allocator;
@@ -51,10 +54,7 @@ pub mod tools;
 
 pub use server::CasCore;
 pub(crate) use server::AgentIdentitySource;
-pub use server::run_server;
 pub(crate) use server::{QA_SANDBOX_ENV, enforce_qa_sandbox, qa_sandbox};
-#[cfg(unix)]
-pub(crate) use server::run_backend;
 pub(crate) use server::serving_state;
 #[cfg(feature = "mcp-proxy")]
 pub use server::{
@@ -68,3 +68,13 @@ pub use server::{
 #[cfg(feature = "mcp-proxy")]
 pub(crate) use server::{install_proxy_policy, load_proxy_config_for_process, worker_proxy_policy};
 pub use tools::CasService;
+
+/// Run the MCP server using Cassy's host integrations.
+pub async fn run_server() -> anyhow::Result<()> {
+    server::run_server(host::SERVER_HOOKS).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn run_backend(fd: i32, standby: bool) -> anyhow::Result<()> {
+    server::run_backend(fd, standby, host::SERVER_HOOKS).await
+}

@@ -21,13 +21,13 @@ const SLOW_READ: Duration = Duration::from_millis(500);
 
 #[tokio::test]
 async fn resumed_blocker_replay_does_not_claim_its_delivered_notice_was_lost_cas_25e1() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for case in ["same", "unseen", "claimed", "handoff", "occurrence", "actor", "status", "recipient", "session", "deadline"] {
         resumed_blocker_replay(&mut env, case).await;
     }
 }
 
-async fn resumed_blocker_replay(env: &mut crate::test_support::TestEnvGuard, case: &str) {
+async fn resumed_blocker_replay(env: &mut crate::test_env_guard::TestEnvGuard, case: &str) {
     use crate::mcp::tools::core::task::block_hold::record_blocker_ask;
     use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
         LifecycleTransition, reconcile_blocked_task_alert,

@@ -1,13 +1,33 @@
 //! Queue policy and dispatch. Task start remains the owner of execution policy.
-use std::{fs::File, path::Path};
+use std::{fs::File, path::Path, sync::Arc};
 
 use cas_store::worker_task_queue_store::{SqliteWorkerTaskQueueStore, WorkerTaskQueue};
 use cas_types::{Agent, AgentRole, TaskStatus, TaskType};
 use fs2::FileExt;
-use rmcp::{ErrorData as McpError, model::ErrorCode};
+use rmcp::ErrorData as McpError;
 
-use crate::mcp::tools::core::task::repeat_review::{is_repair_hold, lease_claim_error};
-use crate::{mcp::CasCore, mcp::tools::TaskStartRequest};
+use crate::worker_lifecycle::{Application, WorkerHooks};
+
+/// Keep the caller's authority and cached stores throughout a queue operation.
+pub(crate) trait WorkflowContext {
+    fn root(&self) -> &Path;
+    fn agents(&self) -> Result<Arc<dyn cas_store::AgentStore>, McpError>;
+    fn tasks(&self) -> Result<Arc<dyn cas_store::TaskStore>, McpError>;
+    fn caller_id(&self) -> Result<String, McpError>;
+    fn supervisor(&self) -> Option<Agent>;
+    fn config(&self) -> crate::config::Config;
+    fn validate_assignee(&self, tasks: &dyn cas_store::TaskStore, task: &cas_types::Task, worker: &str) -> Result<String, String>;
+    async fn start_queued(&self, id: &str, principal: QueueStartPrincipal<'_>) -> Result<bool, McpError>;
+}
+
+pub(crate) trait QueueHooks {
+    type Core: WorkflowContext;
+    fn queue_context(&self, root: &Path) -> Self::Core;
+    fn supervisor_id(&self, agents: &dyn cas_store::AgentStore, session: &str) -> Option<String>;
+    fn lease_claim_error(&self, cause: cas_store::StoreError) -> McpError;
+    fn mismatch_brief(&self, artifact: &str) -> String;
+    fn is_repair_hold(&self, cause: &McpError) -> bool;
+}
 
 pub(crate) fn conversation_generation(worker: &Agent) -> String {
     format!("{}|{}", worker.id, worker.cc_session_id.as_deref().unwrap_or_default())
@@ -40,7 +60,7 @@ pub(crate) fn unfinished_worker_leases(
 }
 
 fn error(message: impl std::fmt::Display) -> McpError {
-    CasCore::error(ErrorCode::INVALID_PARAMS, message.to_string())
+    McpError::invalid_params(message.to_string(), None)
 }
 
 fn worker_lock_file(root: &Path, worker: &Agent, operation: &str) -> Result<File, McpError> {
@@ -308,11 +328,13 @@ pub(crate) fn admit_assignment(root: &Path, task: &cas_types::Task, live: Option
     Ok(admitted)
 }
 
-impl CasCore {
+pub(crate) struct WorkerQueue<'a, C>(pub &'a C);
+
+impl<C: WorkflowContext> WorkerQueue<'_, C> {
     // gate-audit[supervisor_only]: selector Restricts the caller to the owning supervisor; when false a worker reads only its own queue. Neither value waives G-162.
     fn queue_worker(&self, name: &str, supervisor_only: bool) -> Result<Agent, McpError> {
-        let agents = self.open_agent_store()?;
-        let caller_id = self.get_registered_agent_id_read_only()?;
+        let agents = self.0.agents()?;
+        let caller_id = self.0.caller_id()?;
         let caller = agents.get(&caller_id).map_err(error)?;
         let worker = agents
             .list(None)
@@ -335,18 +357,11 @@ impl CasCore {
         if !supervisor_only && caller.id == worker.id {
             return Ok(worker);
         }
-        let supervisor = self
-            .resolve_live_supervisor_authority()
-            .map_err(|_| error("Worker queues require a live owning supervisor"))?;
-        let owner =
-            crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
-                agents.as_ref(),
-                Some(session),
-            );
+        let supervisor = self.0.supervisor()
+            .ok_or_else(|| error("Worker queues require a live owning supervisor"))?;
+        let owner = Application.supervisor_id(agents.as_ref(), session);
         if supervisor.factory_session.as_deref() != Some(session)
-            || owner
-                .as_ref()
-                .is_none_or(|owner| owner.agent_id != supervisor.id)
+            || owner.as_deref() != Some(supervisor.id.as_str())
         {
             // gate[G-162 assign]: Worker task queue owned by another factory supervisor
             return Err(error(crate::gates::tag(
@@ -360,13 +375,13 @@ impl CasCore {
     pub(crate) fn inspect_worker_task_queue(&self, name: &str) -> Result<String, McpError> {
         let worker = self.queue_worker(name, true)?;
         let session = worker.factory_session.as_deref().expect("validated session");
-        let queues = SqliteWorkerTaskQueueStore::open(&self.cas_root).map_err(error)?;
+        let queues = SqliteWorkerTaskQueueStore::open(self.0.root()).map_err(error)?;
         let queue = queues.get(session, &worker.name).map_err(error)?;
         render(
             &worker,
             &queue,
-            self.open_task_store()?.as_ref(),
-            self.open_agent_store()?.as_ref(),
+            self.0.tasks()?.as_ref(),
+            self.0.agents()?.as_ref(),
         )
         .map_err(error)
     }
@@ -376,7 +391,7 @@ impl CasCore {
         &self,
         id: &str,
     ) -> Result<Option<String>, McpError> {
-        crate::worker_lifecycle::retire_after_delivery(&self.cas_root, id).map_err(error)?;
+        crate::worker_lifecycle::retire_after_delivery(self.0.root(), id).map_err(error)?;
         Ok(None)
     }
 
@@ -400,8 +415,7 @@ impl CasCore {
         &self,
         worker: &str,
     ) -> Result<Option<(Agent, File)>, McpError> {
-        let Some(registration) = self
-            .open_agent_store()?
+        let Some(registration) = self.0.agents()?
             .list(None)
             .map_err(error)?
             .into_iter()
@@ -413,7 +427,7 @@ impl CasCore {
         if registration.factory_session.is_none() {
             return Ok(None);
         }
-        let lock = wait_for_worker_lock(&self.cas_root, &registration, "queue").await?;
+        let lock = wait_for_worker_lock(self.0.root(), &registration, "queue").await?;
         Ok(Some((registration, lock)))
     }
 
@@ -425,10 +439,10 @@ impl CasCore {
         reason: &str,
     ) -> Result<Option<String>, McpError> {
         let session = registration.factory_session.as_deref().expect("validated session");
-        let queues = SqliteWorkerTaskQueueStore::open(&self.cas_root).map_err(error)?;
+        let queues = SqliteWorkerTaskQueueStore::open(self.0.root()).map_err(error)?;
         let mut queue = queues.get(session, &registration.name).map_err(error)?;
         let current = queue.current_task.as_deref() == Some(id);
-        if current && self.open_agent_store()?.get_lease(id).map_err(error)?
+        if current && self.0.agents()?.get_lease(id).map_err(error)?
             .is_some_and(|lease| lease.status == cas_types::LeaseStatus::Active
                 && lease.expires_at > chrono::Utc::now())
         {
@@ -477,16 +491,16 @@ impl CasCore {
             .factory_session
             .as_deref()
             .expect("validated session");
-        let _lock = worker_lock(&self.cas_root, &worker, "queue")?;
-        let queues = SqliteWorkerTaskQueueStore::open(&self.cas_root).map_err(error)?;
+        let _lock = worker_lock(self.0.root(), &worker, "queue")?;
+        let queues = SqliteWorkerTaskQueueStore::open(self.0.root()).map_err(error)?;
         let mut queue = queues.get(session, &worker.name).map_err(error)?;
         if queue.revision == 0 {
             return Ok(None);
         }
-        ensure_owned_queue_checkout(&self.cas_root, &worker, None)?;
+        ensure_owned_queue_checkout(self.0.root(), &worker, None)?;
         let retrying = queue.starting && queue.dispatch_from.as_deref() == predecessor;
-        let tasks = self.open_task_store()?;
-        let agents = self.open_agent_store()?;
+        let tasks = self.0.tasks()?;
+        let agents = self.0.agents()?;
         if let Some(id) = queue.current_task.as_deref()
             && tasks.get(id).is_ok_and(|task| task.is_terminal() || task.status == TaskStatus::AwaitingMerge)
         { return Ok(None); }
@@ -518,7 +532,7 @@ impl CasCore {
         if !retrying && queue.current_task.as_deref() != predecessor && !completed_cursor {
             return Ok(None);
         }
-        let start_fence = worker_lock(&self.cas_root, &worker, "start")?;
+        let start_fence = worker_lock(self.0.root(), &worker, "start")?;
         // A process can die after the terminal write and before close releases
         // its lease. Repair only the exact owning generation of terminal work.
         if let Some(previous) = predecessor
@@ -625,8 +639,8 @@ impl CasCore {
             // between tasks without an operator recycle.
             // cas-f157: a sandboxed worker's profile grants only its launch
             // tasks, so it takes the same boundary restart.
-            queue.context_reset_from = if self.load_config().factory().restart_worker_between_tasks
-                || crate::factory_binary_skew::agent_mcp_is_older(&self.cas_root, &worker.name)
+            queue.context_reset_from = if self.0.config().factory().restart_worker_between_tasks
+                || crate::factory_binary_skew::agent_mcp_is_older(self.0.root(), &worker.name)
                 || worker.metadata.contains_key(crate::worker_sandbox_profile::SANDBOX_TASKS_METADATA)
             {
                 predecessor.map(|_| conversation_generation(&worker))
@@ -638,7 +652,7 @@ impl CasCore {
         };
         let artifact_id = selected.as_deref()
             .map(|id| agents.preview_task_claim(id, &worker.id))
-            .transpose().map_err(|cause| lease_claim_error(cause, error))?.flatten();
+            .transpose().map_err(|cause| Application.lease_claim_error(cause))?.flatten();
         if retrying {
             persist_start_review(&queues, &worker, &mut queue, artifact_id.as_deref())?;
         } else {
@@ -685,7 +699,7 @@ impl CasCore {
         // generation before requesting the existing daemon recycle lifecycle;
         // never enqueue B's assignment or switch its branch in A's context.
         if queue.context_reset_from.as_deref() == Some(conversation_generation(&worker).as_str()) {
-            let spawns = crate::store::open_spawn_queue_store(&self.cas_root).map_err(error)?;
+            let spawns = crate::store::open_spawn_queue_store(self.0.root()).map_err(error)?;
             // An operator's pending shutdown wins over automatic queue work.
             if spawns.peek(100).map_err(error)?.iter().any(|request| {
                 request.action == cas_store::SpawnAction::Shutdown
@@ -695,17 +709,17 @@ impl CasCore {
                 return Ok(Some(format!("Task queue waiting for worker lifecycle before {id}")));
             }
             if queue.context_reset_request.is_none() && !spawns.has_pending_spawn(&worker.name, Some(session)).map_err(error)? {
-                let spec = crate::mcp::tools::service::factory_ops::resolve_worker_relaunch_spec(&worker)
+                let spec = Application.relaunch_spec(&worker)
                     .map_err(error)?;
                 let recipe = serde_json::to_string(&spec).map_err(error)?;
                 queue.context_reset_request = Some(spawns.enqueue_recycle(&worker.name, Some(&recipe), Some(session)).map_err(error)?);
                 queues.save(session, &worker.name, &mut queue).map_err(error)?;
-                let _ = cas_factory::notify_daemon(&self.cas_root);
+                let _ = cas_factory::notify_daemon(self.0.root());
             }
             return Ok(Some(format!("Task queue waiting for fresh context before {id} for {}", worker.name)));
         }
         if queue.context_reset_from.is_some() {
-            let spawns = crate::store::open_spawn_queue_store(&self.cas_root).map_err(error)?;
+            let spawns = crate::store::open_spawn_queue_store(self.0.root()).map_err(error)?;
             if spawns.has_pending_spawn(&worker.name, Some(session)).map_err(error)? {
                 return Ok(Some(format!("Task queue waiting for context recycle completion before {id}")));
             }
@@ -731,10 +745,10 @@ impl CasCore {
                 .try_claim(
                     &id,
                     &worker.id,
-                    i64::from(self.load_config().lease().default_duration_mins) * 60,
+                    i64::from(self.0.config().lease().default_duration_mins) * 60,
                     Some("Queued task start reservation"),
                 )
-                .map_err(|cause| lease_claim_error(cause, error))?
+                .map_err(|cause| Application.lease_claim_error(cause))?
             {
                 cas_types::ClaimResult::Success(lease) => reserved_epoch = Some(lease.epoch),
                 cas_types::ClaimResult::AlreadyClaimed { held_by, .. } if held_by == worker.id => {}
@@ -744,17 +758,7 @@ impl CasCore {
                 && task.assignee.as_deref() != Some(worker.name.as_str())
             {
                 let expected = task.clone();
-                let assignee = self
-                    .validate_task_assignee(
-                        tasks.as_ref(),
-                        &task,
-                        &worker.name,
-                        TaskStatus::Open,
-                        false,
-                        None,
-                        &mut None,
-                        &mut Vec::new(),
-                    )
+                let assignee = self.0.validate_assignee(tasks.as_ref(), &task, &worker.name)
                     .map_err(error)?;
                 task.assignee = Some(assignee);
                 tasks.update_if_current(&task, &expected).map_err(error)?;
@@ -765,18 +769,14 @@ impl CasCore {
                     lease.agent_id == worker.id && lease.status == cas_types::LeaseStatus::Active
                 });
             if started {
-                if let Err(error) = crate::worker_sandbox_profile::relaunch_for_started_task(&self.cas_root, &worker, &id) {
+                if let Err(error) = crate::worker_sandbox_profile::relaunch_for_started_task(self.0.root(), &worker, &id) {
                     tracing::warn!(worker = %worker.name, task = %id, %error, "could not refresh the queued worker's launch");
                 }
                 return Ok(());
             }
-            let output = self
-                .task_start_for_queue(
-                    TaskStartRequest {
-                        id: id.clone(),
-                        brief: Some(true),
-                        force: None,
-                    },
+            let started = self.0
+                .start_queued(
+                    &id,
                     QueueStartPrincipal {
                         agent: worker.clone(), _start_fence: start_fence,
                         queues: &queues, queue: &mut queue,
@@ -784,7 +784,7 @@ impl CasCore {
                 )
                 .await?;
             let committed = tasks.get(&id).map_err(error)?;
-            if output.is_error.unwrap_or(false)
+            if !started
                 || committed.status != TaskStatus::InProgress
                 || committed.assignee.as_deref() != Some(worker.name.as_str())
             {
@@ -813,10 +813,10 @@ impl CasCore {
                     .save(session, &worker.name, &mut queue)
                     .map_err(error)?;
                 let repair_brief = queue.dispatch_review_artifact.as_deref()
-                    .map(crate::mcp::tools::core::task::repeat_review::mismatch_brief)
+                    .map(|artifact| Application.mismatch_brief(artifact))
                     .unwrap_or_default();
                 let notification = crate::task_assignment::enqueue_queued(
-                    &self.cas_root,
+                    self.0.root(),
                     &tasks.get(&id).map_err(error)?,
                     queue.dispatch_revision,
                     queue.dispatch_from.is_none(),
@@ -841,7 +841,7 @@ impl CasCore {
                     .map_err(error)?;
                 Ok(Some(format!("Task queue started {id} for {}", worker.name)))
             }
-            Err(cause) if is_repair_hold(&cause) => Err(cause),
+            Err(cause) if Application.is_repair_hold(&cause) => Err(cause),
             Err(cause) => {
                 let note = format!("Task queue deferred {id}: {}", cause.message);
                 if queue.notes.last() != Some(&note) {
@@ -915,17 +915,12 @@ pub(crate) async fn reconcile_worker_task_queues(
     session: &str,
 ) -> Result<usize, McpError> {
     crate::worker_lifecycle::reconcile(root, session).map_err(error)?;
-    let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-    let agents = core.open_agent_store()?;
-    let Some(owner) =
-        crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
-            agents.as_ref(),
-            Some(session),
-        )
-    else {
+    let core = Application.queue_context(root);
+    let agents = core.agents()?;
+    let Some(owner) = Application.supervisor_id(agents.as_ref(), session) else {
         return Ok(0);
     };
-    let supervisor = agents.get(&owner.agent_id).map_err(error)?;
+    let supervisor = agents.get(&owner).map_err(error)?;
     if supervisor.factory_session.as_deref() != Some(session)
         || !supervisor.is_alive()
         || (chrono::Utc::now() - supervisor.last_heartbeat).num_seconds()
@@ -933,7 +928,7 @@ pub(crate) async fn reconcile_worker_task_queues(
     {
         return Ok(0);
     }
-    let tasks = core.open_task_store()?;
+    let tasks = core.tasks()?;
     let queues = SqliteWorkerTaskQueueStore::open(root).map_err(error)?;
     let mut repaired = 0;
     let mut registrations = std::collections::HashMap::<String, Agent>::new();
@@ -1020,7 +1015,7 @@ pub(crate) async fn reconcile_worker_task_queues(
             None
         };
         drop(lock);
-        match core
+        match WorkerQueue(&core)
             .advance_queue_for_worker(worker, predecessor.as_deref())
             .await
         {

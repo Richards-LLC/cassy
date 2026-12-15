@@ -7,8 +7,8 @@ use std::path::PathBuf;
 const SESSION: &str = "provision-test";
 const SUPERVISOR: &str = "test-supervisor";
 
-fn env() -> crate::test_support::TestEnvGuard {
-    crate::test_support::TestEnvGuard::with_vars(&[
+fn env() -> crate::test_env_guard::TestEnvGuard {
+    crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("CAS_FACTORY_SESSION", SESSION),
         ("CAS_AGENT_NAME", SUPERVISOR),
         ("CAS_AGENT_ROLE", "supervisor"),

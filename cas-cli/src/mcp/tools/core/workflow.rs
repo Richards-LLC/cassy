@@ -2,6 +2,7 @@ mod loop_tools;
 pub(crate) mod shadow_review;
 pub(crate) mod verification_tools;
 mod worktree_ops;
+pub(super) use worktree_ops::FactoryWorktreeCleanup;
 mod protected_pr;
 pub(crate) mod gate_hold;
 pub(crate) mod premerge_verification;

@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn native_statusline_caches_only_usage_for_the_emitting_profile() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = env.home().join(".claude-fixture");
         std::fs::create_dir(&dir).unwrap();
         env.set("CLAUDE_CONFIG_DIR", dir.to_str().unwrap());

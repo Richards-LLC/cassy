@@ -1054,7 +1054,6 @@ fn test_c790_worker_idle_still_fires_for_real_workers() {
 
 #[test]
 fn idle_relays_and_merge_relays_use_the_status_verdict() {
-    use crate::mcp::tools::service::worker_liveness::{Liveness, Observation};
     let prompt = Prompt {
         merge_ready: false, merge_alert: None,
         target: "supervisor".into(),

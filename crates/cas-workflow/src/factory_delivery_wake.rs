@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 
 pub use crate::host::Application;
 
+// `default_branch`, `parent_branch`, `repo_context` and `repo_answers_to` share
+// their names with `DeliveryEvidence`'s, which `Application` also reaches, so
+// calls to them name this trait.
 pub trait DeliveryWakeHooks {
     fn worker_supervisor_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> Option<String>;
     fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
@@ -29,7 +32,7 @@ pub trait DeliveryWakeHooks {
     fn task_owned_by_project(&self, task: &Task, root: &Path, project_id: Option<&str>) -> bool;
     fn is_release_train(&self, epic: &Task) -> bool;
 
-    fn normalize_target<'a>(&self, target: &'a str) -> &'a str;
+    fn normalize_target(&self, target: &str) -> String;
     fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool;
     fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe>;
     fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)>;
@@ -39,7 +42,8 @@ pub trait DeliveryWakeHooks {
         &self, root: &Path, dispatch: Option<&cas_types::VerificationDispatch>,
         legacy: Option<&cas_types::Verification>,
     ) -> cas_store::Result<bool>;
-    fn reconciler(&self, root: &Path, agent: &Agent) -> Result<impl DeliveryReconciler>;
+    /// A reconciler acting as `agent`.
+    fn reconciler(&self, root: &Path, agent: &Agent) -> Result<Box<dyn DeliveryReconciler>>;
 }
 
 pub struct GitProbe {
@@ -56,11 +60,16 @@ pub trait DeliveryReconciler {
     fn park_observed_delivery(
         &self, writer: &dyn TaskStore, task: &Task, landed: &str, branch: &str, tip: &str,
     ) -> Result<(), String>;
-    async fn close_contained(&self, task_id: &str, landed: &str) -> CloseObservation;
+    fn close_contained(
+        &self, task_id: &str, landed: &str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CloseObservation> + Send + '_>>;
+    /// `supervisor` is a reconciler from the same [`DeliveryWakeHooks::reconciler`].
     fn follow_parked_push(
-        &self, supervisor: &Self, writer: &dyn TaskStore, task: &Task, project: &Path, target: &str,
-        branch: &str, tip: &str,
+        &self, supervisor: &dyn DeliveryReconciler, writer: &dyn TaskStore, task: &Task, project: &Path,
+        target: &str, branch: &str, tip: &str,
     ) -> bool;
+    /// The application's own reconciler, for `follow_parked_push`'s `supervisor`.
+    fn as_any(&self) -> &dyn std::any::Any;
 }
 
 pub trait CiRunEvidence {
@@ -112,7 +121,7 @@ pub fn crown_holder_for_delivery(root: &Path, task: &Task) -> Option<crate::clou
     if holder.expires_at <= chrono::Utc::now() {
         return None;
     }
-    let trunk = Application.default_branch(root.parent().unwrap_or(root)).ok()?;
+    let trunk = DeliveryWakeHooks::default_branch(&*Application, root.parent().unwrap_or(root)).ok()?;
     let tasks = crate::store::open_task_store_local(root).ok()?;
     (delivery_target(root, tasks.as_ref(), task).ok()?.0 == trunk).then_some(holder)
 }
@@ -163,7 +172,7 @@ pub fn plan_task(root: &Path, task: &Task, actor: &str) -> Result<Option<ArmPlan
         .filter(|sha| full_sha(sha)).context("parked delivery has no full commit SHA")?;
     let tasks = crate::store::open_task_store_local(root)?;
     let (target, _) = delivery_target(root, tasks.as_ref(), task)?;
-    let target = Application.normalize_target(&target).to_string();
+    let target = Application.normalize_target(&target);
     // cas-be96: a CI watch on a commit already in its target, or for a
     // workflow the repository does not define, polls GitHub forever. The
     // containment watch still reports the landing.
@@ -179,8 +188,8 @@ fn delivery_target(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(S
     }
     let worktree_parent = task.worktree_id.as_deref().and_then(|id|
         crate::store::open_worktree_store(root).ok()?.get(id).ok().map(|worktree| worktree.parent_branch));
-    let target = Application.parent_branch(
-        worktree_parent, epic.as_ref().and_then(|parent| parent.branch.clone()),
+    let target = DeliveryWakeHooks::parent_branch(
+        &*Application, worktree_parent, epic.as_ref().and_then(|parent| parent.branch.clone()),
         epic.as_ref().and_then(|parent| parent.deliverables.work_target.as_ref().map(|target| target.target_branch.clone())),
         root.parent().unwrap_or(root),
     ).map_err(anyhow::Error::msg)?;
@@ -190,10 +199,10 @@ fn delivery_target(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(S
 fn delivery_context(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Result<(PathBuf, String)> {
     let (target, declared) = delivery_target(root, tasks, task)?;
     let (project, target) = match declared {
-        Some(declared) => Application.repo_context(root, &declared).map_err(anyhow::Error::msg)?,
+        Some(declared) => DeliveryWakeHooks::repo_context(&*Application, root, &declared).map_err(anyhow::Error::msg)?,
         None => (root.parent().unwrap_or(root).to_path_buf(), target),
     };
-    Ok((project, Application.normalize_target(&target).to_string()))
+    Ok((project, Application.normalize_target(&target)))
 }
 
 pub fn arm_plan(root: &Path, plan: &ArmPlan) -> Result<()> {
@@ -237,7 +246,7 @@ pub fn start_only_tip<'a>(root: &Path, task: &'a Task) -> Option<(&'a str, Strin
     let branch = start.branch.as_str();
     if !full_sha(&start.base_sha)
         || !Application.branch_matches(branch, &start.assignee, &task.id)
-        || !Application.repo_answers_to(project, &start.work_target.repo_selector)
+        || !DeliveryWakeHooks::repo_answers_to(&*Application, project, &start.work_target.repo_selector)
     {
         return None;
     }
@@ -266,12 +275,12 @@ pub fn ready_delivery_contained(root: &Path, tasks: &dyn TaskStore, task: &Task)
 
     let Ok((repo, target)) = delivery_context(root, tasks, task) else { return false };
     let integration = crate::config::Config::configured_epic_base_branch(&repo);
-    let trunk = Application.default_branch(&repo).ok();
+    let trunk = DeliveryWakeHooks::default_branch(&*Application, &repo).ok();
     let mut seen = std::collections::HashSet::new();
     [Some(target.as_str()), integration.as_deref(), trunk.as_deref()]
         .into_iter().flatten().map(|target| Application.normalize_target(target))
-        .filter(|branch| seen.insert(*branch))
-        .any(|branch| commits.iter().any(|sha| contained(&repo, sha, branch)))
+        .filter(|branch| seen.insert(branch.clone()))
+        .any(|branch| commits.iter().any(|sha| contained(&repo, sha, &branch)))
 }
 
 /// The target tip (fetched remote first, then local) that contains `sha`.
@@ -306,7 +315,7 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
         .filter(|snapshot| snapshot.holder.agent_id == supervisor.id && snapshot.holder.expires_at > chrono::Utc::now())
         .and_then(|_| {
             let project = root.parent()?.canonicalize().ok()?;
-            let target = Application.default_branch(&project).ok()?;
+            let target = DeliveryWakeHooks::default_branch(&*Application, &project).ok()?;
             Some((project, target))
         });
     let active = |id: &str| cas_store::get_latest_verification_dispatch(root, id).ok().flatten().is_some_and(|dispatch|
@@ -429,7 +438,7 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
 fn retired_target(root: &Path, project: &Path, task: &Task, target: &str) -> Option<(String, &'static str)> {
     if task.delivery_mode == cas_types::DeliveryMode::LocalMerge { return None }
     let git = |args: &[&str]| Application.git_probe(project, args);
-    let trunk = Application.default_branch(project).ok()?;
+    let trunk = DeliveryWakeHooks::default_branch(&*Application, project).ok()?;
     let origin = |branch: &str| format!("refs/remotes/origin/{branch}");
     if !git(&["rev-parse", "--verify", "--quiet", &origin(&trunk)])?.success { return None }
     if !git(&["rev-parse", "--verify", "--quiet", &origin(target)])?.success {
@@ -491,7 +500,7 @@ pub fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
             Some(writer) => writer,
             None => writer.insert(crate::store::open_task_store(root)?),
         };
-        if Application.reconciler(root, worker)?.follow_parked_push(core, &**writer, &task, &project, &target, &branch, &tip) {
+        if Application.reconciler(root, worker)?.follow_parked_push(&**core, &**writer, &task, &project, &target, &branch, &tip) {
             tracing::info!(task_id = %task.id, %tip, "followed a push to a parked delivery");
         }
     }

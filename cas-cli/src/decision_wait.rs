@@ -17,7 +17,7 @@ use crate::backlog_hygiene::TaskWorkflowHooks;
 
 /// `container` is the task's parent epic, when it has one.
 fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
-    RootAccountHost::notes_await_decision(&task.notes)
+    RootAccountHost.notes_await_decision(&task.notes)
         || container.is_some_and(|epic| {
             epic.status == TaskStatus::Blocked || epic.labels.iter().any(|label| label == "backlog")
         })

@@ -1,7 +1,13 @@
-use super::*;
-use integration::BatchTestEvidence;
-use cas_types::{Agent, AgentRole, TaskStatus};
+//! `qa_batch` message-template evidence through the `cas` application: the
+//! batch receipt, visual evidence and delivery review of a template-only change.
+
+use super::BatchTestEvidence;
+use crate::qa_batch::integration::{Application, ReviewEvidence};
+use crate::qa_batch::*;
+use cas_types::{Agent, AgentRole, Task, TaskStatus};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::Path;
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::bounded_process::Command::new("git")
@@ -128,7 +134,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
         tasks.add(&owner).unwrap();
         cas_store::defer_qa_batch_evidence(&root, &task.id, &head).unwrap();
         assert_eq!(
-            super::production::rendered_journeys(&root, repo, &task, &head, "main", &head)
+            crate::qa_batch::production::rendered_journeys(&root, repo, &task, &head, "main", &head)
                 .unwrap()
                 .unwrap(),
             entries
@@ -189,7 +195,7 @@ fn template_only_batch_receipt_counts_missing_and_stale_renders_in_both_registry
             .unwrap()
             .artifact;
         let receive = || {
-            super::prepare_receipt(
+            crate::qa_batch::prepare_receipt(
                 &root,
                 &recorder,
                 "independent-reviewer",

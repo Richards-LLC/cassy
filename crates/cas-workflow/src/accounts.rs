@@ -27,15 +27,22 @@ use crate::factory_build_routing::Application;
 
 /// Account discovery and launch use the same profile policy as the CLI.
 pub trait FinalRootCleanupHooks {
-    type LaunchEnvironment;
-
-    fn is_account_profile_name(name: &str) -> bool;
-    fn claude_login_state(profile: &str, folder: &Path) -> crate::account_registry::LoginState;
+    fn is_account_profile_name(&self, name: &str) -> bool;
+    fn claude_login_state(&self, profile: &str, folder: &Path) -> crate::account_registry::LoginState;
     fn launch_environment(
+        &self,
         cli: cas_mux::SupervisorCli,
         profile: &str,
         root: &Path,
-    ) -> Result<Self::LaunchEnvironment, String>;
+    ) -> Result<LaunchEnvironment, String>;
+}
+
+/// The environment a CLI launched for one account profile runs under.
+#[derive(Debug, Clone)]
+pub struct LaunchEnvironment {
+    pub executable: PathBuf,
+    pub set: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    pub remove: Vec<std::ffi::OsString>,
 }
 
 /// The providers whose account directories share a base.
@@ -357,7 +364,7 @@ pub fn discover_aliases(provider: Provider, home: &Path) -> io::Result<Vec<Accou
                 continue;
             };
             if provider.retiring().contains(&label.as_str())
-                || !Application::is_account_profile_name(name)
+                || !Application.is_account_profile_name(name)
                 || !real_dir(&entry.path())
             {
                 continue;
@@ -402,7 +409,7 @@ pub fn preserve_claude_auth_scope(provider: Provider, home: &Path, folder: &Path
     } else {
         "named"
     };
-    Application::claude_login_state(profile, folder) != crate::account_registry::LoginState::LoggedOut
+    Application.claude_login_state(profile, folder) != crate::account_registry::LoginState::LoggedOut
 }
 
 /// Build the plan for `provider` under `home`. Reads only.
@@ -1226,7 +1233,3 @@ pub fn render_plan(plan: &Plan, home: &Path) -> String {
     }
     out
 }
-
-#[cfg(test)]
-#[path = "accounts_tests.rs"]
-mod tests;

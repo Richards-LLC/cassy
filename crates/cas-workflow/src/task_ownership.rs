@@ -330,8 +330,33 @@ pub fn run_internal_ownership_probe(phase: &str, db: &Path, output: &Path) -> Re
     serde_json::to_writer(file, &result).map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
-const PROBE_TEST: &str = "task_ownership::tests::ownership_probe_child";
+/// The ignored libtest entry a unit-test process re-executes in place of the
+/// `cas` probe flag: this crate's own, or the `cas` application's twin.
+fn probe_test() -> Option<&'static str> {
+    if cfg!(test) {
+        Some("task_ownership::tests::ownership_probe_child")
+    } else if cas_runtime::in_unit_test_process() {
+        Some("workflow_app_tests::task_ownership::ownership_probe_child")
+    } else {
+        None
+    }
+}
+
+/// The probe child ran exactly `name` and it passed (libtest summary).
+fn assert_probe_child_passed(stdout: &str, name: &str) {
+    assert!(
+        stdout.lines().any(|line| line == "running 1 test")
+            && (stdout.contains(&format!("test {name} ..."))
+                || stdout.contains(&format!("test {name} - should panic ..."))),
+        "child did not execute exactly {name}:\n{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
+        "child did not complete exactly one passing test ({name}):\n{stdout}"
+    );
+}
 
 fn isolated_probe(
     phase: &str,
@@ -341,24 +366,29 @@ fn isolated_probe(
     let response = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
     let mut command =
         crate::bounded_process::Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
-    #[cfg(not(test))]
-    command
-        .arg("--internal-task-ownership-probe")
-        .arg(phase)
-        .arg(db)
-        .arg(response.path());
-    #[cfg(test)]
-    command
-        .args([
-            "--exact",
-            PROBE_TEST,
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env("CAS_OWNERSHIP_PROBE_PHASE", phase)
-        .env("CAS_OWNERSHIP_PROBE_DB", db)
-        .env("CAS_OWNERSHIP_PROBE_OUTPUT", response.path());
+    let probe_test = probe_test();
+    match probe_test {
+        None => {
+            command
+                .arg("--internal-task-ownership-probe")
+                .arg(phase)
+                .arg(db)
+                .arg(response.path());
+        }
+        Some(test) => {
+            command
+                .args([
+                    "--exact",
+                    test,
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("CAS_OWNERSHIP_PROBE_PHASE", phase)
+                .env("CAS_OWNERSHIP_PROBE_DB", db)
+                .env("CAS_OWNERSHIP_PROBE_OUTPUT", response.path());
+        }
+    }
     let output = crate::bounded_process::run_command(&mut command, deadline, PROBE_TIMEOUT)
         .map_err(|error| ReadError::Failed(format!("ownership probe failed: {error:?}")))?;
     if !output.status.success() {
@@ -368,8 +398,9 @@ fn isolated_probe(
             String::from_utf8_lossy(&output.stderr)
         )));
     }
-    #[cfg(test)]
-    crate::test_child::assert_passed(&String::from_utf8_lossy(&output.stdout), PROBE_TEST);
+    if let Some(test) = probe_test {
+        assert_probe_child_passed(&String::from_utf8_lossy(&output.stdout), test);
+    }
     // A truncated, absent or oversized response is uncertainty, never an empty
     // set. The response inode is distinct from every inspected store inode.
     if response

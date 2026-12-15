@@ -7,7 +7,7 @@ use super::*;
 // capped builder owns the lane, even between process inspection and spawn.
 pub struct LaneLock {
     pub(super) file: File,
-    pub(super) stale_holder: Option<LaneLockHolder>,
+    pub stale_holder: Option<LaneLockHolder>,
 }
 impl Drop for LaneLock {
     fn drop(&mut self) {
@@ -19,17 +19,17 @@ impl Drop for LaneLock {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(super) struct LaneLockHolder {
-    pub(super) pid: u32,
+pub struct LaneLockHolder {
+    pub pid: u32,
     pub(super) command: String,
     pub(super) started_at: String,
     #[serde(default)]
-    pub(super) kind: Option<LaneLockKind>,
+    pub kind: Option<LaneLockKind>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum LaneLockKind {
+pub enum LaneLockKind {
     SupervisorReceipt,
     CappedRun,
 }
@@ -42,7 +42,7 @@ pub fn try_lock_lane(cas_root: &Path, repo: &Path) -> std::io::Result<Option<Lan
     )
 }
 
-pub(super) fn lock_supervisor_receipt_lane(cas_root: &Path, repo: &Path) -> Result<LaneLock> {
+pub fn lock_supervisor_receipt_lane(cas_root: &Path, repo: &Path) -> Result<LaneLock> {
     let path = lane_lock_path(cas_root, repo)?;
     try_lock_lane_at(
         &path,
@@ -52,7 +52,7 @@ pub(super) fn lock_supervisor_receipt_lane(cas_root: &Path, repo: &Path) -> Resu
     .ok_or_else(|| lane_lock_refusal(&path))
 }
 
-pub(super) fn try_lock_lane_with_command(
+pub fn try_lock_lane_with_command(
     cas_root: &Path,
     repo: &Path,
     command: &str,
@@ -131,7 +131,7 @@ pub(super) fn lane_lock_refusal(path: &Path) -> anyhow::Error {
 }
 
 #[derive(Debug)]
-pub(super) struct LaneLockBusy(pub(super) Option<LaneLockHolder>);
+pub struct LaneLockBusy(pub Option<LaneLockHolder>);
 
 impl std::fmt::Display for LaneLockBusy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -220,7 +220,7 @@ pub(super) fn lane_holder_is_alive(_pid: u32) -> Option<bool> {
     None
 }
 
-pub(super) fn lane_lock_path(cas_root: &Path, repo: &Path) -> std::io::Result<PathBuf> {
+pub fn lane_lock_path(cas_root: &Path, repo: &Path) -> std::io::Result<PathBuf> {
     // GC must lock the same lane after its checkout has been removed. Never
     // resolve arbitrary missing paths or dangling symlinks as worker lanes.
     let repo = repo.canonicalize().or_else(|error| {

@@ -150,7 +150,7 @@ pub fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
     process_identity(pid).map(|(started, _)| started)
 }
 
-fn epoch_live_parent(pid: u32, started_at: &str) -> Option<u32> {
+pub fn epoch_live_parent(pid: u32, started_at: &str) -> Option<u32> {
     let (process_start, parent_pid) = process_identity(pid)?;
     let epoch_start = DateTime::parse_from_rfc3339(started_at).ok()?;
     // The epoch is written during daemon startup, after its process starts.
@@ -273,7 +273,7 @@ pub fn installed_version() -> Option<String> {
 }
 
 pub fn installed_identity() -> Option<(String, Option<String>)> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(version) = INSTALLED_VERSION_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Some((version, INSTALLED_BUILD_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone()));
     }
@@ -306,10 +306,10 @@ pub fn installed_at() -> Option<DateTime<Utc>> {
 }
 
 /// Lib tests may not change process PATH; a fixture names the installed build here.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static INSTALLED_VERSION_FOR_TEST: Mutex<Option<String>> = Mutex::new(None);
 /// With [`INSTALLED_VERSION_FOR_TEST`] set, the installed build hash.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static INSTALLED_BUILD_FOR_TEST: Mutex<Option<String>> = Mutex::new(None);
 
 /// The version a restart of this long-lived process (hub or factory daemon)
@@ -398,8 +398,11 @@ pub struct BuildIdentity {
 }
 
 impl BuildIdentity {
+    /// This build's identity. Only the `cas` build script sets the build
+    /// hash, so the application host reports it.
     pub fn compiled() -> Self {
-        Self::from((cas_types::CAS_VERSION.into(), option_env!("CAS_GIT_HASH").map(str::to_owned)))
+        let (hash, _) = cas_factory_ops::host::host().build_identity();
+        Self::from((cas_types::CAS_VERSION.into(), Some(hash.to_owned())))
     }
 }
 
@@ -463,7 +466,7 @@ impl BuildImage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SupervisorBuildState {
     Current,
@@ -473,7 +476,7 @@ pub enum SupervisorBuildState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema))]
 pub struct SupervisorBuildBadge {
     state: SupervisorBuildState,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -608,9 +611,6 @@ pub use crate::host::Application;
 
 pub trait BinarySkewHooks {
     fn serving_state(&self, root: &Path, front_pid: u32) -> Option<ServingState>;
-
-    #[cfg(test)]
-    fn loaded_badge(&self, server: &ServerVersion) -> Option<String>;
 }
 
 pub struct ServingState {
@@ -806,10 +806,11 @@ pub fn notify_after_install(cas_root: &Path, installed: &str) -> Result<usize, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cas_store::{HistoryStore, SqliteHistoryStore, SupervisorQueueStore};
 
+    #[cfg(target_os = "linux")]
     struct DaemonChild(std::process::Child);
 
+    #[cfg(target_os = "linux")]
     impl Drop for DaemonChild {
         fn drop(&mut self) {
             let _ = self.0.kill();
@@ -897,33 +898,6 @@ mod tests {
         assert_eq!(update_in_flight(Utc::now()), None);
     }
 
-    fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Agent, DaemonChild) {
-        let dir = tempfile::TempDir::new().unwrap();
-        let root = crate::store::init_cas_dir(dir.path()).unwrap();
-        let child = DaemonChild(
-            crate::bounded_process::Command::new("sleep")
-                .arg("120")
-                .spawn()
-                .unwrap(),
-        );
-        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
-        epoch.pid = Some(child.0.id().into());
-        epoch.version = Some("9.99.1".into());
-        SqliteHistoryStore::open(&root)
-            .unwrap()
-            .record_epoch(&epoch)
-            .unwrap();
-        let mut worker =
-            Agent::new_with_role("worker-old".into(), "old-worker".into(), AgentRole::Worker);
-        worker.factory_session = Some("factory-release".into());
-        worker.pid = Some(std::process::id());
-        cas_runtime::server_signals::stamp_pid_fingerprint(&mut worker, std::process::id());
-        let store = open_agent_store(&root).unwrap();
-        store.register(&worker).unwrap();
-        assert_ne!(worker.pid, Some(child.0.id()));
-        (dir, root, worker, child)
-    }
-
     /// cas-724e: the installed identity is the version and the build hash
     /// `cas --version` prints after it, so two builds of 4.52.0 differ. The
     /// hub asks every few seconds; only an install runs the program again.
@@ -969,143 +943,6 @@ mod tests {
             installed_program_in(path(&[service_path.path(), on_path.path()]), Some(launched.into())),
             Some(on_path.path().join("cas"))
         );
-    }
-
-    #[test]
-    fn confirmed_front_reports_backend_version_and_rejects_reused_pid_cas_81c4() {
-        let (_dir, root, mut worker, child) = fixture();
-        let front = std::process::id();
-        let harness = crate::agent_id::get_parent_of_pid(front).unwrap();
-        worker.pid = Some(harness);
-        cas_runtime::server_signals::stamp_pid_fingerprint(&mut worker, harness);
-        open_agent_store(&root).unwrap().update(&worker).unwrap();
-        let path = root.join("mcp-fronts").join(format!("{front}.json"));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut report = serde_json::json!({"front_pid":front, "harness_pid":harness,
-            "backend_pid":child.0.id(), "front_version":"9.99.1", "backend_version":"9.99.7",
-            "deferred":null,
-            "front_starttime":cas_runtime::server_signals::read_pid_starttime(front).unwrap(),
-            "backend_starttime":cas_runtime::server_signals::read_pid_starttime(child.0.id()).unwrap()});
-        for (front_version, current) in [("9.99.1", false), ("9.99.7", true), ("9.99.9", false)] {
-            report["front_version"] = serde_json::json!(front_version);
-            std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
-            let snapshot = snapshot_with_installed(&root, "9.99.7", Utc::now()).unwrap();
-            let server = snapshot.servers.iter().find(|server| server.pid == child.0.id()).unwrap();
-            assert_eq!(server.version.as_deref(), Some("9.99.7"));
-            assert_eq!(server.front_version.as_deref(), Some(front_version));
-            assert_eq!(server.is_installed_build("9.99.7", server.build.as_deref()), current, "{server:?}");
-            if !current {
-                let badge = Application.loaded_badge(server).unwrap();
-                assert!(badge.contains("9.99.7") && badge.contains(front_version), "{badge}");
-            }
-        }
-        report["front_starttime"] = serde_json::json!(u64::MAX);
-        std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
-        let stale = snapshot_with_installed(&root, "9.99.7", Utc::now()).unwrap();
-        assert!(stale.servers.iter().all(|server| server.version.as_deref() != Some("9.99.7")),
-            "a recycled front must not lend its committed serving version: {stale:?}");
-    }
-
-    #[test]
-    fn worker_status_flags_live_old_mcp_against_installed_binary() {
-        let (_dir, root, worker, child) = fixture();
-        assert!(
-            epoch_live_parent(
-                child.0.id(),
-                &(Utc::now() - chrono::Duration::seconds(60)).to_rfc3339()
-            )
-            .is_none()
-        );
-        let snapshot = snapshot_with_installed(&root, "9.99.2", Utc::now()).unwrap();
-        assert_eq!(snapshot.servers[0].pid, child.0.id());
-        // cas-2d41: the between-task recycle asks this same question.
-        assert!(agent_mcp_older_than(&root, "9.99.2", "old-worker"));
-        assert!(!agent_mcp_older_than(&root, "9.99.1", "old-worker"));
-        let status = render(&snapshot, Some("factory-release"));
-
-        // Eager MCP registration records the server PID itself. Both roster
-        // shapes must identify this same live daemon epoch.
-        let mut direct = Agent::new_with_role(
-            "worker-direct".into(),
-            "direct-worker".into(),
-            AgentRole::Worker,
-        );
-        direct.factory_session = Some("factory-release".into());
-        direct.pid = Some(child.0.id());
-        cas_runtime::server_signals::stamp_pid_fingerprint(&mut direct, child.0.id());
-        open_agent_store(&root).unwrap().register(&direct).unwrap();
-        let snapshot = snapshot_with_installed(&root, "9.99.2", Utc::now()).unwrap();
-        assert!(
-            snapshot
-                .servers
-                .iter()
-                .any(|row| row.name == "direct-worker" && row.pid == child.0.id() && row.older),
-            "{:?}",
-            snapshot.servers
-        );
-
-        // The bounded scan must retain the newest live epoch after more than
-        // 4096 older history rows have accumulated.
-        let history = SqliteHistoryStore::open(&root).unwrap();
-        let old_start = Utc::now() - chrono::Duration::days(30);
-        for index in 0..4096 {
-            let at = (old_start + chrono::Duration::seconds(index)).to_rfc3339();
-            let mut old = crate::history::epochs::current_daemon_epoch(&at, option_env!("CAS_GIT_HASH"));
-            old.pid = Some(500_000 + index);
-            old.ended_at = Some(at.clone());
-            old.recorded_at = at;
-            history.record_epoch(&old).unwrap();
-        }
-        let snapshot = snapshot_with_installed(&root, "9.99.2", Utc::now()).unwrap();
-        assert_eq!(
-            snapshot.servers.iter().filter(|row| row.older).count(),
-            2,
-            "{:?}",
-            snapshot.servers
-        );
-
-        // A dead/reused PID cannot borrow a historical version and generate
-        // a false alert for another process.
-        let mut reused = worker;
-        reused.pid_starttime = Some(u64::MAX);
-        open_agent_store(&root).unwrap().update(&reused).unwrap();
-        let snapshot = snapshot_with_installed(&root, "9.99.2", Utc::now()).unwrap();
-        assert!(
-            snapshot.servers.iter().all(|row| row.name != "old-worker")
-                && snapshot
-                    .servers
-                    .iter()
-                    .any(|row| row.name == "direct-worker" && row.older),
-            "{:?}",
-            snapshot.servers
-        );
-    }
-
-    #[test]
-    fn post_install_sends_one_supervisor_notice_with_stale_session_names() {
-        let (_dir, root, _worker, _child) = fixture();
-        let mut supervisor = Agent::new_with_role(
-            "supervisor-old".into(),
-            "release-supervisor".into(),
-            AgentRole::Supervisor,
-        );
-        supervisor.factory_session = Some("factory-release".into());
-        open_agent_store(&root)
-            .unwrap()
-            .register(&supervisor)
-            .unwrap();
-        assert_eq!(notify_after_install(&root, "9.99.2").unwrap(), 1);
-        assert_eq!(notify_after_install(&root, "9.99.2").unwrap(), 1);
-        let queue = crate::store::open_supervisor_queue_store(&root).unwrap();
-        let rows = queue.list_pending(&supervisor.id).unwrap();
-        assert_eq!(
-            rows.len(),
-            1,
-            "a release retry must not duplicate the notice"
-        );
-        let payload = &rows[0].payload;
-        assert!(payload.contains("old-worker"), "{payload}");
-        assert!(payload.contains("factory-release"), "{payload}");
     }
 
     #[test]

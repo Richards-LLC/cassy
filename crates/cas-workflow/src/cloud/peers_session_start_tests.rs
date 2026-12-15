@@ -1,5 +1,4 @@
 use super::*;
-use crate::cloud::{Application, CloudWorkflowHooks};
 use crate::cloud::coordinator::AgentInfo;
 use crate::cloud::peers_detail::{assemble_peer_details, render_peer_report};
 use chrono::{Duration, Utc};
@@ -206,33 +205,6 @@ fn cas_97ff_slow_cloud_reports_unknown_within_the_deadline() {
     assert_eq!(block.full.lines().count(), 1);
 
     drop(listener);
-}
-
-#[test]
-fn cas_97ff_block_fits_the_session_start_budget() {
-    let mut agents: Vec<_> = (0..30)
-        .map(|n| {
-            let mut a = agent(&format!("peer-{n:02}-{}", "x".repeat(80)), "supervisor", &"m".repeat(90), 5);
-            a["metadata"]["focus"] = json!("f".repeat(200));
-            a
-        })
-        .collect();
-    agents.extend((0..40).map(|n| agent(&format!("stale-{n}"), "supervisor", "s", 5_000)));
-    let report = report_from(&agents, &[]);
-    let full = render_session_start_peers(&report, PREFIX).unwrap();
-    assert!(full.len() <= SESSION_START_PEERS_MAX_BYTES, "{} bytes", full.len());
-    assert!(
-        SESSION_START_PEERS_MAX_BYTES * 4 <= Application::SESSION_START_BUDGET_BYTES,
-        "the block stays a small share of the payload"
-    );
-    assert_eq!(
-        full.lines().filter(|line| line.starts_with("- ")).count(),
-        SESSION_START_PEER_ROWS,
-        "{full}"
-    );
-
-    let compact = compact_session_start_peers(&report, PREFIX).unwrap();
-    assert!(compact.len() < 200, "{compact}");
 }
 
 #[test]

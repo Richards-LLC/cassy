@@ -406,17 +406,19 @@ fn http(cas_root: &Path) -> Option<HttpCrown> {
     Some(HttpCrown::new(config, project, aliases))
 }
 
-/// The Cloud the crown asks for `cas_root`. Under test a linked project talks to
-/// [`test_cloud::Granting`] unless the test asks for the wire.
+/// The Cloud the crown asks for `cas_root`. In a unit-test process a linked
+/// project talks to [`test_cloud::Granting`] unless the test asks for the wire.
 fn crown_cloud(cas_root: &Path) -> Option<Box<dyn CrownCloud>> {
     let wire = http(cas_root)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
-        if let Some(holder) = test_cloud::occupant(cas_root) {
-            return Some(Box::new(test_cloud::Occupied(holder)));
-        }
-        if !test_cloud::wire_asked_for(cas_root) {
-            return Some(Box::new(test_cloud::Granting));
+        if cas_runtime::in_unit_test_process() {
+            if let Some(holder) = test_cloud::occupant(cas_root) {
+                return Some(Box::new(test_cloud::Occupied(holder)));
+            }
+            if !test_cloud::wire_asked_for(cas_root) {
+                return Some(Box::new(test_cloud::Granting));
+            }
         }
     }
     Some(Box::new(wire))
@@ -497,7 +499,7 @@ pub fn bestow_local(cas_root: &Path, target_id: &str) -> Result<Bestowed, Bestow
     Ok(bestowed)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_cloud {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;

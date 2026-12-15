@@ -538,7 +538,7 @@ pub fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()> {
     let worker = task
         .assignee
         .as_deref()
-        .and_then(|assignee| Application.resolve_agent_identity(agents.as_ref(), assignee))
+        .and_then(|assignee| ReviewScratchHooks::resolve_agent_identity(&*Application, agents.as_ref(), assignee))
         .filter(|agent| agent.role == cas_types::AgentRole::Worker);
     if let Some(worker) = worker {
         let source = worker

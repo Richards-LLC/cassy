@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use cas_store::{EnqueueIdempotentResult, NotificationPriority, QueueOrigin};
 
+use super::{Application, CloudWorkflowHooks};
 use crate::cloud::peers::Peer;
 use crate::store::{AgentStore, PromptQueueStore};
 use crate::types::{AgentRole, AgentStatus};
@@ -59,6 +60,17 @@ pub struct MailboxHooks {
     pub transcript:
         fn(&cas_types::Agent, &str) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>,
     pub redact_secrets: fn(String) -> String,
+}
+
+impl MailboxHooks {
+    /// The installed application's mailbox services.
+    pub const APPLICATION: Self = Self {
+        legacy_approval: |message| Application.peer_legacy_approval(message),
+        is_live: |agent, stale_secs| Application.peer_supervisor_is_live(agent, stale_secs),
+        message_committed: |reference| Application.peer_message_committed(reference),
+        transcript: |agent, session| Application.peer_transcript(agent, session),
+        redact_secrets: |text| Application.peer_redact_secrets(text),
+    };
 }
 
 /// How often the factory daemon claims peer messages.
@@ -240,7 +252,7 @@ pub fn resolve_attachment(cas_root: &Path, raw: &str) -> Result<PeerAttachment, 
     })
 }
 
-fn render_attachments(attachments: &[PeerAttachment], project_id: &str) -> String {
+pub fn render_attachments(attachments: &[PeerAttachment], project_id: &str) -> String {
     let mut out = String::new();
     for attachment in attachments {
         match attachment {
@@ -497,7 +509,7 @@ pub fn resolve_user_peer_target<'a>(
 /// Local retirement identity is not a remote roster entry. It only allows an
 /// authenticated mailbox claim for a predecessor of this project's supervisor.
 #[derive(Clone, Deserialize)]
-struct RetiredRecipient {
+pub struct RetiredRecipient {
     #[serde(default)]
     id: String,
     name: String,
@@ -510,20 +522,20 @@ struct RetiredRecipient {
 }
 
 #[derive(Clone)]
-struct UnverifiedRetirement {
-    id: String,
-    name: String,
-    retired_at: chrono::DateTime<chrono::Utc>,
+pub struct UnverifiedRetirement {
+    pub id: String,
+    pub name: String,
+    pub retired_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Default)]
-struct RecipientHistory {
-    verified: Vec<RetiredRecipient>,
-    unverified: Vec<UnverifiedRetirement>,
-    warning: Option<String>,
+pub struct RecipientHistory {
+    pub verified: Vec<RetiredRecipient>,
+    pub unverified: Vec<UnverifiedRetirement>,
+    pub warning: Option<String>,
 }
 
-fn retired_recipients(cas_root: &Path, session: &str) -> Result<RecipientHistory, String> {
+pub fn retired_recipients(cas_root: &Path, session: &str) -> Result<RecipientHistory, String> {
     let events = cas_store::SqliteEventStore::open(cas_root)
         .map_err(|e| e.to_string())?
         .list_retired_supervisors_since(
@@ -796,7 +808,7 @@ pub fn deliver_claimed_with(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn deliver_claimed_with_history(
+pub fn deliver_claimed_with_history(
     hooks: &MailboxHooks,
     mailbox: &dyn PeerMailbox,
     queue: &dyn PromptQueueStore,
@@ -1372,10 +1384,8 @@ pub fn http_mailbox(cas_root: &Path) -> Option<HttpPeerMailbox> {
     Some(HttpPeerMailbox::new(&config.endpoint, token))
 }
 
-#[cfg(test)]
+/// Fixtures shared with the `cas` application's mailbox tests, and the
+/// tests that need no application host.
+#[cfg(any(test, feature = "test-support"))]
 #[path = "peer_mailbox_tests.rs"]
 pub mod tests;
-
-#[cfg(test)]
-#[path = "peer_mailbox_user_scope_tests.rs"]
-mod user_scope_tests;

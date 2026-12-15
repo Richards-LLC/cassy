@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::factory_build_routing::Application;
 use crate::issue_reconcile::IssueOutcome;
+// Keep the same member outcome type across the checkpoint, receipt and issue reconciler.
+use crate::qa_batch::integration::MemberClose;
 use crate::qa_batch::{ReleaseInventory, ReleaseScope};
 
 tokio::task_local! { static RECONCILING: (); }
@@ -17,28 +19,26 @@ pub fn active() -> bool {
 
 type Result<T> = std::result::Result<T, String>;
 
-// Keep the same member outcome type across the checkpoint, receipt and issue reconciler.
-type CassyMergeClose = <Application as ReleaseHooks>::MemberOutcome;
+/// The host's release core. Moved code only hands it back to the host.
+pub type ReleaseCore = std::sync::Arc<dyn std::any::Any + Send + Sync>;
 
 pub trait ReleaseHooks {
-    type MemberOutcome;
-    type Core;
-
     fn release_repo(&self, root: &Path) -> Result<std::path::PathBuf>;
-    fn release_core(&self, root: &Path) -> Self::Core;
+    fn release_core(&self, root: &Path) -> ReleaseCore;
     fn owns_proof(&self, owner: &cas_types::Task, root: &Path, project_id: &str) -> bool;
-    async fn close_members(
+    /// Close every member, checkpointing each outcome before the next close.
+    fn close_members(
         &self,
-        core: &Self::Core,
+        core: &(dyn std::any::Any + Send + Sync),
         inventory: &ReleaseInventory,
-        checkpoint: &mut impl FnMut(&str, Self::MemberOutcome) -> Result<()>,
+        checkpoint: &mut dyn FnMut(&str, MemberClose) -> Result<()>,
     ) -> Result<()>;
-    async fn close_parent(
+    fn close_parent(
         &self,
-        core: &Self::Core,
-        inventory: &ReleaseInventory,
-        id: &str,
-    ) -> ParentOutcome;
+        core: ReleaseCore,
+        inventory: ReleaseInventory,
+        id: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ParentOutcome>>>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +61,7 @@ pub struct ReleaseReconcileReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<serde_json::Value>,
     pub triggers: Vec<ReconcileTrigger>,
-    pub members: BTreeMap<String, CassyMergeClose>,
+    pub members: BTreeMap<String, MemberClose>,
     pub close_intents: BTreeMap<String, serde_json::Value>,
     pub issue_outcomes: Vec<IssueOutcome>,
     pub parents: BTreeMap<String, ParentOutcome>,
@@ -118,12 +118,12 @@ trait ReleaseEffects {
     async fn deliveries(
         &mut self,
         inventory: &ReleaseInventory,
-        checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<()>,
+        checkpoint: &mut impl FnMut(&str, MemberClose) -> Result<()>,
     ) -> Result<()>;
     fn issues(
         &mut self,
         inventory: &ReleaseInventory,
-        members: &BTreeMap<String, CassyMergeClose>,
+        members: &BTreeMap<String, MemberClose>,
     ) -> Vec<IssueOutcome>;
     async fn parents(
         &mut self,
@@ -133,7 +133,7 @@ trait ReleaseEffects {
     fn recipient(&self) -> Result<String>;
     fn residuals(
         &self,
-        members: &BTreeMap<String, CassyMergeClose>,
+        members: &BTreeMap<String, MemberClose>,
         parents: &BTreeMap<String, ParentOutcome>,
     ) -> Result<Vec<ReleaseResidual>> {
         outcome_residuals(members, parents, &self.recipient()?)
@@ -157,7 +157,7 @@ fn retire_unproven_members(receipt: &mut ReleaseReconcileReceipt, inventory: &Re
             | crate::qa_batch::ReleaseInventoryCode::MissingNoCodeProof))
         .filter(|exception| !current_members.contains(exception.task_id.as_str())
             && !receipt.close_intents.contains_key(&exception.task_id)
-            && matches!(receipt.members.get(&exception.task_id), Some(CassyMergeClose::Held(_))))
+            && matches!(receipt.members.get(&exception.task_id), Some(MemberClose::Held(_))))
         .map(|exception| exception.task_id.clone())
         .collect();
     receipt.members.retain(|id, _| !discarded.contains(id));
@@ -279,10 +279,10 @@ async fn resume(
     retire_unproven_members(&mut receipt, inventory);
     receipt.scope = scope.clone();
     receipt.exceptions = inventory.exceptions.clone();
-    let successful = |outcome: &CassyMergeClose| {
+    let successful = |outcome: &MemberClose| {
         matches!(
             outcome,
-            CassyMergeClose::Closed { .. } | CassyMergeClose::AlreadyClosed
+            MemberClose::Closed { .. } | MemberClose::AlreadyClosed
         )
     };
     let mut pending = inventory.clone();
@@ -305,7 +305,7 @@ async fn resume(
                 refused.push(delivery.task_id.clone());
                 receipt.members.insert(
                     delivery.task_id.clone(),
-                    CassyMergeClose::Held("RELEASE_CLOSE_CYCLE_CHANGED".into()),
+                    MemberClose::Held("RELEASE_CLOSE_CYCLE_CHANGED".into()),
                 );
             }
             Some(_) => {}
@@ -439,7 +439,7 @@ pub async fn reconcile_release(
 /// Preview the exact member decisions without operation, task, outbox or cache writes.
 pub fn preview_release(
     root: &Path, repo: &Path, inventory: &ReleaseInventory,
-) -> Result<BTreeMap<String, CassyMergeClose>> {
+) -> Result<BTreeMap<String, MemberClose>> {
     crate::qa_batch::release_close::reconcile_members(root, repo, inventory, false, &mut |_, _| Ok(()))
 }
 
@@ -502,15 +502,15 @@ fn stale_reconciler(receipt: &ReleaseReconcileReceipt) -> Result<bool> {
 }
 
 fn outcome_residuals(
-    members: &BTreeMap<String, CassyMergeClose>,
+    members: &BTreeMap<String, MemberClose>,
     parents: &BTreeMap<String, ParentOutcome>,
     owner: &str,
 ) -> Result<Vec<ReleaseResidual>> {
     let mut residuals = Vec::new();
     for (id, outcome) in members {
         let gate = match outcome {
-            CassyMergeClose::Held(gate) => gate.clone(),
-            CassyMergeClose::NotEligible => "RELEASE_CLOSE_NOT_ELIGIBLE".into(),
+            MemberClose::Held(gate) => gate.clone(),
+            MemberClose::NotEligible => "RELEASE_CLOSE_NOT_ELIGIBLE".into(),
             _ => continue,
         };
         residuals.push(ReleaseResidual {
@@ -585,7 +585,7 @@ pub fn validate_no_code_proofs(
 struct CoreEffects<'a> {
     root: &'a Path,
     repo: std::path::PathBuf,
-    core: <Application as ReleaseHooks>::Core,
+    core: ReleaseCore,
 }
 
 impl ReleaseEffects for CoreEffects<'_> {
@@ -612,14 +612,14 @@ impl ReleaseEffects for CoreEffects<'_> {
     async fn deliveries(
         &mut self,
         inventory: &ReleaseInventory,
-        checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<()>,
+        checkpoint: &mut impl FnMut(&str, MemberClose) -> Result<()>,
     ) -> Result<()> {
-        Application.close_members(&self.core, inventory, checkpoint).await
+        Application.close_members(&*self.core, inventory, checkpoint)
     }
     fn issues(
         &mut self,
         inventory: &ReleaseInventory,
-        members: &BTreeMap<String, CassyMergeClose>,
+        members: &BTreeMap<String, MemberClose>,
     ) -> Vec<IssueOutcome> {
         crate::issue_reconcile::reconcile_release_issues(self.root, &self.repo, inventory, members)
     }
@@ -689,7 +689,8 @@ impl ReleaseEffects for CoreEffects<'_> {
         let current =
             crate::qa_batch::resolve_release_inventory(self.root, &self.repo, &inventory.scope)?;
         for id in order {
-            let outcome = Application.close_parent(&self.core, &current, &id).await;
+            let outcome =
+                Application.close_parent(self.core.clone(), current.clone(), id.clone()).await;
             checkpoint(&id, outcome)?;
         }
         Ok(())
@@ -716,7 +717,7 @@ impl ReleaseEffects for CoreEffects<'_> {
     }
     fn residuals(
         &self,
-        members: &BTreeMap<String, CassyMergeClose>,
+        members: &BTreeMap<String, MemberClose>,
         parents: &BTreeMap<String, ParentOutcome>,
     ) -> Result<Vec<ReleaseResidual>> {
         let owner = self.recipient()?;
@@ -757,7 +758,7 @@ mod tests {
         async fn deliveries(
             &mut self,
             inventory: &ReleaseInventory,
-            checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<()>,
+            checkpoint: &mut impl FnMut(&str, MemberClose) -> Result<()>,
         ) -> Result<()> {
             for delivery in &inventory.deliveries {
                 // Force another event to enter while this operation owns its lock.
@@ -771,14 +772,14 @@ mod tests {
                 if id == "cas-b" && std::mem::take(&mut self.crash) {
                     return Err("injected_crash".into());
                 }
-                checkpoint(id, CassyMergeClose::AlreadyClosed)?;
+                checkpoint(id, MemberClose::AlreadyClosed)?;
             }
             Ok(())
         }
         fn issues(
             &mut self,
             _: &ReleaseInventory,
-            _: &BTreeMap<String, CassyMergeClose>,
+            _: &BTreeMap<String, MemberClose>,
         ) -> Vec<IssueOutcome> {
             vec![]
         }
@@ -930,7 +931,7 @@ mod tests {
         // GH #1790: older inventory discovery persisted these unrelated holds.
         for id in ["cas-unshipped", "cas-unstarted", "cas-undeclared-report"] {
             checkpoint["members"][id] = serde_json::to_value(
-                CassyMergeClose::Held("RELEASE_MEMBER_HELD".into())).unwrap();
+                MemberClose::Held("RELEASE_MEMBER_HELD".into())).unwrap();
         }
         checkpoint["exceptions"] = serde_json::json!([
             {"task_id": "cas-unshipped", "code": "missing_mapping"},

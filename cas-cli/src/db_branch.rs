@@ -559,7 +559,7 @@ pub fn project_binding(project_root: &Path) -> Result<NeonProjectBinding, String
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        if let Some((project_id, labels)) = RootAccountHost::recorded_branches(&text) {
+        if let Some((project_id, labels)) = RootAccountHost.recorded_branches(&text) {
             return Ok(NeonProjectBinding {
                 project_id,
                 labels,

@@ -22,16 +22,28 @@ use crate::accounts::{self, Provider};
 pub use crate::host::Application as RootAccountHost;
 
 pub trait AccountWorkflowHooks {
-    type SharedQuota: Send;
-    type DaemonResponse;
+    fn validate_new_profile_name(&self, name: &str, main_name: &str) -> Result<(), String>;
+    fn take_typeahead_line(&self) -> Option<String>;
+    fn read_answer(&self, input: &mut dyn std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>>;
+    fn quota_on(&self, home: &Path) -> bool;
+    fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send>;
+    fn probe_login_state(&self, account: &Account) -> LoginState;
+    fn session_for_pid(&self, root: &Path, cc_pid: u32) -> std::io::Result<DaemonSession>;
+}
 
-    fn validate_new_profile_name(name: &str, main_name: &str) -> Result<(), String>;
-    fn take_typeahead_line() -> Option<String>;
-    fn read_answer(input: &mut impl std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>>;
-    fn quota_on(home: &Path) -> bool;
-    fn shared_quota(home: &Path) -> Self::SharedQuota;
-    fn probe_login_state(account: &Account) -> LoginState;
-    fn session_for_pid(root: &Path, cc_pid: u32) -> std::io::Result<Self::DaemonResponse>;
+/// One read of the home gateway's quota, applied to account rows afterwards.
+pub trait QuotaReading {
+    /// Set each account's usage and usage source from this read.
+    fn apply(&self, accounts: &mut [Account]);
+}
+
+/// The daemon's answer to a session lookup for one harness PID.
+#[derive(Debug)]
+pub enum DaemonSession {
+    Session { session_id: String },
+    NoSession,
+    /// Any other daemon answer, as its debug text.
+    Other(String),
 }
 
 /// One deadline for the entire account list, including login and usage probes.
@@ -68,7 +80,7 @@ pub struct AccountFlags {
 
 /// Capacity data, without localized display strings. Missing values are unknown.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct UsageWindow {
     /// Provider window label, including `5h` and `weekly`.
     pub name: String,
@@ -371,7 +383,7 @@ pub fn collect_for(
 /// The one usage reader for accounts built outside `collect`: the gateway's
 /// numbers (or none) when it's on; untouched when it's off.
 pub fn apply_usage_source(home: &Path, accounts: &mut [Account]) {
-    RootAccountHost::shared_quota(home).apply(accounts);
+    RootAccountHost.shared_quota(home).apply(accounts);
 }
 
 /// One account through the same reader; `None` when the gateway is off and
@@ -384,9 +396,9 @@ pub fn gateway_reading(home: &Path, provider: Provider, folder: &Path) -> Option
 }
 
 fn refresh(home: &Path, accounts: &mut [Account]) {
-    let gateway = RootAccountHost::quota_on(home);
+    let gateway = RootAccountHost.quota_on(home);
     std::thread::scope(|scope| {
-        let quota = gateway.then(|| scope.spawn(|| RootAccountHost::shared_quota(home)));
+        let quota = gateway.then(|| scope.spawn(|| RootAccountHost.shared_quota(home)));
         probe(accounts, !gateway);
         if let Some(Ok(quota)) = quota.map(|quota| quota.join()) {
             quota.apply(accounts);
@@ -409,7 +421,7 @@ fn probe(accounts: &mut [Account], read_usage: bool) {
             });
         }
         std::thread::spawn(move || {
-            let observation = login::observe(a.provider, &a.folder, || RootAccountHost::probe_login_state(&a));
+            let observation = login::observe(a.provider, &a.folder, || RootAccountHost.probe_login_state(&a));
             let _ = sender.send((i, Some(observation), None));
         });
     }
@@ -552,130 +564,5 @@ mod tests {
         assert!(!accounts[1].flags.stale_login);
         assert_eq!(USAGE_DEADLINE.as_secs(), 4);
         drop(sender);
-    }
-
-    #[test]
-    fn fixture_identities_and_login_evidence_are_provider_scoped() {
-        use base64::Engine as _;
-        let home = tempfile::tempdir().unwrap();
-        for provider in Provider::ALL {
-            // Same email + same IDs duplicate; same email + different account
-            // or workspace is a separate subscription. Email fallback is
-            // exercised with and without a different email.
-            for (name, id, workspace, email, duplicate) in [
-                ("a", Some("one"), "org", "same@example.com", false),
-                ("b", Some("one"), "org", "same@example.com", true),
-                ("c", Some("two"), "org", "same@example.com", false),
-                ("d", Some("one"), "other", "same@example.com", false),
-                ("e", None, "", "fallback@example.com", false),
-                ("f", None, "", "fallback@example.com", true),
-                ("g", None, "", "different@example.com", false),
-            ] {
-                let dir = home.path().join(format!("{}{name}", provider.prefix()));
-                std::fs::create_dir(&dir).unwrap();
-                match provider {
-                    Provider::Claude => {
-                        std::fs::write(dir.join(".claude.json"), serde_json::json!({"oauthAccount": {
-                            "emailAddress": email, "accountUuid": id, "organizationUuid": workspace,
-                        }}).to_string()).unwrap();
-                        std::fs::write(dir.join(provider.credentials()), "{}").unwrap();
-                    }
-                    Provider::Codex => {
-                        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                            .encode(serde_json::json!({"email": email}).to_string());
-                        std::fs::write(dir.join(provider.credentials()), serde_json::json!({"tokens": {
-                            "id_token": format!("h.{claims}.s"), "account_id": id, "workspace_id": workspace,
-                        }}).to_string()).unwrap();
-                    }
-                }
-                let rows = discover_with(provider, home.path(), false, |_, _| LoginState::LoggedIn)
-                    .unwrap();
-                let row = rows.iter().find(|a| a.name == name).unwrap();
-                assert_eq!(
-                    row.flags.duplicate_of.is_some(),
-                    duplicate && provider == Provider::Claude,
-                    "{provider:?}/{name}"
-                );
-                assert_eq!(row.display_name, if provider == Provider::Claude { email } else { name });
-                let identity = serde_json::to_value(&row.identity).unwrap();
-                if provider == Provider::Codex {
-                    assert!(row.email.is_none() && identity.is_null(), "secret-only metadata stays unknown");
-                    continue;
-                }
-                assert!(
-                    identity.is_object(),
-                    "identity must be structured, not JSON text"
-                );
-                assert_eq!(identity["account_id"].as_str(), id);
-                assert_eq!(identity["workspace_id"].as_str(), id.map(|_| workspace));
-                assert_eq!(
-                    identity["email"].as_str(),
-                    if id.is_none() { Some(email) } else { None }
-                );
-            }
-            // The lexically first alias must not displace the physical account.
-            let real = home.path().join(format!("{}a", provider.prefix()));
-            let link = home.path().join(format!("{}0-alias", provider.prefix()));
-            std::os::unix::fs::symlink(&real, &link).unwrap();
-            let now = chrono::Utc::now();
-            for alias in [&real, &link] {
-                crate::account_lifecycle::set_disabled(home.path(), alias, true).unwrap();
-                let mut rows =
-                    discover_with(provider, home.path(), false, |_, _| LoginState::LoggedIn)
-                        .unwrap();
-                let canonical = rows.iter().find(|a| a.name == "a").unwrap();
-                assert!(canonical.flags.duplicate_of.is_none());
-                for row in rows
-                    .iter_mut()
-                    .filter(|a| matches!(a.name.as_str(), "a" | "0-alias"))
-                {
-                    assert!(row.flags.disabled, "{provider:?}: {}", row.name);
-                    row.windows = vec![UsageWindow {
-                        name: "weekly".into(),
-                        used_percent: Some(10.0),
-                        resets_at: Some(now + chrono::Duration::hours(20)),
-                    }];
-                }
-                let selection =
-                    crate::account_selection::recommend(&rows, provider, now, &Default::default());
-                assert!(selection.recommended.is_none());
-                // Re-enable through the other spelling, including old alias policy entries.
-                let other = if alias == &real { &link } else { &real };
-                crate::account_lifecycle::set_disabled(home.path(), other, false).unwrap();
-                assert!(
-                    discover_with(provider, home.path(), false, |_, _| LoginState::LoggedIn)
-                        .unwrap()
-                        .iter()
-                        .all(|a| !a.flags.disabled)
-                );
-            }
-            for name in [
-                "empty",
-                "stale",
-                "unknown",
-                "scratch.lock",
-                "scratch.tmp.123",
-            ] {
-                let dir = home.path().join(format!("{}{name}", provider.prefix()));
-                std::fs::create_dir(&dir).unwrap();
-                if matches!(name, "stale" | "unknown") {
-                    std::fs::write(dir.join(provider.credentials()), "{}").unwrap();
-                }
-            }
-            let rows = discover_with(provider, home.path(), false, |name, _| match name {
-                "empty" | "stale" => LoginState::LoggedOut,
-                "unknown" => LoginState::Unknown,
-                _ => LoginState::LoggedIn,
-            })
-            .unwrap();
-            assert_eq!(rows.len(), 11);
-            let row = |name| rows.iter().find(|a| a.name == name).unwrap();
-            assert_eq!(row("empty").login_state, LoginState::NeverLoggedIn);
-            assert!(row("empty").flags.never_logged_in);
-            assert_eq!(row("stale").login_state, LoginState::StaleLogin);
-            assert!(row("stale").flags.stale_login);
-            assert_eq!(row("unknown").login_state, LoginState::Unknown);
-            assert!(!row("unknown").flags.stale_login);
-        }
     }
 }

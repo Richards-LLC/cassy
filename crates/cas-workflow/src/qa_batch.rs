@@ -3,12 +3,9 @@ pub mod release_close;
 pub mod production;
 mod templates;
 pub mod integration;
-#[cfg(test)]
-mod release_close_tests;
-#[cfg(test)]
-mod templates_tests;
 pub mod frame_review;
-#[cfg(test)]
+/// Walk fixtures shared with the application's tests, and the walk tests that need no host.
+#[cfg(any(test, feature = "test-support"))]
 pub mod production_tests;
 use integration::{Application, DeliveryContent, DeliveryEvidence, DeliveryRange, ReviewEvidence};
 use cas_store::{QaBatchReceipt, TaskStore};
@@ -166,11 +163,11 @@ pub fn resolve_release_inventory(
     repo: &Path,
     scope: &ReleaseScope,
 ) -> Result<ReleaseInventory, String> {
-    resolve_release_inventory_with(&Application, root, repo, scope)
+    resolve_release_inventory_with(&*Application, root, repo, scope)
 }
 
-fn resolve_release_inventory_with(
-    evidence: &(impl DeliveryEvidence + ReviewEvidence),
+fn resolve_release_inventory_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
+    evidence: &E,
     root: &Path,
     repo: &Path,
     scope: &ReleaseScope,
@@ -511,10 +508,10 @@ pub fn commit(repo: &Path, rev: &str) -> Option<String> {
 /// An unresolvable newer anchor must never resurrect an older reviewed tip,
 /// and a recorded anchor is a commit id, never a ref name.
 pub fn delivery_anchor(repo: &Path, task: &Task) -> Option<String> {
-    delivery_anchor_with(&Application, repo, task)
+    delivery_anchor_with(&*Application, repo, task)
 }
 
-fn delivery_anchor_with(evidence: &impl DeliveryEvidence, repo: &Path, task: &Task) -> Option<String> {
+fn delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task) -> Option<String> {
     if !matches!(task.status, cas_types::TaskStatus::Closed | cas_types::TaskStatus::Cancelled)
         && let Some(branch) = task.deliverables.parked_branch.clone()
             .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.clone()))
@@ -534,7 +531,7 @@ fn delivery_anchor_with(evidence: &impl DeliveryEvidence, repo: &Path, task: &Ta
 /// GH #1641: a task merged through a GitHub PR has no recorded anchor. Resolve
 /// it as close's `commit_receipt` does: its recorded branch tip once integrated
 /// on `target`, else the commit on `target` whose tree equals that tip (squash).
-fn merged_branch_anchor(evidence: &impl DeliveryEvidence, repo: &Path, task: &Task, target: &str) -> Option<String> {
+fn merged_branch_anchor<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task, target: &str) -> Option<String> {
     let d = &task.deliverables;
     let branches = d
         .parked_branch
@@ -584,10 +581,10 @@ pub fn delivery_generation(task: &Task) -> String {
 }
 
 pub fn resolved_delivery_anchor(repo: &Path, task: &Task, target: &str) -> Option<String> {
-    resolved_delivery_anchor_with(&Application, repo, task, target)
+    resolved_delivery_anchor_with(&*Application, repo, task, target)
 }
 
-fn resolved_delivery_anchor_with(evidence: &impl DeliveryEvidence, repo: &Path, task: &Task, target: &str) -> Option<String> {
+fn resolved_delivery_anchor_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, task: &Task, target: &str) -> Option<String> {
     let d = &task.deliverables;
     if d.factory_branch_anchor.is_none() && d.historical_factory_branch_anchors.is_empty() {
         let merged = merged_branch_anchor(evidence, repo, task, target);
@@ -623,10 +620,10 @@ pub fn ancestor(repo: &Path, from: &str, to: &str) -> Option<bool> {
 }
 
 pub fn integration_state(repo: &Path, head: &str, target: &str) -> Option<bool> {
-    integration_state_with(&Application, repo, head, target)
+    integration_state_with(&*Application, repo, head, target)
 }
 
-fn integration_state_with(evidence: &impl DeliveryEvidence, repo: &Path, head: &str, target: &str) -> Option<bool> {
+fn integration_state_with<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, head: &str, target: &str) -> Option<bool> {
     // Share the actual merge gate's local OR origin authority. A stale
     // remote-tracking ref cannot turn integrated code back into a deferral.
     if evidence.is_integrated(repo, head, target) {
@@ -677,10 +674,10 @@ pub fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
 
 /// Use exactly close's target inheritance and repository resolver.
 pub fn task_context(root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
-    task_context_with(&Application, root, task)
+    task_context_with(&*Application, root, task)
 }
 
-fn task_context_with(evidence: &impl DeliveryEvidence, root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
+fn task_context_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, task: &Task) -> Result<(PathBuf, String), String> {
     let store = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
     if let Some(target) = evidence.work_target(task, parent.as_ref()) {
@@ -856,7 +853,7 @@ fn branch_contributed(repo: &Path, branch: &str, anchors: &[String], task: &Task
 }
 
 /// Whether the identity `token` (agent id or name) is one of `actors`.
-fn in_lineage(evidence: &impl ReviewEvidence, agents: &dyn cas_store::AgentStore, actors: &[String], token: &str) -> bool {
+fn in_lineage<E: ReviewEvidence + ?Sized>(evidence: &E, agents: &dyn cas_store::AgentStore, actors: &[String], token: &str) -> bool {
     let agent = evidence.resolve_agent(agents, token);
     actors.iter().any(|actor| {
         actor == token
@@ -871,7 +868,7 @@ fn in_lineage(evidence: &impl ReviewEvidence, agents: &dyn cas_store::AgentStore
 
 /// Tier 0 (docs/tests only) needs no QA ledger, so its author is not gated.
 /// An unmeasurable delivery keeps the gate.
-fn author_gated(evidence: &impl ReviewEvidence, task: &Task, repo: &Path) -> bool {
+fn author_gated<E: ReviewEvidence + ?Sized>(evidence: &E, task: &Task, repo: &Path) -> bool {
     !evidence.mechanical(task, repo)
 }
 
@@ -883,11 +880,11 @@ pub fn author_is_independent(
     repo: &Path,
     author: &str,
 ) -> Result<bool, String> {
-    if !author_gated(&Application, task, repo) {
+    if !author_gated(&*Application, task, repo) {
         return Ok(true);
     }
     let agents = crate::store::open_agent_store(root).map_err(|e| e.to_string())?;
-    Ok(!in_lineage(&Application, agents.as_ref(), &implementation_lineage(root, task, repo)?, author))
+    Ok(!in_lineage(&*Application, agents.as_ref(), &implementation_lineage(root, task, repo)?, author))
 }
 
 pub fn author_refusal(task: &str, author: &str) -> String {
@@ -953,14 +950,14 @@ pub fn prepare_receipt(
     ledger: &Path,
     schema: u32,
 ) -> Result<QaBatchReceipt, String> {
-    prepare_receipt_with(&Application, root, recorder, author, task_ids, staging, artifact_id, ledger, schema)
+    prepare_receipt_with(&*Application, root, recorder, author, task_ids, staging, artifact_id, ledger, schema)
 }
 
 // gate-audit[author_override]: bypass G-116 Accepts a new receipt from a lineage author under stored operator approval.
 // gate-audit[release_author_waiver]: bypass G-116 Accepts a new release verdict under its exact-head QA-author waiver.
 // gate-audit[accepted_by]: verification_batch_receipt
-fn prepare_receipt_with(
-    evidence: &(impl DeliveryEvidence + ReviewEvidence),
+fn prepare_receipt_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
+    evidence: &E,
     root: &Path,
     recorder: &cas_types::Agent,
     author: &str,
@@ -1169,7 +1166,7 @@ pub fn prepare_release_tag_receipt(
         let anchor = resolved_delivery_anchor(&repo, &task, &target)
             .ok_or_else(|| crate::gates::tag("G-117", format!("task {id} has no resolvable delivery anchor")))?;
         let reviewed_drop = release_close::reviewed_drop_for_tag(&reviews, &repo, id, &anchor, &candidate);
-        if release_delivery_effect_for_task(&Application, root, &repo, &task,
+        if release_delivery_effect_for_task(&*Application, root, &repo, &task,
             task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str()),
             &anchor, &candidate, reviewed_drop.as_deref()).is_err() {
             return Err(crate::gates::tag("G-117", format!("release tag {tag} does not contain task {id}'s delivery tree effect")));
@@ -1203,11 +1200,11 @@ pub fn prepare_release_tag_receipt(
 /// The final tree must preserve the delivery's effect, including ordinary edits.
 pub fn release_tag_ships_delivery(root: &Path, repo: &Path, task: &Task, anchor: &str, tag_sha: &str) -> bool {
     let base = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
-    release_delivery_effect_for_task(&Application, root, repo, task, base, anchor, tag_sha, None).is_ok()
+    release_delivery_effect_for_task(&*Application, root, repo, task, base, anchor, tag_sha, None).is_ok()
 }
 
-fn release_delivery_effect_for_task(
-    evidence: &(impl DeliveryEvidence + ReviewEvidence),
+fn release_delivery_effect_for_task<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
+    evidence: &E,
     root: &Path, repo: &Path, task: &Task, base: Option<&str>, anchor: &str, target: &str,
     reviewed_drop: Option<&str>,
 ) -> Result<(), ReleaseInventoryCode> {
@@ -1259,8 +1256,8 @@ fn release_delivery_effect_for_task(
     source_effect().unwrap_or(presence)
 }
 
-fn release_delivery_effect_reviewed(
-    evidence: &impl DeliveryEvidence,
+fn release_delivery_effect_reviewed<E: DeliveryEvidence + ?Sized>(
+    evidence: &E,
     repo: &Path, base: Option<&str>, anchor: &str, target: &str, task_id: &str,
     reviewed_drop: Option<&str>,
 ) -> Result<(), ReleaseInventoryCode> {
@@ -1288,8 +1285,8 @@ fn release_delivery_effect_reviewed(
 
 /// The measured base and shipped commit of a release delivery, or `None` for
 /// an explicitly empty delivery.
-fn release_effect_range<'a>(
-    evidence: &impl DeliveryEvidence,
+fn release_effect_range<'a, E: DeliveryEvidence + ?Sized>(
+    evidence: &E,
     repo: &Path, base: Option<&'a str>, anchor: &str, target: &str,
 ) -> Result<Option<(Option<&'a str>, String)>, ReleaseInventoryCode> {
     // A squash has the reviewed source tree but different commit identity.
@@ -1306,7 +1303,7 @@ fn release_effect_range<'a>(
     Ok((base != Some(anchor)).then_some((base, shipped)))
 }
 
-fn prewalk_release_effects(evidence: &impl DeliveryEvidence, repo: &Path, target: &str, members: &[(Option<&str>, &str, &str)]) {
+fn prewalk_release_effects<E: DeliveryEvidence + ?Sized>(evidence: &E, repo: &Path, target: &str, members: &[(Option<&str>, &str, &str)]) {
     let ranges: Vec<_> = members
         .iter()
         .filter_map(|(base, anchor, task_id)| {
@@ -1314,10 +1311,10 @@ fn prewalk_release_effects(evidence: &impl DeliveryEvidence, repo: &Path, target
             Some((base, *anchor, shipped, *task_id))
         })
         .collect();
-    let deliveries = ranges
+    let mut deliveries = ranges
         .iter()
         .map(|(base, anchor, shipped, task_id)| DeliveryRange { base: *base, anchor, shipped, task_id });
-    evidence.prewalk(repo, target, deliveries);
+    evidence.prewalk(repo, target, &mut deliveries);
 }
 
 /// The QA receipt covering this delivery.
@@ -1573,7 +1570,7 @@ pub fn ensure_deferred_close(
     root: &Path,
     task: &Task,
     receipt: Option<&str>,
-    window: Option<&<Application as DeliveryEvidence>::ReceiptWindow>,
+    window: Option<&dyn std::any::Any>,
 ) -> Result<(), String> {
     if !cas_store::has_qa_batch_deferral(root, &task.id).map_err(|e| e.to_string())? {
         return Ok(());
@@ -1612,58 +1609,4 @@ pub fn ensure_deferred_close(
         return Ok(());
     }
     Err(debt_refusal(root, task, &repo, &target, Some(&head)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use integration::BatchTestEvidence;
-
-    /// The receipt step and the close gate must read a ledger with one validator.
-    #[test]
-    fn receipt_refuses_a_ledger_the_check_command_rejects_and_accepts_one_it_passes() {
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let dir = tempfile::tempdir().unwrap();
-        let project = dir.path();
-        let cas = crate::store::init_cas_dir(project).unwrap();
-        env.set("CAS_ROOT", cas.to_str().unwrap());
-        env.set("CAS_CLONE_PATH", project.to_str().unwrap());
-        std::fs::write(cas.join("config.toml"), "[project]\ncanonical_id='receipt-ledger-fixture'\n[qa]\nmode='batch'\n").unwrap();
-        let mut owner = Task::new("cas-train".into(), "train".into());
-        owner.execution_note = Some("no-code".into());
-        crate::store::open_task_store(&cas).unwrap().add(&owner).unwrap();
-        let recorder = cas_types::Agent::new_with_role("sup".into(), "sup".into(), cas_types::AgentRole::Supervisor);
-        let staging = "0".repeat(40);
-        let ledger = project.join("LEDGER.md");
-        let receipt = |body: &str| {
-            std::fs::write(&ledger, body).unwrap();
-            let store = cas_store::SqliteArtifactStore::open(&cas).unwrap();
-            let context = crate::artifacts::PublishContext {
-                store: &store,
-                roots: crate::artifacts::paths::PublishRoots::new(&cas, &project.join("artifacts"), "cas-train"),
-                task_id: "cas-train".into(), cloud: None,
-            };
-            let artifact = crate::artifacts::publish(&context, &ledger).unwrap().artifact.id;
-            prepare_receipt(&cas, &recorder, "external-qa", &["cas-train".into()], &staging, &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA)
-        };
-        let valid = crate::qa_ledger::scaffold(&owner, &[], "rev");
-        std::fs::write(&ledger, &valid).unwrap();
-        assert!(Application.ledger_check(&ledger, Some(&owner)).ok);
-        // Same shape as the rejected r2 ledger: its headline repeats a count.
-        let broken = valid.replacen("cells=1;", "cells=1; cells=1;", 1);
-        std::fs::write(&ledger, &broken).unwrap();
-        let expected = Application.ledger_check(&ledger, Some(&owner));
-        assert!(!expected.ok);
-        let refused = receipt(&broken).unwrap_err();
-        assert!(refused.contains(&expected.refusal()), "{refused}");
-        // A ledger the command accepts is not refused by the ledger gate (later gates may still apply).
-        let later = receipt(&valid).err().unwrap_or_default();
-        assert!(!later.contains(&expected.refusal()), "{later}");
-        // GH #1713: a structurally valid ledger with a FAIL cell never backs a PASS receipt.
-        let failing = format!("schema: 2\ncells=1; PASS=0; FAIL=1; NOT EXERCISED=0\nlabels: fixture=1\n{}\n| M07 | walk | shown | missing | FAIL | fixture | capture.txt | cas-defect |\n", crate::qa_ledger::HEADER);
-        std::fs::write(&ledger, &failing).unwrap();
-        assert!(Application.ledger_check(&ledger, Some(&owner)).ok);
-        let refused = receipt(&failing).unwrap_err();
-        assert!(refused.contains("M07") && refused != later, "{refused}");
-    }
 }

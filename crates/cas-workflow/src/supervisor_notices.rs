@@ -11,15 +11,11 @@ use crate::store::{
 };
 
 pub trait NoticeHooks {
-    const GATE_HOLD_QUEUED: &'static str;
+    /// The hold reason of a merge queued behind a gate hold.
+    fn gate_hold_queued(&self) -> &'static str;
     fn wake_daemon(&self, root: &Path);
     fn operator_blocker(&self, message: &str, summary: &str) -> serde_json::Result<String>;
     fn inherited_target(&self, epic: &cas_types::Task) -> Option<cas_types::WorkTarget>;
-
-    #[cfg(test)]
-    fn operator_schema(&self, prompt: &str) -> serde_json::Result<u32>;
-    #[cfg(test)]
-    fn cleanup_agent_leases(&self, root: &Path, agent: &str);
 }
 
 pub fn is_live(agent: &Agent) -> bool {
@@ -170,12 +166,11 @@ pub fn hold_continues_automatically(reason: &str) -> bool {
     matches!(
         reason,
         cas_types::CI_PENDING_RETRY_ARMED
-            | Application::GATE_HOLD_QUEUED
             | "candidate_preparation_pending"
             | "automatic_verifier_scheduled"
             | "verifier_replacement_scheduled"
             | crate::factory_ci_retry::PR_MERGE_QUEUED
-    )
+    ) || reason == Application.gate_hold_queued()
 }
 
 /// The one `merge_outcome` publisher: a manual merge that finished after its

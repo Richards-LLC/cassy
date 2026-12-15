@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(super) fn receipt_path(cas_root: &Path, repo: &Path, head: &str) -> PathBuf {
+pub fn receipt_path(cas_root: &Path, repo: &Path, head: &str) -> PathBuf {
     let key = hex::encode(Sha256::digest(repo.as_os_str().as_encoded_bytes()));
     cas_root
         .join("worker-checks")
@@ -11,7 +11,7 @@ pub(super) fn receipt_path(cas_root: &Path, repo: &Path, head: &str) -> PathBuf 
         .join(format!("{head}.json"))
 }
 
-pub(super) fn check_receipt_path(cas_root: &Path, repo: &Path, head: &str, no_default_features: bool, workspace: Option<&Path>) -> PathBuf {
+pub fn check_receipt_path(cas_root: &Path, repo: &Path, head: &str, no_default_features: bool, workspace: Option<&Path>) -> PathBuf {
     let path = receipt_path(cas_root, repo, head);
     let features = if no_default_features { "-no-default-features" } else { "" };
     let target = workspace.map(|path| format!("-workspace-{}", hex::encode(Sha256::digest(path.as_os_str().as_encoded_bytes()))))
@@ -41,7 +41,7 @@ pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<Strin
     (!receipts.is_empty()).then(|| receipts.join("\n"))
 }
 
-pub(super) fn test_receipt_path(cas_root: &Path, repo: &Path, head: &str, test: &TargetedTest) -> PathBuf {
+pub fn test_receipt_path(cas_root: &Path, repo: &Path, head: &str, test: &TargetedTest) -> PathBuf {
     let key = hex::encode(Sha256::digest(
         serde_json::to_vec(&(&test.package, &test.harness, &test.filter))
             .expect("serialize test identity"),
@@ -49,7 +49,7 @@ pub(super) fn test_receipt_path(cas_root: &Path, repo: &Path, head: &str, test: 
     receipt_path(cas_root, repo, head).with_file_name(format!("{head}-test-{key}.json"))
 }
 
-pub(super) fn scoped_test_receipt_path(cas_root: &Path, repo: &Path, head: &str, test: &TargetedTest, workspace: Option<&Path>) -> PathBuf {
+pub fn scoped_test_receipt_path(cas_root: &Path, repo: &Path, head: &str, test: &TargetedTest, workspace: Option<&Path>) -> PathBuf {
     let Some(workspace) = workspace else { return test_receipt_path(cas_root, repo, head, test) };
     let key = hex::encode(Sha256::digest(
         serde_json::to_vec(&(&test.package, &test.harness, &test.filter, workspace))
@@ -73,7 +73,7 @@ pub struct PassingTests<'a> {
 /// An earlier receipt the carry refused at this head: its tested head, the
 /// receipt, and the changed proof inputs that voided it (`None` when the
 /// range to the head is unreadable, e.g. not an ancestor).
-pub(super) type Voided = (String, TestReceipt, Option<Vec<String>>);
+pub type Voided = (String, TestReceipt, Option<Vec<String>>);
 
 impl<'a> PassingTests<'a> {
     pub fn new(cas_root: &'a Path, repo: &'a Path, head: &'a str) -> Self {
@@ -124,7 +124,7 @@ impl<'a> PassingTests<'a> {
         self
     }
 
-    pub(super) fn records(&self) -> &[(String, Option<String>, TestReceipt)] {
+    pub fn records(&self) -> &[(String, Option<String>, TestReceipt)] {
         &self.classified().0
     }
 
@@ -222,7 +222,7 @@ impl<'a> PassingTests<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn passing_test_receipts(cas_root: &Path, repo: &Path, head: &str) -> Vec<String> {
     PassingTests::new(cas_root, repo, head).receipts()
 }
@@ -251,7 +251,7 @@ pub fn passing_test_packages_against(
 /// proof instead of invalidating Rust receipts. With a target, commits already
 /// on it are not part of the range. Also returns the ancestor receipts it
 /// refused and why.
-pub(super) fn passing_test_records(
+pub fn passing_test_records(
     cas_root: &Path,
     repo: &Path,
     head: &str,
@@ -844,10 +844,10 @@ pub(super) fn normalize_repo_path(base: &str, path: &str) -> Option<String> {
 
 /// Write the receipt a passing targeted run leaves, for tests of the gates
 /// that read it (cas-b38a).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 /// [`record_passing_test_for_tests`] with the selected-test log a capped
 /// run leaves beside its receipt.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn record_passing_test_with_log_for_tests(
     cas_root: &Path,
     repo: &Path,
@@ -870,7 +870,7 @@ pub fn record_passing_test_with_log_for_tests(
     std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn record_passing_test_for_tests(
     cas_root: &Path,
     repo: &Path,
@@ -881,7 +881,7 @@ pub fn record_passing_test_for_tests(
     record_rust_pass_for_tests(cas_root, repo, head, package, filter, None);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn record_rust_pass_for_tests(
     cas_root: &Path,
     repo: &Path,

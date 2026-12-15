@@ -51,8 +51,8 @@ pub struct WorkerHost {
 pub use crate::host::Application;
 
 pub trait SessionScopeHooks {
-    type Metadata: SessionMetadata;
-    fn decode_metadata(&self, bytes: &[u8]) -> serde_json::Result<Self::Metadata>;
+    /// A factory session's recorded metadata, decoded by the application.
+    fn decode_metadata(&self, bytes: &[u8]) -> serde_json::Result<Box<dyn SessionMetadata>>;
     fn valid_session_name(&self, session: &str) -> bool;
 }
 
@@ -210,7 +210,7 @@ pub fn foreign_owner_of_worker(
         .max_by(|a, b| a.worker.cmp(&b.worker))
 }
 
-fn project_session_metadata(cas_root: &Path, session: &str) -> Option<impl SessionMetadata> {
+fn project_session_metadata(cas_root: &Path, session: &str) -> Option<Box<dyn SessionMetadata>> {
     if !Application.valid_session_name(session) {
         return None;
     }

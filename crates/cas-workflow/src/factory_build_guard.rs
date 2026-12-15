@@ -640,11 +640,11 @@ fn inspect_task(
     }
     // Real admission-path tests supply a /proc fixture at the OS boundary.
     // Production has no request, environment or global override.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let fixture = host_fixture::proc_root(cas_root);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let proc_root = fixture.as_deref().unwrap_or(Path::new("/proc"));
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let proc_root = Path::new("/proc");
     let mut snapshot = evaluate_for_task(
         cpu_count,
@@ -668,7 +668,7 @@ fn inspect_task(
 }
 
 /// Thread-scoped host fixture for one store, cleared when the guard drops.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod host_fixture {
     use std::cell::RefCell;
     use std::path::{Path, PathBuf};

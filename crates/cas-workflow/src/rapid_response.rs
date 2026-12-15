@@ -694,17 +694,6 @@ mod tests {
         assert_eq!(ledger(&cas, &window)[0].detail, "HUB-J1");
     }
 
-    /// The batch receipt wait is skipped in a window, so each fix closes as it lands.
-    #[test]
-    fn window_skips_the_batch_receipt_wait() {
-        let (_dir, cas, store, delivery) = epic_fixture();
-        cas_store::defer_qa_batch_evidence(&cas, &delivery.id, delivery.deliverables.factory_branch_anchor.as_deref().unwrap()).unwrap();
-        assert!(crate::qa_batch::ensure_deferred_close(&cas, &delivery, None, None).is_err());
-        let window = open(&cas, store.as_ref());
-        assert!(crate::qa_batch::ensure_deferred_close(&cas, &delivery, None, None).is_ok());
-        assert_eq!(ledger(&cas, &window)[0].check, "batch-qa-receipt");
-    }
-
     /// The post-release check stays a full gate inside a window.
     #[test]
     fn window_keeps_the_post_release_gate() {

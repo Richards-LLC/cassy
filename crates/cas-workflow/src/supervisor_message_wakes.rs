@@ -284,6 +284,29 @@ pub trait BatchFacts {
     fn set_batch(&mut self, id: i64, passengers: Vec<QueuedPrompt>, senders: Vec<String>);
 }
 
+/// One queue row's revalidation facts, as the application's QueueSelect records them.
+pub trait RowBatchFacts: Default {
+    /// Whether no revalidation holds the row out of a directed-message batch.
+    fn can_batch(&self) -> bool;
+    fn set_senders(&mut self, senders: Vec<String>);
+    fn set_batch(&mut self, passengers: Vec<QueuedPrompt>, senders: Vec<String>);
+}
+
+impl<F: RowBatchFacts> BatchFacts for std::collections::HashMap<i64, F> {
+    fn can_batch(&self, id: i64) -> bool {
+        self.get(&id).is_some_and(RowBatchFacts::can_batch)
+    }
+
+    fn set_senders(&mut self, id: i64, senders: Vec<String>) {
+        self.entry(id).or_default().set_senders(senders);
+    }
+
+    fn set_batch(&mut self, id: i64, passengers: Vec<QueuedPrompt>, senders: Vec<String>) {
+        let fact = self.get_mut(&id).unwrap();
+        fact.set_batch(passengers, senders);
+    }
+}
+
 pub struct SelectionServices {
     pub open_queue: fn(&Path) -> anyhow::Result<Arc<dyn PromptQueueStore>>,
     pub open_ledger: fn(&Path) -> anyhow::Result<Arc<Mutex<Connection>>>,

@@ -1,7 +1,17 @@
-use super::*;
-use integration::BatchTestEvidence;
-use release_close::*;
-use cas_types::{FactoryBranchStart, TaskStatus, WorkTarget};
+//! `qa_batch::release_close` through the `cas` application: release member
+//! close, parent review and release previews over real task, report and
+//! verification stores.
+
+use super::BatchTestEvidence;
+use crate::bounded_process::Command;
+use crate::qa_batch::integration::Application;
+use crate::qa_batch::release_close::*;
+use crate::qa_batch::*;
+use cas_store::QaBatchReceipt;
+use cas_types::{FactoryBranchStart, Task, TaskStatus, WorkTarget};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 type Candidate = <Application as BatchTestEvidence>::Candidate;
 type CycleStamp = <Application as BatchTestEvidence>::CycleStamp;
@@ -502,7 +512,8 @@ esac
     let requests = std::fs::read_to_string(root.join("ci-requests.log")).unwrap_or_default();
     assert!(requests.lines().any(|endpoint| endpoint == format!("repos/example/exempt/commits/{published}/check-runs")));
     assert!(!requests.lines().any(|endpoint| endpoint == format!("repos/example/exempt/commits/{}/check-runs", scope.final_release_sha)));
-    let outcomes = reconcile_members(&root, &repo, &inventory, true, &mut |_, _| Ok(())).unwrap();
+    let outcomes: BTreeMap<String, CassyMergeClose> =
+        reconcile_members(&root, &repo, &inventory, true, &mut |_, _| Ok(())).unwrap();
     assert!(matches!(outcomes.get(&late_id), Some(CassyMergeClose::Closed { .. })));
     let closed = tasks.get(&late_id).unwrap();
     assert_eq!(closed.status, TaskStatus::Closed);
@@ -1037,7 +1048,8 @@ fn published_train_closes_members_independently_cas_734b() {
         cas_store::SqliteArtifactStore::open(&withdrawn).unwrap()
             .revoke("art-final-revoked-report", "supervisor", "Report withdrawn").unwrap();
     });
-    let applied = reconcile_members(&root, &repo, &report_inventory, true, &mut |_, _| Ok(())).unwrap();
+    let applied: BTreeMap<String, CassyMergeClose> =
+        reconcile_members(&root, &repo, &report_inventory, true, &mut |_, _| Ok(())).unwrap();
     assert!(matches!(applied.get("cas-bound-report"), Some(CassyMergeClose::Closed { .. })), "{:?}", applied.get("cas-bound-report"));
     assert_eq!(tasks.get("cas-bound-report").unwrap().status, TaskStatus::Closed);
     assert!(matches!(applied.get("cas-revoked-report"), Some(CassyMergeClose::Held(_))), "{:?}", applied.get("cas-revoked-report"));

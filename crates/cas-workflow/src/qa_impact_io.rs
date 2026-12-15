@@ -7,13 +7,6 @@ use crate::bounded_process::Command;
 
 pub trait ImpactHooks {
     fn codemap_drift(&self, repo: &Path, head: Option<&str>) -> Option<(usize, String)>;
-
-    #[cfg(test)]
-    fn codemap_counts(&self, repo: &Path, store: &Path) -> (Option<usize>, Option<usize>);
-    #[cfg(test)]
-    fn render_impact(&self, report: &serde_json::Value) -> String;
-    #[cfg(test)]
-    fn parse_qa(&self, args: &[&str]) -> (bool, bool);
 }
 
 const LEGACY_SELECTOR_PATH: &str = "scripts/journeys-for-diff.py";

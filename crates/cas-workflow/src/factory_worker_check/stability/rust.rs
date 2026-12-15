@@ -206,7 +206,7 @@ impl Inventory<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static CLASSIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -391,7 +391,7 @@ pub fn filter_matches(filter: &str, name: &str) -> bool {
 }
 
 pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest, package_dir: Option<&Path>) -> Result<(Vec<Test>, bool)> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     CLASSIFICATIONS.set(CLASSIFICATIONS.get() + 1);
     let (package, _) = package_selector(&test.package).context("test package")?;
     let paths = git_paths(repo, &["diff", "--name-only", "--no-renames", "-z", base, head, "--"])

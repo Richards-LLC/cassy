@@ -1,21 +1,22 @@
 //! cas-a047: replays the pulse-card incident's PR-gate logs (runs 47416508714
 //! and 47428859503, trimmed) through the daemon's observation, the merge
 //! admission check and the shell guard.
-use super::*;
-use super::RootAccountHost as ci_watch;
+use crate::deterministic_red::*;
+use crate::ui::factory::daemon::runtime::ci_watch::{self, CiRun, DeliveryPrObservation};
+use crate::ui::factory::daemon::runtime::lifecycle::apply_delivery_pr_observation;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-const FIRST: &str = include_str!("../../../cas-cli/tests/fixtures/ci_deterministic/pr-gate-47416508714.log");
-const LATER: &str = include_str!("../../../cas-cli/tests/fixtures/ci_deterministic/pr-gate-47428859503.log");
+const FIRST: &str = include_str!("../../tests/fixtures/ci_deterministic/pr-gate-47416508714.log");
+const LATER: &str = include_str!("../../tests/fixtures/ci_deterministic/pr-gate-47428859503.log");
 const BRANCH: &str = "epic/epic-agency-mode-roster-opportunities-brief-assess-cas-e1da";
 
 pub struct Logs(pub HashMap<u64, String>);
 
-type DeliveryPrObservation = <RootAccountHost as CiWorkflowHooks>::DeliveryPrObservation;
-
-fn apply_delivery_pr_observation(root: &Path, observation: &DeliveryPrObservation) -> Result<(), String> {
-    RootAccountHost::apply_delivery_pr_observation(root, observation)
+impl FailedLogSource for Logs {
+    fn failed_run_log(&self, run_id: u64) -> Result<Option<String>, String> {
+        Ok(self.0.get(&run_id).cloned())
+    }
 }
 
 fn run(id: u64, branch: &str, conclusion: &str) -> CiRun {

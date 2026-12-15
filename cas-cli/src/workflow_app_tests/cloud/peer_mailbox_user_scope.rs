@@ -5,8 +5,13 @@
 //! a send in the `user` scope is queued only for a supervisor of the
 //! caller's own user, a claim returns `user` rows only when it asks for that
 //! scope, and `GET /api/agents` without a project lists the caller's agents.
-use super::*;
+//!
+//! Delivery reaches the `cas` application's hooks (supervisor liveness and
+//! legacy approvals), so these run through the application.
 use crate::cloud::coordinator::AgentInfo;
+use crate::cloud::peer_mailbox::*;
+use crate::cloud::peers::Peer;
+use crate::store::{AgentStore, PromptQueueStore};
 use crate::cloud::peers::{caller_user_id, user_peers};
 use crate::store::{init_cas_dir, open_agent_store, open_prompt_queue_store};
 use crate::types::{Agent, AgentRole};

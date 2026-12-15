@@ -31,7 +31,9 @@ pub mod parked;
 mod process_probe;
 pub mod retirement;
 pub mod scratch;
-pub use integration::TargetCacheHooks;
+pub use integration::{ProcessGroup, TargetCacheHooks};
+#[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
+pub use named::ProcessFixture;
 pub use lane::LanePreviewRecord;
 
 const QUARANTINE_PREFIX: &str = ".cas-target-gc-";
@@ -156,6 +158,14 @@ pub struct TargetCacheReport {
     pub lane_previews: Vec<LanePreviewRecord>,
 }
 
+impl TargetCacheRecord {
+    /// How ownership of this cache was established, for tests outside this crate.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ownership(&self) -> CacheOwnership {
+        self.ownership
+    }
+}
+
 impl TargetCacheReport {
     pub fn machine_json(&self) -> String {
         serde_json::to_string(self)
@@ -180,7 +190,7 @@ struct ScannedCache {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum CacheOwnership {
+pub enum CacheOwnership {
     #[default]
     Unknown,
     Durable,
@@ -575,11 +585,11 @@ pub fn cleanup_selected_with_opt_in(
 ) -> io::Result<()> {
     // Real MCP-route tests supply a /proc filesystem fixture at the OS
     // boundary. Production has no request, environment or global override.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
     let fixture_proc = named::fixture_process_root(cas_root);
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
     let proc_root = fixture_proc.as_deref().unwrap_or(Path::new("/proc"));
-    #[cfg(not(all(test, target_os = "linux")))]
+    #[cfg(not(all(any(test, feature = "test-support"), target_os = "linux")))]
     let proc_root = Path::new("/proc");
     cleanup_selected_using(cas_root, report, policy, live_worktree_roots,
         reclaim_unknown_target, proc_root)
@@ -591,13 +601,13 @@ pub fn deep_reclaim_target(cas_root: &Path, target: &Path) -> io::Result<TargetC
     let policy = TargetCachePolicy::from(config.factory());
     let agents = crate::store::open_agent_store(cas_root).map_err(io::Error::other)?;
     let live =
-        crate::factory_build_routing::Application::live_target_cache_worktrees(agents.as_ref(), cas_root);
+        crate::factory_build_routing::Application.live_target_cache_worktrees(agents.as_ref(), cas_root);
     let mut report = inspect_named(cas_root, policy, target, &live, false)?;
     cleanup_selected_with_opt_in(cas_root, &mut report, policy, &live, Some(target))?;
     Ok(report)
 }
 
-fn cleanup_selected_using(
+pub fn cleanup_selected_using(
     cas_root: &Path,
     report: &mut TargetCacheReport,
     policy: TargetCachePolicy,
@@ -1861,7 +1871,7 @@ fn process_uses(worktree: &Path, cache: &Path, own_lock_fd: Option<i32>) -> bool
 
 #[cfg(target_os = "macos")]
 fn macos_deep_process_uses(worktree: &Path, cache: &Path, own_lock_fds: &[i32]) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     assert!(std::env::var_os(NO_LSOF_TEST_CHILD).is_none(), "deep inventory entered from a non-interactive route");
     // Unknown/inaccessible evidence must preserve the cache. Include fd fields
     // to exempt precisely the eviction lock, while keeping this process's
@@ -1884,11 +1894,12 @@ fn macos_deep_process_uses(worktree: &Path, cache: &Path, own_lock_fds: &[i32]) 
     macos_process_arguments_use(worktree, cache)
 }
 
-#[cfg(all(test, target_os = "macos"))]
-const NO_LSOF_TEST_CHILD: &str = "CAS_A46C_NO_LSOF_TEST_CHILD";
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub const NO_LSOF_TEST_CHILD: &str = "CAS_A46C_NO_LSOF_TEST_CHILD";
 
-#[cfg(all(test, target_os = "macos"))]
-fn run_test_in_lsof_denied_child() -> bool {
+/// Rerun the current test in a child that may not execute `lsof`; true in the parent.
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub fn run_test_in_lsof_denied_child() -> bool {
     if std::env::var_os(NO_LSOF_TEST_CHILD).is_some() {
         return false;
     }

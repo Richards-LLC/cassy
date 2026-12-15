@@ -23,21 +23,6 @@
 use std::path::Path;
 
 pub use cas_cloud::*;
-/// Cloud sync wrapper installing Cassy's task proof, QA receipt and parked-delivery hooks.
-///
-/// Wraps [`cas_cloud::CloudSyncer`] via [`std::ops::Deref`] so instance method calls
-/// (`syncer.is_available()`, `syncer.sync(...)`, etc.) resolve automatically. Downstream code
-/// referencing associated function paths (such as `CloudSyncer::is_available`) should migrate
-/// to closures (`|syncer| syncer.is_available()`) or `cas_cloud::CloudSyncer::<method>`.
-pub struct CloudSyncer(pub cas_cloud::CloudSyncer);
-
-impl std::ops::Deref for CloudSyncer {
-    type Target = cas_cloud::CloudSyncer;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
 
 /// Application services used by peer coordination.
 pub use crate::host::Application;
@@ -54,17 +39,20 @@ pub trait CloudWorkflowHooks {
     fn preferred_epic_id(&self, session: &str) -> Option<String>;
     fn supervisor_auth_failure_message(&self, root: &Path, agent: &cas_types::Agent) -> String;
 
-    #[cfg(test)]
-    const SESSION_START_BUDGET_BYTES: usize;
-    #[cfg(test)]
-    fn task_resetter(&self, root: &Path) -> impl AsyncFn(&str) -> Result<(), String>;
-    #[cfg(test)]
-    fn branch_status(
+    /// Peer mailbox: whether `message` carries a legacy premerge approval.
+    fn peer_legacy_approval(&self, message: &peer_mailbox::ClaimedPeerMessage) -> bool;
+    /// Peer mailbox: whether a registered supervisor's process and heartbeat are live.
+    fn peer_supervisor_is_live(&self, agent: &cas_types::Agent, stale_secs: i64) -> bool;
+    /// Peer mailbox: a queued peer send was committed under `reference`.
+    fn peer_message_committed(&self, reference: &str);
+    /// Peer mailbox: the transcript `agent` wrote in `session`, and its harness.
+    fn peer_transcript(
         &self,
-        task: &cas_types::Task,
-        parent: &str,
-        repo: &Path,
-    ) -> (Option<String>, u32);
+        agent: &cas_types::Agent,
+        session: &str,
+    ) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>;
+    /// Peer mailbox: `text` with secrets redacted.
+    fn peer_redact_secrets(&self, text: String) -> String;
 }
 
 pub mod shutdown;

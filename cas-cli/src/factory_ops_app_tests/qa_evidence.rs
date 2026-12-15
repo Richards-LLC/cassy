@@ -4,7 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::qa_ledger::{Application, QaTestHooks};
+use crate::ops::qa_workflow_hooks::test_hooks::QaTestHooks;
+use crate::qa_ledger::Application;
 
 // Both crates' tests share this fixture; these tests use only part of it.
 #[allow(dead_code)]

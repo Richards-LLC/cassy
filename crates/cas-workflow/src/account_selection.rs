@@ -386,7 +386,7 @@ pub fn load_policy(cas_root: Option<&std::path::Path>) -> AccountsConfig {
     policy
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod tests {
     use super::*;
     use crate::account_registry::{AccountFlags, UsageWindow};

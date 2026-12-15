@@ -1361,7 +1361,7 @@ fn notify_claim_lost(
         .clone()
         .filter(|session| !session.trim().is_empty());
     let target = if me.role == crate::types::AgentRole::Worker {
-        match Application.supervisor_name(agents, session.as_deref()) {
+        match crate::cloud::CloudWorkflowHooks::supervisor_name(&*Application, agents, session.as_deref()) {
             Some(name) => name,
             None => {
                 tracing::warn!(task = %task_id, agent = %agent_id, "claim lost to a peer, and no owning supervisor to tell");
@@ -1376,7 +1376,7 @@ fn notify_claim_lost(
         .as_ref()
         .map(|holder| holder.machine.as_str())
         .unwrap_or("an unknown machine");
-    let prefix = Application.caller_prefix();
+    let prefix = crate::cloud::CloudWorkflowHooks::caller_prefix(&*Application);
     let prompt = format!(
         "⚠️  PEER CLAIM LOST — claim on {task_id} lost to {peer}@{machine}; stop work or coordinate. \
          {holder} holds the Cassy Cloud claim until {until}, so {mine}'s local lease no longer keeps \

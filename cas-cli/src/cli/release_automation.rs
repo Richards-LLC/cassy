@@ -186,7 +186,7 @@ impl ReleasePreview {
 
 fn preview_scope(root: &Path, repo: &Path, scope: ReleaseScope) -> Result<ReleasePreview> {
     let inventory = crate::qa_batch::resolve_release_inventory(root, repo, &scope).map_err(anyhow::Error::msg)?;
-    let members = crate::release_reconcile::preview_release(root, repo, &inventory).map_err(anyhow::Error::msg)?;
+    let members = crate::cli::root_workflow_hooks::preview_release(root, repo, &inventory).map_err(anyhow::Error::msg)?;
     Ok(ReleasePreview::from_members(scope, members))
 }
 

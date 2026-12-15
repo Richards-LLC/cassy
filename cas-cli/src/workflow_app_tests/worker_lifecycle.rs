@@ -92,7 +92,6 @@ impl TestService for CasService {
     }
 }
 
-
 fn fixture(env: &mut TestEnvGuard, cli: &str) -> (std::path::PathBuf, Agent, Task) {
     let project = env.home().join(cli);
     let root = project.join(".cas");

@@ -17,10 +17,14 @@ impl std::fmt::Display for AdmissionWait {
 }
 impl std::error::Error for AdmissionWait {}
 
-#[cfg(not(test))]
-pub(super) const ADMISSION_POLL: std::time::Duration = std::time::Duration::from_secs(10);
-#[cfg(test)]
-pub(super) const ADMISSION_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// A queued run's admission retry interval; short in any unit-test process.
+pub(super) fn admission_poll() -> std::time::Duration {
+    if cas_runtime::in_unit_test_process() {
+        std::time::Duration::from_millis(50)
+    } else {
+        std::time::Duration::from_secs(10)
+    }
+}
 
 thread_local! {
     /// cas-fa0f: the detached run this thread produces; it owes its worker one
@@ -58,7 +62,7 @@ pub(super) fn admit<T>(command: &str, mut attempt: impl FnMut() -> Result<T>) ->
                     queued_since = Some(std::time::Instant::now());
                     println!("worker-check: queued for build admission; this run starts when capacity frees and wakes its worker once.\n{error}");
                 }
-                std::thread::sleep(ADMISSION_POLL);
+                std::thread::sleep(admission_poll());
             }
             Err(error) if queued_since.is_none() && error.downcast_ref::<AdmissionWait>().is_some() => {
                 return Err(AdmissionWait(format!("{error}\nQueue it instead: {command}")).into());
@@ -112,7 +116,7 @@ pub(super) fn recorded_refusal(root: &Path, repo: &Path, cause: &str, kind: crat
 }
 
 #[derive(Debug)]
-pub(super) struct BuilderSlot {
+pub struct BuilderSlot {
     pub(super) file: Option<File>,
     pub(super) index: usize,
     pub(super) root: PathBuf,
@@ -141,7 +145,7 @@ impl Drop for BuilderSlot {
     }
 }
 
-pub(super) fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
+pub fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
     std::fs::create_dir_all(root)?;
     for index in 0..cap {
         let slot = lock_file(&root.join(format!("slot-{index}.lock")))?;

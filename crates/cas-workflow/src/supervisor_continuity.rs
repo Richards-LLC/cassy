@@ -9,7 +9,7 @@ use crate::worker_lifecycle::Application;
 
 pub trait ContinuityHooks {
     fn owned_by_project(&self, task: &cas_types::Task, root: &Path, project: &str) -> bool;
-    fn merge_guard(&self, root: &Path) -> impl Fn(&dyn cas_store::TaskStore, &cas_types::Task) -> bool;
+    fn merge_guard(&self, root: &Path) -> Box<dyn Fn(&dyn cas_store::TaskStore, &cas_types::Task) -> bool>;
     fn review_path(&self, task: &cas_types::Task, repo: &Path) -> &'static str;
 }
 

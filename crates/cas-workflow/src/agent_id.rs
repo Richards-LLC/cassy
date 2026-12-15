@@ -198,8 +198,7 @@ pub fn cleanup_pid_mapping_for_cc_pid(cas_root: &Path, cc_pid: u32) {
 /// Queries the daemon via Unix socket for the session mapped to this Claude Code PID.
 /// The daemon maintains PID → session mappings in memory (set by SessionStart hook).
 pub fn read_session_for_mcp(cas_root: &Path) -> std::io::Result<String> {
-    use crate::account_registry::{AccountWorkflowHooks, RootAccountHost};
-    type DaemonResponse = <RootAccountHost as AccountWorkflowHooks>::DaemonResponse;
+    use crate::account_registry::{AccountWorkflowHooks, DaemonSession, RootAccountHost};
 
     #[cfg(unix)]
     let cc_pid = get_cc_pid_for_mcp();
@@ -207,8 +206,8 @@ pub fn read_session_for_mcp(cas_root: &Path) -> std::io::Result<String> {
     let cc_pid = std::process::id();
 
     debug!(cc_pid = cc_pid, "Requesting session mapping for MCP");
-    match RootAccountHost::session_for_pid(cas_root, cc_pid) {
-        Ok(DaemonResponse::Session { session_id }) => {
+    match RootAccountHost.session_for_pid(cas_root, cc_pid) {
+        Ok(DaemonSession::Session { session_id }) => {
             info!(
                 cc_pid = cc_pid,
                 session_id = %session_id,
@@ -216,18 +215,18 @@ pub fn read_session_for_mcp(cas_root: &Path) -> std::io::Result<String> {
             );
             Ok(session_id)
         }
-        Ok(DaemonResponse::NoSession) => {
+        Ok(DaemonSession::NoSession) => {
             warn!(cc_pid = cc_pid, "No session mapping found for MCP");
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("No session found for PID {cc_pid}"),
             ))
         }
-        Ok(other) => {
-            warn!(cc_pid = cc_pid, response = ?other, "Unexpected daemon response");
+        Ok(DaemonSession::Other(other)) => {
+            warn!(cc_pid = cc_pid, response = %other, "Unexpected daemon response");
             Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("Unexpected response: {other:?}"),
+                format!("Unexpected response: {other}"),
             ))
         }
         Err(e) => {

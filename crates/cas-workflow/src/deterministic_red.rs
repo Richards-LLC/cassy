@@ -18,24 +18,46 @@ use crate::backlog_hygiene::TaskWorkflowHooks;
 
 /// Keep the watcher's run and borrowed transport types at the poll boundary.
 pub trait CiWorkflowHooks {
-    type Run;
-    type Transport<'a>: ?Sized + 'a;
-    type ShellGitPush;
-
-    fn log_text(line: &str) -> String;
-    fn failing_tests(log: &str) -> impl Iterator<Item = String> + '_;
-    fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)>;
-    fn shell_git_pushes(command: &str, cwd: &Path) -> Option<Vec<Self::ShellGitPush>>;
-
-    #[cfg(test)]
-    type DeliveryPrObservation;
-    #[cfg(test)]
-    fn apply_delivery_pr_observation(root: &Path, observation: &Self::DeliveryPrObservation) -> Result<(), String>;
+    fn log_text(&self, line: &str) -> String;
+    fn failing_tests(&self, log: &str) -> Vec<String>;
+    fn shell_command_invocations(&self, command: &str) -> Vec<(String, Vec<String>)>;
+    fn shell_git_pushes(&self, command: &str, cwd: &Path) -> Option<Vec<ShellGitPush>>;
 }
 
-type CiRun = <RootAccountHost as CiWorkflowHooks>::Run;
-type CiTransport<'a> = <RootAccountHost as CiWorkflowHooks>::Transport<'a>;
-type ShellGitPush = <RootAccountHost as CiWorkflowHooks>::ShellGitPush;
+/// A completed run as the CI watcher lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedRun {
+    pub id: u64,
+    pub run_attempt: u64,
+    pub name: String,
+    pub head_branch: String,
+    pub head_sha: String,
+    pub html_url: String,
+    pub conclusion: Option<String>,
+}
+
+/// The CI watcher's own run type, read at the poll boundary.
+pub trait WatchedRun {
+    fn completed_run(&self) -> CompletedRun;
+}
+
+/// The CI watcher's transport: the failed log of one run.
+pub trait FailedLogSource {
+    fn failed_run_log(&self, run_id: u64) -> Result<Option<String>, String>;
+}
+
+/// One `git push` in a shell line, as the shell guard projects it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShellGitPush {
+    /// Where it may run; `None` where the projection lost the directory.
+    pub directories: Vec<Option<std::path::PathBuf>>,
+    /// The statement's `NAME=value` words before `git`.
+    pub assignments: Vec<String>,
+    /// Git's own options before `push`.
+    pub options: Vec<String>,
+    /// The words after `push`.
+    pub args: Vec<String>,
+}
 
 const STATE_FILE: &str = "ci-deterministic.json";
 const LOCK_FILE: &str = "ci-deterministic.lock";
@@ -56,8 +78,8 @@ impl Signature {
     /// `None` when the log names no failing test: a bare exit code or a
     /// runner error is not evidence of the same failure twice.
     pub fn from_log(log: &str) -> Option<Self> {
-        let lines: Vec<String> = log.lines().map(RootAccountHost::log_text).collect();
-        let mut files: BTreeSet<String> = RootAccountHost::failing_tests(log).collect();
+        let lines: Vec<String> = log.lines().map(|line| RootAccountHost.log_text(line)).collect();
+        let mut files: BTreeSet<String> = RootAccountHost.failing_tests(log).into_iter().collect();
         for line in &lines {
             if let Some(rest) = line.trim().strip_prefix("FAIL ")
                 && let Some(file) = rest.split_whitespace().next()
@@ -162,19 +184,20 @@ fn normalize(branch: &str) -> &str {
 /// default branch, the configured integration branch and `epic/` branches. A
 /// worker's own `factory/` lane is excluded: its pushes are its owner's fix
 /// attempts and the red-lane relay already routes them.
-pub fn observe(cas_dir: &Path, session_name: &str, transport: &CiTransport<'_>, runs: &[CiRun]) {
-    let shared: Vec<String> = [RootAccountHost::integration_branch(cas_dir), RootAccountHost::resolve_default_branch(cas_dir).ok()]
+pub fn observe(cas_dir: &Path, session_name: &str, transport: &dyn FailedLogSource, runs: &[impl WatchedRun]) {
+    let listed: Vec<CompletedRun> = runs.iter().map(WatchedRun::completed_run).collect();
+    let shared: Vec<String> = [RootAccountHost.integration_branch(cas_dir), RootAccountHost.resolve_default_branch(cas_dir).ok()]
         .into_iter()
         .flatten()
         .collect();
-    let mut runs: Vec<&CiRun> = runs
+    let mut runs: Vec<&CompletedRun> = listed
         .iter()
         .filter(|run| run.head_branch.starts_with("epic/") || shared.contains(&run.head_branch))
         .filter(|run| matches!(run.conclusion.as_deref(), Some("success" | "failure")))
         .collect();
     runs.sort_by_key(|run| (run.id, run.run_attempt));
-    let decisive = |run: &CiRun| {
-        let later: Vec<&&CiRun> = runs.iter()
+    let decisive = |run: &CompletedRun| {
+        let later: Vec<&&CompletedRun> = runs.iter()
             .filter(|other| other.head_branch == run.head_branch && other.name == run.name
                 && (other.id, other.run_attempt) > (run.id, run.run_attempt))
             .collect();
@@ -191,7 +214,7 @@ pub fn observe(cas_dir: &Path, session_name: &str, transport: &CiTransport<'_>, 
                 }
             }
             Some("failure") => {
-                let log = match transport.failed_log(run.id) {
+                let log = match transport.failed_run_log(run.id) {
                     Ok(log) => log,
                     Err(error) => {
                         tracing::debug!(run = run.id, %error, "failed log unavailable for deterministic-red check");
@@ -210,7 +233,7 @@ pub fn observe(cas_dir: &Path, session_name: &str, transport: &CiTransport<'_>, 
 
 /// The state already reflects a run no newer than its branch's last recorded
 /// failure, and a green run when there is no failure to clear.
-fn seen(cas_dir: &Path, run: &CiRun) -> bool {
+fn seen(cas_dir: &Path, run: &CompletedRun) -> bool {
     let state = read_state(cas_dir);
     let entry = state.entries.iter().find(|entry| entry.branch == run.head_branch && entry.workflow == run.name);
     match entry.and_then(|entry| entry.last_failed.as_ref()) {
@@ -221,7 +244,7 @@ fn seen(cas_dir: &Path, run: &CiRun) -> bool {
 
 /// Compare with the previous failed run of this branch and workflow; on a
 /// match, hold the branch once, open its diagnose task and wake the supervisor.
-fn record_failure(cas_dir: &Path, session_name: &str, run: &CiRun, signature: Signature) -> std::io::Result<()> {
+fn record_failure(cas_dir: &Path, session_name: &str, run: &CompletedRun, signature: Signature) -> std::io::Result<()> {
     let failed = FailedRun {
         run_id: run.id,
         attempt: run.run_attempt,
@@ -337,7 +360,7 @@ pub fn active_hold(cas_dir: &Path, branch: &str) -> Option<Hold> {
     let hold = read_state(cas_dir).entries.into_iter().filter_map(|entry| entry.hold).find(|hold| hold.branch == branch)?;
     let task = crate::store::open_task_store(cas_dir).ok()?.get(&hold.diagnose_task).ok()?;
     let overridden = || {
-        RootAccountHost::supervisor_decisions(cas_dir, &task.id)
+        RootAccountHost.supervisor_decisions(cas_dir, &task.id)
             .iter()
             .flat_map(|note| note.lines())
             .any(|line| line.split_once(OVERRIDE_MARKER).is_some_and(|(_, reason)| !reason.trim().is_empty()))
@@ -404,7 +427,7 @@ pub fn merge_admission(
 }
 
 /// Git's trimmed output in `dir`, `None` when it fails or prints nothing.
-fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
+pub fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
     let output = crate::bounded_process::Command::new("git").current_dir(dir).args(args).output().ok()?;
     let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (output.status.success() && !out.is_empty()).then_some(out)
@@ -426,7 +449,7 @@ pub fn shell_refusal(cas_dir: &Path, cwd: &Path, command: &str) -> Option<String
     if holds.is_empty() {
         return None;
     }
-    let rerun = RootAccountHost::shell_command_invocations(command).into_iter()
+    let rerun = RootAccountHost.shell_command_invocations(command).into_iter()
         .filter(|(name, args)| name == "gh" && matches!(args.get(..2), Some([run, rerun]) if run == "run" && rerun == "rerun"))
         .find_map(|(_, args)| {
             holds.iter().find(|hold| args[2..].iter().any(|word| word.parse::<u64>().is_ok_and(|id| hold.run_ids.contains(&id))))
@@ -444,7 +467,7 @@ pub fn shell_refusal(cas_dir: &Path, cwd: &Path, command: &str) -> Option<String
 /// The hold a shell line's push writes, or the first hold with why the push
 /// could not be judged.
 fn pushed<'a>(cas_dir: &Path, cwd: &Path, command: &str, holds: &'a [Hold]) -> Option<(&'a Hold, &'static str)> {
-    let Some(pushes) = RootAccountHost::shell_git_pushes(command, cwd) else {
+    let Some(pushes) = RootAccountHost.shell_git_pushes(command, cwd) else {
         return (command.contains("git") && command.contains("push"))
             .then_some((&holds[0], "The guard could not read this shell line to judge its push."));
     };
@@ -522,10 +545,3 @@ fn identity(url: &str) -> String {
         .map(|repo| repo.full_name().to_lowercase())
         .unwrap_or_else(|| url.trim().to_string())
 }
-
-#[cfg(test)]
-pub use tests::Logs;
-
-#[cfg(test)]
-#[path = "deterministic_red_tests.rs"]
-mod tests;

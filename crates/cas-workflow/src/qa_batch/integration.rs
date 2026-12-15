@@ -19,8 +19,6 @@ pub struct DeliveryRange<'a> {
 }
 
 pub trait DeliveryEvidence {
-    type ReceiptWindow;
-
     fn owns_task(&self, task: &Task, root: &Path, project: Option<&str>) -> bool;
     fn work_target(&self, task: &Task, parent: Option<&Task>) -> Option<WorkTarget>;
     fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool;
@@ -36,14 +34,15 @@ pub trait DeliveryEvidence {
     fn approved_merge_parents(&self, task: &Task) -> Vec<String>;
     fn is_integrated(&self, repo: &Path, head: &str, target: &str) -> bool;
     fn squash_match(&self, repo: &Path, head: &str, target: &str) -> Option<String>;
+    /// `window` is the application's commit-receipt window, handed back unchanged.
     fn squash_qa_anchor(
-        &self, repo: &Path, target: &str, window: &Self::ReceiptWindow, task: &Task, head: &str,
+        &self, repo: &Path, target: &str, window: &dyn std::any::Any, task: &Task, head: &str,
     ) -> Option<String>;
     fn qa_paths(
         &self, repo: &Path, target: &str, history: &[cas_store::LeaseHistoryEntry], task: &Task, anchor: &str,
     ) -> Option<Vec<String>>;
     fn content(&self, repo: &Path, target: &str, delivery: &DeliveryRange<'_>) -> DeliveryContent;
-    fn prewalk<'a>(&self, repo: &Path, target: &str, deliveries: impl Iterator<Item = DeliveryRange<'a>>);
+    fn prewalk(&self, repo: &Path, target: &str, deliveries: &mut dyn Iterator<Item = DeliveryRange<'_>>);
     fn path_reverted(&self, repo: &Path, base: &str, anchor: &str, target: &str, task: &str, path: &str) -> bool;
     fn generated_output(&self, repo: &Path, path: &str) -> bool;
     fn has_delivery_source(&self, repo: &Path, base: &str, anchor: &str, task: &str) -> bool;
@@ -58,14 +57,22 @@ pub trait DeliveryEvidence {
 pub trait ReportVerdict {
     fn covered(&self) -> bool;
     fn approved(&self) -> bool;
-    fn retire_stale(self, root: &Path) -> Result<(), String>;
+    fn retire_stale(self: Box<Self>, root: &Path) -> Result<(), String>;
     fn recheck(&self, conn: &rusqlite::Connection, task: &Task) -> Result<(), &'static str>;
 }
 
+/// What a release member's close did. Serialized exactly as the application's
+/// own merge-close outcome, so stored receipts keep their JSON.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MemberClose {
+    /// The task does not carry a published merge the release may close for.
     NotEligible,
+    /// This call closed the task; `notice` reports the worker notification.
     Closed { notice: String },
+    /// Someone else (normally the worker) closed it first.
     AlreadyClosed,
+    /// A gate still holds the task open; its text is the next action.
     Held(String),
 }
 
@@ -76,9 +83,6 @@ pub enum DeliveryApproval {
 }
 
 pub trait ReviewEvidence {
-    type Verdict: ReportVerdict;
-    type CloseOutcome: Clone;
-
     fn resolve_agent(&self, agents: &dyn cas_store::AgentStore, token: &str) -> Option<Agent>;
     fn mechanical(&self, task: &Task, repo: &Path) -> bool;
     fn forces_verifier(&self, task: &Task) -> bool;
@@ -87,37 +91,6 @@ pub trait ReviewEvidence {
     ) -> Result<Option<DeliveryApproval>, String>;
     fn read_report(
         &self, conn: &rusqlite::Connection, verification_on: bool, task: &Task,
-    ) -> Result<Self::Verdict, String>;
+    ) -> Result<Box<dyn ReportVerdict>, String>;
     fn green_ci(&self, repo: &Path, anchor: &str) -> bool;
-    fn release_outcome(&self, outcome: MemberClose) -> Self::CloseOutcome;
-
-    #[cfg(test)]
-    fn before_member_write(&self, task: &str);
-    #[cfg(test)]
-    fn before_member_cas(&self, task: &str);
-}
-
-#[cfg(test)]
-pub trait BatchTestEvidence: ReviewEvidence {
-    type Candidate: serde::Serialize;
-    type CycleStamp: serde::Serialize;
-    type Preview: serde::Serialize;
-
-    fn ledger_check(&self, path: &Path, task: Option<&Task>) -> crate::qa_ledger::Report;
-    fn ledger_check_task(&self, root: &Path, path: &Path, task: &Task) -> crate::qa_ledger::Report;
-    fn raw_merge_denial(&self, root: &Path, repo: &Path, role: &str, command: &str) -> Option<String>;
-    fn candidate_prefix(&self) -> &'static str;
-    fn visual_evidence(
-        &self, root: &Path, task: &Task, dir: &Path, repo: &Path, head: &str, base: Option<&str>,
-    ) -> Result<Vec<PathBuf>, String>;
-    fn cli_has_agent(&self, root: &Path) -> bool;
-    fn report_proof(&self, root: &Path, task: &Task) -> Result<Option<String>, String>;
-    fn current_cycle(
-        &self, conn: &rusqlite::Connection, task: &Task, anchor: &str,
-    ) -> Result<Option<String>, String>;
-    fn preview(
-        &self, scope: super::ReleaseScope, members: std::collections::BTreeMap<String, Self::CloseOutcome>,
-    ) -> Self::Preview;
-    fn before_terminal_write(&self, task: &str, hook: impl FnOnce() + Send + 'static);
-    fn before_terminal_cas(&self, task: &str, hook: impl FnOnce() + Send + 'static);
 }

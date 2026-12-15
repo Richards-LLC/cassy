@@ -23,11 +23,15 @@ mod receipts;
 
 pub use crate::host::Application;
 
-pub trait WorkerCheckHooks {
-    type Core;
+/// The application core a supervisor receipt is recorded through: MCP's
+/// request core, or the CLI's core for the project.
+pub trait SupervisorContext {
+    /// The core's project Cassy root and its live registered supervisor.
+    fn supervisor_context(&self) -> Option<(&Path, String)>;
+}
 
-    fn cli_core(&self, cas_root: &Path) -> Self::Core;
-    fn supervisor_context<'a>(&self, core: &'a Self::Core) -> Option<(&'a Path, String)>;
+pub trait WorkerCheckHooks {
+    fn cli_core(&self, cas_root: &Path) -> Box<dyn SupervisorContext>;
     fn resolve_agent_identity(
         &self,
         agents: &dyn cas_store::AgentStore,
@@ -90,7 +94,7 @@ impl Drop for WorkerWaitSignals {
 }
 
 #[cfg(unix)]
-fn worker_group_has_live_members(group: libc::pid_t) -> bool {
+pub fn worker_group_has_live_members(group: libc::pid_t) -> bool {
     let Ok(output) = Command::new("ps").args(["-A", "-o", "pgid=,stat="]).output() else {
         return true;
     };
@@ -138,16 +142,16 @@ fn wait_for_worker_command(child: &mut std::process::Child) -> Result<std::proce
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct CheckReceipt {
-    head: String,
-    repo: PathBuf,
-    packages: Vec<String>,
+pub struct CheckReceipt {
+    pub head: String,
+    pub repo: PathBuf,
+    pub packages: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    workspace: Option<PathBuf>,
+    pub workspace: Option<PathBuf>,
     #[serde(default)]
-    no_default_features: bool,
+    pub no_default_features: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    test: Option<TestReceipt>,
+    pub test: Option<TestReceipt>,
 }
 
 impl CheckReceipt {
@@ -158,26 +162,26 @@ impl CheckReceipt {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct TestReceipt {
-    filter: String,
-    harness: Option<String>,
-    count: u64,
+pub struct TestReceipt {
+    pub filter: String,
+    pub harness: Option<String>,
+    pub count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    workspace: Option<PathBuf>,
+    pub workspace: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    stability: Option<stability::Proof>,
+    pub stability: Option<stability::Proof>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    widened: Option<widened::Proof>,
+    pub widened: Option<widened::Proof>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    selected_log: Option<PathBuf>,
+    pub selected_log: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    host_path_opt_out: Option<String>,
+    pub host_path_opt_out: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    supervisor_recorded: Option<SupervisorRecordedProof>,
+    pub supervisor_recorded: Option<SupervisorRecordedProof>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct SupervisorRecordedProof {
+pub struct SupervisorRecordedProof {
     supervisor_id: String,
     task_id: String,
     tested_repo: PathBuf,
@@ -238,7 +242,7 @@ impl TestReceipt {
 }
 
 #[derive(Debug)]
-struct TargetedTest {
+pub struct TargetedTest {
     package: String,
     harness: Option<String>,
     filter: String,
@@ -398,7 +402,7 @@ pub fn named_filter(filter: &str) -> bool {
         .is_ok_and(|pattern| pattern.is_match(filter))
 }
 
-fn targeted_test(args: &[String]) -> Option<TargetedTest> {
+pub fn targeted_test(args: &[String]) -> Option<TargetedTest> {
     let (args, _) = cargo_selection(args)?;
     if args.get(..3)? != ["nextest", "run", "-p"] {
         return None;
@@ -599,7 +603,7 @@ pub fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Resu
     let worker = task
         .assignee
         .as_deref()
-        .and_then(|assignee| Application.resolve_agent_identity(agents.as_ref(), assignee))
+        .and_then(|assignee| WorkerCheckHooks::resolve_agent_identity(&*Application, agents.as_ref(), assignee))
         .filter(|agent| agent.role == cas_types::AgentRole::Worker)
         .context("task must be assigned to a registered worker")?;
     // Same metadata/convention precedence as the factory worker roster.
@@ -634,19 +638,19 @@ pub fn record_supervisor_test_from_cli(
 ) -> Result<String> {
     let payload = read_supervisor_test_request(request)?;
     let core = Application.cli_core(cas_root);
-    record_supervisor_test(&core, task_id, &payload)
+    record_supervisor_test(&*core, task_id, &payload)
 }
 
 /// Record an existing supervisor-run selection under the assigned worker's
 /// normal receipt key. The authority, task binding and provenance are checked
 /// here so MCP and CLI use exactly the same path.
 pub fn record_supervisor_test(
-    core: &<Application as WorkerCheckHooks>::Core,
+    core: &dyn SupervisorContext,
     task_id: &str,
     payload: &str,
 ) -> Result<String> {
-    let (cas_root, supervisor_id) = Application
-        .supervisor_context(core)
+    let (cas_root, supervisor_id) = core
+        .supervisor_context()
         .context("record_test_receipt requires a live registered supervisor")?;
     if payload.len() > 512 * 1024 {
         bail!("supervisor evidence payload exceeds 512 KiB");
@@ -840,7 +844,7 @@ fn read_selected_log(path: &Path) -> Result<(PathBuf, Vec<u8>, String, u64)> {
     Ok((log_path, bytes, log, count))
 }
 
-fn lock_file(path: &Path) -> Result<File> {
+pub fn lock_file(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -853,7 +857,7 @@ fn lock_file(path: &Path) -> Result<File> {
     Ok(options.open(path)?)
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<String> {
+pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
     // cas-39f3: the runner only reads git state. `git status` otherwise
     // rewrites a stat-dirty index under the worker's `index.lock`, and a git
     // killed during that write strands a zero-byte lock that blocks commits.
@@ -868,7 +872,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim().to_string())
 }
 
-fn executable(path: &Path) -> bool {
+pub fn executable(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
     };
@@ -886,7 +890,7 @@ fn executable(path: &Path) -> bool {
     }
 }
 
-const HOST_PATH_OPT_OUT: &str = "CAS_WORKER_TEST_ALLOW_HOST_PATH";
+pub const HOST_PATH_OPT_OUT: &str = "CAS_WORKER_TEST_ALLOW_HOST_PATH";
 const HEADFUL_FILTER: &str = "test(=e2e::factory_tui_headful::factory_tui_headful_reuse_window)";
 
 /// Compose the existing explicit opt-ins rather than weakening default test isolation.
@@ -1052,7 +1056,7 @@ fn isolated_test_path(
     Ok((bin, path))
 }
 
-fn clean_head(repo: &Path) -> Result<String> {
+pub fn clean_head(repo: &Path) -> Result<String> {
     if !git(repo, &["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
         bail!("Commit the worker change before checking; worker PASS must name a clean commit");
     }
@@ -1148,7 +1152,7 @@ pub fn test_environment_spec(spec: &str) -> Option<(&str, Option<&str>)> {
         .then_some((key, value))
 }
 
-fn validate_test_environment(args: &[String], test_env: &[String]) -> Result<()> {
+pub fn validate_test_environment(args: &[String], test_env: &[String]) -> Result<()> {
     if javascript::allowed_args(args) {
         if test_env.iter().any(|spec| javascript_test_environment_spec(spec).is_none()) {
             bail!("JavaScript test inputs require TEST_DATABASE_URL or *_TEST_DATABASE_URL with a password-free loopback PostgreSQL URL and no query or fragment");
@@ -1165,7 +1169,7 @@ fn validate_test_environment(args: &[String], test_env: &[String]) -> Result<()>
 
 /// Explicit local fixture inputs for JavaScript children, never runner identity
 /// or provider credentials. Preserve the caller's exact bytes after validation.
-fn javascript_test_environment_spec(spec: &str) -> Option<(&str, &str)> {
+pub fn javascript_test_environment_spec(spec: &str) -> Option<(&str, &str)> {
     let (key, value) = spec.split_once('=')?;
     if !(key == "TEST_DATABASE_URL" || key.ends_with("_TEST_DATABASE_URL"))
         || !key.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
@@ -1245,13 +1249,13 @@ pub fn execute_detached_with(executable: &Path, cas_root: &Path, args: &[String]
 
 /// The detached runner, ending its log with `worker-check: EXIT <code>` so a
 /// refused or failed run is distinguishable from one still running (cas-6591).
-#[cfg(all(unix, test))]
-fn detached_runner_command(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>) -> Command {
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub fn detached_runner_command(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>) -> Command {
     detached_runner_command_with_run(executable, cas_root, args, isolated_test_env, None, &[])
 }
 
 #[cfg(unix)]
-fn detached_runner_command_with_run(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, run: Option<&str>, test_env: &[String]) -> Command {
+pub fn detached_runner_command_with_run(executable: &Path, cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, run: Option<&str>, test_env: &[String]) -> Command {
     let mut command = Command::new("/bin/sh");
     command
         .args(["-c", r#"
@@ -1316,7 +1320,7 @@ fn detached_log_path() -> Option<PathBuf> { None }
 /// Spawn `command` as a new session leader with stdin closed and both output
 /// streams on this process's stdout.
 #[cfg(unix)]
-fn spawn_detached(mut command: Command) -> std::io::Result<std::process::Child> {
+pub fn spawn_detached(mut command: Command) -> std::io::Result<std::process::Child> {
     use std::os::fd::AsFd;
     let log = std::io::stdout().as_fd().try_clone_to_owned()?;
     command
@@ -1340,7 +1344,7 @@ pub fn execute_detached(_cas_root: &Path, _args: &[String], _isolated_test_env: 
     bail!("worker-check --detach needs a Unix session; run the check in the foreground")
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn execute_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path) -> Result<()> {
     execute_at_with_scope(cas_root, args, cwd, cargo, None, None)
 }
@@ -1369,7 +1373,7 @@ pub fn execute_verifier(
     )
 }
 
-fn execute_verifier_at(
+pub fn execute_verifier_at(
     cas_root: &Path,
     task_id: &str,
     dispatch_id: Option<&str>,
@@ -1419,7 +1423,7 @@ pub fn diff_base(repo: &Path, target: Option<&str>) -> Result<String> {
         .or_else(|_| git(repo, &["rev-parse", "HEAD"]))
 }
 
-fn execute_at_with_scope(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>) -> Result<()> {
+pub fn execute_at_with_scope(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>) -> Result<()> {
     execute_at_with_scope_and_environment(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, &[])
 }
 
@@ -1455,7 +1459,7 @@ const ZERO_SELECTION_STATUS: i32 = 4;
 /// cas-fcb1: a named selection that runs zero tests is no failure; the capped
 /// runner runs the owning crate once instead, and park accepts that crate
 /// receipt for the selection's changed tests. A failing run still fails.
-fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
+pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
     match execute_selection_at(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, test_env, false) {
         Err(error) if error.downcast_ref::<ZeroSelection>().is_some() => {
             eprintln!("{error:#}; running the owning crate once instead");
@@ -1901,8 +1905,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     Ok(())
 }
 
-#[cfg(all(test, unix))]
-pub use tests::WorkerHookTest;
 
 #[cfg(test)]
 mod tests;

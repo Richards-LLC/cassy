@@ -194,12 +194,5 @@ pub fn refresh_worker_launch(cas_root: &Path, worker: &Agent, task_id: &str) -> 
 }
 
 #[cfg(test)]
-pub trait SandboxTestHooks {
-    fn spawn_spec_json(&self, cli: &str) -> Result<String, String>;
-    fn apply_worker_metadata(&self, worker: &mut Agent);
-    fn register_worker(&self, agents: &dyn cas_store::AgentStore, worker: &Agent) -> cas_store::Result<Agent>;
-}
-
-#[cfg(test)]
 #[path = "worker_sandbox_profile_tests.rs"]
 mod tests;

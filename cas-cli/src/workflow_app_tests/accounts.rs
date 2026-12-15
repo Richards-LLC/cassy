@@ -1,5 +1,8 @@
 //! cas-e1f4: one shared base folder for every account, on fixture homes.
-use super::*;
+//! Account discovery asks the application which profile names are accounts.
+use crate::accounts::*;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -328,7 +331,7 @@ fn codex_keeps_the_default_home_when_email_is_only_in_a_credential() {
     assert_eq!(std::fs::read_link(p.join("config.toml")).unwrap(), base.join("config.toml"));
     assert_eq!(std::fs::read_to_string(p.join("AGENTS.md")).unwrap(), "shared");
     assert_eq!(std::fs::read_to_string(p.join("installation_id")).unwrap(), "id-p");
-    assert!(super::plan(Provider::Codex, h).unwrap().is_empty());
+    assert!(crate::accounts::plan(Provider::Codex, h).unwrap().is_empty());
 }
 
 /// Every path under `home` except Cassy's own state, with its bytes or link

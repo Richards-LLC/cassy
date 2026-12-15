@@ -58,7 +58,12 @@ pub use cas_workflow::account_lifecycle;
 pub(crate) mod account_links;
 pub use cas_workflow::account_registry;
 pub use cas_workflow::account_selection;
-pub use cas_workflow::accounts;
+/// Account policy from `cas_workflow`, with the static launch-environment
+/// hook this crate's callers name.
+pub mod accounts {
+    pub use cas_workflow::accounts::*;
+    pub use crate::cli::accounts::FinalRootCleanupHooks;
+}
 pub use cas_workflow::agent_id;
 pub use cas_factory_ops::agent_model;
 pub use cas_factory_ops::artifacts;
@@ -192,7 +197,12 @@ pub use cas_workflow::qa_author_override;
 pub mod recovery_decision;
 pub(crate) mod phase_outcome;
 pub(crate) mod model_eval;
-pub use cas_workflow::qa_batch;
+/// The QA batch from `cas_workflow`, with the deferred-close check that takes
+/// this crate's typed commit-receipt window.
+pub mod qa_batch {
+    pub use cas_workflow::qa_batch::*;
+    pub(crate) use crate::cli::qa_ledger::ensure_deferred_close;
+}
 pub use cas_workflow::release_reconcile;
 pub(crate) mod review_body;
 pub mod retrieval_eval;
@@ -214,8 +224,35 @@ pub use ops::{install_factory_ops_host, install_workflow_host};
 /// Tests that drive `cas_workflow` through this application host.
 #[cfg(test)]
 mod workflow_app_tests {
+    mod account_lifecycle;
+    mod account_registry;
+    mod accounts;
+    mod backlog_hygiene;
+    mod cloud;
+    mod delivery_identity;
+    mod deterministic_red;
+    mod factory_binary_skew;
+    mod factory_build_routing;
+    mod factory_capacity_wait;
+    mod factory_isolation;
+    mod factory_target_cache;
+    mod factory_worker_check;
+    mod factory_worker_runs;
+    mod footprint_watchdog;
+    mod github_issue_attach;
+    mod issue_reconcile;
+    mod qa_batch;
+    mod qa_impact;
+    mod qa_post_release;
+    mod qa_walk_progress;
+    mod quality_ledger;
+    mod rapid_response;
     mod state_snapshot;
     mod supervisor_message_wakes;
+    mod supervisor_notices;
+    mod task_ownership;
+    mod worker_lifecycle;
+    mod worker_sandbox_profile;
 }
 
 /// Tests that drive `cas_factory_ops` through this application host.

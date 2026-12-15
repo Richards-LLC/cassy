@@ -83,16 +83,16 @@ struct ReleaseCloseoutCounts {
 
 impl From<&ReleaseReconcileReceipt> for ReleaseCloseoutCounts {
     fn from(receipt: &ReleaseReconcileReceipt) -> Self {
-        use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
+        use crate::qa_batch::integration::MemberClose;
         let mut counts = Self {
             residual: receipt.residuals.len(), complete: receipt.complete, ..Self::default()
         };
         for outcome in receipt.members.values() {
             match outcome {
-                CassyMergeClose::Closed { .. } => counts.closed += 1,
-                CassyMergeClose::AlreadyClosed => counts.already_closed += 1,
-                CassyMergeClose::Held(_) => counts.held += 1,
-                CassyMergeClose::NotEligible => counts.not_eligible += 1,
+                MemberClose::Closed { .. } => counts.closed += 1,
+                MemberClose::AlreadyClosed => counts.already_closed += 1,
+                MemberClose::Held(_) => counts.held += 1,
+                MemberClose::NotEligible => counts.not_eligible += 1,
             }
         }
         counts
@@ -689,7 +689,7 @@ fn render_review_blocks(root: &Path, repo: &Path, inventory: &ReleaseInventory) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
+    use crate::qa_batch::integration::MemberClose;
     use release_reconcile::{ReleaseNoticeIntent, ReleaseResidual};
     use std::cell::RefCell;
 
@@ -714,7 +714,7 @@ mod tests {
                 reconciler_stale: false,
                 scope: scope.clone(),
                 triggers: vec![trigger],
-                members: BTreeMap::from([("cas-0001".into(), CassyMergeClose::AlreadyClosed)]),
+                members: BTreeMap::from([("cas-0001".into(), MemberClose::AlreadyClosed)]),
                 close_intents: BTreeMap::new(),
                 issue_outcomes: Vec::new(),
                 parents: BTreeMap::new(),
@@ -784,13 +784,13 @@ mod tests {
 
         // Replay the captured all-held incident and a mixed operation through
         // the real notice outbox. Counters are protocol data, not prose pins.
-        let all_held = (0..58).map(|i| (format!("cas-{i:04x}"), CassyMergeClose::Held("QA_MISSING".into())))
+        let all_held = (0..58).map(|i| (format!("cas-{i:04x}"), MemberClose::Held("QA_MISSING".into())))
             .collect::<BTreeMap<_, _>>();
         let mixed = BTreeMap::from([
-            ("cas-a001".into(), CassyMergeClose::Closed { notice: String::new() }),
-            ("cas-a002".into(), CassyMergeClose::AlreadyClosed),
-            ("cas-a003".into(), CassyMergeClose::Held("QA_MISSING".into())),
-            ("cas-a004".into(), CassyMergeClose::NotEligible),
+            ("cas-a001".into(), MemberClose::Closed { notice: String::new() }),
+            ("cas-a002".into(), MemberClose::AlreadyClosed),
+            ("cas-a003".into(), MemberClose::Held("QA_MISSING".into())),
+            ("cas-a004".into(), MemberClose::NotEligible),
         ]);
         for (release, members, residuals, expected) in [
             ("all-held", all_held, 46, serde_json::json!({
@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(load(), settled, "a settled partial operation is reused, not reconciled again");
         let record: ReleaseReconcileReceipt = serde_json::from_value(settled).unwrap();
         assert!(!record.complete);
-        assert!(matches!(record.members.get("cas-b001"), Some(CassyMergeClose::Held(_))));
+        assert!(matches!(record.members.get("cas-b001"), Some(MemberClose::Held(_))));
         assert_eq!(record.triggers.first(), Some(&ReconcileTrigger::Installed));
         assert!(record.notice_intent.is_some());
         assert_eq!(store.get("cas-b001").unwrap().status, TaskStatus::AwaitingMerge);

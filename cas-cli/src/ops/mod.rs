@@ -6,7 +6,7 @@ pub(crate) mod bridge;
 mod factory_ops_host;
 pub(crate) mod fleet;
 mod hooks_adapter;
-mod qa_workflow_hooks;
+pub(crate) mod qa_workflow_hooks;
 mod routing_hooks;
 pub(crate) mod workflow_host;
 mod workflow_hooks;

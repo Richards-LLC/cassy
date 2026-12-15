@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use cas_store::AgentStore;
 use cas_types::{Agent, WorkTarget};
 
+use crate::ops::workflow_host::Host;
 use crate::{factory_capacity_wait, factory_review_scratch, factory_worker_check};
 
-impl factory_capacity_wait::FactoryCapacityHooks for factory_capacity_wait::Application {
+impl factory_capacity_wait::FactoryCapacityHooks for Host {
     fn task_assignee_matches_agent(
         &self,
         agents: &dyn AgentStore,
@@ -24,7 +25,7 @@ impl factory_capacity_wait::FactoryCapacityHooks for factory_capacity_wait::Appl
     }
 }
 
-impl factory_review_scratch::ReviewScratchHooks for factory_review_scratch::Application {
+impl factory_review_scratch::ReviewScratchHooks for Host {
     fn repo_root(&self, cas: &Path, target: &WorkTarget) -> anyhow::Result<PathBuf> {
         crate::mcp::tools::core::task::repo_context::resolve_repo_context(cas, target)
             .map(|context| context.repo_root)
@@ -46,16 +47,9 @@ impl factory_review_scratch::ReviewScratchHooks for factory_review_scratch::Appl
     }
 }
 
-impl factory_worker_check::WorkerCheckHooks for factory_worker_check::Application {
-    type Core = crate::mcp::CasCore;
-
-    fn cli_core(&self, cas_root: &Path) -> Self::Core {
-        Self::Core::for_cli(cas_root.to_path_buf())
-    }
-
-    fn supervisor_context<'a>(&self, core: &'a Self::Core) -> Option<(&'a Path, String)> {
-        let supervisor = core.resolve_live_supervisor_authority().ok()?;
-        Some((&core.cas_root, supervisor.id))
+impl factory_worker_check::WorkerCheckHooks for Host {
+    fn cli_core(&self, cas_root: &Path) -> Box<dyn factory_worker_check::SupervisorContext> {
+        Box::new(crate::mcp::CasCore::for_cli(cas_root.to_path_buf()))
     }
 
     fn resolve_agent_identity(&self, agents: &dyn AgentStore, assignee: &str) -> Option<Agent> {
@@ -67,13 +61,9 @@ impl factory_worker_check::WorkerCheckHooks for factory_worker_check::Applicatio
     }
 }
 
-#[cfg(all(test, unix))]
-impl factory_worker_check::WorkerHookTest for factory_worker_check::Application {
-    fn handle_pre_tool_use(
-        &self,
-        request: &cas_core::hooks::types::HookInput,
-        root: Option<&Path>,
-    ) -> Result<cas_core::hooks::types::HookOutput, crate::error::MemError> {
-        crate::hooks::handlers::handle_pre_tool_use(request, root)
+impl factory_worker_check::SupervisorContext for crate::mcp::CasCore {
+    fn supervisor_context(&self) -> Option<(&Path, String)> {
+        let supervisor = self.resolve_live_supervisor_authority().ok()?;
+        Some((&self.cas_root, supervisor.id))
     }
 }

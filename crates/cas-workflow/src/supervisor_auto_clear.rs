@@ -25,10 +25,16 @@ use serde_json::Value;
 use crate::worker_lifecycle::Application;
 
 pub trait AutoClearHooks {
-    type Usage: Copy;
-    fn occupancy(&self, usage: Self::Usage) -> (u64, Option<u64>);
     fn worker_states(&self, root: &Path, store: &dyn cas_store::AgentStore, session: Option<&str>, now: DateTime<Utc>)
         -> Result<Vec<(String, &'static str)>, String>;
+}
+
+/// A recorded supervisor turn's latest-call occupancy, as auto-clear reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContextOccupancy {
+    pub input_tokens: u64,
+    /// The model's context window, when the harness reports one.
+    pub model_context_window: Option<u64>,
 }
 
 pub const SOURCE: &str = "supervisor-auto-clear";
@@ -80,7 +86,7 @@ pub struct TurnEnd<'a> {
     pub cli: cas_mux::SupervisorCli,
     pub factory_session: &'a str,
     pub harness_session: &'a str,
-    pub usage: Option<<Application as AutoClearHooks>::Usage>,
+    pub usage: Option<ContextOccupancy>,
     pub hard_limit: bool,
     pub at: DateTime<Utc>,
     /// A newer turn had already started when the scan stopped reading.
@@ -449,7 +455,10 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
             if cap == 0 || Utc::now() - turn.at > Duration::minutes(FRESH_MINUTES) {
                 return Ok(false);
             }
-            let (trigger_tokens, window) = turn.usage.map(|usage| Application.occupancy(usage)).unwrap_or_default();
+            let (trigger_tokens, window) = turn
+                .usage
+                .map(|usage| (usage.input_tokens, usage.model_context_window))
+                .unwrap_or_default();
             let window = window.filter(|window| *window > 0)
                 .or_else(|| harness_window(root, turn.harness_session));
             let budget = context_budget(cap, window);

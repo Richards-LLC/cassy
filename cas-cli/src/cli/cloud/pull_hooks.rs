@@ -3,22 +3,39 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::artifacts::proof::take_published_proof_notes;
+use crate::cloud::peer_mailbox::ClaimedPeerMessage;
 use crate::cloud::syncer::pull::{PullHooks, TaskProofs};
-use crate::cloud::{
-    Application, CloudConfig, CloudSyncer, CloudSyncerConfig, CloudWorkflowHooks, SyncQueue,
-};
+use crate::cloud::{CloudConfig, CloudSyncerConfig, CloudWorkflowHooks, SyncQueue};
 use crate::error::CasError;
 use crate::git_evidence::detect_repo_root;
 use crate::mcp::tools::core::task::repo_context::resolve_repo_context;
+use crate::mcp::tools::service::{agent_liveness, factory_ops, mutation_receipt};
+use crate::ops::workflow_host::Host;
 use crate::qa_evidence::{bundle_citation_note, cited_bundle_path};
 use crate::qa_pass;
 use crate::store::TaskStore;
 use crate::types::{DeliveryMode, Task};
 use crate::worktree::GitOperations;
 
+/// Cloud sync wrapper installing Cassy's task proof, QA receipt and parked-delivery hooks.
+///
+/// Wraps [`cas_cloud::CloudSyncer`] via [`std::ops::Deref`] so instance method calls
+/// (`syncer.is_available()`, `syncer.sync(...)`, etc.) resolve automatically. Downstream code
+/// referencing associated function paths (such as `CloudSyncer::is_available`) should migrate
+/// to closures (`|syncer| syncer.is_available()`) or `cas_cloud::CloudSyncer::<method>`.
+pub struct CloudSyncer(pub(crate) cas_cloud::CloudSyncer);
+
+impl std::ops::Deref for CloudSyncer {
+    type Target = cas_cloud::CloudSyncer;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 struct CliPullHooks;
 
-impl CloudWorkflowHooks for Application {
+impl CloudWorkflowHooks for Host {
     fn is_slack_source(&self, source: &str) -> bool {
         crate::mcp::tools::core::task::source_claim::is_slack_source(source)
     }
@@ -53,33 +70,51 @@ impl CloudWorkflowHooks for Application {
         }
     }
 
-    #[cfg(test)]
-    const SESSION_START_BUDGET_BYTES: usize =
-        crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES;
-
-    #[cfg(test)]
-    fn task_resetter(&self, root: &Path) -> impl AsyncFn(&str) -> Result<(), String> {
-        use crate::mcp::tools::TaskReleaseRequest;
-        use rmcp::handler::server::wrapper::Parameters;
-
-        let core = crate::mcp::CasCore::with_daemon(root.to_path_buf(), None, None);
-        async move |task_id: &str| {
-            core.cas_task_reset(Parameters(TaskReleaseRequest {
-                task_id: task_id.into(),
-                force: None,
-            }))
-            .await
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-        }
+    fn peer_legacy_approval(&self, message: &ClaimedPeerMessage) -> bool {
+        crate::mcp::tools::core::workflow::premerge_verification::legacy_peer_approval(message)
     }
 
-    #[cfg(test)]
-    fn branch_status(&self, task: &Task, parent: &str, repo: &Path) -> (Option<String>, u32) {
-        use crate::mcp::tools::core::task::lifecycle::close_ops::collect_epic_branch_statuses;
+    fn peer_supervisor_is_live(&self, agent: &cas_types::Agent, stale_secs: i64) -> bool {
+        agent_liveness::evaluate_supervision_liveness_with(
+            agent,
+            agent_liveness::agent_process_is_alive(agent),
+            stale_secs,
+        )
+        .is_live()
+    }
 
-        let row = collect_epic_branch_statuses(std::slice::from_ref(task), parent, repo).remove(0);
-        (row.factory_branch, row.unmerged_count)
+    fn peer_message_committed(&self, reference: &str) {
+        mutation_receipt::message_ref_committed(reference)
+    }
+
+    fn peer_transcript(
+        &self,
+        agent: &cas_types::Agent,
+        session: &str,
+    ) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)> {
+        let (cli, account_key) = if agent.role == cas_types::AgentRole::Worker {
+            (
+                factory_ops::worker_cli_from_agent(agent),
+                "worker_account_dir",
+            )
+        } else {
+            (
+                factory_ops::supervisor_cli_from_agent(agent),
+                "supervisor_account_dir",
+            )
+        };
+        // Never match by shared cwd. Only this session can authorize a transcript.
+        let path = factory_ops::resolve_worker_transcript_path_for_account(
+            None,
+            session,
+            cli,
+            agent.metadata.get(account_key).map(String::as_str),
+        )?;
+        Some((path, cli))
+    }
+
+    fn peer_redact_secrets(&self, text: String) -> String {
+        crate::hooks::handlers::handlers_events::message_display::redact_secrets(text).0
     }
 }
 

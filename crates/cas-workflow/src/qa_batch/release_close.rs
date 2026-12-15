@@ -3,7 +3,8 @@
 use super::integration::{DeliveryApproval, MemberClose, ReportVerdict};
 use super::*;
 
-pub type CassyMergeClose = <Application as ReviewEvidence>::CloseOutcome;
+/// What one release member's close did; the application converts it into its own outcome.
+pub type CassyMergeClose = MemberClose;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -530,11 +531,11 @@ impl ReleaseClose {
     /// An absent/mismatched block grants no review authority and queues the
     /// ordinary epic verifier; it never turns prose or shipping into acceptance.
     pub async fn for_parent(self, task: &Task, children: &[Task]) -> Result<Self, String> {
-        self.for_parent_with(&Application, task, children).await
+        self.for_parent_with(&*Application, task, children).await
     }
 
-    async fn for_parent_with(
-        mut self, evidence: &(impl ReviewEvidence + Sync), task: &Task, children: &[Task],
+    async fn for_parent_with<E: ReviewEvidence + Sync + ?Sized>(
+        mut self, evidence: &E, task: &Task, children: &[Task],
     ) -> Result<Self, String> {
         if children.is_empty() || !children.iter().all(Task::is_terminal) {
             return Err("RELEASE_PARENT_CHILDREN_INCOMPLETE".into());
@@ -737,17 +738,18 @@ pub(super) fn carried_approval(task: &Task, anchor: &str) -> bool {
 }
 
 /// Preview and apply share every decision; only the guarded close write differs.
-pub fn reconcile_members(
+/// Each member's [`MemberClose`] reaches `checkpoint` and the result as the caller's `O`.
+pub fn reconcile_members<O: From<MemberClose> + Clone>(
     root: &Path, repo: &Path, inventory: &ReleaseInventory, write: bool,
-    checkpoint: &mut impl FnMut(&str, CassyMergeClose) -> Result<(), String>,
-) -> Result<BTreeMap<String, CassyMergeClose>, String> {
-    reconcile_members_with(&Application, root, repo, inventory, write, checkpoint)
+    checkpoint: &mut impl FnMut(&str, O) -> Result<(), String>,
+) -> Result<BTreeMap<String, O>, String> {
+    reconcile_members_with(&*Application, root, repo, inventory, write, checkpoint)
 }
 
-fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence>(
+fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From<MemberClose> + Clone>(
     evidence: &E, root: &Path, repo: &Path, inventory: &ReleaseInventory, write: bool,
-    checkpoint: &mut impl FnMut(&str, E::CloseOutcome) -> Result<(), String>,
-) -> Result<BTreeMap<String, E::CloseOutcome>, String> {
+    checkpoint: &mut impl FnMut(&str, O) -> Result<(), String>,
+) -> Result<BTreeMap<String, O>, String> {
     use cas_store::TaskStore;
     use cas_types::TaskStatus;
     let tasks = read_tasks(root)?;
@@ -848,8 +850,8 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence>(
             if !approved { return Err("REVIEW_MISSING".into()); }
             if already_closed { return Ok(MemberClose::AlreadyClosed); }
             if write {
-                #[cfg(test)]
-                evidence.before_member_write(&task.id);
+                #[cfg(any(test, feature = "test-support"))]
+                member_race_hook::fire_before_write(&task.id);
                 let mut closed = task.clone();
                 closed.status = TaskStatus::Closed;
                 closed.closed_at = Some(chrono::Utc::now());
@@ -858,8 +860,8 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence>(
                 closed.pending_verification = false;
                 closed.pending_worktree_merge = false;
                 let store = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
-                #[cfg(test)]
-                evidence.before_member_cas(&task.id);
+                #[cfg(any(test, feature = "test-support"))]
+                member_race_hook::fire_before_cas(&task.id);
                 // The proof is rechecked in the Closed write's own transaction.
                 store.update_if_current_guarded(&closed, &task, &|conn: &rusqlite::Connection| {
                     report.recheck(conn, &task).map_err(|change| change.to_string())
@@ -870,7 +872,7 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence>(
             }
             Ok(MemberClose::Closed { notice: "completion included in release receipt".into() })
         };
-        let outcome = evidence.release_outcome(evaluate().unwrap_or_else(MemberClose::Held));
+        let outcome = O::from(evaluate().unwrap_or_else(MemberClose::Held));
         checkpoint(&id, outcome.clone())?;
         outcomes.insert(id, outcome);
     }
@@ -879,4 +881,54 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence>(
         eprintln!("approval_lookup: legacy_candidate_approvals={legacy_approvals}");
     }
     Ok(outcomes)
+}
+
+/// Test seams at a release member's guarded close write: a test registers a
+/// one-shot hook for a task, and the write runs it before it reopens the task
+/// store (`before_member_write`) or before the guarded compare-and-swap
+/// (`before_member_cas`).
+#[cfg(any(test, feature = "test-support"))]
+pub mod member_race_hook {
+    type Hook = Box<dyn FnOnce() + Send>;
+
+    #[derive(PartialEq)]
+    enum Phase {
+        BeforeWrite,
+        BeforeCas,
+    }
+
+    static HOOKS: std::sync::Mutex<Vec<(String, Phase, Hook)>> = std::sync::Mutex::new(Vec::new());
+
+    fn hooks() -> std::sync::MutexGuard<'static, Vec<(String, Phase, Hook)>> {
+        HOOKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn before_member_write(task_id: &str, hook: impl FnOnce() + Send + 'static) {
+        hooks().push((task_id.to_string(), Phase::BeforeWrite, Box::new(hook)));
+    }
+
+    pub fn before_member_cas(task_id: &str, hook: impl FnOnce() + Send + 'static) {
+        hooks().push((task_id.to_string(), Phase::BeforeCas, Box::new(hook)));
+    }
+
+    pub(super) fn fire_before_write(task_id: &str) {
+        fire_at(task_id, Phase::BeforeWrite);
+    }
+
+    pub(super) fn fire_before_cas(task_id: &str) {
+        fire_at(task_id, Phase::BeforeCas);
+    }
+
+    fn fire_at(task_id: &str, at: Phase) {
+        let hook = {
+            let mut pending = hooks();
+            pending
+                .iter()
+                .position(|(id, phase, _)| id == task_id && *phase == at)
+                .map(|index| pending.remove(index).2)
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }

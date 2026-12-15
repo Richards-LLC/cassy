@@ -58,7 +58,7 @@ fn register_capacity_worker(
 #[cfg(unix)]
 #[test]
 fn detached_runs_queue_for_one_slot_and_wake_once_cas_fa0f() {
-    const NAME: &str = "factory_worker_check::tests::capacity::detached_runs_queue_for_one_slot_and_wake_once_cas_fa0f";
+    const NAME: &str = "workflow_app_tests::factory_worker_check::capacity::detached_runs_queue_for_one_slot_and_wake_once_cas_fa0f";
     let args = ["-p", "cas", "--lib"].map(str::to_owned);
     match std::env::var("CAS_FA0F_CHILD").as_deref() {
         // `cargo check ... > log 2>&1 &`, which the worker guard routes here.
@@ -580,7 +580,7 @@ fn concurrent_processes_respect_cap_and_audit_slot_lifetime() {
     use std::io::{BufRead, Write};
     use std::process::Stdio;
     const CHILD: &str = "CAS_WORKER_CAP_PROCESS_FIXTURE";
-    const NAME: &str = "factory_worker_check::tests::capacity::concurrent_processes_respect_cap_and_audit_slot_lifetime";
+    const NAME: &str = "workflow_app_tests::factory_worker_check::capacity::concurrent_processes_respect_cap_and_audit_slot_lifetime";
     if let Some(input) = std::env::var_os(CHILD) {
         println!(); // Separate machine-readable lines from libtest's test-name prefix.
         let paths: Vec<PathBuf> = serde_json::from_str(&input.to_string_lossy()).unwrap();
@@ -744,7 +744,7 @@ fn builder_cap_refusal_never_takes_the_index_lock_cas_39f3() {
 #[test]
 fn slots_enforce_cap_and_release_when_closed() {
     const CHILD: &str = "CAS_WORKER_SLOT_CAP_CHILD";
-    const NAME: &str = "factory_worker_check::tests::capacity::slots_enforce_cap_and_release_when_closed";
+    const NAME: &str = "workflow_app_tests::factory_worker_check::capacity::slots_enforce_cap_and_release_when_closed";
     if std::env::var_os(CHILD).is_some() {
         let dir = tempfile::tempdir().unwrap();
         let first = acquire_slot(dir.path(), 2).unwrap();
@@ -791,12 +791,12 @@ fn daemon_grandchild_cannot_retain_slot_after_runner_exit() {
     }
     let dir = tempfile::tempdir().unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "factory_worker_check::tests::capacity::daemon_grandchild_cannot_retain_slot_after_runner_exit", "--nocapture"])
+        .args(["--exact", "workflow_app_tests::factory_worker_check::capacity::daemon_grandchild_cannot_retain_slot_after_runner_exit", "--nocapture"])
         .env(FIXTURE, dir.path()).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     crate::test_child::assert_passed(
         &String::from_utf8_lossy(&output.stdout),
-        "factory_worker_check::tests::capacity::daemon_grandchild_cannot_retain_slot_after_runner_exit",
+        "workflow_app_tests::factory_worker_check::capacity::daemon_grandchild_cannot_retain_slot_after_runner_exit",
     );
     let pid: i32 = std::fs::read_to_string(dir.path().join("grandchild.pid"))
         .unwrap()

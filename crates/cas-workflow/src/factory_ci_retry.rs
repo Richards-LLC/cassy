@@ -17,14 +17,19 @@ pub trait CiRetryHooks {
     fn gate_released(&self, root: &Path, request: &Retry) -> bool;
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus;
     fn rerun(&self, cwd: &Path, repo: &str, run: &str) -> bool;
-    async fn merge_checked(
+    /// Re-enter the merge handler as `supervisor`. The future owns its inputs.
+    fn merge_checked(
         &self,
         root: &Path,
         request: &Retry,
         supervisor: &cas_types::Agent,
         gate_released: bool,
-    ) -> Result<MergeOutcome>;
+    ) -> MergeFuture<'_>;
 }
+
+/// The merge re-entry [`CiRetryHooks::merge_checked`] returns.
+pub type MergeFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<MergeOutcome>> + Send + 'a>>;
 
 pub enum MergeOutcome {
     Pending,

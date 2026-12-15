@@ -5,133 +5,139 @@ use std::path::Path;
 use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
 
-use crate::account_registry::{Account, AccountWorkflowHooks, LoginState, RootAccountHost};
+use crate::account_registry::{Account, AccountWorkflowHooks, DaemonSession, LoginState, QuotaReading};
 use crate::accounts::{self, Provider};
 use crate::backlog_hygiene::TaskWorkflowHooks;
 use crate::cli::Cli;
-use crate::deterministic_red::CiWorkflowHooks;
+use crate::deterministic_red::{CiWorkflowHooks, CompletedRun, FailedLogSource, ShellGitPush, WatchedRun};
 use crate::hooks::handlers::handlers_events;
-use crate::mcp::socket::{self, DaemonEvent};
+use crate::mcp::socket::{self, DaemonEvent, DaemonResponse};
 use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
+use crate::ops::workflow_host::Host;
 use crate::ui::factory::daemon::runtime::ci_watch;
 
-impl AccountWorkflowHooks for RootAccountHost {
-    type SharedQuota = crate::hub::SharedQuota;
-    type DaemonResponse = socket::DaemonResponse;
-
-    fn validate_new_profile_name(name: &str, main_name: &str) -> Result<(), String> {
+impl AccountWorkflowHooks for Host {
+    fn validate_new_profile_name(&self, name: &str, main_name: &str) -> Result<(), String> {
         super::account_picker::validate_new_profile_name(name, main_name)
     }
 
-    fn take_typeahead_line() -> Option<String> {
+    fn take_typeahead_line(&self) -> Option<String> {
         super::account_picker::take_typeahead_line()
     }
 
-    fn read_answer(input: &mut impl std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>> {
-        super::account_picker::read_answer(input, terminal)
+    fn read_answer(&self, mut input: &mut dyn std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>> {
+        super::account_picker::read_answer(&mut input, terminal)
     }
 
-    fn quota_on(home: &Path) -> bool {
+    fn quota_on(&self, home: &Path) -> bool {
         crate::hub::quota_on(home)
     }
 
-    fn shared_quota(home: &Path) -> Self::SharedQuota {
-        crate::hub::shared_quota(home)
+    fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send> {
+        Box::new(crate::hub::shared_quota(home))
     }
 
-    fn probe_login_state(account: &Account) -> LoginState {
+    fn probe_login_state(&self, account: &Account) -> LoginState {
         match account.provider {
             Provider::Claude => super::claude::probe_login_state(&account.name, &account.folder),
             Provider::Codex => super::codex::probe_login_state(&account.name, &account.folder),
         }
     }
 
-    fn session_for_pid(root: &Path, cc_pid: u32) -> std::io::Result<Self::DaemonResponse> {
-        socket::send_event(root, &DaemonEvent::GetSession { cc_pid })
+    fn session_for_pid(&self, root: &Path, cc_pid: u32) -> std::io::Result<DaemonSession> {
+        Ok(match socket::send_event(root, &DaemonEvent::GetSession { cc_pid })? {
+            DaemonResponse::Session { session_id } => DaemonSession::Session { session_id },
+            DaemonResponse::NoSession => DaemonSession::NoSession,
+            other => DaemonSession::Other(format!("{other:?}")),
+        })
     }
 }
 
-impl TaskWorkflowHooks for RootAccountHost {
-    fn message_references_task(message: &str, task_id: &str) -> bool {
+/// The gateway's quota read, applied through the account registry.
+impl QuotaReading for crate::hub::SharedQuota {
+    fn apply(&self, accounts: &mut [Account]) {
+        crate::hub::SharedQuota::apply(self, accounts)
+    }
+}
+
+impl TaskWorkflowHooks for Host {
+    fn message_references_task(&self, message: &str, task_id: &str) -> bool {
         close_ops::message_references_task(message, task_id)
     }
 
-    fn resolve_default_branch(repo: &Path) -> Result<String, String> {
+    fn resolve_default_branch(&self, repo: &Path) -> Result<String, String> {
         repo_context::resolve_default_branch(repo)
     }
 
-    fn integration_branch(root: &Path) -> Option<String> {
+    fn integration_branch(&self, root: &Path) -> Option<String> {
         repo_context::integration_branch(root).map(|(_, branch)| branch)
     }
 
-    fn freshest_target_ref(repo: &Path, target: &str) -> String {
+    fn freshest_target_ref(&self, repo: &Path, target: &str) -> String {
         close_ops::freshest_target_ref(repo, target)
     }
 
-    fn supervisor_decisions(root: &Path, task_id: &str) -> Vec<String> {
+    fn supervisor_decisions(&self, root: &Path, task_id: &str) -> Vec<String> {
         task::supervisor_decisions(root, task_id)
     }
 
-    fn notes_await_decision(notes: &str) -> bool {
+    fn notes_await_decision(&self, notes: &str) -> bool {
         crate::ui::factory::notes_await_decision(notes)
     }
 
-    fn recorded_branches(text: &str) -> Option<(String, Vec<(String, String)>)> {
+    fn recorded_branches(&self, text: &str) -> Option<(String, Vec<(String, String)>)> {
         super::integrate::neon::recorded_branches(text)
     }
 }
 
-impl CiWorkflowHooks for RootAccountHost {
-    type Run = ci_watch::CiRun;
-    type Transport<'a> = dyn ci_watch::CiTransport + 'a;
-    type ShellGitPush = handlers_events::ShellGitPush;
-
-    fn log_text(line: &str) -> String {
+impl CiWorkflowHooks for Host {
+    fn log_text(&self, line: &str) -> String {
         ci_watch::log_text(line)
     }
 
-    fn failing_tests(log: &str) -> impl Iterator<Item = String> + '_ {
-        ci_watch::failing_tests(log)
+    fn failing_tests(&self, log: &str) -> Vec<String> {
+        ci_watch::failing_tests(log).collect()
     }
 
-    fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)> {
+    fn shell_command_invocations(&self, command: &str) -> Vec<(String, Vec<String>)> {
         handlers_events::shell_command_invocations(command)
     }
 
-    fn shell_git_pushes(command: &str, cwd: &Path) -> Option<Vec<Self::ShellGitPush>> {
-        handlers_events::shell_git_pushes(command, cwd)
-    }
-
-    #[cfg(test)]
-    type DeliveryPrObservation = ci_watch::DeliveryPrObservation;
-
-    #[cfg(test)]
-    fn apply_delivery_pr_observation(root: &Path, observation: &Self::DeliveryPrObservation) -> Result<(), String> {
-        crate::ui::factory::daemon::runtime::lifecycle::apply_delivery_pr_observation(root, observation)
+    fn shell_git_pushes(&self, command: &str, cwd: &Path) -> Option<Vec<ShellGitPush>> {
+        let pushes = handlers_events::shell_git_pushes(command, cwd)?;
+        Some(
+            pushes
+                .into_iter()
+                .map(|push| ShellGitPush {
+                    directories: push.directories,
+                    assignments: push.assignments,
+                    options: push.options,
+                    args: push.args,
+                })
+                .collect(),
+        )
     }
 }
 
-#[cfg(test)]
-mod ci_test_transport {
-    use super::ci_watch::{CiRun, CiTransport, CiWatchError, DeliveryPullRequest, MergeQueuePullRequest};
-    use crate::deterministic_red::Logs;
+/// The watcher's runs, as the deterministic-red check reads them.
+impl WatchedRun for ci_watch::CiRun {
+    fn completed_run(&self) -> CompletedRun {
+        CompletedRun {
+            id: self.id,
+            run_attempt: self.run_attempt,
+            name: self.name.clone(),
+            head_branch: self.head_branch.clone(),
+            head_sha: self.head_sha.clone(),
+            html_url: self.html_url.clone(),
+            conclusion: self.conclusion.clone(),
+        }
+    }
+}
 
-    impl CiTransport for Logs {
-        fn completed_runs(&self) -> Result<Vec<CiRun>, CiWatchError> {
-            Ok(Vec::new())
-        }
-        fn failing_job(&self, _run_id: u64) -> Result<Option<String>, CiWatchError> {
-            Ok(None)
-        }
-        fn failed_log(&self, run_id: u64) -> Result<Option<String>, CiWatchError> {
-            Ok(self.0.get(&run_id).cloned())
-        }
-        fn merge_queue_pull_requests(&self) -> Result<Vec<MergeQueuePullRequest>, CiWatchError> {
-            Ok(Vec::new())
-        }
-        fn delivery_pull_requests(&self, _branch: &str) -> Result<Vec<DeliveryPullRequest>, CiWatchError> {
-            Ok(Vec::new())
-        }
+/// The watcher's `gh` transport, for a red run's failed log.
+impl FailedLogSource for ci_watch::GhCiTransport {
+    fn failed_run_log(&self, run_id: u64) -> Result<Option<String>, String> {
+        ci_watch::CiTransport::failed_log(self, run_id).map_err(|error| error.to_string())
     }
 }
 
@@ -562,5 +568,32 @@ mod reset_render_tests {
         let json: serde_json::Value = serde_json::from_str(&render_list(&rows, &signed_out, true, home).unwrap()).unwrap();
         assert_eq!((json["antigravity"]["state"].as_str(), json["antigravity"]["reason"].as_str()), (Some("auth-needed"), Some("Sign in to Antigravity with a subscription.")));
         assert!(json["antigravity"]["windows"].as_array().unwrap().is_empty());
+    }
+}
+
+/// `crate::accounts::FinalRootCleanupHooks` as its callers in this crate name
+/// it: an associated launch environment resolved through a static call on
+/// the workflow `Application`. It forwards to the workflow host.
+pub trait FinalRootCleanupHooks {
+    type LaunchEnvironment;
+
+    fn launch_environment(
+        cli: cas_mux::SupervisorCli,
+        profile: &str,
+        root: &Path,
+    ) -> std::result::Result<Self::LaunchEnvironment, String>;
+}
+
+impl FinalRootCleanupHooks for cas_workflow::host::Application {
+    type LaunchEnvironment = accounts::LaunchEnvironment;
+
+    fn launch_environment(
+        cli: cas_mux::SupervisorCli,
+        profile: &str,
+        root: &Path,
+    ) -> std::result::Result<Self::LaunchEnvironment, String> {
+        cas_workflow::accounts::FinalRootCleanupHooks::launch_environment(
+            &Host, cli, profile, root,
+        )
     }
 }

@@ -4,6 +4,7 @@ use crate::bounded_process::Command;
 use std::time::Duration;
 
 use super::GitOperations;
+use crate::worktree::integration;
 
 use cas_pty::is_unsafe_terminal_character as unsafe_remedy_character;
 
@@ -436,12 +437,11 @@ impl GitOperations {
             .map(|origin| clean_host(&origin.host))
             .filter(|host| !host.is_empty())
         {
-            let local_host =
-                crate::cloud::device::DeviceConfig::hostname().map(|host| clean_host(&host));
-            let local_device = crate::cloud::device::DeviceConfig::load().ok().flatten();
+            let local_host = integration::local_hostname().map(|host| clean_host(&host));
+            let local_device_id = integration::local_device_id();
             let source_here = match origin.and_then(|origin| origin.device_id.as_deref())
                 .filter(|id| !id.trim().is_empty()) {
-                Some(id) => local_device.as_ref().is_some_and(|device| device.device_id == id),
+                Some(id) => local_device_id.as_deref() == Some(id),
                 None => local_host.as_deref() == Some(host.as_str()),
             };
             if source_here {

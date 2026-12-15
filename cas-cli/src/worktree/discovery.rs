@@ -393,21 +393,16 @@ mod tests {
                 )
                 .unwrap();
             }
-            let configured_dir = configured.to_string_lossy();
-            let metadata = crate::ui::factory::create_metadata(
-                "scratch-probe",
-                std::process::id(),
-                "supervisor",
-                &[],
-                None,
-                Some(&*configured_dir),
-                None,
-            );
-            std::fs::write(
-                sessions_dir.join("d.json"),
-                serde_json::to_string(&metadata).unwrap(),
-            )
-            .unwrap();
+            // A factory session summary, shaped as the factory writes it.
+            let metadata = serde_json::json!({
+                "name": "scratch-probe",
+                "daemon_pid": std::process::id(),
+                "supervisor": { "name": "supervisor", "pid": null, "worktree_path": null },
+                "workers": [],
+                "epic_id": null,
+                "project_dir": configured.to_string_lossy(),
+            });
+            std::fs::write(sessions_dir.join("d.json"), metadata.to_string()).unwrap();
 
             let report = seed(false).unwrap();
 

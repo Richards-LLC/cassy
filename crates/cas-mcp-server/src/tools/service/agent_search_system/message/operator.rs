@@ -206,7 +206,7 @@ impl CasService {
         }
 
         let kind = req.kind.as_deref().unwrap_or("answer");
-        let wire_kind = (self.messages.operator_kind)(kind).ok_or_else(|| {
+        let wire_kind = (self.messages().operator_kind)(kind).ok_or_else(|| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
                 format!(
@@ -217,7 +217,7 @@ impl CasService {
         // cas-1996: a secret request names the credential in `summary`,
         // which becomes its file name. Commander saves the pasted value
         // on this machine and replies with the path only.
-        if kind == "secret" && !(self.messages.valid_secret_name)(summary.trim()) {
+        if kind == "secret" && !(self.messages().valid_secret_name)(summary.trim()) {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
                 "kind=secret needs summary=<NAME>: 1-64 letters, digits, '_', '.' or '-', not starting with '.' (it becomes the file name); put what it is for and how to create it in message",
@@ -403,7 +403,7 @@ impl CasService {
         };
         let reply_to = req.in_reply_to;
         let wire_device_id = device_id.clone().unwrap_or_else(|| "*".to_string());
-        let payload = (self.messages.encode_reply)(super::delivery::OperatorReply {
+        let payload = (self.messages().encode_reply)(super::delivery::OperatorReply {
             reply_to,
             message: message.clone(),
             summary: summary.clone(),

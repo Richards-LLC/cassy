@@ -56,8 +56,12 @@ fn service_ui_host() -> &'static dyn ServiceUiHooks {
 }
 
 impl Application {
+    /// Only a factory supervisor's calls are recorded, so no other caller
+    /// reaches the application.
     pub(crate) fn record_supervisor_mcp_call() {
-        service_ui_host().record_supervisor_mcp_call();
+        if std::env::var("CAS_AGENT_ROLE").ok().as_deref() == Some("supervisor") {
+            service_ui_host().record_supervisor_mcp_call();
+        }
     }
 }
 
@@ -172,7 +176,6 @@ use rmcp::handler::server::router::tool::ToolRouter;
 #[derive(Clone)]
 pub struct CasService {
     pub inner: CasCore,
-    messages: &'static MessageDelivery,
     /// MCP proxy engine for upstream server aggregation (optional).
     #[cfg(feature = "mcp-proxy")]
     pub proxy: Option<std::sync::Arc<cmcp_core::ProxyEngine>>,
@@ -238,10 +241,15 @@ impl CasService {
             proxy,
             tool_router: Self::tool_router(),
             factory_context: Default::default(),
-            messages: service_ui_host().messages(),
             message_sweep_lock: Default::default(),
             tool_work: Default::default(),
         }
+    }
+
+    /// The application's operator wire format, read when a message needs it so
+    /// a service that sends none runs without the application.
+    fn messages(&self) -> &'static MessageDelivery {
+        service_ui_host().messages()
     }
 
     /// Names of all MCP tools registered on this service, in router order.

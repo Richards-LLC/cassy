@@ -462,7 +462,7 @@ impl CasService {
                     return Ok(false);
                 }
 
-                let target_vec = (self.messages.session_targets)(&agent_name)
+                let target_vec = (self.messages().session_targets)(&agent_name)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
                 if target_vec.is_empty() {
                     return Ok(false);
@@ -1966,7 +1966,7 @@ impl CasService {
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
                     .ok_or_else(|| Self::error(ErrorCode::INTERNAL_ERROR, "recovery row unavailable"))?;
                 let row = delivery.into_prompt();
-                if let Err(error) = (self.messages.write_recovery)(session, worker, &row) {
+                if let Err(error) = (self.messages().write_recovery)(session, worker, &row) {
                     let _ =
                         queue.release_recipient_transport_claim(message_id, &worker.name, token);
                     return Err(Self::error(

@@ -4,6 +4,7 @@ use crate::cloud::peer_mailbox::{
     ClaimedPeerMessage, PeerAckOutcome, PeerMessageKind, PeerSend, send_raw, split_message_intent,
     train_parks,
 };
+use crate::mcp::daemon::FactoryTestHost;
 use crate::store::open_agent_store;
 use crate::types::{Agent, AgentRole};
 
@@ -46,13 +47,13 @@ async fn owner_and_worker_host_send_directly_and_lifecycle_notices_survive_park_
         }
         agents.update(&agent).unwrap();
     }
-    let mut metadata = crate::ui::factory::create_metadata("owner-session", 0, "owner", &["worker".into()],
-        Some(&train.id), Some(host_machine._dir.path().to_str().unwrap()), None);
+    let mut metadata = FactoryTestHost::create_metadata("owner-session", 0, "owner", &["worker".into()],
+        Some(&train.id), Some(host_machine._dir.path().to_str().unwrap()));
     metadata.worker_host = Some(crate::factory_session_scope::WorkerHost {
         train:train.id.clone(), owner:"owner".into(), generation:generation.clone(), name:"owner".into(),
         session:"owner-session".into(), machine:"soundwave".into(),
     });
-    let metadata_file = crate::ui::factory::metadata_path("owner-session");
+    let metadata_file = cas_runtime::factory_session::metadata_path("owner-session");
     std::fs::create_dir_all(metadata_file.parent().unwrap()).unwrap();
     std::fs::write(metadata_file, serde_json::to_vec(&metadata).unwrap()).unwrap();
     let registry = [serde_json::json!({"id":"owner", "name":"owner", "agent_type":"primary", "status":"active",
@@ -242,10 +243,10 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     worker.metadata.insert("train_owner".into(), "owner".into());
     worker.metadata.insert("train_owner_generation".into(), park.generation.clone());
     host_agents.update(&worker).unwrap();
-    let mut metadata = crate::ui::factory::create_metadata("owner-session",0,"owner",&["w".into()],Some(&train.id),Some(source.to_str().unwrap()),None);
+    let mut metadata = FactoryTestHost::create_metadata("owner-session",0,"owner",&["w".into()],Some(&train.id),Some(source.to_str().unwrap()));
     metadata.worker_host = Some(crate::factory_session_scope::WorkerHost { train:train.id.clone(), owner:"owner".into(),
         generation:park.generation.clone(), name:"owner".into(), session:"owner-session".into(), machine:"soundwave".into() });
-    let metadata_file = crate::ui::factory::metadata_path("owner-session");
+    let metadata_file = cas_runtime::factory_session::metadata_path("owner-session");
     std::fs::create_dir_all(metadata_file.parent().unwrap()).unwrap();
     std::fs::write(metadata_file,serde_json::to_vec(&metadata).unwrap()).unwrap();
     let host_tasks = crate::store::open_task_store_local(&host.cas).unwrap();
@@ -300,10 +301,14 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     let selected = tokio::task::spawn_blocking(move || {
         let now = chrono::Utc::now(); let spent = now-chrono::Duration::minutes(10);
         let cap = crate::config::Config::load(&root).unwrap().factory().supervisor_message_wakes_per_hour.max(1);
-        for lead in 1..=cap { crate::supervisor_message_wakes::record(&root,-(lead as i64),"owner",&[format!("cloud:{REPO}:worker")],spent,spent).unwrap(); }
-        let mut rows = vec![row.clone()];
-        let mut facts = std::collections::HashMap::from([(row.id,crate::ui::factory::daemon::runtime::queue_and_events::RowFacts::default())]);
-        crate::supervisor_message_wakes::schedule(&root,"owner-session","owner",&open_agent_store(&root).unwrap().list(None).unwrap(),&mut rows,&mut facts,now).unwrap();
+        let ledger = crate::supervisor_message_wakes::open_ledger(&root).unwrap();
+        let senders = [format!("cloud:{REPO}:worker")];
+        for lead in 1..=cap {
+            crate::supervisor_message_wakes::record_in(&ledger, -(lead as i64), "owner", &senders, spent, spent).unwrap();
+        }
+        let mut rows = vec![row];
+        let agents = open_agent_store(&root).unwrap().list(None).unwrap();
+        FactoryTestHost::schedule_wakes(&root, "owner-session", "owner", &agents, &mut rows, now).unwrap();
         rows
     }).await.unwrap();
     assert!(selected.iter().any(|row| row.id == ready_row.id));

@@ -1743,7 +1743,10 @@ check_release_notes_shell_injection() {
 }
 
 check_test_targets() {
-    python3 scripts/cas-test-targets.py cas-cli --check
+    local status=0
+    python3 scripts/cas-test-targets.py cas-cli --check || status=1
+    python3 scripts/gen-factory-app-tests.py --check || status=1
+    return "$status"
 }
 
 check_markdown_lint() {
@@ -2597,7 +2600,7 @@ gate_row release-script \
 gate_row release-notes-shell-injection \
     'all workflow run blocks reject GitHub expression interpolation' \
     check_release_notes_shell_injection
-gate_row test-targets 'python3 scripts/cas-test-targets.py cas-cli --check' check_test_targets
+gate_row test-targets 'python3 scripts/cas-test-targets.py cas-cli --check; python3 scripts/gen-factory-app-tests.py --check' check_test_targets
 gate_row markdown-lint 'markdownlint-cli2 on changed Markdown (repository policy)' check_markdown_lint
 if [[ "$fast_rows" == true && ! -f scripts/check-test-shape.py ]]; then
     # Either sibling lane may merge first. A missing checker is visible rather
@@ -2649,7 +2652,7 @@ fast_row_fix() {
         changelog-and-versions) printf 'keep ## [Unreleased] and the current release section in CHANGELOG.md; group each delivery as ### Added — <area> or ### Fixed — <area>, with a per-delivery - **Title** — description line under [Unreleased]' ;;
         release-script) printf 'make scripts/release.sh pass bash -n and exit 0 on --help' ;;
         release-notes-shell-injection) printf 'move each ${{ }} expression out of the workflow run: block into env: and use the shell variable' ;;
-        test-targets) printf 'run python3 scripts/cas-test-targets.py cas-cli --check and add the [[test]] entry it names to cas-cli/Cargo.toml' ;;
+        test-targets) printf 'run python3 scripts/cas-test-targets.py cas-cli --check and add the [[test]] entry it names to cas-cli/Cargo.toml; regenerate stale factory app-test wrappers with python3 scripts/gen-factory-app-tests.py' ;;
         test-env) printf 'hold a TestEnvGuard for env/cwd mutation in tests (rule-026), or record a reviewed entry in scripts/test-env-baseline.json, as the row log names' ;;
         builtin-doc-hygiene) printf 'remove the private operator data identified by the row log' ;;
         journey-catalog) printf 'make the docs/qa/journeys.md steps match the spec test.step titles (python3 scripts/journeys-for-diff.py --check) fix what python3 scripts/doc-fragments.py check reports, and own new surface files that cas qa journeys --check --base <ref> names' ;;

@@ -122,6 +122,7 @@ class FastRows(unittest.TestCase):
                 self.write(source_dir + "/" + source.name, source.read_text())
         (self.repo / "scripts/fast-rows-pre-push.sh").chmod(0o755)
         self.write("scripts/ci_tiers/test-policy.py", "raise SystemExit(0)\n")
+        self.write("scripts/gen-factory-app-tests.py", "raise SystemExit(0)\n")
         self.write("scripts/test-env-baseline.json", '{"version":1,"violations":[],"exceptions":[]}\n')
         self.write("scripts/doc-identifiers.json", '{"docs": ["AGENTS.md"], "shipped": [], "shipped_roots": [], "rust": []}\n')
         self.write("scripts/cli-command-surface.json", '{"commands": {}}\n')

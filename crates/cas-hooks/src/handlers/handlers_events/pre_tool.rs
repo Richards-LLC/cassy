@@ -1876,7 +1876,7 @@ fn literal_task_artifact_assignment(
 
 /// Filesystem tool families auto-approved for factory agents (supervisor and
 /// workers). Matches the `permissions.allow` list written by
-/// `cas-cli/src/ui/factory/daemon/runtime/teams.rs::worker_settings_contents`
+/// `crates/cas-factory-runtime/src/factory/daemon/runtime/teams.rs::worker_settings_contents`
 /// and `supervisor_settings_contents` — keep the two lists in sync or the
 /// belt-and-suspenders settings-file path diverges from the hook path.
 ///

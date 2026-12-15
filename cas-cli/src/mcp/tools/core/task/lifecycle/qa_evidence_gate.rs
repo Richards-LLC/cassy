@@ -1358,7 +1358,7 @@ mod tests {
     #[test]
     fn interaction_classification_is_conservative_and_configurable_cas_266e() {
         let mut qa = crate::config::QaConfig::default();
-        let factory = vec!["cas-cli/src/ui/factory/daemon/runtime/output.rs".into()];
+        let factory = vec!["crates/cas-factory-runtime/src/factory/daemon/runtime/output.rs".into()];
         assert!(!requires_terminal_qa(&factory, &qa));
         assert!(requires_terminal_qa(&["src/ui/status.rs".into()], &qa));
         assert!(!requires_terminal_qa(&["src/theme.rs".into()], &qa));

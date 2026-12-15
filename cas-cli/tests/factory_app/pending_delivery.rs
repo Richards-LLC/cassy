@@ -1,3 +1,12 @@
+// Included into the `cas` unit tests by the mirror of `factory::app::pending_delivery_tests`
+// (scripts/gen-factory-app-tests.py): app tests that drive `cas` hosts.
+
+use cas_store::TaskStore;
+use cas_types::{Dependency, DependencyType, Task, TaskStatus};
+use serde_json::json;
+
+use crate::ui::factory::director::DirectorStores;
+
 #[test]
 fn task_ready_omits_contained_delivery_cas_cc6b() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

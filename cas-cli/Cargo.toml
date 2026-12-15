@@ -80,6 +80,7 @@ cas-cloud = { path = "../crates/cas-cloud" }
 cas-factory-ops = { path = "../crates/cas-factory-ops" }
 cas-workflow = { path = "../crates/cas-workflow" }
 cas-delivery = { path = "../crates/cas-delivery" }
+cas-factory-runtime = { path = "../crates/cas-factory-runtime" }
 cas-hooks = { path = "../crates/cas-hooks" }
 cas-hub = { path = "../crates/cas-hub" }
 
@@ -244,7 +245,7 @@ sentry = { version = "0.35", default-features = false, features = ["backtrace", 
 # call upstream platform MCPs (Vercel, Neon). Without it, integrate handlers
 # bail with a clear "rebuild with --features mcp-proxy" message.
 default = ["mcp-proxy"]
-mcp-proxy = ["dep:cmcp_core", "cas-mcp/mcp-proxy", "cas-runtime/mcp-proxy", "cas-factory-ops/mcp-proxy", "cas-workflow/mcp-proxy", "cas-hooks/mcp-proxy"]
+mcp-proxy = ["dep:cmcp_core", "cas-mcp/mcp-proxy", "cas-runtime/mcp-proxy", "cas-factory-ops/mcp-proxy", "cas-workflow/mcp-proxy", "cas-factory-runtime/mcp-proxy", "cas-hooks/mcp-proxy"]
 claude_e2e = []
 # factory-recording feature removed - recording is now always available
 
@@ -270,6 +271,7 @@ cas-cloud = { path = "../crates/cas-cloud", features = ["test-support"] }
 cas-factory-ops = { path = "../crates/cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../crates/cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../crates/cas-delivery", features = ["test-support"] }
+cas-factory-runtime = { path = "../crates/cas-factory-runtime", features = ["test-support"] }
 cas-hooks = { path = "../crates/cas-hooks", features = ["test-support"] }
 cas-hub = { path = "../crates/cas-hub", features = ["test-support"] }
 

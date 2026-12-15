@@ -4721,7 +4721,7 @@ journeys:
   kind: factory
   entry: {url: 'cli:cas violet reactions', trigger: Audit the running factory's source status}
   steps: [Accept source work, Start the task, Confirm its recorded delivery on staging, Audit reaction status and pending retries]
-  owners: [cas-cli/src/coordination/source_reactions.rs, cas-cli/src/coordination/source_reactions/tests.rs, cas-cli/src/ui/factory/daemon/runtime/violet_reactions.rs, cas-cli/src/ui/factory/daemon/runtime/violet_activity.rs, cas-cli/src/cli/violet_cmd/mod.rs]
+  owners: [cas-cli/src/coordination/source_reactions.rs, cas-cli/src/coordination/source_reactions/tests.rs, crates/cas-factory-runtime/src/factory/daemon/runtime/violet_reactions.rs, crates/cas-factory-runtime/src/factory/daemon/runtime/violet_activity.rs, cas-cli/src/cli/violet_cmd/mod.rs]
   invariants: [FACTORY-SOURCE-REACTIONS]
   spec: cas-cli/src/coordination/source_reactions/tests.rs
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
@@ -4748,7 +4748,7 @@ journeys:
   - cas-cli/src/ops/delivery_provenance.rs
   - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
-  - cas-cli/src/ui/factory/daemon/mcp_hooks.rs
+  - crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs
   - cas-cli/src/ui/server_ops_adapter.rs
   - cas-cli/src/mcp/daemon.rs
   - cas-cli/src/mcp/daemon/**
@@ -4760,16 +4760,16 @@ journeys:
   - cas-cli/src/cli/cloud/**
   - cas-cli/src/cli/doctor.rs
   - cas-cli/src/cli/doctor/**
-  - cas-cli/src/ui/factory/app/handoff.rs
-  - cas-cli/src/ui/factory/daemon/reexec.rs
-  - cas-cli/src/ui/factory/daemon/runtime/**
-  - cas-cli/src/ui/factory/director/events.rs
-  - cas-cli/src/ui/factory/director/events/**
-  - cas-cli/src/ui/factory/director/events_tests/**
-  - cas-cli/src/ui/factory/director/prompts.rs
-  - cas-cli/src/ui/factory/director/prompts/**
-  - cas-cli/src/ui/factory/director/supervisor_stall_tests.rs
-  - cas-cli/src/ui/factory/app/pending_delivery_tests.rs
+  - crates/cas-factory-runtime/src/factory/app/handoff.rs
+  - crates/cas-factory-runtime/src/factory/daemon/reexec.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/**
+  - crates/cas-factory-runtime/src/factory/director/events.rs
+  - crates/cas-factory-runtime/src/factory/director/events/**
+  - crates/cas-factory-runtime/src/factory/director/events_tests/**
+  - crates/cas-factory-runtime/src/factory/director/prompts.rs
+  - crates/cas-factory-runtime/src/factory/director/prompts/**
+  - crates/cas-factory-runtime/src/factory/director/supervisor_stall_tests.rs
+  - crates/cas-factory-runtime/src/factory/app/pending_delivery_tests.rs
   - crates/cas-workflow/src/supervisor_auto_clear.rs
   - crates/cas-delivery/src/factory_context_reset.rs
   - crates/cas-workflow/src/finding_triage.rs
@@ -4778,8 +4778,8 @@ journeys:
   - crates/cas-workflow/src/cloud/peer_mailbox/**
   - cas-cli/src/mcp/tools/service/agent_search_system/message.rs
   - cas-cli/src/mcp/tools/service/agent_search_system/message/**
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers/**
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers.rs
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/**
   - cas-cli/src/mcp/tools/core/memory.rs
   - cas-cli/src/mcp/tools/core/agent_coordination/agent_session.rs
   - cas-cli/src/mcp/server/mod.rs
@@ -4908,8 +4908,8 @@ journeys:
   - crates/cas-runtime/**
   - cas-cli/src/mcp/tools/core/agent_coordination/branch_adoption.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events/**
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/**
   - cas-cli/src/cli/factory/**
   - crates/cas-store/src/spawn_queue_store.rs
   - crates/cas-workflow/src/cloud/epic_split.rs
@@ -4923,8 +4923,8 @@ journeys:
   - cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs
   - crates/cas-factory-ops/src/worktree/git/branch_ops.rs
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers/**
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers.rs
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/**
   invariants: [FACTORY-FRESH-WORKER-CAPACITY, FACTORY-DIRTY-REVIEW-RESUME, FACTORY-DETACHED-SUCCESSOR, FACTORY-FINDING-PRIORITY, FACTORY-SPAWN-ACCOUNT-PREFERENCE, FACTORY-SOURCE-WORK-DELEGATION, FACTORY-BOOT-DIAGNOSTICS, FACTORY-SPAWN-FETCH-TRACKING]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: FACTORY-QA-RECEIPT
@@ -6054,9 +6054,9 @@ journeys:
   - crates/cas-hub/src/server/**
   - crates/cas-hub/src/launch_env.rs
   - crates/cas-pty/src/claude_binary.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events/**
-  - cas-cli/src/ui/factory/daemon/runtime/supervisor_single_turn_tests.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/**
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_single_turn_tests.rs
   - hub-web/src/app-switcher.ts
   - hub-web/src/artifact-open.ts
   - hub-web/src/attachment-sheet.ts
@@ -6939,8 +6939,8 @@ journeys:
   - crates/cas-cloud/src/syncer/pull.rs
   - crates/cas-cloud/src/syncer/pull/**
   - crates/cas-workflow/src/supervisor_auto_clear.rs
-  - cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs
-  - cas-cli/src/ui/factory/daemon/runtime/supervisor_auto_clear_tests.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/quality_turns.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_auto_clear_tests.rs
   - crates/cas-store/src/agent_store/continuity.rs
   - cas-cli/src/cli/factory/wedged.rs
   - cas-cli/src/mcp/tools/service/worker_liveness.rs
@@ -6983,6 +6983,7 @@ journeys:
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
   - cas-cli/src/ui/factory/relay_token.rs
+  - crates/cas-factory-runtime/src/factory/relay_token.rs
   - crates/cas-hub/src/factory_hooks.rs
   - crates/cas-hub/src/factory_wire.rs
   - crates/cas-hub/src/server.rs
@@ -6995,8 +6996,8 @@ journeys:
   - hub-web/src/menu.ts
   - hub-web/src/supervisor-commands.brief.md
   - hub-web/e2e/journeys/supervisor-commands.journey.ts
-  - cas-cli/src/ui/factory/supervisor_commands.rs
-  - cas-cli/src/ui/factory/daemon/runtime/supervisor_commands.rs
+  - crates/cas-factory-runtime/src/factory/supervisor_commands.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands.rs
   edge_paths:
   - Busy prompts and operator drafts refuse injection.
   - Finish remains queued during a native turn; background footer repaint does not delay it after the turn ends.

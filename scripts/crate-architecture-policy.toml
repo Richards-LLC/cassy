@@ -51,6 +51,7 @@ cas-hooks = ["cas-delivery", "cas-workflow"]
 # (operator classification, process ownership, agent registration) may be a
 # dependency of the composition root only, so no other package can install it.
 [dependency-direction.sole-dependents]
+cas-factory-runtime = ["cas"]
 cas-hooks = ["cas"]
 
 [rust-source]
@@ -86,17 +87,6 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/src/mcp/tools/service/agent_search_system/message.rs" = 9052
 "cas-cli/src/mcp/tools/service/factory_ops.rs" = 24305
 "cas-cli/src/mcp/tools/service/server_handler.rs" = 3796
-"cas-cli/src/ui/factory/app/mod.rs" = 9131
-"cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs" = 10199
-"cas-cli/src/ui/factory/daemon/runtime/ci_watch.rs" = 4525
-"cas-cli/src/ui/factory/daemon/runtime/commander_mirror.rs" = 3911
-"cas-cli/src/ui/factory/daemon/runtime/delivery.rs" = 3360
-"cas-cli/src/ui/factory/daemon/runtime/lifecycle.rs" = 7162
-"cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs" = 24182
-"cas-cli/src/ui/factory/daemon/runtime/teams.rs" = 5894
-"cas-cli/src/ui/factory/director/events.rs" = 3333
-"cas-cli/src/ui/factory/director/events_tests/tests.rs" = 4039
-"cas-cli/src/ui/factory/director/prompts.rs" = 6671
 "cas-cli/tests/cli_test.rs" = 4086
 "cas-cli/tests/factory_mcp_ops_test.rs" = 16251
 "cas-cli/tests/hub_clean_home_test.rs" = 3093

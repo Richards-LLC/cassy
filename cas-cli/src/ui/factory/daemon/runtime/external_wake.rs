@@ -327,7 +327,7 @@ fn run_external_wake_scan(
     expire_dead_session_reminders(
         cas_dir,
         chrono::Utc::now(),
-        &crate::mcp::tools::service::agent_liveness::agent_process_is_alive,
+        &cas_runtime::agent_liveness::agent_process_is_alive,
         &mut backoff.ttl_orphan_count,
     );
     let candidates = external_wake_candidates(cas_dir, session_name);

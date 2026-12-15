@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::task::lifecycle::supervisor_push::route_held_no_delivery_close;
+use crate::ui::factory::daemon::mcp_hooks::MCP;
 use crate::ui::factory::daemon::imports::*;
 
 impl FactoryDaemon {
@@ -40,7 +40,7 @@ fn enqueue_stall_nudge_prompt(
     episode_start: Option<chrono::DateTime<chrono::Utc>>,
 ) -> anyhow::Result<Option<i64>> {
     let Some(task_id) = prompt.stall_nudge_task.as_deref() else { return Ok(None); };
-    if route_held_no_delivery_close(cas_dir, task_id)? {
+    if (MCP.route_held_no_delivery_close)(cas_dir, task_id)? {
         return Ok(None);
     }
     let start = episode_start.unwrap_or_else(|| {
@@ -82,7 +82,7 @@ fn page_operator_for_idle_supervisor(
     let session = std::env::var("CAS_FACTORY_SESSION").unwrap_or_default();
     let supervisor = crate::store::open_agent_store(cas_dir)
         .map(|agents| {
-            crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_notice_recipient(
+            (MCP.resolve_notice_recipient)(
                 agents.as_ref(),
                 (!session.is_empty()).then_some(session.as_str()),
             )

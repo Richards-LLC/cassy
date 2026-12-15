@@ -1,3 +1,6 @@
+use crate::ui::factory::daemon::mcp_hooks::{
+    DeathRelay, MCP, OrphanRecoverySummary, UnstampedWorkerDeath,
+};
 use super::append_spawn_audit;
 use super::delivery_wakes::is_exact_agent_name_match;
 use super::spawn_verification::{boot_model_error_detail, enqueue_spawn_outcome_notice};
@@ -268,7 +271,7 @@ pub(crate) fn relay_death_group_io(
     let attempt = super::super::lifecycle::enqueue_folded_worker_deaths_relay(cas_dir, group);
     let sweep_redrives = attempt.recipient.as_deref().is_some_and(|recipient| {
         open_agent_store(cas_dir).is_ok_and(|agents| {
-            crate::mcp::tools::service::orphan_recovery::live_session_supervisors(
+            (MCP.live_session_supervisors)(
                 agents.as_ref(),
                 factory_session,
             )
@@ -304,7 +307,7 @@ fn relay_held_worker_deaths_io(cas_dir: &std::path::Path, group: &[ObservedWorke
         return;
     };
     for death in group.iter().filter_map(|exit| exit.death.as_ref()) {
-        crate::mcp::tools::service::orphan_recovery::relay_worker_death(
+        (MCP.relay_worker_death)(
             cas_dir,
             agent_store.as_ref(),
             &death.agent,
@@ -331,7 +334,7 @@ pub(crate) fn worker_death_record_key(worker: &str, at: chrono::DateTime<chrono:
 
 /// cas-ff42 C6 (write lane): mark an exited worker's registration stale,
 /// park its leases and record its death. A death relayed later
-/// ([`DeathRelay::Deferred`](crate::mcp::tools::service::orphan_recovery::DeathRelay))
+/// ([`DeathRelay::Deferred`](DeathRelay))
 /// comes back for the correlation window.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_worker_death_io(
@@ -341,7 +344,7 @@ pub(crate) fn record_worker_death_io(
     cached_agent_id: Option<&str>,
     reason: &str,
     exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
-    relay: crate::mcp::tools::service::orphan_recovery::DeathRelay,
+    relay: DeathRelay,
     exit_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Option<DeferredWorkerDeath> {
     let Ok(agent_store) = open_agent_store(cas_dir) else {
@@ -385,8 +388,8 @@ pub(crate) fn record_worker_death_io(
         .map(|lease| lease.task_id)
         .collect::<Vec<_>>();
     let _ = agent_store.mark_stale(&agent.id);
-    if relay == crate::mcp::tools::service::orphan_recovery::DeathRelay::Deferred {
-        return crate::mcp::tools::service::orphan_recovery::recover_worker_deferring_relay(
+    if relay == DeathRelay::Deferred {
+        return (MCP.recover_worker_deferring_relay)(
             cas_dir,
             agent_store.as_ref(),
             &agent,
@@ -401,7 +404,7 @@ pub(crate) fn record_worker_death_io(
             exit: exit.cloned().unwrap_or_default(),
         });
     }
-    crate::mcp::tools::service::orphan_recovery::recover_worker(
+    (MCP.recover_worker)(
         cas_dir,
         agent_store.as_ref(),
         &agent,
@@ -421,7 +424,6 @@ fn read_death_sweep(
     factory_session: &str,
     now: chrono::DateTime<chrono::Utc>,
 ) -> super::super::relay_jobs::RelayOutput {
-    use crate::mcp::tools::service::orphan_recovery;
     let mut folded = Vec::new();
     let mut deaths = Vec::new();
     let mut given_up = Vec::new();
@@ -437,7 +439,7 @@ fn read_death_sweep(
             };
             let live_since = now - UNSTAMPED_WORKER_DEATH_MAX_AGE;
             for supervisor in
-                orphan_recovery::live_session_supervisors(agent_store.as_ref(), factory_session)
+                (MCP.live_session_supervisors)(agent_store.as_ref(), factory_session)
             {
                 if let Ok(rows) = queue.list_pending_prompt_outbox_between(
                     &supervisor,
@@ -480,7 +482,7 @@ fn read_death_sweep(
                 }
             }
         }
-        deaths = orphan_recovery::list_unstamped_worker_deaths(
+        deaths = (MCP.list_unstamped_worker_deaths)(
             cas_dir,
             agent_store.as_ref(),
             factory_session,
@@ -514,7 +516,7 @@ pub(crate) struct ObservedWorkerExit {
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredWorkerDeath {
     pub agent: cas_types::Agent,
-    pub summary: crate::mcp::tools::service::orphan_recovery::OrphanRecoverySummary,
+    pub summary: OrphanRecoverySummary,
     pub reason: String,
     pub exit: crate::prompt_revalidation::WorkerExitCause,
 }
@@ -663,9 +665,9 @@ impl FactoryDaemon {
             &exit_cause.status(),
             Some(&exit_cause),
             if requested_stop {
-                crate::mcp::tools::service::orphan_recovery::DeathRelay::Requested
+                DeathRelay::Requested
             } else {
-                crate::mcp::tools::service::orphan_recovery::DeathRelay::Deferred
+                DeathRelay::Deferred
             },
             (!requested_stop).then_some(at),
             Some(cleanup),
@@ -756,7 +758,7 @@ impl FactoryDaemon {
         worker_name: &str,
         reason: &str,
         exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
-        relay: crate::mcp::tools::service::orphan_recovery::DeathRelay,
+        relay: DeathRelay,
         exit_at: Option<chrono::DateTime<chrono::Utc>>,
         cleanup: Option<crate::ui::factory::app::render_and_ops::epic_workers::CrashCleanup>,
     ) {
@@ -1108,7 +1110,7 @@ impl FactoryDaemon {
         &mut self,
         basis: u64,
         folded: Vec<(i64, serde_json::Value)>,
-        deaths: Vec<crate::mcp::tools::service::orphan_recovery::UnstampedWorkerDeath>,
+        deaths: Vec<UnstampedWorkerDeath>,
         given_up: Vec<GivenUpDeath>,
     ) {
         use super::super::relay_jobs::RelayOutput;
@@ -1132,7 +1134,7 @@ impl FactoryDaemon {
             .iter()
             .filter_map(|exit| exit.death.as_ref())
             .map(|death| {
-                crate::mcp::tools::service::orphan_recovery::death_incident_key(&death.agent)
+                (MCP.death_incident_key)(&death.agent)
             })
             .collect::<std::collections::HashSet<_>>();
         for (id, payload) in folded {
@@ -1174,7 +1176,7 @@ impl FactoryDaemon {
                 &format!("death-sweep:died:{}", death.notification_id),
                 Some(basis),
                 move || {
-                    crate::mcp::tools::service::orphan_recovery::inject_unstamped_worker_death(
+                    (MCP.inject_unstamped_worker_death)(
                         &cas_dir, &death,
                     );
                     RelayOutput::DeathSweepWritten

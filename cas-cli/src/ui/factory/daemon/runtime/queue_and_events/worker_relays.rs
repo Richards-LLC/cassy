@@ -1,3 +1,4 @@
+use crate::ui::factory::daemon::mcp_hooks::{MCP, UsageLimitEvidence};
 use super::{
     NormalDeliveryTurnEvidence,
     RecipientActivity,
@@ -69,14 +70,14 @@ impl FactoryDaemon {
                         (
                             agent.id.clone(),
                             agent.name.clone(),
-                            crate::mcp::tools::service::factory_ops::worker_usage_limit_evidence(
+                            (MCP.worker_usage_limit_evidence)(
                                 &cas_dir, agent,
                             ),
                         )
                     })
                     .collect(),
                 disconnected: launches.into_iter().filter_map(|(worker, launch, pane_pid)| {
-                    if !crate::mcp::daemon::pid_alive(pane_pid) {
+                    if !cas_runtime::process_liveness::pid_alive(pane_pid) {
                         return None;
                     }
                     let (pid, starttime) = crate::factory_tools_ready::disconnected_front(
@@ -128,10 +129,9 @@ impl FactoryDaemon {
         observed: Vec<(
             String,
             String,
-            crate::mcp::tools::service::factory_ops::UsageLimitEvidence,
+            UsageLimitEvidence,
         )>,
     ) {
-        use crate::mcp::tools::service::factory_ops::UsageLimitEvidence;
         for (agent_id, worker, evidence) in observed {
             match evidence {
                 UsageLimitEvidence::Recovered => {
@@ -147,14 +147,14 @@ impl FactoryDaemon {
                     }
                 }
                 UsageLimitEvidence::Limited { first_evidence } => {
-                    let occurrence = crate::mcp::tools::service::factory_ops::usage_limits::episode_key(&self.session_name, &worker, &first_evidence);
+                    let occurrence = (MCP.usage_limit_episode_key)(&self.session_name, &worker, &first_evidence);
                     if self.reported_unavailable_workers.get(&agent_id) == Some(&occurrence) {
                         continue;
                     }
                     let cas_dir = self.app.cas_dir().to_path_buf();
                     let key = format!("usage-limit:{agent_id}");
                     self.relay_jobs.submit_write(&mut self.queue_jobs, &key, Some(basis), move || {
-                        let detail = match crate::mcp::tools::service::factory_ops::usage_limits::record_usage_limit(&cas_dir, &agent_id, &occurrence) {
+                        let detail = match (MCP.record_usage_limit)(&cas_dir, &agent_id, &occurrence) {
                             Ok(detail) => detail,
                             Err(error) => {
                                 tracing::warn!(%error, worker, "usage-limit report failed; notifying supervisor");
@@ -620,7 +620,7 @@ impl FactoryDaemon {
                     })
                     .map(|agent| {
                         let evidence =
-                            crate::mcp::tools::service::factory_ops::worker_auth_failure_evidence(
+                            (MCP.worker_auth_failure_evidence)(
                                 &cas_dir, &agent,
                             );
                         (agent, evidence)
@@ -666,9 +666,9 @@ impl FactoryDaemon {
             let supervisor = self.app.supervisor_name().to_string();
             let key = format!("auth-failure:{}", agent.id);
             self.relay_jobs.submit_write(&mut self.queue_jobs, &key, Some(basis), move || {
-                let cli = crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&agent);
+                let cli = (MCP.worker_cli_from_agent)(&agent);
                 let account_dir =
-                    crate::mcp::tools::service::factory_ops::worker_account_dir(&agent);
+                    (MCP.worker_account_dir)(&agent);
                 let detail = crate::factory_auth_health::auth_failure_detail(
                     &agent.name,
                     cli,

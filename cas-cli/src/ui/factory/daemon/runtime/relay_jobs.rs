@@ -18,6 +18,9 @@
 //! generation in flight, so a late one is ignored, and writes are applied
 //! before reads (review M2/M3).
 
+use crate::ui::factory::daemon::mcp_hooks::{
+    DeathRelay, UnstampedWorkerDeath, UsageLimitEvidence, VERIFIER_FACTORY_STORE_BUDGET,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -129,7 +132,7 @@ pub(crate) enum RelayOutput {
         usage_limits: Vec<(
             String,
             String,
-            crate::mcp::tools::service::factory_ops::UsageLimitEvidence,
+            UsageLimitEvidence,
         )>,
         disconnected: Vec<(String, String, u32, Option<u64>)>,
     },
@@ -177,7 +180,7 @@ pub(crate) enum RelayOutput {
     /// per-worker deaths whose prompt never reached the queue.
     DeathSweepRead {
         folded: Vec<(i64, serde_json::Value)>,
-        deaths: Vec<crate::mcp::tools::service::orphan_recovery::UnstampedWorkerDeath>,
+        deaths: Vec<UnstampedWorkerDeath>,
         /// cas-ff42 L3: rows that just aged out of the sweep.
         given_up: Vec<super::queue_and_events::GivenUpDeath>,
     },
@@ -292,7 +295,7 @@ pub(crate) type DeathRecordFn = fn(
     Option<&str>,
     &str,
     Option<&crate::prompt_revalidation::WorkerExitCause>,
-    crate::mcp::tools::service::orphan_recovery::DeathRelay,
+    DeathRelay,
     Option<chrono::DateTime<chrono::Utc>>,
 ) -> Option<super::queue_and_events::DeferredWorkerDeath>;
 
@@ -387,7 +390,7 @@ impl RelayJobs {
             jobs,
             "verifier-launch-retry",
             Lane::Blocking,
-            crate::mcp::tools::core::workflow::premerge_verification::VERIFIER_FACTORY_STORE_BUDGET,
+            VERIFIER_FACTORY_STORE_BUDGET,
             work,
         )
     }

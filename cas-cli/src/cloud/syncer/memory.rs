@@ -86,7 +86,7 @@ impl MemorySyncOutcome {
 pub struct VersionedMemorySync<'a> {
     syncer: &'a CloudSyncer,
     store: SqliteStore,
-    scope: MemorySyncScope,
+    pub(crate) scope: MemorySyncScope,
     http: ureq::Agent,
 }
 
@@ -792,4 +792,4 @@ fn protocol_error(message: &str) -> CasError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

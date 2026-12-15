@@ -10,6 +10,20 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
+mod integration {
+    use std::path::{Path, PathBuf};
+
+    use crate::mcp::tools::core::task::repo_context::resolve_repo_context;
+    pub(super) use crate::mcp::tools::core::task::resolve_agent_identity;
+    pub(super) use crate::ui::factory::seed_review_target_from_worker;
+
+    pub(super) fn repo_root(cas: &Path, target: &cas_types::WorkTarget) -> anyhow::Result<PathBuf> {
+        resolve_repo_context(cas, target)
+            .map(|context| context.repo_root)
+            .map_err(anyhow::Error::msg)
+    }
+}
+
 const MIN_AGE_SECS: i64 = 2 * 3600;
 const LARGE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_RECLAIMS_PER_PASS: usize = 16;
@@ -264,8 +278,7 @@ pub(crate) fn create_candidate(cas: &Path, repo: &Path, task_id: &str, head: &st
 fn task_repository(cas: &Path, task_id: &str) -> Result<PathBuf> {
     let task = crate::store::open_task_store(cas)?.get(task_id)?;
     match task.deliverables.work_target.as_ref() {
-        Some(target) => crate::mcp::tools::core::task::repo_context::resolve_repo_context(cas, target)
-            .map(|context| context.repo_root).map_err(anyhow::Error::msg),
+        Some(target) => integration::repo_root(cas, target),
         None => Ok(cas.parent().context("project root missing")?.to_path_buf()),
     }
 }
@@ -522,9 +535,7 @@ pub(crate) fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()>
     let worker = task
         .assignee
         .as_deref()
-        .and_then(|assignee| {
-            crate::mcp::tools::core::task::resolve_agent_identity(agents.as_ref(), assignee)
-        })
+        .and_then(|assignee| integration::resolve_agent_identity(agents.as_ref(), assignee))
         .filter(|agent| agent.role == cas_types::AgentRole::Worker);
     if let Some(worker) = worker {
         let source = worker
@@ -532,9 +543,7 @@ pub(crate) fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()>
             .get("clone_path")
             .map(PathBuf::from)
             .unwrap_or_else(|| cas.join("worktrees").join(&worker.name));
-        if let Some(stats) =
-            crate::ui::factory::seed_review_target_from_worker(cas, &source, checkout)?
-        {
+        if let Some(stats) = integration::seed_review_target_from_worker(cas, &source, checkout)? {
             tracing::info!(source=%stats.snapshot, files=stats.files, bytes=stats.bytes, "review target seeded from assigned worker");
         }
     }

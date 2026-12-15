@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn capped_temporary_fixtures_do_not_discover_the_checkout_cas_2085() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         for name in ["CAS_ROOT", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES"] {
             env.remove(name);
         }

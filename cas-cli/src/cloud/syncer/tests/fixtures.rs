@@ -22,7 +22,7 @@ pub(super) fn team_dependency_fixture(
     raw
 }
 
-pub(super) async fn pull_team_task_fixtures(
+pub(crate) async fn pull_team_task_fixtures(
     project_id: &str,
     tasks: Vec<serde_json::Value>,
     local_task: Option<Task>,
@@ -91,7 +91,7 @@ pub(super) async fn pull_team_task_and_dependency_fixtures_with_pull_count(
     .await
 }
 
-pub(super) async fn pull_team_fixtures_with_delivery(
+pub(crate) async fn pull_team_fixtures_with_delivery(
     project_id: &str,
     tasks: Vec<serde_json::Value>,
     local_tasks: Vec<Task>,
@@ -224,7 +224,7 @@ pub(super) async fn pull_team_fixtures_with_delivery(
     (temp, result, task_store, queue)
 }
 
-pub(super) fn decode_push_body(request: &wiremock::Request) -> serde_json::Value {
+pub(crate) fn decode_push_body(request: &wiremock::Request) -> serde_json::Value {
     use flate2::read::GzDecoder;
     use std::io::Read;
 

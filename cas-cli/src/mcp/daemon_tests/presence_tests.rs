@@ -10,7 +10,7 @@ use crate::cloud::presence::{self, PresenceState};
 use crate::cloud::{CloudConfig, PROJECT_SCOPE_KEY};
 use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS};
 use crate::store::init_cas_dir;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

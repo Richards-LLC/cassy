@@ -4,6 +4,11 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use cas_mux::SupervisorCli;
+use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
+use cas_runtime::process_liveness::{
+    pid_alive, pid_matches_fingerprint, process_commandline, read_pid_starttime,
+};
+use cas_runtime::worker_process::{process_parent, worker_child_samples, worker_cpu_samples};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -781,29 +786,23 @@ fn process_selection_for_agent(
 }
 
 fn process_parent_pid(pid: u32) -> Option<u32> {
-    if !cfg!(target_os = "linux") {
-        return None;
+    if cfg!(target_os = "linux") {
+        process_parent(pid)
+    } else {
+        None
     }
-    let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, tail) = raw.rsplit_once(')')?;
-    tail.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Nonblocking process sample. CPU is a delta across polls, never a sleep.
 /// A stdin reader exists even mid-turn in threaded harnesses: display it as
 /// corroboration only; it must never override a turn-start or terminal event.
 pub(crate) fn process_evidence(agent: &cas_types::Agent) -> ProcessEvidence {
-    use crate::cli::factory::wedged;
     let is_harness = |pid| {
-        if !cfg!(target_os = "linux") {
-            return true;
-        }
-        std::fs::read(format!("/proc/{pid}/cmdline"))
-            .ok()
-            .is_some_and(|raw| is_harness_command(&raw))
+        !cfg!(target_os = "linux")
+            || process_commandline(pid).is_some_and(|raw| is_harness_command(&raw))
     };
 
-    let scanned = wedged::find_worker_pid(&wedged::RealProcessTable, &agent.name).map(|pid| {
+    let scanned = find_worker_pid(&RealProcessTable, &agent.name).map(|pid| {
         ProcessCandidate {
             // `find_worker_pid` only returns a currently visible process.
             alive: true,
@@ -811,14 +810,11 @@ pub(crate) fn process_evidence(agent: &cas_types::Agent) -> ProcessEvidence {
             pid,
         }
     });
-    let pid_alive = crate::mcp::daemon::pid_alive;
-    let pid_matches_fingerprint = crate::mcp::daemon::pid_matches_fingerprint;
-    let parent_pid = process_parent_pid;
     let probes = ProcessProbes {
         pid_alive: &pid_alive,
         pid_matches_fingerprint: &pid_matches_fingerprint,
         is_harness: &is_harness,
-        parent_pid: &parent_pid,
+        parent_pid: &process_parent_pid,
     };
     let selection = process_selection_for_agent(agent, scanned, &probes);
     let pid = match selection {
@@ -846,7 +842,7 @@ pub(crate) fn process_evidence(agent: &cas_types::Agent) -> ProcessEvidence {
         .map(|(_, tail)| tail.split_whitespace().collect())
         .unwrap_or_default();
     let state = fields.first().copied().unwrap_or("unknown");
-    let ticks = wedged::worker_cpu_samples(pid);
+    let ticks = worker_cpu_samples(pid);
     static SAMPLES: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<u32, (String, u64)>>,
     > = std::sync::LazyLock::new(Default::default);
@@ -888,10 +884,9 @@ pub(crate) fn process_evidence(agent: &cas_types::Agent) -> ProcessEvidence {
 /// delta. A cold sample, changed session/PID, exited child or service heartbeat
 /// supplies no progress. No transcript or arbitrary checkout mtime is trusted.
 pub(crate) fn child_progress(agent: &cas_types::Agent, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    use crate::cli::factory::wedged;
     let registered = agent.pid?;
     let expected = agent.pid_starttime?;
-    if !crate::mcp::daemon::pid_matches_fingerprint(registered, expected) { return None; }
+    if !pid_matches_fingerprint(registered, expected) { return None; }
     if agent.machine_id.as_ref().is_some_and(|machine| machine != &cas_types::Agent::get_or_generate_machine_id()) {
         return None;
     }
@@ -899,11 +894,11 @@ pub(crate) fn child_progress(agent: &cas_types::Agent, now: DateTime<Utc>) -> Op
         if !descends_from_harness(registered, parent) { return None; }
         parent
     } else { registered };
-    if !wedged::process_commandline(root).is_some_and(|raw| is_harness_command(&raw)) { return None; }
-    let start = crate::mcp::daemon::read_pid_starttime(root)?;
-    let current = wedged::worker_child_samples(root)?;
-    if !crate::mcp::daemon::pid_matches_fingerprint(registered, expected)
-        || crate::mcp::daemon::read_pid_starttime(root) != Some(start) { return None; }
+    if !process_commandline(root).is_some_and(|raw| is_harness_command(&raw)) { return None; }
+    let start = read_pid_starttime(root)?;
+    let current = worker_child_samples(root)?;
+    if !pid_matches_fingerprint(registered, expected)
+        || read_pid_starttime(root) != Some(start) { return None; }
     #[derive(Clone)]
     struct Sample { start: u64, cpu: u64, written: u64, advanced: Option<DateTime<Utc>> }
     type Samples = std::collections::HashMap<u32, Sample>;
@@ -930,12 +925,11 @@ pub(crate) fn child_progress(agent: &cas_types::Agent, now: DateTime<Utc>) -> Op
 /// hops above the registered PID (cas-8ea3). Only `cas serve` hops may sit
 /// between them, so an unrelated process is never mistaken for the owner.
 fn descends_from_harness(registered: u32, harness: u32) -> bool {
-    use crate::cli::factory::wedged;
     let mut at = registered;
     for _ in 0..3 {
-        let Some(up) = wedged::process_parent(at) else { return false };
+        let Some(up) = process_parent(at) else { return false };
         if up == harness { return true; }
-        if !wedged::process_commandline(up).is_some_and(|raw| is_cas_serve(&raw)) { return false; }
+        if !process_commandline(up).is_some_and(|raw| is_cas_serve(&raw)) { return false; }
         at = up;
     }
     false

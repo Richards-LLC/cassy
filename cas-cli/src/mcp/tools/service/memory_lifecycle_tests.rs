@@ -256,7 +256,7 @@ async fn memory_missing_id_remains_a_lookup_error() {
 
 #[tokio::test]
 async fn cas_e29c_unknown_birth_is_labelled_and_sorts_after_known_dates() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, service, store, _queue) = service(false);
     let unknown: Entry = serde_json::from_value(json!({
         "id": "unknown-fold0123456789ab", "content": "undated memory"
@@ -288,7 +288,7 @@ async fn cas_e29c_unknown_birth_is_labelled_and_sorts_after_known_dates() {
 
 #[tokio::test]
 async fn cas_e29c_search_provenance_never_exposes_unknown_birth_as_a_date() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_dir, service, store, _queue) = service(false);
     let entry: Entry = serde_json::from_value(json!({
         "id":"unknown-fold0123456789ab", "content":"unique sentinel probe"
@@ -321,7 +321,7 @@ async fn cas_e29c_search_provenance_never_exposes_unknown_birth_as_a_date() {
 
 #[tokio::test]
 async fn search_and_context_budget_default_text_and_allow_expansion() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, service, _, _) = service(false);
     env.set("CAS_ROOT", dir.path());
     let tasks = service.inner.open_task_store().unwrap();
@@ -422,7 +422,7 @@ async fn versioned_supersession_through_mcp() {
     const END: &str = "2027-03-01T00:00:00Z";
     const RECORDED: &str = "2026-12-13T00:00:00Z";
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.remove(crate::mcp::QA_SANDBOX_ENV);
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -715,7 +715,7 @@ async fn rule_request(
 #[tokio::test]
 async fn tracked_rule_deletions_wait_for_keep_or_retire() {
     use cas_types::{Rule, RuleStatus};
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, service) = policy_service();
     register_policy_supervisor(&service);
     let git = |args: &[&str]| {
@@ -830,7 +830,7 @@ async fn tracked_rule_deletions_wait_for_keep_or_retire() {
 
 #[tokio::test]
 async fn relayed_hard_rule_approval_requires_verified_verbatim_source() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, service) = policy_service();
     register_policy_supervisor(&service);
     let store = service.inner.open_rule_store().unwrap();
@@ -893,7 +893,7 @@ async fn relayed_hard_rule_approval_requires_verified_verbatim_source() {
 
 #[tokio::test]
 async fn relayed_hard_rule_approval_accepts_a_verified_reply_to_an_ask() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (dir, service) = policy_service();
     register_policy_supervisor(&service);
     let cas_dir = dir.path().join(".cas");

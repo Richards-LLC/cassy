@@ -62,7 +62,7 @@ where
 /// `tool_name` is the stable short label used in the client-facing error
 /// message and in the server-side stderr log line. Downstream telemetry
 /// treats it as a category, so do not interpolate dynamic data.
-pub(super) async fn dispatch_with_catch<F>(
+pub async fn dispatch_with_catch<F>(
     tool_name: &'static str,
     fut: F,
 ) -> Result<CallToolResult, McpError>

@@ -3,19 +3,19 @@ type Hook = Box<dyn FnOnce() + Send>;
 enum Phase { BeforeWrite, BeforeCas, BeforeHandoff, BeforePark, AfterPark }
 static HOOKS: std::sync::Mutex<Vec<(String, Phase, Hook)>> = std::sync::Mutex::new(Vec::new());
 
-pub(crate) fn before_terminal_write(task_id: &str, hook: impl FnOnce() + Send + 'static) {
+pub fn before_terminal_write(task_id: &str, hook: impl FnOnce() + Send + 'static) {
     HOOKS.lock().unwrap().push((task_id.to_string(), Phase::BeforeWrite, Box::new(hook)));
 }
 
-pub(crate) fn before_terminal_cas(task_id: &str, hook: impl FnOnce() + Send + 'static) {
+pub fn before_terminal_cas(task_id: &str, hook: impl FnOnce() + Send + 'static) {
     HOOKS.lock().unwrap().push((task_id.to_string(), Phase::BeforeCas, Box::new(hook)));
 }
 
-pub(crate) fn before_queue_handoff(task_id: &str, hook: impl FnOnce() + Send + 'static) {
+pub fn before_queue_handoff(task_id: &str, hook: impl FnOnce() + Send + 'static) {
     HOOKS.lock().unwrap().push((task_id.to_string(), Phase::BeforeHandoff, Box::new(hook)));
 }
 
-pub(crate) fn before_park(task_id: &str, hook: impl FnOnce() + Send + 'static) {
+pub fn before_park(task_id: &str, hook: impl FnOnce() + Send + 'static) {
     HOOKS.lock().unwrap().push((task_id.to_string(), Phase::BeforePark, Box::new(hook)));
 }
 

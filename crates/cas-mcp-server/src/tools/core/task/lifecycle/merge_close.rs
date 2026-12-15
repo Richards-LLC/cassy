@@ -201,7 +201,7 @@ impl From<CassyMergeClose> for cas_workflow::qa_batch::integration::MemberClose 
 impl CassyMergeClose {
     /// One receipt line for the caller's response.
     /// cas-3fc8: what the post-commit note says this close concluded.
-    pub(crate) fn followup(&self, task_id: &str) -> String {
+    pub fn followup(&self, task_id: &str) -> String {
         match self {
             Self::NotEligible => "not eligible for Cassy's close".to_string(),
             other => other.receipt(task_id),
@@ -666,7 +666,7 @@ impl CasCore {
     /// delivery. A worker hold no longer stops the close: a hold set while
     /// the verification ran was waiting on this verdict; any other hold is
     /// recorded on the task and reported to the supervisor once.
-    pub(crate) async fn close_green_merged_delivery_after_verdict(
+    pub async fn close_green_merged_delivery_after_verdict(
         &self,
         task_id: &str,
         verification_id: Option<&str>,
@@ -837,7 +837,7 @@ impl CasCore {
     /// Trusted publish/promotion adapters pass the shared immutable inventory.
     /// Each approval-bound member is finalized with one guarded write; a stale
     /// member is held while independent members continue.
-    pub(crate) async fn close_release_inventory_outcomes(
+    pub async fn close_release_inventory_outcomes(
         &self, inventory: &crate::qa_batch::ReleaseInventory,
     ) -> std::collections::BTreeMap<String, CassyMergeClose> {
         self.close_release_inventory_with_checkpoint(inventory, &mut |_, _| Ok(())).await

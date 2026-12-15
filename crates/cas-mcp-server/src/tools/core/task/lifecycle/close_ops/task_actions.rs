@@ -375,7 +375,7 @@ impl CasCore {
     ///    as "assignee inactive" — the agent row is simply missing).
     // gate-audit[bypass_requested]: bypass G-68 Pure verification classification; final close producer tags the actual accepted waiver.
     // gate-audit[accepted_by]: close_task_with_dispositions_inner
-    pub(crate) fn compute_verification_skip_reason(
+    pub fn compute_verification_skip_reason(
         &self,
         task: &cas_types::Task,
         req: &TaskCloseRequest,

@@ -2,9 +2,7 @@
 
 use cas_types::TaskType;
 
-use crate::mcp::tools::core::task::lifecycle::close_ops::no_code_close_tests::{
-    PROOF, assigned, call, claim, fixture,
-};
+use crate::mcp_app_tests::no_code_close::{PROOF, assigned, call, claim, fixture};
 use crate::store::{open_agent_store, open_task_store};
 use crate::test_env_guard::TestEnvGuard;
 

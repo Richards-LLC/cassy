@@ -927,7 +927,7 @@ pub(super) fn run_factory_branch_merge_gate_inner(
 /// fail-open-to-0 posture: an invalid ref here means corrupted task data
 /// or a malformed call, and the safe direction for a close-integrity gate
 /// is to refuse, not to silently treat unparseable input as "merged".
-pub(crate) fn count_unmerged_factory_commits(
+pub fn count_unmerged_factory_commits(
     repo_path: &std::path::Path,
     factory_branch: &str,
     parent_branch: &str,
@@ -1010,7 +1010,7 @@ pub(super) fn live_factory_tip_known_fully_merged(
 /// Fail-closed: missing refs, unsafe names, failed `git cherry`, empty
 /// output (no positive evidence), or any `+` (non-equivalent) line →
 /// false.
-pub(super) fn commit_patches_cherry_equivalent_on_parent(
+pub fn commit_patches_cherry_equivalent_on_parent(
     repo_path: &std::path::Path,
     commit_ish: &str,
     parent_ref: &str,
@@ -1272,7 +1272,7 @@ pub(super) fn resolve_trunk_refs(repo_path: &std::path::Path) -> Vec<String> {
 /// Fail-closed in every ambiguous direction: unsafe/missing refs, a failed
 /// `git cherry`, unrecognized cherry output, an unresolvable trunk, or an
 /// absence of any positively-equivalent commit all return `false`.
-pub(super) fn anchor_work_patches_equivalent_on_parent(
+pub fn anchor_work_patches_equivalent_on_parent(
     repo_path: &std::path::Path,
     commit_ish: &str,
     parent_ref: &str,

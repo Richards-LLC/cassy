@@ -1570,7 +1570,7 @@ impl CasService {
         } else { output }))
     }
 
-    pub(in crate::tools::service) async fn factory_worker_activity(
+    pub async fn factory_worker_activity(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {

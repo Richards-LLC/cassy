@@ -21,7 +21,7 @@ pub mod worker_spec;
 pub mod shutdown_safety;
 pub mod spawn_specs;
 mod lifecycle_helpers;
-mod gc_report;
+pub mod gc_report;
 pub mod process_cleanup;
 pub mod worker_sync;
 mod worker_activity;
@@ -218,7 +218,7 @@ impl CasService {
 
     // gate-audit[force_build_guard]: bypass G-135 Admits a spawn despite measured builder-capacity refusal.
     // gate-audit[force_peer_claim]: bypass G-142 Admits a duplicate spawn despite a current peer claim.
-    async fn factory_spawn_workers_in_with_name_source(
+    pub async fn factory_spawn_workers_in_with_name_source(
         &self,
         ctx: &FleetContext,
         mut req: FactoryRequest,
@@ -2040,6 +2040,14 @@ pub mod test_fixtures {
         let queue = crate::store::open_spawn_queue_store(&cas_root).expect("open spawn queue");
         (receipt, queue.peek(10).expect("read spawn queue"))
     }
+
+    /// A Claude profile directory with every file the spawn preflight checks.
+    pub fn valid_claude_config(dir: &std::path::Path) {
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        std::fs::write(dir.join(".credentials.json"), "credential").unwrap();
+        std::fs::create_dir(dir.join("agents")).unwrap();
+        std::fs::create_dir(dir.join("skills")).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -2072,25 +2080,7 @@ mod tests {
         agent
     }
 
-    fn response_text(response: CallToolResult) -> String {
-        response
-            .content
-            .into_iter()
-            .filter_map(|content| match content {
-                rmcp::model::ContentBlock::Text(text) => Some(text.text),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn valid_claude_config(dir: &std::path::Path) {
-        std::fs::write(dir.join("settings.json"), "{}").unwrap();
-        std::fs::write(dir.join(".credentials.json"), "credential").unwrap();
-        std::fs::create_dir(dir.join("agents")).unwrap();
-        std::fs::create_dir(dir.join("skills")).unwrap();
-    }
-
+    use super::test_fixtures::valid_claude_config;
     use crate::test_env_guard::TestEnvGuard;
     use cas_types::AgentRole;
 

@@ -210,3 +210,133 @@ fn one_refusal_lists_every_missing_requirement() {
     )
     .unwrap_err();
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn worker_remind_supervisor_target_uses_owning_factory_session() {
+    use crate::test_env_guard::TestEnvGuard;
+    use cas_types::{Agent, AgentRole};
+
+    let env = TestEnvGuard::temp_home();
+    let sessions = env.home().join(".cas").join("sessions");
+    std::fs::create_dir_all(&sessions).expect("sessions directory");
+    std::fs::write(
+        sessions.join("factory-a.json"),
+        r#"{"name":"factory-a","supervisor":{"name":"supervisor-a"},"workers":[]}"#,
+    )
+    .expect("session metadata");
+
+    let temp = tempfile::tempdir().expect("temporary Cassy root");
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).expect("Cassy root");
+    let core = crate::mcp::CasCore::with_daemon(cas_root.clone(), None, None);
+    let agents = core.open_agent_store().expect("agent store");
+
+    let mut worker = Agent::new("worker-id".into(), "worker-a".into());
+    worker.role = AgentRole::Worker;
+    worker.factory_session = Some("factory-a".into());
+    agents.register(&worker).expect("register worker");
+
+    let mut supervisor_a = Agent::new("supervisor-a-id".into(), "supervisor-a".into());
+    supervisor_a.role = AgentRole::Supervisor;
+    agents
+        .register(&supervisor_a)
+        .expect("register sessionless owning supervisor");
+
+    let mut supervisor_b = Agent::new("supervisor-b-id".into(), "supervisor-b".into());
+    supervisor_b.role = AgentRole::Supervisor;
+    supervisor_b.factory_session = Some("factory-b".into());
+    agents
+        .register(&supervisor_b)
+        .expect("register sibling supervisor");
+
+    core.set_agent_id_for_testing(worker.id.clone());
+    #[cfg(feature = "mcp-proxy")]
+    let service = crate::mcp::tools::service::CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = crate::mcp::tools::service::CasService::new(core);
+    let request: crate::mcp::tools::service::FactoryRequest =
+        serde_json::from_value(serde_json::json!({
+            "action": "remind",
+            "target": "supervisor",
+            "remind_message": "factory checkpoint",
+            "remind_delay_secs": 60
+        }))
+        .expect("reminder request");
+
+    service
+        .factory_remind(request)
+        .await
+        .expect("worker's supervisor alias resolves");
+
+    let reminders = crate::store::open_reminder_store(&cas_root).expect("reminder store");
+    let targeted = reminders
+        .list_pending_for_target(&supervisor_a.id)
+        .expect("reminders for owning supervisor");
+    assert_eq!(targeted.len(), 1);
+    assert_eq!(targeted[0].owner_id, worker.id);
+    assert!(
+        reminders
+            .list_pending_for_target(&supervisor_b.id)
+            .expect("reminders for sibling supervisor")
+            .is_empty(),
+        "must not target a supervisor from another factory session"
+    );
+
+    let explicit_request: crate::mcp::tools::service::FactoryRequest =
+        serde_json::from_value(serde_json::json!({
+            "action": "remind",
+            "target": supervisor_b.id.clone(),
+            "remind_message": "explicit recipient",
+            "remind_delay_secs": 60
+        }))
+        .expect("explicit target reminder request");
+    service
+        .factory_remind(explicit_request)
+        .await
+        .expect("registered agent IDs remain valid targets");
+    assert_eq!(
+        reminders
+            .list_pending_for_target(&supervisor_b.id)
+            .expect("explicit registered-ID reminder")
+            .len(),
+        1
+    );
+
+    // An omitted target and the documented `target: "self"` both remind the caller.
+    for (message, target) in [
+        ("Retry capped cargo check after build admission", None),
+        ("Retry capped build check", None),
+        ("Deadline: check task X before 5 PM", Some("self")),
+    ] {
+        let mut self_request = serde_json::json!({
+            "action": "remind", "remind_message": message, "remind_delay_secs": 60
+        });
+        if let Some(target) = target {
+            self_request["target"] = target.into();
+        }
+        let self_request = serde_json::from_value(self_request).unwrap();
+        service.factory_remind(self_request).await
+            .unwrap_or_else(|error| panic!("legitimate timer {message:?} refused: {error}"));
+    }
+    let self_reminders = reminders.list_pending_for_target(&worker.id).unwrap();
+    assert_eq!(self_reminders.len(), 3);
+    assert!(self_reminders.iter().all(|row| row.target_id == worker.id));
+
+    // cas-ddae: a plain time reminder is a time backstop, whatever it says.
+    let request = serde_json::from_value(serde_json::json!({
+        "action": "remind", "remind_message": "Recheck CI and the peer review", "remind_delay_secs": 180
+    })).unwrap();
+    service.factory_remind(request).await.expect("a plain time reminder is accepted");
+    assert_eq!(reminders.list_pending_for_target(&worker.id).unwrap().len(), 4);
+    let event_request = serde_json::from_value(serde_json::json!({
+        "action": "remind", "remind_message": "Check CI on the pushed SHA",
+        "remind_event": "ci_completed", "cross_session": true,
+        "remind_filter": serde_json::json!({"sha": "a".repeat(40)}).to_string()
+    })).unwrap();
+    service.factory_remind(event_request).await.expect("the suggested event form is accepted");
+    let pending = reminders.list_pending_for_target(&worker.id).unwrap();
+    assert_eq!(pending.len(), 5);
+    assert!(pending.iter().any(|row| row.trigger_type == cas_store::ReminderTriggerType::Event));
+
+
+}

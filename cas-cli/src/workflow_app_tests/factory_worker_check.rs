@@ -974,9 +974,7 @@ fn scratch_root_worker_check_builds_into_relocated_target() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&actual).unwrap().permissions().mode() & 0o777, 0o700);
         let _socket = std::os::unix::net::UnixListener::bind(actual.join("native-probe.sock")).unwrap();
-        for name in ["mcp::socket::tests::create_listener_refuses_a_live_socket",
-            "mcp::socket::tests::create_listener_reclaims_a_stale_socket_file",
-            "hub::idle_sync::tests::store_with_a_live_serve_is_skipped",
+        for name in ["hub::idle_sync::tests::store_with_a_live_serve_is_skipped",
             #[cfg(target_os = "linux")]
             "delivery_app_tests::factory_candidate_queue::hung_build_kills_detached_children_releases_locks_and_reports_timeout"] {
             let result = Command::new(std::env::current_exe().unwrap())

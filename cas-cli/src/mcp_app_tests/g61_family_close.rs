@@ -1,6 +1,10 @@
-use super::*;
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/g61_family_close_tests.rs` that need the `cas` application.
+use cas_types::{Task, TaskStatus};
+use rmcp::handler::server::wrapper::Parameters;
+
+use crate::mcp::CasCore;
 use crate::factory_worker_check::stability::{self, Identity, Proof};
-use crate::CasService;
+use crate::mcp::CasService;
 use crate::store::{open_agent_store, open_store, open_task_store, open_worktree_store};
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole, WorkTarget};

@@ -41,7 +41,3 @@ pub(super) fn at_park(repo: &Path, target: &str, head: Option<&str>) -> Option<S
         ),
     ))
 }
-
-#[cfg(test)]
-#[path = "added_sleeps_tests.rs"]
-mod tests;

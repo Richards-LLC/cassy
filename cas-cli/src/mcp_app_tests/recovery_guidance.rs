@@ -1,33 +1,9 @@
 //! MCP tests from `crates/cas-mcp-server/src/tools/service/recovery_guidance_tests.rs` that need the `cas` application.
 
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::CallToolResult;
 
-use crate::mcp::{CasCore, CasService};
+use crate::mcp::tools::service::recovery_guidance_tests::{HARNESSES, service, task, text};
 use crate::test_env_guard::TestEnvGuard;
-
-fn service(harness: &str, role: crate::types::AgentRole) -> (tempfile::TempDir, CasService) {
-    let dir = tempfile::TempDir::new().unwrap();
-    std::fs::create_dir_all(dir.path().join(".cas")).unwrap();
-    let core = CasCore::with_daemon(dir.path().join(".cas"), None, None);
-    core.register_agent("recovery-caller".into(), "recovery-caller".into(), None)
-        .unwrap();
-    let store = core.open_agent_store().unwrap();
-    let mut agent = store.get("recovery-caller").unwrap();
-    agent.role = role;
-    agent.metadata.insert("worker_cli".into(), harness.into());
-    store.update(&agent).unwrap();
-    (dir, CasService::new(core, None))
-}
-
-fn text(result: CallToolResult) -> String {
-    result
-        .content
-        .iter()
-        .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
 
 #[cfg(unix)]
 #[tokio::test]
@@ -528,4 +504,156 @@ async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
         .unwrap();
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("PUSH GUARD"));
+}
+
+#[tokio::test]
+async fn recovery_guidance_start_success_and_delegation_four_harnesses() {
+    let mut env = TestEnvGuard::temp_home();
+    for (harness, prefix) in HARNESSES {
+        env.set("CAS_AGENT_ROLE", "worker");
+        env.set("CAS_FACTORY_WORKER_CLI", harness);
+        let (_dir, service) = service(harness, crate::types::AgentRole::Worker);
+        task(&service, "cas-recovery", crate::types::TaskType::Task);
+        let result = service
+            .task(Parameters(
+                serde_json::from_value(
+                    // a8fed56db defaults to a bounded receipt. Full workflow
+                    // guidance remains available through explicit full start.
+                    serde_json::json!({"action": "start", "id": "cas-recovery", "brief": false}),
+                )
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        let output = text(result);
+        for tool in ["search", "task", "memory"] {
+            assert!(
+                output.contains(&format!("{prefix}{tool}")),
+                "{harness}/{tool}: {output}"
+            );
+        }
+        assert!(
+            output.contains("literal mcp__cas__task must stay"),
+            "{output}"
+        );
+
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        env.set("CAS_FACTORY_SUPERVISOR_CLI", harness);
+        env.set("CAS_FACTORY_WORKER_CLI", "claude");
+        let (_dir, service) = self::service(harness, crate::types::AgentRole::Supervisor);
+        task(&service, "cas-refusal", crate::types::TaskType::Task);
+        let error = service
+            .task(Parameters(
+                serde_json::from_value(serde_json::json!({"action": "start", "id": "cas-refusal"}))
+                    .unwrap(),
+            ))
+            .await
+            .unwrap_err();
+    }
+}
+
+#[tokio::test]
+async fn recovery_guidance_gate_decision_four_harnesses() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_FACTORY_WORKER_CLI", "claude");
+    for (harness, prefix) in HARNESSES {
+        env.set("CAS_FACTORY_SUPERVISOR_CLI", harness);
+        let (_dir, service) = service(harness, crate::types::AgentRole::Supervisor);
+        task(&service, "cas-decision", crate::types::TaskType::Gate);
+        let result = service
+            .task(Parameters(
+                serde_json::from_value(
+                    serde_json::json!({"action": "close", "id": "cas-decision"}),
+                )
+                .unwrap(),
+            ))
+            .await;
+        let output = match result {
+            Ok(result) => text(result),
+            Err(error) => error.message.to_string(),
+        };
+        assert!(output.contains("GATE CLOSE REJECTED"), "{output}");
+        assert!(
+            output.contains(&format!("{prefix}task action=notes")),
+            "{output}"
+        );
+        assert_eq!(
+            service
+                .inner
+                .open_task_store()
+                .unwrap()
+                .get("cas-decision")
+                .unwrap()
+                .status,
+            crate::types::TaskStatus::Open
+        );
+    }
+}
+
+#[tokio::test]
+async fn tool_defaults_bound_output_and_full_flags_recover_detail_cas_06b1() {
+    use cas_types::{Agent, AgentRole, Dependency, DependencyType, Task, TaskType};
+    let mut env = TestEnvGuard::temp_home();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.remove("CAS_FACTORY_SESSION");
+    let (dir, service) = service("codex", AgentRole::Supervisor);
+    for args in [vec!["init", "-q", "-b", "main"], vec!["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "--allow-empty", "-m", "fixture"]] {
+        assert!(crate::bounded_process::Command::new("git").args(args).current_dir(dir.path()).status().unwrap().success());
+    }
+    let tasks = service.inner.open_task_store().unwrap();
+    let agents = service.inner.open_agent_store().unwrap();
+    let reminders = crate::store::open_reminder_store(&dir.path().join(".cas")).unwrap();
+    let mut epic = Task::new("cas-output-epic".into(), "Output budget".into());
+    epic.task_type = TaskType::Epic;
+    epic.branch = Some("main".into());
+    tasks.add(&epic).unwrap();
+    let payload = "caller-payload-α🧪".repeat(200);
+    for index in 0..20 {
+        let id = format!("cas-output-child-{index:02}");
+        tasks.add(&Task::new(id.clone(), payload.clone())).unwrap();
+        tasks.add_dependency(&Dependency::new(id, epic.id.clone(), DependencyType::ParentChild)).unwrap();
+        let mut agent = Agent::new_with_role(format!("output-worker-{index}"), format!("worker-{index}-{}", "x".repeat(100)), AgentRole::Worker);
+        agent.pid = Some(std::process::id());
+        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
+        agents.register(&agent).unwrap();
+        reminders.create("recovery-caller", None, &payload, cas_store::ReminderTriggerType::Event,
+            None, Some("worker_idle"), None, 3600, None).unwrap();
+    }
+    for (tool, action) in [("factory", "worker_status"), ("coordination", "remind_list"), ("factory", "epic_status"), ("factory", "gc_report")] {
+        let mut args = serde_json::json!({"action": action});
+        if action == "epic_status" { args["id"] = epic.id.clone().into(); }
+        let brief = text(if tool == "coordination" {
+            service.coordination(Parameters(serde_json::from_value(args.clone()).unwrap())).await.unwrap()
+        } else {
+            service.factory(Parameters(serde_json::from_value(args.clone()).unwrap())).await.unwrap()
+        });
+        // cas-cce1: worker_status prints every live worker whole; only the
+        // text around that roster is bounded.
+        let bounded = if action == "worker_status" {
+            let start = brief.find("Workers (20):").unwrap_or_else(|| panic!("live roster cut: {brief}"));
+            for index in 0..20 { assert!(brief.contains(&format!("worker-{index}-")), "{brief}"); }
+            &brief[start + brief[start..].find("\n\n").expect("roster end") + 2..]
+        } else { &brief[..] };
+        assert!(bounded.len() < 1_500, "{action}: {} bytes", bounded.len());
+        let handle = if action == "epic_status" {
+            format!("{tool} action={action} id={} full=true", epic.id)
+        } else { format!("{tool} action={action} full=true") };
+        assert!(brief.ends_with(&handle), "{action}: {brief}");
+        args["full"] = true.into();
+        let full = text(if tool == "coordination" {
+            service.coordination(Parameters(serde_json::from_value(args).unwrap())).await.unwrap()
+        } else {
+            service.factory(Parameters(serde_json::from_value(args).unwrap())).await.unwrap()
+        });
+        assert!(full.len() > brief.len(), "{action}: full detail was not recovered");
+        match action {
+            "remind_list" => assert_eq!(full.matches(&payload).count(), 20),
+            "epic_status" => assert!(full.contains("cas-output-child-19")),
+            "worker_status" => assert!(full.contains(&format!("worker-19-{}", "x".repeat(100)))),
+            _ => {}
+        }
+        eprintln!("{action}: default={} bytes, full={} bytes", brief.len(), full.len());
+    }
 }

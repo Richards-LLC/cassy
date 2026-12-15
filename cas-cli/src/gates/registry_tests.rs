@@ -362,6 +362,7 @@ fn delivery_selection_follows_the_scan_inventory_cas_19792() {
         .status().unwrap().success(), "{args:?}");
     let src = repo.join("cas-cli/src");
     std::fs::create_dir_all(src.join("factory")).unwrap();
+    std::fs::create_dir_all(src.join("mcp_app_tests")).unwrap();
     std::fs::write(src.join("guard.rs"), "pub fn guard() {\n    tag(\"G-01\", \"denied\");\n}\n").unwrap();
     // An unchanged authority helper resolves across files, as in the full scan.
     std::fs::write(src.join("role.rs"), "pub fn is_boss() -> bool { std::env::var(\"CAS_AGENT_ROLE\") == Ok(\"supervisor\".into()) }\n").unwrap();
@@ -380,6 +381,8 @@ fn delivery_selection_follows_the_scan_inventory_cas_19792() {
         ("declared.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", true),
         // The scan excludes *_tests.rs, so its declarations cannot move the verdict.
         ("probe_tests.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", false),
+        // So does a relocated `*_app_tests` tree.
+        ("mcp_app_tests/probe.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", false),
     ] {
         std::fs::write(src.join(file), source).unwrap();
         git(&["add", "."]);

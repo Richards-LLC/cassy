@@ -67,7 +67,7 @@ pub struct CasCore {
     /// Captured on first request, used to notify client of resource changes
     pub(crate) peer: Arc<RwLock<Option<Peer<RoleServer>>>>,
     // Cached store instances (lazily initialized, one per store type)
-    pub(crate) cached_store: OnceLock<Arc<dyn Store>>,
+    pub cached_store: OnceLock<Arc<dyn Store>>,
     pub(crate) cached_rule_store: OnceLock<Arc<dyn RuleStore>>,
     pub(crate) cached_task_store: OnceLock<Arc<dyn TaskStore>>,
     pub(crate) cached_skill_store: OnceLock<Arc<dyn SkillStore>>,
@@ -122,7 +122,7 @@ impl CasCore {
         Ok(())
     }
 
-    pub(crate) fn has_server_internal_identity(&self, agent_id: &str) -> bool {
+    pub fn has_server_internal_identity(&self, agent_id: &str) -> bool {
         self.agent_id
             .get()
             .and_then(Option::as_deref)
@@ -396,7 +396,7 @@ impl CasCore {
 
     /// Create tool error result (tool succeeded but operation failed)
     /// This sets is_error: true so Claude knows to handle the failure
-    pub(crate) fn tool_error(text: impl Into<String>) -> CallToolResult {
+    pub fn tool_error(text: impl Into<String>) -> CallToolResult {
         CallToolResult::error(vec![ContentBlock::text(text.into())])
     }
 
@@ -1051,7 +1051,7 @@ impl CasCore {
     }
 
     /// Sync rules to Claude Code
-    pub(crate) fn sync_rules(&self) -> Result<crate::sync::SyncReport, McpError> {
+    pub fn sync_rules(&self) -> Result<crate::sync::SyncReport, McpError> {
         let config = self.load_config();
         let project_root = self.cas_root.parent().unwrap_or(&self.cas_root);
         let syncer = Syncer::new(
@@ -1137,7 +1137,7 @@ mod resources;
 pub mod runtime;
 pub mod front;
 #[cfg(unix)]
-mod backend;
+pub mod backend;
 #[cfg(unix)]
 pub(crate) use backend::run as run_backend;
 pub use front::serving_state;

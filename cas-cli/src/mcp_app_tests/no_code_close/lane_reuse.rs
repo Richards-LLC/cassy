@@ -1,4 +1,10 @@
-use crate::tools::core::task::lifecycle::close_ops::no_code_close_tests::*;
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/no_code_close_tests/lane_reuse.rs` that need the `cas` application.
+use crate::mcp_app_tests::no_code_close::*;
+use crate::git_evidence::git_ref_exists;
+use crate::mcp::tools::core::task::lifecycle::close_ops::{
+    MergeRealityOutcome, check_close_merge_reality, close_measured_factory_branch, commit_is_merged_into_parent,
+    resolve_close_delivery_branch,
+};
 
 /// A reset starts at the target tip, without inheriting target history as
 /// delivery evidence when the no-delivery verdict is consumed.
@@ -603,7 +609,7 @@ async fn reused_lane_start_attributes_unnamed_delivery_cas_ead0() {
             );
             assert_ne!(parked.status, TaskStatus::Closed, "{response}");
         } else {
-            assert!(response.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{response}");
+            assert!(response.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{response}");
             assert_eq!(
                 parked.deliverables.factory_branch_anchor.as_deref(),
                 Some(tip.as_str())

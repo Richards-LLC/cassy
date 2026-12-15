@@ -1,4 +1,5 @@
-use super::super::added_comments::tests::park_notes_of;
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/added_sleeps_tests.rs` that need the `cas` application.
+use crate::mcp_app_tests::park_added_comments::park_notes_of;
 
 const GEAR: &str = "crates/widget/src/gear.rs";
 const SPEC: &str = "hub-web/e2e/journeys/seat.journey.ts";

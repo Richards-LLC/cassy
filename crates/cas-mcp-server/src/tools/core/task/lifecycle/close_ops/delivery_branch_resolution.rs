@@ -486,7 +486,7 @@ pub(super) fn checked_out_lane_delivers(repo: &std::path::Path, task: &Task, ass
 /// searched for the one whose commits claim this task instead; a plain branch
 /// holding this task's recorded anchor is still this task's lane. `Err`
 /// carries the refusal when nothing claims the task.
-pub(crate) fn resolve_close_delivery_branch(
+pub fn resolve_close_delivery_branch(
     repo_path: &std::path::Path,
     task: &Task,
     assignee: &str,

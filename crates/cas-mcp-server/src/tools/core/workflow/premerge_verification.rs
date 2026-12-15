@@ -327,7 +327,7 @@ struct Promotion {
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetAdvance {
     pub dispatch_id: String,
-    verdict_id: String,
+    pub verdict_id: String,
     pub reviewed_candidate_sha: String,
     pub rebuilt_candidate_sha: String,
 }
@@ -340,8 +340,8 @@ pub use automatic::{DispatchTiming, run_harness_with_timing};
 pub use automatic::{LaunchError, Retry, retry_for_code};
 pub use automatic::{direct_verdict, waiting_on_exhausted_accounts};
 pub mod review_scope;
-#[cfg(test)]
-pub(crate) use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
+#[cfg(any(test, feature = "test-support"))]
+pub use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
 #[cfg(unix)]
 pub mod factory_launch;
 #[cfg(unix)]

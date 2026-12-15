@@ -1,5 +1,8 @@
-use super::*;
-use crate::tools::service::CasService;
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/qa_impact_tests.rs` that need the `cas` application.
+use std::path::Path;
+
+use cas_types::Task;
+use crate::mcp::{CasCore, CasService};
 use rmcp::handler::server::wrapper::Parameters;
 
 fn git(repo: &Path, args: &[&str]) {

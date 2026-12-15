@@ -748,7 +748,7 @@ pub(crate) fn evaluate_repository_proof(
 }
 
 /// Boolean form for call sites that only need "may this cycle continue".
-pub(crate) fn verify_repository_proof(
+pub fn verify_repository_proof(
     proof: &RepositoryProofBoundary,
 ) -> Result<(), TaskLifecycleGateError> {
     evaluate_repository_proof(proof).map(|_| ())

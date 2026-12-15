@@ -11,7 +11,7 @@ use super::*;
 use crate::bounded_process::Command;
 use tempfile::TempDir;
 
-fn git(dir: &std::path::Path, args: &[&str]) {
+pub fn git(dir: &std::path::Path, args: &[&str]) {
     let status = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -26,7 +26,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} failed");
 }
 
-fn epic_git_stdout(dir: &std::path::Path, args: &[&str]) -> String {
+pub fn epic_git_stdout(dir: &std::path::Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -44,7 +44,7 @@ fn epic_git_stdout(dir: &std::path::Path, args: &[&str]) -> String {
 /// Set up a tempdir git repo where `main` is the seed and each
 /// of `workers` has a `factory/<name>` branch with `commits_per`
 /// additive commits beyond `main`. Returns the tempdir handle.
-fn init_epic_repo(workers_with_strands: &[(&str, usize)]) -> TempDir {
+pub fn init_epic_repo(workers_with_strands: &[(&str, usize)]) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
     git(p, &["init", "-q", "-b", "main"]);
@@ -64,7 +64,7 @@ fn init_epic_repo(workers_with_strands: &[(&str, usize)]) -> TempDir {
     dir
 }
 
-fn child(id: &str, status: TaskStatus, assignee: Option<&str>) -> Task {
+pub fn child(id: &str, status: TaskStatus, assignee: Option<&str>) -> Task {
     let parked_branch = assignee.map(|name| format!("factory/{name}"));
     let mut task = Task {
         id: id.to_string(),
@@ -77,7 +77,7 @@ fn child(id: &str, status: TaskStatus, assignee: Option<&str>) -> Task {
     task
 }
 
-fn epic(id: &str) -> Task {
+pub fn epic(id: &str) -> Task {
     Task {
         id: id.to_string(),
         title: format!("epic {id}"),
@@ -87,7 +87,7 @@ fn epic(id: &str) -> Task {
     }
 }
 
-fn base_req(id: &str) -> TaskCloseRequest {
+pub fn base_req(id: &str) -> TaskCloseRequest {
     TaskCloseRequest {
         no_delivery: None,
         stranded_branch_override: None,
@@ -1379,7 +1379,7 @@ fn child_with_no_readable_ref_says_so_instead_of_reporting_zero() {
 /// epic. The anchor is the worker's pre-rebase work commit on top of it.
 /// `land_work` picks whether the rebase preserved the work (the incident)
 /// or dropped it (the integrity case).
-fn init_anchor_repo(land_work: bool) -> (TempDir, TempDir, String) {
+pub fn init_anchor_repo(land_work: bool) -> (TempDir, TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let bare = tempfile::tempdir().unwrap();
     let p = dir.path();
@@ -1408,68 +1408,6 @@ fn init_anchor_repo(land_work: bool) -> (TempDir, TempDir, String) {
     git(p, &["checkout", "-q", "epic/x"]);
     git(p, &["branch", "-q", "-D", "factory/alpha"]);
     (dir, bare, anchor)
-}
-
-#[test]
-fn anchor_proof_ignores_inherited_spawn_base_commit_and_clears_merged_child() {
-    // Supervisor test (1): anchor = work commit + trunk-reachable base
-    // commit; the work was rebased and merged. The trunk-reachable commit
-    // must not poison the proof, so the row clears and the epic's close is
-    // not hard-blocked.
-    let (dir, _bare, anchor) = init_anchor_repo(true);
-    let p = dir.path();
-
-    let mut t = child("cas-c1", TaskStatus::Closed, Some("alpha"));
-    t.deliverables.factory_branch_anchor = Some(anchor.clone());
-
-    // Precondition: without the exclusion this anchor genuinely looks
-    // stranded — that is the bug being fixed, not a no-op test.
-    assert!(
-        count_unmerged_factory_commits(p, &anchor, "epic/x") > 0,
-        "anchor must be non-ancestor of the epic for this test to bite"
-    );
-    assert!(
-        !commit_patches_cherry_equivalent_on_parent(p, &anchor, "epic/x"),
-        "the strict whole-range proof must still fail here (inherited \
-             docs.md has no equivalent on the epic) — otherwise this test \
-             would pass without the cas-2a99 change"
-    );
-    assert!(
-        anchor_work_patches_equivalent_on_parent(p, &anchor, "epic/x"),
-        "excluding the trunk-reachable spawn-base commit must leave only \
-             the work commit, which IS cherry-equivalent on the epic"
-    );
-
-    let subtasks = vec![t];
-    let statuses = collect_epic_branch_statuses(&subtasks, "epic/x", p);
-    let row = &statuses[0];
-    assert_eq!(
-        row.unmerged_count, 0,
-        "merged work must reconcile to 0 unmerged: {row:?}"
-    );
-    assert!(
-        row.merge_evidence_note.is_some(),
-        "the reconciliation must be recorded as an auditable note: {row:?}"
-    );
-
-    let report = render_epic_status_report("cas-epic", "epic/x", &statuses);
-    assert!(
-        !report.contains("hard-blocked"),
-        "epic close must not be hard-blocked by fully merged work: {report}"
-    );
-
-    // The gate shares this collector — the epic's close must actually pass.
-    let out = run_epic_close_merge_gate(
-        &epic("cas-epic"),
-        &base_req("cas-epic"),
-        "epic/x",
-        p,
-        &subtasks,
-    );
-    assert!(
-        matches!(out, EpicCloseGateOutcome::ProceedWithNote(_)),
-        "epic close must proceed (with the reconciliation note), got {out:?}"
-    );
 }
 
 #[test]
@@ -1761,4 +1699,5 @@ fn dangling_anchor_checks_stale_parked_and_current_assignee_branches() {
     }
 }
 
+#[cfg(test)]
 mod lane_evidence;

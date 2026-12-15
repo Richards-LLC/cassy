@@ -115,7 +115,7 @@ pub(super) const GC_REPORT_CATEGORY_HEADING_MAX_CHARS: usize = 60;
 pub(super) const GC_REPORT_HUMAN_WIDTH: usize = 79;
 
 #[derive(Clone, Copy)]
-pub(super) enum GcReportView {
+pub enum GcReportView {
     Summary,
     Page { limit: usize, offset: usize },
     Full,
@@ -150,7 +150,7 @@ impl GcReportView {
 
 /// Keep the default tool result compact while preserving every original line
 /// behind explicit, zero-based `limit`/`offset` pages.
-pub(super) fn render_gc_report_response(full_report: &str, view: GcReportView) -> String {
+pub fn render_gc_report_response(full_report: &str, view: GcReportView) -> String {
     const HEADER: &str = "Factory GC Report\n=================\n";
     const CLEANUP_HEADER: &str = "Factory GC cleanup complete.\n";
     let cleanup = full_report.starts_with(CLEANUP_HEADER) || full_report.starts_with("Named ");

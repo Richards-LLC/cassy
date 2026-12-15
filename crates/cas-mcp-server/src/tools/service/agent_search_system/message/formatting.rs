@@ -203,7 +203,7 @@ pub fn wake_attempt_narrative(
 /// observed carrying it, its own hook rendering it into its turn, its own
 /// inbox_poll, or its explicit acknowledgement. A pane handoff or transport
 /// claim alone is still pending.
-pub(crate) fn recipient_verdict(
+pub fn recipient_verdict(
     report: &cas_store::MessageDeliveryReport,
     now: chrono::DateTime<chrono::Utc>,
     escalate_after_secs: u64,

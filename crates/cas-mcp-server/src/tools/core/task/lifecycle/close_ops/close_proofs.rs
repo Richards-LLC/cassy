@@ -925,7 +925,7 @@ pub(crate) fn validate_supervisor_override(
 /// to waive review. Resolve display names through task leases before falling
 /// back to the registry's id/name lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum VerificationSkipReason {
+pub enum VerificationSkipReason {
     /// The assignee is alive and no bypass flag was set. Verification
     /// runs normally; this is *not* a skip.
     None,

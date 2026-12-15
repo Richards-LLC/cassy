@@ -12,7 +12,7 @@ use super::*;
 /// AND the branch was never pushed to `origin` — the combination that
 /// distinguishes "committed to wrong place" from "merged and pruned".
 #[derive(Debug)]
-pub(crate) enum MergeRealityOutcome {
+pub enum MergeRealityOutcome {
     /// Close may proceed — the factory branch is absent, has commits, or
     /// shows evidence of a prior push (remote tracking ref exists).
     Proceed,
@@ -75,7 +75,7 @@ pub(crate) fn check_factory_branch_merge_reality(
 
 /// cas-db91 (GH #1698): G-81 judges the lane every other close probe resolves,
 /// so a lane bound by rebind (e.g. `-r2`) is measured, not the earlier build.
-pub(crate) fn check_close_merge_reality(
+pub fn check_close_merge_reality(
     repo_path: &std::path::Path,
     task: &Task,
     assignee: &str,
@@ -412,7 +412,7 @@ pub(super) fn epic_branch_commits_absent_from_default(
 /// token so the board shows merged-to-epic apart from shipped before anyone
 /// tries to close.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum EpicShipping {
+pub enum EpicShipping {
     Shipped { default_branch: String, squash_receipt: Option<String> },
     Unshipped { default_branch: String, commits: usize },
     Unknown,
@@ -423,7 +423,7 @@ pub(crate) enum EpicShipping {
 /// none is declared, the default branch. A destination alone proves nothing:
 /// an epic that names `main` is shipped only once its own branch is on it.
 /// An epic with no branch of its own delivers straight to its destination.
-pub(crate) fn epic_shipping(
+pub fn epic_shipping(
     repo_path: &std::path::Path,
     task: &Task,
     destination: Option<&str>,

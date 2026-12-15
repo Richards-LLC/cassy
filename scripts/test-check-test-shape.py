@@ -1062,6 +1062,14 @@ fn kept() {
                     self.assertEqual(findings(new_file, legacy_text),
                                      (1, [f'app/src/server_app_tests/relocated.rs:{line}']))
 
+            # A committed rename that later shrinks below Git's rename
+            # threshold still credits the base-side name the new file declares.
+            command[-1] = git('rev-parse', 'HEAD').strip()
+            git('mv', 'server/src/legacy.rs', 'server/src/renamed.rs')
+            git('commit', '-qm', 'rename')
+            legacy = root / 'server/src/renamed.rs'
+            self.assertEqual(findings(header + moved, '// rest\n'), (0, []))
+
 
 class SyncMergeScope(unittest.TestCase):
     def setUp(self):

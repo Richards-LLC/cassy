@@ -826,7 +826,7 @@ impl CasService {
             Application::record_supervisor_mcp_call();
             // cas-3b51 regression seam: double-underscore action cannot
             // collide with real input; `#[cfg(test)]` strips in release.
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if req.action == "__panic_for_test__" {
                 panic!("forced test panic from system handler (cas-3b51 regression)");
             }
@@ -1916,11 +1916,6 @@ pub mod mutation_receipt;
 pub mod opencode_liveness;
 pub mod orphan_recovery;
 pub mod panic_catch;
-#[cfg(test)]
-mod panic_regression_test;
-
-#[cfg(test)]
-mod memory_lifecycle_tests;
 mod memory_versions;
 mod pattern_ops;
 mod qa_pass_ops;
@@ -2103,85 +2098,6 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn active_system_preflight_is_live_mcp_evidence_without_project_registration() {
-        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let dir = TempDir::new().unwrap();
-        crate::bounded_process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap();
-        crate::bounded_process::Command::new("git")
-            .args([
-                "remote",
-                "add",
-                "origin",
-                "git@example.invalid:org/preflight.git",
-            ])
-            .current_dir(dir.path())
-            .status()
-            .unwrap();
-        std::fs::create_dir(dir.path().join(".cas")).unwrap();
-        std::fs::write(
-            dir.path().join(".cas/config.toml"),
-            "[project]\ncanonical_id = \"mcp-preflight-test\"\n",
-        )
-        .unwrap();
-        assert!(!dir.path().join(".mcp.json").exists());
-
-        let core = CasCore::with_daemon(dir.path().join(".cas"), None, None);
-        #[cfg(feature = "mcp-proxy")]
-        let svc = CasService::new(core, None);
-        #[cfg(not(feature = "mcp-proxy"))]
-        let svc = CasService::new(core);
-        let req: SystemRequest = serde_json::from_value(serde_json::json!({
-            "action": "preflight"
-        }))
-        .unwrap();
-        let started = std::time::Instant::now();
-        let result = svc.system(Parameters(req)).await.unwrap();
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(7),
-            "MCP preflight exceeded its advertised runtime bound: {:?}",
-            started.elapsed()
-        );
-        let text = result
-            .content
-            .into_iter()
-            .filter_map(|content| match content {
-                rmcp::model::ContentBlock::Text(text) => Some(text.text),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let report: crate::factory_preflight::FactoryPreflightReport =
-            serde_json::from_str(&text).unwrap();
-
-        assert_eq!(report.schema_version, 2);
-        assert!(report.runtime_elapsed_ms < report.runtime_bound_ms);
-        assert!(report.cas_mcp.observed_via_mcp);
-        assert!(!report.cas_mcp.configured);
-        assert_eq!(
-            report.cas_mcp.state,
-            crate::factory_preflight::ComponentState::Ready
-        );
-        assert!(
-            report
-                .findings
-                .iter()
-                .all(|finding| finding.code != "cas_mcp.registration_missing")
-        );
-        for forbidden in [
-            dir.path().to_string_lossy().as_ref(),
-            "git -C",
-            "Bearer ",
-            "token=",
-        ] {
-            assert!(!text.contains(forbidden), "{forbidden} leaked: {text}");
-        }
-    }
-
     #[test]
     fn tool_dispatch_futures_stay_small_cas_1567() {
         // Unboxed, coordination_dispatch's debug-build future was 101464 bytes
@@ -2251,5 +2167,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod recovery_guidance_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod recovery_guidance_tests;

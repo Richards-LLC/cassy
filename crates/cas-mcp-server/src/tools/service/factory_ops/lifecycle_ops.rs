@@ -3,7 +3,7 @@
 use super::*;
 
 impl CasService {
-    pub(in crate::tools::service) async fn factory_spawn_workers(
+    pub async fn factory_spawn_workers(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {

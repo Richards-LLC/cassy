@@ -390,7 +390,7 @@ fn transcript_tail_has_top_level_tool_use(transcript: &std::path::Path, tool_use
 
 /// This MCP process belongs to the caller's cwd/account. A supervisor has no
 /// worker clone, so worker-status's conventional worktree path is unsuitable.
-fn caller_transcript_path(agent: &crate::types::Agent) -> Option<std::path::PathBuf> {
+pub fn caller_transcript_path(agent: &crate::types::Agent) -> Option<std::path::PathBuf> {
     if super::factory_ops::worker_cli_from_agent(agent) != cas_mux::SupervisorCli::Claude {
         return None;
     }
@@ -415,7 +415,7 @@ fn caller_transcript_path(agent: &crate::types::Agent) -> Option<std::path::Path
 /// much more post-commit work; the rest finishes in the background.
 const POST_COMMIT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
-fn response_grace(tool: &str, arguments: Option<&serde_json::Map<String, serde_json::Value>>) -> std::time::Duration {
+pub fn response_grace(tool: &str, arguments: Option<&serde_json::Map<String, serde_json::Value>>) -> std::time::Duration {
     let action = arguments.and_then(|args| args.get("action")).and_then(serde_json::Value::as_str);
     if matches!((tool, action), ("factory", Some("worktree_merge")) | ("task", Some("close"))) {
         std::time::Duration::ZERO
@@ -429,7 +429,7 @@ fn response_grace(tool: &str, arguments: Option<&serde_json::Map<String, serde_j
 // short chance to return inline without making a batch wait on selector work.
 const BATCH_RECEIPT_POST_COMMIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
-type ToolResult = Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
+pub type ToolResult = Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
 
 /// cas-3b81: the note label carrying a late close's final outcome.
 const LATE_CLOSE_NOTE_MARKER: &str = "CLOSE_OUTCOME";
@@ -437,7 +437,7 @@ const LATE_CLOSE_NOTE_MARKER: &str = "CLOSE_OUTCOME";
 /// COMMITTED early answer.
 const POST_COMMIT_NOTE_MARKER: &str = "POST_COMMIT_OUTCOME";
 
-fn first_tool_text(result: &rmcp::model::CallToolResult) -> Option<&str> {
+pub fn first_tool_text(result: &rmcp::model::CallToolResult) -> Option<&str> {
     result.content.iter().find_map(|content| match content {
         rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
         _ => None,
@@ -568,8 +568,8 @@ impl CasService {
     }
 
     /// The deadline alone, with no early post-commit answer.
-    #[cfg(test)]
-    pub(crate) async fn call_with_deadline<F>(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn call_with_deadline<F>(
         &self,
         tool_name: &str,
         arguments: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -950,8 +950,8 @@ impl CasService {
 
     /// Preserve the tool's result and attach recoverable factory mail/recall.
     /// Only the registered process identity may read its inbox or transcript.
-    #[cfg(test)]
-    async fn append_factory_context(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn append_factory_context(
         &self,
         result: Result<rmcp::model::CallToolResult, rmcp::ErrorData>,
     ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
@@ -1304,7 +1304,7 @@ impl CasService {
         Ok(answer)
     }
 
-    fn record_late_close_outcome(
+    pub fn record_late_close_outcome(
         &self,
         handle: tokio::task::JoinHandle<ToolResult>,
         receipt: std::sync::Arc<super::mutation_receipt::Receipt>,

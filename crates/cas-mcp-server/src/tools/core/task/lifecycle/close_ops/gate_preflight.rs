@@ -21,7 +21,7 @@ fn refreshes_generated_docs(task: &Task) -> bool {
 /// One reply for every refusal of a park attempt. A lone refusal keeps its own
 /// text, which workers and the classifiers that count bounces already read.
 // gate-audit[forward]: G-55 Renders already-tagged policy refusals; no independent check or acceptor.
-pub(crate) fn park_reply(mut refusals: Vec<String>) -> String {
+pub fn park_reply(mut refusals: Vec<String>) -> String {
     refusals.dedup();
     if let Some(receipt) = crate::tools::service::mutation_receipt::current()
         .filter(|receipt| receipt.tool() == "task" && receipt.action() == "close")
@@ -105,7 +105,7 @@ fn cut_last_check(text: &str) -> Option<(String, String)> {
 /// `advisory` within `limit` bytes, with every cut named. The named lines go
 /// first, then every other close check from the last up. The warnings ahead of
 /// them stay whole; `None` when they alone do not fit.
-pub(crate) fn cut_to_fit(advisory: &str, limit: usize) -> Option<String> {
+pub fn cut_to_fit(advisory: &str, limit: usize) -> Option<String> {
     let mut text = advisory.to_string();
     let mut cut: Vec<String> = Vec::new();
     let mut named = CUT_FIRST.iter();
@@ -289,7 +289,3 @@ impl CasCore {
         format!("\n\n📋 Close checks (park reports every failure at once):\n- {}", lines.join("\n- "))
     }
 }
-
-#[cfg(test)]
-#[path = "gate_preflight_tests.rs"]
-mod tests;

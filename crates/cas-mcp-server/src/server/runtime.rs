@@ -143,13 +143,13 @@ fn startup_cloud_pull(
     )
 }
 
-pub(super) type PreparedService = (
+pub type PreparedService = (
     crate::tools::CasService,
     Option<Arc<crate::daemon::EmbeddedDaemon>>,
 );
 
 /// Build the active service only after the stable front authorizes activation.
-pub(super) async fn prepare_service_with_credentials(
+pub async fn prepare_service_with_credentials(
     cas_root: std::path::PathBuf,
     #[cfg(feature = "mcp-proxy")] load_proxy_credentials: fn(&[String]) -> anyhow::Result<usize>,
 ) -> anyhow::Result<PreparedService> {

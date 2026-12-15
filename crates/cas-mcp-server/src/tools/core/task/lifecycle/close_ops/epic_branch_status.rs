@@ -340,7 +340,7 @@ impl EpicChildBranchStatus {
     /// Names the ref(s) this row's unmerged count was actually read from
     /// (cas-2a99 / GH #131), so a supervisor can tell a local read from an
     /// `origin/` fallback from a ref that resolves nowhere.
-    pub(super) fn checked_refs_label(&self) -> String {
+    pub fn checked_refs_label(&self) -> String {
         if self.checked_ref_reads.is_empty() {
             return "—".to_string();
         }
@@ -404,7 +404,7 @@ pub(super) fn live_branch_merge_evidence(
 /// accepted by an earlier squash/integration, plus the child-close content
 /// verdict for that accepted commit at the current target tip.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ReanchoredDeliveryContent {
+pub enum ReanchoredDeliveryContent {
     Present {
         integration: String,
     },
@@ -426,7 +426,7 @@ pub(super) enum ReanchoredDeliveryContent {
 ///
 /// A scan failure or no affirmative re-anchor is intentionally `None`; this
 /// helper must never turn missing Git evidence into an all-clear.
-pub(super) fn reanchored_delivery_content_in_parent(
+pub fn reanchored_delivery_content_in_parent(
     repo_path: &std::path::Path,
     anchor: &str,
     parent_branch: &str,

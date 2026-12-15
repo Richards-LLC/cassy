@@ -158,8 +158,9 @@ mod cas99d2_redelivery_tests;
 /// after its branch lands, precisely when a worker may need supervisor help to
 /// escape a rejected close gate. Only a typed merge request may be withheld in
 /// that state; the same worker's ordinary escalation must still be queued.
-#[cfg(test)]
-mod cas_89e1_post_merge_message_type_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod cas_89e1_post_merge_message_type_tests;
 
 /// cas-d5ab (communication contract v2, P1.6): how a send names the row's
 /// current outcome. The end-to-end `ct2_p1_send_returns_named_outcome` drives

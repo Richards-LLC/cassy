@@ -863,7 +863,7 @@ fn scoped_proof_note_targets(notes: &str) -> Option<String> {
     scoped_proof_note_receipt(notes).map(|receipt| receipt.targets)
 }
 
-pub(super) fn scoped_proof_note_base(notes: &str) -> Option<String> {
+pub fn scoped_proof_note_base(notes: &str) -> Option<String> {
     scoped_proof_note_receipt(notes).and_then(|receipt| receipt.base)
 }
 

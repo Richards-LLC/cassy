@@ -164,7 +164,7 @@ pub(super) fn resolve_epic_close_anchor(
     })
 }
 
-pub(super) fn render_close_diff_stat(
+pub fn render_close_diff_stat(
     repo_path: &std::path::Path,
     parent_branch: &str,
     window: Option<&TaskCommitReceiptWindow>,

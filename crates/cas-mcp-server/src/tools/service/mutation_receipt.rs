@@ -4,7 +4,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::store::mutation_receipt;
 pub use crate::store::mutation_receipt::{scope};
-pub(crate) use crate::store::mutation_receipt::{Commit, task_committed};
+pub(crate) use crate::store::mutation_receipt::Commit;
+pub use crate::store::mutation_receipt::task_committed;
 
 pub type Receipt = mutation_receipt::Receipt<McpReceiptState>;
 
@@ -34,7 +35,7 @@ pub struct McpReceiptState {
     phases: std::sync::Mutex<Vec<(&'static str, std::time::Instant, Option<std::time::Duration>)>>,
 }
 
-pub(crate) fn current() -> Option<Arc<Receipt>> {
+pub fn current() -> Option<Arc<Receipt>> {
     mutation_receipt::current()
 }
 
@@ -115,7 +116,7 @@ pub(crate) fn spawn_queued(request_id: i64, connector_notice: &str) {
     }
 }
 
-pub(crate) fn message_committed(id: i64) {
+pub fn message_committed(id: i64) {
     if let Some(receipt) = current() {
         let _ = receipt.commit.set(Commit {
             description: format!("message enqueue committed; notification_id: {id}; query message_status before retrying"),
@@ -170,13 +171,13 @@ pub(crate) fn registration_committed(id: &str, session_id: &str) {
 /// note append) committed. Marks the commit too, so a deadline after it
 /// reports COMMITTED, and lets the dispatch answer once post-commit work
 /// overruns its grace instead of holding the response hostage.
-pub(crate) fn task_terminal_committed(id: &str) {
+pub fn task_terminal_committed(id: &str) {
     task_disposition_committed(id, &format!("task `{id}` write committed"));
 }
 
 /// A checked park is the worker close request's committed disposition. It
 /// awaits a merge; it must never be described as a completed task close.
-pub(crate) fn task_disposition_committed(id: &str, outcome: &str) {
+pub fn task_disposition_committed(id: &str, outcome: &str) {
     task_committed(id);
     if let Some(receipt) = current()
         && receipt.tool() == "task"
@@ -207,7 +208,7 @@ pub(crate) fn batch_receipt_committed(label: &str, id: &str, staging: &str) {
 
 /// A verification add's durable verdict is the requested mutation; any
 /// automatic merge or recovery after it is observable background work.
-pub(crate) fn verification_add_committed(task_id: &str, verification_id: &str) {
+pub fn verification_add_committed(task_id: &str, verification_id: &str) {
     if let Some(receipt) = current()
         && receipt.tool() == "verification"
         && receipt.action() == "add"
@@ -226,7 +227,7 @@ pub(crate) fn verification_add_committed(task_id: &str, verification_id: &str) {
 /// cas-3937: a `worktree_merge` reached its merged, published (or not)
 /// target. That is the request's terminal mutation; the task close and
 /// verification dispatch after it are post-commit work.
-pub(crate) fn merge_committed(commit: &str, target: &str, push_state: &str) {
+pub fn merge_committed(commit: &str, target: &str, push_state: &str) {
     if let Some(receipt) = current()
         && receipt.action() == "worktree_merge"
     {
@@ -250,7 +251,7 @@ pub(crate) fn merge_committed(commit: &str, target: &str, push_state: &str) {
 
 /// cas-3937 review: record what the task close after a merge concluded, so
 /// the post-commit note says it rather than the merge's first answer line.
-pub(crate) fn merge_followup(outcome: &str) {
+pub fn merge_followup(outcome: &str) {
     if let Some(receipt) = current()
         && receipt.action() == "worktree_merge"
         && let Ok(mut followup) = receipt.followup.lock()

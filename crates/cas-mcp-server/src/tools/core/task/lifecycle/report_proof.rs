@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ReportProof {
-    pub(crate) external_ref: Option<String>,
-    pub(crate) artifacts: Vec<(String, String)>,
+pub struct ReportProof {
+    pub external_ref: Option<String>,
+    pub artifacts: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -99,7 +99,7 @@ impl ReportProof {
             .transpose()
     }
 
-    pub(crate) fn recorded(root: &Path, dispatch_id: &str) -> Result<Option<Self>, String> {
+    pub fn recorded(root: &Path, dispatch_id: &str) -> Result<Option<Self>, String> {
         Self::recorded_with(&connection(root)?, dispatch_id)
     }
 }

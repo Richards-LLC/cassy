@@ -311,7 +311,7 @@ pub(super) fn dropped_line_samples(
 
 /// Only an authenticated supervisor's explicit content-drop review may
 /// waive measured loss; ordinary risk waivers do not authorize it.
-pub(super) fn reviewed_delivery_drop_reason(reason: Option<&str>) -> Option<&str> {
+pub fn reviewed_delivery_drop_reason(reason: Option<&str>) -> Option<&str> {
     let review = reason?.trim().strip_prefix("reviewed-drop:")?.trim();
     (!review.is_empty()).then_some(review)
 }

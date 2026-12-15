@@ -35,12 +35,14 @@ mod epic_selfclose;
 mod epic_spec_acceptance;
 mod release_parent;
 mod scoped_proof;
-use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_base, scoped_proof_note_covers, scoped_proof_note_head, scoped_proof_receipt_field, suggested_scoped_proof_command, uncovered_blast_radius_scope};
+use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_covers, scoped_proof_note_head, scoped_proof_receipt_field, suggested_scoped_proof_command, uncovered_blast_radius_scope};
+pub use scoped_proof::scoped_proof_note_base;
 #[cfg(test)]
 use scoped_proof::{canonical_scoped_proof_targets, legacy_required_scoped_proof_targets, parse_scoped_proof_target_args, proof_validation_targets, proof_validation_targets_within, resolve_scoped_proof_targets_without_cache, scoped_proof_command, scoped_proof_note_receipt, scoped_proof_test_inventory, scoped_proof_test_target};
 pub(crate) use scoped_proof::{SourceModule, changed_source_modules, receipts_cover_targets, uncovered_blast_radius_modules};
 mod proof_text;
-use proof_text::{close_reason_artifacts_root, has_at_least_three_runs, has_loaded_proof_note, has_parallelism_16, has_passing_result, has_recorded_gate_decision, has_target_scope, loaded_proof_missing_evidence, platform_proof_missing_evidence, strip_path_punctuation, tmpfs_receipt_path_in_close_reason};
+use proof_text::{close_reason_artifacts_root, has_at_least_three_runs, has_parallelism_16, has_passing_result, has_recorded_gate_decision, has_target_scope, loaded_proof_missing_evidence, platform_proof_missing_evidence, strip_path_punctuation, tmpfs_receipt_path_in_close_reason};
+pub use proof_text::has_loaded_proof_note;
 mod lightweight_lint;
 use lightweight_lint::{DiffEntry, added_diff_entries, run_lightweight_structural_lint_at_tip};
 #[cfg(test)]
@@ -84,7 +86,8 @@ pub(super) use close_context::gate_supervisor_authority_error;
 pub use close_context::ParkSource;
 pub mod close_proofs;
 pub use close_proofs::{assembly_proof_line};
-pub(crate) use close_proofs::{has_recorded_code_delivery, platform_risk_implausibility, retire_no_code_delivery_scope, shared_checkout_has_reviewable_changes, SharedCheckoutReviewScope, validate_supervisor_override, VerificationSkipReason};
+pub(crate) use close_proofs::{has_recorded_code_delivery, platform_risk_implausibility, retire_no_code_delivery_scope, shared_checkout_has_reviewable_changes, SharedCheckoutReviewScope, validate_supervisor_override};
+pub use close_proofs::VerificationSkipReason;
 use close_proofs::{
     BuildProofs, close_build_proofs, close_task_delivery_tip, concurrent_close_change,
     declared_risk_close_gaps, epic_assembly_proof_instruction, epic_build_proof_basis,
@@ -134,7 +137,8 @@ pub use delivery_content_gate::validated_delivery_drop_review;
 pub(crate) use delivery_content_gate::run_factory_branch_merge_gate;
 pub mod delivery_branch_resolution;
 pub use delivery_branch_resolution::{close_measured_factory_branch, task_delivery_branch};
-pub(crate) use delivery_branch_resolution::{count_task_attributable_unmerged_commits, has_recorded_no_delivery_state, merge_only_delivery, never_pushed_delivery_branch, no_code_task_without_own_commits, no_code_task_without_own_commits_judged, remote_branch_name, resolve_close_delivery_branch, task_changed_hands, task_without_own_commits_judged, unpushed_delivery_tip, worker_task_branch_ref};
+pub(crate) use delivery_branch_resolution::{count_task_attributable_unmerged_commits, has_recorded_no_delivery_state, merge_only_delivery, never_pushed_delivery_branch, no_code_task_without_own_commits, no_code_task_without_own_commits_judged, remote_branch_name, task_changed_hands, task_without_own_commits_judged, unpushed_delivery_tip, worker_task_branch_ref};
+pub use delivery_branch_resolution::resolve_close_delivery_branch;
 #[cfg(test)]
 use delivery_branch_resolution::handoff_prior_holders;
 use delivery_branch_resolution::{
@@ -154,7 +158,8 @@ use merge_gate::{
 use merge_gate::resolve_trunk_refs;
 pub mod close_merge_target;
 pub use close_merge_target::{effective_close_work_target, resolve_close_gate_repo_root, resolve_close_parent_branch};
-pub(crate) use close_merge_target::{check_close_merge_reality, check_factory_branch_merge_reality_with_delivery_mode, count_worker_branch_commits, epic_shipping, EpicShipping, MergeRealityOutcome, resolve_system_b_worktree_path};
+pub(crate) use close_merge_target::{check_factory_branch_merge_reality_with_delivery_mode, count_worker_branch_commits, epic_shipping, EpicShipping, resolve_system_b_worktree_path};
+pub use close_merge_target::{check_close_merge_reality, MergeRealityOutcome};
 #[cfg(test)]
 pub(crate) use close_merge_target::check_factory_branch_merge_reality;
 use close_merge_target::{
@@ -168,9 +173,10 @@ use close_merge_target::{DEFAULT_WORKTREE_BASE_PATH_TEMPLATE, system_b_worktree_
 mod close_diff_stat;
 use close_diff_stat::{
     epic_live_branch_ref, get_diff_stat_for_range, preferred_diff_target_ref,
-    preferred_live_target_ref_for_delivery, released_epic_merge_ref, render_close_diff_stat,
+    preferred_live_target_ref_for_delivery, released_epic_merge_ref,
     resolve_epic_close_anchor, TaskAttributedDiffStat,
 };
+pub use close_diff_stat::render_close_diff_stat;
 pub(crate) use close_diff_stat::{get_worker_diff_stat, preferred_diff_target_ref_for_delivery};
 pub mod commit_receipt_gate;
 pub use commit_receipt_gate::TaskCommitReceiptWindow;
@@ -190,10 +196,7 @@ pub mod epic_branch_status;
 pub use epic_branch_status::{collect_epic_ancestry_merges, collect_epic_branch_statuses_with_options, commit_landed, commit_time, EpicStatusCollection, EpicStatusOptions, RefTips};
 pub(crate) use epic_branch_status::{CheckedRefRead, EPIC_CLOSE_GATE_BUDGET, EPIC_STATUS_BUDGET, EpicChildBranchStatus, EpicCloseGateOutcome, last_commit_unix, render_epic_status_collection, validate_stranded_branch_override_reason};
 #[cfg(test)]
-use epic_branch_status::{
-    EPIC_CHILD_PROOF_CAP, format_unix_timestamp, live_branch_merge_evidence,
-    reanchored_delivery_content_in_parent, ReanchoredDeliveryContent,
-};
+use epic_branch_status::{EPIC_CHILD_PROOF_CAP, format_unix_timestamp, live_branch_merge_evidence};
 use epic_branch_status::{child_delivery_target, EpicGitSnapshot};
 #[cfg(any(test, feature = "test-support"))]
 pub use epic_branch_status::collect_epic_branch_statuses;
@@ -782,11 +785,13 @@ pub mod merge_state_gate_tests;
 #[cfg(test)]
 mod system_b_worktree_resolution_tests;
 
-#[cfg(test)]
-mod epic_status_gate_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod epic_status_gate_tests;
 
-#[cfg(test)]
-mod zero_change_close_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod zero_change_close_tests;
 
 #[cfg(test)]
 mod merge_reality_tests;
@@ -799,17 +804,8 @@ mod zero_diff_spike_close_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]
-pub mod no_code_close_tests;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 #[path = "close_ops/blast_radius_park_tests.rs"]
 pub mod blast_radius_park_tests;
-#[cfg(test)]
-#[path = "close_ops/dead_code_tests.rs"]
-mod dead_code_tests;
-#[cfg(test)]
-#[path = "close_ops/g61_family_close_tests.rs"]
-mod g61_family_close_tests;
 
 #[cfg(test)]
 #[path = "close_ops/merge_only_delivery_tests.rs"]

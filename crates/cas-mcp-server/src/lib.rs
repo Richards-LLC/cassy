@@ -91,7 +91,7 @@ pub mod qa_batch {
 
 #[cfg(any(test, feature = "test-support"))]
 use cas_runtime::test_env_guard;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use cas_runtime::test_paths;
 
 #[cfg(test)]

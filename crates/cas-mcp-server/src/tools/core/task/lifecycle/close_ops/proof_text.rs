@@ -523,7 +523,7 @@ pub(super) fn platform_proof_missing_evidence(proofs: &[String], required_platfo
 /// A loaded proof must cover the complete target, use 16-way parallelism, and
 /// repeat the run at least three times. Rust and non-Rust receipts use the same
 /// typed contract while retaining common wording variants.
-pub(super) fn has_loaded_proof_note(notes: &str) -> bool {
+pub fn has_loaded_proof_note(notes: &str) -> bool {
     loaded_proof::assess_notes(notes).any(|fields| fields.complete())
 }
 

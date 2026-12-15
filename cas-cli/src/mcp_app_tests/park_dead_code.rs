@@ -1,6 +1,8 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/dead_code_tests.rs` that need the `cas` application.
+//!
 //! cas-d68f: park names every symbol the delivery left without a caller,
 //! through the real worker close.
-use super::blast_radius_park_tests::{ID, LANE, call, fixture, git};
+use crate::mcp::tools::core::task::lifecycle::close_ops::blast_radius_park_tests::{ID, LANE, call, fixture, git};
 use crate::test_env_guard::TestEnvGuard;
 use std::path::Path;
 

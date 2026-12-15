@@ -545,7 +545,7 @@ pub fn recommend_spawn_accounts(
 
 /// Automatic accounts may fall through to another eligible subscription;
 /// explicit accounts and factory.codex_home remain binding choices.
-pub(super) fn resolve_spawn_lane_accounts(
+pub fn resolve_spawn_lane_accounts(
     lane: &str,
     specs: &mut [cas_mux::WorkerSpec],
     automatic: &[bool],

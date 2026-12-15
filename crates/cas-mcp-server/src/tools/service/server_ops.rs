@@ -153,7 +153,7 @@ impl Application {
         host().listening_ports(record)
     }
 
-    pub(crate) fn live_descendant_count(record: &RegisteredServer) -> usize {
+    pub fn live_descendant_count(record: &RegisteredServer) -> usize {
         host().live_descendant_count(record)
     }
 
@@ -191,7 +191,7 @@ fn compact_server_text(value: &str, max_bytes: usize) -> String {
 /// Kept separate from the handler so the rendering rules — including "a
 /// shared entry must say it survives teardown" and the live descendant count
 /// — are unit-testable without spawning a server.
-pub(super) fn render_server_line(
+pub fn render_server_line(
     record: &RegisteredServer,
     liveness: ServerLiveness,
     observed_ports: &[u16],
@@ -619,7 +619,7 @@ impl CasService {
     }
 
     /// "What is listening, and who started it?"
-    pub(super) async fn factory_server_list(
+    pub async fn factory_server_list(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -810,6 +810,7 @@ pub(super) fn default_server_name(command: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 #[path = "server_ops_tests.rs"]
-mod tests;
+pub mod tests;

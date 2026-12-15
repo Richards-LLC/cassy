@@ -208,7 +208,3 @@ pub(crate) fn ledger_refusal(impact: &Value, head: &str, ledger: &str) -> Option
     }).collect();
     (!missing.is_empty()).then(|| format!("QA RECORD REJECTED: the ledger has no row for live journeys {}. Add one row per journey: PASS, FAIL, NOT A ROUTE, or NOT EXERCISED: <reason>.", missing.join(", ")))
 }
-
-#[cfg(test)]
-#[path = "qa_impact_tests.rs"]
-mod checkout_tests;

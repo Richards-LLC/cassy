@@ -1,9 +1,10 @@
-use super::*;
-use crate::CasCore;
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/gate_preflight_tests.rs` that need the `cas` application.
+use crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::cut_to_fit;
+use crate::mcp::CasCore;
 use crate::store::open_task_store;
 use crate::test_env_guard::TestEnvGuard;
 
-use super::super::blast_radius_park_tests::{ID, fixture, git};
+use crate::mcp::tools::core::task::lifecycle::close_ops::blast_radius_park_tests::{ID, fixture, git};
 
 /// cas-cd84: a worker assigned to refresh CODEMAP and PRODUCT_OVERVIEW was told
 /// at start never to edit them. Each row is one task through the real start

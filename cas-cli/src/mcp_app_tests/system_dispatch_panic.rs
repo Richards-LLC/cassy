@@ -1,3 +1,5 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/service/panic_regression_test.rs` that need the `cas` application.
+//!
 //! End-to-end regression test for cas-3b51 (EPIC cas-c351).
 //!
 //! Verifies that the A2 panic catcher applied to every `#[tool]` method
@@ -18,8 +20,8 @@ use rmcp::model::ErrorCode;
 use serde_json::json;
 use tempfile::TempDir;
 
-use super::{CasService, SystemRequest};
-use crate::server::CasCore;
+use crate::mcp::CasCore;
+use crate::mcp::tools::service::{CasService, SystemRequest};
 
 /// Construct a fresh `CasService` over a temporary DB. The `TempDir` is
 /// returned so the caller keeps it alive for the duration of the test;

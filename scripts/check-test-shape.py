@@ -1310,8 +1310,10 @@ def task_changed_paths(base):
             # Like cas-985f, the released side parents vouch for the sync,
             # including its resolutions. An unrecognized merge stays checked.
             continue
+        # Both names of a renamed file: the rename may later shrink below
+        # Git's similarity threshold and read as a deletion plus an addition.
         paths.update(subprocess.check_output(
-            ['git', 'diff', '--name-only', '--diff-filter=ACDMR', '-z', first, commit], text=True,
+            ['git', 'diff', '--name-only', '--no-renames', '--diff-filter=ACDMR', '-z', first, commit], text=True,
         ).split('\0'))
     paths.update(subprocess.check_output(
         ['git', 'diff', '--name-only', '--diff-filter=ACDMR', '-z', 'HEAD'], text=True,

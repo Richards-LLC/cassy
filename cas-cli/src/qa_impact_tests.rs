@@ -1,4 +1,6 @@
 use super::*;
+use super::io::ImpactHooks;
+use crate::qa_ledger::Application;
 use crate::bounded_process::Command;
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -128,30 +130,24 @@ fn qa_impact_product_source_delivery_is_user_facing_cas_63e9() {
 
 #[test]
 fn qa_impact_orders_status_share_id_and_ignores_paths() {
-    use clap::Parser;
-    let cli = crate::cli::Cli::try_parse_from([
+    let (is_qa, json) = Application.parse_qa(&[
         "cas",
         "qa",
         "impact",
         "--files",
         "src/flow.ts",
         "--json",
-    ])
-    .unwrap();
-    assert!(cli.json && matches!(cli.command, Some(crate::cli::Commands::Qa(_))));
-    let post_release = crate::cli::Cli::try_parse_from([
+    ]);
+    assert!(json && is_qa);
+    let (is_qa, _) = Application.parse_qa(&[
         "cas",
         "qa",
         "post-release",
         "status",
         "--epic",
         "cas-1234",
-    ])
-    .unwrap();
-    assert!(matches!(
-        post_release.command,
-        Some(crate::cli::Commands::Qa(_))
-    ));
+    ]);
+    assert!(is_qa);
     let temp = repo();
     let repo = temp.path();
     write(repo, "src/flow.ts", "flow");
@@ -242,7 +238,7 @@ fn qa_impact_fixture_only_safety_never_sends_qa_to_staging() {
     )
     .unwrap();
     assert!(report.registry.valid, "{:?}", report.warnings);
-    let note = crate::mcp::tools::core::task::lifecycle::qa_impact::render(
+    let note = Application.render_impact(
         &serde_json::to_value(&report).unwrap(),
     );
     assert!(
@@ -646,10 +642,6 @@ fn qa_impact_commander_registry_matches_recent_merge_catalog_selection() {
 /// commit makes all three stale.
 #[test]
 fn codemap_freshness_agrees_across_qa_impact_status_and_journeys_gh_1340() {
-    use crate::hooks::handlers::handlers_events::{
-        codemap::{CodemapStaleness, evaluate_codemap_at},
-        docs_freshness::{Measurement, UpkeepReport},
-    };
     let temp = repo();
     let repo = temp.path();
     let origin = tempfile::tempdir().unwrap();
@@ -691,20 +683,7 @@ fn codemap_freshness_agrees_across_qa_impact_status_and_journeys_gh_1340() {
             w.strip_prefix("CODEMAP is stale (")
                 .map(|rest| rest.split(' ').next().unwrap().to_owned())
         });
-        let status = match evaluate_codemap_at(&Measurement::at(repo, &store))
-            .unwrap()
-            .staleness
-        {
-            None => Some(0),
-            Some(CodemapStaleness::Stale { total_changes, .. }) => Some(total_changes),
-            other => panic!("unexpected status {other:?}"),
-        };
-        let journeys = UpkeepReport::at(
-            &Measurement::integration_at(repo, &store),
-            &QaConfig::default(),
-        )
-        .codemap
-        .drift_count;
+        let (status, journeys) = Application.codemap_counts(repo, &store);
         (impact, status, journeys)
     };
     assert_eq!(counts(), (None, Some(0), Some(0)));

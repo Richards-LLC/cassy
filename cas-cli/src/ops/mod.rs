@@ -4,5 +4,6 @@
 
 pub(crate) mod bridge;
 pub(crate) mod fleet;
+mod qa_workflow_hooks;
 mod routing_hooks;
 mod workflow_hooks;

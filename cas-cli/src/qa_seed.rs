@@ -564,7 +564,9 @@ pub fn seed(root: &Path, qa: &QaConfig, merge: bool) -> Result<Status> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{qa_registry, test_support::TestEnvGuard};
+    use crate::qa_ledger::{Application, QaTestHooks};
+    use crate::qa_registry;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::bounded_process::Command;
     use std::{fs, path::Path};
 
@@ -606,7 +608,7 @@ mod tests {
         let args = ["cas", "qa", "journeys"]
             .into_iter()
             .chain(flags.iter().copied());
-        crate::cli::run(crate::cli::try_parse_from_with_wordmark(args)?)
+        Application.run_cli(args)
     }
 
     #[test]

@@ -12,8 +12,29 @@ use anyhow::{Context, Result, ensure};
 use chrono::NaiveDate;
 use serde::Serialize;
 
-use crate::hub::usage::{UsageLedger, journey_totals};
+use crate::qa_ledger::Application;
 use crate::qa_registry::Registry;
+
+pub(crate) trait TrafficHooks {
+    type Ledger: Default;
+    fn journey_totals(
+        &self,
+        ledger: &Self::Ledger,
+        today: NaiveDate,
+        window_days: u32,
+    ) -> BTreeMap<String, u64>;
+
+    #[cfg(test)]
+    fn record_usage(
+        &self,
+        ledger: &mut Self::Ledger,
+        device: &str,
+        day: &str,
+        counts: &[(&str, &str, u64)],
+    );
+}
+
+type UsageLedger = <Application as TrafficHooks>::Ledger;
 
 pub const SOURCE: &str = "Commander usage counter";
 
@@ -54,7 +75,7 @@ impl TrafficReport {
 }
 
 pub fn report(registry: &Registry, ledger: &UsageLedger, today: NaiveDate, window_days: u32) -> TrafficReport {
-    let mut totals = journey_totals(ledger, today, window_days);
+    let mut totals = Application.journey_totals(ledger, today, window_days);
     let live: Vec<_> = registry.journeys.iter().filter(|j| j.status == "live").collect();
     let counts: Vec<u64> = live.iter().map(|j| totals.remove(&j.id).unwrap_or(0)).collect();
     let actions: u64 = counts.iter().sum();
@@ -143,18 +164,14 @@ pub fn apply(text: &str, report: &TrafficReport) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hub::usage::UsageCount;
 
     #[test]
     fn shares_rank_journeys_and_write_only_traffic_lines() {
         let text = "version: 1\nupdated: '2026-10-21'\njourneys:\n- id: HUB-J1\n  name: Pair\n  status: live\n  traffic:\n    share_pct: null\n    basis: 'Accepted debt: not instrumented.'\n  spec: a.ts\n- id: HUB-J5\n  name: Reply\n  status: live\n  # kept comment\n  traffic: {share_pct: null}\n- id: OLD\n  status: dead\n  status_reason: gone\n";
         let registry = crate::qa_registry::parse(text).unwrap();
         let mut ledger = UsageLedger::default();
-        let day = |pairs: &[(&str, &str, u64)]| {
-            [("2026-10-26".to_owned(), pairs.iter().map(|(a, j, c)| ((*a).to_owned(), UsageCount { journey: (*j).into(), count: *c })).collect())].into()
-        };
-        ledger.devices.insert("a".into(), day(&[("reply.typed", "HUB-J5", 3), ("pair.code", "HUB-J1", 1)]));
-        ledger.devices.insert("b".into(), day(&[("reply.typed", "HUB-J5", 4), ("other.thing", "HUB-J99", 2)]));
+        Application.record_usage(&mut ledger, "a", "2026-10-26", &[("reply.typed", "HUB-J5", 3), ("pair.code", "HUB-J1", 1)]);
+        Application.record_usage(&mut ledger, "b", "2026-10-26", &[("reply.typed", "HUB-J5", 4), ("other.thing", "HUB-J99", 2)]);
         let today = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
         let report = report(&registry, &ledger, today, 30);
         assert_eq!(report.actions, 8);

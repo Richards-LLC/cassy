@@ -1,4 +1,5 @@
 use super::*;
+use crate::qa_ledger::{Application, QaTestHooks};
 use std::io::Write;
 
 /// A scratch repo with one delivery commit and a task artifacts dir.
@@ -471,16 +472,13 @@ fn hook_bundle_write(fx: &Fixture, cas_root: &Path, bundle: &Path) -> serde_json
         tool_input: Some(serde_json::json!({"file_path": bundle, "content": "bundle"})),
         ..Default::default()
     };
-    let out = crate::hooks::handlers::handle_pre_tool_use(&input, Some(&cas_root)).unwrap();
-    serde_json::to_value(out.hook_specific_output.unwrap()).unwrap()
+    Application.pre_tool_use(cas_root, &input)
 }
 
 fn integrated_scoped_close(fx: &Fixture, cas_root: &Path, notes: &str) -> Result<Vec<String>, String> {
     let mut task = crate::types::Task::new(TASK.into(), "QA path agreement".into());
     task.notes = notes.into();
-    crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::qa_evidence_close_gate_for_paths(
-        cas_root, &task, &fx.repo, &fx.head, Some(&fx.head), Some(&["web/app.css".into()]), None
-    ).map(|pass| pass.notes)
+    Application.evidence_notes(cas_root, &task, &fx.repo, &fx.head, &["web/app.css".into()])
 }
 
 /// GH #1061: a long-running close service can retain a flat-path citation
@@ -1113,7 +1111,7 @@ fn ledger_rejects_failed_row_without_defect_ownership() {
     let refusal = validate_ledger(&ctx)
         .expect_err("a passing row must not hide a failed row with no defect owner");
     assert!(refusal.problem.contains("M02"), "{refusal:?}");
-    let cli = crate::cli::qa_ledger::check(&fx.task_dir.join("LEDGER.md"), None);
+    let cli = Application.check_ledger(&fx.task_dir.join("LEDGER.md"), None);
     assert!(!cli.ok);
     assert_eq!(cli.refusal(), refusal.problem, "CLI and verifier use the same diagnostics");
 }

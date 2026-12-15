@@ -33,6 +33,10 @@ mod team_push;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+pub(crate) use memory::tests as memory_fixtures;
+#[cfg(test)]
+pub(crate) use tests::fixtures as task_fixtures;
+#[cfg(test)]
 mod entry_collision_tests;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]

@@ -3030,6 +3030,16 @@ pub trait PromptQueueStore: Send + Sync {
         self.enqueue_idempotent(source, target, prompt, factory_session, summary, priority, dedupe_key, origin)
     }
 
+    /// Queue a start brief only if the worker still owns the open task at insertion.
+    fn enqueue_spawn_brief(
+        &self,
+        worker: &str,
+        session: &str,
+        task: &str,
+        prompt: &str,
+        dedupe_key: &str,
+    ) -> Result<i64>;
+
     /// Persist a daemon nudge and supersede only older, undelivered nudges
     /// for the same worker/task. Episode replay never withdraws a newer row.
     fn enqueue_worker_stall_nudge(
@@ -6685,6 +6695,83 @@ impl SqlitePromptQueueStore {
     }
 }
 
+impl SqlitePromptQueueStore {
+    fn enqueue_recipient_idempotent(
+        &self,
+        source: &str,
+        target: &str,
+        prompt: &str,
+        factory_session: Option<&str>,
+        summary: Option<&str>,
+        priority: Option<NotificationPriority>,
+        urgent: bool,
+        dedupe_key: &str,
+        origin: Option<&QueueOrigin>,
+        required_open_task: Option<&str>,
+    ) -> Result<EnqueueIdempotentResult> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = crate::shared_db::lock_connection(&self.conn)?;
+            let tx = ImmediateTx::new(&conn)?;
+            if let Some(task) = required_open_task {
+                let eligible: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND assignee=?2 AND status='open')",
+                    params![task, target],
+                    |row| row.get(0),
+                )?;
+                if !eligible {
+                    return Err(StoreError::Other(format!(
+                        "Task {task} is no longer open and assigned to {target}"
+                    )));
+                }
+            }
+            let now = Utc::now().to_rfc3339();
+            let prio: i32 = priority.unwrap_or(NotificationPriority::Normal).into();
+
+            // cas-d9a8: stamped on insert only. A replay that hits the
+            // IGNORE keeps the FIRST writer's stamp — a later caller must not
+            // be able to re-attribute a row that already exists by resending
+            // its dedupe key.
+            let origin_kind = origin.map(QueueOrigin::kind_str);
+            let origin_agent_id = origin.and_then(QueueOrigin::agent_id);
+            let kind = supervisor_delivery_kind(&tx, source, target, prompt, factory_session, urgent, origin)?;
+            let changed = tx.execute(
+                "INSERT OR IGNORE INTO prompt_queue
+                    (source, target, prompt, created_at, factory_session, summary, priority, urgent, dedupe_key, origin_agent_id, origin_kind, kind)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    source,
+                    target,
+                    prompt,
+                    now,
+                    factory_session,
+                    summary,
+                    prio,
+                    urgent,
+                    dedupe_key,
+                    origin_agent_id,
+                    origin_kind,
+                    kind
+                ],
+            )?;
+
+            if changed > 0 {
+                let id = tx.last_insert_rowid();
+                delivery_classification::record_default_wake(&tx, id, source, kind.as_deref())?;
+                tx.commit()?;
+                return Ok(EnqueueIdempotentResult::Created(id));
+            }
+
+            let existing_id: i64 = tx.query_row(
+                "SELECT id FROM prompt_queue WHERE dedupe_key = ?",
+                params![dedupe_key],
+                |row| row.get(0),
+            )?;
+            tx.commit()?;
+            Ok(EnqueueIdempotentResult::AlreadyExists(existing_id))
+        })
+    }
+}
+
 impl PromptQueueStore for SqlitePromptQueueStore {
     fn init(&self) -> Result<()> {
         // cas-88d8: concurrent openers race on check-then-ALTER. SQLite
@@ -7476,54 +7563,28 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 });
         }
 
-        crate::shared_db::with_write_retry(|| {
-            let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let tx = ImmediateTx::new(&conn)?;
-            let now = Utc::now().to_rfc3339();
-            let prio: i32 = priority.unwrap_or(NotificationPriority::Normal).into();
+        self.enqueue_recipient_idempotent(
+            source, target, prompt, factory_session, summary, priority, urgent, dedupe_key, origin, None,
+        )
+    }
 
-            // cas-d9a8: stamped on insert only. A replay that hits the
-            // IGNORE keeps the FIRST writer's stamp — a later caller must not
-            // be able to re-attribute a row that already exists by resending
-            // its dedupe key.
-            let origin_kind = origin.map(QueueOrigin::kind_str);
-            let origin_agent_id = origin.and_then(QueueOrigin::agent_id);
-            let kind = supervisor_delivery_kind(&tx, source, target, prompt, factory_session, urgent, origin)?;
-            let changed = tx.execute(
-                "INSERT OR IGNORE INTO prompt_queue
-                    (source, target, prompt, created_at, factory_session, summary, priority, urgent, dedupe_key, origin_agent_id, origin_kind, kind)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![
-                    source,
-                    target,
-                    prompt,
-                    now,
-                    factory_session,
-                    summary,
-                    prio,
-                    urgent,
-                    dedupe_key,
-                    origin_agent_id,
-                    origin_kind,
-                    kind
-                ],
-            )?;
-
-            if changed > 0 {
-                let id = tx.last_insert_rowid();
-                delivery_classification::record_default_wake(&tx, id, source, kind.as_deref())?;
-                tx.commit()?;
-                return Ok(EnqueueIdempotentResult::Created(id));
-            }
-
-            let existing_id: i64 = tx.query_row(
-                "SELECT id FROM prompt_queue WHERE dedupe_key = ?",
-                params![dedupe_key],
-                |row| row.get(0),
-            )?;
-            tx.commit()?;
-            Ok(EnqueueIdempotentResult::AlreadyExists(existing_id))
-        })
+    fn enqueue_spawn_brief(
+        &self,
+        worker: &str,
+        session: &str,
+        task: &str,
+        prompt: &str,
+        dedupe_key: &str,
+    ) -> Result<i64> {
+        if worker.trim().eq_ignore_ascii_case("operator") {
+            return Err(StoreError::Other("A spawn brief requires a worker recipient".into()));
+        }
+        match self.enqueue_recipient_idempotent(
+            "task-assignment", worker, prompt, Some(session), Some(&format!("Assigned task: {task}")),
+            Some(NotificationPriority::High), false, dedupe_key, Some(&QueueOrigin::Daemon), Some(task),
+        )? {
+            EnqueueIdempotentResult::Created(id) | EnqueueIdempotentResult::AlreadyExists(id) => Ok(id),
+        }
     }
 
     fn enqueue_worker_stall_nudge(

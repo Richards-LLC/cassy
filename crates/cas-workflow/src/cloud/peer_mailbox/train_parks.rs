@@ -249,10 +249,14 @@ fn publish(root: &Path, task: &Task, worker: &Agent, prior: Option<&Park>) -> Re
     if !park.current(root,&sealed)? || prior.is_some_and(|prior| !park.rebinds(prior)) {
         return Err("Park binding no longer matches the worker delivery".into());
     }
-    if parked(&task)?.as_ref() != Some(&park) { tasks.append_trusted_note(&task.id,&note).map_err(|e| e.to_string())?; }
+    let unsealed = parked(&task)?.as_ref() != Some(&park);
     let encoded = serde_json::to_string(&TrainMail::Ready { park:park.clone() }).map_err(|e| e.to_string())?;
     let message = PeerSend { project_id:park.project, sender_agent_id:worker.id.clone(), recipient_agent_id:park.owner,
         body:attach_message_intent(&format!("{TAG}{encoded}"),Some("ready"),false)?, summary:Some(format!("Parked delivery: {}",task.id)),
         in_reply_to:None, dedupe_key:format!("train:{}",hex::encode(Sha256::digest(encoded.as_bytes()))), scope:PeerScope::Project, recipient_project_id:None };
-    outbox::enqueue_notice(root,message,&host.name).map(Some)
+    // Queue before sealing: a committed seal always has its Ready, and a
+    // retry re-queues through the dedupe key (G-113 re-seal skips sealed parks).
+    let id = outbox::enqueue_notice(root,message,&host.name)?;
+    if unsealed { tasks.append_trusted_note(&task.id,&note).map_err(|e| e.to_string())?; }
+    Ok(Some(id))
 }

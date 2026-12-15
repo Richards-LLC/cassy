@@ -549,6 +549,14 @@ async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435
     host_tasks.update(&restored).unwrap();
     assert_eq!(train_parks::evidence_key(&host_tasks.get("cas-park-a").unwrap()).unwrap(), sealed.evidence);
 
+    // A failed outbox write (no close journal backs a re-seal) commits no seal,
+    // so the next heartbeat retries it instead of skipping a silent seal.
+    host_db.execute_batch("CREATE TRIGGER lost_ready BEFORE INSERT ON peer_message_outbox BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
+    let refused = reseal().await.unwrap();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(sealed_on_host("cas-park-a"), Some(sealed.clone()));
+    host_db.execute_batch("DROP TRIGGER lost_ready;").unwrap();
+
     // The host re-seals A for the successor with only the owner binding changed,
     // and the close journal publishes B once; repeats add nothing.
     let leases = (history("cas-park-a"), history("cas-park-b"));
@@ -586,6 +594,8 @@ async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435
     let (duplicate, _) = ready("ready-a-again", &resealed).await.unwrap();
     assert_eq!((duplicate.delivered, duplicate.duplicates), (0, 1));
     assert_eq!(owner.rows().len(), 2);
+    let errors = reseal().await.unwrap();
+    assert!(errors.is_empty() && outbox().len() == 3, "later heartbeats send nothing: {errors:?}");
 
     // Review results reach the worker: the successor requests changes on A.
     let mut changes = host_tasks.get("cas-park-a").unwrap();

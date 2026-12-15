@@ -640,7 +640,7 @@ impl EmbeddedDaemon {
             let started_at = Utc::now().to_rfc3339();
             match SqliteHistoryStore::open(&self.config.cas_root) {
                 Ok(store) => {
-                    let epoch = crate::history::epochs::current_daemon_epoch(&started_at, option_env!("CAS_GIT_HASH"));
+                    let epoch = crate::history::epochs::current_daemon_epoch(&started_at, crate::mcp::optional_build_hash());
                     if let Err(e) = store.record_epoch(&epoch) {
                         tracing::debug!(error = %e, "history epoch not recorded");
                     }

@@ -70,6 +70,12 @@ pub use server::{
 pub(crate) use server::{install_proxy_policy, load_proxy_config_for_process, worker_proxy_policy};
 pub use tools::CasService;
 
+// Serving receipts and daemon epochs distinguish an absent hash from a build ID.
+fn optional_build_hash() -> Option<&'static str> {
+    let (hash, _) = cas_factory_ops::host::host().build_identity();
+    (hash != "unknown").then_some(hash)
+}
+
 /// Run the MCP server using Cassy's host integrations.
 pub async fn run_server() -> anyhow::Result<()> {
     server::run_server(host::SERVER_HOOKS).await

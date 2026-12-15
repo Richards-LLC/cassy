@@ -573,11 +573,11 @@ pub(super) async fn run(
                 Event::Serving { version, pid: Some(backend_pid), image: serving_image } => {
                     crate::timings::auto_reload_served(&version);
                     if let Ok(mut image) = image.lock() { *image = serving_image; }
-                    eprintln!("[Cassy] MCP serving backend {version} (PID {backend_pid}); stable front {} (PID {pid})", env!("CARGO_PKG_VERSION"));
+                    eprintln!("[Cassy] MCP serving backend {version} (PID {backend_pid}); stable front {} (PID {pid})", cas_types::CAS_VERSION);
                     state = Some(ServingState { front_pid: pid,
-                        front_build: option_env!("CAS_GIT_HASH").map(str::to_owned),
+                        front_build: crate::mcp::optional_build_hash().map(str::to_owned),
                         harness_pid, backend_pid,
-                        front_version: env!("CARGO_PKG_VERSION").into(), backend_version: version, deferred: None,
+                        front_version: cas_types::CAS_VERSION.into(), backend_version: version, deferred: None,
                         front_starttime: crate::mcp::daemon::read_pid_starttime(pid).unwrap_or(0),
                         backend_starttime: crate::mcp::daemon::read_pid_starttime(backend_pid).unwrap_or(0) });
                 }

@@ -146,7 +146,7 @@ impl ServerHandler for CasService {
                 .build(),
         );
         info.protocol_version = MCP_PROTOCOL_VERSION;
-        info.server_info = Implementation::new("cas", env!("CARGO_PKG_VERSION"))
+        info.server_info = Implementation::new("cas", cas_types::CAS_VERSION)
             .with_title("Coding Agent System")
             .with_description("Unified context system for AI agents: persistent memory, tasks, rules, and skills across sessions.");
         info.instructions = Some(server_instructions());

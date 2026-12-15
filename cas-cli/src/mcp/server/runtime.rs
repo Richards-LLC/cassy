@@ -61,7 +61,7 @@ fn ensure_mcp_schema(cas_root: &std::path::Path) -> anyhow::Result<()> {
         .map(|migration| format!("m{} `{}`", migration.id, migration.name))
         .unwrap_or_else(|| "an unknown migration".to_string());
     let mismatch = || crate::error::CasError::SchemaOutdated {
-        binary: env!("CARGO_PKG_VERSION").to_string(),
+        binary: cas_types::CAS_VERSION.to_string(),
         current: status.current_version,
         required: status.latest_version,
         pending_migration: pending_migration.clone(),
@@ -1915,6 +1915,10 @@ url = "https://context7.invalid/mcp"
             .last()
             .map(|migration| migration.id)
             .expect("at least one migration");
+        assert!(
+            error.contains(&format!("binary {} requires schema v{required}", cas_types::CAS_VERSION)),
+            "{error}"
+        );
     }
 
     #[test]

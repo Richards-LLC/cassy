@@ -6,6 +6,7 @@ use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
 use crate::ui::factory::daemon::{FactoryDaemon, HOOKS, PendingSpawn, SpawnVerification};
 use crate::ui::factory::session::{daemon_log_path, daemon_trace_log_path};
+use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
 use std::time::{Duration, Instant};
 
 const SPAWN_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -217,10 +218,26 @@ pub(super) fn deliver_worker_task_brief(
     worker_cli: cas_mux::SupervisorCli,
     review: Option<&str>,
 ) -> anyhow::Result<i64> {
-    let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
-    let id = crate::task_assignment::enqueue_spawn_message(
-        cas_dir, factory_session, worker_name, task_id, &message,
-    )?;
+    let enqueue = || {
+        let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
+        crate::task_assignment::enqueue_spawn_message(
+            cas_dir, factory_session, worker_name, task_id, &message,
+        )
+    };
+    let id = match enqueue() {
+        Err(error) if error.is_busy() => {
+            // Re-read the binding without reassigning. The same launch-scoped
+            // assignment key makes replay safe even if a row already exists.
+            let _grant = cas_store::wait_budget::grant_waits_for(
+                super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
+            );
+            if let Some(reason) = preassign_failure_reason(cas_dir, task_id, worker_name) {
+                anyhow::bail!("{reason}");
+            }
+            enqueue()?
+        }
+        result => result?,
+    };
     super::super::delivery::wake_daemon_after_enqueue(cas_dir);
     Ok(id)
 }
@@ -933,14 +950,13 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     Ok(id)
 }
 
-/// GH #1640: a spawn's task-queue binding can miss the loop pass's store wait
-/// budget while an in-place upgrade holds the shared connection. Retry once
-/// under a fresh bounded budget; a second miss, or any other error, fails.
-pub(super) fn retry_once_on_wait_budget_miss<T>(
+/// Both a spent shared-connection budget and a foreign SQLite writer
+/// surface as SQLITE_BUSY. Only replay the idempotent store operation.
+pub(super) fn retry_once_on_contention<T>(
     mut attempt: impl FnMut() -> Result<T, cas_store::StoreError>,
 ) -> Result<T, cas_store::StoreError> {
     match attempt() {
-        Err(error) if error.to_string().contains("wait budget") => {
+        Err(cas_store::StoreError::Database(error)) if cas_store::shared_db::is_busy_error(&error) => {
             let _grant = cas_store::wait_budget::grant_waits_for(
                 super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
             );
@@ -951,6 +967,18 @@ pub(super) fn retry_once_on_wait_budget_miss<T>(
 }
 
 impl FactoryDaemon {
+    pub(super) fn bind_spawn_queue(
+        &self,
+        request_id: i64,
+        worker: &str,
+    ) -> cas_store::Result<SqliteWorkerTaskQueueStore> {
+        retry_once_on_contention(|| {
+            let queues = SqliteWorkerTaskQueueStore::open(self.app.cas_dir())?;
+            queues.bind_spawn(request_id, &self.session_name, worker)?;
+            Ok(queues)
+        })
+    }
+
     /// cas-0f5b: hold a respawned or recycled worker to the same boot
     /// verification as a fresh spawn, so its hook canary is checked.
     ///
@@ -1299,11 +1327,9 @@ impl FactoryDaemon {
         // Ordered spawn queues use the same selector/start/brief transaction
         // as successors. Do not independently preassign a stale spawn head.
         if let Some(request_id) = request_id {
-            match cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
-                .and_then(|queues| {
-                    queues.bind_spawn(request_id, &self.session_name, worker)?;
-                    queues.get(&self.session_name, worker)
-                }) {
+            match self.bind_spawn_queue(request_id, worker)
+                .and_then(|queues| queues.get(&self.session_name, worker))
+            {
                 Ok(queue) if queue.revision > 0 => return, // daemon repair is durable and off-loop
                 Ok(_) => {},
                 Err(error) => {
@@ -1314,15 +1340,6 @@ impl FactoryDaemon {
         }
         match ensure_worker_preassignment(self.app.cas_dir(), task_id, worker) {
             Ok((title, review)) => {
-                if let Some(request_id) = request_id {
-                    let bound = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
-                        .and_then(|queues| queues.bind_spawn(request_id, &self.session_name, worker));
-                    if let Err(error) = bound {
-                        tracing::error!(%worker, %error, "spawn task queue binding failed; retry registration repair");
-                        return;
-                    }
-                }
-
                 tracing::info!(
                     worker = %worker,
                     task_id = %task_id,

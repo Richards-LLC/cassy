@@ -535,6 +535,7 @@ async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766(
             )
             .unwrap()
     };
+    let locked = enqueue("locked-worker", Some("cas-stalled"));
     let lost = enqueue("lost-worker", Some("cas-stalled"));
     let next = enqueue("next-worker", None);
     rusqlite::Connection::open(daemon.app.cas_dir().join("cas.db"))
@@ -543,6 +544,15 @@ async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766(
         .unwrap();
 
     daemon.enqueue_spawn_requests().unwrap();
+    let writer = rusqlite::Connection::open(daemon.app.cas_dir().join("cas.db")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    {
+        let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+        daemon.process_pending_spawns().await;
+    }
+    writer.execute_batch("ROLLBACK").unwrap();
+    assert!(daemon.spawn_task.is_none());
+    assert_eq!(daemon.app.spawning_count, 2, "a persistent lock frees its slot");
     for _ in 0..2 {
         daemon.process_pending_spawns().await;
     }
@@ -556,9 +566,14 @@ async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3766(
             .unwrap()
     };
     let deadline = Instant::now() + Duration::from_secs(15);
-    while state(lost).as_deref() != Some("failed") && Instant::now() < deadline {
+    while [locked, lost].iter().any(|id| state(*id).as_deref() != Some("failed")) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert_eq!(state(locked).as_deref(), Some("failed"));
+    let locked_detail: String = writer.query_row(
+        "SELECT spawn_detail FROM spawn_queue WHERE id=?1", [locked], |row| row.get(0),
+    ).unwrap();
+    assert!(locked_detail.contains("Task queue binding failed") && locked_detail.contains("locked"), "{locked_detail}");
     assert_eq!(state(lost).as_deref(), Some("failed"));
     let request = format!("request {lost}");
     let notices = crate::store::open_prompt_queue_store(daemon.app.cas_dir())

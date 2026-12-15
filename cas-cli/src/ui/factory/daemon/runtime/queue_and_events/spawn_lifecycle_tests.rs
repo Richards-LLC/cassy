@@ -1102,18 +1102,42 @@ fn registration_preassignment_delivers_the_task_brief() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
 
-    deliver_worker_task_brief(
-        &cas_dir,
-        "factory-session",
-        "cosmic-crow-41",
-        "cas-aee6",
-        "awaiting_merge lifecycle",
-        cas_mux::SupervisorCli::Claude,
-        None,
-    )
-    .unwrap();
+    let tasks = crate::store::open_task_store_cached(&cas_dir).unwrap();
+    let mut task = Task::new("cas-aee6".into(), "awaiting_merge lifecycle".into());
+    task.assignee = Some("cosmic-crow-41".into());
+    tasks.add(&task).unwrap();
+    let deliver = || deliver_worker_task_brief(
+        &cas_dir, "factory-session", "cosmic-crow-41", "cas-aee6",
+        "awaiting_merge lifecycle", cas_mux::SupervisorCli::Claude, None,
+    );
 
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
+    // Release the second writer only when SQLite observes a fresh budget.
+    // No sleep or race against the registration pass.
+    thread_local! {
+        static WRITER: std::cell::Cell<Option<rusqlite::Connection>> = const { std::cell::Cell::new(None) };
+    }
+    let db = cas_dir.join("cas.db");
+    let shared = cas_store::shared_db::shared_connection(&db).unwrap();
+    shared.lock().unwrap().busy_handler(Some(|_| {
+        !cas_store::wait_budget::wait_budget_exhausted() && WRITER.take().is_some()
+    })).unwrap();
+    let contended = || {
+        let writer = rusqlite::Connection::open(&db).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        WRITER.set(Some(writer));
+        let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+        let result = deliver();
+        drop(WRITER.take());
+        result
+    };
+    let id = contended().unwrap();
+    assert_eq!(deliver().unwrap(), id);
+    task.assignee = Some("other-worker".into());
+    tasks.update(&task).unwrap();
+    assert!(contended().unwrap_err().to_string().contains("other-worker"));
+
+    cas_store::shared_db::install_busy_handler(&shared.lock().unwrap()).unwrap();
     let prompts = queue.peek_all(10).unwrap();
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0].target, "cosmic-crow-41");

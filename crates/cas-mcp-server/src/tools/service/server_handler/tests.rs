@@ -1931,7 +1931,7 @@ async fn subagent_mcp_call_does_not_consume_parent_mail_cas_badb() {
         format!("{parent}\n{next}\n{}", tool_use("toolu_parent_next", false)),
     )
     .unwrap();
-    let hook = crate::hooks::HookInput {
+    let hook = cas_core::hooks::HookInput {
         session_id: "parent-session".into(),
         agent_role: Some("supervisor".into()),
         transcript_path: Some(transcript.to_string_lossy().into_owned()),

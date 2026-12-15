@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use crate::cloud::presence::{self, PresenceState};
 use crate::cloud::{CloudConfig, PROJECT_SCOPE_KEY};
 use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS};
-use crate::host::McpHost;
 use crate::store::init_cas_dir;
 use crate::test_env_guard::TestEnvGuard;
 use serde_json::{Value, json};
@@ -385,14 +384,14 @@ async fn cas_f707_focus_epic_refreshes_the_registered_focus() {
     let mut epic = Task::new("cas-new-epic".to_string(), "new epic".to_string());
     epic.task_type = cas_types::TaskType::Epic;
     tasks.add(&epic).unwrap();
-    McpHost::focus_epic(&fx.cas_root, SESSION, Some("cas-new-epic"), None).unwrap();
+    crate::host::host().focus_epic(&fx.cas_root, SESSION, Some("cas-new-epic"), None).unwrap();
 
     // focus_epic's own push (the MCP handler's path) ...
     let pushed = presence::push_agent(&fx.cas_root, me).unwrap();
     assert_eq!(pushed.focus.as_deref(), Some("cas-new-epic"));
     // ... and the daemon heartbeat, which catches a focus change made
     // elsewhere (the Commander hub): pin back and tick.
-    McpHost::focus_epic(&fx.cas_root, SESSION, None, None).unwrap();
+    crate::host::host().focus_epic(&fx.cas_root, SESSION, None, None).unwrap();
     heartbeat_tick(&daemon).await;
     let record = presence::load(&fx.cas_root, me).unwrap();
     assert_eq!(record.state, PresenceState::Registered);
@@ -692,7 +691,7 @@ async fn cas_4ac8_session_end_is_local_and_next_start_drains_after_restart() {
     let start = std::time::Instant::now();
     tokio::task::spawn_blocking(move || {
         crate::hooks::handlers::handle_session_end(
-            &crate::hooks::HookInput {
+            &cas_core::hooks::HookInput {
                 session_id: "ending-4ac8".into(),
                 ..Default::default()
             },
@@ -753,7 +752,7 @@ async fn cas_4ac8_heartbeat_without_owned_agent_drains_without_resurrection() {
     let root = fx.cas_root.clone();
     tokio::task::spawn_blocking(move || {
         crate::hooks::handlers::handle_session_end(
-            &crate::hooks::HookInput {
+            &cas_core::hooks::HookInput {
                 session_id: "ending-heartbeat".into(),
                 ..Default::default()
             },
@@ -816,7 +815,7 @@ async fn cas_4ac8_session_end_does_not_wait_for_slow_cloud() {
     let started = std::time::Instant::now();
     tokio::task::spawn_blocking(move || {
         crate::hooks::handlers::handle_session_end(
-            &crate::hooks::HookInput {
+            &cas_core::hooks::HookInput {
                 session_id: "ending-slow".into(),
                 ..Default::default()
             },
@@ -843,7 +842,7 @@ async fn cas_4ac8_session_start_replies_before_slow_cleanup() {
         .with_priority(1).expect(1).mount(&fx._server).await;
     let root = fx.cas_root.clone();
     tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
-        &crate::hooks::HookInput {session_id: "ending-fast-reply".into(), ..Default::default()}, Some(&root)))
+        &cas_core::hooks::HookInput {session_id: "ending-fast-reply".into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
     let started = std::time::Instant::now();
     // Use the real handler without the fixture helper's eventual-cloud wait.
@@ -878,7 +877,7 @@ async fn cas_4ac8_same_session_resume_can_end_again() {
         }
         let root = fx.cas_root.clone();
         tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
-            &crate::hooks::HookInput { session_id: id.into(), ..Default::default() }, Some(&root)))
+            &cas_core::hooks::HookInput { session_id: id.into(), ..Default::default() }, Some(&root)))
             .await.unwrap().unwrap();
         let root = fx.cas_root.clone();
         let endpoint = fx._server.uri();
@@ -905,7 +904,7 @@ async fn cas_4ac8_round3_clear_auto_reinsert_stays_ended() {
         .with_priority(1).expect(1).mount(&fx._server).await;
     let root = fx.cas_root.clone();
     tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
-        &crate::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
+        &cas_core::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
     let core = crate::server::CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
     core.ensure_agent_active(id).unwrap();
@@ -927,7 +926,7 @@ async fn cas_4ac8_round3_failed_unregister_real_start_is_new_incarnation() {
     db.execute_batch("CREATE TRIGGER fail_agent_delete BEFORE DELETE ON agents BEGIN SELECT RAISE(FAIL, 'injected delete failure'); END;").unwrap();
     let root = fx.cas_root.clone();
     tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
-        &crate::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
+        &cas_core::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
     assert!(agents.get(id).is_ok(), "fixture must retain the failed-delete row");
     let root = fx.cas_root.clone();
@@ -973,7 +972,7 @@ async fn cas_4ac8_round3_resume_resets_failing_backoff() {
     assert!(record.next_retry_at.unwrap() > chrono::Utc::now());
     let root = fx.cas_root.clone();
     tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
-        &crate::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
+        &cas_core::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
     let resumed = daemon_for(&fx.cas_root);
     session_start(&resumed, id, "resuming").await;

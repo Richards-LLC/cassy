@@ -975,7 +975,7 @@ mod tests {
             filter,
             cross_session,
             ttl_secs,
-            &crate::host::REMINDER_HOOKS,
+            crate::host::host().reminder_hooks(),
         )
     }
 

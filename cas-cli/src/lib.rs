@@ -76,7 +76,7 @@ pub mod cli;
 /// Cloud sync from `cas_cloud` and peer coordination from `cas_workflow`.
 pub mod cloud {
     pub use cas_workflow::cloud::*;
-    pub use crate::cli::cloud::pull_hooks::CloudSyncer;
+    pub use cas_mcp_server::cloud_syncer::CloudSyncer;
 }
 pub use cas_delivery::capability;
 pub use cas_workflow::claude_credentials;

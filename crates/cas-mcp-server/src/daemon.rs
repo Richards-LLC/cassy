@@ -89,7 +89,18 @@ pub trait EmbeddedDaemonConfigExt {
     fn to_daemon_config(&self) -> DaemonConfig;
 }
 
-pub(super) trait KnowledgeSymbolLoader: Sync {
+struct HostKnowledgeSymbols;
+
+impl KnowledgeSymbolLoader for HostKnowledgeSymbols {
+    fn load_knowledge_symbols(
+        &self,
+        cas_root: &std::path::Path,
+    ) -> (Vec<crate::knowledge::sources::SymbolLite>, bool) {
+        crate::host::host().load_knowledge_symbols(cas_root)
+    }
+}
+
+pub(crate) trait KnowledgeSymbolLoader: Sync {
     /// Load the same symbol sources as the interactive knowledge builder.
     /// The boolean indicates that the result hit the symbol cap.
     fn load_knowledge_symbols(
@@ -180,7 +191,12 @@ pub struct EmbeddedDaemon {
 }
 
 impl EmbeddedDaemon {
-    pub(super) fn with_knowledge_symbols(
+    /// Create an embedded daemon with the host's knowledge symbol loader.
+    pub fn new(config: EmbeddedDaemonConfig) -> Self {
+        Self::with_knowledge_symbols(config, &HostKnowledgeSymbols)
+    }
+
+    pub(crate) fn with_knowledge_symbols(
         config: EmbeddedDaemonConfig,
         knowledge_symbols: &'static dyn KnowledgeSymbolLoader,
     ) -> Self {

@@ -16,29 +16,7 @@
 
 use std::path::Path;
 
-/// Why an operation did not run.
-#[derive(Debug)]
-pub(crate) enum OperationError {
-    /// The fleet no longer matches `expected`; `current` is what it is now.
-    Stale(serde_json::Value),
-    /// A named task or session does not exist.
-    NotFound(String),
-    /// The request cannot run as asked; nothing changed.
-    Invalid(String),
-    /// The operation failed while running.
-    Failed(String),
-}
-
-impl std::fmt::Display for OperationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Stale(current) => write!(f, "stale: now {current}"),
-            Self::NotFound(detail) | Self::Invalid(detail) | Self::Failed(detail) => {
-                f.write_str(detail)
-            }
-        }
-    }
-}
+pub(crate) use cas_mcp_server::fleet::{FleetContext, OperationError};
 
 /// What the operator saw when asking for a merge (brief: O1's precondition).
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -623,35 +601,6 @@ fn record_focus_epic_event(
     .with_metadata(metadata)
     .with_session(factory_session);
     let _ = event_store.record(&event);
-}
-
-/// What a fleet operation acts with: the factory session, whose workers it
-/// may touch, whether it holds supervisor authority, and whose account dirs a
-/// spawned worker inherits. MCP callers derive it from their environment;
-/// the hub builds it for an operator (cas-9b08).
-#[derive(Debug, Clone, Default)]
-pub(crate) struct FleetContext {
-    pub(crate) factory_session: Option<String>,
-    /// `None` means no ownership filter.
-    pub(crate) owned_workers: Option<std::collections::HashSet<String>>,
-    pub(crate) supervisor_authorized: bool,
-    /// Spawned workers inherit this process's account dirs (an MCP
-    /// supervisor). An operator's spawn uses the daemon's defaults instead.
-    pub(crate) requester_from_env: bool,
-}
-
-impl FleetContext {
-    /// An operator acting on one session through the hub. The hub has
-    /// already checked the device's scope; the operator stands in for the
-    /// session's supervisor over that session's workers.
-    pub(crate) fn operator(factory_session: &str) -> Self {
-        Self {
-            factory_session: Some(factory_session.to_string()),
-            owned_workers: None,
-            supervisor_authorized: true,
-            requester_from_env: false,
-        }
-    }
 }
 
 /// The spawn generation of `worker` in `factory_session`: the id of its live

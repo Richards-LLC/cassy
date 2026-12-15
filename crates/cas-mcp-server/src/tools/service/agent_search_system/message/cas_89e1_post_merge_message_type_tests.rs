@@ -1511,7 +1511,7 @@ async fn cas_ad3d_named_long_poll_does_not_repeat_the_consumed_body() {
             queue.recipient_receipt(id, "supervisor-a").unwrap(),
             Some(cas_store::SurfacingSource::InboxPoll)
         );
-        let input = crate::hooks::HookInput {
+        let input = cas_core::hooks::HookInput {
             agent_role: Some("supervisor".into()),
             session_id: "sup-session".into(),
             ..Default::default()
@@ -1634,7 +1634,7 @@ async fn cas_bfef_named_poll_after_a_wake_line_is_the_first_delivery() {
     // The daemon's handoff, then the turn its pointer wake started.
     assert!(queue.claim_recipient_transport(id, "supervisor").unwrap());
     queue.mark_transport_delivered(id).unwrap();
-    let hook: crate::hooks::HookInput = serde_json::from_value(serde_json::json!({
+    let hook: cas_core::hooks::HookInput = serde_json::from_value(serde_json::json!({
         "session_id": "sup-session", "hook_event_name": "UserPromptSubmit",
         "agent_role": "supervisor", "agent_id": "supervisor@factory-a", "cwd": "/tmp",
         "prompt": Application::pointer_wake_payload("worker-a", Some(id)),

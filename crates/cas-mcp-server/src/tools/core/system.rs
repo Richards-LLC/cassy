@@ -167,7 +167,7 @@ impl CasCore {
             stop_hook_active: None,
         };
 
-        let context = crate::hooks::build_context_with_scope(
+        let context = crate::host::hooks::build_context_with_scope(
             &hook_input,
             limit,
             &self.cas_root,
@@ -243,7 +243,7 @@ impl CasCore {
             stop_hook_active: None,
         };
 
-        let context = crate::hooks::build_context_with_scope(
+        let context = crate::host::hooks::build_context_with_scope(
             &hook_input,
             limit,
             &self.cas_root,

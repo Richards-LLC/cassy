@@ -285,7 +285,7 @@ impl CasService {
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::host::{McpHost, OperationError};
+        use crate::fleet::OperationError;
         use crate::tools::types::validate_delivery_mode;
 
         let factory_session = current_factory_session().ok_or_else(|| {
@@ -315,7 +315,7 @@ impl CasService {
         let focus_session = factory_session.clone();
         let focus_id = pinned_epic.clone();
         let text = tokio::task::spawn_blocking(move || {
-            McpHost::focus_epic(
+            crate::host::host().focus_epic(
                 &focus_root,
                 &focus_session,
                 focus_id.as_deref(),

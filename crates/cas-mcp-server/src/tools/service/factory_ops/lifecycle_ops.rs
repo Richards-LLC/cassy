@@ -673,7 +673,7 @@ impl CasService {
         let request_id_text = request_id.to_string();
         let count_text = req.count.map(|value| value.to_string()).unwrap_or_default();
         let worker_names_text = worker_names.join(",");
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = crate::config::operator_policy::append_factory_session_event(
             &self.inner.cas_root,
             "workers_shutdown_queued",
             &[
@@ -957,7 +957,7 @@ impl CasService {
                     format!("Failed to queue worker recycle: {error}"),
                 )
             })?;
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = crate::config::operator_policy::append_factory_session_event(
             &self.inner.cas_root,
             "worker_recycle_queued",
             &[
@@ -1283,7 +1283,7 @@ impl CasService {
         } else {
             "worker_hold_released"
         };
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = crate::config::operator_policy::append_factory_session_event(
             &self.inner.cas_root,
             event_type,
             &[

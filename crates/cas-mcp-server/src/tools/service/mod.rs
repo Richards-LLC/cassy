@@ -223,7 +223,7 @@ impl ToolWork {
 
 impl CasService {
     async fn factory_remind(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
-        self.factory_remind_with(req, &crate::host::REMINDER_HOOKS)
+        self.factory_remind_with(req, crate::host::host().reminder_hooks())
             .await
     }
 
@@ -540,7 +540,7 @@ impl CasService {
             };
 
             if let Err(error) = &result {
-                let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+                let _ = crate::config::operator_policy::append_factory_session_event(
                     &this.inner.cas_root,
                     "error",
                     &[
@@ -1771,7 +1771,7 @@ impl CasService {
             }
 
             if let Err(error) = &result {
-                let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+                let _ = crate::config::operator_policy::append_factory_session_event(
                     &this.inner.cas_root,
                     "error",
                     &[

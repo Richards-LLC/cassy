@@ -1,7 +1,6 @@
 //! One admitted `worktree_merge` attempt: gates, merge, publication and cleanup.
 
 use super::*;
-use crate::host::McpHost;
 
 impl CasCore {
     // gate-audit[force]: bypass G-138 Accepts dirty source handling while preserving shared-target safety.
@@ -1471,7 +1470,7 @@ impl CasCore {
         }
         let focus_note = if push_outcome.is_published() {
             self.get_agent_id().map(|actor|
-                McpHost::auto_focus_target(&cas_root, &actor, &worktree.parent_branch)
+                crate::host::host().auto_focus_target(&cas_root, &actor, &worktree.parent_branch)
             ).unwrap_or_default()
         } else {
             String::new()
@@ -1563,7 +1562,7 @@ impl CasCore {
         let epic_id = epic_id.as_deref().unwrap_or("none");
         let event_task_id = task_id.unwrap_or("none");
         let target_tip = merge_commit.as_deref().unwrap_or("none");
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = crate::config::operator_policy::append_factory_session_event(
             &self.cas_root,
             "worktree_merged",
             &[

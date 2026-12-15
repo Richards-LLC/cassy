@@ -1042,7 +1042,7 @@ impl CasService {
                     crate::types::AgentRole::Worker => "worker",
                     _ => return None,
                 };
-                let input = crate::hooks::HookInput {
+                let input = cas_core::hooks::HookInput {
                     session_id: agent.cc_session_id.clone().unwrap_or(agent.id.clone()),
                     agent_role: Some(role.into()),
                     transcript_path: caller_transcript_path(&agent)
@@ -1056,7 +1056,7 @@ impl CasService {
                 let notice = super::factory_ops::worker_context_notice(
                     &this.inner.cas_root, &agent, usage_path.as_deref(),
                 );
-                let fallback = crate::hooks::turn_context::fallback_context(&this.inner.cas_root, &input);
+                let fallback = crate::host::hooks::fallback_context(&this.inner.cas_root, &input);
                 match (notice, fallback) {
                     (Some(notice), Some(mail)) => Some(format!("{notice}\n{mail}")),
                     (Some(context), None) | (None, Some(context)) => Some(context),

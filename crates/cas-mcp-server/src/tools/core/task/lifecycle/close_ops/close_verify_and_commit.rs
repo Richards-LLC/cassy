@@ -2540,7 +2540,7 @@ impl CasCore {
                 req.reason.as_deref(),
             );
 
-            let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+            let _ = crate::config::operator_policy::append_factory_session_event(
                 &self.cas_root,
                 "task_closed",
                 &[

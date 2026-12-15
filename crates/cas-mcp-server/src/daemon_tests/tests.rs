@@ -1019,7 +1019,7 @@ fn cas_e9fc_clear_session_end_before_rebind_keeps_the_agent_registered() {
         // /clear: the old conversation's SessionEnd lands while the row still
         // names the old session (clear_context has not recorded the new one).
         crate::hooks::handlers::handle_session_end(
-            &crate::hooks::HookInput {
+            &cas_core::hooks::HookInput {
                 session_id: old_session.into(),
                 hook_event_name: "SessionEnd".into(),
                 reason: Some("clear".into()),

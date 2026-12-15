@@ -4,7 +4,7 @@ pub(crate) mod ui_hooks;
 use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
 use crate::factory_target_cache::missing_gitdir_checkouts;
 use crate::factory_auth_health::{codex_home_path, installed_codex_version, resolve_lane_account_models};
-use crate::host::FleetContext;
+use crate::fleet::FleetContext;
 use crate::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
 use crate::tools::service::imports::*;
 use crate::opencode_preflight::{
@@ -1164,7 +1164,7 @@ impl CasService {
         let request_id_text = request_id.to_string();
         let count_text = count.to_string();
         let worker_names_text = worker_names.join(",");
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = crate::config::operator_policy::append_factory_session_event(
             &self.inner.cas_root,
             "workers_spawn_queued",
             &[

@@ -160,7 +160,7 @@ impl CasCore {
             if let Some(line) = line
                 && lines.iter().map(String::len).sum::<usize>() + line.len()
                     <= RELATED_RECALL_CHAR_CAP
-                && (!dedupe || crate::hooks::operation_lessons::claim_session_item(&self.cas_root, &session, id))
+                && (!dedupe || crate::host::hooks::claim_session_item(&self.cas_root, &session, id))
             {
                 lines.push(line);
             }

@@ -106,8 +106,8 @@ impl CasCore {
                             .unwrap_or_default()
                             .context_limit()
                     });
-                let context = crate::hooks::build_context(
-                    &crate::hooks::HookInput {
+                let context = crate::host::hooks::build_context(
+                    &cas_core::hooks::HookInput {
                         model: None,
                         from_model: None,
                         to_model: None,

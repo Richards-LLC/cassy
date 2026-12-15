@@ -382,7 +382,7 @@ impl CasCore {
         // wildcard `_` arm here would silently drop context on a future
         // mis-wire, which is exactly the class of bug cas-e55b was meant to
         // eliminate.
-        use crate::hooks::HookSpecificOutput;
+        use cas_core::hooks::HookSpecificOutput;
         let context = match output.hook_specific_output {
             Some(HookSpecificOutput::SessionStart {
                 additional_context, ..

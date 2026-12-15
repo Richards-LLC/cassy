@@ -679,23 +679,24 @@ impl CasService {
 
         // Task cas-a9ab: surface uncommitted files in the main worktree as
         // "likely prior-factory WIP". Informational only — we never auto-delete.
-        if let Some(summary) =
-            crate::hooks::handlers::session_hygiene::wip_candidates(&self.inner.cas_root)
+        if let Some((worktree, entries)) =
+            crate::host::host().wip_candidates(&self.inner.cas_root)
         {
             out.push_str(&format!(
                 "\nMain worktree: {}\n",
-                summary.worktree.display()
+                worktree.display()
             ));
-            if summary.is_clean() {
+            if entries.is_empty() {
                 out.push_str("Prior-factory WIP candidates: none (worktree clean)\n");
             } else {
+                let untracked = entries.iter().filter(|entry| entry.is_untracked()).count();
                 out.push_str(&format!(
                     "Prior-factory WIP candidates: {} ({} untracked, {} modified)\n",
-                    summary.entries.len(),
-                    summary.untracked_count(),
-                    summary.modified_count(),
+                    entries.len(),
+                    untracked,
+                    entries.len() - untracked,
                 ));
-                for entry in &summary.entries {
+                for entry in &entries {
                     out.push_str(&format!(
                         "  [{}] {} {}\n",
                         entry.label(),

@@ -3,8 +3,7 @@
 use super::*;
 use std::process::Stdio;
 
-use crate::accounts::FinalRootCleanupHooks;
-use crate::factory_build_routing::Application;
+use crate::accounts::FinalRootCleanupHooks as _;
 use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
@@ -226,7 +225,7 @@ fn launch_account(
     ), !selection.exhausted.is_empty()))
 }
 
-type LaunchEnvironment = <Application as FinalRootCleanupHooks>::LaunchEnvironment;
+type LaunchEnvironment = crate::accounts::LaunchEnvironment;
 
 /// A verifier launch: the account, the model when it is not the recipe's, and
 /// the notice naming any fallback (a Claude account or a fallback model).
@@ -300,7 +299,7 @@ fn launch_accounts(root: &Path, worktree: &Path, delivery: cas_mux::SupervisorCl
                 continue;
             }
         };
-        let environment = Application::launch_environment(cli, &account.name, root)
+        let environment = cas_workflow::host::host().launch_environment(cli, &account.name, root)
             .map_err(LaunchFailure::Environment)?;
         let (model, replaced) = if cli == SupervisorCli::Codex {
             let version = std::cell::OnceCell::new();
@@ -473,7 +472,7 @@ const CONTENTION_WINDOW: std::time::Duration = std::time::Duration::from_secs(15
 
 /// How the request side treats a refused launch (cas-4fd6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::tools::core) enum Retry {
+pub enum Retry {
     /// Retrying cannot change the answer.
     Never,
     /// A wait that clears on its own; queue behind it without spending an attempt.
@@ -484,14 +483,14 @@ pub(in crate::tools::core) enum Retry {
 
 /// A refused launch and what retrying it can achieve.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::tools::core) struct LaunchError {
+pub struct LaunchError {
     pub retry: Retry,
     pub message: String,
 }
 
 /// The daemon names each refusal with a leading code. The code, matched whole,
 /// is the classification; the message text after it is never searched.
-pub(in crate::tools::core) fn retry_for_code(message: &str) -> Retry {
+pub fn retry_for_code(message: &str) -> Retry {
     match refusal_code(message) {
         "verifier_factory_scope"
         | "verifier_factory_task_terminal"
@@ -1068,7 +1067,7 @@ const HARNESS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// Transcript growth this recent is progress (the verifier-lane window, cas-d4b7).
 const PROGRESS_WINDOW: chrono::Duration = chrono::Duration::minutes(5);
 
-pub(in crate::tools::core) struct DispatchTiming {
+pub struct DispatchTiming {
     pub ceiling: chrono::Duration,
     pub extension: chrono::Duration,
     pub extension_lead: chrono::Duration,
@@ -1080,7 +1079,7 @@ pub(in crate::tools::core) struct DispatchTiming {
 /// that deadline like the daemon sweep does, never past the one ceiling; a
 /// silent harness is still stopped at the deadline, and the sweep's one
 /// expiry relay names why.
-pub(in crate::tools::core) fn run_harness_with_timing(
+pub fn run_harness_with_timing(
     root: &Path,
     dispatch: &VerificationDispatch,
     command: &mut Command,

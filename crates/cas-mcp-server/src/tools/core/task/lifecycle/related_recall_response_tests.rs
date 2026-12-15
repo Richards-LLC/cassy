@@ -1868,7 +1868,7 @@ async fn qa_task_create_and_start_carry_the_golden_set_memory_cas_3e41() {
             assert!(!context.contains(marker), "{context}");
         }
     }
-    assert!(crate::hooks::operation_lessons::claim_session_item(
+    assert!(crate::host::hooks::claim_session_item(
         temp.path(), session, &team_memory.id,
     ));
 }

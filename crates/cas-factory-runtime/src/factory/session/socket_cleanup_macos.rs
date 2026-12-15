@@ -18,6 +18,11 @@ const GENERATION_LEN: usize = 24;
 const PCB_LEN: usize = 724;
 
 pub(super) fn read_table(name: &CStr) -> io::Result<Vec<u8>> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some((stream, dgram)) = tests::EMPTY_GENERATIONS.get() {
+        return Ok(tests::header(0, if name == STREAM { stream } else { dgram }));
+    }
+
     let mut length = 0;
     // SAFETY: the name is NUL terminated and the size output is writable.
     if unsafe {
@@ -235,6 +240,35 @@ pub mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
 
+    thread_local! {
+        pub(super) static EMPTY_GENERATIONS: std::cell::Cell<Option<(u64, u64)>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    // XNU returns just the opening generation for a globally empty table.
+    pub(in crate::factory::session) fn with_empty_inventory<T>(
+        stream: u64,
+        dgram: u64,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        struct Restore(Option<(u64, u64)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                EMPTY_GENERATIONS.set(self.0);
+            }
+        }
+        let _restore = Restore(EMPTY_GENERATIONS.replace(Some((stream, dgram))));
+        run()
+    }
+
+    pub(super) fn header(count: u32, generation: u64) -> Vec<u8> {
+        let mut bytes = vec![0u8; GENERATION_LEN];
+        bytes[..4].copy_from_slice(&(GENERATION_LEN as u32).to_ne_bytes());
+        bytes[4..8].copy_from_slice(&count.to_ne_bytes());
+        bytes[8..16].copy_from_slice(&generation.to_ne_bytes());
+        bytes
+    }
+
     #[derive(Clone)]
     struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -258,21 +292,14 @@ pub mod tests {
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
         let _lock = super::super::transition_lock(home.path()).unwrap();
 
-        let header = |count: u32| {
-            let mut bytes = vec![0u8; GENERATION_LEN];
-            bytes[..4].copy_from_slice(&(GENERATION_LEN as u32).to_ne_bytes());
-            bytes[4..8].copy_from_slice(&count.to_ne_bytes());
-            bytes[8..16].copy_from_slice(&1u64.to_ne_bytes());
-            bytes
-        };
         let mut record = vec![0u8; PCB_LEN];
         record[..4].copy_from_slice(&(PCB_LEN as u32).to_ne_bytes());
         record[616..620].copy_from_slice(&108u32.to_ne_bytes());
         record[628..630].copy_from_slice(&(libc::SOCK_STREAM as u16).to_ne_bytes());
         record[648..652].copy_from_slice(&(libc::AF_UNIX as u32).to_ne_bytes());
-        let mut valid = header(1);
+        let mut valid = header(1, 1);
         valid.extend(record);
-        valid.extend(header(1));
+        valid.extend(header(1, 1));
         let mut truncated = valid.clone();
         truncated.pop();
         let mut unknown_abi = valid.clone();
@@ -281,8 +308,8 @@ pub mod tests {
         let end = changed_generation.len();
         changed_generation[end - 16..end - 8].copy_from_slice(&2u64.to_ne_bytes());
         // A syntactically valid but incomplete global inventory is unknown.
-        let mut missing_protocol = header(1);
-        missing_protocol.extend(header(1));
+        let mut missing_protocol = header(1, 1);
+        missing_protocol.extend(header(1, 1));
         let mut relative_holder = valid.clone();
         let name = path.file_name().unwrap().as_encoded_bytes();
         let address = GENERATION_LEN + 104;
@@ -311,8 +338,8 @@ pub mod tests {
                         None => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
                         Some(bytes) if name == STREAM => Ok(bytes.clone()),
                         Some(_) => {
-                            let mut empty = header(1);
-                            empty.extend(header(1));
+                            let mut empty = header(1, 1);
+                            empty.extend(header(1, 1));
                             Ok(empty)
                         }
                     })

@@ -134,7 +134,7 @@ pub(crate) fn record_hook(root: &Path, event: &str, input: &crate::hooks::HookIn
 mod tests {
     #[test]
     fn session_start_records_native_model_over_launch_default() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("native-model");
         let root = crate::store::init_cas_dir(&project).unwrap();
         env.set("CAS_ROOT", &root);

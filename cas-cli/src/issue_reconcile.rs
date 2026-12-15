@@ -1077,7 +1077,7 @@ mod tests {
     /// issue reconciliation for all 33 deliveries with "task not found".
     #[test]
     fn a_purged_quarantine_marker_fails_only_a_delivery_it_names() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let store = crate::store::open_task_store(&root).unwrap();
@@ -1113,7 +1113,7 @@ mod tests {
     #[test]
     fn release_closeout_writes_only_to_configured_issue_repositories() {
         use cas_types::{FactoryBranchStart, WorkTarget};
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = env.home().join("release");
         std::fs::create_dir_all(&repo).unwrap();
         let root = crate::store::init_cas_dir(&repo).unwrap();

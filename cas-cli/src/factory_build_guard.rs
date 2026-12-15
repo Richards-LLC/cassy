@@ -926,7 +926,7 @@ mod tests {
     #[test]
     fn fruitless_admission_gc_cools_down_but_still_measures_cas_f8a6() {
         use std::cell::Cell;
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let cas = env.home().join("repo/.cas");
         let scratch = env.home().join("scratch");
         std::fs::create_dir_all(cas.join("worktrees")).unwrap();
@@ -1397,7 +1397,7 @@ mod tests {
         );
 
         let _env =
-            crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_BUILD_GUARD", "off")]);
+            crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_BUILD_GUARD", "off")]);
         let snapshot = inspect(
             Path::new("/nonexistent-cas-root"),
             &FactoryConfig::default(),

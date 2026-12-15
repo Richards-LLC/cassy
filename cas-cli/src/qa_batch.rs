@@ -1314,7 +1314,7 @@ fn prewalk_release_effects(evidence: &impl DeliveryEvidence, repo: &Path, target
             Some((base, *anchor, shipped, *task_id))
         })
         .collect();
-    let deliveries: Vec<_> = ranges
+    let deliveries = ranges
         .iter()
         .map(|(base, anchor, shipped, task_id)| DeliveryRange { base: *base, anchor, shipped, task_id });
     evidence.prewalk(repo, target, deliveries);

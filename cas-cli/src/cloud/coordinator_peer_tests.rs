@@ -166,7 +166,7 @@ async fn register_carries_role_repo_and_focus_in_metadata() {
         // The shared daemon may register another factory's successor. Its
         // ambient factory identity must never override the registered slot.
         let _env =
-            crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_ID", "another-factory")]);
+            crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_ID", "another-factory")]);
         for (id, machine, project, session) in [
             ("sup-1", "machine-a", REPO, "factory-one"),
             ("sup-successor", "machine-a", REPO, "factory-one"),

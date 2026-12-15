@@ -809,7 +809,7 @@ mod tests {
         let root = tmp.path().to_path_buf();
         let user_cloud_json = tmp.path().join("user-cloud.json");
         user_config.save_to(&user_cloud_json).unwrap();
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
         project_config.endpoint = server.uri();
@@ -848,7 +848,7 @@ mod tests {
         let root = tmp.path().to_path_buf();
         let user_cloud_json = tmp.path().join("user-cloud.json");
         user_config.save_to(&user_cloud_json).unwrap();
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
         project_config.endpoint = server.uri();

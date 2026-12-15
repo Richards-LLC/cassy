@@ -4,8 +4,19 @@
 //! the last observed value lets the client compare revisions instead of clocks,
 //! and lets a push declare the base revision it is updating from.
 
-use crate::cloud::SYNC_REVISION_STATEMENTS;
 use crate::migration::{Migration, Subsystem};
+
+/// DDL for the revision ledger. Shared by the queue schema (fresh databases)
+/// and migration 251 (existing ones).
+pub const SYNC_REVISION_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS sync_revisions (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+    )",
+];
 
 pub const MIGRATION: Migration = Migration {
     id: 251,

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::types::{GitContext, Worktree};
 
-use crate::worktree::git::{GitError, GitOperations};
+use super::git::{GitError, GitOperations, PorcelainEntry};
+use super::integration;
 
 /// Configuration for worktree management
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -169,9 +170,9 @@ fn path_intersects(residue_path: &str, merge_path: &str) -> bool {
 /// paths. Empty means the merge and the residue are disjoint and the merge is
 /// safe to run (cas-4702 / GH #73).
 pub(crate) fn residue_overlapping_merge(
-    residue: &[crate::hooks::handlers::session_hygiene::PorcelainEntry],
+    residue: &[PorcelainEntry],
     merge_paths: &[String],
-) -> Vec<crate::hooks::handlers::session_hygiene::PorcelainEntry> {
+) -> Vec<PorcelainEntry> {
     residue
         .iter()
         .filter(|entry| {
@@ -247,11 +248,15 @@ impl WorktreeManager {
                 message.push_str(", ");
             }
             message.push_str(&dirty.describe_warnings());
-            return Err(WorktreeError::UncommittedChanges(crate::gates::tag("G-138",message)));
+            return Err(WorktreeError::UncommittedChanges(
+                integration::tag("G-138", message),
+            ));
         }
 
         if dirty.is_blocked() {
-            return Err(WorktreeError::UncommittedChanges(crate::gates::tag("G-138",dirty.describe_blocking())));
+            return Err(WorktreeError::UncommittedChanges(
+                integration::tag("G-138", dirty.describe_blocking()),
+            ));
         }
 
         if !dirty.warnings.is_empty() {
@@ -539,9 +544,9 @@ impl WorktreeManager {
                         warnings: Vec::new(),
                     }.describe_blocking();
                     if target_dirty.blocking.iter().all(|entry| entry.status.ends_with(' '))
-                        && crate::cli::project_files::staged_sync_only(&self.repo_root).unwrap_or(false)
+                        && let Some(guidance) = integration::staged_sync_merge_guidance(&self.repo_root)
                     {
-                        details.push_str("\nCassy-managed sync changes are staged. Preserve and review them off the shared target. Run `cas update --sync` on a repair branch from the published target and submit a PR. Clear the reviewed residue from this checkout before retrying worktree_merge.");
+                        details.push_str(guidance);
                     }
                     return Err(WorktreeError::Git(GitError::MergeCheckoutDirty(details)));
                 }

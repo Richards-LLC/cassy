@@ -381,7 +381,7 @@ fn symlink_worktree_path_is_refused_not_followed() {
 
 #[test]
 fn sweep_all_known_iterates_registry_and_flags_unhealthy() {
-    crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+    crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
         crate::store::known_repos::ensure_host_schema().unwrap();
         let a = bootstrap_repo_in(home, "a");
         add_worktree(&a, "w1");
@@ -458,8 +458,8 @@ fn sweep_never_touches_a_live_workers_worktree_cas_0716() {
     let own_pid = std::process::id();
     harness.pid = Some(own_pid);
     harness.metadata.insert(
-        crate::mcp::daemon::PID_STARTTIME_KEY.to_string(),
-        crate::mcp::daemon::read_pid_starttime(own_pid)
+        cas_runtime::server_signals::PID_STARTTIME_KEY.to_string(),
+        cas_runtime::server_signals::read_pid_starttime(own_pid)
             .expect("own start time is readable")
             .to_string(),
     );

@@ -44,7 +44,7 @@ fn unmapped_refusal() -> String {
 /// idempotent: the managed channel keeps its original fence evidence.
 #[test]
 fn cas_9021_update_reconciles_violet_mappings_and_names_blockers() {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = env.home().join("project/.cas");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("config.toml"), format!("[project]\ncanonical_id = {PROJECT:?}\n[slack]\nchannels = [{UNMAPPED:?}]\n")).unwrap();
@@ -120,7 +120,7 @@ fn cas_9021_update_reconciles_violet_mappings_and_names_blockers() {
 #[test]
 fn update_inventory_probes_each_socket_once_cas_9299() {
     use crate::ui::factory::{SessionManager, gui_socket_path};
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let manager = SessionManager::new();
     let runtime_root = env.home().join("runtime/.cas");
     std::fs::create_dir_all(&runtime_root).unwrap();

@@ -1,4 +1,5 @@
 //! The local logical-send ledger. Payload equality never implies send identity.
+use super::message_format::{attach_send_ref, summary_parts};
 use super::*;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -8,48 +9,6 @@ const BUILD_ROUTE_SEND_ATTEMPTS: u32 = 3;
 const STALE_BUILD_ROUTE: &str = "build route unstaffed past its lifetime";
 /// GH #1731 §4: an accepted send still undelivered this long alerts its sender.
 const DELIVERY_ALERT_SECS: i64 = 120;
-const SEND_REF: &str = "<cas-peer-send-ref ";
-const REPLY_REF: &str = "<cas-peer-reply-ref ";
-const CLOUD_SUMMARY_MAX_UNITS: usize = 500;
-
-pub(super) fn valid_ref(reference: &str) -> bool {
-    reference.len() == 64 && reference.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn split_summary_ref<'a>(summary: &'a str, tag: &str) -> (&'a str, Option<&'a str>) {
-    if let Some((text, line)) = summary.rsplit_once('\n')
-        && let Some(reference) = line.strip_prefix(tag).and_then(|line| line.strip_suffix("/>"))
-        && valid_ref(reference)
-    {
-        return (text, Some(reference));
-    }
-    (summary, None)
-}
-
-// The Cloud returns its own id only after sending. A reply can arrive before
-// that receipt, so echo the original outbox key in the existing summary field.
-// Keep the visible preview and body intact, including on older servers.
-pub(super) fn summary_parts(summary: &str) -> (&str, Option<&str>, Option<&str>) {
-    let (summary, send_ref) = split_summary_ref(summary, SEND_REF);
-    let (summary, reply_ref) = split_summary_ref(summary, REPLY_REF);
-    (summary, send_ref, reply_ref)
-}
-
-fn attach_summary_ref(summary: &mut Option<String>, tag: &str, reference: &str) {
-    let text = summary.as_deref().unwrap_or_default();
-    let suffix = format!("\n{tag}{reference}/>");
-    if text.encode_utf16().count() + suffix.len() <= CLOUD_SUMMARY_MAX_UNITS {
-        *summary = Some(format!("{text}{suffix}"));
-    }
-}
-
-pub(super) fn reply_summary(summary: Option<&str>, send_ref: Option<&str>) -> Option<String> {
-    let mut summary = summary.map(str::to_owned);
-    if let Some(reference) = send_ref {
-        attach_summary_ref(&mut summary, REPLY_REF, reference);
-    }
-    summary
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PeerSendError {
@@ -270,7 +229,7 @@ fn enqueue(
                 message.sender_agent_id.chars().take(64).collect::<String>(),
             );
             if sender.role == AgentRole::Supervisor {
-                attach_summary_ref(&mut message.summary, SEND_REF, &reference);
+                attach_send_ref(&mut message.summary, &reference);
             }
         }
         let mut payload = serde_json::to_value(&message)?;

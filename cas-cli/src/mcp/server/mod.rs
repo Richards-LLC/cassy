@@ -10,10 +10,11 @@ use rmcp::service::Peer;
 use rmcp::service::RoleServer;
 
 use crate::config::Config;
+use crate::mcp::tools::core::task::repeat_review::open_agent_store_with_review;
 use crate::store::{
     AgentStore, EntityStore, RuleStore, SkillStore, Store, TaskStore, VerificationStore,
-    WorktreeStore, open_agent_store, open_entity_store, open_rule_store, open_skill_store,
-    open_store, open_task_store, open_verification_store, open_worktree_store,
+    WorktreeStore, open_entity_store, open_rule_store, open_skill_store, open_store,
+    open_task_store, open_verification_store, open_worktree_store,
 };
 use crate::sync::Syncer;
 use cas_core::SkillSyncer;
@@ -266,7 +267,7 @@ impl CasCore {
     /// Get agent store (cached)
     pub(crate) fn open_agent_store(&self) -> Result<Arc<dyn AgentStore>, McpError> {
         Self::cached_or_init(&self.cached_agent_store, || {
-            open_agent_store(&self.cas_root).map_err(|e| McpError {
+            open_agent_store_with_review(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
                 message: Cow::from(format!("Failed to open agent store: {e}")),
                 data: None,

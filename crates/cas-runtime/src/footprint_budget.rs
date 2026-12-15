@@ -85,7 +85,7 @@ pub fn activity_counts() -> (u64, u64) {
 }
 
 fn publish() {
-    if cfg!(any(test, feature = "test-support")) {
+    if crate::in_unit_test_process() {
         return;
     }
     let now = now_secs();

@@ -99,6 +99,7 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.ends_with("qa_evidence_gate.rs")
         || path.ends_with("verification_tools.rs")
         || path.ends_with("worktree_ops.rs")
+        || path.starts_with("cas-cli/src/mcp/tools/core/workflow/worktree_ops/")
         || path.ends_with("workflow/premerge_verification.rs")
 }
 
@@ -232,6 +233,7 @@ mod tests {
             "cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs",
             "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/merge_queue_proof.rs",
             "cas-cli/src/mcp/tools/core/workflow/premerge_verification.rs",
+            "cas-cli/src/mcp/tools/core/workflow/worktree_ops/merge_attempt.rs",
         ] {
             assert_eq!(tier(&[path]), VerificationTier::Adversarial, "{path}");
         }

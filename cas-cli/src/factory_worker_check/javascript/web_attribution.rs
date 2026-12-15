@@ -1,4 +1,5 @@
 //! Reuse lane CI's attribution engine for widened Playwright failures.
+use super::super::stability::Identity;
 use super::*;
 use sha2::{Digest, Sha256};
 

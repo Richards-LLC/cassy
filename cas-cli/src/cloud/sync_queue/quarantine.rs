@@ -32,19 +32,7 @@ use rusqlite::params;
 use crate::cloud::sync_queue::SyncQueue;
 use crate::error::CasError;
 
-/// DDL for the quarantine ledger. Shared by the queue schema (fresh databases)
-/// and migration 250 (existing ones).
-pub const QUARANTINED_ROW_STATEMENTS: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS quarantined_rows (
-        entity_type TEXT NOT NULL,
-        entity_id TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        quarantined_at TEXT NOT NULL,
-        PRIMARY KEY (entity_type, entity_id)
-    )",
-    "CREATE INDEX IF NOT EXISTS idx_quarantined_rows_entity_type
-        ON quarantined_rows(entity_type)",
-];
+pub use crate::migration::migrations::QUARANTINED_ROW_STATEMENTS;
 
 /// Entity type stored for quarantined task rows.
 pub const QUARANTINE_TASK: &str = "task";

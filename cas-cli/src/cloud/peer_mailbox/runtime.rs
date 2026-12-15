@@ -330,7 +330,7 @@ mod rate_limit_tests {
 
     #[tokio::test]
     async fn cas_4ac8_mailbox_poller_honors_retry_after_outside_http_budget() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         let server = MockServer::start().await;
         Mock::given(method("POST"))

@@ -28,16 +28,7 @@ use rusqlite::params;
 use crate::cloud::sync_queue::SyncQueue;
 use crate::error::CasError;
 
-/// DDL for the unauthored-pull ledger. Shared by the queue schema (fresh
-/// databases) and migration 258 (existing ones).
-pub const UNAUTHORED_PULL_STATEMENTS: &[&str] =
-    &["CREATE TABLE IF NOT EXISTS unauthored_pulled_rows (
-        entity_type TEXT NOT NULL,
-        entity_id TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        recorded_at TEXT NOT NULL,
-        PRIMARY KEY (entity_type, entity_id)
-    )"];
+pub use crate::migration::migrations::UNAUTHORED_PULL_STATEMENTS;
 
 impl SyncQueue {
     /// Record that a pull created a row this project cannot prove it authored.

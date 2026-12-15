@@ -139,6 +139,23 @@ class ReleaseBreakupContracts(unittest.TestCase):
         self.check_copies("cas-cli/src/lib.rs", self.check_panic_guard,
                           ('not(test), panic = "abort"', 'test, panic = "abort"', "non-test panic=abort"))
 
+    def test_runtime_safeguards_depend_on_unit_test_process(self):
+        for file, functions in (
+            ("gh_budget.rs", ("start", "shared_read_by", "quota", "remembered_core_budget",
+                              "etag_path", "remember", "remembered", "invalidate", "now_secs")),
+            ("footprint_budget.rs", ("publish",)),
+            ("timings.rs", ("global_path",)),
+        ):
+            source = rust(ROOT / "crates/cas-runtime/src" / file)
+            for function in functions:
+                with self.subTest(file=file, function=function):
+                    body = self.match(
+                        rf"^(?P<indent>[ \t]*)(?:pub )?fn {function}\b[^{{]*\{{(.*?)^(?P=indent)\}}",
+                        source, f"missing function {function}",
+                    ).group(2)
+                    self.assertNotRegex(body, r'feature\s*=\s*"test-support"')
+                    self.assertRegex(body, r"\bif\s+crate::in_unit_test_process\(\)")
+
     def check_grouped_harnesses(self, path):
         manifest = cargo(path)
         self.assertIs(manifest["package"].get("autotests"), False, "cas must disable autotests")

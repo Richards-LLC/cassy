@@ -398,7 +398,7 @@ pub(super) fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn agy_supervisor(session: &str) -> Agent {
         let mut agent = Agent::new(format!("cc-{session}"), "supervisor-1".into());

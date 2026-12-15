@@ -1601,7 +1601,7 @@ impl CloudConfig {
         // whole, so a reader never sees a truncated login. The write goes to
         // what a symlinked dotfile points at, so the link survives.
         let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        crate::cli::integrate::fs::atomic_write(&target, &content)
+        crate::fs_stamp::atomic_write(&target, &content)
             .map_err(|e| CasError::Other(format!("Failed to write cloud config: {e:#}")))?;
         Ok(())
     }
@@ -1850,7 +1850,7 @@ mod tests {
     use crate::config::{
         atomic_replace_project_config_via, atomic_replace_project_config_via_with_created_hook,
     };
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use std::path::{Path, PathBuf};
     use tempfile::TempDir;
 

@@ -291,6 +291,9 @@ pub(super) use m303_entries_purge_session_noise::purge_queue as purge_session_no
 pub(crate) use m262_tasks_normalize_proof_targets::normalize_legacy_proof_targets;
 
 pub use m249_task_dependency_tombstones::TASK_DEPENDENCY_TOMBSTONE_STATEMENTS;
+pub use m250_quarantined_rows::QUARANTINED_ROW_STATEMENTS;
+pub use m251_sync_revisions::SYNC_REVISION_STATEMENTS;
+pub use m258_unauthored_pulled_rows::UNAUTHORED_PULL_STATEMENTS;
 pub use m278_external_work_request_journal::EXTERNAL_WORK_SCHEMA_STATEMENTS;
 
 #[cfg(test)]

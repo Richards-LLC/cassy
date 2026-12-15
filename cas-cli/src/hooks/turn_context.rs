@@ -624,8 +624,8 @@ mod tests {
             "concurrent readers must not duplicate a turn"
         );
     }
-    fn teams_env() -> crate::test_support::TestEnvGuard {
-        crate::test_support::TestEnvGuard::with_optional_vars(&[
+    fn teams_env() -> crate::test_env_guard::TestEnvGuard {
+        crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
             ("CAS_AGENT_ROLE", Some("worker")),
             ("CAS_AGENT_NAME", Some("worker-7bfa")),
             ("CAS_FACTORY_SESSION", Some("sess-7bfa")),
@@ -795,7 +795,7 @@ mod tests {
     /// hex subagent of the supervisor stays a child.
     #[test]
     fn ct2_p1_teams_supervisor_owns_inbox_but_its_subagent_does_not() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_AGENT_ROLE", "supervisor");
         env.set("CAS_FACTORY_SUPERVISOR_CLI", "claude");
         env.set("CAS_AGENT_NAME", "lead-sup");
@@ -889,7 +889,7 @@ mod tests {
 
     #[test]
     fn served_turn_noop_is_under_50ms_and_does_not_open_stores() {
-        let _env = crate::test_support::TestEnvGuard::with_optional_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
             ("CAS_AGENT_ROLE", Some("worker")),
             (crate::internal_llm::INTERNAL_LLM_ENV, None),
         ]);

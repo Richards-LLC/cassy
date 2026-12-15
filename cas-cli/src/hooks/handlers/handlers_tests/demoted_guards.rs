@@ -1,7 +1,8 @@
 //! A demoted pre-tool guard records its refusal and lets the call proceed;
 //! the kept guards still deny. Payloads are Claude's PreToolUse wire shape.
 use crate::hooks::handlers::handle_pre_tool_use;
-use crate::test_support::TestEnvGuard;
+use crate::hooks::handlers::pre_tool_test_helpers::{pretool_blocked, pretool_warned};
+use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
 use cas_store::EventStore;
 use cas_types::{EventType, Task, TaskStatus};
@@ -56,7 +57,7 @@ impl Worker {
 
     fn denied_by(&self, input: &HookInput) -> Vec<&'static str> {
         let output = self.run(input);
-        assert!(crate::test_support::pretool_blocked(&output), "not denied: {:?}", input.tool_input);
+        assert!(pretool_blocked(&output), "not denied: {:?}", input.tool_input);
         let value = serde_json::to_value(&output).unwrap();
         crate::gates::codes_in(value["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap())
     }
@@ -72,8 +73,8 @@ fn a_demoted_guard_proceeds_and_records_one_refusal_fact() {
     tasks.add(&task).unwrap();
 
     let output = worker.run(&bash("cargo fmt --all", worker.project.path()));
-    assert!(!crate::test_support::pretool_blocked(&output));
-    assert_eq!(crate::test_support::pretool_warned(&output), ["H-05"]);
+    assert!(!pretool_blocked(&output));
+    assert_eq!(pretool_warned(&output), ["H-05"]);
 
     let events = crate::store::open_event_store(&worker.cas_root).unwrap();
     let facts = events.list_by_type(EventType::GateRefused, 10).unwrap();

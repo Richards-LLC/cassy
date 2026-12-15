@@ -962,7 +962,7 @@ fn spec_references_file(
 #[cfg(test)]
 mod post_tool_wiring_tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use serde_json::json;
     use std::cell::Cell;
 

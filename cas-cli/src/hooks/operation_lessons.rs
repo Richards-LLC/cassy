@@ -180,7 +180,7 @@ mod tests {
     /// the real PostToolUse hook; same-topic untagged memories do not ride along.
     #[test]
     fn release_cut_start_surfaces_tagged_release_lessons() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let store = SqliteStore::open(temp.path()).unwrap();
         store.init().unwrap();

@@ -2,7 +2,7 @@
 //! passes. Flag, allow and the logged operator override through the real
 //! PreToolUse handler.
 use crate::hooks::handlers::handle_pre_tool_use;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
 use serde_json::{Value, json};

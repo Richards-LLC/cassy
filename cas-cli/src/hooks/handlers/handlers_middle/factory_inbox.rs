@@ -1506,7 +1506,7 @@ mod tests {
 
     #[test]
     fn turn_start_does_not_replay_a_transport_delivered_spawn_brief_after_progress() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
         env.set("CAS_ROOT", &cas_root);
@@ -1573,7 +1573,7 @@ mod tests {
     /// the bug invisible for a full release.
     #[test]
     fn stalled_nudge_hooks_skip_routine_alarm_at_turn_and_tool_boundaries() {
-        let mut env = crate::test_support::TestEnvGuard::with_optional_vars(&[
+        let mut env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
             ("CAS_AGENT_NAME", Some("worker-stall-hook")),
             ("CAS_FACTORY_SESSION", Some("stall-hook-session")),
         ]);
@@ -1606,7 +1606,7 @@ mod tests {
 
     #[test]
     fn claude_real_payload_surfaces_mail_and_stamps_hook_surfaced() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         env.set("CAS_ROOT", temp.path());
         let store = SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -1664,7 +1664,7 @@ mod tests {
     /// not depend on a capture precondition it has nothing to do with.
     #[test]
     fn a_blank_prompt_still_surfaces_mail() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         env.set("CAS_ROOT", temp.path());
         let store = SqlitePromptQueueStore::open(temp.path()).unwrap();
@@ -1699,7 +1699,7 @@ mod tests {
     /// second turn start never re-injects it. This is the GH #124 storm guard.
     #[test]
     fn a_surfaced_row_is_never_surfaced_twice() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         env.set("CAS_ROOT", temp.path());
         let store = SqlitePromptQueueStore::open(temp.path()).unwrap();

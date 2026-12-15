@@ -1,4 +1,5 @@
 use super::*;
+use crate::hooks::handlers::pre_tool_test_helpers::{pretool_blocked, pretool_warned};
 use crate::test_env_guard::TestEnvGuard;
 
 #[test]
@@ -62,8 +63,8 @@ fn worker_git_push_hook_bypass_is_flagged_but_supervisor_is_unaffected() {
             let mut input = hook_git_write_input(&repo_path, command);
             input.agent_role = Some(role.to_string());
             let output = handle_pre_tool_use(&input, None).expect("pre-tool hook");
-            if crate::test_support::pretool_blocked(&output)
-                || !crate::test_support::pretool_warned(&output).contains(&"H-15")
+            if pretool_blocked(&output)
+                || !pretool_warned(&output).contains(&"H-15")
             {
                 mismatches.push(format!("{role}: expected a warning, not a block: {command}: {output:?}"));
             }
@@ -511,8 +512,8 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
 
     let flagged = handle_pre_tool_use(&input, Some(&cas_root)).expect("pretool warning");
     assert!(
-        !crate::test_support::pretool_blocked(&flagged)
-            && crate::test_support::pretool_warned(&flagged).contains(&"H-35"),
+        !pretool_blocked(&flagged)
+            && pretool_warned(&flagged).contains(&"H-35"),
         "a spawn without an active dispatch is flagged, not blocked"
     );
 
@@ -532,8 +533,8 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
     let missing_output =
         handle_pre_tool_use(&missing_tool_use, Some(&cas_root)).expect("missing correlation");
     assert!(
-        !crate::test_support::pretool_blocked(&missing_output)
-            && crate::test_support::pretool_warned(&missing_output).contains(&"H-35"),
+        !pretool_blocked(&missing_output)
+            && pretool_warned(&missing_output).contains(&"H-35"),
         "a missing PreToolUse tool_use_id is flagged, not blocked"
     );
 
@@ -559,8 +560,8 @@ fn task_verifier_spawn_uses_secret_free_server_handoff() {
     let concurrent_json =
         serde_json::to_value(&concurrent_output).expect("serialize concurrent warning");
     assert!(
-        !crate::test_support::pretool_blocked(&concurrent_output)
-            && crate::test_support::pretool_warned(&concurrent_output).contains(&"H-35"),
+        !pretool_blocked(&concurrent_output)
+            && pretool_warned(&concurrent_output).contains(&"H-35"),
         "the concurrent spawn is flagged as already pending: {concurrent_json}"
     );
     assert!(!concurrent_json.to_string().contains(sentinel_text));

@@ -693,7 +693,7 @@ mod pre_compact_flush_tests {
     #[test]
     fn notification_webhook_sender_rejects_non_https() {
         if std::env::var_os("CAS_2E34_REFUSAL_CAPTURE").is_some() {
-            let env = crate::test_support::TestEnvGuard::temp_home();
+            let env = crate::test_env_guard::TestEnvGuard::temp_home();
             let root = env.home().join(".cas");
             std::fs::write(root.join("config.toml"),
                 "[notifications]\nenabled = true\non_idle_prompt = true\nwebhook_url = ' https://hooks.example.test/private-destination '\n"
@@ -753,7 +753,7 @@ mod pre_compact_flush_tests {
         let old_path = std::env::var("PATH").unwrap_or_default();
         let path = format!("{}:{old_path}", temp.path().display());
         let captured_args_path = captured_args.to_str().unwrap();
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
             ("PATH", path.as_str()),
             ("CURL_ARGS_FILE", captured_args_path),
         ]);
@@ -788,7 +788,7 @@ mod pre_compact_flush_tests {
 
     #[test]
     fn notification_webhook_sender_ignores_hostile_home_curlrc() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.remove("CURL_HOME");
         env.set("NO_PROXY", "*");
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());

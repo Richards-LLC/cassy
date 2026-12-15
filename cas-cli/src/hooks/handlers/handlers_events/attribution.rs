@@ -770,7 +770,7 @@ pub fn get_git_author() -> Option<String> {
 mod commit_anchor_tests {
     use super::*;
     use crate::store::init_cas_dir;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::bounded_process::Command;
 
     fn git(dir: &std::path::Path, args: &[&str]) {

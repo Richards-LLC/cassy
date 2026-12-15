@@ -817,7 +817,7 @@ pub(crate) fn build_large_artifact_staging_banner(config: &Config) -> Option<Str
 #[cfg(test)]
 mod large_artifact_staging_tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::types::{Agent, AgentRole};
 
     /// Role environment for a SessionStart test, rooted in a temporary HOME.
@@ -2996,7 +2996,7 @@ mod session_learn_tests {
 #[cfg(test)]
 mod worker_worktree_assertion_tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn make_git_repo() -> tempfile::TempDir {
         let tmp = tempfile::tempdir().expect("tempdir");

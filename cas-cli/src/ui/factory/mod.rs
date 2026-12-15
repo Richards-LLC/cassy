@@ -55,6 +55,8 @@
 //! - Detach with Ctrl+D keeps daemon running
 
 mod app;
+mod app_services;
+use app_services::CliHost as AppHost;
 pub(crate) use app::{preferred_epic_focus_from_session_metadata_named, session_progress_named};
 pub(crate) use app::provisioning::{provisioner_executable, strip_deleted_suffix};
 pub(crate) use app::provisioning::{

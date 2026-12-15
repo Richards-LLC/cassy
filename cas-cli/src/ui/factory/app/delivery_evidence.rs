@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 
-use super::{git_is_ancestor, last_close_rejection_reason};
+use super::{SERVICES, git_is_ancestor, last_close_rejection_reason};
 use crate::ui::factory::director::{
     DeliveryHold, DirectorData, DirectorStores, MergedCloseBlockedTask, TaskSummary,
     blocker_note_after_park, hold_decision_after_park, merge_target_for_task, task_delivery_ref,
@@ -384,9 +384,7 @@ impl CiStatusRequest {
         }
         let target = facts.target.clone().unwrap_or_else(|| "main".to_string());
         // The lock is not held across git and gh.
-        let pending = crate::mcp::tools::core::workflow::standing_ci_reads(|| {
-            crate::mcp::tools::core::workflow::delivery_ci_pending(Some(&facts.cas_dir), branch, &target, &self.repo_root)
-        });
+        let pending = (SERVICES.ci_pending)(&facts.cas_dir, branch, &target, &self.repo_root);
         if let Ok(mut cache) = self.lane_ci_pending.lock() {
             cache.insert(key, (std::time::Instant::now(), pending));
         }
@@ -421,22 +419,12 @@ impl CiStatusRequest {
         }).collect();
         let key = serde_json::to_string(&(&self.repo_root, &record.id, facts.inputs(), &tips)).ok()?;
         let merged = cached_containment(&self.containment, key, || {
-            use crate::mcp::tools::core::task::lifecycle::close_ops::{
-                collect_epic_branch_statuses_with_options, EpicStatusOptions,
-            };
-            let collection = collect_epic_branch_statuses_with_options(
-                std::slice::from_ref(record), target_branch, repo_root,
-                EpicStatusOptions { offset: 0, limit: Some(1), summary: false, budget: std::time::Duration::from_secs(2) },
-            );
+            let merged = (SERVICES.delivery_merged)(record, target_branch, repo_root);
             // Never store a verdict under tips that moved during its proof.
             if tips.iter().any(|(branch, tip)| resolve(branch) != *tip) {
                 return None;
             }
-            let row = collection.statuses.first()?;
-            if row.refs_unresolved || row.content_check_error.is_some() {
-                return None;
-            }
-            Some(row.unmerged_count == 0 && row.dropped_paths.is_empty())
+            merged
         })?;
         if !merged {
             return None;
@@ -556,7 +544,7 @@ mod tests {
         };
         use crate::mcp::tools::core::task::lifecycle::close_ops::collect_epic_branch_statuses;
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::TempDir::new().unwrap();
         let repo = dir.path();
         git(repo, &["init", "-b", "main"]);
@@ -677,7 +665,7 @@ mod tests {
         };
         use cas_types::{Agent, AgentRole, TaskStatus, TaskType};
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::TempDir::new().unwrap();
         let stores = DirectorStores::open(dir.path()).unwrap();
         stores.agent_store.init().unwrap();

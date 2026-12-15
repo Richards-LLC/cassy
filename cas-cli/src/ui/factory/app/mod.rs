@@ -30,6 +30,9 @@ use crate::ui::theme::ActiveTheme;
 use crate::ui::widgets::TreeItemType;
 use crate::worktree::WorktreeManager;
 
+const SERVICES: services::AppServices = <super::AppHost as services::Host>::SERVICES;
+type Observation = <super::AppHost as services::Host>::Observation;
+
 mod epic_focus;
 mod refresh;
 mod session_metadata;
@@ -92,6 +95,7 @@ pub(crate) mod delivery_evidence;
 mod pending_delivery_tests;
 mod director_refresh;
 mod imports;
+pub(super) mod services;
 #[cfg(unix)]
 pub(crate) mod handoff;
 mod init;
@@ -514,7 +518,9 @@ fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
 
-pub(crate) use crate::mcp::tools::epic_branch_name;
+pub(crate) fn epic_branch_name(title: &str, epic_id: &str) -> String {
+    (SERVICES.epic_branch_name)(title, epic_id)
+}
 
 impl FactoryApp {
     /// Set the watchdog badge; true when it changed and the frame is dirty.

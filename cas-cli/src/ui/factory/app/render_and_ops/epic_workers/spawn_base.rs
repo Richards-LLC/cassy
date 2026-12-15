@@ -289,9 +289,7 @@ fn spawn_target_repo(
     session_repo_root: &std::path::Path,
     target: Option<&SpawnWorkTarget>,
 ) -> anyhow::Result<(std::path::PathBuf, bool)> {
-    use crate::mcp::tools::core::task::repo_context;
-
-    let Some(target) = target.filter(|target| !repo_context::repo_answers_to(session_repo_root, &target.repo_selector))
+    let Some(target) = target.filter(|target| !(SERVICES.repo_answers_to)(session_repo_root, &target.repo_selector))
     else {
         return Ok((session_repo_root.to_path_buf(), false));
     };
@@ -299,10 +297,10 @@ fn spawn_target_repo(
         repo_selector: target.repo_selector.clone(),
         target_branch: target.target_branch.clone(),
     };
-    let context = repo_context::resolve_repo_context(cas_dir, &work_target).map_err(|reason| {
+    let repo_root = (SERVICES.resolve_repo_root)(cas_dir, &work_target).map_err(|reason| {
         anyhow::anyhow!("cross-repo spawn: target_repo {} — {}", target.repo_selector, reason)
     })?;
-    Ok((context.repo_root, true))
+    Ok((repo_root, true))
 }
 
 /// Resolve the repository in which an isolated worker worktree must be
@@ -427,7 +425,7 @@ pub(crate) fn task_epic_base(
         }
     };
 
-    let branch = crate::mcp::tools::core::task::repo_context::effective_epic_branch(&epic)
+    let branch = epic.effective_epic_branch()
         .filter(|_| epic.branch.as_deref().is_some_and(|branch| !branch.trim().is_empty()))
         .unwrap_or_default()
         .to_string();
@@ -447,10 +445,7 @@ pub(crate) fn task_epic_base(
     // is implicit epic scope, not an explicit task lane; let the live epic
     // branch win while preserving distinct task targets below.
     let child_target_is_epic_default = !task_is_epic
-        && crate::mcp::tools::core::task::repo_context::default_child_work_target_from_epic(
-            &task, &epic,
-        )
-        .is_some();
+        && (SERVICES.default_child_target)(&task, &epic).is_some();
 
     TaskBase::Epic(TaskEpicBase {
         task_id: task_id.to_string(),
@@ -777,7 +772,7 @@ pub(crate) fn settle_pinned_target(
     let trunk = Config::configured_epic_base_branch(&repo)
         .unwrap_or_else(|| crate::worktree::GitOperations::new(repo.clone()).detect_default_branch());
     let refusal = |lane: &str, reason: &str| {
-        let prefix = crate::mcp::tools::core::guidance::supervisor_prefix();
+        let prefix = (SERVICES.supervisor_prefix)();
         format!("SPAWN_TARGET_STALE: task {id} targets '{lane}', which {reason}; retarget before retrying: {prefix}task action=update id={id} target_branch={trunk}")
     };
     match crate::pinned_lane::classify(store.as_ref(), &repo, &task, &trunk) {

@@ -1,5 +1,5 @@
 use crate::factory_isolation::{DeferredWorkerCleanup, worker_cleanup_staging_lock};
-use crate::mcp::tools::core::{Adoption, adopt_delivery_at_spawn, refusal_brief, replay_conflict};
+use crate::ui::factory::app::SERVICES;
 use crate::store::{open_agent_store, open_task_store_cached};
 use crate::ui::factory::app::imports::*;
 use crate::worktree::{RemoveOutcome, RescuedWork};

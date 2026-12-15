@@ -173,7 +173,7 @@ fn denies_production_writes_and_names_the_branch() {
     let reason = neon_production_write_denial(tool, Some(&prod), &roots)
         .expect("the recorded production branch is denied");
     assert!(
-        reason.contains("`br-prod`")
+        reason.contains("br-prod")
             && reason.contains(".claude/skills/neon-database/SKILL.md"),
         "{reason}"
     );

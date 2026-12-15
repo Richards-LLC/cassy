@@ -13,7 +13,6 @@ use super::spawn_verification::{
     notify_supervisor_or_defer,
     record_terminal_spawn_state,
     report_spawn_warnings,
-    retry_once_on_wait_budget_miss,
 };
 use crate::store::{SpawnAction, open_agent_store, open_prompt_queue_store};
 use crate::factory::daemon::{FactoryDaemon, PendingSpawn, SpawnVerification};
@@ -515,6 +514,24 @@ impl FactoryDaemon {
         }
 
         Ok(())
+    }
+
+    // An intentional stop ends only the old launch's watch. Leave an
+    // already confirmed request registered while its replacement is pending.
+    fn retire_boot_watch(&mut self, name: &str, action: &str) {
+        if let Some(verification) = self.spawn_verifications.remove(name)
+            && verification.registered_at.is_none()
+        {
+            append_spawn_audit(
+                self.app.cas_dir(),
+                &self.session_name,
+                verification.request_id,
+                Some(name),
+                "shutdown",
+                "completed",
+                &format!("Stopped by a {action} request before registration."),
+            );
+        }
     }
 
     /// cas-3766: a dequeued request whose task-queue binding failed has no
@@ -1082,21 +1099,13 @@ impl FactoryDaemon {
                             "started",
                             "Preparing worker in cancellable off-loop provisioner (including base resolution).",
                         );
-                        if let Some(request_id) = request_id {
-                            let bound = retry_once_on_wait_budget_miss(|| {
-                                cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
-                                    .and_then(|queues| queues.bind_spawn(request_id, &self.session_name, &worker_name))
-                            });
-                            if let Err(error) = bound {
-                                self.fail_unbound_spawn(request_id, &worker_name, task_id.as_deref(), &error.to_string());
-                                return;
-                            }
+                        if let Some(request_id) = request_id
+                            && let Err(error) = self.bind_spawn_queue(request_id, &worker_name)
+                        {
+                            self.fail_unbound_spawn(request_id, &worker_name, task_id.as_deref(), &error.to_string());
+                            return;
                         }
-                        // cas-7a94: bind task_id as soon as the worker name is
-                        // known — before the isolate worktree finishes — so
-                        // codex+isolate async gaps cannot skip pre-assign.
-                        // finish_worker_spawn confirms; failure/cancel paths
-                        // release via release_preassign_if_bound.
+                        // Preassign before provisioning unless the ordered queue owns the start.
                         let queued_spawn = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
                             .and_then(|queues| queues.get(&self.session_name, &worker_name))
                             .map(|queue| queue.revision > 0).unwrap_or(true);
@@ -1186,17 +1195,13 @@ impl FactoryDaemon {
                             "started",
                             "Preparing worker in cancellable off-loop provisioner (including base resolution).",
                         );
-                        if let Some(request_id) = request_id {
-                            let bound = retry_once_on_wait_budget_miss(|| {
-                                cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
-                                    .and_then(|queues| queues.bind_spawn(request_id, &self.session_name, &worker_name))
-                            });
-                            if let Err(error) = bound {
-                                self.fail_unbound_spawn(request_id, &worker_name, task_id.as_deref(), &error.to_string());
-                                return;
-                            }
+                        if let Some(request_id) = request_id
+                            && let Err(error) = self.bind_spawn_queue(request_id, &worker_name)
+                        {
+                            self.fail_unbound_spawn(request_id, &worker_name, task_id.as_deref(), &error.to_string());
+                            return;
                         }
-                        // cas-7a94: early pre-assign once name is final (see Anonymous).
+                        // Preassign before provisioning unless the ordered queue owns the start.
                         let queued_spawn = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
                             .and_then(|queues| queues.get(&self.session_name, &worker_name))
                             .map(|queue| queue.revision > 0).unwrap_or(true);
@@ -1436,21 +1441,7 @@ impl FactoryDaemon {
                 }
                 for name in &retired {
                     self.dead_workers.insert(name.clone());
-                    // GH #1592: an intentional stop ends the boot watch. The
-                    // exit is this request taking effect, never a boot failure.
-                    if let Some(verification) = self.spawn_verifications.remove(name)
-                        && verification.registered_at.is_none()
-                    {
-                        append_spawn_audit(
-                            self.app.cas_dir(),
-                            &self.session_name,
-                            verification.request_id,
-                            Some(name),
-                            "shutdown",
-                            "completed",
-                            "Stopped by a shutdown request before registration.",
-                        );
-                    }
+                    self.retire_boot_watch(name, "shutdown");
                     // A refused teardown must retain bindings and live mail.
                     // Settle only workers that actually stopped.
                     crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
@@ -1667,6 +1658,7 @@ impl FactoryDaemon {
                             });
                             return Ok(None);
                         }
+                        self.retire_boot_watch(&name, "recycle");
                     }
                     self.pane_buffers.remove(&name);
                     self.forget_probe_pane(&name);

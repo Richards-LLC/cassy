@@ -1736,6 +1736,11 @@ fn capture_update_hub_evidence(paths: &HubRuntimePaths, reason: &str) {
     }
 }
 
+pub(super) fn process_image_replaced(pid: u32) -> bool {
+    cas_runtime::process_liveness::process_executable(pid)
+        .is_some_and(|image| image.as_os_str().as_encoded_bytes().ends_with(b" (deleted)"))
+}
+
 /// After a binary swap, converge every previously present hub to the new
 /// binary and verify both loopback and the requested transport.
 pub(crate) fn restart_stale_hub(
@@ -1801,9 +1806,9 @@ pub(crate) fn restart_stale_hub(
     }
     if !service_changed
         && prior_state == "running"
-        && record
-            .as_ref()
-            .is_some_and(|record| record.version == binary_version)
+        && record.as_ref().is_some_and(|record| {
+            record.version == binary_version && !process_image_replaced(record.pid)
+        })
         && let Ok(verification) = verify_updated_hub(&paths, binary_version, &spec)
     {
         outcome.action = "verified".to_owned();

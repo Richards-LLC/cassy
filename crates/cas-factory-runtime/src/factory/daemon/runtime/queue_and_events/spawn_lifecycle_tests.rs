@@ -69,6 +69,19 @@ pub fn registration_timeout_extracts_a_plain_bounded_pane_tail() {
     assert!(!tail.contains("\x1b["), "ANSI must be stripped: {tail}");
 }
 
+fn deliver_new_task_brief(
+    cas_dir: &std::path::Path,
+    worker: &str,
+    id: &str,
+    title: &str,
+    cli: cas_mux::SupervisorCli,
+) -> i64 {
+    let mut task = Task::new(id.into(), title.into());
+    task.assignee = Some(worker.into());
+    crate::store::open_task_store_cached(cas_dir).unwrap().add(&task).unwrap();
+    deliver_worker_task_brief(cas_dir, "factory-session", worker, id, title, cli, None).unwrap()
+}
+
 /// GH #589: the registration-time assignment brief must wake the daemon
 /// in the same enqueue transaction boundary as an MCP message. A queued
 /// row without this signal is only picked up by the fallback timer and,
@@ -79,16 +92,13 @@ pub async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut notifier = cas_factory::DaemonNotifier::bind(&cas_dir).unwrap();
 
-    let message_id = deliver_worker_task_brief(
+    let message_id = deliver_new_task_brief(
         &cas_dir,
-        "factory-session",
         "worker-1",
         "cas-5890",
         "wake the worker",
         cas_mux::SupervisorCli::Claude,
-        None,
-    )
-    .unwrap();
+    );
 
     tokio::time::timeout(Duration::from_millis(100), notifier.recv())
         .await
@@ -146,7 +156,9 @@ pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
         "[2026-10-15 11:00] 💡 DISCOVERY a later note".to_string(),
     ]
     .join("\n\n");
-    crate::store::open_task_store_cached(&cas_dir).unwrap().add(&task).unwrap();
+    task.assignee = Some("worker-1".into());
+    let tasks = crate::store::open_task_store_cached(&cas_dir).unwrap();
+    tasks.add(&task).unwrap();
 
     let assignment_id = deliver_worker_task_brief(
         &cas_dir,
@@ -174,9 +186,6 @@ pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     worker.metadata.insert("clone_path".into(), temp.path().display().to_string());
     let agents = crate::store::open_agent_store(&cas_dir).unwrap();
     agents.register(&worker).unwrap();
-    task.assignee = Some(worker.name.clone());
-    let tasks = crate::store::open_task_store_cached(&cas_dir).unwrap();
-    tasks.update(&task).unwrap();
     crate::task_assignment::enqueue(&cas_dir, &task).unwrap();
     let mut supervisor = cas_types::Agent::new_with_role("supervisor-id".into(), "supervisor".into(),
         cas_types::AgentRole::Supervisor);
@@ -257,6 +266,7 @@ pub fn spawn_brief_points_at_cited_issue_attachments_cas_ea9c() {
     )
     .unwrap();
     let mut task = cas_types::Task::new("cas-cite2".into(), "Fix uploads".into());
+    task.assignee = Some("worker-1".into());
     task.description = "See https://github.com/acme/widgets/issues/77.".into();
     crate::store::open_task_store_cached(&cas_dir).unwrap().add(&task).unwrap();
 
@@ -1102,18 +1112,52 @@ pub fn registration_preassignment_delivers_the_task_brief() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
 
-    deliver_worker_task_brief(
-        &cas_dir,
-        "factory-session",
-        "cosmic-crow-41",
-        "cas-aee6",
-        "awaiting_merge lifecycle",
-        cas_mux::SupervisorCli::Claude,
-        None,
-    )
-    .unwrap();
+    let tasks = crate::store::open_task_store_cached(&cas_dir).unwrap();
+    let mut task = Task::new("cas-aee6".into(), "awaiting_merge lifecycle".into());
+    task.assignee = Some("cosmic-crow-41".into());
+    tasks.add(&task).unwrap();
+    let deliver = || deliver_worker_task_brief(
+        &cas_dir, "factory-session", "cosmic-crow-41", "cas-aee6",
+        "awaiting_merge lifecycle", cas_mux::SupervisorCli::Claude, None,
+    );
 
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
+    thread_local! {
+        static WRITER: std::cell::Cell<Option<rusqlite::Connection>> = const { std::cell::Cell::new(None) };
+    }
+    let db = cas_dir.join("cas.db");
+    let shared = cas_store::shared_db::shared_connection(&db).unwrap();
+    shared.lock().unwrap().busy_handler(Some(|_| {
+        !cas_store::wait_budget::wait_budget_exhausted()
+            && WRITER.take().is_some_and(|writer| writer.execute_batch("COMMIT").is_ok())
+    })).unwrap();
+    let contended = |budget, owner: &str, status: TaskStatus| {
+        let writer = rusqlite::Connection::open(&db).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let updated = writer.execute(
+            "UPDATE tasks SET assignee=?1, status=?2 WHERE id=?3",
+            rusqlite::params![owner, status.to_string(), task.id],
+        ).unwrap();
+        assert_eq!(updated, 1);
+        WRITER.set(Some(writer));
+        let _budget = cas_store::wait_budget::bound_waits_for(budget);
+        let result = deliver();
+        drop(WRITER.take());
+        result
+    };
+    for budget in [Duration::from_secs(2), Duration::ZERO] {
+        assert!(contended(budget, "other-worker", TaskStatus::Open).is_err());
+        assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some("other-worker"));
+        assert!(queue.peek_all(10).unwrap().is_empty());
+        tasks.update(&task).unwrap();
+    }
+    assert!(contended(Duration::ZERO, "cosmic-crow-41", TaskStatus::InProgress).is_err());
+    assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::InProgress);
+    assert!(queue.peek_all(10).unwrap().is_empty());
+    let id = contended(Duration::ZERO, "cosmic-crow-41", TaskStatus::Open).unwrap();
+    assert_eq!(deliver().unwrap(), id);
+
+    cas_store::shared_db::install_busy_handler(&shared.lock().unwrap()).unwrap();
     let prompts = queue.peek_all(10).unwrap();
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0].target, "cosmic-crow-41");
@@ -1142,16 +1186,13 @@ pub fn spawn_assignment_brief_authorizes_targeted_tests_for_every_harness() {
     for (index, worker_cli) in harnesses.into_iter().enumerate() {
         let worker = format!("worker-{index}");
         let task_id = format!("cas-test-{index}");
-        deliver_worker_task_brief(
+        deliver_new_task_brief(
             &cas_dir,
-            "factory-session",
             &worker,
             &task_id,
             "add targeted regression coverage",
             worker_cli,
-            None,
-        )
-        .unwrap();
+        );
     }
 
     let prompts = crate::store::open_prompt_queue_store(&cas_dir)
@@ -1172,6 +1213,7 @@ pub fn registration_preassignment_brief_includes_demo_statement() {
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
     let mut task = Task::new("cas-demo-brief".to_string(), "demo brief".to_string());
+    task.assignee = Some("demo-worker".into());
     task.demo_statement = "As a reader, I open the page and see the result.".to_string();
     store.add(&task).unwrap();
 
@@ -1204,16 +1246,13 @@ pub fn registration_preassignment_brief_uses_codex_worker_namespace() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
 
-    deliver_worker_task_brief(
+    deliver_new_task_brief(
         &cas_dir,
-        "factory-session",
         "codex-worker",
         "cas-2b0b-namespace",
         "harness-aware assignment",
         cas_mux::SupervisorCli::Codex,
-        None,
-    )
-    .unwrap();
+    );
 
     let prompt = crate::store::open_prompt_queue_store(&cas_dir).unwrap()
         .peek_all(10).unwrap().pop().expect("spawn brief");
@@ -1250,46 +1289,20 @@ pub fn registration_brief_warns_only_for_out_of_contract_artifact_paths() {
     let mut stale = Task::new("cas-stale-path".into(), "stale artifact path".into());
     let stale_output = "/mnt/datacube/staging/proof.json";
     stale.description = format!("Write the receipt to {stale_output}");
-    task_store.add(&stale).unwrap();
     let mut clean = Task::new("cas-clean-path".into(), "clean artifact path".into());
     let clean_output = format!("{}/proof.json", worktree.display());
     clean.description = format!("Write build output to {clean_output}");
-    task_store.add(&clean).unwrap();
     let mut mentioned = Task::new("cas-mentioned-path".into(), "path mentioned only".into());
     let mentioned_path = "/var/lib/cas/cas.db";
     mentioned.description = format!("The database is at {mentioned_path}. A / character may appear in prose; write output in the worktree.");
-    task_store.add(&mentioned).unwrap();
-
-    deliver_worker_task_brief(
-        &cas_dir,
-        "factory-session",
-        "path-worker",
-        "cas-stale-path",
-        "stale artifact path",
-        cas_mux::SupervisorCli::Claude,
-        None,
-    )
-    .unwrap();
-    deliver_worker_task_brief(
-        &cas_dir,
-        "factory-session",
-        "path-worker",
-        "cas-clean-path",
-        "clean artifact path",
-        cas_mux::SupervisorCli::Claude,
-        None,
-    )
-    .unwrap();
-    deliver_worker_task_brief(
-        &cas_dir,
-        "factory-session",
-        "path-worker",
-        "cas-mentioned-path",
-        "path mentioned only",
-        cas_mux::SupervisorCli::Claude,
-        None,
-    )
-    .unwrap();
+    for mut task in [stale, clean, mentioned] {
+        task.assignee = Some(worker.name.clone());
+        task_store.add(&task).unwrap();
+        deliver_worker_task_brief(
+            &cas_dir, "factory-session", &worker.name, &task.id, &task.title,
+            cas_mux::SupervisorCli::Claude, None,
+        ).unwrap();
+    }
 
     let prompts = crate::store::open_prompt_queue_store(&cas_dir)
         .unwrap()
@@ -1349,16 +1362,13 @@ pub fn registration_preassignment_brief_names_node_modules_setup_command() {
         .register(&worker)
         .unwrap();
 
-    deliver_worker_task_brief(
+    deliver_new_task_brief(
         &cas_dir,
-        "factory-session",
         "node-worker",
         "cas-node",
         "Node worktree fixture",
         cas_mux::SupervisorCli::Claude,
-        None,
-    )
-    .unwrap();
+    );
 
     let prompt = crate::store::open_prompt_queue_store(&cas_dir)
         .unwrap()

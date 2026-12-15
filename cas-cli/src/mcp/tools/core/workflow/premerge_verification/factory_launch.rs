@@ -334,7 +334,7 @@ mod handoff_tests {
 
     #[test]
     fn retired_supervisor_dispatch_launches_for_claimed_successor_cas_32c2() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("owner-handoff");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();
@@ -394,7 +394,7 @@ mod handoff_tests {
 
     #[test]
     fn restarted_supervisor_takes_over_errored_questioned_and_running_dispatches_cas_bb5c() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("restart-handoff");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();
@@ -698,7 +698,7 @@ mod tests {
             eprintln!("skipping {exact}: bwrap cannot create a user namespace on this host");
             return;
         }
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         let project = home.join("project");
         std::fs::create_dir_all(&project).unwrap();

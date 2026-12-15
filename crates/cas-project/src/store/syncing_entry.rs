@@ -113,7 +113,7 @@ impl SyncingEntryStore {
     /// On SQLite the merge queues the stored row only while it is still the
     /// revision the merge wrote, so a later write keeps what it queued.
     fn queue_merge(&self, revision: chrono::DateTime<chrono::Utc>, persisted: &Entry) {
-        if !self.inner.entries_in_cas_db() {
+        if !self.inner.entries_in_cas_db() || self.queue.cas_dir() != self.inner.cas_dir() {
             self.queue_upsert(persisted);
             return;
         }

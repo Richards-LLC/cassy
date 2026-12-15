@@ -1,5 +1,6 @@
 use super::{NORMAL_DELIVERY_OBSERVE_WINDOW, NormalDeliveryProbe};
-use crate::mcp::tools::service::agent_search_system::message::wake_attempt_narrative;
+use super::subdir_test_hooks::TEST;
+use crate::ui::factory::daemon::mcp_hooks::Liveness;
 use cas_mux::{InjectOutcome, Pane, PaneKind, Pty, PtyConfig, SupervisorCli};
 use cas_types::{Agent, AgentRole};
 use std::path::{Path, PathBuf};
@@ -263,7 +264,7 @@ async fn gh_1163_executing_long_turn_waits_without_a_nudge_or_relay() {
         crate::ui::factory::director::idle_worker_liveness(daemon.app.cas_dir(), WORKER)
             .unwrap()
             .state,
-        crate::mcp::tools::service::worker_liveness::Liveness::Executing
+        Liveness::Executing
     );
 
     daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
@@ -508,7 +509,7 @@ async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered
     assert_eq!(report.wake_attempt, cas_store::WakeAttempt::Failed);
     assert_eq!(report.wake, cas_store::ObservationStatus::Unobserved);
     assert!(report.wake_attempt_detail.is_some());
-    let narrative = wake_attempt_narrative(report.wake_attempt, report.wake);
+    let narrative = (TEST.wake_attempt_narrative)(report.wake_attempt, report.wake);
     assert!(
         narrative.contains("FAILED wake")
             && narrative.contains("no message-specific turn receipt is recorded")

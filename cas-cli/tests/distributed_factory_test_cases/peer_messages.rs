@@ -203,13 +203,17 @@ async fn daemon_poll(
     poller: &mut cas::cloud::peer_mailbox::PeerMailboxPoller,
     now: std::time::Instant,
 ) -> DeliveryReport {
-    for _ in 0..1000 {
-        if let Some(report) = poller.poll(now).await {
-            return report;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut ticks = tokio::time::interval(std::time::Duration::from_millis(5));
+        loop {
+            ticks.tick().await;
+            if let Some(report) = poller.poll(now) {
+                return report;
+            }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-    }
-    panic!("daemon mailbox duty did not complete");
+    })
+    .await
+    .expect("daemon mailbox duty did not complete")
 }
 
 #[tokio::test]
@@ -252,11 +256,21 @@ async fn cas_13c7_daemon_recovers_when_login_arrives_after_startup() {
     assert!(
         poller
             .poll(start + std::time::Duration::from_secs(4))
-            .await
             .is_none()
     );
     let report = daemon_poll(&mut poller, start + std::time::Duration::from_secs(5)).await;
+    assert!(report.errors.is_empty(), "{report:?}");
     assert_eq!(report.delivered, 1, "{report:?}");
+    // This fixture models the legacy response, which omits wait_supported.
+    let requests = server.received_requests().await.unwrap();
+    let claims: Vec<_> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/api/peer-messages/claim")
+        .collect();
+    let [claim] = claims.as_slice() else {
+        panic!("expected one claim after login");
+    };
+    assert_eq!(claim.body_json::<Value>().unwrap()["wait_ms"], 25_000);
     // pin: a retried peer delivery must retain its original message body.
     assert!(inbox(&b)[0].prompt.ends_with("late login delivery"));
     assert!(mailbox_status_section(&b, Some("factory-b")).contains(": receiving."));

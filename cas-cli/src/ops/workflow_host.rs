@@ -32,4 +32,13 @@ mod load_time_install {
     }
 }
 
-impl cas_workflow::host::WorkflowHost for Host {}
+impl cas_workflow::host::WorkflowHost for Host {
+    fn supervisor_context<'a>(
+        &self,
+        core: &'a dyn std::any::Any,
+    ) -> Option<(&'a std::path::Path, String)> {
+        let core = core.downcast_ref::<crate::mcp::CasCore>()?;
+        let supervisor = core.resolve_live_supervisor_authority().ok()?;
+        Some((&core.cas_root, supervisor.id))
+    }
+}

@@ -203,10 +203,7 @@ pub mod qa_batch {
     pub use cas_workflow::qa_batch::*;
     pub(crate) use crate::cli::qa_ledger::ensure_deferred_close;
 }
-pub mod release_reconcile {
-    pub use cas_workflow::release_reconcile::*;
-    pub use crate::cli::root_workflow_hooks::preview_release;
-}
+pub use cas_workflow::release_reconcile;
 pub(crate) mod review_body;
 pub mod retrieval_eval;
 pub mod retrieval_parity;
@@ -222,7 +219,7 @@ pub use cas_runtime::tracing;
 pub mod ui;
 pub use cas_factory_ops::worktree;
 
-pub use ops::{install_factory_ops_host, install_workflow_host};
+pub use ops::{ensure_hooks_host_installed, install_factory_ops_host, install_workflow_host};
 
 /// Tests that drive `cas_workflow` through this application host.
 #[cfg(test)]

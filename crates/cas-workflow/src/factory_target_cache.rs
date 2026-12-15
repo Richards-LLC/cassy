@@ -607,7 +607,18 @@ pub fn deep_reclaim_target(cas_root: &Path, target: &Path) -> io::Result<TargetC
     Ok(report)
 }
 
-pub fn cleanup_selected_using(
+#[cfg(any(test, feature = "test-support"))]
+pub fn cleanup_with_proc_for_tests(
+    cas_root: &Path,
+    report: &mut TargetCacheReport,
+    policy: TargetCachePolicy,
+    opt_in: Option<&Path>,
+    proc_root: &Path,
+) -> io::Result<()> {
+    cleanup_selected_using(cas_root, report, policy, &[], opt_in, proc_root)
+}
+
+fn cleanup_selected_using(
     cas_root: &Path,
     report: &mut TargetCacheReport,
     policy: TargetCachePolicy,

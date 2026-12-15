@@ -215,7 +215,7 @@ mod retirement {
         fs::create_dir_all(product.parent().unwrap()).unwrap();
         fs::write(&product, b"warm").unwrap();
         fs::write(target.join("selected.log"), b"worker evidence").unwrap();
-        let release = |worker: &Path| retire(&root, worker, &artifacts, None, task, |_, _, _| false, |_, _| Ok(false)).unwrap();
+        let release = |worker: &Path| retire_idle_worker_for_tests(&root, worker, &artifacts, task).unwrap();
 
         let builder = owner::acquire(&root, &worker).unwrap().unwrap();
         assert!(!release(&worker));
@@ -754,23 +754,6 @@ mod unknown_target {
         (temp, cas, target, proc, policy)
     }
 
-    #[cfg(target_os = "linux")]
-    fn cleanup_unknown_fixture(
-        cas: &Path,
-        report: &mut TargetCacheReport,
-        policy: TargetCachePolicy,
-        opt_in: Option<&Path>,
-        proc: &Path,
-    ) {
-        #[cfg(target_os = "linux")]
-        cleanup_selected_using(cas, report, policy, &[], opt_in, proc).unwrap();
-        #[cfg(target_os = "macos")]
-        {
-            let _ = proc;
-            cleanup_selected_with_opt_in(cas, report, policy, &[], opt_in).unwrap();
-        }
-    }
-
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn cas_49b9_exact_unknown_target_opt_in_reclaims_only_quiet_regenerable_subtree() {
@@ -787,7 +770,7 @@ mod unknown_target {
             #[cfg(target_os = "linux")]
             let report = {
                 let mut report = report;
-                cleanup_unknown_fixture(&cas, &mut report, policy, Some(cache), &_proc);
+                cleanup_with_proc_for_tests(&cas, &mut report, policy, Some(cache), &_proc).unwrap();
                 report
             };
             #[cfg(target_os = "macos")]

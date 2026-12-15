@@ -736,7 +736,6 @@ mod tests_b3 {
         );
     }
 
-    /// AC2 (cas-5c0a): WorkerGitStatus is pub(crate) from factory_ops — reuse contract.
     /// Compile-time assertion that the hook owns its checkpoint projection.
     #[test]
     fn worker_git_status_exposes_checkpoint_fields() {

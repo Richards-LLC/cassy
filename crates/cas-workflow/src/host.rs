@@ -47,6 +47,11 @@ pub trait WorkflowHost:
     + crate::worker_lifecycle::WorkerHooks
     + crate::worker_task_queue::QueueHooks
 {
+    /// Authenticate the MCP request core or the core built for a CLI receipt.
+    fn supervisor_context<'a>(
+        &self,
+        core: &'a dyn std::any::Any,
+    ) -> Option<(&'a std::path::Path, String)>;
 }
 
 /// The installed application. Each module's `Application` is this handle;

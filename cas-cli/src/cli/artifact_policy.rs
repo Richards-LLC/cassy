@@ -48,7 +48,7 @@ impl factory_review_scratch::ReviewScratchHooks for Host {
 }
 
 impl factory_worker_check::WorkerCheckHooks for Host {
-    fn cli_core(&self, cas_root: &Path) -> Box<dyn factory_worker_check::SupervisorContext> {
+    fn cli_core(&self, cas_root: &Path) -> Box<dyn std::any::Any> {
         Box::new(crate::mcp::CasCore::for_cli(cas_root.to_path_buf()))
     }
 
@@ -58,12 +58,5 @@ impl factory_worker_check::WorkerCheckHooks for Host {
 
     fn seed_worker_target_from_baseline(&self, cas_root: &Path, repo: &Path) -> anyhow::Result<()> {
         crate::ui::factory::seed_worker_target_from_baseline(cas_root, repo).map(|_| ())
-    }
-}
-
-impl factory_worker_check::SupervisorContext for crate::mcp::CasCore {
-    fn supervisor_context(&self) -> Option<(&Path, String)> {
-        let supervisor = self.resolve_live_supervisor_authority().ok()?;
-        Some((&self.cas_root, supervisor.id))
     }
 }

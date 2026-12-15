@@ -38,7 +38,7 @@ struct Host;
 
 static HOST: Host = Host;
 
-pub(crate) fn ensure_hooks_host_installed() {
+pub fn ensure_hooks_host_installed() {
     integration::install(&HOST);
 }
 

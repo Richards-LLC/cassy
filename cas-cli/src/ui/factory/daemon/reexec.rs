@@ -33,19 +33,7 @@ pub(super) struct Handoff {
     pub(super) app: AppHandoff,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReexecReceipt {
-    pub session: String,
-    pub nonce: String,
-    pub pid: u32,
-    pub old_version: String,
-    pub version: String,
-    pub build: String,
-    pub panes_adopted: usize,
-    pub fallback: bool,
-    pub error: Option<String>,
-    pub at: chrono::DateTime<chrono::Utc>,
-}
+pub use cas_delivery::factory_wire::protocol::ReexecReceipt;
 
 fn running_version() -> String {
     #[cfg(test)]

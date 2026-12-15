@@ -1837,7 +1837,7 @@ fn doctor_verdict_warns_on_failing_or_stalled_relay_cas_a897() {
 async fn cas_9021_drain_waits_for_tick_and_nested_sweep_apply_without_resuming() {
     use std::io::{Read, Write};
     use crate::coordination::binding_intake::{IntakeJournal, IntakeScope};
-    use crate::ui::factory::daemon::runtime::violet_intake::{PauseRequest, RuntimeIdentity};
+    use crate::ui::factory::daemon::runtime::violet_intake::{CurrentRuntimeIdentity, PauseRequest, RuntimeIdentity};
     use crate::ui::factory::protocol::{ClientMessage, DaemonMessage, ProtocolCapability, encode_message};
     fn receive(stream: &mut std::os::unix::net::UnixStream) -> DaemonMessage {
         let mut length = [0; 4]; stream.read_exact(&mut length).unwrap();

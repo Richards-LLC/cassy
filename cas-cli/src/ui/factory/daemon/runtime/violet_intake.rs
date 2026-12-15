@@ -1,37 +1,22 @@
 //! Lifecycle-owned legacy drain. GUI control only queues a durable pause;
 //! unfinished tick/sweep handles are never awaited on the GUI input path.
 use super::violet_activity::{PollReport, SupervisorPresence, SweepRequest};
-use crate::coordination::binding_intake::{IntakeJournal, IntakeScope, IntakeState, PauseRecord};
-use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use crate::coordination::binding_intake::{IntakeJournal, PauseRecord};
+pub use cas_delivery::factory_wire::violet_intake::{
+    DrainAcknowledgement, IntakeReply, PauseRequest, RuntimeIdentity,
+};
+use std::path::Path;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 pub(crate) type TickResult = (PollReport, Vec<SweepRequest>, Option<SupervisorPresence>);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PauseRequest {
-    pub operation_id: Uuid,
-    pub nonce: Uuid,
-    pub canonical_cas_dir: PathBuf,
-    pub factory_session: String,
-    pub scope: IntakeScope,
-    pub expected_generation: u64,
+pub(crate) trait CurrentRuntimeIdentity: Sized {
+    fn current(cas_dir: &Path, factory_session: &str) -> Result<Self, String>;
 }
 
-/// Positive identity evidence, unlike the intentionally tolerant liveness test.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeIdentity {
-    pub canonical_cas_dir: PathBuf,
-    pub factory_session: String,
-    pub pid: u32,
-    pub pid_starttime: u64,
-    pub build: String,
-}
-impl RuntimeIdentity {
-    pub(crate) fn current(cas_dir: &Path, factory_session: &str) -> Result<Self, String> {
+impl CurrentRuntimeIdentity for RuntimeIdentity {
+    fn current(cas_dir: &Path, factory_session: &str) -> Result<Self, String> {
         let pid = std::process::id();
         let identity = Self {
             canonical_cas_dir: cas_dir.canonicalize().map_err(|e| e.to_string())?,
@@ -43,78 +28,6 @@ impl RuntimeIdentity {
         };
         identity.validate()?;
         Ok(identity)
-    }
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.factory_session.is_empty()
-            || self.pid == 0
-            || self.pid_starttime == 0
-            || self.build.len() < 7
-            || !self.build.bytes().all(|b| b.is_ascii_hexdigit())
-            || self.canonical_cas_dir.canonicalize().ok().as_ref() != Some(&self.canonical_cas_dir)
-            || cas_runtime::process_liveness::read_pid_starttime(self.pid) != Some(self.pid_starttime)
-        {
-            return Err("unknown or stale runtime identity; update/restart must be coordinated before reconciliation".into());
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DrainAcknowledgement {
-    pub nonce: Uuid,
-    pub pause: PauseRecord,
-    pub runtime: RuntimeIdentity,
-}
-impl DrainAcknowledgement {
-    /// The caller supplies identity from independently resolved local session
-    /// metadata, never the responding peer's own assertion or PATH version.
-    pub fn verify(
-        &self,
-        request: &PauseRequest,
-        expected: &RuntimeIdentity,
-        capabilities: &[crate::ui::factory::protocol::ProtocolCapability],
-    ) -> Result<(), String> {
-        use crate::ui::factory::protocol::ProtocolCapability;
-        if !capabilities.contains(&ProtocolCapability::BindingIntakeControlV1) {
-            return Err("runtime lacks binding_intake_control_v1; reconciliation refused".into());
-        }
-        expected.validate()?;
-        if &self.runtime != expected
-            || self.nonce != request.nonce
-            || request.nonce.is_nil()
-            || self.pause.operation_id != request.operation_id
-            || self.pause.scope != request.scope
-            || self.pause.generation
-                != request
-                    .expected_generation
-                    .checked_add(1)
-                    .ok_or("generation overflow")?
-            || self.runtime.canonical_cas_dir != request.canonical_cas_dir
-            || self.runtime.factory_session != request.factory_session
-        {
-            return Err("intake drain acknowledgement identity/scope/generation mismatch".into());
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IntakeReply {
-    pub nonce: Uuid,
-    pub state: Option<IntakeState>,
-    pub acknowledgement: Option<DrainAcknowledgement>,
-    pub error: Option<String>,
-}
-impl IntakeReply {
-    pub(crate) fn refused(nonce: Uuid, error: impl Into<String>) -> Self {
-        Self {
-            nonce,
-            state: None,
-            acknowledgement: None,
-            error: Some(error.into()),
-        }
     }
 }
 
@@ -227,6 +140,7 @@ impl IntakeController {
 mod tests {
     use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
     use super::*;
+    use crate::coordination::binding_intake::IntakeScope;
     use crate::ui::factory::{ClientMessage, DaemonMessage};
     use futures_util::{SinkExt, StreamExt};
     #[tokio::test]

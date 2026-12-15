@@ -70,7 +70,7 @@ impl ServerOptions {
                 .cas_root
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string()),
-            token: token.clone().filter(|_| !self.no_auth),
+            token,
             auth_enabled: !self.no_auth,
         };
 
@@ -81,7 +81,7 @@ impl ServerOptions {
         } else {
             println!("Cassy Bridge Server");
             println!("  Base URL: {base_url}");
-            if let Some(ref t) = token {
+            if let Some(ref t) = info.token {
                 println!("  Token:    {t}");
             } else {
                 println!("  Token:    (disabled)");
@@ -92,20 +92,13 @@ impl ServerOptions {
         // banner above still exits quietly if its reader is already gone.
         crate::server_signals::ignore_sigpipe_for_server();
 
-        serve_requests(
-            server,
-            token,
-            self.no_auth,
-            self.cors_allow_origin,
-            self.cas_root,
-        )
+        serve_requests(server, info, self.cors_allow_origin, self.cas_root)
     }
 }
 
 fn serve_requests(
     server: Server,
-    token: Option<String>,
-    no_auth: bool,
+    info: ServeInfo,
     cors: Option<String>,
     fallback_cas_root: Option<std::path::PathBuf>,
 ) -> Result<()> {
@@ -148,7 +141,7 @@ fn serve_requests(
             continue;
         }
 
-        if let Err(code) = require_auth(&req, token.as_deref(), no_auth) {
+        if let Err(code) = require_auth(&req, info.token.as_deref(), !info.auth_enabled) {
             let _ = req.respond(error_response(
                 tiny_http::StatusCode(401),
                 code,

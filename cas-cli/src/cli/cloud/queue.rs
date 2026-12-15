@@ -546,9 +546,9 @@ pub(super) fn execute_conflicts(args: &CloudConflictsArgs, cli: &Cli, cas_root: 
 pub(crate) fn resolve_parked_retarget_conflict(
     cas_root: &Path, queue: &SyncQueue, id: i64, accept_peer: bool,
 ) -> anyhow::Result<()> {
+    use super::pull_hooks::verify_live_parked_source;
     use crate::cloud::syncer::pull::{
         TaskLifecycleConflict, parked_retarget_projection, peer_park_projection,
-        verify_live_parked_source,
     };
 
     authenticated_task_sync_supervisor(cas_root)?;

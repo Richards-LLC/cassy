@@ -761,7 +761,7 @@ mod tests {
 mod round5_tests {
     use super::*;
     use crate::store::init_cas_dir;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use wiremock::matchers::any;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

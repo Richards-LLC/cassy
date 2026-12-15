@@ -8,7 +8,7 @@ use super::scope::{
     pull_wire_id, record_project_warning, render_task_proposal_provenance, take_rendered_provenance,
     task_wire_cloud_project,
 };
-use super::{record_parked_pull_row, revision_reconciliation_required};
+use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required};
 use crate::cloud::syncer::{CloudSyncer, ConflictAction, ConflictResolution, SyncResult, UpsertResult};
 use crate::cloud::{EntityType, PULL_ID_COLLISION};
 use crate::error::CasError;
@@ -169,38 +169,6 @@ pub(super) fn without_apply_clock<T>(
         store.rewind_sync_clock(task_id, after.updated_at, before)?;
     }
     out
-}
-
-/// Proof has its own immutable/monotonic authority. A newer task body must
-/// not discard an owner's review verdict or published bytes on another host.
-pub(super) fn restore_task_proofs(
-    root: Option<&std::path::Path>,
-    store: &dyn TaskStore,
-    remote: &Task,
-    incoming_is_owner: bool,
-    proofs: &[String],
-    qa: &[String],
-) -> Result<(), CasError> {
-    if !incoming_is_owner {
-        return Ok(());
-    }
-    let local = store.get(&remote.id)?;
-    if local.origin_project != remote.origin_project {
-        return Ok(());
-    }
-    for proof in proofs {
-        store.append_trusted_note(&remote.id, proof)?;
-    }
-    if crate::qa_evidence::cited_bundle_path(&local.notes).is_none()
-        && let Some(cited) = crate::qa_evidence::cited_bundle_path(&remote.notes)
-    {
-        store.append_note(&remote.id, &crate::qa_evidence::bundle_citation_note(&cited))?;
-    }
-    if let Some(root) = root {
-        crate::qa_pass::sync::import(root, remote, qa)
-            .map_err(|error| CasError::Other(format!("QA snapshot import failed: {error}")))?;
-    }
-    Ok(())
 }
 
 /// Merge append-only task-note blocks without allowing a whole-row conflict
@@ -384,23 +352,6 @@ pub(crate) fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Ta
     }
     projected.notes = merge_task_notes(&local.notes, &peer.notes);
     Some(projected)
-}
-
-pub(crate) fn verify_live_parked_source(cas_root: &std::path::Path, task: &Task) -> anyhow::Result<()> {
-    let target = task.deliverables.work_target.as_ref().ok_or_else(|| anyhow::anyhow!("No work target"))?;
-    let branch = task.deliverables.parked_branch.as_deref().ok_or_else(|| anyhow::anyhow!("No parked branch"))?;
-    let anchor = task.deliverables.factory_branch_anchor.as_deref().ok_or_else(|| anyhow::anyhow!("No parked commit"))?;
-    let context = crate::mcp::tools::core::task::repo_context::resolve_repo_context(cas_root, target)
-        .map_err(anyhow::Error::msg)?;
-    let git = crate::worktree::GitOperations::new(context.repo_root);
-    let live_tip = if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
-        git.resolve_commit(&format!("refs/heads/{branch}"))
-    } else {
-        git.origin_branch_tip(branch, std::time::Duration::from_secs(10))?
-    };
-    anyhow::ensure!(live_tip.as_deref() == Some(anchor),
-        "The live tip of {branch} does not match parked commit {anchor}");
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -678,6 +629,30 @@ fn append_sync_status_provenance(merged: &mut Task, local: &Task, sync_id: &str,
 }
 
 impl CloudSyncer {
+    /// A newer task body must preserve the owner's review verdict and published
+    /// proof. Restore only when the incoming row owns this local task.
+    pub(super) fn restore_task_proofs(
+        &self,
+        root: Option<&std::path::Path>,
+        store: &dyn TaskStore,
+        remote: &Task,
+        incoming_is_owner: bool,
+        proofs: &TaskProofs,
+    ) -> Result<(), CasError> {
+        if !incoming_is_owner {
+            return Ok(());
+        }
+        let local = store.get(&remote.id)?;
+        if local.origin_project != remote.origin_project {
+            return Ok(());
+        }
+        for proof in &proofs.published {
+            store.append_trusted_note(&remote.id, proof)?;
+        }
+        self.pull_hooks
+            .restore_task_qa(root, store, &local, remote, &proofs.qa_receipts)
+    }
+
     pub(crate) fn pull_task_park(
         &self,
         store: &dyn TaskStore,
@@ -728,14 +703,13 @@ impl CloudSyncer {
             return Ok(Some(task.status));
         }
         let provenance = take_rendered_provenance(&mut task.notes, rendered);
-        let proofs = crate::artifacts::proof::take_published_proof_notes(&mut task.notes, task_id);
-        let qa = crate::qa_pass::sync::take(&mut task.notes, task_id);
+        let proofs = self.pull_hooks.take_task_proofs(&mut task);
         let strategy = team.map(|_| self.config.team_conflict_resolution);
         let outcome = self.upsert_task_with_owner_preference(
             store, task.clone(), true, strategy, &uuid::Uuid::new_v4().to_string(), "merge_task_pull",
         )?;
         without_apply_clock(store, task_id, || {
-            restore_task_proofs(Some(root), store, &task, true, &proofs, &qa)?;
+            self.restore_task_proofs(Some(root), store, &task, true, &proofs)?;
             if matches!(outcome, UpsertResult::Created | UpsertResult::Updated)
                 && let Some(provenance) = provenance.as_deref()
             {
@@ -950,7 +924,9 @@ impl CloudSyncer {
                     return Ok(UpsertResult::Skipped("parked_retarget_local_wins"));
                 }
                 if local.status == TaskStatus::Open
-                    && let Err(error) = verify_live_parked_source(self.queue.cas_dir(), &projected)
+                    && let Err(error) = self
+                        .pull_hooks
+                        .verify_live_parked_source(self.queue.cas_dir(), &projected)
                 {
                     tracing::warn!(task_id = %local.id, %error, "Peer park source could not be confirmed");
                     self.record_task_lifecycle_conflict(&local, &task, "parked_retarget_source_unconfirmed")?;

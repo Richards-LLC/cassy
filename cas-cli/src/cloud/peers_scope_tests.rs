@@ -2,7 +2,7 @@
 //! per-project `peers.same_repo_scope = own` keeps only the caller's own.
 use super::*;
 use crate::config::SameRepoScope;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use chrono::Duration;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};

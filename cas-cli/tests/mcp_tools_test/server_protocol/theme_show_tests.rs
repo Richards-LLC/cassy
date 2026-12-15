@@ -4,11 +4,14 @@ use std::sync::Mutex;
 use wiremock::matchers::{header, method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::*;
-use crate::cloud::CloudConfig;
-use crate::hub::{MachineEventBus, MachineEventKind};
-use crate::test_support::TestEnvGuard;
-use crate::types::AgentRole;
+use cas::cloud::CloudConfig;
+use cas::hub::{self, MachineEventBus, MachineEventKind};
+use cas::mcp::{CasCore, CasService};
+use cas::store::open_agent_store;
+use cas::types::{Agent, AgentRole};
+use crate::test_env_guard::TestEnvGuard;
+use rmcp::handler::server::wrapper::Parameters;
+use serde_json::{Value, json};
 
 const SHOWS: &str = "/api/teams/team-a/shows";
 
@@ -23,11 +26,11 @@ fn machine(env: &TestEnvGuard, endpoint: &str, name: &str) -> CasService {
     .save_to_cas_dir(&root)
     .unwrap();
     let core = CasCore::with_daemon(root, None, None);
-    core.register_agent(name.into(), name.into(), None).unwrap();
-    let agents = core.open_agent_store().unwrap();
-    let mut agent = agents.get(name).unwrap();
-    agent.role = AgentRole::Standard;
-    agents.update(&agent).unwrap();
+    core.set_agent_id_for_testing(name.into());
+    open_agent_store(core.project_path())
+        .unwrap()
+        .register(&Agent::new_with_role(name.into(), name.into(), AgentRole::Standard))
+        .unwrap();
     CasService::new(
         core,
         #[cfg(feature = "mcp-proxy")]
@@ -188,8 +191,8 @@ async fn saved_shows_round_trip_through_the_tool_and_fire_on_the_target_hub() {
 
         let events = MachineEventBus::new(8);
         let mut clients = [events.subscribe(), events.subscribe()];
-        let hub = crate::hub::HubRuntimePaths::for_home(env.home());
-        let _watcher = crate::hub::watch_theme(hub.root(), events.clone()).unwrap();
+        let hub = hub::HubRuntimePaths::for_home(env.home());
+        let _watcher = hub::watch_theme(hub.root(), events.clone()).unwrap();
         let fired = tool(
             &service,
             json!({"action": "play_show", "name": "Finale"}),
@@ -253,7 +256,7 @@ async fn saved_shows_round_trip_through_the_tool_and_fire_on_the_target_hub() {
         ] {
             tool(&service, args, Some("builtin_show")).await;
         }
-        let agents = service.inner.open_agent_store().unwrap();
+        let agents = open_agent_store(service.inner.project_path()).unwrap();
         let mut agent = agents.get("offline-machine").unwrap();
         agent.role = AgentRole::Worker;
         agents.update(&agent).unwrap();

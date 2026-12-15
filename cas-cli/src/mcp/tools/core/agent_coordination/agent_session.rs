@@ -42,7 +42,7 @@ fn public_registration_hints(
 mod tests {
     use super::public_registration_hints;
     use crate::mcp::tools::AgentRegisterRequest;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::types::AgentRole;
     use rmcp::handler::server::wrapper::Parameters;
 

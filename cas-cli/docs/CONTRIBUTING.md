@@ -311,7 +311,7 @@ A section removed from this file is owned by the code and tests below.
 | Source status reactions | `cas-cli/src/coordination/source_reactions.rs`; `cas-cli/src/cli/violet_cmd/mod.rs` |
 | Memory update receipts | `cas-cli/src/mcp/tools/core/memory.rs` |
 | Commander message and terminal permissions | `cas-cli/src/hub/auth.rs`; `crates/cas-store/src/prompt_queue_store/operator_delivery.rs` |
-| First child assignment publishes its epic lane | `cas-cli/src/ops/fleet.rs`; `cas-cli/src/worktree/git/epic_branch.rs` |
+| First child assignment publishes its epic lane | `cas-cli/src/ops/fleet.rs`; `crates/cas-factory-ops/src/worktree/git/epic_branch.rs` |
 | Staffing behind a published release | `cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs`; `cas-cli/tests/factory_mcp_ops_test.rs` |
 | Hand off host operations before staffing | `cas-cli/src/task_assignment.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
 | Explicit peer merge holds | `cas-cli/src/peer_ask_gate.rs`; `cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs` |
@@ -323,7 +323,7 @@ A section removed from this file is owned by the code and tests below.
 | Peer transcript queries | `cas-cli/src/cloud/peer_mailbox/transcript.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
 | Claude factory launch options | `crates/cas-types/src/factory_claude.rs`; `cas-cli/src/worker_sandbox_profile.rs` |
 | Factory launch diagnostics | `cas-cli/src/cli/factory/mod.rs` |
-| Epic lanes shared across hosts | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `cas-cli/src/worktree/git/epic_branch.rs` |
+| Epic lanes shared across hosts | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `crates/cas-factory-ops/src/worktree/git/epic_branch.rs` |
 | Cloud cleanup and rate limits | `cas-cli/src/cloud/shutdown.rs`; `crates/cas-cloud/src/rate_limit.rs` |
 | Project issue repository reads | `crates/cas-runtime/src/config/mod.rs`; `crates/cas-runtime/src/config/mod_tests.rs` |
 | Peer work awareness | `cas-cli/src/cloud/epic_split.rs`; `cas-cli/src/cloud/peers_detail.rs` |

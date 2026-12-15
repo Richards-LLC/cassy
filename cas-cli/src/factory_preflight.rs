@@ -265,13 +265,13 @@ impl Default for DeploymentProvenance {
 }
 
 #[derive(Debug, Clone)]
-struct RepositoryFacts {
-    selector: String,
-    target_branch: String,
+pub(crate) struct RepositoryFacts {
+    pub(crate) selector: String,
+    pub(crate) target_branch: String,
 }
 
 #[derive(Debug, Clone, Copy)]
-enum RepositoryFailure {
+pub(crate) enum RepositoryFailure {
     Missing(&'static str),
     Wrong,
     Ambiguous,
@@ -297,7 +297,9 @@ struct ProxyFacts {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProxyEvidenceFailure {
+pub(crate) enum ProxyEvidenceFailure {
+    #[cfg(feature = "mcp-proxy")]
+    ConfigInvalid,
     Missing,
     Invalid,
     Stale,
@@ -336,6 +338,30 @@ enum VersionProbe {
     TimedOut,
 }
 
+pub(crate) struct Application;
+
+pub(crate) trait FactoryPreflightHooks {
+    fn repo_probe(
+        &self,
+        deadline: Deadline,
+        timeout: Duration,
+        limit: usize,
+    ) -> impl RepositoryProbe;
+    fn compiled_cas_tool_names(&self) -> Vec<String>;
+    #[cfg(feature = "mcp-proxy")]
+    fn proxy_snapshot(&self, cas_root: &Path) -> Result<ProxySnapshotInput, ProxyEvidenceFailure>;
+}
+
+/// One probe shares the collection deadline across provenance and checkout resolution.
+pub(crate) trait RepositoryProbe {
+    fn git_output(&self, root: &Path, args: &[&str]) -> Result<String, BoundedCommandError>;
+    fn collect_repository_facts(
+        &self,
+        project_root: &Path,
+        cas_root: &Path,
+    ) -> Result<RepositoryFacts, RepositoryFailure>;
+}
+
 /// Collect one bounded report. `live_proxy` must be an already-collected
 /// in-memory snapshot; this function never connects an upstream.
 pub fn collect_factory_preflight(
@@ -344,6 +370,22 @@ pub fn collect_factory_preflight(
     observed_via_mcp: bool,
     live_proxy: Option<ProxySnapshotInput>,
 ) -> FactoryPreflightReport {
+    collect_factory_preflight_with_hooks(
+        invocation_root,
+        cas_root,
+        observed_via_mcp,
+        live_proxy,
+        &Application,
+    )
+}
+
+pub(crate) fn collect_factory_preflight_with_hooks(
+    invocation_root: &Path,
+    cas_root: &Path,
+    observed_via_mcp: bool,
+    live_proxy: Option<ProxySnapshotInput>,
+    hooks: &impl FactoryPreflightHooks,
+) -> FactoryPreflightReport {
     let started = Instant::now();
     let deadline = Deadline::after(COLLECTION_BUDGET);
     // `cas_root` is resolved by the CLI/MCP boundary and is authoritative for
@@ -351,23 +393,19 @@ pub fn collect_factory_preflight(
     // repo-binding check, so an explicit --cas-root for another checkout fails
     // closed instead of normalizing the mismatch away.
     let project_root = cas_root.parent().unwrap_or(invocation_root);
-    let repo_probe = crate::mcp::tools::core::task::repo_context::BoundedRepoProbe::new(
-        deadline,
-        GIT_PROBE_TIMEOUT,
-        KNOWN_REPO_LIMIT,
-    );
+    let repo_probe = hooks.repo_probe(deadline, GIT_PROBE_TIMEOUT, KNOWN_REPO_LIMIT);
     let default_versions = probe_default_harness_versions(deadline);
     let receipts = harness_conformance_receipts().unwrap_or_default();
     let facts = PreflightFacts {
         binary: collect_binary_facts(project_root, &repo_probe, deadline),
-        repository: collect_repository_facts(invocation_root, cas_root, &repo_probe),
+        repository: repo_probe.collect_repository_facts(invocation_root, cas_root),
         mcp: McpFacts {
             cas_initialized: cas_root.is_dir(),
             configured: cas_mcp_is_configured(project_root),
             observed: observed_via_mcp,
-            tools: compiled_cas_tool_names(),
+            tools: hooks.compiled_cas_tool_names(),
         },
-        proxy: collect_proxy_facts(cas_root, live_proxy),
+        proxy: collect_proxy_facts(cas_root, live_proxy, hooks),
         capability_snapshot: collect_capability_snapshot(&default_versions, &receipts, deadline),
         receipts,
         default_versions,
@@ -660,7 +698,7 @@ fn shas_compatible(left: &str, right: &str) -> bool {
     valid_sha(left) && valid_sha(right) && (left.starts_with(right) || right.starts_with(left))
 }
 
-fn classify_repository(
+pub(crate) fn classify_repository(
     facts: Result<RepositoryFacts, RepositoryFailure>,
     findings: &mut Vec<PreflightFinding>,
 ) -> RepositoryPreflight {
@@ -1318,11 +1356,9 @@ fn harness_name(harness: Harness) -> &'static str {
 
 fn collect_binary_facts(
     project_root: &Path,
-    probe: &crate::mcp::tools::core::task::repo_context::BoundedRepoProbe,
+    probe: &impl RepositoryProbe,
     deadline: Deadline,
 ) -> BinaryFacts {
-    use crate::mcp::tools::core::task::repo_context::BoundedRepoError;
-
     let configured_raw = std::env::var("CAS_EXPECTED_DEPLOYMENT_SHA").ok();
     let configured_sha = configured_raw
         .as_deref()
@@ -1334,8 +1370,8 @@ fn collect_binary_facts(
         .or_else(|| is_cas_source_checkout(project_root).then(|| project_root.to_path_buf()));
     let source_result = source_root
         .as_deref()
-        .map(|root| probe.output(root, &["rev-parse", "HEAD"]));
-    let source_probe_timed_out = matches!(&source_result, Some(Err(BoundedRepoError::TimedOut)));
+        .map(|root| probe.git_output(root, &["rev-parse", "HEAD"]));
+    let source_probe_timed_out = matches!(&source_result, Some(Err(BoundedCommandError::TimedOut)));
     let source_sha = source_result
         .and_then(Result::ok)
         .filter(|sha| valid_sha(sha));
@@ -1377,16 +1413,15 @@ fn probe_deployment_provenance(
     source: &str,
     running: &str,
     version: &str,
-    probe: &crate::mcp::tools::core::task::repo_context::BoundedRepoProbe,
+    probe: &impl RepositoryProbe,
     deadline: Deadline,
 ) -> DeploymentProvenance {
-    use crate::mcp::tools::core::task::repo_context::BoundedRepoError;
-    let collect = || -> Result<DeploymentProvenance, BoundedRepoError> {
-        let running = probe.output(
+    let collect = || -> Result<DeploymentProvenance, BoundedCommandError> {
+        let running = probe.git_output(
             root,
             &["rev-parse", "--verify", &format!("{running}^{{commit}}")],
         )?;
-        let common = probe.output(root, &["merge-base", source, &running])?;
+        let common = probe.git_output(root, &["merge-base", source, &running])?;
         if common == source {
             return Ok(DeploymentProvenance {
                 relation: DeploymentRelation::Ahead,
@@ -1399,7 +1434,7 @@ fn probe_deployment_provenance(
                 released: false,
             });
         }
-        let released = match probe.output(
+        let released = match probe.git_output(
             root,
             &[
                 "rev-parse",
@@ -1408,7 +1443,7 @@ fn probe_deployment_provenance(
             ],
         ) {
             Ok(tag) => tag == running,
-            Err(BoundedRepoError::TimedOut) => return Err(BoundedRepoError::TimedOut),
+            Err(BoundedCommandError::TimedOut) => return Err(BoundedCommandError::TimedOut),
             Err(_) => false,
         };
         // Exclude known non-runtime documentation only. Some docs (for example
@@ -1434,20 +1469,16 @@ fn probe_deployment_provenance(
             ]),
             deadline,
             GIT_PROBE_TIMEOUT,
-        )
-        .map_err(|error| match error {
-            BoundedCommandError::TimedOut => BoundedRepoError::TimedOut,
-            BoundedCommandError::Io => BoundedRepoError::Unavailable,
-        })?;
+        )?;
         let relation = match output.status.code() {
             Some(0) => DeploymentRelation::DivergedDocumentation,
             Some(1) => DeploymentRelation::DivergedRuntime,
-            _ => return Err(BoundedRepoError::Unavailable),
+            _ => return Err(BoundedCommandError::Io),
         };
         Ok(DeploymentProvenance { relation, released })
     };
     collect().unwrap_or_else(|error| DeploymentProvenance {
-        relation: if matches!(error, BoundedRepoError::TimedOut) {
+        relation: if matches!(error, BoundedCommandError::TimedOut) {
             DeploymentRelation::TimedOut
         } else {
             DeploymentRelation::Unavailable
@@ -1464,69 +1495,6 @@ fn is_cas_source_checkout(path: &Path) -> bool {
     std::fs::read_to_string(path.join("cas-cli/Cargo.toml"))
         .ok()
         .is_some_and(|manifest| manifest.lines().any(|line| line.trim() == "name = \"cas\""))
-}
-
-fn collect_repository_facts(
-    project_root: &Path,
-    cas_root: &Path,
-    probe: &crate::mcp::tools::core::task::repo_context::BoundedRepoProbe,
-) -> Result<RepositoryFacts, RepositoryFailure> {
-    use crate::mcp::tools::core::task::repo_context::BoundedRepoError;
-    use cas_types::WorkTarget;
-
-    let map_error = |error, input| match error {
-        BoundedRepoError::TimedOut => RepositoryFailure::TimedOut,
-        BoundedRepoError::CandidateLimit => RepositoryFailure::CandidateLimit,
-        BoundedRepoError::Unavailable => RepositoryFailure::Missing(input),
-        BoundedRepoError::Ambiguous => RepositoryFailure::Ambiguous,
-        BoundedRepoError::StaleBinding => RepositoryFailure::StaleBinding,
-    };
-    let branch = probe
-        .output(project_root, &["symbolic-ref", "--short", "HEAD"])
-        .map_err(|error| map_error(error, "Active Git branch could not be resolved; detached HEAD needs a named branch."))?;
-    if branch.is_empty() {
-        return Err(RepositoryFailure::Missing("Active Git branch is empty; select the intended branch."));
-    }
-    let active = crate::mcp::tools::core::task::repo_context::resolve_path_context_bounded(
-        project_root,
-        &branch,
-        probe,
-    )
-    .map_err(|error| map_error(error, "Active checkout identity could not be resolved from its canonical project ID or origin remote."))?;
-    let cas_project = cas_root.parent().unwrap_or(cas_root);
-    let configured = crate::mcp::tools::core::task::repo_context::resolve_path_context_bounded(
-        cas_project,
-        &branch,
-        probe,
-    )
-    .map_err(|error| map_error(error, "Cassy project identity could not be resolved from its canonical project ID or origin remote."))?;
-    if active.repo_selector != configured.repo_selector || active.repo_root != configured.repo_root
-    {
-        return Err(RepositoryFailure::Wrong);
-    }
-    let target = WorkTarget {
-        repo_selector: active.repo_selector.clone(),
-        target_branch: branch.clone(),
-    };
-    match crate::mcp::tools::core::task::repo_context::resolve_repo_context_bounded(
-        cas_root, &target, probe,
-    ) {
-        Ok(context)
-            if context.repo_selector == active.repo_selector
-                && context.repo_root == active.repo_root =>
-        {
-            Ok(RepositoryFacts {
-                selector: context.repo_selector,
-                target_branch: branch,
-            })
-        }
-        Ok(_) => Err(RepositoryFailure::Wrong),
-        Err(BoundedRepoError::TimedOut) => Err(RepositoryFailure::TimedOut),
-        Err(BoundedRepoError::CandidateLimit) => Err(RepositoryFailure::CandidateLimit),
-        Err(BoundedRepoError::Ambiguous) => Err(RepositoryFailure::Ambiguous),
-        Err(BoundedRepoError::StaleBinding) => Err(RepositoryFailure::StaleBinding),
-        Err(BoundedRepoError::Unavailable) => Err(RepositoryFailure::Wrong),
-    }
 }
 
 fn cas_mcp_is_configured(project_root: &Path) -> bool {
@@ -1551,11 +1519,11 @@ fn cas_mcp_is_configured(project_root: &Path) -> bool {
     command_ok && serve_arg
 }
 
-fn compiled_cas_tool_names() -> Vec<String> {
-    crate::mcp::CasService::registered_tool_names_for_build()
-}
-
-fn collect_proxy_facts(cas_root: &Path, live: Option<ProxySnapshotInput>) -> ProxyFacts {
+fn collect_proxy_facts(
+    cas_root: &Path,
+    live: Option<ProxySnapshotInput>,
+    hooks: &impl FactoryPreflightHooks,
+) -> ProxyFacts {
     #[cfg(feature = "mcp-proxy")]
     {
         let proxy_path = cas_root.join("proxy.toml");
@@ -1566,26 +1534,17 @@ fn collect_proxy_facts(cas_root: &Path, live: Option<ProxySnapshotInput>) -> Pro
             Ok(config) => (config.servers.len(), false),
             Err(_) => (0, true),
         };
-        let (snapshot, evidence_failure) = match crate::mcp::read_proxy_snapshot_cache(cas_root) {
-            Ok(snapshot) => (Some(snapshot.health.into()), None),
-            Err(error) => {
-                use crate::mcp::ProxySnapshotReadErrorKind as Kind;
-                let failure = match error.kind {
-                    Kind::Missing => ProxyEvidenceFailure::Missing,
-                    Kind::Invalid => ProxyEvidenceFailure::Invalid,
-                    Kind::ConfigInvalid => {
-                        return ProxyFacts {
-                            configured,
-                            invalid_config: true,
-                            snapshot: None,
-                            evidence_failure: Some(ProxyEvidenceFailure::Invalid),
-                        };
-                    }
-                    Kind::ConfigMismatch => ProxyEvidenceFailure::Stale,
-                    Kind::Unavailable => ProxyEvidenceFailure::Unavailable,
+        let (snapshot, evidence_failure) = match hooks.proxy_snapshot(cas_root) {
+            Ok(snapshot) => (Some(snapshot), None),
+            Err(ProxyEvidenceFailure::ConfigInvalid) => {
+                return ProxyFacts {
+                    configured,
+                    invalid_config: true,
+                    snapshot: None,
+                    evidence_failure: Some(ProxyEvidenceFailure::Invalid),
                 };
-                (None, Some(failure))
             }
+            Err(failure) => (None, Some(failure)),
         };
         ProxyFacts {
             configured,
@@ -1596,7 +1555,7 @@ fn collect_proxy_facts(cas_root: &Path, live: Option<ProxySnapshotInput>) -> Pro
     }
     #[cfg(not(feature = "mcp-proxy"))]
     {
-        let _ = (cas_root, live);
+        let _ = (cas_root, live, hooks);
         ProxyFacts {
             configured: 0,
             invalid_config: false,
@@ -1811,4 +1770,4 @@ fn state_label(state: ComponentState) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

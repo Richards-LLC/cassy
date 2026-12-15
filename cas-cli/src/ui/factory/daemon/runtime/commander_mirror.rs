@@ -3,7 +3,7 @@
 //! completions reach Commander even without a Claude Stop hook.
 
 use crate::ui::factory::daemon::mcp_hooks::MCP;
-use crate::ui::factory::daemon::HOOKS;
+use crate::ui::factory::daemon::hooks;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -515,7 +515,7 @@ pub(super) fn scan_supervisor_replies(
             let terminal_question = turn.prompt.as_deref()
                 // cas-8737: harness envelopes are never operator questions,
                 // and skipping them keeps the per-poll lookups to real ones.
-                .filter(|prompt| !(HOOKS.is_harness_prompt)(prompt))
+                .filter(|prompt| !hooks().is_harness_prompt(prompt))
                 .and_then(|prompt| {
                     queue
                         .terminal_operator_turn_near(
@@ -551,7 +551,7 @@ pub(super) fn scan_supervisor_replies(
                         .and_then(cas_store::QueueOrigin::verified_device_id)
                 })
                 .unwrap_or("*");
-            let text = bounded_reply(&(HOOKS.redact_secrets)(turn.text));
+            let text = bounded_reply(&hooks().redact_secrets(turn.text));
             if text.is_empty()
                 || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
                 continue;

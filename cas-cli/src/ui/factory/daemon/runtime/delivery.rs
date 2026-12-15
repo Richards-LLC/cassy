@@ -17,7 +17,7 @@
 //! decision so it can no longer drift per call site.
 
 use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_SOURCE_PREFIX, MCP};
-use crate::ui::factory::{DaemonHost, MessageAttribution};
+use crate::ui::factory::MessageAttribution;
 use cas_mux::{InjectOutcome, SupervisorCli};
 use cas_store::{PromptQueueStore, WakeAttempt};
 use std::path::Path;
@@ -897,11 +897,20 @@ pub(super) fn commander_control_from_message(
     }
 }
 
-pub(crate) trait DeliveryHost {
-    type ReplyQueuedAskUnconfirmed: std::fmt::Debug + std::fmt::Display + Send + Sync + 'static;
+static HOST: std::sync::OnceLock<&'static dyn DeliveryHost> = std::sync::OnceLock::new();
 
+pub(crate) fn install(host: &'static dyn DeliveryHost) {
+    let _ = HOST.set(host);
+}
+
+pub(crate) fn delivery_host() -> &'static dyn DeliveryHost {
+    *HOST.get().expect("Cassy delivery host is not installed")
+}
+
+pub(crate) trait DeliveryHost: Send + Sync {
     #[allow(clippy::too_many_arguments)]
     fn enqueue_commander_message_with_client_ref(
+        &self,
         cas_dir: &Path,
         factory_session: &str,
         target: &str,
@@ -913,17 +922,27 @@ pub(crate) trait DeliveryHost {
         attribution: &MessageAttribution,
     ) -> anyhow::Result<cas_store::EnqueueOutcome>;
 
-    fn operator_stamp(attribution: &MessageAttribution) -> cas_store::OperatorStamp;
+    fn operator_stamp(&self, attribution: &MessageAttribution) -> cas_store::OperatorStamp;
 
+    /// Whether `error` carries the marker of a reply whose row is queued but
+    /// whose ask is unconfirmed.
+    fn is_reply_queued_ask_unconfirmed(&self, error: &anyhow::Error) -> bool;
+
+    /// `cause` with the reply-queued marker taken from `marked` as its context.
     #[cfg(test)]
-    type BridgeStatus;
+    fn with_reply_queued_marker(
+        &self,
+        marked: anyhow::Error,
+        cause: anyhow::Error,
+    ) -> Option<anyhow::Error>;
 
     #[cfg(test)]
     fn build_bridge_status(
+        &self,
         session: &crate::ui::factory::SessionInfo,
         cas_dir: &Path,
         activity_limit: usize,
-    ) -> anyhow::Result<Self::BridgeStatus>;
+    ) -> anyhow::Result<serde_json::Value>;
 }
 
 #[cfg(test)]
@@ -938,13 +957,13 @@ pub(super) fn enqueue_commander_message(
     in_reply_to: Option<i64>,
     attribution: &MessageAttribution,
 ) -> anyhow::Result<cas_store::EnqueueOutcome> {
-    DaemonHost::enqueue_commander_message_with_client_ref(
+    delivery_host().enqueue_commander_message_with_client_ref(
         cas_dir, factory_session, target, text, summary, urgent, in_reply_to, None, attribution,
     )
 }
 
 pub(super) fn operator_stamp(attribution: &MessageAttribution) -> cas_store::OperatorStamp {
-    DaemonHost::operator_stamp(attribution)
+    delivery_host().operator_stamp(attribution)
 }
 
 /// cas-c73d (GH #177): which Claude config dir does this worker's harness run
@@ -989,9 +1008,7 @@ pub(crate) fn recipient_config_dir(spec: &cas_mux::WorkerSpec) -> Option<String>
 /// Retrying it cannot queue it twice: nothing was written. A reply whose row
 /// is queued but whose ask is unconfirmed is not one.
 pub(super) fn lost_store_to_contention(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<<DaemonHost as DeliveryHost>::ReplyQueuedAskUnconfirmed>()
-        .is_none()
+    !delivery_host().is_reply_queued_ask_unconfirmed(error)
         && error.chain().any(|cause| {
             let sqlite = match cause.downcast_ref::<cas_store::StoreError>() {
                 Some(cas_store::StoreError::Database(sqlite)) => Some(sqlite),
@@ -1216,7 +1233,7 @@ impl FactoryDaemon {
         client_ref: Option<&str>,
         attribution: &crate::ui::factory::protocol::MessageAttribution,
     ) -> anyhow::Result<cas_store::EnqueueOutcome> {
-        let outcome = DaemonHost::enqueue_commander_message_with_client_ref(
+        let outcome = delivery_host().enqueue_commander_message_with_client_ref(
             self.app.cas_dir(),
             &self.session_name,
             target,
@@ -2194,9 +2211,7 @@ fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
     assert!(
         queue.queued_prompt(ask_id).unwrap().unwrap().acked_at.is_none()
     );
-    let marker = error
-        .downcast::<<DaemonHost as DeliveryHost>::ReplyQueuedAskUnconfirmed>()
-        .unwrap();
+    assert!(delivery_host().is_reply_queued_ask_unconfirmed(&error));
 
     // Exercise the same retry predicate with contention both before and after
     // a durable enqueue. The marker must take precedence over a busy cause.
@@ -2205,5 +2220,6 @@ fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
         None,
     ));
     assert!(lost_store_to_contention(&busy));
-    assert!(!lost_store_to_contention(&busy.context(marker)));
+    let marked = delivery_host().with_reply_queued_marker(error, busy).unwrap();
+    assert!(!lost_store_to_contention(&marked));
 }

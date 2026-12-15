@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 
-use super::{SERVICES, git_is_ancestor, last_close_rejection_reason};
+use super::{services, git_is_ancestor, last_close_rejection_reason};
 use crate::ui::factory::director::{
     DeliveryHold, DirectorData, DirectorStores, MergedCloseBlockedTask, TaskSummary,
     blocker_note_after_park, hold_decision_after_park, merge_target_for_task, task_delivery_ref,
@@ -384,7 +384,7 @@ impl CiStatusRequest {
         }
         let target = facts.target.clone().unwrap_or_else(|| "main".to_string());
         // The lock is not held across git and gh.
-        let pending = (SERVICES.ci_pending)(&facts.cas_dir, branch, &target, &self.repo_root);
+        let pending = services().ci_pending(&facts.cas_dir, branch, &target, &self.repo_root);
         if let Ok(mut cache) = self.lane_ci_pending.lock() {
             cache.insert(key, (std::time::Instant::now(), pending));
         }
@@ -419,7 +419,7 @@ impl CiStatusRequest {
         }).collect();
         let key = serde_json::to_string(&(&self.repo_root, &record.id, facts.inputs(), &tips)).ok()?;
         let merged = cached_containment(&self.containment, key, || {
-            let merged = (SERVICES.delivery_merged)(record, target_branch, repo_root);
+            let merged = services().delivery_merged(record, target_branch, repo_root);
             // Never store a verdict under tips that moved during its proof.
             if tips.iter().any(|(branch, tip)| resolve(branch) != *tip) {
                 return None;

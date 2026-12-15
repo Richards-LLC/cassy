@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use super::jobs::{Criticality, JobSpec, Lane};
 use super::prompt_queue_jobs::{ExternalOutcome, QueueJobs};
-use crate::ui::factory::daemon::HOOKS;
+use crate::ui::factory::daemon::hooks;
 use crate::ui::factory::{
     DaemonMessage, WORK_EVENT_PAGE_SIZE, WORK_EVENT_SCHEMA_VERSION, WorkChangedFile,
     WorkChangedFiles, WorkEvent, WorkEventKind, WorkLifecycle, WorkLineCounts, WorkReasoning, WorkTool,
@@ -55,7 +55,7 @@ const JOB_BUDGET: Duration = Duration::from_secs(2);
 /// and PEM blocks by line, then secret-shaped tokens by word.
 pub(crate) fn redact(text: &str) -> String {
     let lines = crate::ai_enrichment::redact_string(text);
-    (HOOKS.redact_secrets)(lines)
+    hooks().redact_secrets(lines)
 }
 
 fn bounded(text: &str, limit: usize) -> (String, bool) {

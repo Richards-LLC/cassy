@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::ui::factory::daemon::HOOKS;
+use crate::ui::factory::daemon::hooks;
 use super::jobs::{Criticality, JobSpec, Lane, Submitted};
 use super::prompt_queue_jobs::{ExternalOutcome, QueueJobs};
 use super::queue_and_events::append_spawn_audit;
@@ -838,7 +838,7 @@ fn read_wake_inputs(
     };
     let mut observations = HashMap::new();
     for name in recipients {
-        let Some(agent) = (HOOKS.preferred_worker_registration)(&agents, name) else {
+        let Some(agent) = hooks().preferred_worker_registration(&agents, name) else {
             observations.insert(
                 name.clone(),
                 RecipientInputs {
@@ -879,7 +879,7 @@ fn read_wake_inputs(
             .as_ref()
             .map(|path| {
                 ToolCallEvidence::from_transcript(
-                    (HOOKS.transcript_has_in_flight_tool_call)(path, cli),
+                    hooks().transcript_has_in_flight_tool_call(path, cli),
                 )
             })
             .unwrap_or(ToolCallEvidence::Unknown);

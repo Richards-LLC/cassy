@@ -41,7 +41,7 @@ use super::delivery_wakes::{
     SILENCE_FOR_IDLE_RECIPIENT_WAKE,
 };
 use super::queue_selection::{batch_member_body, worker_recipient_shut_down};
-use crate::ui::factory::daemon::{FactoryDaemon, HOOKS, PendingSpawn};
+use crate::ui::factory::daemon::{FactoryDaemon, hooks, PendingSpawn};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -884,7 +884,7 @@ impl FactoryDaemon {
             // was queued at spawn but reaches the worker after a supervisor
             // reply must read as old spawn boilerplate, not a fresh reassignment.
             let supervisor_label = (target == "supervisor" || target == self.app.supervisor_name())
-                .then(|| (HOOKS.inbox_label)(&queued, &supervisor_senders, &supervisor_aliases));
+                .then(|| hooks().inbox_label(&queued, &supervisor_senders, &supervisor_aliases));
             prompt_with_instructions = format!(
                 "{}\n{}{}\n{}",
                 (MCP.first_message_provenance)(

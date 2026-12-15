@@ -21,7 +21,7 @@ pub fn daemonize(config: DaemonConfig) -> anyhow::Result<()> {
     let log_file = open_log_file_append(&log_path)?;
     let child = spawn_daemon_process(cmd, log_file)?;
 
-    (super::HOOKS.supervise_spawned_daemon)(&config.session_name, child);
+    super::hooks().supervise_spawned_daemon(&config.session_name, child);
 
     Ok(())
 }
@@ -673,15 +673,13 @@ mod tests {
     /// yields the specs the parent resolved.
     #[test]
     fn subprocess_relaunch_carries_resolved_specs_cas_a5c0() {
-        use super::super::runtime::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
-        use clap::Parser;
-        type Cli = <DaemonLifecycleHost as DaemonLifecycleTestHooks>::Cli;
+        use super::super::runtime::lifecycle::lifecycle_test_hooks;
         let config = relaunch_config();
         let args = daemon_relaunch_args(&config);
 
         let mut argv: Vec<std::ffi::OsString> = vec!["cas".into()];
         argv.extend(args.iter().cloned());
-        Cli::try_parse_from(argv).expect("relaunch arguments parse as `cas factory daemon`");
+        lifecycle_test_hooks().parse_cli(argv).expect("relaunch arguments parse as `cas factory daemon`");
 
         assert_eq!(flag_values(&args, "--worker-host"), ["cas-owner-train"]);
         let worker_jsons = flag_values(&args, "--worker-spec-json");

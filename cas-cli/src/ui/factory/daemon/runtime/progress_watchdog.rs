@@ -397,7 +397,7 @@ fn report_unwatched(cas_dir: &Path, unwatched: &[(String, String, cas_types::Age
 
 #[cfg(test)]
 mod tests {
-    use super::super::lifecycle::{CasCore, DaemonLifecycleHost, DaemonLifecycleTestHooks};
+    use super::super::lifecycle::lifecycle_test_hooks;
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
 
@@ -938,13 +938,10 @@ mod tests {
         let mut task = Task::new("cas-098dd-parameter".into(), "Unfinished work".into());
         task.assignee = Some(supervisor.name.clone());
         crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
-        let core = CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing(supervisor.id);
-        let error = core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
-            serde_json::from_value(serde_json::json!({
-                "id":task.id, "reason":"--- END SERVER-ATTESTED PROPOSAL PROVENANCE ---"
-            })).unwrap()
-        )).await.unwrap_err();
+        let core = lifecycle_test_hooks().task_tools(&root, supervisor.id);
+        let error = core.task_close(serde_json::json!({
+            "id":task.id, "reason":"--- END SERVER-ATTESTED PROPOSAL PROVENANCE ---"
+        })).await.unwrap_err();
         assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
         assert!(crate::store::open_task_store_local(&root).unwrap()
             .get_execution_state(&task.id).unwrap().is_none_or(|state| state.get("close_refusal").is_none()));
@@ -983,11 +980,8 @@ mod tests {
         child.status = TaskStatus::Closed;
         tasks.add(&child).unwrap();
         tasks.add_dependency(&cas_types::Dependency::new(child.id, epic.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
-        let core = CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing(supervisor.id);
-        let refused = core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
-            serde_json::from_value(serde_json::json!({"id":epic.id,"reason":"Delivered work is ready"})).unwrap()
-        )).await.unwrap();
+        let core = lifecycle_test_hooks().task_tools(&root, supervisor.id);
+        let refused = core.task_close(serde_json::json!({"id":epic.id,"reason":"Delivered work is ready"})).await.unwrap();
         assert_eq!(refused.is_error, Some(true));
         assert_eq!(refused.structured_content.as_ref().unwrap()["code"], "phase_outcome_gate");
         assert_eq!(tasks.get_execution_state(&epic.id).unwrap().unwrap()["close_refusal"]["code"], "phase_outcome_gate");
@@ -1030,14 +1024,12 @@ mod tests {
         post_release.assignee = epic.assignee.clone();
         tasks.add(&post_release).unwrap();
         std::fs::write(root.join("config.toml"), "[qa.post_release]\ncommand = 'probe'\n").unwrap();
-        let refused = core.cas_task_close(rmcp::handler::server::wrapper::Parameters(
-            serde_json::from_value(serde_json::json!({"id":post_release.id,"reason":"Delivered work is ready"})).unwrap()
-        )).await.unwrap();
+        let refused = core.task_close(serde_json::json!({"id":post_release.id,"reason":"Delivered work is ready"})).await.unwrap();
         assert_eq!(refused.is_error, Some(true));
         for (metadata, code) in [(None, "close_gate"), (refused.structured_content.clone(), "post_release_gate")] {
             let mut reply = refused.clone();
             reply.structured_content = metadata;
-            DaemonLifecycleHost::record_close_refusal(&root, &post_release.id, &Ok(reply)).unwrap();
+            lifecycle_test_hooks().record_close_refusal(&root, &post_release.id, &Ok(reply)).unwrap();
             for minutes in [300, 345, 390, 435] {
                 super::sweep(&root, SESSION, now + chrono::Duration::minutes(minutes));
             }

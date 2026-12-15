@@ -8,7 +8,7 @@ use crate::store::supervisor_commands as durable;
 use crate::ui::factory::{MessageAttribution, DaemonMessage};
 use crate::ui::factory::model_catalog::{ModelOption, model_list};
 use crate::ui::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed, ShellInput, SupervisorCommandEntry, SupervisorCommandRequest as Request};
-use crate::ui::factory::daemon::{FactoryDaemon, HOOKS};
+use crate::ui::factory::daemon::{FactoryDaemon, hooks};
 use crate::ui::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
 mod reload_menu;
 use reload_menu::{End, Menu, Move, Seen, Stage};
@@ -1367,7 +1367,7 @@ impl FactoryDaemon {
                     record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
                 }
             } else if record.receipt.command == Command::Usage && record.last_key.is_none()
-                && let Some(reading) = dirs::home_dir().and_then(|home| (HOOKS.record_grok_usage)(&home, &current, chrono::Local::now())) {
+                && let Some(reading) = dirs::home_dir().and_then(|home| hooks().record_grok_usage(&home, &current, chrono::Local::now())) {
                 // Grok prints plan usage nowhere else: the panel is read, then closed here.
                 pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::KeyStream).await?;
                 record.before = current;
@@ -1433,7 +1433,7 @@ impl FactoryDaemon {
 
 #[cfg(test)]
 mod tests {
-    use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
+    use super::super::lifecycle::lifecycle_test_hooks;
     use super::*;
 
     #[test]
@@ -1809,7 +1809,7 @@ mod tests {
         let home = dirs::home_dir().unwrap();
         let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join(".grok/.cas-grok-usage.json")).unwrap()).unwrap();
         assert_eq!(stored["windows"][0]["used_percent"].as_f64(), Some(12.0));
-        assert!(DaemonLifecycleHost::grok_usage(&home).observed_at.is_some(), "the reader finds what the daemon wrote");
+        assert!(lifecycle_test_hooks().grok_usage(&home).observed_at.is_some(), "the reader finds what the daemon wrote");
         daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
         let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-usage".into(), owner).await.unwrap()
             else { panic!("status returns a receipt") };

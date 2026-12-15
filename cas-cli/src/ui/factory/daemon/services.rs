@@ -6,31 +6,66 @@ use cas_types::Agent;
 use chrono::{DateTime, Local};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-pub(crate) trait Host {
-    #[cfg(feature = "mcp-proxy")]
-    type VioletError;
-    const HOOKS: DaemonRuntimeHooks;
+static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
+
+pub(crate) fn install(host: &'static dyn Host) {
+    let _ = HOST.set(host);
 }
 
-pub(crate) struct DaemonRuntimeHooks {
-    pub supervise_spawned_daemon: fn(&str, std::process::Child),
-    pub hub_root: fn() -> anyhow::Result<PathBuf>,
-    pub released_requests: fn(&Path, &str) -> HashSet<i64>,
+pub(crate) fn hooks() -> &'static dyn Host {
+    *HOST.get().expect("Cassy daemon runtime host is not installed")
+}
 
-    pub preferred_worker_registration: for<'a> fn(&'a [Agent], &str) -> Option<&'a Agent>,
-    pub transcript_has_in_flight_tool_call: fn(&Path, cas_mux::SupervisorCli) -> bool,
-    pub promotion_from_reminder: fn(&Path, &Reminder) -> anyhow::Result<()>,
-    pub record_grok_usage: fn(&Path, &str, DateTime<Local>) -> Option<String>,
-    #[cfg(feature = "mcp-proxy")]
-    pub violet_credentials: fn() -> std::collections::BTreeMap<String, String>,
-    #[cfg(feature = "mcp-proxy")]
-    pub violet_error: fn(&str, &str, bool) -> super::VioletError,
+/// A Violet source-status failure; the host converts it to its own error.
+#[cfg(feature = "mcp-proxy")]
+pub(crate) struct VioletFailure {
+    pub code: &'static str,
+    pub message: &'static str,
+    pub retryable: bool,
+}
 
-    pub redact_secrets: fn(String) -> String,
-    pub is_harness_prompt: fn(&str) -> bool,
-    pub envelope_ids: fn(&str) -> Vec<i64>,
-    pub wake_named_ids: fn(&str) -> Vec<i64>,
-    pub inbox_label: fn(&QueuedPrompt, &HashMap<String, String>, &[String]) -> &'static str,
-    pub register_provenance: fn(&Path, &str, &str, &str, Option<i64>) -> std::io::Result<()>,
+pub(crate) trait Host: Send + Sync {
+    fn supervise_spawned_daemon(&self, session: &str, child: std::process::Child);
+    fn hub_root(&self) -> anyhow::Result<PathBuf>;
+    fn released_requests(&self, root: &Path, session: &str) -> HashSet<i64>;
+
+    fn preferred_worker_registration<'a>(&self, agents: &'a [Agent], name: &str)
+    -> Option<&'a Agent>;
+    fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: cas_mux::SupervisorCli) -> bool;
+    fn promotion_from_reminder(&self, root: &Path, reminder: &Reminder) -> anyhow::Result<()>;
+    fn record_grok_usage(&self, root: &Path, home: &str, now: DateTime<Local>) -> Option<String>;
+    #[cfg(feature = "mcp-proxy")]
+    fn violet_credentials(&self) -> std::collections::BTreeMap<String, String>;
+    /// Reconcile receipted source posts through `call`, converting its
+    /// failures to the host's Violet error.
+    #[cfg(feature = "mcp-proxy")]
+    fn reconcile_source_reactions(
+        &self,
+        root: &Path,
+        registration: &str,
+        session: &str,
+        deadline: crate::bounded_process::Deadline,
+        call: &mut dyn FnMut(&str, serde_json::Value) -> Result<serde_json::Value, VioletFailure>,
+    ) -> anyhow::Result<()>;
+
+    fn redact_secrets(&self, text: String) -> String;
+    fn is_harness_prompt(&self, prompt: &str) -> bool;
+    fn envelope_ids(&self, prompt: &str) -> Vec<i64>;
+    fn wake_named_ids(&self, prompt: &str) -> Vec<i64>;
+    fn inbox_label(
+        &self,
+        row: &QueuedPrompt,
+        senders: &HashMap<String, String>,
+        aliases: &[String],
+    ) -> &'static str;
+    fn register_provenance(
+        &self,
+        root: &Path,
+        recipient: &str,
+        payload: &str,
+        source: &str,
+        id: Option<i64>,
+    ) -> std::io::Result<()>;
 }

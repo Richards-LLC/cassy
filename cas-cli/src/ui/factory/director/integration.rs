@@ -17,7 +17,8 @@ pub(super) use cli::factory::wedged::{
     transcript_has_in_flight_tool_call, transcript_mtime_age,
 };
 pub(super) use factory_ops::{worker_liveness_for_agent, worker_stall_evidence};
-pub(super) use worker_liveness::{Liveness, Observation, child_progress};
+pub(super) use worker_liveness::child_progress;
+pub(crate) use worker_liveness::{Liveness, Observation};
 
 #[cfg(test)]
 pub(super) use cli::{

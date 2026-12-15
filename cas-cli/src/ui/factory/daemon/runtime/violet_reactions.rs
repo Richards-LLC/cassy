@@ -2,7 +2,7 @@
 #[cfg(feature = "mcp-proxy")]
 pub(crate) fn reconcile(root: &std::path::Path, registration: &str, session: &str) {
     use super::violet_activity::ProxyChannelReader;
-    use crate::ui::factory::daemon::HOOKS;
+    use crate::ui::factory::daemon::{hooks, services::VioletFailure};
     let deadline =
         crate::bounded_process::Deadline::after(crate::coordination::source_reactions::PASS_BUDGET);
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
@@ -12,20 +12,17 @@ pub(crate) fn reconcile(root: &std::path::Path, registration: &str, session: &st
         return;
     };
     let mut connection = None;
-    let result = crate::coordination::source_reactions::reconcile_until(
+    let result = hooks().reconcile_source_reactions(
         root,
         registration,
         session,
-        &chrono::Utc::now,
         deadline,
         &mut |tool, args| {
             runtime.block_on(async {
-                let unavailable = || {
-                    (HOOKS.violet_error)(
-                        "violet_unavailable",
-                        "Violet source status call failed or timed out",
-                        true,
-                    )
+                let unavailable = || VioletFailure {
+                    code: "violet_unavailable",
+                    message: "Violet source status call failed or timed out",
+                    retryable: true,
                 };
                 if deadline.remaining().is_zero() {
                     return Err(unavailable());

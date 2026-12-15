@@ -7,7 +7,7 @@ use super::spawn_verification::{boot_model_error_detail, enqueue_spawn_outcome_n
 use crate::store::open_agent_store;
 use crate::ui::factory::set_terminal_title;
 use crate::ui::factory::app::EpicStateChange;
-use crate::ui::factory::daemon::{FactoryDaemon, HOOKS, SpawnVerification};
+use crate::ui::factory::daemon::{FactoryDaemon, hooks, SpawnVerification};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
@@ -146,7 +146,7 @@ pub(super) fn worker_exit_cause(
         .map(str::trim)
         .filter(|tail| !tail.is_empty())
         .map(|tail| {
-            let redacted = (HOOKS.redact_secrets)(tail.to_string());
+            let redacted = hooks().redact_secrets(tail.to_string());
             clean_death_tail(crate::ai_enrichment::redact_string(&redacted).trim())
         })
         .filter(|tail| !tail.is_empty());

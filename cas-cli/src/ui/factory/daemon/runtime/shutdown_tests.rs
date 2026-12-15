@@ -8,9 +8,8 @@
 use super::test_mcp_hooks::{DaemonTestMcpHooks, TEST_HOOKS, TestApp};
 use super::super::mcp_hooks::MCP;
 use super::super::imports::*;
-use super::delivery::DeliveryHost;
+use super::delivery::delivery_host;
 use super::provisioning_tests::daemon;
-use crate::ui::factory::DaemonHost;
 use cas_store::{SpawnLifecycleState, SpawnQueueStore};
 
 const SESSION: &str = "provision-test";
@@ -2639,11 +2638,11 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
         let mut names: Vec<_> = session.metadata.workers.iter().map(|worker| worker.name.as_str()).collect();
         names.sort();
         assert_eq!(names, vec![NAME, "roster-peer"]);
-        let status = DaemonHost::build_bridge_status(&session, &cas_dir, 20).unwrap();
+        let status = delivery_host().build_bridge_status(&session, &cas_dir, 20).unwrap();
         assert_eq!(
-            status.session.workers.len(), 2,
+            status["session"]["workers"].as_array().map(Vec::len), Some(2),
             "Team status retains both lanes; observed={:?}, metadata={names:?}",
-            status.session.workers,
+            status["session"]["workers"],
         );
 
         // A teardown of this actual generation must still reap it and

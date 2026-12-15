@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn provision_registers_safely_repairs_a_broken_entry_and_is_idempotent() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let machine = home.path().join("config.toml");
@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_sound_registration_with_curated_routes_is_left_as_written() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let proxy = project.path().join(".cas/proxy.toml");
         let sound = "allowlist = [\"chrome-devtools.take_snapshot\"]\n\n[servers.chrome-devtools]\ntransport = \"stdio\"\ncommand = \"npx\"\nargs = [\"chrome-devtools-mcp@latest\", \"--headless=true\", \"--isolated=true\", \"--channel=canary\"]\n";
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn init_seeds_the_row_for_workers_and_verifiers_unless_a_deny_list_refuses_it() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = tempfile::tempdir().unwrap();
         write(&home.path().join(".cas/config.toml"), "[factory]\n");
         let row = &PROVISIONED[0];

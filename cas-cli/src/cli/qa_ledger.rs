@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn init_uses_callers_worktree_registry_and_head_gh1975() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("primary");
         std::fs::create_dir(&repo).unwrap();

@@ -408,8 +408,19 @@ mod tests {
     fn picker_decorations_follow_locale_cas_ba0e() {
         use super::{ColumnWidths, PickerItem, PickerTag, render_completed, render_picker};
         use crate::ui::components::OutputMode;
-        let mut env = crate::test_support::TestEnvGuard::new();
-        let _colors = crate::test_support::StyledColorGuard::new(&env);
+        use crossterm::style::{Colored, force_color_output};
+
+        struct RestoreColor(bool);
+        impl Drop for RestoreColor {
+            fn drop(&mut self) {
+                force_color_output(self.0);
+            }
+        }
+
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
+        // Restore crossterm's cached policy before releasing the environment lock.
+        let _colors = RestoreColor(!Colored::ansi_color_disabled_memoized());
+        force_color_output(true);
         let items = vec![
             PickerItem {
                 label: "Alpha".into(),

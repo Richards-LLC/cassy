@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn a_capture_retains_job_and_delivery_timings() {
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         env.set("CAS_ROOT", &root);

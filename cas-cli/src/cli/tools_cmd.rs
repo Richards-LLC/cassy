@@ -338,7 +338,7 @@ url = "https://admin.example/mcp"
 
     #[test]
     fn init_seeds_every_source_once_and_writes_only_the_manifest() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let root = project.path();
@@ -394,7 +394,7 @@ url = "https://admin.example/mcp"
 
     #[test]
     fn init_reports_every_planted_contradiction_by_kind_and_source() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let root = project.path();

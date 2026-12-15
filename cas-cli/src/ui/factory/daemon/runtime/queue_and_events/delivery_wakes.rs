@@ -438,10 +438,6 @@ pub(super) const LIFECYCLE_RENUDGE_INTERVAL: std::time::Duration = std::time::Du
 /// lifecycle traffic from transient absence.
 pub(super) const MAX_CONSECUTIVE_WAKE_GATE_DECLINES: u32 = 3;
 
-/// cas-d1659: dedupe key prefix for the one supervisor notice about a
-/// wake-starved row; the suffix is the row's `prompt_queue.id`.
-const WAKE_STARVED_DEDUPE_PREFIX: &str = "wake-starved:";
-
 /// cas-d732: what to do with a lifecycle row that is up for (re)delivery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum LifecycleRedelivery {

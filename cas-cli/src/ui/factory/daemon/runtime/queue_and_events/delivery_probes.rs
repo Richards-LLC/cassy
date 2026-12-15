@@ -11,6 +11,10 @@ use crate::ui::factory::daemon::FactoryDaemon;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+/// cas-d1659: dedupe key prefix for the one supervisor notice about a
+/// wake-starved row; the suffix is the row's `prompt_queue.id`.
+const WAKE_STARVED_DEDUPE_PREFIX: &str = "wake-starved:";
+
 /// cas-d511: the delivery watchdog's pane nudge has no queue row of its own;
 /// the turn ledger matches this exact text to attribute the turn to the daemon.
 pub(crate) const DELIVERY_WATCHDOG_NUDGE: &str =

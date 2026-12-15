@@ -617,6 +617,52 @@ async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435
     let root = host.cas.clone();
     let (corrected, _) = tokio::task::spawn_blocking(move || deliver_train_mail(&root, "prowl:owner-session", "worker-a", correction)).await.unwrap();
     assert_eq!(corrected.delivered, 1, "{corrected:?}");
+
+    // cas-a142: the owner returns A and a worker of the owner's own host
+    // redelivers it. The returned remote park must not hold that delivery,
+    // but only this host's claim history proves where it was parked.
+    cas_store::request_changes_for_parked_delivery(&owner.cas, "cas-park-a", "owner-2", "redeliver locally").unwrap();
+    owner.register("local-worker", "local", AgentRole::Worker, "owner-session");
+    let mut worker = owner_agents.get("local-worker").unwrap();
+    worker.machine_id = Some(Agent::get_or_generate_machine_id());
+    owner_agents.update(&worker).unwrap();
+    let mut local = owner_tasks.get("cas-park-a").unwrap();
+    assert!(resealed.cycle < local.deliverables.delivery_cycle);
+    local.status = crate::types::TaskStatus::AwaitingMerge;
+    local.assignee = Some("local".into());
+    local.deliverables.parked_branch = Some("factory/local".into());
+    local.deliverables.factory_branch_anchor = Some("c".repeat(40));
+    local.notes.push_str(&format!("\n\n{}", crate::mcp::tools::core::task::audit::parked_note(chrono::Utc::now(), "MERGE REQUIRED")));
+    let held = |task: &crate::types::Task| train_parks::require_admitted(&owner.cas, task).unwrap_err().contains("G-113");
+    assert!(held(&local), "a synced CAS_PARK without a claim of this host");
+    owner_agents.try_claim("cas-park-a", "local-worker", 1800, None).unwrap();
+    assert!(held(&local), "an active claim is not a park");
+    owner_tasks.update(&local).unwrap();
+    owner_agents.release_lease_for_task("cas-park-a", "MERGE REQUIRED: parked awaiting_merge").unwrap();
+    let local = owner_tasks.get("cas-park-a").unwrap();
+    train_parks::require_admitted(&owner.cas, &local).unwrap();
+    // Every remote delivery still needs its admitted park.
+    let mut remote = local.clone();
+    remote.assignee = Some("a".into());
+    remote.deliverables.parked_branch = Some("factory/a".into());
+    remote.deliverables.factory_branch_anchor = Some("d".repeat(40));
+    assert!(held(&remote), "a remote redelivery without a TRAIN_PARK");
+    let mut same_cycle = local.clone();
+    let current = Park { cycle:local.deliverables.delivery_cycle, ..resealed.clone() };
+    same_cycle.notes.push_str(&format!("\n{}{}", train_parks::NOTE, serde_json::to_string(&current).unwrap()));
+    assert!(held(&same_cycle), "an unadmitted remote park of the current cycle");
+    for field in ["machine", "train_owner", "name"] {
+        let (mut foreign, mut task) = (worker.clone(), local.clone());
+        match field {
+            "machine" => foreign.machine_id = Some(format!("{}-peer", Agent::get_or_generate_machine_id())),
+            "train_owner" => { foreign.metadata.insert(field.into(), "owner-2".into()); }
+            _ => { foreign.name = "a".into(); task.assignee = Some("a".into()); }
+        }
+        owner_agents.update(&foreign).unwrap();
+        assert!(held(&task), "{field}: not this host's own redelivery");
+    }
+    owner_agents.update(&worker).unwrap();
+    train_parks::require_admitted(&owner.cas, &local).unwrap();
 }
 
 /// cas-cd0f review: a peer send whose Cloud attempt fails after its outbox row

@@ -111,7 +111,7 @@ fn runtime_rounds(root: &Path, capability: bool, rounds: usize) -> std::thread::
 #[test]
 fn failed_retry_preserves_legacy_quiet_window_cas_40c97() {
     use crate::ui::factory::daemon::runtime::violet_activity::VioletWakeRuntime;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     let scope = scope();
     project(&root, &scope.team_id);
@@ -236,7 +236,7 @@ fn failed_retry_preserves_legacy_quiet_window_cas_40c97() {
 
 #[test]
 fn cas_9021_ordinary_http_invocation_is_bound_to_local_drain_and_server_receipt() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let scope = scope();
     let root = env.home().join("project/.cas");
     project(&root, &scope.team_id);
@@ -362,7 +362,7 @@ fn dead_runtime_gui_endpoints_are_scoped_cas_0700() {
     use crate::ui::factory::{SessionManager, create_metadata, gui_socket_path};
     use std::os::unix::net::UnixListener;
 
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     let other = crate::store::init_cas_dir(&env.home().join("other")).unwrap();
     // A reaped child supplies a real dead PID without assuming a host PID range.
@@ -451,7 +451,7 @@ fn dead_runtime_gui_endpoints_are_scoped_cas_0700() {
 
 #[test]
 fn cas_9021_old_or_unknown_actual_runtime_preflight_sends_zero_post() {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let scope = scope();
     let root = env.home().join("project/.cas");
     project(&root, &scope.team_id);
@@ -509,7 +509,7 @@ fn cas_9021_old_or_unknown_actual_runtime_preflight_sends_zero_post() {
 /// retains pending work through a failed retry.
 #[test]
 fn cas_7088_reader_refusal_retains_pending_pause_after_uncertainty() {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let scope = scope();
     let root = env.home().join("project/.cas");
     project(&root, &scope.team_id);

@@ -202,7 +202,7 @@ mod test_hooks {
     use super::*;
     use crate::hooks::handlers;
     use crate::mcp::{CasCore, CasService};
-    use crate::qa_ledger::{QaTestHooks, Report};
+    use crate::qa_ledger::QaTestHooks;
     use crate::qa_post_release::{PostReleaseTestHooks, QaService};
     use cas_core::hooks::types::HookInput;
     use rmcp::{ErrorData, handler::server::wrapper::Parameters, model::CallToolResult};
@@ -210,10 +210,6 @@ mod test_hooks {
     impl QaTestHooks for Application {
         fn run_cli<'a>(&self, args: impl IntoIterator<Item = &'a str>) -> anyhow::Result<()> {
             crate::cli::run(crate::cli::try_parse_from_with_wordmark(args)?)
-        }
-
-        fn check_ledger(&self, path: &Path, task: Option<&Task>) -> Report {
-            crate::cli::qa_ledger::check(path, task)
         }
 
         fn pre_tool_use(&self, root: &Path, input: &HookInput) -> serde_json::Value {

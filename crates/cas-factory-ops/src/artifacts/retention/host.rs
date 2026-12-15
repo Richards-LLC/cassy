@@ -410,7 +410,7 @@ fn drain(directory: &Path, candidate: &Candidate, refs: &References, lock: &File
     let data = directory.join("data");
     ensure!(!fs::symlink_metadata(&data)?.file_type().is_symlink(), "symlinked trash data");
     ensure!(!cited(candidate, refs), "cited by live work or retained releases");
-    ensure!(!crate::factory_target_cache::review_output_in_use_until(directory, lock, deadline), "live or unverifiable native process");
+    ensure!(!crate::host::host().review_output_in_use_until(directory, lock, deadline), "live or unverifiable native process");
     // This boundary also handles trash left by an interrupted sweep. Do not
     // reuse a pre-rename cleanliness snapshot when deleting its source bytes.
     inspect_tree(&data, deadline, None)?;
@@ -517,7 +517,7 @@ pub fn sweep_until(
     }
     for project in &projects {
         if Instant::now() >= deadline { report.incomplete = true; break; }
-        let reviews = crate::factory_review_scratch::collect_until(
+        let reviews = crate::host::host().collect_review_scratch(
             &project.root, apply, Some(deadline));
         report.incomplete |= reviews.incomplete;
         report.rows.extend(reviews.rows.iter().map(|row| Row {
@@ -525,7 +525,7 @@ pub fn sweep_until(
             path: row.path.clone(), bytes: row.bytes, reclaimed_bytes: row.reclaimed_bytes,
             disposition: row.disposition.clone(),
         }));
-        report.managed_review_reports.push(reviews.render());
+        report.managed_review_reports.push(reviews.rendered);
         let mut found = match candidates(policy, project, Utc::now(), deadline) {
             Ok(found) => found,
             Err(error) => { report.errors.push(format!("{}: {error}", project.root.display())); continue; }
@@ -549,7 +549,7 @@ pub fn sweep_until(
                 ensure!(!cited(&candidate, &refs), "cited by live work or retained releases");
                 ensure!(candidate.preserve.is_none(), "{}", candidate.preserve.as_deref().unwrap_or_default());
                 ensure!(SystemTime::now().duration_since(tree.newest).unwrap_or_default() >= age, "inside retention window");
-                ensure!(!crate::factory_target_cache::review_output_in_use_until(&candidate.path, &lock, deadline), "live or unverifiable native process");
+                ensure!(!crate::host::host().review_output_in_use_until(&candidate.path, &lock, deadline), "live or unverifiable native process");
                 if apply {
                     if candidate.category == "worktrees" {
                         ensure!(!crate::factory_scratch::worker_target_dir(&candidate.path).exists(), "worker output pending reclamation");

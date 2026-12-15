@@ -331,6 +331,16 @@ struct CloudQueueFacts {
     oldest_warning_secs: u64,
 }
 
+/// The binary observation already collected by doctor/preflight. Keeping it
+/// separate from auth evidence lets a timeout remain Unknown rather than
+/// being collapsed into a misleading missing-account result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BinaryObservation {
+    Observed(String),
+    Unavailable,
+    TimedOut,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum VersionProbe {
     Observed(String),
@@ -964,13 +974,9 @@ fn collect_capability_snapshot_with_codex_accounts(
     let mut jobs = Vec::new();
     for harness in registered_harnesses() {
         let binary = match default_versions.get(&harness) {
-            Some(VersionProbe::Observed(version)) => {
-                crate::capability::BinaryObservation::Observed(version.clone())
-            }
-            Some(VersionProbe::TimedOut) => crate::capability::BinaryObservation::TimedOut,
-            Some(VersionProbe::Unavailable) | None => {
-                crate::capability::BinaryObservation::Unavailable
-            }
+            Some(VersionProbe::Observed(version)) => BinaryObservation::Observed(version.clone()),
+            Some(VersionProbe::TimedOut) => BinaryObservation::TimedOut,
+            Some(VersionProbe::Unavailable) | None => BinaryObservation::Unavailable,
         };
         let mut account_dirs = vec![account_dir_for_harness(harness)];
         if harness == Harness::CodexCli {
@@ -1013,7 +1019,7 @@ fn collect_capability_snapshot_with_codex_accounts(
             .into_iter()
             .map(|(harness, model, account_dir, binary, receipt)| {
                 scope.spawn(move || {
-                    crate::capability::probe_harness(
+                    crate::host::host().probe_harness(
                         harness,
                         &model,
                         account_dir.as_deref(),
@@ -1054,12 +1060,8 @@ pub fn collect_live_capability_snapshot() -> cas_factory::CapabilitySnapshot {
         .is_none()
         .then(dirs::home_dir)
         .flatten()
-        .and_then(|home| crate::accounts::discover(crate::accounts::Provider::Codex, &home).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|account| !account.retiring && account.has_login)
-        .map(|account| account.path.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
+        .map(|home| crate::host::host().codex_account_dirs(&home))
+        .unwrap_or_default();
     collect_capability_snapshot_with_codex_accounts(
         &default_versions,
         &receipts,
@@ -1091,7 +1093,7 @@ fn classify_harnesses(
             let harness_name = harness_name(harness).to_string();
             let model = cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
             let account_profile = account_dir_for_harness(harness).unwrap_or_else(|| "default".into());
-            let identity = crate::capability::harness_route_identity(
+            let identity = crate::host::host().harness_route_identity(
                 harness,
                 model,
                 &account_profile,
@@ -1375,7 +1377,8 @@ fn collect_binary_facts(
     let source_sha = source_result
         .and_then(Result::ok)
         .filter(|sha| valid_sha(sha));
-    let running_sha = option_env!("CAS_GIT_HASH").unwrap_or("unknown").to_string();
+    let (running_sha, build_date) = crate::host::host().build_identity();
+    let running_sha = running_sha.to_string();
     let provenance = match (&source_root, &source_sha) {
         (Some(root), Some(source))
             if configured_raw.is_none()
@@ -1400,9 +1403,7 @@ fn collect_binary_facts(
         configured_sha_invalid,
         source_probe_timed_out,
         provenance,
-        build_date: option_env!("CAS_BUILD_DATE")
-            .unwrap_or("unknown")
-            .to_string(),
+        build_date: build_date.to_string(),
     }
 }
 

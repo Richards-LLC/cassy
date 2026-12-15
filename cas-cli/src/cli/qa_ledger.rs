@@ -37,9 +37,7 @@ enum LedgerCommand {
     },
 }
 
-pub(crate) fn check(path: &Path, task: Option<&cas_types::Task>) -> crate::qa_ledger::Report {
-    task.map_or_else(|| crate::qa_ledger::check(path, 1), |task| crate::qa_ledger::check_for_task(path, task))
-}
+pub(crate) use crate::qa_ledger::check_ledger as check;
 
 /// `cas qa ledger check --task`: the task's ledger rules and, when the ledger walks a production
 /// candidate, the rules that candidate's batch receipt enforces.

@@ -218,7 +218,7 @@ fn healthy_facts() -> PreflightFacts {
                 let account_profile =
                     account_dir_for_harness(harness).unwrap_or_else(|| "default".into());
                 let identity =
-                    crate::capability::harness_route_identity(harness, model, &account_profile);
+                    crate::host::host().harness_route_identity(harness, model, &account_profile);
                 snapshot.record(
                     identity,
                     cas_factory::CapabilityEvidence::new(

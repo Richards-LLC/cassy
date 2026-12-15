@@ -186,6 +186,13 @@ pub struct RelocatedCache {
     pub complete: bool,
 }
 
+/// Sizes the target-cache inventory already measured, so the relocated-cache
+/// report does not walk those trees again.
+pub trait TargetCacheSizes {
+    /// The recorded bytes for `path` and whether the inventory completed.
+    fn measured(&self, path: &Path) -> Option<(u64, bool)>;
+}
+
 /// Every relocated cache under this project's scratch directory; empty when
 /// the root is unset (cas-baa8).
 #[cfg(test)]
@@ -195,7 +202,7 @@ pub fn relocated_caches(cas_dir: &Path) -> Vec<RelocatedCache> {
 
 fn relocated_caches_with_targets(
     cas_dir: &Path,
-    targets: Option<&crate::factory_target_cache::TargetCacheReport>,
+    targets: Option<&dyn TargetCacheSizes>,
     deadline: Option<std::time::Instant>,
 ) -> Vec<RelocatedCache> {
     use cas_types::factory_scratch::{BUILD_CACHE_DIR, RELEASE_GATE_DIR, TARGETS_DIR};
@@ -206,13 +213,7 @@ fn relocated_caches_with_targets(
     let deadline = deadline.unwrap_or_else(|| std::time::Instant::now() + std::time::Duration::from_secs(5));
     let cache = |label: String, path: PathBuf| {
         let (bytes, complete) = targets
-            .and_then(|report| {
-                report
-                    .caches
-                    .iter()
-                    .find(|record| record.path == path)
-                    .map(|record| (record.bytes, report.inventory_complete))
-            })
+            .and_then(|report| report.measured(&path))
             .unwrap_or_else(|| tree_bytes(&path, deadline));
         RelocatedCache {
             bytes,
@@ -269,21 +270,24 @@ fn tree_bytes(path: &Path, deadline: std::time::Instant) -> (u64, bool) {
 }
 
 /// The `gc_report` section naming the relocated caches. Read-only.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn render_relocated(cas_dir: &Path) -> String {
-    render_relocated_with_targets(cas_dir, None)
+    render_relocated_sizes(cas_dir, None, None)
 }
 
-#[cfg(test)]
-pub fn render_relocated_with_targets(
+pub fn render_relocated_until<T: TargetCacheSizes>(
     cas_dir: &Path,
-    targets: Option<&crate::factory_target_cache::TargetCacheReport>,
+    targets: Option<&T>,
+    deadline: Option<std::time::Instant>,
 ) -> String {
-    render_relocated_until(cas_dir, targets, None)
+    render_relocated_sizes(cas_dir, targets.map(|report| report as &dyn TargetCacheSizes), deadline)
 }
 
-pub fn render_relocated_until(cas_dir: &Path,
-    targets: Option<&crate::factory_target_cache::TargetCacheReport>, deadline: Option<std::time::Instant>) -> String {
+fn render_relocated_sizes(
+    cas_dir: &Path,
+    targets: Option<&dyn TargetCacheSizes>,
+    deadline: Option<std::time::Instant>,
+) -> String {
     let caches = relocated_caches_with_targets(cas_dir, targets, deadline);
     let Some(root) = configured_scratch_root(cas_dir) else {
         return String::new();

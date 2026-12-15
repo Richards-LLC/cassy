@@ -1,15 +1,21 @@
 //! One ordinary authenticated invocation: durable gate -> actual local drain ->
 //! submitting -> direct HTTP response -> validated immutable receipt storage.
-#[cfg(test)]
-use super::binding_runtime::RuntimeInventory;
-pub use super::binding_runtime::RuntimeSnapshot;
 use super::{
-    binding_intake::{ChannelDisposition, IntakeJournal, IntakeScope, PauseOrigin},
+    binding_intake::{ChannelDisposition, IntakeJournal, IntakeScope, PauseOrigin, PauseRecord},
     binding_reconciliation::{ReconciliationCode, ReconciliationRequest, ReconciliationResponse},
 };
 use serde::Serialize;
 use std::{io::Read, path::Path, time::Duration};
 use uuid::Uuid;
+
+/// One update invocation's scan of live factory runtimes, drained before a
+/// repair submits. The `cas` application owns the scan.
+pub trait RuntimeInventorySource {
+    /// Drain this project's live runtimes for `scope` under `pause`.
+    fn drain_project(&self, cas_dir: &Path, scope: &IntakeScope, pause: &PauseRecord) -> Result<(), String>;
+    /// Whether the scan is still current.
+    fn validate(&self) -> Result<(), String>;
+}
 
 const RECONCILE_PATH: &str = "/api/coordination/bindings/reconcile";
 const RESPONSE_LIMIT: u64 = 1024 * 1024;
@@ -95,13 +101,13 @@ impl OrdinaryBindingClient {
     /// checked against the existing ordinary team-project read, never ensure().
     pub fn repair(&self, cas_dir: &Path, scope: &IntakeScope) -> Result<RepairReport, String> {
         scope.validate()?;
-        self.repair_with_inventory(cas_dir, scope, &RuntimeSnapshot::capture(false))
+        self.repair_with_inventory(cas_dir, scope, &*crate::host::host().capture_runtime_inventory(false))
     }
     pub fn repair_with_inventory(
         &self,
         cas_dir: &Path,
         scope: &IntakeScope,
-        inventory: &RuntimeSnapshot,
+        inventory: &dyn RuntimeInventorySource,
     ) -> Result<RepairReport, String> {
         scope.validate()?;
         let local =
@@ -148,10 +154,9 @@ impl OrdinaryBindingClient {
             };
             Ok(RepairReport::blocked(scope, pause.operation_id, error))
         };
-        let drained = inventory.for_project(cas_dir).and_then(|runtime| {
-            runtime.drain(scope, &pause)?;
-            inventory.validate()
-        });
+        let drained = inventory
+            .drain_project(cas_dir, scope, &pause)
+            .and_then(|()| inventory.validate());
         match drained {
             Ok(()) => {}
             Err(error) => return blocked_before_submit(error),
@@ -289,5 +294,3 @@ impl OrdinaryBindingClient {
     }
 }
 
-#[cfg(test)]
-mod tests;

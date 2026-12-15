@@ -1151,7 +1151,7 @@ pub fn follow_up_task(
         "pre-existing".to_string(),
         integration::finding_label().to_string(),
     ];
-    finding_labels(&mut task.labels, &issue.triage);
+    integration::finding_labels(&mut task.labels, &issue.triage);
     task.external_ref = Some(ledger_path.to_string());
     task.deliverables.work_target = delivery.deliverables.work_target.clone();
     task.delivery_mode = delivery.delivery_mode;
@@ -1162,19 +1162,6 @@ pub fn follow_up_task(
         task.delivery_mode = epic.delivery_mode;
     }
     task
-}
-
-/// Replace a task's severity, reach and journey labels from its triage.
-pub fn finding_labels(labels: &mut Vec<String>, triage: &cas_types::FindingTriage) {
-    labels.retain(|l| !l.starts_with("severity:") && !l.starts_with("reach:") && !l.starts_with("journey:"));
-    let severity = serde_json::to_value(triage.severity).expect("severity serializes");
-    let reach = serde_json::to_value(triage.reach).expect("reach serializes");
-    labels.push(format!("severity:{}", severity.as_str().unwrap()));
-    labels.push(format!("reach:{}", reach.as_str().unwrap()));
-    if let Some(id) = &triage.journey { labels.push(format!("journey:{id}")); }
-    if triage.repro.as_deref().is_some_and(|s| !s.trim().is_empty())
-        && !labels.iter().any(|l| l == "runtime-repro")
-    { labels.push("runtime-repro".into()); }
 }
 
 #[cfg(test)]

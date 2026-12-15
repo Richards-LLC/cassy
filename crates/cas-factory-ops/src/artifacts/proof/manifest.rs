@@ -1,10 +1,10 @@
 //! Park evidence manifest, report and local file inventory.
 use std::path::{Path, PathBuf};
 
-pub(super) const EVIDENCE_REPORT: &str = "evidence-sync-report.json";
-pub(super) const EVIDENCE_SAMPLE: usize = 20;
+pub const EVIDENCE_REPORT: &str = "evidence-sync-report.json";
+pub const EVIDENCE_SAMPLE: usize = 20;
 
-pub(super) fn short_evidence_text(text: &str, bytes: usize) -> String {
+pub fn short_evidence_text(text: &str, bytes: usize) -> String {
     let clean: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -22,22 +22,22 @@ pub(super) fn short_evidence_text(text: &str, bytes: usize) -> String {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct EvidenceReportRef {
-    pub(super) path: String,
-    pub(super) artifact_id: Option<String>,
+pub struct EvidenceReportRef {
+    pub path: String,
+    pub artifact_id: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct EvidenceReport {
-    pub(super) manifest: EvidenceSync,
-    pub(super) skipped: Vec<String>,
-    pub(super) unpublished: Vec<String>,
-    pub(super) excluded: Vec<String>,
+pub struct EvidenceReport {
+    pub manifest: EvidenceSync,
+    pub skipped: Vec<String>,
+    pub unpublished: Vec<String>,
+    pub excluded: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) local_only: Vec<String>,
+    pub local_only: Vec<String>,
 }
 
-pub(super) fn evidence_summary(report: &EvidenceReport) -> String {
+pub fn evidence_summary(report: &EvidenceReport) -> String {
     let mut summary = format!(
         "Files: {}; optional not published: {}; required not published: {}; excluded trees: {}. Full report: {EVIDENCE_REPORT}",
         report.manifest.files.len(),
@@ -77,22 +77,22 @@ pub(super) fn evidence_summary(report: &EvidenceReport) -> String {
 /// What a routed build's park published: its evidence directory and the
 /// exact bytes the reviewing machine must hold before review (cas-e571).
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct EvidenceSync {
-    pub(super) machine_id: String,
-    pub(super) root: String,
-    pub(super) files: Vec<SyncedFile>,
+pub struct EvidenceSync {
+    pub machine_id: String,
+    pub root: String,
+    pub files: Vec<SyncedFile>,
     /// A routed build's manifest must arrive byte-identical before review.
     /// An ordinary park's manifest restores what it can and never refuses
     /// (cas-dae1: no new admission gate). Manifests written before this
     /// field existed were all routed.
     #[serde(default = "strict_by_default")]
-    pub(super) strict: bool,
+    pub strict: bool,
     #[serde(default)]
-    pub(super) local_only: bool,
+    pub local_only: bool,
     /// Large manifests live in a verified artifact, rather than a synced row.
     /// Absent on legacy and small inline manifests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) report: Option<EvidenceReportRef>,
+    pub report: Option<EvidenceReportRef>,
 }
 
 fn strict_by_default() -> bool {
@@ -102,15 +102,15 @@ fn strict_by_default() -> bool {
 /// One evidence file by its `/`-separated path under the task evidence
 /// directory. Empty files carry no artifact: their bytes are the hash.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct SyncedFile {
-    pub(super) name: String,
-    pub(super) sha256: String,
+pub struct SyncedFile {
+    pub name: String,
+    pub sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) artifact_id: Option<String>,
+    pub artifact_id: Option<String>,
 }
 
 /// A manifest path is task-relative and stays inside the directory.
-pub(super) fn safe_relative(name: &str) -> bool {
+pub fn safe_relative(name: &str) -> bool {
     !name.is_empty()
         && Path::new(name)
             .components()
@@ -125,7 +125,7 @@ fn fetched_copy(name: &str) -> bool {
 }
 
 /// Every regular file under `dir`, recursively, by task-relative path.
-pub(super) fn evidence_files(dir: &Path) -> std::io::Result<(Vec<(String, PathBuf)>, Vec<String>)> {
+pub fn evidence_files(dir: &Path) -> std::io::Result<(Vec<(String, PathBuf)>, Vec<String>)> {
     let mut files = Vec::new();
     let mut excluded = Vec::new();
     let walker = walkdir::WalkDir::new(dir)

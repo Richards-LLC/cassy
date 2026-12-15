@@ -47,6 +47,26 @@ pub trait ArtifactPolicy {
 /// Operations take the policy explicitly so another host can supply its own.
 pub struct Application;
 
+impl ArtifactPolicy for Application {
+    /// Snapshot accepted project proposals once for the entire metadata search.
+    fn visible_tasks(&self, root: &Path) -> impl Fn(&cas_types::Task) -> bool {
+        crate::host::host().visible_tasks(root)
+    }
+
+    fn evidence_dir(&self, root: &Path, task: &cas_types::Task) -> anyhow::Result<PathBuf> {
+        crate::host::host().evidence_dir(root, task)
+    }
+
+    /// Unknown sandbox state must also suppress automatic host cleanup.
+    fn automatic_retention_allowed(&self, root: &Path) -> bool {
+        crate::host::host().automatic_retention_allowed(root)
+    }
+
+    fn supervision_is_live(&self, agent: &cas_types::Agent) -> bool {
+        cas_runtime::agent_liveness::evaluate_supervision_liveness(agent).is_live()
+    }
+}
+
 use cloud::{
     ArtifactDigest, ArtifactUploadClient, BeginRequest, UploadFailure, ViewFailure, ViewUrlResponse,
 };

@@ -73,6 +73,15 @@ pub trait FactoryOpsHost: Send + Sync {
     /// Whether only Cassy-managed sync changes are staged in `repo_root`.
     fn staged_sync_only(&self, repo_root: &Path) -> bool;
 
+    // Coordination.
+
+    /// Scan live factory runtimes for a binding repair, reaping dead receipts
+    /// when `reap`.
+    fn capture_runtime_inventory(
+        &self,
+        reap: bool,
+    ) -> Box<dyn crate::coordination::binding_repair::RuntimeInventorySource>;
+
     // Daemon maintenance.
 
     /// Recover a vanished worker's held tasks; returns the recovered task IDs.
@@ -115,6 +124,8 @@ pub trait FactoryOpsHost: Send + Sync {
     fn routed_from(&self, task: &Task) -> Option<String>;
     /// Whether a train park names a host worker for `task`.
     fn has_train_park_host_worker(&self, cas_root: &Path, task: &Task) -> bool;
+    /// The task-note prefix a sealed train park writes.
+    fn train_park_note(&self) -> &'static str;
     /// Whether a live or unverifiable native process still uses review output.
     fn review_output_in_use_until(&self, path: &Path, lease: &std::fs::File, deadline: Instant) -> bool;
     /// Sweep the project's managed review scratch.
@@ -138,6 +149,8 @@ pub trait FactoryOpsHost: Send + Sync {
     ) -> (RouteIdentity, CapabilityEvidence);
     /// Signed-in, non-retiring Codex account directories under `home`.
     fn codex_account_dirs(&self, home: &Path) -> Vec<String>;
+    /// The running binary's Git hash and build date, each `unknown` when unset.
+    fn build_identity(&self) -> (&'static str, &'static str);
 
     // Gates.
 
@@ -164,6 +177,8 @@ pub trait FactoryOpsHost: Send + Sync {
     fn origin_note(&self, origin: &str, repro: &str, affected: &str) -> String;
     /// The label every review or QA finding carries.
     fn finding_label(&self) -> &'static str;
+    /// Replace a task's severity, reach and journey labels from its triage.
+    fn finding_labels(&self, labels: &mut Vec<String>, triage: &cas_types::FindingTriage);
     /// Program invocations in a shell command, as (name, arguments).
     fn shell_command_invocations(&self, command: &str) -> Vec<(String, Vec<String>)>;
     /// Heredoc bodies in a shell command.

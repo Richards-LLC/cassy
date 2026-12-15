@@ -30,15 +30,7 @@ const CODEX_ENDPOINT: &str = "https://api.openai.com";
 const GROK_ENDPOINT: &str = "https://api.x.ai";
 const ANTIGRAVITY_ENDPOINT: &str = "https://cloudcode-pa.googleapis.com";
 
-/// The binary observation already collected by doctor/preflight. Keeping it
-/// separate from auth evidence lets a timeout remain Unknown rather than
-/// being collapsed into a misleading missing-account result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BinaryObservation {
-    Observed(String),
-    Unavailable,
-    TimedOut,
-}
+pub(crate) use cas_factory_ops::factory_preflight::BinaryObservation;
 
 #[derive(Debug, Deserialize)]
 struct ClaudeAuthStatus {

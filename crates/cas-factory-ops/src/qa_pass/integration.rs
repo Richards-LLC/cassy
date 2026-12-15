@@ -20,6 +20,10 @@ pub(super) fn finding_label() -> &'static str {
     host().finding_label()
 }
 
+pub(super) fn finding_labels(labels: &mut Vec<String>, triage: &cas_types::FindingTriage) {
+    host().finding_labels(labels, triage);
+}
+
 pub(super) fn origin_note(origin: &str, repro: &str, affected: &str) -> String {
     host().origin_note(origin, repro, affected)
 }

@@ -1,0 +1,3 @@
+### Fixed — Factory
+
+- **Supervisor handoffs keep respawned workers' tasks and recent decisions** — Was: when a worker respawned under its old name, the automatic supervisor context-clear handoff dropped its in-progress task because an older shut-down record shared that name, and task notes were cut to decision lines that mentioned "operator", so other decisions vanished and the handoff often reported no approvals. Now: a task stays in the handoff while any live worker carries its owner's name or ID, and each task keeps its last three decision notes plus its last three operator approvals, listed with approvals first.

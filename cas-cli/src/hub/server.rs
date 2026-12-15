@@ -1219,29 +1219,38 @@ mod launch_tests {
         assert!(command.get_args().any(|arg| arg == root.as_os_str()));
     }
 
-    // cas-c393: `~/.local/bin/cas` replaced in place under a running hub.
+    #[cfg(target_os = "linux")]
     #[test]
     fn replaced_hub_binary_launches_the_live_install() {
+        use std::os::unix::ffi::OsStrExt;
         let dir = tempfile::tempdir().unwrap();
-        let installed = dir.path().join("cas");
-        let reported = dir.path().join("cas (deleted)");
+        let installed = dir.path().join(std::ffi::OsStr::from_bytes(b"cas-\xff"));
+        let reported = dir.path().join(std::ffi::OsStr::from_bytes(b"cas-\xff (deleted)"));
         assert!(super::launch::launch_executable(reported.clone()).is_err());
         std::fs::write(&installed, b"").unwrap();
         assert_eq!(super::launch::launch_executable(reported).unwrap(), installed);
     }
 
-    // cas-c393: stderr captured from systemd 259 `systemd-run --user`.
     #[cfg(target_os = "linux")]
     #[test]
-    fn missing_unit_executable_is_not_an_unavailable_user_manager() {
-        use super::launch::systemd_user_manager_unavailable as unavailable;
-        assert!(!unavailable(
+    fn only_an_unreachable_user_manager_falls_back_to_a_cassy_scope() {
+        use std::os::unix::process::ExitStatusExt;
+        let refused = |stderr: &str| -> std::io::Result<std::process::Output> {
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(1 << 8),
+                stdout: Vec::new(),
+                stderr: stderr.as_bytes().to_vec(),
+            })
+        };
+        let placement = super::launch::systemd_unit_placement;
+        assert!(placement("demo", refused(
             "Failed to find executable /home/me/.local/bin/cas (deleted): No such file or directory\n"
-        ));
-        assert!(unavailable(
+        )).is_err());
+        assert!(placement("demo", Err(std::io::ErrorKind::NotFound.into())).is_err());
+        assert_eq!(placement("demo", refused(
             "Failed to connect to user scope bus via local transport: No such file or directory\n"
-        ));
-        assert!(unavailable("Failed to connect to bus: No medium found\n"));
+        )).unwrap(), None);
+        assert_eq!(placement("demo", refused("Failed to connect to bus: No medium found\n")).unwrap(), None);
     }
 }
 

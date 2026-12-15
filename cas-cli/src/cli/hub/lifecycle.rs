@@ -1736,8 +1736,6 @@ fn capture_update_hub_evidence(paths: &HubRuntimePaths, reason: &str) {
     }
 }
 
-/// cas-c393: a same-version reinstall still swaps the inode. Linux then names
-/// the running image `"<path> (deleted)"`, and that hub must restart too.
 pub(super) fn process_image_replaced(pid: u32) -> bool {
     cas_runtime::process_liveness::process_executable(pid)
         .is_some_and(|image| image.as_os_str().as_encoded_bytes().ends_with(b" (deleted)"))

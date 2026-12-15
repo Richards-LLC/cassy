@@ -901,14 +901,11 @@ fn update_transport_failure_is_a_warning_with_working_recovery() {
         "Auto publication recovery must not require an operator restart");
 }
 
-/// cas-c393: replacing the hub binary in place with the same version leaves
-/// the running image deleted; `cas update` must see that and restart it.
 #[cfg(target_os = "linux")]
 #[test]
 fn replaced_hub_image_is_detected_despite_matching_version() {
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("cas");
-    // Not /bin/sleep: a uutils multicall refuses to run under another name.
     std::fs::copy("/bin/sh", &binary).unwrap();
     let mut child = (0..50)
         .find_map(|_| match std::process::Command::new(&binary)

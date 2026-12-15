@@ -566,15 +566,17 @@ fn launch_session_blocking(
         .into_response()
 }
 
-/// The binary a launched daemon runs. After `~/.local/bin/cas` is replaced
-/// in place, Linux names the hub's own image `"<path> (deleted)"`; the stable
-/// path then holds the new install, which is the binary to launch.
 pub(super) fn launch_executable(current: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
-    let live = current
-        .to_str()
-        .and_then(|path| path.strip_suffix(" (deleted)"))
-        .map(std::path::PathBuf::from)
-        .unwrap_or(current);
+    #[cfg(unix)]
+    let live = {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        match current.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
+            Some(path) => std::path::PathBuf::from(std::ffi::OsString::from_vec(path.to_vec())),
+            None => current,
+        }
+    };
+    #[cfg(not(unix))]
+    let live = current;
     anyhow::ensure!(
         live.is_file(),
         "hub executable {} no longer exists; reinstall cas or run `cas hub restart`",
@@ -583,14 +585,31 @@ pub(super) fn launch_executable(current: std::path::PathBuf) -> anyhow::Result<s
     Ok(live)
 }
 
-/// Only an unreachable user manager may fall back to a Cassy scope. A missing
-/// target executable is also ENOENT, but means the unit itself is wrong.
 #[cfg(target_os = "linux")]
 pub(super) fn systemd_user_manager_unavailable(stderr: &str) -> bool {
     stderr.contains("Failed to connect to bus")
         || stderr.contains("Failed to connect to user scope bus")
         || stderr.contains("Failed to create bus connection")
         || stderr.contains("No medium found")
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn systemd_unit_placement(
+    name: &str,
+    output: std::io::Result<std::process::Output>,
+) -> anyhow::Result<Option<String>> {
+    let output = output.map_err(|error| anyhow::anyhow!("failed to spawn systemd-run: {error}"))?;
+    if output.status.success() {
+        return Ok(Some(format!("systemd:cas-factory-{name}.service")));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    anyhow::ensure!(
+        systemd_user_manager_unavailable(&stderr),
+        "systemd-run refused factory unit: {}",
+        stderr.trim()
+    );
+    tracing::warn!(session = %name, %stderr, "systemd user manager unavailable; attempting separate Cassy scope");
+    Ok(None)
 }
 
 pub(super) fn factory_daemon_args(
@@ -689,21 +708,8 @@ fn spawn_factory_daemon(
     #[cfg(target_os = "linux")]
     {
         let output = systemd_unit_command(executable, root, name, workers, cli, environment, log_path).output();
-        match output {
-            Ok(output) if output.status.success() => {
-                return Ok(format!("systemd:cas-factory-{name}.service"));
-            }
-            Ok(output) => {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if !systemd_user_manager_unavailable(&stderr) {
-                    anyhow::bail!("systemd-run refused factory unit: {}", stderr.trim());
-                }
-                tracing::warn!(session = %name, %stderr, "systemd user manager unavailable; attempting separate Cassy scope");
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                tracing::warn!(session = %name, %error, "systemd-run unavailable; attempting separate Cassy scope");
-            }
-            Err(error) => return Err(error.into()),
+        if let Some(placement) = systemd_unit_placement(name, output)? {
+            return Ok(placement);
         }
         let scope = Application::create_daemon_scope(name)?;
         // The fixed shell command stops itself before exec.

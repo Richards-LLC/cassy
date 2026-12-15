@@ -3030,8 +3030,8 @@ pub trait PromptQueueStore: Send + Sync {
         self.enqueue_idempotent(source, target, prompt, factory_session, summary, priority, dedupe_key, origin)
     }
 
-    /// Replay a start brief only if the worker still owns the open task at insertion.
-    fn replay_spawn_brief(
+    /// Queue a start brief only if the worker still owns the open task at insertion.
+    fn enqueue_spawn_brief(
         &self,
         worker: &str,
         session: &str,
@@ -7568,7 +7568,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         )
     }
 
-    fn replay_spawn_brief(
+    fn enqueue_spawn_brief(
         &self,
         worker: &str,
         session: &str,

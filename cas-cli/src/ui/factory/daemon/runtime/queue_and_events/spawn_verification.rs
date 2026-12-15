@@ -218,18 +218,19 @@ pub(super) fn deliver_worker_task_brief(
     worker_cli: cas_mux::SupervisorCli,
     review: Option<&str>,
 ) -> anyhow::Result<i64> {
-    let message = || worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
-    let id = match crate::task_assignment::enqueue_spawn_message(
-        cas_dir, factory_session, worker_name, task_id, &message(),
-    ) {
+    let key = crate::task_assignment::assignment_key(factory_session, worker_name, task_id);
+    let enqueue = || -> crate::Result<i64> {
+        let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
+        Ok(open_prompt_queue_store(cas_dir)?.enqueue_spawn_brief(
+            worker_name, factory_session, task_id, &message, &key,
+        )?)
+    };
+    let id = match enqueue() {
         Err(error) if error.is_busy() => {
             let _grant = cas_store::wait_budget::grant_waits_for(
                 super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
             );
-            open_prompt_queue_store(cas_dir)?.replay_spawn_brief(
-                worker_name, factory_session, task_id, &message(),
-                &crate::task_assignment::assignment_key(factory_session, worker_name, task_id),
-            )?
+            enqueue()?
         }
         result => result?,
     };

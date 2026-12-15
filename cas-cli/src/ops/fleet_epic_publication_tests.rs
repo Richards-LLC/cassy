@@ -22,7 +22,7 @@ fn with_fixture(check: impl FnOnce(&Path, &Path, &Path, &str)) {
 fn with_fixture_as(role: &str, check: impl FnOnce(&Path, &Path, &Path, &str)) {
     let temp = tempfile::TempDir::new().unwrap();
     let home = tempfile::TempDir::new().unwrap();
-    let mut env = crate::test_support::TestEnvGuard::with_vars(&[
+    let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("HOME", home.path().to_str().unwrap()),
         (
             "XDG_CONFIG_HOME",

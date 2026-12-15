@@ -564,7 +564,7 @@ mod tests {
     /// return-contract proof and renders unsupplied fields neutrally.
     #[test]
     fn merge_request_review_shows_contract_proof_and_neutral_gaps() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, base, head) = two_commit_repo();
         let outside = temp.path().join("outside-manifest");
         assert!(

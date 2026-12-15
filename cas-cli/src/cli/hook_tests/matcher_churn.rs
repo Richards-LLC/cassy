@@ -1,7 +1,7 @@
 use super::{config_gen::get_cas_hooks_config, configure_claude_hooks_with_config_dirs};
 use crate::config::HookConfig;
 use crate::hooks::{HookInput, handlers::handle_session_start};
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use std::path::Path;
 use crate::bounded_process::Command;
 

@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn no_session_recycle_refuses_dead_foreign_workers_cas_35f6() {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = crate::store::init_cas_dir(env.home()).unwrap();
     let agents = crate::store::open_agent_store(&root).unwrap();
     let tasks = crate::store::open_task_store(&root).unwrap();
@@ -77,7 +77,7 @@ fn cas_e9fc_reset_registration_keeps_or_restores_the_worker_row() {
 
 #[test]
 fn cas_6eec_stall_evidence_counts_only_the_workers_scoped_edits_and_commits() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(project.path()).unwrap();
     let repo = root.join("worktrees/active-codex");
@@ -162,7 +162,7 @@ async fn older_factory_daemon_build_is_reported_before_spawn_is_queued_gh_1174()
     use cas_store::SpawnQueueStore;
     use cas_types::TaskType;
 
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().expect("temp project");
     let cas_root = crate::store::init_cas_dir(project.path()).expect("CAS root");
     let tasks = crate::store::open_task_store(&cas_root).expect("open task store");
@@ -755,7 +755,7 @@ async fn shutdown_dead_session_worker_cancels_notifications_cas_c653() {
     use cas_store::{AgentStore, PromptQueueStore, SqliteAgentStore, SqlitePromptQueueStore};
     use cas_types::AgentStatus;
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "shutdown-c653");
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_WORKER_NAMES", "live-worker");
@@ -889,7 +889,7 @@ async fn shutdown_dead_session_worker_cancels_notifications_cas_c653() {
 #[tokio::test]
 async fn shutdown_scope_and_force_guards_cas_c653() {
     use cas_types::{AgentStatus, Task, TaskStatus};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "shutdown-guards");
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_WORKER_NAMES", "unrelated-pane");
@@ -983,7 +983,7 @@ async fn shutdown_scope_and_force_guards_cas_c653() {
 #[tokio::test]
 async fn shutdown_force_waits_out_a_brief_foreign_write_lock_cas_0e57() {
     use cas_types::{AgentStatus, Task, TaskStatus};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "shutdown-locked");
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_WORKER_NAMES", "unrelated-pane");
@@ -1124,7 +1124,7 @@ fn forced_shutdown_never_pushes_a_rescue_of_the_shared_checkout_gh_2515() {
 #[tokio::test]
 async fn shutdown_live_successor_keeps_unread_mail_cas_c653() {
     use cas_types::AgentStatus;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "shutdown-successor");
     let root = crate::store::init_cas_dir(env.home()).unwrap();
     let agents = crate::store::open_agent_store(&root).unwrap();
@@ -1173,7 +1173,7 @@ async fn shutdown_live_successor_keeps_unread_mail_cas_c653() {
 #[tokio::test]
 async fn shutdown_positive_count_skips_retired_history_cas_c653() {
     use cas_types::AgentStatus;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "shutdown-count");
     let root = crate::store::init_cas_dir(env.home()).unwrap();
     let agents = crate::store::open_agent_store(&root).unwrap();
@@ -1214,7 +1214,7 @@ async fn restarted_supervisor_sees_rehomed_worker_on_status_and_activity_surface
     use cas_store::{AgentStore, EventStore, SqliteAgentStore, SqliteEventStore};
     use cas_types::{Agent, AgentRole, Event, EventEntityType, EventType};
 
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("CAS_FACTORY_SESSION", "factory-session-s2"),
         ("CAS_AGENT_ROLE", "supervisor"),
         ("CAS_AGENT_NAME", "stable-supervisor"),
@@ -1341,7 +1341,7 @@ async fn spawn_receipt_reports_missing_claude_manifest_once() {
         return;
     }
 
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let profile = env.home().join(".claude-spawn-fixture");
     std::fs::create_dir(&profile).unwrap();
     valid_claude_config(&profile);

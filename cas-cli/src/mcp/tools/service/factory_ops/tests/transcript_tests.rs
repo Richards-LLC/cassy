@@ -211,7 +211,7 @@ fn resolve_grok_transcript_no_clone_path_falls_back_to_placeholder() {
 
 #[test]
 fn default_grok_sessions_dir_honors_grok_home_override() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("GROK_HOME", "/custom/grok/home");
     let got = default_grok_sessions_dir();
     assert_eq!(
@@ -222,7 +222,7 @@ fn default_grok_sessions_dir_honors_grok_home_override() {
 
 #[test]
 fn grok_sessions_dir_comes_from_the_workers_environment_not_ours_cas_3254() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("GROK_HOME", "/supervisor/grok");
 
     assert_eq!(
@@ -327,7 +327,7 @@ fn multi_root_resolution_does_not_double_count_a_repeated_root() {
 
 #[test]
 fn default_codex_sessions_dir_honors_codex_home_override() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CODEX_HOME", "/custom/codex/home");
     let got = default_codex_sessions_dir();
     assert_eq!(
@@ -349,7 +349,7 @@ async fn cas_3963_worker_status_flags_old_mcp_against_installed_binary() {
         std::fs::set_permissions(&cas, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("PATH", &path), ("CAS_FACTORY_SESSION", "release-session"),
     ]);
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -392,7 +392,7 @@ async fn cas_3963_worker_status_flags_old_mcp_against_installed_binary() {
 /// cwd-aware resolver, so that production path must return it too.
 #[test]
 fn worker_status_transcript_path_resolves_codex_rollout_by_cwd() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let clone = "/home/pippenz/Petrastella/ozer/.cas/worktrees/worker-android";
     let rel =
         "2026/07/21/rollout-2026-07-21T08-38-21-019f84af-3121-7950-ba14-b01db2dad6c7.jsonl";
@@ -634,7 +634,7 @@ fn resolve_codex_transcript_uses_freshest_cli_rollout_for_reused_cwd() {
 fn worker_status_activity_does_not_latch_onto_active_exec_rollout() {
     use std::io::Write;
 
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let clone = "/tmp/codex-worker-active-exec";
     let worker_rel = "2026/07/28/rollout-2026-07-28T07-59-08-worker.jsonl";
     let exec_rel = "2026/07/28/rollout-2026-07-28T08-03-58-active-exec.jsonl";
@@ -746,7 +746,7 @@ fn worker_status_transcript_path_preserves_claude_resolution() {
 
 #[test]
 fn worker_status_transcript_path_preserves_grok_fast_path_behavior() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let session = "grok-session-0000-0000-000000000000";
     let (tmp, sessions) =
         fake_grok_sessions_dir(&[("%2Fhome%2Falice%2Fworkspace", &[session])]);
@@ -831,7 +831,7 @@ fn worker_status_codex_rollout_drives_activity_and_in_flight_suppression() {
         "fresh rollout must beat the stale Cassy event: {age}"
     );
 
-    let in_flight = crate::cli::factory::wedged::transcript_has_in_flight_tool_call(
+    let in_flight = crate::mcp::tools::service::factory_ops::transcript_evidence::transcript_has_in_flight_tool_call(
         &path,
         cas_mux::SupervisorCli::Codex,
     );
@@ -1296,7 +1296,7 @@ fn worker_recipe_round_trips_for_every_harness_cas_033a() {
         let model = cas_factory::default_worker_model_for_cli(cli);
         let effort = cas_factory::default_worker_effort_for_cli(cli);
         let account = format!("/accounts/{}", cli.backend().name());
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
             ("CAS_AGENT_ROLE", "worker"),
             ("CAS_FACTORY_WORKER_CLI", cli.backend().name()),
             ("CAS_FACTORY_WORKER_MODEL", model),
@@ -1414,7 +1414,7 @@ fn codex_worker_recycled_twice_keeps_its_harness_model_and_effort_cas_9153() {
                 ("CAS_FACTORY_WORKER_ACCOUNT_DIR", None),
             ],
         ] {
-            let _env = crate::test_support::TestEnvGuard::with_optional_vars(&vars);
+            let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&vars);
             let mut agent = cas_types::Agent::new(session.clone(), "happy-spider-16".into());
             agent.role = cas_types::AgentRole::Worker;
             crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
@@ -1480,7 +1480,7 @@ fn worker_cli_from_agent_defaults_to_claude_when_missing_or_invalid() {
 
 #[test]
 fn worker_status_reset_fallback_bounds_rollout_inventory_and_reads_recent_tails() {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = env.home().join(".codex");
     let archive = root.join("sessions/2025/01/01");
     let recent = root.join("sessions/2026/10/27");
@@ -1540,12 +1540,12 @@ fn worker_status_reset_fallback_bounds_rollout_inventory_and_reads_recent_tails(
     agent.metadata.insert("worker_cli".into(), "codex".into());
     agent.metadata.insert("worker_account_dir".into(), root.to_string_lossy().into_owned());
     let newest = worker_usage_reset_lines(&agent, None, now);
-    let expected_reset = crate::cli::limits::format_reset(Some(now + chrono::Duration::hours(1)), now);
+    let expected_reset = crate::account_registry::usage::format_reset(Some(now + chrono::Duration::hours(1)), now);
     assert!(newest.contains(&format!("5h: {expected_reset}")) && newest.contains("weekly: resets "),
         "newest rollout name in a 300-file day folder must survive the inventory cap: {newest}");
     std::fs::remove_file(archive.join(&skipped_newest)).unwrap();
     let newest_named = worker_usage_reset_lines(&agent, None, now);
-    let expected_named_reset = crate::cli::limits::format_reset(Some(now + chrono::Duration::hours(2)), now);
+    let expected_named_reset = crate::account_registry::usage::format_reset(Some(now + chrono::Duration::hours(2)), now);
     assert!(newest_named.contains(&format!("5h: {expected_named_reset}")),
         "the newest filename must remain in the capped sample: {newest_named}");
     std::fs::remove_file(archive.join("rollout-299.jsonl")).unwrap();

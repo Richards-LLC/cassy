@@ -116,7 +116,7 @@ pub(crate) fn last_worker_activity_secs_with_transcript(
     let Some(path) = transcript_path else {
         return event_based;
     };
-    let Some(transcript_age) = crate::cli::factory::wedged::effective_transcript_age(path, cli)
+    let Some(transcript_age) = super::transcript_evidence::effective_transcript_age(path, cli)
     else {
         return event_based;
     };

@@ -384,9 +384,11 @@ mod tests {
     #[test]
     fn status_finds_documents_generated_only_in_level_worktree() {
         if let Ok(document) = std::env::var("CAS_930C_STATUS") {
+            use crate::hooks::integration::{Cli, run_cli};
             use clap::Parser;
-            let cli = crate::cli::Cli::parse_from(["cas", &document, "status"]);
-            crate::cli::run(cli).unwrap();
+
+            let cli = Cli::parse_from(["cas", &document, "status"]);
+            run_cli(cli).unwrap();
             return;
         }
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

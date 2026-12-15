@@ -1,7 +1,7 @@
 //! cas-0cd56: agent-shell `gh` reads cost one listing until the runs change,
 //! and a write or an unknown command is never answered from the cache.
 use super::*;
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_string).collect()

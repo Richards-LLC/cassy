@@ -111,7 +111,7 @@ fn a_process_whose_cassy_parent_exits_is_an_orphan() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_sample_costs_no_spawns_or_github_calls_and_one_write() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
     let dir = tempfile::tempdir().unwrap();
     let gh = dir.path().join("gh");
@@ -206,7 +206,7 @@ fn a_sample_costs_no_spawns_or_github_calls_and_one_write() {
 fn every_counted_launch_records_one_spawn_not_construction_or_failure() {
     use crate::bounded_process::{AsyncCommand, Command, Deadline, run_command};
 
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
 
     fn echo() -> Command {
         #[cfg(unix)]

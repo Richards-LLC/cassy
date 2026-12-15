@@ -566,7 +566,7 @@ pub(super) fn decode_for<T: DeserializeOwned>(
 mod tests {
     use super::*;
     use crate::mcp::{CasCore, CasService};
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::theme::{capture::Shots, ops::Themes, store::Author};
     use base64::Engine;
     use rmcp::handler::server::wrapper::Parameters;

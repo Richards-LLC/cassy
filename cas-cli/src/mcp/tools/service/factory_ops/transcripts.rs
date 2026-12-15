@@ -221,7 +221,7 @@ pub(crate) fn claude_projects_dirs_from(
     home: Option<&std::path::Path>,
     env_config_dir: Option<&str>,
 ) -> Vec<std::path::PathBuf> {
-    crate::cli::hook::config_gen::known_claude_config_dirs_from(home, env_config_dir)
+    cas_runtime::config::known_claude_config_dirs_from(home, env_config_dir)
         .into_iter()
         .map(|dir| dir.join("projects"))
         .collect()
@@ -463,12 +463,12 @@ pub(super) fn worker_usage_reset_lines(agent: &cas_types::Agent, transcript: Opt
     if let Some(read) = home.as_ref().zip(dir.as_ref()).and_then(|(home, dir)| crate::account_registry::gateway_reading(home, provider, dir)) {
         return reset_lines(&read.windows, now);
     }
-    let mut windows = dir.as_ref().and_then(|dir| crate::cli::limits::cached_account_usage(provider, dir))
+    let mut windows = dir.as_ref().and_then(|dir| crate::account_registry::usage::cached_account_usage(provider, dir))
         .map(|usage| usage.windows).unwrap_or_default();
     if windows.is_empty() {
         if let Some((_, tail)) = transcript.and_then(|path| super::super::worker_liveness::read_jsonl_tail(path, 256 * 1024)) {
             windows = tail.lines().rev().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-                .map(|record| crate::cli::limits::transcript_windows(&record)).find(|windows| !windows.is_empty()).unwrap_or_default();
+                .map(|record| crate::account_registry::usage::transcript_windows(&record)).find(|windows| !windows.is_empty()).unwrap_or_default();
         }
     }
     if windows.is_empty() && provider == crate::accounts::Provider::Codex {
@@ -480,7 +480,7 @@ pub(super) fn worker_usage_reset_lines(agent: &cas_types::Agent, transcript: Opt
 pub(super) fn reset_lines(windows: &[crate::account_registry::UsageWindow], now: chrono::DateTime<chrono::Utc>) -> String {
     ["5h", "weekly"].into_iter().map(|name| {
         let reset = windows.iter().find(|window| window.name == name).and_then(|window| window.resets_at);
-        format!("\n    {name}: {}", crate::cli::limits::format_reset(reset, now))
+        format!("\n    {name}: {}", crate::account_registry::usage::format_reset(reset, now))
     }).collect::<String>()
 }
 
@@ -533,7 +533,7 @@ pub(super) fn status_codex_windows(root: &std::path::Path) -> Vec<crate::account
     for (_, path) in candidates.into_iter().take(STATUS_ROLLOUT_FILES) {
         let Some((_, tail)) = super::super::worker_liveness::read_jsonl_tail(&path, 256 * 1024) else { continue };
         if let Some(windows) = tail.lines().rev().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .map(|value| crate::cli::limits::transcript_windows(&value))
+            .map(|value| crate::account_registry::usage::transcript_windows(&value))
             .find(|windows| !windows.is_empty()) { return windows; }
     }
     Vec::new()

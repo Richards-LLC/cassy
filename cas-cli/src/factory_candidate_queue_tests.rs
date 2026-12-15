@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::mcp::{CasCore, CasService};
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Agent, AgentRole, Task, TaskStatus};
 
 const OWN_TASK: &str = "cas-own1";

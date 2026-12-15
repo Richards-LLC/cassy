@@ -58,7 +58,7 @@ pub(crate) fn record_usage_limit(
             let windows =
                 match crate::account_registry::gateway_reading(&home, provider, &account.folder) {
                     Some(read) => read.windows,
-                    None => crate::cli::limits::account_usage(provider, &account.folder).windows,
+                    None => crate::account_registry::usage::account_usage(provider, &account.folder).windows,
                 };
             (
                 format!("{} account {account_name}", provider.name()),
@@ -88,7 +88,7 @@ pub(crate) fn record_usage_limit(
         detail.push_str(&format!("reset time unavailable ({none_why}).\n"));
     }
     for window in windows {
-        detail.push_str(&crate::cli::limits::window_summary(&window, now));
+        detail.push_str(&crate::account_registry::usage::window_summary(&window, now));
         detail.push('\n');
         match window.resets_at {
             Some(reset) => detail.push_str(&format!(
@@ -117,7 +117,7 @@ mod tests {
     /// provider", so the supervisor got a bare error instead of a notice.
     #[test]
     fn grok_worker_limit_is_reported_with_its_held_task() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let mut worker = cas_types::Agent::new_with_role(

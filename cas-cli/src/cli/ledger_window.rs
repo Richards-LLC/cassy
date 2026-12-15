@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn scorecard_window_reads_recorded_rows_and_preserves_missing_measurements() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let since = super::super::parse_time("2026-11-27T04:00:00Z").unwrap();

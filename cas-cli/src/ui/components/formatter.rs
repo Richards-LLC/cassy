@@ -649,9 +649,26 @@ pub fn to_crossterm_color(color: RatatuiColor) -> CrosstermColor {
 mod tests {
     use super::*;
 
+    // Crossterm caches NO_COLOR independently of the environment. Restore
+    // that cached policy before the test releases the environment lock.
+    struct RestoreColors(bool);
+
+    impl Drop for RestoreColors {
+        fn drop(&mut self) {
+            crossterm::style::force_color_output(self.0);
+        }
+    }
+
+    fn force_styled_colors(_env: &crate::test_env_guard::TestEnvGuard) -> RestoreColors {
+        use crossterm::style::{Colored, force_color_output};
+        let restore = RestoreColors(!Colored::ansi_color_disabled_memoized());
+        force_color_output(true);
+        restore
+    }
+
     #[test]
     fn locale_precedence_is_shared_by_peer_output_cas_64f7() {
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         for (all, ctype, lang, utf8) in [
             (None, None, None, false),
             (None, None, Some("en_US.UTF-8"), true),
@@ -714,9 +731,9 @@ mod tests {
 
     #[test]
     fn test_styled_status_marks_use_ascii_fallback_under_c_locale() {
-        let mut env = crate::test_support::TestEnvGuard::with_vars(&[("LC_ALL", "C")]);
+        let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[("LC_ALL", "C")]);
         // Capture the original cache before priming either fixture policy.
-        let _colors = crate::test_support::StyledColorGuard::new(&env);
+        let _colors = force_styled_colors(&env);
         // Without the guard, this cached shell policy survives env.remove below.
         env.set("NO_COLOR", "1");
         let _ = crossterm::style::Colored::ansi_color_disabled_memoized();
@@ -768,9 +785,9 @@ mod tests {
 
     #[test]
     fn test_sync_output_uses_default_text_and_palette_safe_success_mark() {
-        let mut env = crate::test_support::TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
+        let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
         // Capture the original cache before priming either fixture policy.
-        let _colors = crate::test_support::StyledColorGuard::new(&env);
+        let _colors = force_styled_colors(&env);
         // Without the guard, this cached shell policy survives env.remove below.
         env.set("NO_COLOR", "1");
         let _ = crossterm::style::Colored::ansi_color_disabled_memoized();

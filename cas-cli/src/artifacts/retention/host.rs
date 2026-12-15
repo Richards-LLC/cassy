@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use super::super::{Application, ArtifactPolicy};
 use crate::bounded_process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -154,12 +155,16 @@ pub(crate) fn automatic_due(last: Option<&SweepReport>, percent: u8, idle: bool,
 /// Called on the daemon's heartbeat as well as idle maintenance. The host lock
 /// serializes different projects; the persisted timestamp prevents scan storms.
 pub(crate) fn automatic(cas: &Path, idle: bool) {
-    if !matches!(crate::mcp::qa_sandbox(cas), Ok(None)) {
+    automatic_with_policy(&Application, cas, idle);
+}
+
+pub(crate) fn automatic_with_policy(policy: &impl ArtifactPolicy, cas: &Path, idle: bool) {
+    if !policy.automatic_retention_allowed(cas) {
         return;
     }
     let percent = disk_percent(cas).unwrap_or(0).max(disk_percent(&crate::store::known_repos::host_cas_dir()).unwrap_or(0));
     if automatic_due(last_report().as_ref(), percent, idle, Utc::now().timestamp()) {
-        let _ = sweep(cas, true);
+        let _ = sweep_until(policy, cas, true, Instant::now() + BUDGET);
     }
 }
 
@@ -341,7 +346,12 @@ fn inspect_tree(path: &Path, deadline: Instant, exclude: Option<&Path>) -> Resul
     Ok(tree)
 }
 
-fn candidates(project: &Project, _refs: &References, now: DateTime<Utc>, deadline: Instant) -> Result<Vec<(Candidate, Duration)>> {
+fn candidates(
+    policy: &impl ArtifactPolicy,
+    project: &Project,
+    now: DateTime<Utc>,
+    deadline: Instant,
+) -> Result<Vec<(Candidate, Duration)>> {
     let mut found = Vec::new();
     let artifacts = cas_store::SqliteArtifactStore::open(&project.root)?;
     for task in &project.tasks {
@@ -384,8 +394,7 @@ fn candidates(project: &Project, _refs: &References, now: DateTime<Utc>, deadlin
             || agent.metadata.get("clone_path").is_some_and(|value| Path::new(value) == path)).collect();
         // Missing registry evidence is unknown ownership, even on a factory
         // branch; an unregistered harness may be about to open its target.
-        let preserve = (owners.is_empty() || owners.iter().any(|agent|
-            crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live()))
+        let preserve = (owners.is_empty() || owners.into_iter().any(|agent| policy.supervision_is_live(agent)))
             .then(|| "owner is live or cannot be established as retired".to_string());
         let keys = vec![worker.to_string(), branch];
         let source = Candidate { project: project.root.clone(), category: "worktrees".into(), path: path.clone(), keys: keys.clone(), preserve: preserve.clone() };
@@ -439,11 +448,11 @@ fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<()>
 }
 
 pub(crate) fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
-    sweep_until(cas, apply, Instant::now() + BUDGET)
+    sweep_until(&Application, cas, apply, Instant::now() + BUDGET)
 }
 
 pub(crate) fn preview(cas: &Path, deadline: Instant) -> Result<SweepReport> {
-    sweep_until(cas, false, deadline)
+    sweep_until(&Application, cas, false, deadline)
 }
 
 /// Directories a sweep would reclaim now, largest first, from a scan bounded
@@ -457,7 +466,12 @@ pub(crate) fn reclaimable_by_size(cas: &Path, budget: Duration) -> Vec<(PathBuf,
     found
 }
 
-fn sweep_until(cas: &Path, apply: bool, deadline: Instant) -> Result<SweepReport> {
+pub(crate) fn sweep_until(
+    policy: &impl ArtifactPolicy,
+    cas: &Path,
+    apply: bool,
+    deadline: Instant,
+) -> Result<SweepReport> {
     let state = state_dir();
     no_symlink_ancestors(&state)?;
     // Preview uses a temporary lease descriptor and never creates host state.
@@ -512,7 +526,7 @@ fn sweep_until(cas: &Path, apply: bool, deadline: Instant) -> Result<SweepReport
             disposition: row.disposition.clone(),
         }));
         report.managed_review_reports.push(reviews.render());
-        let mut found = match candidates(project, &refs, Utc::now(), deadline) {
+        let mut found = match candidates(policy, project, Utc::now(), deadline) {
             Ok(found) => found,
             Err(error) => { report.errors.push(format!("{}: {error}", project.root.display())); continue; }
         };

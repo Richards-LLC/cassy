@@ -223,7 +223,7 @@ fn body_status(body: &serde_json::Value) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use std::time::Duration;
 
     #[test]

@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn diagnostics_reject_bad_counts_labels_verdicts_and_escaping_captures() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         env.set_current_dir(dir.path());
         let path = Path::new("LEDGER.md");

@@ -648,7 +648,7 @@ mod tests {
 
     #[test]
     fn confirmation_timeout_is_overridable() {
-        let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
             "CAS_CONTEXT_RESET_TIMEOUT_SECS",
             "2",
         )]);
@@ -660,7 +660,7 @@ mod tests {
         let _ambient =
             crate::test_env_guard::AmbientEnvRestore::set("CAS_CONTEXT_RESET_TIMEOUT_SECS", "7");
         let panic = std::panic::catch_unwind(|| {
-            let _env = crate::test_support::TestEnvGuard::with_vars(&[(
+            let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
                 "CAS_CONTEXT_RESET_TIMEOUT_SECS",
                 "2",
             )]);

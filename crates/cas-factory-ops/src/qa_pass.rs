@@ -293,7 +293,7 @@ pub fn delivery_branch(
             .trim_start_matches("origin/")
             .to_string()
     };
-    let own = crate::factory_isolation::expected_worker_branch(implementer);
+    let own = crate::worktree::expected_worker_branch(implementer);
     let parked = task
         .deliverables
         .parked_branch
@@ -315,7 +315,7 @@ pub fn delivery_branch(
             return branch.clone();
         }
     }
-    let task_branch = crate::factory_isolation::worker_task_branch(implementer, &task.id);
+    let task_branch = crate::worktree::worker_task_branch(implementer, &task.id);
     if !implementer.is_empty() && branch_exists(&task_branch) {
         return task_branch;
     }
@@ -1149,9 +1149,9 @@ pub fn follow_up_task(
     task.labels = vec![
         "qa-follow-up".to_string(),
         "pre-existing".to_string(),
-        integration::FINDING_LABEL.to_string(),
+        integration::finding_label().to_string(),
     ];
-    crate::finding_triage::finding_labels(&mut task.labels, &issue.triage);
+    finding_labels(&mut task.labels, &issue.triage);
     task.external_ref = Some(ledger_path.to_string());
     task.deliverables.work_target = delivery.deliverables.work_target.clone();
     task.delivery_mode = delivery.delivery_mode;
@@ -1162,6 +1162,19 @@ pub fn follow_up_task(
         task.delivery_mode = epic.delivery_mode;
     }
     task
+}
+
+/// Replace a task's severity, reach and journey labels from its triage.
+pub fn finding_labels(labels: &mut Vec<String>, triage: &cas_types::FindingTriage) {
+    labels.retain(|l| !l.starts_with("severity:") && !l.starts_with("reach:") && !l.starts_with("journey:"));
+    let severity = serde_json::to_value(triage.severity).expect("severity serializes");
+    let reach = serde_json::to_value(triage.reach).expect("reach serializes");
+    labels.push(format!("severity:{}", severity.as_str().unwrap()));
+    labels.push(format!("reach:{}", reach.as_str().unwrap()));
+    if let Some(id) = &triage.journey { labels.push(format!("journey:{id}")); }
+    if triage.repro.as_deref().is_some_and(|s| !s.trim().is_empty())
+        && !labels.iter().any(|l| l == "runtime-repro")
+    { labels.push("runtime-repro".into()); }
 }
 
 #[cfg(test)]

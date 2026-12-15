@@ -279,7 +279,7 @@ pub fn observe_tool_result_as(
         }
     } else if !refused {
         if let (Some(actor), Some(tool), Some(action)) = (actor, tool, value("action").and_then(|a| a.as_str())) {
-            crate::efficiency_facts::tool_succeeded(cas_root, &actor.id, tool, action, task_id, Utc::now());
+            crate::host::host().tool_succeeded(cas_root, &actor.id, tool, action, task_id);
         }
         let codes = super::override_codes_in(&text);
         if codes.is_empty() { return; }

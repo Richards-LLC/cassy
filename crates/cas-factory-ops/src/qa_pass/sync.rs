@@ -98,8 +98,8 @@ fn waiver_covers(
 ) -> bool {
     waived == candidate
         || (waived.source_sha == tip
-            && crate::qa_batch::ancestor(repo, tip, &candidate.source_sha) == Some(true)
-            && crate::qa_batch::ancestor(repo, &waived.base_sha, &candidate.base_sha) == Some(true)
+            && crate::host::host().ancestor(repo, tip, &candidate.source_sha) == Some(true)
+            && crate::host::host().ancestor(repo, &waived.base_sha, &candidate.base_sha) == Some(true)
             && super::change_patch_id(repo, tip, &waived.base_sha)
                 .is_some_and(|delivery| super::change_patch_id(repo, tip, &candidate.base_sha) == Some(delivery)))
 }

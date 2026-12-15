@@ -148,6 +148,19 @@ impl PrunePlan {
     }
 }
 
+/// Other projects' task stores, consulted read-only.
+pub trait OtherProjects {
+    /// The other projects whose store holds `task_id`. `Err` means ownership
+    /// cannot be proven (a store is missing, unreadable or changed while read).
+    fn holders(&self, task_id: &str) -> Result<Vec<String>, String>;
+}
+
+/// Whether `name` is exactly a task id (`cas-` and 4 to 16 hex digits).
+pub fn is_task_id(name: &str) -> bool {
+    name.strip_prefix("cas-")
+        .is_some_and(|hex| (4..=16).contains(&hex.len()) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 /// Plan a prune of `root` (this project's artifact namespace) and, when
 /// given, of the legacy task directories directly under `legacy_root`
 /// (cas-6162). A legacy directory is a candidate only when its name is
@@ -157,7 +170,7 @@ pub fn plan_prune(
     cas_root: &Path,
     root: &Path,
     legacy_root: Option<&Path>,
-    others: &dyn crate::task_ownership::OtherProjects,
+    others: &dyn OtherProjects,
     tasks: &[cas_types::Task],
     now: DateTime<Utc>,
     retention_days: i64,
@@ -230,7 +243,7 @@ fn classify_dir(
 fn plan_legacy(
     plan: &mut PrunePlan,
     legacy_root: &Path,
-    others: &dyn crate::task_ownership::OtherProjects,
+    others: &dyn OtherProjects,
     tasks: &[cas_types::Task],
     eligible: &BTreeSet<String>,
     cutoff: DateTime<Utc>,
@@ -246,7 +259,7 @@ fn plan_legacy(
     let mut dirs: Vec<_> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| crate::task_ownership::is_task_id(&entry.file_name().to_string_lossy()))
+        .filter(|entry| is_task_id(&entry.file_name().to_string_lossy()))
         .collect();
     dirs.sort_by_key(|entry| entry.file_name());
     // Other projects' stores are read once, at the first ownership lookup.

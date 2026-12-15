@@ -1,12 +1,37 @@
-//! Shell parsing and task policies shared with the hook and MCP handlers.
+//! Shell parsing and task policies shared with the hook and MCP handlers,
+//! which the `cas` host supplies through [`crate::host`].
 
-pub(super) use crate::hooks::handlers::handlers_events::{
-    shell_command_invocations, shell_heredocs,
-};
-pub(super) use crate::mcp::tools::core::task::lifecycle::review_loop::{
-    FINDING_LABEL, origin_note,
-};
-pub(super) use crate::mcp::tools::core::task::repo_context::{
-    default_child_work_target_from_epic, resolve_repo_context,
-};
-pub(super) use crate::mcp::tools::core::task::resolve_agent_identity;
+use std::path::{Path, PathBuf};
+
+use cas_store::AgentStore;
+use cas_types::{Agent, Task, WorkTarget};
+
+use crate::host::{HeredocBody, host};
+
+pub(super) fn shell_command_invocations(command: &str) -> Vec<(String, Vec<String>)> {
+    host().shell_command_invocations(command)
+}
+
+pub(super) fn shell_heredocs(command: &str) -> Vec<HeredocBody> {
+    host().shell_heredocs(command)
+}
+
+pub(super) fn finding_label() -> &'static str {
+    host().finding_label()
+}
+
+pub(super) fn origin_note(origin: &str, repro: &str, affected: &str) -> String {
+    host().origin_note(origin, repro, affected)
+}
+
+pub(super) fn default_child_work_target_from_epic(child: &Task, epic: &Task) -> Option<WorkTarget> {
+    host().default_child_work_target_from_epic(child, epic)
+}
+
+pub(super) fn repo_root(cas_root: &Path, target: &WorkTarget) -> Result<PathBuf, String> {
+    host().repo_root(cas_root, target)
+}
+
+pub(super) fn resolve_agent_identity(agents: &dyn AgentStore, assignee: &str) -> Option<Agent> {
+    host().resolve_agent_identity(agents, assignee)
+}

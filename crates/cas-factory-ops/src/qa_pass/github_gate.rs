@@ -87,12 +87,12 @@ pub fn github_merges_in(command: &str) -> Vec<GithubMerge> {
     let mut merges = Vec::new();
     collect_shell_merges(command, &mut merges);
     for body in shell_heredocs(command) {
-        match body.program().as_deref() {
+        match body.program.as_deref() {
             Some("sh" | "bash" | "zsh" | "dash" | "ksh") => {
-                collect_shell_merges(body.text, &mut merges);
+                collect_shell_merges(&body.text, &mut merges);
             }
             Some(name) if body.terminated && HEREDOC_DATA_CONSUMERS.contains(&name) => {}
-            _ => merges.extend(opaque_heredoc_merges(body.text)),
+            _ => merges.extend(opaque_heredoc_merges(&body.text)),
         }
     }
     merges
@@ -561,16 +561,15 @@ fn verifier_hold_warning(cas_root: &Path, cwd: &Path, merge: &GithubMerge) -> Op
         MergeSelector::Unresolvable(_) => return None,
     };
     let head = gh_pr_head(cwd, merge.repo.as_deref(), selector.as_deref()).ok()?;
-    let subject = crate::peer_ask_gate::MergeSubject {
+    let subject = crate::host::MergeSubject {
         pr: match merge.selector {
             MergeSelector::Number(number) => Some(number),
             _ => None,
         },
         branch: Some(head.branch),
         repo: merge_target_slug(cwd, merge),
-        ..Default::default()
     };
-    crate::peer_ask_gate::merged_deliveries(cas_root, &subject).iter().find_map(|task| {
+    crate::host::host().merged_deliveries(cas_root, &subject).iter().find_map(|task| {
         let dispatch = cas_store::get_latest_verification_dispatch(cas_root, &task.id).ok()??;
         let repository = dispatch.repository.as_ref()?;
         if repository.head_commit != head.sha && !repository.anchor_commits.contains(&head.sha) {
@@ -692,7 +691,7 @@ fn production_candidate_refusal(cas_root: &Path, cwd: &Path, merge: &GithubMerge
             )));
         }
     };
-    let scope = match crate::qa_batch::production::affected(
+    let scope = match crate::host::host().production_affected(
         cas_root,
         cwd,
         &pr.target,
@@ -708,12 +707,12 @@ fn production_candidate_refusal(cas_root: &Path, cwd: &Path, merge: &GithubMerge
             )));
         }
     };
-    let candidate = match crate::qa_batch::production::merge_tree_candidate(cwd, &pr.base_sha, &pr.head_sha) {
+    let candidate = match crate::host::host().production_merge_tree_candidate(cwd, &pr.base_sha, &pr.head_sha) {
         Ok(candidate) => candidate,
         Err(error) => return Some(production_refusal(&error)),
     };
     if let Err(error) =
-        crate::qa_batch::production::admit_scoped(cas_root, cwd, &candidate, None, None, &scope)
+        crate::host::host().production_admit_scoped(cas_root, cwd, &candidate, &scope)
     {
         return Some(production_refusal(&error));
     }
@@ -851,8 +850,7 @@ pub fn task_repo(cas_root: &Path, task: &Task) -> PathBuf {
     task.deliverables
         .work_target
         .as_ref()
-        .and_then(|target| super::integration::resolve_repo_context(cas_root, target).ok())
-        .map(|repo| repo.repo_root)
+        .and_then(|target| super::integration::repo_root(cas_root, target).ok())
         .unwrap_or_else(|| cas_root.parent().unwrap_or(cas_root).to_path_buf())
 }
 

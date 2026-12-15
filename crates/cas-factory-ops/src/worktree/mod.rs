@@ -56,3 +56,21 @@ pub fn should_finalize_worker_worktree(
 ) -> bool {
     !preserve_worktree && !has_open_tasks
 }
+
+/// The one branch a factory worker of this name owns.
+///
+/// Mirrors `WorktreeManager::branch_name_for_worker`, which is what
+/// provisioning actually creates.
+pub fn expected_worker_branch(worker_name: &str) -> String {
+    format!("factory/{}", worker_name.trim())
+}
+
+/// The per-task branch a worker uses while its own `factory/<name>` is frozen
+/// for a parked delivery under QA (cas-73b8): `factory/<name>-<task-id>`.
+///
+/// It cannot be `factory/<name>/<task-id>`: git refs are files, so a ref named
+/// `factory/<name>` and one inside a `factory/<name>/` directory cannot
+/// coexist.
+pub fn worker_task_branch(worker_name: &str, task_id: &str) -> String {
+    format!("factory/{}-{}", worker_name.trim(), task_id.trim())
+}

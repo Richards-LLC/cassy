@@ -341,7 +341,7 @@ fn validate_pairs(
                 // original evidence intact and verify any JPG seal it supplies.
                 if let Some(expected) = expected {
                     if expected.len() != 64
-                        || crate::deliverable::pairs::digest(&file).ok().as_deref() != Some(expected)
+                        || crate::artifacts::digest_file(&file).ok().map(|(digest, _)| digest).as_deref() != Some(expected)
                     {
                         return Err(refuse(format!(
                             "files.{key} bytes do not match their SHA-256"
@@ -1071,6 +1071,19 @@ pub fn validate_bundle(ctx: &EvidenceContext<'_>) -> Result<BundleReceipt, Evide
     })
 }
 
+/// Paths changed between two commits. A failed Git read is an error, never a stale-build verdict.
+fn git_diff_names(repo: &std::path::Path, from: &str, to: &str) -> Result<String, String> {
+    let out = crate::bounded_process::Command::new("git")
+        .args(["diff", "--name-only", from, to, "--"])
+        .current_dir(repo)
+        .output()
+        .map_err(|_| "start git for QA impact".to_string())?;
+    if !out.status.success() {
+        return Err(format!("git diff failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    String::from_utf8(out.stdout).map_err(|_| "Git paths/output must be UTF-8".to_string())
+}
+
 /// Registry metadata may change without changing what this delivery must prove.
 /// Compare committed selections through the same engine used by close and QA.
 fn checked_rebind_paths(
@@ -1079,12 +1092,11 @@ fn checked_rebind_paths(
     to: &str,
     rerun: &str,
 ) -> Result<Vec<String>, EvidenceRefusal> {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     let unreadable =
         |error| EvidenceRefusal::new(format!("uncheckable QA evidence rebind: {error}"), rerun);
     // This follows the path proof. A failed Git read is not a stale-build verdict.
-    let diff = crate::qa_impact::io::git(ctx.repo, &["diff", "--name-only", from, to, "--"])
-        .map_err(|error| unreadable(error.to_string()))?;
+    let diff = git_diff_names(ctx.repo, from, to).map_err(unreadable)?;
     let paths: Vec<String> = diff.lines().map(str::to_owned).collect();
     let registry = ctx
         .rebind_scope
@@ -1096,37 +1108,10 @@ fn checked_rebind_paths(
     let (qa, files) = ctx.rebind_scope.ok_or_else(|| {
         unreadable("registry changed but the delivery's QA scope is unavailable".into())
     })?;
-    let changes: Vec<_> = files
-        .iter()
-        .map(crate::qa_impact::Change::modified)
-        .collect();
     let selected = |head| {
-        crate::qa_impact::analyze(ctx.repo, qa, &changes, None, Some(head))
-            .map(|impact| {
-                let safety = impact.safety;
-                let journeys = impact
-                    .journeys
-                    .into_iter()
-                    .map(|journey| {
-                        let invariants = journey
-                            .invariants
-                            .into_iter()
-                            .map(|invariant| (invariant.id, (invariant.statement, invariant.check)))
-                            .collect::<BTreeMap<_, _>>();
-                        (
-                            journey.id,
-                            (
-                                journey.status,
-                                journey.kind,
-                                journey.evidence_required,
-                                invariants,
-                            ),
-                        )
-                    })
-                    .collect::<BTreeMap<_, _>>();
-                (journeys, safety)
-            })
-            .map_err(|error| unreadable(error.to_string()))
+        crate::host::host()
+            .impact_selection(ctx.repo, qa, files, head)
+            .map_err(unreadable)
     };
     let (before, before_safety) = selected(from)?;
     let (after, after_safety) = selected(to)?;

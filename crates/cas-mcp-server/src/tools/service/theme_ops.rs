@@ -7,7 +7,7 @@ use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::cloud::peers::machine_label_for;
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 use crate::theme::library::{LibraryTheme, ThemeLibrary};
 use crate::theme::ops::{Preview, SetRequest, Themes, require_role};
 use crate::theme::store::Author;

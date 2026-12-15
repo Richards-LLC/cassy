@@ -11,7 +11,7 @@ use super::transcript_evidence::transcript_has_in_flight_tool_call;
 use super::*;
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn factory_worker_status(
+    pub(in crate::tools::service) async fn factory_worker_status(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -969,7 +969,7 @@ impl CasService {
                     .flatten();
                 let opencode_observation = (worker_cli == cas_mux::SupervisorCli::OpenCode)
                     .then(|| {
-                        crate::mcp::tools::service::opencode_liveness::observe(
+                        crate::tools::service::opencode_liveness::observe(
                             &self.inner.cas_root,
                             session_uuid,
                             now.timestamp_millis().max(0) as u64,
@@ -1089,7 +1089,7 @@ impl CasService {
                         opencode_observation.as_ref().map_or_else(
                             || "\n    OpenCode export: mapping unavailable/delayed".to_string(),
                             |observation| {
-                                crate::mcp::tools::service::opencode_liveness::export_session(
+                                crate::tools::service::opencode_liveness::export_session(
                                     observation,
                                     agent.metadata.get("worker_account_dir").map(String::as_str),
                                 )
@@ -1226,7 +1226,7 @@ impl CasService {
                     opencode_observation
                         .as_ref()
                         .and_then(|observation| {
-                            crate::mcp::tools::service::opencode_liveness::last_activity_secs(
+                            crate::tools::service::opencode_liveness::last_activity_secs(
                                 observation,
                                 now.timestamp_millis().max(0) as u64,
                             )
@@ -1267,7 +1267,7 @@ impl CasService {
                 let in_flight_tool_call = if worker_cli == cas_mux::SupervisorCli::OpenCode {
                     opencode_observation
                         .as_ref()
-                        .is_some_and(crate::mcp::tools::service::opencode_liveness::active_tool)
+                        .is_some_and(crate::tools::service::opencode_liveness::active_tool)
                 } else {
                     transcript_path_for_worker
                         .as_deref()
@@ -1293,7 +1293,7 @@ impl CasService {
                 let mut has_active_work = has_active_work(in_flight_tool_call, &background_processes);
                 if let Some(observation) = opencode_observation.as_ref() {
                     has_active_work |=
-                        crate::mcp::tools::service::opencode_liveness::has_active_work(observation);
+                        crate::tools::service::opencode_liveness::has_active_work(observation);
                 }
                 let assigned_open_task = assigned_open_tasks.iter().find(|task| {
                     task.assignee.as_deref() == Some(agent.name.as_str())
@@ -1522,7 +1522,7 @@ impl CasService {
                 }
                 if worker_cli == cas_mux::SupervisorCli::OpenCode {
                     let opencode_info =
-                        crate::mcp::tools::service::opencode_liveness::render_status(
+                        crate::tools::service::opencode_liveness::render_status(
                             opencode_observation.as_ref(),
                         );
                     workers_section.push_str(opencode_info.trim_start_matches('\n'));
@@ -1570,7 +1570,7 @@ impl CasService {
         } else { output }))
     }
 
-    pub(in crate::mcp::tools::service) async fn factory_worker_activity(
+    pub(in crate::tools::service) async fn factory_worker_activity(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -1737,16 +1737,16 @@ impl CasService {
             })
             .filter_map(|agent| {
                 let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
-                let observation = crate::mcp::tools::service::opencode_liveness::observe(
+                let observation = crate::tools::service::opencode_liveness::observe(
                     &self.inner.cas_root,
                     session_id,
                     chrono::Utc::now().timestamp_millis().max(0) as u64,
                     agent_process_is_alive(agent),
                 )?;
-                let label = crate::mcp::tools::service::opencode_liveness::verdict_label(
+                let label = crate::tools::service::opencode_liveness::verdict_label(
                     observation.verdict,
                 );
-                let age = crate::mcp::tools::service::opencode_liveness::last_activity_secs(
+                let age = crate::tools::service::opencode_liveness::last_activity_secs(
                     &observation,
                     chrono::Utc::now().timestamp_millis().max(0) as u64,
                 )
@@ -1758,7 +1758,7 @@ impl CasService {
                 (age <= WORKER_ACTIVITY_WINDOW_SECS).then_some((
                     agent.name.clone(),
                     age,
-                    crate::mcp::tools::service::opencode_liveness::active_tool(&observation),
+                    crate::tools::service::opencode_liveness::active_tool(&observation),
                     label,
                 ))
             })
@@ -1848,7 +1848,7 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    pub(in crate::mcp::tools::service) async fn coordination_peer_transcript(&self, req: CoordinationRequest) -> Result<CallToolResult, McpError> {
+    pub(in crate::tools::service) async fn coordination_peer_transcript(&self, req: CoordinationRequest) -> Result<CallToolResult, McpError> {
         use crate::cloud::peer_mailbox::transcript::Refused;
         let root = self.inner.cas_root.clone();
         let sender = self.inner.get_registered_agent_id_read_only()?;
@@ -1870,7 +1870,7 @@ impl CasService {
     /// `coordination action=peers` (cas-e477): the live supervisors of this
     /// repo on any machine, from the Cassy Cloud agent registry. Read-only;
     /// peers are never spawned, messaged or claimed for (cas-604d).
-    pub(in crate::mcp::tools::service) async fn coordination_peers(
+    pub(in crate::tools::service) async fn coordination_peers(
         &self,
         req: CoordinationRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -1931,7 +1931,7 @@ impl CasService {
         Ok(Self::success(text))
     }
 
-    pub(in crate::mcp::tools::service) async fn factory_my_context(
+    pub(in crate::tools::service) async fn factory_my_context(
         &self,
         _req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {

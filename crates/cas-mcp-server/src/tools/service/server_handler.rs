@@ -11,8 +11,8 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer};
 use tracing::{info, warn};
 
-use crate::mcp::server::CasCore;
-use crate::mcp::tools::service::CasService;
+use crate::server::CasCore;
+use crate::tools::service::CasService;
 
 /// Always injected by the client, and cut at 2 KB by Claude Code: keep it to
 /// routing guidance, well under 200 characters. The load lists are the role
@@ -38,7 +38,7 @@ const MCP_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_se
 /// SQLite. Concurrent clones skip an in-progress attempt; a failed attempt
 /// releases its reservation so registration or transient errors can recover.
 struct WorkerMcpActivityPermit<'a> {
-    state: &'a std::sync::Mutex<crate::mcp::server::WorkerMcpActivityState>,
+    state: &'a std::sync::Mutex<crate::server::WorkerMcpActivityState>,
     recorded: bool,
     not_worker: bool,
 }
@@ -73,7 +73,7 @@ fn is_lifecycle_call(tool: &str, action: &str) -> bool {
 /// The registered agent this server authenticated, never a subject named by a
 /// tool payload.
 fn authenticated_caller(core: &CasCore) -> Option<(std::sync::Arc<dyn crate::store::AgentStore>, cas_types::Agent)> {
-    use crate::mcp::server::AgentIdentitySource;
+    use crate::server::AgentIdentitySource;
     let already_bound = core.agent_id.get().is_some();
     let id = core.get_registered_agent_id_read_only().ok()?;
     // A first request can resolve the registered server session from its
@@ -676,7 +676,7 @@ impl CasService {
             let _tool_work = tool_work;
             let _close_guard = handler_close_guard;
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            let _memory_call = crate::mcp::server::memory::Call::started();
+            let _memory_call = crate::server::memory::Call::started();
             if registration || merge || spawn {
                 // Aborting an async task cannot cancel synchronous startup or
                 // SQLite work. Keep runtime workers free to answer on time.
@@ -1226,7 +1226,7 @@ impl CasService {
                 .and_then(|followup| followup.clone())
                 .map(|text| {
                     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    crate::mcp::tools::truncate_str(&text, 400).to_string()
+                    crate::tools::truncate_str(&text, 400).to_string()
                 });
             // cas-3fc8: a merge that fails after its close was recorded keeps
             // both: the close's outcome and the merge's own failure.
@@ -1343,7 +1343,7 @@ impl CasService {
                     (receipt.park_refusal_summary.get(), refusal_text(&joined))
                 {
                     let artifacts_root = service.inner.load_config().factory().artifacts_root;
-                    crate::mcp::tools::core::task::lifecycle::close_ops::gate_text::compact_receipt(
+                    crate::tools::core::task::lifecycle::close_ops::gate_text::compact_receipt(
                         &service.inner.cas_root, artifacts_root.as_deref(), &task_id,
                         "late-close-refusal", summary, detail,
                     )

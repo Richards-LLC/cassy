@@ -9,8 +9,8 @@ use rmcp::service::{RoleServer, RequestContext, NotificationContext};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::mcp::daemon::EmbeddedDaemon;
-use crate::mcp::tools::CasService;
+use crate::daemon::EmbeddedDaemon;
+use crate::tools::CasService;
 use super::{CasCore, ServerHooks};
 
 #[derive(Clone)]
@@ -167,11 +167,11 @@ fn startup_diagnostic(error: &anyhow::Error, format_error: fn(&anyhow::Error) ->
     diagnostic
 }
 
-pub(in crate::mcp) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()> {
+pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()> {
     let mut control = control_socket(fd)?;
     let front_pid = std::os::unix::process::parent_id();
     let harness_pid = crate::agent_id::get_cc_pid_for_mcp();
-    let harness_starttime = crate::mcp::daemon::read_pid_starttime(harness_pid);
+    let harness_starttime = crate::daemon::read_pid_starttime(harness_pid);
     let root = super::runtime::resolve_mcp_serve_root()?;
     let watchdog = super::parent_watchdog::spawn(hooks.classify_parent);
     if !crate::store::detect::cas_store_present(&root) {
@@ -262,7 +262,7 @@ pub(in crate::mcp) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> R
     // Retirement is a transport replacement, never a session shutdown.
     // A rejected standby also never owned the session's task leases.
     if !retire && switchable.active.get().is_some()
-        && !crate::mcp::daemon::pid_alive(front_pid)
+        && !crate::daemon::pid_alive(front_pid)
         && !super::runtime::live_factory_worker_harness(harness_pid, harness_starttime)
         && super::front::reported_state(&root, front_pid)
             .is_some_and(|state| state.backend_pid == std::process::id()) {
@@ -304,7 +304,7 @@ mod tests {
         let arguments = json!({"action":"close", "id":"cas-background"});
         let response = service.call_with_deadline_and_grace("task", arguments.as_object(),
             std::time::Duration::from_secs(60), std::time::Duration::ZERO, async move {
-                crate::mcp::tools::service::mutation_receipt::task_terminal_committed("cas-background");
+                crate::tools::service::mutation_receipt::task_terminal_committed("cas-background");
                 work_finish.notified().await;
                 work_finished.store(true, Ordering::Release);
                 Ok(rmcp::model::CallToolResult::success(Vec::new()))
@@ -352,7 +352,7 @@ mod tests {
     async fn standby_heartbeats_and_renews_crown_during_slow_sync_cas_1045() {
         use std::time::Duration;
 
-        use crate::mcp::tools::service::agent_liveness::{
+        use crate::tools::service::agent_liveness::{
             WORKER_STALE_SECS, evaluate_supervision_liveness_with,
         };
 

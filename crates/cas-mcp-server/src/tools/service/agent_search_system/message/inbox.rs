@@ -3,7 +3,7 @@ use super::{
     first_message_provenance, inbox_redelivery_decision, inbox_row_is_stale_replay,
     queued_message_provenance, withhold_lifecycle_at_inbox_pop,
 };
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 use crate::prompt_revalidation::{assignment_solicited_task_id, assignment_stale_task};
 
 pub(super) fn resolve_inbox_recipient(
@@ -24,7 +24,7 @@ fn recipient_had_delivery(report: Option<&cas_store::MessageDeliveryReport>) -> 
 }
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn inbox_poll(
+    pub(in crate::tools::service) async fn inbox_poll(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -227,7 +227,7 @@ impl CasService {
             .and_then(|envelope| {
                 let store = task_store.as_ref()?;
                 let task = store.get(&envelope.task_id).ok()?;
-                use crate::mcp::tools::core::task::repo_context::resolve_repo_context;
+                use crate::tools::core::task::repo_context::resolve_repo_context;
                 let repo_root = task
                     .deliverables
                     .work_target
@@ -546,7 +546,7 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    pub(in crate::mcp::tools::service) async fn message_ack(
+    pub(in crate::tools::service) async fn message_ack(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -620,7 +620,7 @@ impl CasService {
         // only `assumed_seen`, so it cannot release an urgent-stop halt. An
         // explicit acknowledgement of the *bound* urgent is the authoritative
         // receipt instead. Release no other (including newer) halt.
-        use crate::mcp::tools::core::task::lifecycle::stale_close_guard::{
+        use crate::tools::core::task::lifecycle::stale_close_guard::{
             clear_halt_metadata, halt_prompt_id,
         };
         if let Ok(agent_id) = self.inner.get_agent_id()

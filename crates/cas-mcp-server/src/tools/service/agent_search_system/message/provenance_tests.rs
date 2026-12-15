@@ -1,5 +1,5 @@
 use super::queued_message_provenance_at;
-use crate::mcp::tools::service::Application;
+use crate::tools::service::Application;
 use cas_store::{NotificationPriority, QueuedPrompt};
 
 #[test]

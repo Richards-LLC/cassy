@@ -4,7 +4,7 @@ use super::*;
 /// cas-5f28: refusal for a start whose task a peer on another machine holds.
 // gate-audit[forward]: G-15 Pure renderer; task-start caller tags the peer-claim refusal.
 pub(super) fn peer_claim_refusal(task_id: &str, hold: &crate::cloud::peer_claims::PeerHold) -> String {
-    let prefix = crate::mcp::tools::core::guidance::caller_prefix();
+    let prefix = crate::tools::core::guidance::caller_prefix();
     format!(
         "⛔ HELD BY A PEER — task {task_id} is claimed by {} (a session of this repository on another machine or clone) until {}.\n\
          Starting it here would duplicate their work. Ask them first: \
@@ -22,7 +22,7 @@ fn needs_target_footer(needs_target: &[(Task, String)]) -> String {
     if needs_target.is_empty() {
         return String::new();
     }
-    let prefix = crate::mcp::tools::core::guidance::caller_prefix();
+    let prefix = crate::tools::core::guidance::caller_prefix();
     let mut footer = format!(
         "\nNeeds a target ({})\nLand or refresh the lane, or retarget with `{prefix}task action=update id=<id> target_branch=<trunk>`.\n",
         needs_target.len(),
@@ -38,7 +38,7 @@ fn needs_target_footer(needs_target: &[(Task, String)]) -> String {
 
 /// cas-5f28: advisory when a peer on another machine works the same epic.
 pub(super) fn shared_epic_note(epic_id: &str, hold: &crate::cloud::peer_claims::PeerHold) -> String {
-    hold.shared_epic_note(epic_id, &crate::mcp::tools::core::guidance::caller_prefix())
+    hold.shared_epic_note(epic_id, &crate::tools::core::guidance::caller_prefix())
 }
 
 pub(super) fn no_code_external_ref_guidance(task: &Task) -> String {
@@ -116,7 +116,7 @@ impl CasCore {
         // here, not creation order — this is the "what should I pick up next"
         // surface, and incidental ordering combined with the cap below is what
         // buried thirteen ready P0s behind P2/P3 follow-ups.
-        let sort_opts = crate::mcp::tools::ready_blocked_sort_options(
+        let sort_opts = crate::tools::ready_blocked_sort_options(
             req.sort.as_deref(),
             req.sort_order.as_deref(),
         );
@@ -145,7 +145,7 @@ impl CasCore {
         let total = tasks.len();
         let shown = total.min(limit);
         let mut output =
-            crate::mcp::tools::truncated_list_header("Ready tasks", total, shown, &sort_opts);
+            crate::tools::truncated_list_header("Ready tasks", total, shown, &sort_opts);
         for task in tasks.iter().take(limit) {
             let open_blocker_ids = super::super::open_blocker_ids(task_store.as_ref(), &task.id)?;
             let blocker_warning = if open_blocker_ids.is_empty() {
@@ -161,7 +161,7 @@ impl CasCore {
                 task.id, task.priority.0, task.task_type, task.title, blocker_warning
             ));
         }
-        output.push_str(&crate::mcp::tools::truncated_list_footer(total, shown));
+        output.push_str(&crate::tools::truncated_list_footer(total, shown));
         output.push_str(&needs_target_footer);
         if let Some(footer) = super::super::foreign_tasks_hidden_footer(hidden_foreign) {
             output.push_str("\n");

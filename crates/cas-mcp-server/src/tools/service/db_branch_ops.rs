@@ -8,7 +8,7 @@
 //! in [`crate::db_branch`].
 
 use crate::db_branch::{self, DbBranchRecord, note_line, task_ended};
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
     fn db_branch_note(&self, task_id: &str, text: &str) {

@@ -71,7 +71,7 @@ pub(super) fn run_factory_branch_merge_gate_for_delivery(
     attribution: TaskCommitAttribution<'_>,
     validated_recovery_branch: Option<&str>,
 ) -> MergeStateGateOutcome {
-    use crate::mcp::tools::service::mutation_receipt;
+    use crate::tools::service::mutation_receipt;
     let phase = mutation_receipt::phase("G-55");
     let receipt = mutation_receipt::current();
     let request_deadline = receipt.as_ref()
@@ -341,7 +341,7 @@ pub(super) fn run_factory_branch_merge_gate_inner(
             "⚠️ FACTORY BRANCH MISSING\n\nTask {} cannot be measured: `{factory_branch}` is missing locally and on origin, and no usable delivery anchor or validated commit_receipt resolves. No branch commit count was obtained.\n\nAsk the supervisor to restore the recorded delivery evidence, or retry with commit_receipt=<integrated-delivery-sha>. If this task delivers only external work, a live registered supervisor can clear the stale code scope with `{supervisor}task action=update id={} proof_scope_fix=true target_repo=\"\" reason=\"reviewed external-only delivery\"` after recording execution_note=no-code, then close with external_ref=<portable-proof-reference>.",
             task.id,
             task.id,
-            supervisor = crate::mcp::tools::core::guidance::supervisor_prefix(),
+            supervisor = crate::tools::core::guidance::supervisor_prefix(),
         ));
     }
     let local_merge = task.delivery_mode == cas_types::DeliveryMode::LocalMerge;
@@ -832,14 +832,14 @@ pub(super) fn run_factory_branch_merge_gate_inner(
     };
     // cas-90e8 (M73): the pieces shared across delivery shapes come from one
     // renderer each; this site only chooses the steps.
-    let caller = crate::mcp::tools::core::guidance::caller_prefix();
+    let caller = crate::tools::core::guidance::caller_prefix();
     let drain = gate_text::inbox_drain_step(caller);
     let merge_request =
         gate_text::merge_request_call(caller, &task.id, &factory_branch, &branch_tip);
     let retry = format!("`{caller}task action=close id={}`", task.id);
     let exits = gate_text::merge_gate_exits_paragraph(
         &task.id,
-        crate::mcp::tools::core::guidance::supervisor_prefix(),
+        crate::tools::core::guidance::supervisor_prefix(),
     );
     let remediation = if parent_is_epic_branch {
         format!(

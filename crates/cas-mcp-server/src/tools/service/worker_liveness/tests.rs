@@ -433,7 +433,7 @@ fn shared_codex_observation_recognizes_recorded_completion() {
         include_str!("../../../../../tests/fixtures/worker-liveness/codex-completed.jsonl"),
     )
     .unwrap();
-    let observed = crate::mcp::tools::service::harness_observation::latest_turn_observations(
+    let observed = crate::tools::service::harness_observation::latest_turn_observations(
         &path,
         SupervisorCli::Codex,
     );
@@ -796,7 +796,7 @@ if child:
         let mut agent =
             cas_types::Agent::new(format!("cpu-tree-{}", harness.id()), "worker".into());
         agent.pid = Some(harness.id());
-        agent.pid_starttime = crate::mcp::daemon::read_pid_starttime(harness.id());
+        agent.pid_starttime = crate::daemon::read_pid_starttime(harness.id());
         let mut tree = Self {
             harness,
             output,
@@ -888,7 +888,7 @@ fn process_evidence_silent_background_child_ignores_harness_cpu() {
 #[cfg(target_os = "linux")]
 #[test]
 fn advancing_child_logs_prevent_false_recovery_cas_8a87() {
-    use crate::mcp::daemon::FactoryTestHost;
+    use crate::daemon::FactoryTestHost;
     use cas_types::{Agent, AgentRole, Task, TaskStatus};
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     const SESSION: &str = "child-progress-cas-8a87";

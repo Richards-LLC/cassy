@@ -1063,7 +1063,7 @@ fn verification_dispatch_owner_is_the_workers_own_supervisor_gh_1171() {
     let temp = TempDir::new().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root, None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root, None, None);
     let agents = core.open_agent_store().expect("agent store");
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
     worker.role = AgentRole::Worker;

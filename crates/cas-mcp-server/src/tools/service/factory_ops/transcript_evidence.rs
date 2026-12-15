@@ -226,14 +226,14 @@ pub(crate) fn has_in_flight_tool_call<R: Read>(
 }
 
 /// agy steps carry no call ids (see
-/// [`AgyStep`](crate::mcp::tools::service::harness_observation::AgyStep)), so
+/// [`AgyStep`](crate::tools::service::harness_observation::AgyStep)), so
 /// calls are counted: a `PLANNER_RESPONSE` opens as many as it lists and each
 /// `GENERIC` result closes one. A turn start or end closes the rest, as Claude's
 /// does (cas-7b23): a call left unanswered by a finished turn is abandoned. A
 /// background task's launch result closes its call; the task itself is the
 /// process scan's evidence.
 fn agy_has_pending_tool_call(lines: &[String]) -> bool {
-    use crate::mcp::tools::service::harness_observation::{AgyStep, agy_step};
+    use crate::tools::service::harness_observation::{AgyStep, agy_step};
     let mut open = 0usize;
     for line in lines {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -277,7 +277,7 @@ fn claude_has_pending_tool_call(lines: &[String]) -> bool {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
-        if crate::mcp::tools::service::harness_observation::claude_is_turn_end(&value) {
+        if crate::tools::service::harness_observation::claude_is_turn_end(&value) {
             pending.clear();
             continue;
         }

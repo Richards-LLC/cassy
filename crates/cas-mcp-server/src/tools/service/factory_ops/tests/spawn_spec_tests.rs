@@ -137,7 +137,7 @@ fn codex_spawn_routes_match_launcher_receipt_and_registration() {
         env.set("CAS_FACTORY_WORKER_CLI", &registered_cli);
         env.set("CAS_AGENT_ROLE", "worker");
         let mut agent = cas_types::Agent::new("codex-probe".into(), "probe".into());
-        crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
+        crate::daemon::apply_factory_worker_metadata(&mut agent, None);
         assert_eq!(
             worker_cli_from_agent(&agent),
             cas_mux::SupervisorCli::Codex,

@@ -313,7 +313,7 @@ async fn adopter_can_reset_only_after_original_daemon_dies_gh1362() {
     metadata.daemon_pid_starttime = process_liveness::read_pid_starttime(metadata.daemon_pid);
     std::fs::write(&path, serde_json::to_vec(&metadata).unwrap()).unwrap();
     let request = || {
-        rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::TaskReleaseRequest {
+        rmcp::handler::server::wrapper::Parameters(crate::tools::TaskReleaseRequest {
             task_id: "cas-orphan-work".into(),
             force: Some(true),
         })

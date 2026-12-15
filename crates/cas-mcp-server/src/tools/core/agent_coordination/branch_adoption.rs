@@ -11,7 +11,7 @@ use crate::bounded_process::{Deadline, run_command};
 use crate::factory_isolation::{
     WorkerBinding, classify_worker_binding, verify_worker_worktree_binding, worker_task_branch,
 };
-use crate::mcp::tools::core::task::lifecycle::close_ops;
+use crate::tools::core::task::lifecycle::close_ops;
 use crate::store::{open_task_store, open_worktree_store};
 
 pub(crate) struct AdoptedBranch {
@@ -176,7 +176,7 @@ pub(super) fn adopt_task_branch(
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            crate::mcp::tools::core::task::lifecycle::close_ops::resolve_system_b_worktree_path(
+            crate::tools::core::task::lifecycle::close_ops::resolve_system_b_worktree_path(
                 cas_root,
                 &receiver.name,
             )
@@ -491,7 +491,7 @@ pub(super) fn record_adoption(
         }),
         adoption.base.clone(),
     ) {
-        crate::mcp::tools::core::task::rebind::rebind_start(
+        crate::tools::core::task::rebind::rebind_start(
             task,
             cas_types::FactoryBranchStart {
                 work_target,
@@ -501,7 +501,7 @@ pub(super) fn record_adoption(
             },
             actor,
             reason,
-            crate::mcp::tools::core::task::rebind::StartAudit::Note,
+            crate::tools::core::task::rebind::StartAudit::Note,
         );
     }
 }

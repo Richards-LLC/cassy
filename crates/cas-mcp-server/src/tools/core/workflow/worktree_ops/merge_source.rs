@@ -77,7 +77,7 @@ impl CasCore {
         let Some(target) = task.deliverables.work_target.as_ref() else {
             return Ok(None);
         };
-        let Some(source) = crate::mcp::tools::core::task::lifecycle::close_ops::task_delivery_branch(repo, task) else {
+        let Some(source) = crate::tools::core::task::lifecycle::close_ops::task_delivery_branch(repo, task) else {
             return Ok(None);
         };
         let branch = source.strip_prefix("origin/").unwrap_or(&source);
@@ -92,7 +92,7 @@ impl CasCore {
         let Some(identity) = task.assignee.as_deref() else { return Ok(None); };
         let agents = self.open_agent_store()?;
         let worker =
-            crate::mcp::tools::core::task::resolve_agent_identity(agents.as_ref(), identity);
+            crate::tools::core::task::resolve_agent_identity(agents.as_ref(), identity);
         let peer_machine = worker.as_ref().and_then(|agent| agent.machine_id.clone()).filter(|machine| {
             !machine.trim().is_empty() && *machine != cas_types::Agent::get_or_generate_machine_id()
         });
@@ -164,8 +164,8 @@ impl CasCore {
             task.deliverables.factory_branch_start.as_ref()
                 .is_none_or(|start| *delivered != start.base_sha)
         });
-        let task_claims = crate::mcp::tools::core::task::lifecycle::close_ops::task_attribution::branch_task_claims;
-        let identity = crate::mcp::tools::core::task::lifecycle::close_ops::task_commit_identity(task, None);
+        let task_claims = crate::tools::core::task::lifecycle::close_ops::task_attribution::branch_task_claims;
+        let identity = crate::tools::core::task::lifecycle::close_ops::task_commit_identity(task, None);
         if let Some(delivered_tip) = delivered_tip
             && task_claims(repo, delivered_tip, &identity).is_some_and(|(own, _)| own.is_some())
             && let Some(target_tip) =
@@ -454,13 +454,13 @@ impl CasCore {
         else { return Ok(String::new()); };
         let Some(target_tip) = target_tip else { return Ok(String::new()); };
         let actor = self.get_agent_id().unwrap_or_else(|_| "cassy".into());
-        match crate::mcp::tools::core::task::lifecycle::parked_conflicts::return_to_worker(
+        match crate::tools::core::task::lifecycle::parked_conflicts::return_to_worker(
             &self.cas_root, task, &worktree.parent_branch, target_tip, &paths, &actor,
         ) {
             Ok(detail) => Ok(format!("\n{detail}")),
             Err(error) => {
                 if let Some(hold) = error.downcast_ref::<McpError>()
-                    .filter(|hold| crate::mcp::tools::core::task::repeat_review::is_repair_hold(hold))
+                    .filter(|hold| crate::tools::core::task::repeat_review::is_repair_hold(hold))
                 {
                     return Err(hold.clone());
                 }
@@ -470,7 +470,7 @@ impl CasCore {
     }
 
     // gate[G-95 merge-admission as-of]: Unanswered peer ask
-    pub(in crate::mcp::tools::core::workflow) fn peer_ask_merge_refusal(&self, task_id: Option<&str>, pr: Option<u64>, accepted_override_codes: &mut Vec<&'static str>) -> Option<String> {
+    pub(in crate::tools::core::workflow) fn peer_ask_merge_refusal(&self, task_id: Option<&str>, pr: Option<u64>, accepted_override_codes: &mut Vec<&'static str>) -> Option<String> {
         let caller = self.get_agent_id().ok()?;
         let agent = self.open_agent_store().ok().and_then(|store| store.get(&caller).ok());
         crate::peer_ask_gate::merge_refusal_with_overrides(
@@ -616,11 +616,11 @@ impl CasCore {
         };
         let agents = self.open_agent_store().ok();
         let machine = task.assignee.as_deref().and_then(|assignee| {
-            crate::mcp::tools::core::task::resolve_agent_identity(agents.as_deref()?, assignee)
+            crate::tools::core::task::resolve_agent_identity(agents.as_deref()?, assignee)
         }).and_then(|agent| agent.machine_id);
         let origin = machine.as_deref().filter(|machine| !machine.is_empty()).or_else(|| {
             task.notes.rsplit("\n\n").find_map(|block| {
-                use crate::mcp::tools::core::task::audit;
+                use crate::tools::core::task::audit;
                 let (_, event) = crate::cloud::syncer::pull::lifecycle_audit_note(block)?;
                 let event = event.strip_prefix(audit::PARKED)?;
                 if !event.contains(audit::PARKED_STATE) { return None; }

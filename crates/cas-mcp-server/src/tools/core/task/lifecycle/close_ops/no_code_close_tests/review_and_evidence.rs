@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::task::lifecycle::close_ops::no_code_close_tests::*;
+use crate::tools::core::task::lifecycle::close_ops::no_code_close_tests::*;
 
 async fn fixture_cloud(f: &Fixture) -> wiremock::MockServer {
     let cloud = wiremock::MockServer::start().await;
@@ -35,7 +35,7 @@ async fn stage_report(
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"url": null})))
         .mount(cloud).await;
     let root = f.cas_dir();
-    let report = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&root, &f.task(task_id))
+    let report = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&root, &f.task(task_id))
         .unwrap().join("report.md");
     let (task_id, body) = (task_id.to_string(), body.to_string());
     Box::new(move || {
@@ -128,7 +128,7 @@ async fn supervisor_close_of_parked_no_code_spike_needs_a_current_verdict_gh2417
         if matches!(prior, "rejected-earlier-report" | "approval-unreadable") {
             let reviewed = (prior == "approval-unreadable").then(|| {
                 let report = f.task(id);
-                crate::mcp::tools::core::task::lifecycle::report_proof::require_report_verdict(
+                crate::tools::core::task::lifecycle::report_proof::require_report_verdict(
                     &f.cas_dir(), true, &report, &report,
                 ).unwrap().proof_to_record().unwrap()
             });
@@ -248,7 +248,7 @@ async fn premerge_approval_of_a_no_code_spike_covers_the_artifacts_it_reviewed_g
                 epic.task_type = TaskType::Epic;
                 epic.demo_statement = "Operators read the published report".into();
                 f.put(&epic);
-                let dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&f.cas_dir(), &epic).unwrap();
+                let dir = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&f.cas_dir(), &epic).unwrap();
                 std::fs::create_dir_all(&dir).unwrap();
                 std::fs::write(dir.join("LEDGER.md"), "# Report notes\n").unwrap();
             }
@@ -269,7 +269,7 @@ async fn premerge_approval_of_a_no_code_spike_covers_the_artifacts_it_reviewed_g
             continue;
         };
         if case == "epic-report" {
-            let proof = crate::mcp::tools::core::task::lifecycle::report_proof::ReportProof::recorded(&f.cas_dir(), &reviewed.id).unwrap();
+            let proof = crate::tools::core::task::lifecycle::report_proof::ReportProof::recorded(&f.cas_dir(), &reviewed.id).unwrap();
             if proof.is_none() {
                 wrong.push(format!("{case}: the review does not record the report it covers"));
             }
@@ -307,7 +307,7 @@ async fn premerge_approval_of_a_no_code_spike_covers_the_artifacts_it_reviewed_g
             let (core, task, dispatch) = (train_owner.clone(), f.task(id), reviewed.clone());
             let output = f.cas_dir().join("fixture-verdict.json");
             tokio::task::spawn_blocking(move || {
-                crate::mcp::tools::core::workflow::premerge_verification::launch_verifier_with(
+                crate::tools::core::workflow::premerge_verification::launch_verifier_with(
                     &core, &task, &dispatch, output, |_| Err("stop before the fixture verifier".into()),
                 ).unwrap().unwrap().join().unwrap()
             }).await.unwrap();
@@ -316,7 +316,7 @@ async fn premerge_approval_of_a_no_code_spike_covers_the_artifacts_it_reviewed_g
             let retried = (case != "cloud-unavailable-at-launch")
                 .then(|| train_owner.prepare_premerge_verification(&f.task(id), repo, &lane, "main"));
             let latest = cas_store::get_latest_verification_dispatch(&f.cas_dir(), id).unwrap().unwrap();
-            let recorded = crate::mcp::tools::core::task::lifecycle::report_proof::ReportProof::recorded(
+            let recorded = crate::tools::core::task::lifecycle::report_proof::ReportProof::recorded(
                 &f.cas_dir(), &latest.id,
             ).unwrap();
             let replaced = launched == Invalidated && latest.id != reviewed.id && latest.state == Pending;
@@ -406,7 +406,7 @@ async fn revised_no_code_report_needs_a_new_verdict_before_close_gh2417() {
         f.put(&spike);
         claim(&f, id);
         if case == "demo-feature" {
-            let dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+            let dir = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
                 &f.cas_dir(), &f.task(id),
             ).unwrap();
             std::fs::create_dir_all(&dir).unwrap();
@@ -437,7 +437,7 @@ async fn revised_no_code_report_needs_a_new_verdict_before_close_gh2417() {
             let (core, task, dispatch) = (CasCore::with_daemon(f.cas_dir(), None, None), f.task(id), unrecorded.clone().unwrap());
             let output = f.cas_dir().join("legacy-verdict.json");
             tokio::task::spawn_blocking(move || {
-                crate::mcp::tools::core::workflow::premerge_verification::launch_verifier_with(
+                crate::tools::core::workflow::premerge_verification::launch_verifier_with(
                     &core, &task, &dispatch, output, |_| panic!("proofless dispatch reached verifier preparation"),
                 ).unwrap().unwrap().join().unwrap();
             }).await.unwrap();
@@ -459,10 +459,10 @@ async fn revised_no_code_report_needs_a_new_verdict_before_close_gh2417() {
             .unwrap_or_else(|| panic!("{case}: {pending}"));
         if let Some(unrecorded) = unrecorded {
             let retired = cas_store::get_verification_dispatch(&f.cas_dir(), &unrecorded.id).unwrap().state;
-            let recorded = crate::mcp::tools::core::task::lifecycle::report_proof::ReportProof::recorded(
+            let recorded = crate::tools::core::task::lifecycle::report_proof::ReportProof::recorded(
                 &f.cas_dir(), &reviewed.id,
             ).unwrap();
-            let expected = crate::mcp::tools::core::task::lifecycle::report_proof::ReportProof {
+            let expected = crate::tools::core::task::lifecycle::report_proof::ReportProof {
                 external_ref: Some(PROOF.into()), artifacts: vec![(published.id.clone(), published.sha256.clone())],
             };
             if retired != cas_types::VerificationDispatchState::Invalidated
@@ -488,7 +488,7 @@ async fn revised_no_code_report_needs_a_new_verdict_before_close_gh2417() {
             };
             let (core, task, dispatch) = (CasCore::with_daemon(f.cas_dir(), None, None), f.task(id), reviewed.clone());
             let input = tokio::task::spawn_blocking(move || {
-                crate::mcp::tools::core::workflow::premerge_verification::verifier_prompt(&core, &task, &dispatch)
+                crate::tools::core::workflow::premerge_verification::verifier_prompt(&core, &task, &dispatch)
             }).await.unwrap().unwrap_or_else(|error| panic!("{case}: {error}"));
             let inputs: serde_json::Value = input.lines()
                 .filter_map(|line| serde_json::from_str(line).ok())
@@ -698,7 +698,7 @@ async fn park_accepts_delivery_without_fast_rows_receipt_cas_51ff() {
         let close = serde_json::json!({"action": "close", "id": id, "reason": "Delivered"});
 
         let parked = call(&f.worker, close.clone()).await;
-        assert!(parked.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
+        assert!(parked.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
         assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{parked}");
         if union_during_park {
             assert!(f.task(id).notes.contains("Receipt imported from another machine"));
@@ -706,7 +706,7 @@ async fn park_accepts_delivery_without_fast_rows_receipt_cas_51ff() {
         }
 
         let again = call(&f.worker, close).await;
-        assert!(again.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "unmerged work must not close: {again}");
+        assert!(again.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "unmerged work must not close: {again}");
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{again}");
     }
 }
@@ -892,7 +892,7 @@ async fn no_code_task_with_own_task_branch_commit_still_refuses_gh1177() {
             "action": "close", "id": id, "reason": "Claims read-only verification",
         })).await;
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{subject}: {response}");
-        assert!(response.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{subject}: {response}");
+        assert!(response.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{subject}: {response}");
     }
 }
 
@@ -923,7 +923,7 @@ async fn pending_close_dispatch_suppresses_only_its_watchdog_relay_cas_31d9d() {
     let dispatch = cas_store::get_latest_verification_dispatch(&f.cas_dir(), &task.id)
         .unwrap().unwrap_or_else(|| panic!("{pending}"));
     assert_eq!(dispatch.state, cas_types::VerificationDispatchState::Pending);
-    assert!(crate::mcp::tools::core::task::close_refusal::current(
+    assert!(crate::tools::core::task::close_refusal::current(
         open_task_store(&f.cas_dir()).unwrap().as_ref(), &f.task(&task.id),
     ).unwrap().is_some());
 
@@ -936,7 +936,7 @@ async fn pending_close_dispatch_suppresses_only_its_watchdog_relay_cas_31d9d() {
     let refused = call(&f.supervisor, serde_json::json!({
         "action":"close", "id":epic.id, "reason":"Delivered work is ready",
     })).await;
-    let refusal = crate::mcp::tools::core::task::close_refusal::current(
+    let refusal = crate::tools::core::task::close_refusal::current(
         open_task_store(&f.cas_dir()).unwrap().as_ref(), &f.task(&epic.id),
     ).unwrap().unwrap_or_else(|| panic!("{refused}"));
     assert_eq!(refusal.code, "phase_outcome_gate");
@@ -946,12 +946,12 @@ async fn pending_close_dispatch_suppresses_only_its_watchdog_relay_cas_31d9d() {
         "id": "late-31d9d", "task_id": epic.id, "owner": null, "session": SESSION, "failed": true,
         "note": format!("A close answered IN_PROGRESS before its handler finished. Result: refused: {refused}"),
     }).to_string()).unwrap();
-    crate::mcp::tools::service::close_continuation::recover(&f.cas_dir());
+    crate::tools::service::close_continuation::recover(&f.cas_dir());
     assert!(f.task(&epic.id).notes.contains("CLOSE_OUTCOME: continuation=late-31d9d"));
     assert!(crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap().list_pending(SESSION).unwrap().iter()
         .all(|notice| !notice.payload.contains("close_continuation_failed")));
     let queue = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap();
-    let sweep = |at| crate::mcp::host::task_tests::sweep_progress(&f.cas_dir(), SESSION, at);
+    let sweep = |at| crate::host::task_tests::sweep_progress(&f.cas_dir(), SESSION, at);
     let relays = || queue.peek_all(100).unwrap().into_iter()
         .filter(|row| row.prompt.contains("progress_close_refused")).collect::<Vec<_>>();
     for minutes in [0, 45, 90] {

@@ -3,7 +3,7 @@
 use super::*;
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn factory_spawn_workers(
+    pub(in crate::tools::service) async fn factory_spawn_workers(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -129,7 +129,7 @@ impl CasService {
             &mut crate::orchestration::names::generate).await
     }
 
-    pub(in crate::mcp::tools::service) async fn factory_shutdown_workers(
+    pub(in crate::tools::service) async fn factory_shutdown_workers(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -708,7 +708,7 @@ impl CasService {
     /// daemon owns the stop/start sequence so no second spawn can race ahead
     /// of the shutdown, and the durable WorkerSpec keeps provider/account
     /// routing identical across the replacement process.
-    pub(in crate::mcp::tools::service) async fn factory_recycle_worker(
+    pub(in crate::tools::service) async fn factory_recycle_worker(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -977,7 +977,7 @@ impl CasService {
     /// tasks back from their queues. The marker in `factory_standby` is the whole
     /// state; the daemon reads it to keep the supervisor pane quiet.
     // gate-audit[forward]: standby refuses through shutdown_workers' own unsaved-work gate; no waiver is accepted here.
-    pub(in crate::mcp::tools::service) async fn factory_standby(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
+    pub(in crate::tools::service) async fn factory_standby(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
         use crate::factory_standby as standby;
         use crate::harness_policy::is_supervisor_from_env;
         use crate::store::{open_agent_store, open_task_store};
@@ -1157,7 +1157,7 @@ impl CasService {
         ))
     }
 
-    pub(in crate::mcp::tools::service) async fn factory_set_worker_hold(
+    pub(in crate::tools::service) async fn factory_set_worker_hold(
         &self,
         req: FactoryRequest,
         held: bool,
@@ -1307,7 +1307,7 @@ impl CasService {
         )))
     }
 
-    pub(in crate::mcp::tools::service) async fn factory_worker_queue(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
+    pub(in crate::tools::service) async fn factory_worker_queue(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
         let worker = req.id.as_deref().or(req.target.as_deref()).ok_or_else(|| Self::error(
             ErrorCode::INVALID_PARAMS, "worker_queue requires id=<worker>"))?;
         if req.task_ids.is_some() {

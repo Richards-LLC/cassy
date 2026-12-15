@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::time::Duration;
 mod branch_ci;
 mod epic_ci;
 mod lifecycle;
-pub(in crate::mcp::tools::core) use lifecycle::FactoryWorktreeCleanup;
+pub(in crate::tools::core) use lifecycle::FactoryWorktreeCleanup;
 mod merge_attempt;
 mod merge_source;
 mod merge_target;
@@ -85,7 +85,7 @@ fn reject_closed_epic_merge_target(
     repo: &Path,
     target_branch: &str,
 ) -> Result<(), McpError> {
-    use crate::mcp::tools::core::task::repo_context;
+    use crate::tools::core::task::repo_context;
     let closed_epics = task_store
         .list(None)
         .map_err(|error| McpError {
@@ -802,7 +802,7 @@ fn parked_recovery_allowed(
 ) -> Result<bool, McpError> {
     if let Some(assignee) = task.assignee.as_deref() {
         let assignee = assignee.strip_prefix("factory/").unwrap_or(assignee);
-        let retired = crate::mcp::tools::core::task::resolve_agent_identity(agents, assignee)
+        let retired = crate::tools::core::task::resolve_agent_identity(agents, assignee)
             .is_some_and(|agent| agent.status == cas_types::AgentStatus::Shutdown);
         if !retired {
             return Ok(false);
@@ -1007,7 +1007,7 @@ fn record_published_merge(
         _ => merge_commit.map(str::to_string).or_else(|| git.resolve_commit(target)),
     };
     if let Some(sha) = sha {
-        crate::mcp::tools::service::mutation_receipt::merge_committed(
+        crate::tools::service::mutation_receipt::merge_committed(
             &sha,
             target,
             outcome.push_state_label(),
@@ -1032,7 +1032,7 @@ async fn post_merge_test_delay() {
 #[cfg(test)]
 mod record_published_merge_tests {
     use super::record_published_merge;
-    use crate::mcp::tools::service::mutation_receipt::{Receipt, scope};
+    use crate::tools::service::mutation_receipt::{Receipt, scope};
     use crate::worktree::git::TargetPushOutcome;
 
     /// cas-3937 review: only a published merge (pushed, already current, or
@@ -1095,7 +1095,7 @@ impl CasCore {
         target: &str,
         target_tip: &str,
     ) -> String {
-        use crate::mcp::tools::core::task::lifecycle::close_ops;
+        use crate::tools::core::task::lifecycle::close_ops;
         let approved = || -> Option<bool> {
             let dispatch = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).ok()?;
             let legacy = crate::store::open_verification_store(&self.cas_root).ok()?.get_latest_for_task(&task.id).ok()?;
@@ -1222,7 +1222,7 @@ impl CasCore {
     ) {
         let Some(identity) = task.assignee.as_deref() else { return };
         let agent = self.open_agent_store().ok()
-            .and_then(|agents| crate::mcp::tools::core::task::resolve_agent_identity(agents.as_ref(), identity));
+            .and_then(|agents| crate::tools::core::task::resolve_agent_identity(agents.as_ref(), identity));
         let name = agent.as_ref().map(|agent| agent.name.clone())
             .unwrap_or_else(|| identity.strip_prefix("factory/").unwrap_or(identity).to_string());
         let held = match (commits, dirty) {

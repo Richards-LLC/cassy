@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(in crate::mcp::tools::core) trait FactoryWorktreeCleanup {
+pub(in crate::tools::core) trait FactoryWorktreeCleanup {
     fn reap_worker_groups(
         &self,
         cas_root: &Path,
@@ -24,7 +24,7 @@ async fn reap_worker_group_before_worktree_cleanup(
         cas_root,
         worktree,
         agent_store,
-        &crate::mcp::tools::core::workflow_bindings::NativeFactoryWorktreeCleanup,
+        &crate::tools::core::workflow_bindings::NativeFactoryWorktreeCleanup,
     )
     .await
 }

@@ -1,5 +1,5 @@
 use super::{COMMANDER_REPLY_CONTRACT_POINTER, operator_turn_waiting_for_commander, response_text};
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole};
 
@@ -75,7 +75,7 @@ async fn commander_label_routes_to_latest_verified_operator_row() {
         .expect("queue Commander message")
         .id();
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id.clone());
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -127,7 +127,7 @@ async fn commander_label_routes_to_latest_verified_operator_row() {
         } else {
             supervisor.id.clone()
         };
-        let error_core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+        let error_core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
         error_core.set_agent_id_for_testing(caller);
         #[cfg(feature = "mcp-proxy")]
         let error_service = CasService::new(error_core, None);
@@ -196,7 +196,7 @@ async fn supervisor_operator_reply_is_held_until_reattach_and_keeps_one_thread_r
         .expect("detached Commander status");
     crate::factory_daemon_health::write_status(&cas_root, &status).unwrap();
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -317,7 +317,7 @@ async fn supervisor_answer_to_an_earlier_session_stays_in_its_own_session() {
         .expect("queue earlier-session Commander message")
         .id();
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -391,7 +391,7 @@ async fn sessionless_supervisor_answer_does_not_borrow_the_answered_session() {
         .expect("queue Commander message")
         .id();
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -437,7 +437,7 @@ async fn operator_send_without_a_commander_is_held_and_connected_sends_still_que
     supervisor.role = AgentRole::Supervisor;
     supervisor.factory_session = Some("factory-no-commander".to_string());
     agents.register(&supervisor).expect("register supervisor");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -603,7 +603,7 @@ async fn supervisor_can_send_unprompted_status_to_all_leased_devices() {
         })
         .expect("published artifact");
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -682,7 +682,7 @@ async fn supervisor_unprompted_turn_uses_latest_verified_commander_device() {
         )
         .expect("verified Commander row");
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -737,7 +737,7 @@ async fn operator_ask_with_deadline_schedules_the_proceed_wake_cas_207e() {
     supervisor.role = AgentRole::Supervisor;
     supervisor.factory_session = Some("factory-ask-deadline".to_string());
     agents.register(&supervisor).expect("register supervisor");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -811,7 +811,7 @@ async fn non_supervisor_cannot_send_operator_turns() {
     worker.role = AgentRole::Worker;
     agents.register(&worker).expect("register worker");
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root, None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root, None, None);
     core.set_agent_id_for_testing(worker.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);

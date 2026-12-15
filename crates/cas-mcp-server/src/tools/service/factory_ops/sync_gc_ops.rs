@@ -91,7 +91,7 @@ impl CasService {
             agent_store
                 .as_ref()
                 .and_then(|store| {
-                    crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_owning_supervisor(
+                    crate::tools::core::task::lifecycle::supervisor_push::resolve_owning_supervisor(
                         store.as_ref(),
                         Some(session),
                     )
@@ -154,7 +154,7 @@ impl CasService {
     // gate-audit[force]: bypass G-137 Admits stale-worker dirty/mid-task synchronization; live workers and active rebases remain protected.
     // gate-audit[explicitly_targeted]: bypass G-149 Explicit worker selection can override measured branch affinity.
     // gate-audit[affinity_override]: selector Derived accepted branch-affinity exception from explicit force; final G-149 tag is authoritative.
-    pub(in crate::mcp::tools::service) async fn factory_sync_all_workers(
+    pub(in crate::tools::service) async fn factory_sync_all_workers(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -376,7 +376,7 @@ impl CasService {
         Ok(Self::success(out))
     }
 
-    pub(in crate::mcp::tools::service) async fn factory_gc_report(
+    pub(in crate::tools::service) async fn factory_gc_report(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -718,7 +718,7 @@ impl CasService {
     }
 
     // gate-audit[force]: selector With dry_run=false selects explicit garbage-collection execution; live-owner and retention checks remain enforced.
-    pub(in crate::mcp::tools::service) async fn factory_gc_cleanup(
+    pub(in crate::tools::service) async fn factory_gc_cleanup(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {

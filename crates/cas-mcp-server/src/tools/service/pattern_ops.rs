@@ -1,4 +1,4 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
     /// A personal rule is an existing Cloud pattern, not a project Draft.

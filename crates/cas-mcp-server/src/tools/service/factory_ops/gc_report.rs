@@ -63,15 +63,15 @@ pub(super) fn serve_memory_report(agents: &[cas_types::Agent]) -> String {
         let expected = agent.pid_starttime.or_else(|| {
             agent
                 .metadata
-                .get(crate::mcp::daemon::PID_STARTTIME_KEY)
+                .get(crate::daemon::PID_STARTTIME_KEY)
                 .and_then(|value| value.parse().ok())
         });
         let Some(expected) = expected else { continue };
-        if !crate::mcp::daemon::pid_matches_fingerprint(pid, expected) || !seen.insert(pid) {
+        if !crate::daemon::pid_matches_fingerprint(pid, expected) || !seen.insert(pid) {
             continue;
         }
         let rss = serve_rss_bytes(pid)
-            .filter(|_| crate::mcp::daemon::pid_matches_fingerprint(pid, expected));
+            .filter(|_| crate::daemon::pid_matches_fingerprint(pid, expected));
         let rss = match rss {
             Some(bytes) => {
                 total += bytes;
@@ -93,7 +93,7 @@ pub(super) fn serve_memory_report(agents: &[cas_types::Agent]) -> String {
     )
 }
 
-pub(in crate::mcp::tools::service) fn bounded_tool_summary(summary: &str, detail: &str) -> String {
+pub(in crate::tools::service) fn bounded_tool_summary(summary: &str, detail: &str) -> String {
     let footer = format!("\nFull: {detail}");
     let budget = 1499usize.saturating_sub(footer.len());
     let mut end = summary.len().min(budget);

@@ -4,7 +4,7 @@
 //! worker's receipts already cover keeps the parked delivery instead of
 //! reopening it for a fresh verification round.
 use super::*;
-use crate::mcp::CasService;
+use crate::CasService;
 use crate::store::{open_agent_store, open_store, open_task_store, open_worktree_store};
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole, TaskRisk, WorkTarget};
@@ -306,7 +306,7 @@ async fn widening_covered_by_worker_receipts_keeps_the_parked_delivery_cas_d6eb(
     );
     // The receipt covers widget, so the delivery parks without a widening.
     let parked = call(&f.worker, serde_json::json!({"action": "close", "id": ID, "reason": "gear turns"})).await;
-    assert!(parked.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
+    assert!(parked.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
     let before = f.task();
     assert_eq!(before.status, TaskStatus::AwaitingMerge);
 
@@ -507,7 +507,7 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
     let parked = call(&f.worker, serde_json::json!({
         "action": "close", "id": ID, "reason": reason,
     })).await;
-    assert!(parked.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
+    assert!(parked.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
     assert_eq!(f.task().status, TaskStatus::AwaitingMerge);
     let local = artifacts.list_for_task(ID).unwrap().into_iter().find(|row| row.name == "receipt.log").unwrap();
     assert_eq!(local.status, "local");
@@ -842,7 +842,7 @@ async fn a_missing_or_failed_fast_lane_receipt_holds_the_close_cas_5ea7() {
         &f.cas_dir(), &f.worker_path, &tip, "widget", "test(gear)",
     );
     let parked = call(&f.worker, serde_json::json!({"action": "close", "id": ID, "reason": "gear turns"})).await;
-    assert!(parked.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
+    assert!(parked.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
     let notes = f.task().notes;
     if eligible {
         assert!(notes.contains("FAST LANE ELIGIBLE head="), "{notes}");
@@ -949,7 +949,7 @@ async fn a_missing_or_failed_fast_lane_receipt_holds_the_close_cas_5ea7() {
         let asks = queue.peek_operator_replies("fast-lane-qa-test", 100).unwrap()
             .into_iter().filter(|row| row.kind.as_deref() == Some("ask")).collect::<Vec<_>>();
         assert_eq!(asks.len(), 1, "a failed QA walk sends one Commander ask: {held}");
-        let options = crate::mcp::host::task_tests::commander_reply_options(&asks[0].prompt);
+        let options = crate::host::task_tests::commander_reply_options(&asks[0].prompt);
         assert_eq!(options, ["Revert", "Fix-forward"]);
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "wait for the operator, rather than returning before a choice: {held}");
         let again = cassy.close_green_merged_delivery(ID).await.receipt(ID);
@@ -959,7 +959,7 @@ async fn a_missing_or_failed_fast_lane_receipt_holds_the_close_cas_5ea7() {
         let choice = if outcome == "qa-revert" { "Revert" } else { "Fix-forward" };
         // This is the real Commander enqueue boundary. Its hub-stamped
         // attribution is fixture input; an unverified reply cannot authorize.
-        crate::mcp::host::task_tests::send_qa_walk_reply(
+        crate::host::task_tests::send_qa_walk_reply(
             &f.cas_dir(), "fast-lane-qa-test", asks[0].id, choice, outcome != "qa-default",
         );
         crate::fast_lane_walk::tick(&f.cas_dir(), chrono::Utc::now()).unwrap();

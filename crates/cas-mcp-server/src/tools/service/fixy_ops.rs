@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use super::CasService;
 use crate::config::Config;
 use crate::fixy::{self, FixyError};
-use crate::mcp::server::CasCore;
-use crate::mcp::tools::FixyRequest;
+use crate::server::CasCore;
+use crate::tools::FixyRequest;
 
 pub(super) enum Operation {
     Create,

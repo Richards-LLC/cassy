@@ -1,6 +1,6 @@
 //! Automatic predicted/delivered journey context and the G8 ledger check.
 use super::close_ops;
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 use crate::qa_impact::{self, Change};
 use anyhow::{Context, Result, anyhow};
 use cas_store::task_note_markers::{GateKind, gate_snapshot_body};

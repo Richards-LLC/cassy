@@ -9,7 +9,7 @@
 //! These handlers are deliberately thin: the CLI at `cas artifact …` and this
 //! tool call the same `publish`/store functions.
 
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 use cas_mcp::ArtifactRequest;
 use cas_store::{PublishedArtifact, SqliteArtifactStore};
@@ -171,7 +171,7 @@ impl CasCore {
             } else {
                 format!("{note} {}", outcome.artifact.id)
             };
-            self.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
+            self.cas_task_notes(Parameters(crate::tools::TaskNotesRequest {
                 id: task_id,
                 note: receipt,
                 note_type: req.note_type.unwrap_or_else(|| "platform_proof".into()),
@@ -380,7 +380,7 @@ mod tests {
     #[tokio::test]
     async fn artifact_revoke_supervisor_tombstone_cas_6d35() {
         use crate::test_env_guard::TestEnvGuard;
-        use crate::mcp::tools::service::CasService;
+        use crate::tools::service::CasService;
         use cas_store::{AgentStore, NewArtifact};
         use cas_types::{Agent, AgentRole, AgentStatus};
         let mut env = TestEnvGuard::temp_home();

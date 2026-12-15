@@ -223,7 +223,7 @@ pub(super) fn finish(
             &finding.detail,
             &token,
             warnings,
-            crate::mcp::tools::core::guidance::caller_prefix(),
+            crate::tools::core::guidance::caller_prefix(),
         );
         if let Some(reason) = override_reason.filter(|reason| !reason.trim().is_empty()) {
             notices.push(crate::gates::override_tag("G-51", ""));

@@ -1,7 +1,7 @@
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::mcp::tools::types::defaults::{default_agent_type, default_lease_duration};
+use crate::tools::types::defaults::{default_agent_type, default_lease_duration};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SessionStartRequest {

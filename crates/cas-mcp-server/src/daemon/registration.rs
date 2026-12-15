@@ -147,7 +147,7 @@ pub(crate) fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Optio
 
 /// Parse the harness-provided durable role hint used by every registration
 /// entrypoint. Verification authority is still bound independently to the
-/// in-process [`AgentIdentitySource`](crate::mcp::server::AgentIdentitySource);
+/// in-process [`AgentIdentitySource`](crate::server::AgentIdentitySource);
 /// this helper only keeps the registered row aligned with the factory launch
 /// contract so routing and session ownership can resolve it.
 pub(crate) fn parse_agent_role_hint(role: Option<&str>) -> Option<AgentRole> {

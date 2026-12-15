@@ -1,7 +1,7 @@
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::mcp::tools::types::defaults::{default_scope_all, default_search_limit};
+use crate::tools::types::defaults::{default_scope_all, default_search_limit};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SearchRequest {

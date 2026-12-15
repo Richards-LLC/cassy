@@ -1,11 +1,11 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn agent_register(
+    pub(in crate::tools::service) async fn agent_register(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::AgentRegisterRequest;
+        use crate::tools::AgentRegisterRequest;
         let inner_req = AgentRegisterRequest {
             name: req
                 .name
@@ -17,11 +17,11 @@ impl CasService {
         self.inner.cas_agent_register(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn agent_unregister(
+    pub(in crate::tools::service) async fn agent_unregister(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req
                 .id
@@ -30,11 +30,11 @@ impl CasService {
         self.inner.cas_agent_unregister(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn agent_whoami(
+    pub(in crate::tools::service) async fn agent_whoami(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let agent_id = match req.id {
             Some(id) => id,
             None => self.inner.get_agent_id()?,
@@ -43,11 +43,11 @@ impl CasService {
         self.inner.cas_agent_whoami(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn agent_heartbeat(
+    pub(in crate::tools::service) async fn agent_heartbeat(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let agent_id = match req.id {
             Some(id) => id,
             None => self.inner.get_agent_id()?,
@@ -56,11 +56,11 @@ impl CasService {
         self.inner.cas_agent_heartbeat(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn agent_list(
+    pub(in crate::tools::service) async fn agent_list(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LimitRequest;
+        use crate::tools::LimitRequest;
         let inner_req = LimitRequest {
             limit: req.limit,
             scope: "all".to_string(),
@@ -71,22 +71,22 @@ impl CasService {
         self.inner.cas_agent_list(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn agent_cleanup(
+    pub(in crate::tools::service) async fn agent_cleanup(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::AgentCleanupRequest;
+        use crate::tools::AgentCleanupRequest;
         let inner_req = AgentCleanupRequest {
             stale_threshold_secs: req.stale_threshold_secs,
         };
         self.inner.cas_agent_cleanup(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn agent_session_start(
+    pub(in crate::tools::service) async fn agent_session_start(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::SessionStartRequest;
+        use crate::tools::SessionStartRequest;
         let inner_req = SessionStartRequest {
             session_id: req.session_id,
             name: req.name,
@@ -101,11 +101,11 @@ impl CasService {
             .await
     }
 
-    pub(in crate::mcp::tools::service) async fn agent_session_end(
+    pub(in crate::tools::service) async fn agent_session_end(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::SessionEndRequest;
+        use crate::tools::SessionEndRequest;
         let session_id = match req.session_id.or(req.id) {
             Some(id) => Some(id),
             None => Some(self.inner.get_agent_id()?),
@@ -119,11 +119,11 @@ impl CasService {
             .await
     }
 
-    pub(in crate::mcp::tools::service) async fn loop_start(
+    pub(in crate::tools::service) async fn loop_start(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LoopStartRequest;
+        use crate::tools::LoopStartRequest;
         let inner_req = LoopStartRequest {
             prompt: req
                 .prompt
@@ -138,11 +138,11 @@ impl CasService {
         self.inner.cas_loop_start(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn loop_cancel(
+    pub(in crate::tools::service) async fn loop_cancel(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LoopCancelRequest;
+        use crate::tools::LoopCancelRequest;
         let inner_req = LoopCancelRequest {
             session_id: req
                 .session_id
@@ -152,11 +152,11 @@ impl CasService {
         self.inner.cas_loop_cancel(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn loop_status(
+    pub(in crate::tools::service) async fn loop_status(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LoopStatusRequest;
+        use crate::tools::LoopStatusRequest;
         let inner_req = LoopStatusRequest {
             session_id: req
                 .session_id
@@ -165,11 +165,11 @@ impl CasService {
         self.inner.cas_loop_status(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn lease_history(
+    pub(in crate::tools::service) async fn lease_history(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LeaseHistoryRequest;
+        use crate::tools::LeaseHistoryRequest;
         let inner_req = LeaseHistoryRequest {
             task_id: req
                 .task_id

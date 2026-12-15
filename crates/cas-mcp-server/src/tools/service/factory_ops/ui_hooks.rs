@@ -2,7 +2,7 @@
 //! session and process records it reads; the host converts its own records
 //! into these and keeps whatever it alone reads in an opaque [`HostValue`].
 
-use crate::mcp::tools::HostValue;
+use crate::tools::HostValue;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;

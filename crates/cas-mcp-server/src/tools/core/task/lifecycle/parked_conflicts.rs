@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use cas_types::{Task, TaskStatus};
 
 use super::{close_ops, supervisor_push};
-use crate::mcp::tools::core::task::repo_context;
-use crate::mcp::tools::core::task::repeat_review::{is_repair_hold, repair_parked};
+use crate::tools::core::task::repo_context;
+use crate::tools::core::task::repeat_review::{is_repair_hold, repair_parked};
 use crate::worktree::GitOperations;
 
 // Polling unchanged delivery/target pairs must not repeat the Git check.

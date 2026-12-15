@@ -283,7 +283,7 @@ fn completion_evidence_is_project_scoped_and_legacy_stays_readable_cas_6ebf() {
 
 #[test]
 fn negative_result_receipts_name_every_missing_field() {
-    let req = crate::mcp::tools::TaskCloseRequest {
+    let req = crate::tools::TaskCloseRequest {
         no_delivery: None,
         stranded_branch_override: None,
         id: "cas-negative".to_string(),
@@ -292,7 +292,7 @@ fn negative_result_receipts_name_every_missing_field() {
         search_manifest: None,
         commit_receipt: None,
     };
-    let negative_result = crate::mcp::tools::NegativeResultCloseRequest {
+    let negative_result = crate::tools::NegativeResultCloseRequest {
         artifact_path: None,
         reference: None,
     };

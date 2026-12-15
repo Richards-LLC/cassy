@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 /// Exact numeric notification references, without prefix collisions (#12 != #123).
 pub(crate) fn note_notification_ids(text: &str) -> Vec<i64> {
@@ -203,7 +203,7 @@ impl CasCore {
         } else {
             false
         };
-        let override_accepted = crate::mcp::tools::traffic_limits::validate_note_body(
+        let override_accepted = crate::tools::traffic_limits::validate_note_body(
             &req.note_type,
             &req.note,
             &self.load_config(),
@@ -229,7 +229,7 @@ impl CasCore {
             let [archive_dir, _] = crate::config::factory_task_artifact_dirs(&self.cas_root, &base, &req.id);
             let summary = compact_task_notes(task_store.as_ref(), &archive_dir, &req.id)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
-            crate::mcp::tools::service::mutation_receipt::task_terminal_committed(&req.id);
+            crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
             return Ok(Self::success(summary));
         }
         if matches!(outcome_kind.as_str(), "model_eval_target" | "model_eval_receipt") {
@@ -249,7 +249,7 @@ impl CasCore {
             }
             let verdict = crate::model_eval::record_note(&self.cas_root, task_store.as_ref(), &req.id, &outcome_kind, &req.note)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
-            crate::mcp::tools::service::mutation_receipt::task_terminal_committed(&req.id);
+            crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
             if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None) {
                 tracing::warn!(%error, "could not record model evaluation activity");
             }
@@ -262,7 +262,7 @@ impl CasCore {
             ))?;
             crate::phase_outcome::record_note(&self.cas_root, task_store.as_ref(), &req.id, &outcome_kind, &req.note)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
-            crate::mcp::tools::service::mutation_receipt::task_terminal_committed(&req.id);
+            crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
             if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None) {
                 tracing::warn!(%error, "could not record phase outcome activity");
             }
@@ -334,7 +334,7 @@ impl CasCore {
             })?;
         }
 
-        crate::mcp::tools::service::mutation_receipt::task_terminal_committed(&req.id);
+        crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
         if let Err(e) = self.record_task_note_activity(
             &req.id,
             &req.note_type,
@@ -352,7 +352,7 @@ impl CasCore {
         for warning in warnings {
             response.push_str(&format!("\nWarning: {warning}"));
         }
-        if override_accepted && req.note.chars().count() > crate::mcp::tools::traffic_limits::note_body_limit(&self.load_config()) {
+        if override_accepted && req.note.chars().count() > crate::tools::traffic_limits::note_body_limit(&self.load_config()) {
             response = crate::gates::override_tag("G-131", response);
         }
         Ok(Self::success(response))

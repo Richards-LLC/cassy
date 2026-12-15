@@ -130,7 +130,7 @@ pub(super) fn foreign_task_branch_start_refusal(
          {task_id} breaks worktree_merge and close attribution. Leave {branch} unchanged, cut \
          this task's own branch from `{target_branch}`, then retry \
          `{tool_prefix}task action=start id={task_id}`:\n  {remedy}",
-        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+        tool_prefix = crate::tools::core::guidance::caller_prefix()
     )
 }
 
@@ -528,7 +528,7 @@ pub(super) fn reconcile_reused_factory_branch(
         if crate::factory_isolation::own_task_branch_task_id(worker_name, expected_branch).is_some() {
             return Err(format!(
                 "Cannot start task: {expected_branch} is parked for {task_id} at {factory_tip}; its delivery branch must remain unchanged. Switch to this task's own branch from `{target_branch}` BEFORE `{tool_prefix}task action=start`; do not start and then switch branches.",
-                tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                tool_prefix = crate::tools::core::guidance::caller_prefix()
             ));
         }
         admit_move()?;

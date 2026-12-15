@@ -1,7 +1,7 @@
 use crate::hybrid_search::filter_grammar::parse_filter_query;
 use crate::hybrid_search::frontmatter::extract_frontmatter_fields;
-use crate::mcp::tools::core::imports::*;
-use crate::mcp::tools::service::mutation_receipt;
+use crate::tools::core::imports::*;
+use crate::tools::service::mutation_receipt;
 use chrono::Utc;
 use serde::Serialize;
 

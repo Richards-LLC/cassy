@@ -1,5 +1,5 @@
-use crate::mcp::tools::types::defaults::*;
-use crate::mcp::tools::types::*;
+use crate::tools::types::defaults::*;
+use crate::tools::types::*;
 
 // =========================================================================
 // Default value tests

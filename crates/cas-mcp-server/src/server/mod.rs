@@ -10,7 +10,7 @@ use rmcp::service::Peer;
 use rmcp::service::RoleServer;
 
 use crate::config::Config;
-use crate::mcp::tools::core::task::repeat_review::open_agent_store_with_review;
+use crate::tools::core::task::repeat_review::open_agent_store_with_review;
 use crate::store::{
     AgentStore, EntityStore, RuleStore, SkillStore, Store, TaskStore, VerificationStore,
     WorktreeStore, open_entity_store, open_rule_store, open_skill_store, open_store,
@@ -22,7 +22,7 @@ use tracing::{debug, info, warn};
 
 use crate::hybrid_search::SearchIndex;
 
-use crate::mcp::daemon::{ActivityTracker, EmbeddedDaemon, EmbeddedDaemonStatus};
+use crate::daemon::{ActivityTracker, EmbeddedDaemon, EmbeddedDaemonStatus};
 
 /// Provenance of the current in-process agent identity.
 ///
@@ -136,7 +136,7 @@ impl CasCore {
             matches!(
                 agent.role,
                 crate::types::AgentRole::Supervisor | crate::types::AgentRole::Director
-            ) && crate::mcp::daemon::parse_agent_role_hint(
+            ) && crate::daemon::parse_agent_role_hint(
                 std::env::var("CAS_AGENT_ROLE").ok().as_deref(),
             ) != Some(agent.role)
         }) && !self.has_server_internal_identity(agent_id)
@@ -633,7 +633,7 @@ impl CasCore {
         // for a supervisor whose own process is another live harness, so the
         // process-ownership check would refuse exactly the live supervisor.
         if !self.has_server_internal_identity(&id) {
-            crate::mcp::daemon::ensure_factory_process_owner(
+            crate::daemon::ensure_factory_process_owner(
                 agent_store.as_ref(), &id, Some(std::process::id()),
                 Some(harness),
             ).map_err(|error| store_busy_error(&error).unwrap_or_else(|| McpError {
@@ -659,22 +659,22 @@ impl CasCore {
                 // child's PID on every heartbeat tick (cas-b815).
                 if self.has_server_internal_identity(agent_id)
                     && matches!(
-                        crate::mcp::daemon::evaluate_liveness(
+                        crate::daemon::evaluate_liveness(
                             &agent,
-                            crate::mcp::daemon::pid_alive,
-                            crate::mcp::daemon::pid_matches_fingerprint,
+                            crate::daemon::pid_alive,
+                            crate::daemon::pid_matches_fingerprint,
                         ),
-                        crate::mcp::daemon::LivenessOutcome::Dead { .. }
+                        crate::daemon::LivenessOutcome::Dead { .. }
                     )
                 {
                     let pid = std::process::id();
                     agent.pid = Some(pid);
-                    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+                    crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
                     #[cfg(unix)]
                     {
                         let ppid = crate::agent_id::get_cc_pid_for_mcp();
                         agent.ppid = Some(ppid);
-                        crate::mcp::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
+                        crate::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
                     }
                     agent_store.update(&agent).map_err(|error| McpError {
                         code: ErrorCode::INTERNAL_ERROR,
@@ -714,16 +714,16 @@ impl CasCore {
                 let our_pid = std::process::id();
                 agent.pid = Some(our_pid);
                 // PID-reuse fingerprint (cas-ea46): see daemon::stamp_pid_fingerprint.
-                crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, our_pid);
+                crate::daemon::stamp_pid_fingerprint(&mut agent, our_pid);
                 #[cfg(unix)]
                 {
                     let ppid = crate::agent_id::get_cc_pid_for_mcp();
                     agent.ppid = Some(ppid);
-                    crate::mcp::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
+                    crate::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
                 }
                 agent.machine_id = Some(crate::types::Agent::get_or_generate_machine_id());
 
-                let configured_role = crate::mcp::daemon::parse_agent_role_hint(
+                let configured_role = crate::daemon::parse_agent_role_hint(
                     std::env::var("CAS_AGENT_ROLE").ok().as_deref(),
                 );
                 if let Some(role) = configured_role {
@@ -737,9 +737,9 @@ impl CasCore {
                     };
                 }
 
-                crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
+                crate::daemon::apply_factory_worker_metadata(&mut agent, None);
 
-                crate::mcp::daemon::register_with_role_reconciliation(
+                crate::daemon::register_with_role_reconciliation(
                     agent_store.as_ref(),
                     &agent,
                     configured_role,
@@ -803,7 +803,7 @@ impl CasCore {
             self.ensure_public_child_identity(&session_id, parent_id.as_deref(), agent_type_hint)?;
         }
 
-        let environment_role = crate::mcp::daemon::parse_agent_role_hint(
+        let environment_role = crate::daemon::parse_agent_role_hint(
             std::env::var("CAS_AGENT_ROLE").ok().as_deref(),
         );
         let configured_role = match source {
@@ -848,9 +848,9 @@ impl CasCore {
                     && agent.name == name && agent.role == crate::types::AgentRole::Supervisor
                     && agent.is_alive()
                     && (agent.pid == Some(pid) || agent.pid == Some(harness) || agent.ppid == Some(harness))
-                    && matches!(crate::mcp::daemon::evaluate_liveness(agent,
-                        crate::mcp::daemon::pid_alive, crate::mcp::daemon::pid_matches_fingerprint),
-                        crate::mcp::daemon::LivenessOutcome::Alive { .. })
+                    && matches!(crate::daemon::evaluate_liveness(agent,
+                        crate::daemon::pid_alive, crate::daemon::pid_matches_fingerprint),
+                        crate::daemon::LivenessOutcome::Alive { .. })
             }) {
                 Some(agent) => {
                     let ended = cas_store::SqliteAgentStore::open(&self.cas_root)
@@ -900,12 +900,12 @@ impl CasCore {
 
         agent.pid = Some(pid);
         // PID-reuse fingerprint (cas-ea46): see daemon::stamp_pid_fingerprint.
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+        crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
         #[cfg(unix)]
         {
             let ppid = crate::agent_id::get_cc_pid_for_mcp();
             agent.ppid = Some(ppid);
-            crate::mcp::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
+            crate::daemon::stamp_harness_parent_fingerprint(&mut agent, ppid);
         }
         agent.machine_id = Some(crate::types::Agent::get_or_generate_machine_id());
 
@@ -934,7 +934,7 @@ impl CasCore {
             }
         }
 
-        crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
+        crate::daemon::apply_factory_worker_metadata(&mut agent, None);
         // cas-bfe3: server bootstrap reads CAS_SESSION_ID, the pane's launch
         // session. A SessionStart rebind after /clear is newer, so an MCP
         // reconnect keeps it instead of pointing the row (and the Commander
@@ -952,7 +952,7 @@ impl CasCore {
             .flatten()
             .or_else(|| Some(session_id.clone()));
 
-        crate::mcp::daemon::register_with_role_reconciliation(
+        crate::daemon::register_with_role_reconciliation(
             agent_store.as_ref(),
             &agent,
             configured_role,
@@ -963,7 +963,7 @@ impl CasCore {
             data: None,
         })?;
 
-        crate::mcp::tools::service::mutation_receipt::registration_committed(&canonical_id, &session_id);
+        crate::tools::service::mutation_receipt::registration_committed(&canonical_id, &session_id);
         self.bind_agent_identity(canonical_id.clone(), bind_source)?;
         if let Ok(registered) = agent_store.get(&canonical_id)
             && let Err(error) = crate::supervisor_continuity::resume(&self.cas_root, &registered)
@@ -974,7 +974,7 @@ impl CasCore {
 
         if source == AgentIdentitySource::ServerInternal {
             match agent_store.get(&canonical_id) {
-                Ok(registered) => crate::mcp::daemon::recover_supervisor_verification_dispatches(
+                Ok(registered) => crate::daemon::recover_supervisor_verification_dispatches(
                     &self.cas_root,
                     agent_store.as_ref(),
                     &registered,
@@ -1167,11 +1167,11 @@ pub use runtime::{
 mod subdir_test_hooks {
     use super::CasCore;
     use crate::cli::{Cli, Commands, factory::wedged, hook};
-    use crate::mcp::tools::core::task::{
+    use crate::tools::core::task::{
         lifecycle::supervisor_push::{self, LifecycleTransition, lifecycle_prompt_source},
         repeat_review,
     };
-    use crate::mcp::tools::service::{CasService, agent_search_system::message};
+    use crate::tools::service::{CasService, agent_search_system::message};
     use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::{
         SubdirTestApp, SubdirTestCallbacks, SubdirTestMcpHooks,
     };
@@ -1191,7 +1191,7 @@ mod subdir_test_hooks {
             verification_dispatch_source_prefix:
                 supervisor_push::VERIFICATION_DISPATCH_SOURCE_PREFIX,
             emit_verification_dispatch_handoff: supervisor_push::emit_verification_dispatch_handoff,
-            apply_factory_worker_metadata: crate::mcp::daemon::apply_factory_worker_metadata,
+            apply_factory_worker_metadata: crate::daemon::apply_factory_worker_metadata,
             register_agent: |root, id, name| {
                 CasCore::with_daemon(root.to_path_buf(), None, None)
                     .register_agent(id.into(), name.into(), None)
@@ -1333,17 +1333,17 @@ mod role_registration_tests {
             let repaired = agents.get(&id).unwrap();
             assert!(
                 matches!(
-                    crate::mcp::daemon::evaluate_liveness(
+                    crate::daemon::evaluate_liveness(
                         &repaired,
-                        crate::mcp::daemon::pid_alive,
-                        crate::mcp::daemon::pid_matches_fingerprint,
+                        crate::daemon::pid_alive,
+                        crate::daemon::pid_matches_fingerprint,
                     ),
-                    crate::mcp::daemon::LivenessOutcome::Alive { .. }
+                    crate::daemon::LivenessOutcome::Alive { .. }
                 ),
                 "the next daemon tick must not reap the live owner: {status}"
             );
             agents.heartbeat(&id).unwrap();
-            let owner = crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
+            let owner = crate::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
                 agents.as_ref(), Some("factory-owner-repair"),
             ).expect("workers can still resolve the supervisor after its heartbeat");
             assert_eq!(owner.agent_id, id);

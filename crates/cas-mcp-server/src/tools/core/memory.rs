@@ -1,6 +1,6 @@
 use crate::cloud::CloudConfig;
-use crate::mcp::tools::core::imports::*;
-use crate::mcp::tools::types::{
+use crate::tools::core::imports::*;
+use crate::tools::types::{
     BlockReason, DimensionBreakdown, MemoryMergeReceipt, MemoryRememberResponse, RecommendedAction,
 };
 use crate::memory_recall::MemoryRecall;
@@ -404,7 +404,7 @@ impl CasCore {
     pub fn set_agent_id_for_testing(&self, agent_id: String) {
         self.bind_agent_identity(
             agent_id,
-            crate::mcp::server::AgentIdentitySource::ServerInternal,
+            crate::server::AgentIdentitySource::ServerInternal,
         )
         .expect("test identity must bind exactly once");
     }

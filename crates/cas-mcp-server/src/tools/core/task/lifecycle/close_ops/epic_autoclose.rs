@@ -99,7 +99,7 @@ pub(crate) enum OwnerProcess {
 /// registered pid + starttime, then a scan for a live process by name.
 pub(crate) fn owner_process(agent: &cas_types::Agent) -> OwnerProcess {
     use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
-    use crate::mcp::daemon::{LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint};
+    use crate::daemon::{LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint};
     match evaluate_liveness(agent, pid_alive, pid_matches_fingerprint) {
         LivenessOutcome::NoPidRecorded => OwnerProcess::Unknown,
         LivenessOutcome::Alive { .. } => OwnerProcess::Alive,
@@ -169,7 +169,7 @@ pub(crate) fn dead_owner_adoption(
 /// The default branch ref to measure against: `origin/<default>` when it
 /// exists (what shipped), else the local default branch.
 pub(crate) fn default_branch_ref(repo: &Path) -> Option<String> {
-    let branch = crate::mcp::tools::core::task::repo_context::resolve_default_branch(repo).ok()?;
+    let branch = crate::tools::core::task::repo_context::resolve_default_branch(repo).ok()?;
     let remote = format!("origin/{branch}");
     if resolves(repo, &remote) {
         Some(remote)
@@ -213,7 +213,7 @@ pub(crate) fn gone_epic_target(repo: &Path, epic_branch: &str) -> Option<String>
         return None;
     }
     let default =
-        crate::mcp::tools::core::task::repo_context::resolve_default_branch(repo).ok()?;
+        crate::tools::core::task::repo_context::resolve_default_branch(repo).ok()?;
     (default != epic_branch && default_branch_ref(repo).is_some()).then_some(default)
 }
 

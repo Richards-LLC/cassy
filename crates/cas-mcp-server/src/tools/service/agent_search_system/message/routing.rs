@@ -1,11 +1,11 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 pub(crate) fn resolve_worker_supervisor_target(
     agent_store: &dyn cas_store::AgentStore,
     factory_session: Option<&str>,
-) -> Option<crate::mcp::tools::core::task::lifecycle::supervisor_push::OwningSupervisor> {
+) -> Option<crate::tools::core::task::lifecycle::supervisor_push::OwningSupervisor> {
     let session = factory_session.map(str::trim).filter(|session| !session.is_empty())?;
-    crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
+    crate::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor(
         agent_store,
         Some(session),
     )
@@ -179,7 +179,7 @@ impl CasService {
         let resolved_target = if target.eq_ignore_ascii_case("supervisor") {
             let agents = self.inner.open_agent_store()?.list(None).map_err(|error|
                 Self::error(ErrorCode::INTERNAL_ERROR, format!("Could not read supervisor registry: {error}")))?;
-            crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor_from_agents(
+            crate::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor_from_agents(
                 &agents, factory_session,
             ).map_err(|reason| {
                 let supervisors: Vec<_> = agents.iter()

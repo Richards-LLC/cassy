@@ -1,4 +1,4 @@
-use crate::mcp::daemon::*;
+use crate::daemon::*;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -30,7 +30,7 @@ async fn heartbeat_does_not_schedule_artifact_retention_in_a_unit_test_process()
 #[tokio::test]
 async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
     use crate::hooks::{HookInput, handle_hook};
-    use crate::mcp::server::CasCore;
+    use crate::server::CasCore;
     use crate::bounded_process::Command;
     use std::process::Stdio;
 
@@ -276,7 +276,7 @@ fn factory_owner_from_old_hostname_can_reregister_cas_b815() {
         let mut renamed_again = agents.get(&id).unwrap();
         renamed_again.machine_id = previous.machine_id;
         agents.update(&renamed_again).unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+        let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
         core.register_agent(id.clone(), id.clone(), None)
             .expect("MCP reconnect under the live owner survives a hostname change");
         assert_eq!(
@@ -1137,7 +1137,7 @@ fn supervisor_hook_registration_rebinds_orphaned_dispatches_cas_9060() {
         Some("factory-supervisor-registration")
     );
     let owner =
-        crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_owning_supervisor(
+        crate::tools::core::task::lifecycle::supervisor_push::resolve_owning_supervisor(
             agent_store.as_ref(),
             Some("factory-supervisor-registration"),
         )
@@ -1184,14 +1184,14 @@ fn supervisor_hook_registration_rebinds_orphaned_dispatches_cas_9060() {
         );
     }
     agent_store.unregister(&retired.id).unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.register_agent_with_hints(
         supervisor.id.clone(),
         supervisor.name.clone(),
         None,
         None,
         Some(AgentRole::Supervisor),
-        crate::mcp::server::AgentIdentitySource::ServerInternal,
+        crate::server::AgentIdentitySource::ServerInternal,
     )
     .unwrap();
     for boundary in boundaries {
@@ -1226,7 +1226,7 @@ fn supervisor_hook_registration_rebinds_orphaned_dispatches_cas_9060() {
         None,
         None,
         Some(AgentRole::Supervisor),
-        crate::mcp::server::AgentIdentitySource::ServerInternal,
+        crate::server::AgentIdentitySource::ServerInternal,
     )
     .expect("native registration survives recovery failure");
 }
@@ -1360,7 +1360,7 @@ fn apply_factory_worker_metadata_real_env_persists_worker_cli_grok() {
         Some("grok")
     );
     assert_eq!(
-        crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&agent),
+        crate::tools::service::factory_ops::worker_cli_from_agent(&agent),
         cas_mux::SupervisorCli::Grok,
         "the persisted metadata must round-trip through worker_cli_from_agent \
          to the real Grok harness, not silently default to Claude"
@@ -1581,7 +1581,7 @@ async fn embedded_daemon_cloud_cycle_drains_team_queue() {
 fn pid_alive_self_is_live() {
     let our_pid = std::process::id();
     assert!(
-        crate::mcp::daemon::pid_alive(our_pid),
+        crate::daemon::pid_alive(our_pid),
         "our own PID must report alive"
     );
 }
@@ -1603,7 +1603,7 @@ fn pid_alive_dead_child_is_dead() {
     let pid = child.id();
     child.wait().expect("wait for child");
     assert!(
-        !crate::mcp::daemon::pid_alive(pid),
+        !crate::daemon::pid_alive(pid),
         "reaped child PID {pid} must report dead (ESRCH) immediately after wait()"
     );
 }
@@ -1616,7 +1616,7 @@ fn pid_alive_obviously_invalid_pid_is_dead() {
     // the liveness gate from silently treating out-of-range PIDs as live,
     // which would defeat the whole cas-2749 fix.
     assert!(
-        !crate::mcp::daemon::pid_alive(u32::MAX - 1),
+        !crate::daemon::pid_alive(u32::MAX - 1),
         "out-of-range PID must report dead"
     );
 }
@@ -1638,14 +1638,14 @@ fn read_pid_starttime_self_is_stable() {
     // Repeated reads within a single test must yield the same value —
     // starttime is set at exec and does not drift.
     let our_pid = std::process::id();
-    let first = crate::mcp::daemon::read_pid_starttime(our_pid)
+    let first = crate::daemon::read_pid_starttime(our_pid)
         .expect("read_pid_starttime must succeed on self");
     assert!(
         first > 0,
         "starttime must be positive clock ticks since boot"
     );
     let second =
-        crate::mcp::daemon::read_pid_starttime(our_pid).expect("second read must also succeed");
+        crate::daemon::read_pid_starttime(our_pid).expect("second read must also succeed");
     assert_eq!(
         first, second,
         "starttime must be invariant for the lifetime of a process"
@@ -1658,7 +1658,7 @@ fn read_pid_starttime_out_of_range_is_none() {
     // /proc/<u32::MAX-1>/stat does not exist; the helper must return None
     // rather than panic, so callers can fall back to pid-only liveness.
     assert_eq!(
-        crate::mcp::daemon::read_pid_starttime(u32::MAX - 1),
+        crate::daemon::read_pid_starttime(u32::MAX - 1),
         None,
         "out-of-range PID must yield None (no panic, no false positive)"
     );
@@ -1678,7 +1678,7 @@ fn read_pid_starttime_reaped_child_is_none() {
     let _ = child.wait().expect("wait for child");
     // /proc cleanup is synchronous after reap on Linux — no poll needed.
     assert_eq!(
-        crate::mcp::daemon::read_pid_starttime(pid),
+        crate::daemon::read_pid_starttime(pid),
         None,
         "reaped child's /proc/<pid>/stat must be gone; starttime read returns None"
     );
@@ -1690,9 +1690,9 @@ fn pid_matches_fingerprint_true_on_self_with_correct_starttime() {
     // Positive control: the fingerprint helper must agree with itself
     // when fed the live PID and its just-read starttime.
     let our_pid = std::process::id();
-    let st = crate::mcp::daemon::read_pid_starttime(our_pid).expect("starttime on self");
+    let st = crate::daemon::read_pid_starttime(our_pid).expect("starttime on self");
     assert!(
-        crate::mcp::daemon::pid_matches_fingerprint(our_pid, st),
+        crate::daemon::pid_matches_fingerprint(our_pid, st),
         "self + current starttime must match"
     );
 }
@@ -1705,11 +1705,11 @@ fn pid_matches_fingerprint_false_on_self_with_wrong_starttime() {
     // "someone else got this PID". We fake the stashed value by flipping
     // a bit in the real starttime; the helper must return false.
     let our_pid = std::process::id();
-    let real_st = crate::mcp::daemon::read_pid_starttime(our_pid).expect("starttime on self");
+    let real_st = crate::daemon::read_pid_starttime(our_pid).expect("starttime on self");
     let wrong_st = real_st.wrapping_add(1);
     assert_ne!(real_st, wrong_st, "bit-flip must change the value");
     assert!(
-        !crate::mcp::daemon::pid_matches_fingerprint(our_pid, wrong_st),
+        !crate::daemon::pid_matches_fingerprint(our_pid, wrong_st),
         "live PID + mismatched starttime must report as dead (PID recycled)"
     );
 }
@@ -1720,7 +1720,7 @@ fn pid_matches_fingerprint_false_on_dead_pid() {
     // An out-of-range PID is dead regardless of claimed starttime; the
     // pid_alive() short-circuit must return false before any /proc read.
     assert!(
-        !crate::mcp::daemon::pid_matches_fingerprint(u32::MAX - 1, 12345),
+        !crate::daemon::pid_matches_fingerprint(u32::MAX - 1, 12345),
         "dead PID must report as non-matching regardless of starttime"
     );
 }
@@ -1743,7 +1743,7 @@ fn parse_starttime_from_stat_handles_comm_with_parens_and_spaces() {
     let synthetic =
         "1234 (weird )name with spaces) R 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9876543210 1 2 3";
     assert_eq!(
-        crate::mcp::daemon::parse_starttime_from_stat(synthetic),
+        crate::daemon::parse_starttime_from_stat(synthetic),
         Some(9876543210),
         "parser must split on the last `)` and land on field 22"
     );
@@ -1754,18 +1754,18 @@ fn parse_starttime_from_stat_handles_comm_with_parens_and_spaces() {
 fn parse_starttime_from_stat_returns_none_on_malformed_input() {
     // Garbage input must not panic and must not fabricate a starttime.
     assert_eq!(
-        crate::mcp::daemon::parse_starttime_from_stat(""),
+        crate::daemon::parse_starttime_from_stat(""),
         None,
         "empty input → None"
     );
     assert_eq!(
-        crate::mcp::daemon::parse_starttime_from_stat("no paren here"),
+        crate::daemon::parse_starttime_from_stat("no paren here"),
         None,
         "no `)` → None"
     );
     // Too few fields after comm.
     assert_eq!(
-        crate::mcp::daemon::parse_starttime_from_stat("1 (short) R 1 2"),
+        crate::daemon::parse_starttime_from_stat("1 (short) R 1 2"),
         None,
         "truncated stat → None"
     );
@@ -1781,7 +1781,7 @@ fn parse_starttime_from_stat_returns_none_on_malformed_input() {
 // Adding a new outcome or reordering the match arms will fail at least one
 // of these.
 
-use crate::mcp::daemon::{LivenessOutcome, PID_STARTTIME_KEY, evaluate_liveness};
+use crate::daemon::{LivenessOutcome, PID_STARTTIME_KEY, evaluate_liveness};
 
 fn make_test_agent(pid: Option<u32>, starttime_meta: Option<&str>) -> crate::types::Agent {
     let mut agent = crate::types::Agent::new("eval-test".to_string(), "w".to_string());
@@ -2068,12 +2068,12 @@ fn stamp_pid_fingerprint_writes_both_typed_and_metadata_shadow() {
     let mut agent = crate::types::Agent::new("a".to_string(), "a".to_string());
     let pid = std::process::id();
 
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+    crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
 
     let typed = agent.pid_starttime.expect("typed field must be populated");
     let meta: u64 = agent
         .metadata
-        .get(crate::mcp::daemon::PID_STARTTIME_KEY)
+        .get(crate::daemon::PID_STARTTIME_KEY)
         .expect("metadata shadow must be populated")
         .parse()
         .expect("metadata shadow must parse as u64");
@@ -2108,7 +2108,7 @@ fn all_agent_registration_sites_stamp_pid_fingerprint() {
         // Mirrors daemon::register_agent (socket-driven hook path).
         let mut agent = crate::types::Agent::new("sock-driven".to_string(), "w".to_string());
         agent.pid = Some(pid);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+        crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
         agent
     }
 
@@ -2116,7 +2116,7 @@ fn all_agent_registration_sites_stamp_pid_fingerprint() {
         // Mirrors server::register_agent_with_hints (MCP bootstrap path).
         let mut agent = crate::types::Agent::new("self-hints".to_string(), "w".to_string());
         agent.pid = Some(pid);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+        crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
         agent
     }
 
@@ -2124,7 +2124,7 @@ fn all_agent_registration_sites_stamp_pid_fingerprint() {
         // Mirrors server::mod.rs re-register-missing fallback.
         let mut agent = crate::types::Agent::new("re-reg".to_string(), "w".to_string());
         agent.pid = Some(pid);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+        crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
         agent
     }
 
@@ -2145,7 +2145,7 @@ fn all_agent_registration_sites_stamp_pid_fingerprint() {
         ("server::re-register-missing (self)", re_register_missing),
     ];
 
-    let expected_st = crate::mcp::daemon::read_pid_starttime(pid).expect("starttime on self");
+    let expected_st = crate::daemon::read_pid_starttime(pid).expect("starttime on self");
 
     for (name, build) in sites {
         let agent = build(pid);
@@ -2325,7 +2325,7 @@ fn every_production_agent_pid_assignment_has_nearby_fingerprint_stamp() {
 
     assert!(
         violations.is_empty(),
-        "cas-389c invariant violated: {} production site(s) set `agent.pid` without a nearby `stamp_pid_fingerprint` call — adding a pid without a fingerprint silently disables PID-reuse protection for that agent. Violations:\n  {}\n\nFix: call `crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid)` immediately after the `agent.pid = Some(pid);` line.",
+        "cas-389c invariant violated: {} production site(s) set `agent.pid` without a nearby `stamp_pid_fingerprint` call — adding a pid without a fingerprint silently disables PID-reuse protection for that agent. Violations:\n  {}\n\nFix: call `crate::daemon::stamp_pid_fingerprint(&mut agent, pid)` immediately after the `agent.pid = Some(pid);` line.",
         violations.len(),
         violations.join("\n  ")
     );
@@ -2340,11 +2340,11 @@ fn stamp_pid_fingerprint_writes_metadata_for_self() {
     // key with a parseable u64 matching read_pid_starttime.
     let mut agent = crate::types::Agent::new("test-stamp".to_string(), "unit".to_string());
     let pid = std::process::id();
-    let expected = crate::mcp::daemon::read_pid_starttime(pid).expect("starttime on self");
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+    let expected = crate::daemon::read_pid_starttime(pid).expect("starttime on self");
+    crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
     let stamped = agent
         .metadata
-        .get(crate::mcp::daemon::PID_STARTTIME_KEY)
+        .get(crate::daemon::PID_STARTTIME_KEY)
         .expect("stamp_pid_fingerprint must populate PID_STARTTIME_KEY");
     assert_eq!(
         stamped.parse::<u64>().ok(),

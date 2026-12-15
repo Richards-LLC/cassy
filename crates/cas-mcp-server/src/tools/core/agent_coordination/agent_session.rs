@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 fn public_registration_hints(
     agent_type: Option<&str>,
@@ -11,7 +11,7 @@ fn public_registration_hints(
 > {
     let requested_role = agent_type.and_then(|value| value.parse().ok());
     let environment_role =
-        crate::mcp::daemon::parse_agent_role_hint(std::env::var("CAS_AGENT_ROLE").ok().as_deref());
+        crate::daemon::parse_agent_role_hint(std::env::var("CAS_AGENT_ROLE").ok().as_deref());
     if matches!(
         requested_role,
         Some(crate::types::AgentRole::Supervisor | crate::types::AgentRole::Director)
@@ -41,7 +41,7 @@ fn public_registration_hints(
 #[cfg(test)]
 mod tests {
     use super::public_registration_hints;
-    use crate::mcp::tools::AgentRegisterRequest;
+    use crate::tools::AgentRegisterRequest;
     use crate::test_env_guard::TestEnvGuard;
     use crate::types::AgentRole;
     use rmcp::handler::server::wrapper::Parameters;
@@ -58,7 +58,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn registration_rebinds_live_supervisor_for_both_entries_cas_1550() {
-        use crate::mcp::tools::service::CasService;
+        use crate::tools::service::CasService;
         let mut env = TestEnvGuard::temp_home();
         crate::store::known_repos::ensure_host_schema().unwrap();
         env.set("CAS_AGENT_NAME", "registration-owner");
@@ -75,7 +75,7 @@ mod tests {
                 env.set("CAS_SESSION_ID", &old_id);
                 let temp = tempfile::tempdir().unwrap();
                 let root = crate::store::init_cas_dir(temp.path()).unwrap();
-                let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+                let core = crate::CasCore::with_daemon(root.clone(), None, None);
                 core.register_agent(old_id.clone(), "registration-owner".into(), None).unwrap();
                 let agents = core.open_agent_store().unwrap();
                 let before = agents.get(&old_id).unwrap();
@@ -89,7 +89,7 @@ mod tests {
                     agents.update(&foreign).unwrap();
                 }
                 let core = if state == "fresh-core" {
-                    crate::mcp::CasCore::with_daemon(root.clone(), None, None)
+                    crate::CasCore::with_daemon(root.clone(), None, None)
                 } else { core };
                 let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
                 let new_id = format!("harness-{action}-{role}");
@@ -122,7 +122,7 @@ mod tests {
         env.set("CAS_AGENT_ROLE", "supervisor");
         let temp = tempfile::tempdir().unwrap();
         let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(cas_root, None, None);
+        let core = crate::server::CasCore::with_daemon(cas_root, None, None);
 
         core.cas_agent_register(Parameters(AgentRegisterRequest {
             name: "worker".to_string(),
@@ -139,7 +139,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn shared_mcp_child_registration_refuses_before_mutating_parent_gh1418() {
-        use crate::mcp::tools::{SessionStartRequest, VerificationAddRequest};
+        use crate::tools::{SessionStartRequest, VerificationAddRequest};
         use crate::types::{Agent, Task, VerificationProvenance};
         use rmcp::model::ErrorCode;
 
@@ -148,13 +148,13 @@ mod tests {
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         for role in [AgentRole::Supervisor, AgentRole::Director, AgentRole::Worker, AgentRole::Standard] {
             let parent_id = format!("parent-{role}");
-            let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+            let core = crate::CasCore::with_daemon(root.clone(), None, None);
             let agents = core.open_agent_store().unwrap();
             let parent = Agent::new_with_role(parent_id.clone(), "parent".into(), role);
             agents.register(&parent).unwrap();
             core.set_agent_id_for_testing(parent_id.clone());
             let before = serde_json::to_value(agents.get(&parent_id).unwrap()).unwrap();
-            let whoami = core.cas_agent_whoami(Parameters(crate::mcp::tools::IdRequest {
+            let whoami = core.cas_agent_whoami(Parameters(crate::tools::IdRequest {
                 id: core.get_agent_id().unwrap(),
             })).await.unwrap();
             let whoami = serde_json::to_value(whoami).unwrap();
@@ -216,7 +216,7 @@ mod tests {
 
         // A child on its own authenticated connection can refresh its identity.
         let child = Agent::new_sub_agent("official-child".into(), "task-verifier".into(), "parent-supervisor".into());
-        let child_core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+        let child_core = crate::CasCore::with_daemon(root.clone(), None, None);
         child_core.open_agent_store().unwrap().register(&child).unwrap();
         child_core.set_agent_id_for_testing(child.id.clone());
         child_core.cas_agent_register(Parameters(AgentRegisterRequest {
@@ -229,7 +229,7 @@ mod tests {
         env.set("CAS_SESSION_ID", "lazy-parent");
         env.set("CAS_AGENT_NAME", "lazy-parent");
         env.set("CAS_AGENT_ROLE", "supervisor");
-        let lazy = crate::mcp::CasCore::with_daemon(root, None, None);
+        let lazy = crate::CasCore::with_daemon(root, None, None);
         let error = lazy.cas_agent_register(Parameters(AgentRegisterRequest {
             name: "task-verifier".into(), agent_type: "sub_agent".into(),
             session_id: Some("lazy-child".into()), parent_id: Some("lazy-parent".into()),
@@ -242,7 +242,7 @@ mod tests {
         // replacing the shared process's parent launch hint.
         env.set("CAS_AGENT_ROLE", "standard");
         env.set("CAS_AGENT_NAME", "parent-launch-hint");
-        let independent = crate::mcp::CasCore::with_daemon(lazy.cas_root.clone(), None, None);
+        let independent = crate::CasCore::with_daemon(lazy.cas_root.clone(), None, None);
         independent.cas_agent_session_start(Parameters(SessionStartRequest {
             session_id: Some("independent-session".into()), name: Some("independent-reviewer".into()),
             agent_type: Some("primary".into()), parent_id: None,
@@ -278,7 +278,7 @@ impl CasCore {
             req.parent_id,
             requested_agent_type,
             requested_role,
-            crate::mcp::server::AgentIdentitySource::PublicRegistration,
+            crate::server::AgentIdentitySource::PublicRegistration,
         )?;
 
         // cas-6913: surface any prompt_queue messages that were queued to
@@ -420,7 +420,7 @@ impl CasCore {
             req.parent_id,
             requested_agent_type,
             requested_role,
-            crate::mcp::server::AgentIdentitySource::PublicRegistration,
+            crate::server::AgentIdentitySource::PublicRegistration,
         )?;
         let _ = self.ensure_agent_active(&canonical_id);
 

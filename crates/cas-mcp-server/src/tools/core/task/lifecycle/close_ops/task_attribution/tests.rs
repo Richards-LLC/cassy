@@ -1754,7 +1754,7 @@ fn cancelled_delivery_transfers_only_to_its_successor_cas_aacc() {
 
 #[tokio::test]
 async fn receipt_upper_boundary_excludes_later_sibling_commit() {
-    use crate::mcp::CasService;
+    use crate::CasService;
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = fixture();

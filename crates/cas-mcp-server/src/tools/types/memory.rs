@@ -1,7 +1,7 @@
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::mcp::tools::types::defaults::{
+use crate::tools::types::defaults::{
     default_entry_type, default_importance, default_recent, default_scope_project,
 };
 
@@ -18,7 +18,7 @@ pub struct MemoryListRequest {
 
     /// Scope filter
     #[schemars(description = "Filter by scope: 'global', 'project', or 'all' (default)")]
-    #[serde(default = "crate::mcp::tools::types::defaults::default_scope_all")]
+    #[serde(default = "crate::tools::types::defaults::default_scope_all")]
     pub scope: String,
 
     /// Tags filter

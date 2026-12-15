@@ -136,7 +136,7 @@ pub(crate) fn withhold_lifecycle_at_inbox_pop(
     named: bool,
     task: Option<&cas_types::Task>,
 ) -> bool {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::LIFECYCLE_SOURCE_PREFIX;
+    use crate::tools::core::task::lifecycle::supervisor_push::LIFECYCLE_SOURCE_PREFIX;
     if named && row.source.starts_with(LIFECYCLE_SOURCE_PREFIX) {
         return false;
     }

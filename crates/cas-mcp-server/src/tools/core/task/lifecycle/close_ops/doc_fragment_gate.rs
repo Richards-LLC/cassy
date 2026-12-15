@@ -36,7 +36,7 @@ pub(super) fn park_refusals(
     let Ok(tracked) = registry_upkeep::tracked(repo, head) else {
         return Vec::new();
     };
-    let caller = crate::mcp::tools::core::guidance::caller_prefix();
+    let caller = crate::tools::core::guidance::caller_prefix();
     let short = &head[..head.len().min(12)];
     let id = &task.id;
     let mut refusals = Vec::new();

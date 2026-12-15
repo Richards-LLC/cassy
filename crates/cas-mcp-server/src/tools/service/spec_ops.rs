@@ -1,4 +1,4 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 mod advanced;
 

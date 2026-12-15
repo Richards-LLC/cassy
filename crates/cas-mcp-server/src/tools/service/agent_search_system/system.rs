@@ -1,4 +1,4 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 use std::path::Path;
 use crate::bounded_process::Command;
@@ -248,7 +248,7 @@ fn stage_unfiled_bug_report(
     Err("could not allocate a unique durable staged report filename".to_string())
 }
 
-fn current_factory_task_id(core: &crate::mcp::server::CasCore) -> Result<String, String> {
+fn current_factory_task_id(core: &crate::server::CasCore) -> Result<String, String> {
     let agent_id = core
         .get_registered_agent_id_read_only()
         .map_err(|error| format!("registered agent identity unavailable: {}", error.message))?;
@@ -396,7 +396,7 @@ use crate::config::operator_policy::{
 };
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn system_estimate(&self, req: SystemRequest) -> Result<CallToolResult, McpError> {
+    pub(in crate::tools::service) async fn system_estimate(&self, req: SystemRequest) -> Result<CallToolResult, McpError> {
         let root = self.inner.cas_root.clone();
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<serde_json::Value> {
             use crate::quality_ledger::estimates::{estimate, run_receipt};
@@ -423,7 +423,7 @@ impl CasService {
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?))
     }
 
-    pub(in crate::mcp::tools::service) async fn system_version(
+    pub(in crate::tools::service) async fn system_version(
         &self,
     ) -> Result<CallToolResult, McpError> {
         let version = cas_types::CAS_VERSION;
@@ -441,7 +441,7 @@ impl CasService {
         ))
     }
 
-    pub(in crate::mcp::tools::service) async fn system_preflight(
+    pub(in crate::tools::service) async fn system_preflight(
         &self,
     ) -> Result<CallToolResult, McpError> {
         let project_root = self.inner.cas_root.parent().unwrap_or(&self.inner.cas_root);
@@ -456,32 +456,32 @@ impl CasService {
         ))
     }
 
-    pub(in crate::mcp::tools::service) async fn system_doctor(
+    pub(in crate::tools::service) async fn system_doctor(
         &self,
         _req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
         self.inner.cas_doctor().await
     }
 
-    pub(in crate::mcp::tools::service) async fn system_stats(
+    pub(in crate::tools::service) async fn system_stats(
         &self,
         _req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
         self.inner.cas_stats().await
     }
 
-    pub(in crate::mcp::tools::service) async fn system_info(
+    pub(in crate::tools::service) async fn system_info(
         &self,
         _req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
         self.inner.cas_system_info().await
     }
 
-    pub(in crate::mcp::tools::service) async fn system_reindex(
+    pub(in crate::tools::service) async fn system_reindex(
         &self,
         req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::ReindexRequest;
+        use crate::tools::ReindexRequest;
         let inner_req = ReindexRequest {
             bm25: req.bm25.unwrap_or(false),
             embeddings: req.embeddings.unwrap_or(false),
@@ -490,25 +490,25 @@ impl CasService {
         self.inner.cas_reindex(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn system_maintenance_run(
+    pub(in crate::tools::service) async fn system_maintenance_run(
         &self,
         req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::MaintenanceRunRequest;
+        use crate::tools::MaintenanceRunRequest;
         let inner_req = MaintenanceRunRequest {
             force: req.force.unwrap_or(false),
         };
         self.inner.cas_maintenance_run(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn system_maintenance_status(
+    pub(in crate::tools::service) async fn system_maintenance_status(
         &self,
         _req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
         self.inner.cas_maintenance_status().await
     }
 
-    pub(in crate::mcp::tools::service) async fn system_config_docs(
+    pub(in crate::tools::service) async fn system_config_docs(
         &self,
     ) -> Result<CallToolResult, McpError> {
         use crate::config::registry;
@@ -516,7 +516,7 @@ impl CasService {
         Ok(Self::success(markdown))
     }
 
-    pub(in crate::mcp::tools::service) async fn system_config_search(
+    pub(in crate::tools::service) async fn system_config_search(
         &self,
         req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -564,7 +564,7 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    pub(in crate::mcp::tools::service) async fn system_report_cas_bug(
+    pub(in crate::tools::service) async fn system_report_cas_bug(
         &self,
         req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -631,7 +631,7 @@ impl CasService {
     /// and a +1, and its identity is returned so nothing new is filed. With no
     /// project tracker, or GitHub unreachable, open tasks are still matched.
     // gate-audit[skip_task]: input The QA delivery under review is never its own match; never an override.
-    pub(in crate::mcp::tools::service) fn add_evidence_to_open_match(
+    pub(in crate::tools::service) fn add_evidence_to_open_match(
         &self,
         fingerprint: &RefusalFingerprint,
         title: &str,
@@ -791,7 +791,7 @@ impl CasService {
             )));
         }
         let filing_result = resolve_issue_repo(&self.inner.cas_root).and_then(|repo| {
-            let scope = crate::mcp::tools::core::task::ProjectScope::current(&self.inner.cas_root);
+            let scope = crate::tools::core::task::ProjectScope::current(&self.inner.cas_root);
             let local_component = crate::quality_ledger::is_cassy_source(&self.inner.cas_root)
                 || self.inner.load_config().issue_repo_registry().project
                     .is_some_and(|project| project.eq_ignore_ascii_case(&repo));
@@ -799,7 +799,7 @@ impl CasService {
             self.find_open_match(transport, &repo, &fingerprint, |task| {
                 // Refusal text in product work is evidence of impact, not component ownership.
                 if let Some(target) = &task.deliverables.work_target {
-                    let selector = crate::mcp::tools::core::task::repo_context::canonical_selector(&target.repo_selector);
+                    let selector = crate::tools::core::task::repo_context::canonical_selector(&target.repo_selector);
                     if selector.starts_with("remote:") {
                         return selector.eq_ignore_ascii_case(&component_remote);
                     }
@@ -879,7 +879,7 @@ impl CasService {
     // ========================================================================
 
     #[cfg(feature = "mcp-proxy")]
-    pub(in crate::mcp::tools::service) async fn system_proxy_add(
+    pub(in crate::tools::service) async fn system_proxy_add(
         &self,
         req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -1020,7 +1020,7 @@ impl CasService {
     }
 
     #[cfg(feature = "mcp-proxy")]
-    pub(in crate::mcp::tools::service) async fn system_proxy_remove(
+    pub(in crate::tools::service) async fn system_proxy_remove(
         &self,
         req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -1098,7 +1098,7 @@ impl CasService {
     }
 
     #[cfg(feature = "mcp-proxy")]
-    pub(in crate::mcp::tools::service) async fn system_proxy_list(
+    pub(in crate::tools::service) async fn system_proxy_list(
         &self,
         _req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -1154,11 +1154,11 @@ impl CasService {
     }
 
     #[cfg(feature = "mcp-proxy")]
-    pub(in crate::mcp::tools::service) async fn system_proxy_health(
+    pub(in crate::tools::service) async fn system_proxy_health(
         &self,
         _req: SystemRequest,
     ) -> Result<CallToolResult, McpError> {
-        let json = crate::mcp::read_proxy_health_cache(&self.inner.cas_root).map_err(|error| {
+        let json = crate::read_proxy_health_cache(&self.inner.cas_root).map_err(|error| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("MCP proxy health is unavailable: {error}"),
@@ -1356,7 +1356,7 @@ mod tests {
     }
 
     fn report_service(root: &std::path::Path) -> super::CasService {
-        let core = crate::mcp::server::CasCore::with_daemon(root.to_path_buf(), None, None);
+        let core = crate::server::CasCore::with_daemon(root.to_path_buf(), None, None);
         super::CasService::new(
             core,
             #[cfg(feature = "mcp-proxy")]

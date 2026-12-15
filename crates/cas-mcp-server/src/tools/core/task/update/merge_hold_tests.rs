@@ -1,7 +1,7 @@
 use cas_types::{Agent, AgentRole, Task, TaskStatus};
 use chrono::{Duration, Utc};
 
-async fn update(core: &crate::mcp::CasCore, patch: serde_json::Value) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+async fn update(core: &crate::CasCore, patch: serde_json::Value) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     core.cas_task_update_with_delivery_mode(
         serde_json::from_value(serde_json::json!({"id": "cas-6f92"})).unwrap(),
         None, None, false, None, Some(patch), None, None, false,
@@ -16,7 +16,7 @@ async fn only_a_supervisor_holds_a_parked_delivery_gh2278() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
-    let lead = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+    let lead = crate::CasCore::with_daemon(root.clone(), None, None);
     let agents = lead.open_agent_store().unwrap();
     let supervisor = Agent::new_with_role("hold-supervisor".into(), "lead-2278".into(), AgentRole::Supervisor);
     let worker = Agent::new_with_role("hold-worker".into(), "worker-2278".into(), AgentRole::Worker);
@@ -32,7 +32,7 @@ async fn only_a_supervisor_holds_a_parked_delivery_gh2278() {
     let hold = |until: chrono::DateTime<Utc>| serde_json::json!({"merge_hold": {"owner": "Ben", "reason": "GitHub review of prompt text", "until": until}});
     let held = || store.get_execution_state("cas-6f92").unwrap().and_then(|state| state.get("merge_hold").cloned());
 
-    let assignee = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+    let assignee = crate::CasCore::with_daemon(root.clone(), None, None);
     assignee.set_agent_id_for_testing(worker.id.clone());
     assert!(update(&assignee, hold(until)).await.is_err(), "a worker cannot hold its own delivery");
     lead.set_agent_id_for_testing(supervisor.id.clone());

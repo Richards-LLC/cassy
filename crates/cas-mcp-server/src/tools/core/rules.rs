@@ -1,6 +1,6 @@
 use super::rule_drift::describe_deletions;
 use crate::config::{Config, parse_promotion_evidence};
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 use crate::store::foreign_project_guard::ForeignProjectGuard;
 use crate::sync::{Syncer, rule_projection::lock_decision};
 use cas_store::{RetrievalAggregate, SqliteRetrievalStore};

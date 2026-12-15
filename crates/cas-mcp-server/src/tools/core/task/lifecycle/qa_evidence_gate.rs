@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 use crate::qa_evidence::{
     EvidenceContext, EvidenceTier, SkipMarker, added_skip_markers, delivery_range,
     delivery_test_diff, range_paths, run_close_gate_with_write_dir,
@@ -249,7 +249,7 @@ fn batch_visual_refusal(repo: &Path, dir: &Path, task: &Task, head: &str, proble
          {command}\n\n\
          Use --journey for interaction states. If the sweep has existing findings, sweep the same pages on the measured base into visual-qa-baseline. Cite the changed-state PNG in a PASS or FAIL row in LEDGER.md; use the URL path as the cell, followed by [state] for journey captures.\n\n\
          If the sweep cannot be run, only a logged supervisor waiver is accepted: `{}verification action=qa_waive task_id={} head_sha={head} summary=\"<reason>\"`.",
-        crate::mcp::tools::core::guidance::caller_prefix(), task.id
+        crate::tools::core::guidance::caller_prefix(), task.id
     ))
 }
 
@@ -258,7 +258,7 @@ fn own_sweep_refusal(task: &Task, head: &str, problem: String) -> String {
         "QA EVIDENCE REJECTED: this delivery's own sweep of {head} fails: {problem}. Fix the findings and sweep again, \
          or sweep the same pages on the measured base into visual-qa-baseline to show they predate the delivery. \
          A logged supervisor waiver also admits it: `{}verification action=qa_waive task_id={} head_sha={head} summary=\"<reason>\"`.",
-        crate::mcp::tools::core::guidance::caller_prefix(), task.id
+        crate::tools::core::guidance::caller_prefix(), task.id
     ))
 }
 
@@ -1319,7 +1319,7 @@ mod tests {
             let body = crate::qa_ledger::scaffold_with_coverage(&author, &[], "fixture-build", &covers)
                 .replacen(&format!("# QA evidence: {owner}"), &format!("# QA evidence: {owner} — frozen sign-in release review"), 1);
             std::fs::write(&ledger, body).unwrap();
-            let cli_check = crate::mcp::host::task_tests::check_qa_ledger(&ledger, &task);
+            let cli_check = crate::host::task_tests::check_qa_ledger(&ledger, &task);
             assert_eq!(cli_check.ok, accepted, "CLI {owner}");
             assert_eq!(ledger_preflight(&root, &task, true).is_ok(), accepted, "close {owner}");
         }

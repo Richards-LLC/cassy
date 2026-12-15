@@ -245,7 +245,7 @@ async fn approved_no_delivery_alert_explains_held_auto_close_cas_26d0() {
     task.status = TaskStatus::Blocked;
     task.pending_verification = true;
     task.notes = format!("[{}] 🚫 BLOCKER {}", Utc::now().format("%Y-%m-%d %H:%M"),
-        crate::mcp::tools::core::task::block_hold::verification_wait_note(&dispatch.id));
+        crate::tools::core::task::block_hold::verification_wait_note(&dispatch.id));
     task.deliverables.no_delivery_close_intent = Some(cas_types::NoDeliveryCloseIntent {
         dispatch_id:dispatch.id.clone(), reason:"No source change".into(), assignee:Some("previous-worker".into()), no_code_proof: None,
     });
@@ -304,7 +304,7 @@ fn approved_verification_recovery_keeps_owner_and_independent_holds_cas_abb0() {
         ).unwrap();
         if status == TaskStatus::Blocked {
             let blocker = if verification_wait {
-                crate::mcp::tools::core::task::block_hold::verification_wait_note(&dispatch.id)
+                crate::tools::core::task::block_hold::verification_wait_note(&dispatch.id)
             } else {
                 "Waiting on the operator's scope decision".into()
             };

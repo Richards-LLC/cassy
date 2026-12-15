@@ -1,7 +1,7 @@
 //! One admitted `worktree_merge` attempt: gates, merge, publication and cleanup.
 
 use super::*;
-use crate::mcp::host::McpHost;
+use crate::host::McpHost;
 
 impl CasCore {
     // gate-audit[force]: bypass G-138 Accepts dirty source handling while preserving shared-target safety.
@@ -147,7 +147,7 @@ impl CasCore {
                 })?;
                 match task.deliverables.work_target.as_ref() {
                     Some(target) => Some(
-                        crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                        crate::tools::core::task::repo_context::resolve_repo_context(
                             &self.cas_root,
                             target,
                         )
@@ -318,7 +318,7 @@ impl CasCore {
 
         // Stored worktree records can predate a lane rename too. Normalize
         // only an alias whose task/repository identity still proves ownership.
-        worktree.parent_branch = crate::mcp::tools::core::task::repo_context::effective_epic_ref(
+        worktree.parent_branch = crate::tools::core::task::repo_context::effective_epic_ref(
             &self.cas_root, &worktree.parent_branch,
         );
         if worktree.parent_branch == manager.git().detect_default_branch()
@@ -339,7 +339,7 @@ impl CasCore {
         if source_worktree_live
             && let (Some(task_id), Some(expected)) = (task_id, declared_repo_context.as_ref())
         {
-            let actual = crate::mcp::tools::core::task::repo_context::resolve_path_context(
+            let actual = crate::tools::core::task::repo_context::resolve_path_context(
                 &worktree.path,
                 &worktree.parent_branch,
             )
@@ -357,11 +357,11 @@ impl CasCore {
             // The merge branch has one source, the resolver above; comparing it
             // with the raw task target refused an epic child that targets the
             // epic's own base (its lane is the resolved destination).
-            let expected = crate::mcp::tools::core::task::repo_context::RepoContext {
+            let expected = crate::tools::core::task::repo_context::RepoContext {
                 target_branch: worktree.parent_branch.clone(),
                 ..expected.clone()
             };
-            crate::mcp::tools::core::task::repo_context::validate_worktree_binding(
+            crate::tools::core::task::repo_context::validate_worktree_binding(
                 task_id,
                 &expected,
                 &actual,
@@ -542,8 +542,8 @@ impl CasCore {
             candidate: premerge_approval.as_ref().map(|approval| approval.candidate.proof.head_commit.clone()),
             acquired_at: chrono::Utc::now().to_rfc3339(),
         };
-        let wait_receipt = crate::mcp::tools::service::mutation_receipt::current();
-        let target_lock_phase = crate::mcp::tools::service::mutation_receipt::phase("target_lock");
+        let wait_receipt = crate::tools::service::mutation_receipt::current();
+        let target_lock_phase = crate::tools::service::mutation_receipt::phase("target_lock");
         let wait = crate::worktree::target_lock::DELIVERY_LOCK_WAIT;
         let acquired = tokio::task::spawn_blocking(move || {
             let waited = std::cell::Cell::new(false);
@@ -551,11 +551,11 @@ impl CasCore {
                 &lock_root, &canonical_repo, &lock_target, &holder, wait, |path, _| {
                     waited.set(true);
                     let deadline = chrono::Utc::now() + chrono::Duration::seconds(wait.as_secs() as i64);
-                    crate::mcp::tools::service::mutation_receipt::merge_target_lock_wait(
+                    crate::tools::service::mutation_receipt::merge_target_lock_wait(
                         wait_receipt.as_deref(), Some((path, deadline)));
                 });
             if waited.get() {
-                crate::mcp::tools::service::mutation_receipt::merge_target_lock_wait(wait_receipt.as_deref(), None);
+                crate::tools::service::mutation_receipt::merge_target_lock_wait(wait_receipt.as_deref(), None);
             }
             acquired
         }).await.map_err(|error| McpError {
@@ -608,7 +608,7 @@ impl CasCore {
             let refreshed = if scoped_task.as_deref()
                 .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge)
             { Ok(None) } else {
-                let _phase = crate::mcp::tools::service::mutation_receipt::phase("target_fetch");
+                let _phase = crate::tools::service::mutation_receipt::phase("target_fetch");
                 manager.git().fetch_merge_target(&worktree.parent_branch)
             };
             target_fetched = matches!(refreshed, Ok(Some(_)));
@@ -619,7 +619,7 @@ impl CasCore {
                     }
                     let receipt = if deferred_contained_review {
                         format!("{receipt}\n\nNo review verdict was inferred from containment. A live registered supervisor can record its review directly with {}verification action=add task_id={} dispatch_id=null status=approved|rejected summary=\"<review evidence>\"; the verdict binds the integrated target and parked anchor.",
-                            crate::mcp::tools::core::guidance::caller_prefix(),
+                            crate::tools::core::guidance::caller_prefix(),
                             scoped_task.as_deref().map(|task| task.id.as_str()).unwrap_or_default())
                     } else if let Some(task) = scoped_task.as_deref() {
                         let closed = self
@@ -728,7 +728,7 @@ impl CasCore {
             .map(|(_, _, _, note)| format!("{note}\n\n"))
             .unwrap_or_default();
         let branch_ci_lookup = fast_lane_lookup.unwrap_or_else(|| {
-            let _phase = crate::mcp::tools::service::mutation_receipt::phase("branch_ci");
+            let _phase = crate::tools::service::mutation_receipt::phase("branch_ci");
             lookup_branch_ci(ci_source, &worktree.parent_branch, &cwd)
         });
         let unparked_notice = scoped_task.as_deref()
@@ -1158,7 +1158,7 @@ impl CasCore {
                             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
                         if current.is_terminal() || current.assignee != task.assignee
                             || current.deliverables.work_target != task.deliverables.work_target
-                            || crate::mcp::tools::core::task::lifecycle::close_ops::delivery_branch_tip(
+                            || crate::tools::core::task::lifecycle::close_ops::delivery_branch_tip(
                                 &cwd, &current, &worktree.branch).as_deref() != Some(source.as_str())
                         {
                             return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "Delivery changed before PR auto-merge; no auto-merge was enabled")));
@@ -1480,7 +1480,7 @@ impl CasCore {
             && let Some(tip) = merge_commit.as_deref()
         {
             let actor = self.get_agent_id().unwrap_or_else(|_| "cassy".into());
-            if let Err(error) = crate::mcp::tools::core::task::lifecycle::parked_conflicts::recheck_target(
+            if let Err(error) = crate::tools::core::task::lifecycle::parked_conflicts::recheck_target(
                 &cas_root, &cwd, &push_branch, tip, &actor,
             ) {
                 tracing::warn!(%error, "parked sibling conflict check deferred to daemon scan");
@@ -1514,7 +1514,7 @@ impl CasCore {
             pending_observation.as_ref()
             && let Some(target_tip) = merge_commit.as_deref()
             && worktree.parent_branch.as_str() == target_branch
-            && crate::mcp::tools::core::task::lifecycle::close_ops::git_commit_is_ancestor(
+            && crate::tools::core::task::lifecycle::close_ops::git_commit_is_ancestor(
                 &cwd, source_tip, target_tip,
             )
         {
@@ -1630,7 +1630,7 @@ impl CasCore {
                     }
                 }
                 let lane = observed_source_tip.as_deref().map(|tip| {
-                    crate::mcp::tools::core::task::lifecycle::merge_close::MergedLane {
+                    crate::tools::core::task::lifecycle::merge_close::MergedLane {
                         repo: &cwd,
                         branch: &worktree.branch,
                         tip,
@@ -1640,9 +1640,9 @@ impl CasCore {
                     self.close_after_published_merge(task_id, merge_sha, ci_admission, lane)
                 })
                 .await;
-                crate::mcp::tools::service::mutation_receipt::merge_followup(&outcome.followup(task_id));
+                crate::tools::service::mutation_receipt::merge_followup(&outcome.followup(task_id));
                 close_gate_held = matches!(outcome,
-                    crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose::Held(_));
+                    crate::tools::core::task::lifecycle::merge_close::CassyMergeClose::Held(_));
                 format!("{push_note}\nCI admission: {}\n{}", ci_admission.label(), outcome.receipt(task_id))
             }
             _ => push_note,
@@ -1751,7 +1751,7 @@ impl CasCore {
             && unparked_notice.is_empty()
             && push_outcome.is_published()
             && !close_gate_held
-            && let Ok(compact) = crate::mcp::tools::core::task::lifecycle::close_ops::gate_text::compact_receipt(
+            && let Ok(compact) = crate::tools::core::task::lifecycle::close_ops::gate_text::compact_receipt(
                 &cas_root,
                 config.factory().artifacts_root.as_deref(),
                 task_id,

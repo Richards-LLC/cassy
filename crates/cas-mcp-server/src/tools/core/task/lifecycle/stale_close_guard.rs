@@ -70,7 +70,7 @@ pub fn verification_on_closed_message(task_id: &str) -> String {
 /// be empty by then, so "respond to that instruction" alone left it guessing
 /// which one.
 pub fn halt_blocks_task_work_message(tool: &str, prompt_id: Option<i64>) -> String {
-    let prefix = crate::mcp::tools::core::guidance::caller_prefix();
+    let prefix = crate::tools::core::guidance::caller_prefix();
     crate::gates::tag("G-36", match prompt_id {
         Some(id) => format!(
             "WORK HALTED: supervisor issued an urgent stop (notification {id}). \

@@ -1,4 +1,4 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 fn build_git_blame_command(file_spec: &str) -> crate::bounded_process::Command {
     let mut command = crate::bounded_process::Command::new("git");
@@ -35,7 +35,7 @@ fn parse_blame_file_spec(file_spec: &str) -> (String, Option<usize>, Option<usiz
 }
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn code_search_impl(
+    pub(in crate::tools::service) async fn code_search_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -122,7 +122,7 @@ impl CasService {
         ))
     }
 
-    pub(in crate::mcp::tools::service) async fn code_show_impl(
+    pub(in crate::tools::service) async fn code_show_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -165,7 +165,7 @@ impl CasService {
     }
 
     /// Grep search using ripgrep libraries.
-    pub(in crate::mcp::tools::service) async fn grep_impl(
+    pub(in crate::tools::service) async fn grep_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -231,7 +231,7 @@ impl CasService {
     }
 
     /// Git blame with AI session attribution.
-    pub(in crate::mcp::tools::service) async fn blame_impl(
+    pub(in crate::tools::service) async fn blame_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {

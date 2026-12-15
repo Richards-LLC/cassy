@@ -11,14 +11,14 @@
 
 use crate::cloud::peer_mailbox::{self, PeerMailbox};
 use crate::cloud::peers::{PeerDiscovery, UserPeerDiscovery, discover_peers, discover_user_peers};
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 /// The local-only targets that never route to a peer.
 const LOCAL_TARGETS: &[&str] = &["operator", "supervisor", "all_workers", "director", "owner"];
 
 impl CasService {
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::mcp::tools::service) async fn owned_message_send(
+    pub(in crate::tools::service) async fn owned_message_send(
         &self, sender: &cas_types::Agent, target: &str, summary: &str, message: &str,
         reply: Option<i64>, urgent: bool, kind: Option<&str>, blocker: bool, attachment: Option<&str>,
     ) -> Result<Option<CallToolResult>, McpError> {
@@ -37,7 +37,7 @@ impl CasService {
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
         let (root, from, summary) = (self.inner.cas_root.clone(), sender.clone(), summary.to_string());
         let delivery_label = label.clone();
-        let sent = crate::mcp::tools::service::mutation_receipt::spawn_blocking(move || -> Result<peer_mailbox::SendReceipt,String> {
+        let sent = crate::tools::service::mutation_receipt::spawn_blocking(move || -> Result<peer_mailbox::SendReceipt,String> {
             let queue = crate::store::open_prompt_queue_store(&root).map_err(|e| e.to_string())?;
             let response = reply.map(|id| -> Result<String,String> {
                 let row = queue.queued_prompt(id).map_err(|e| e.to_string())?.ok_or("Reply message is absent")?;
@@ -62,7 +62,7 @@ impl CasService {
     /// Advisory contracts between live workers of one account/repo/epic.
     /// Never enters supervisor discovery, user scope, or escalation routing.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::mcp::tools::service) async fn worker_peer_message_send(
+    pub(in crate::tools::service) async fn worker_peer_message_send(
         &self, sender: &cas_types::Agent, target: &str, summary: &str, message: &str,
         in_reply_to: Option<i64>, escalation: bool, kind: Option<&str>, attachment: Option<&str>,
     ) -> Result<Option<CallToolResult>, McpError> {
@@ -91,7 +91,7 @@ impl CasService {
         let body = peer_mailbox::attach_message_intent(&body, intent, false)
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
         let (sender, target, summary) = (sender.clone(), target.to_string(), summary.to_string());
-        let sent = crate::mcp::tools::service::mutation_receipt::spawn_blocking(move || -> Result<Option<(String, peer_mailbox::SendReceipt)>, String> {
+        let sent = crate::tools::service::mutation_receipt::spawn_blocking(move || -> Result<Option<(String, peer_mailbox::SendReceipt)>, String> {
             let directory = peer_mailbox::WorkerDirectory::load(&root, &sender.id)?;
             let Some(to) = directory.resolve(&target)? else { return Ok(None) };
             if !directory.matches_local(&sender) { return Err("worker sender registration is not live or does not match Cloud identity".into()); }
@@ -126,7 +126,7 @@ impl CasService {
     /// target that is not a local agent but names a peer of this repo.
     /// `Ok(None)` leaves the message to the local path.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::mcp::tools::service) async fn peer_message_send(
+    pub(in crate::tools::service) async fn peer_message_send(
         &self,
         sender: &cas_types::Agent,
         target: &str,
@@ -290,7 +290,7 @@ impl CasService {
                 summary.to_string(),
             );
             let (successor, note) = redirect.unzip();
-            let reply = crate::mcp::tools::service::mutation_receipt::spawn_blocking(move || {
+            let reply = crate::tools::service::mutation_receipt::spawn_blocking(move || {
                 let queue = crate::store::open_prompt_queue_store(&cas_root)
                     .map_err(|error| format!("could not open the prompt queue: {error}"))?;
                 peer_mailbox::reply_to_peer_row(
@@ -449,7 +449,7 @@ impl CasService {
             summary.to_string(),
         );
         let to = peer.clone();
-        let receipt = crate::mcp::tools::service::mutation_receipt::spawn_blocking(move || {
+        let receipt = crate::tools::service::mutation_receipt::spawn_blocking(move || {
             peer_mailbox::send_to_peer(&cas_root, &sender_id, &to, &body, Some(&summary), None)
         })
         .await
@@ -617,7 +617,7 @@ impl CasService {
         let body = peer_mailbox::attach_message_intent(message, kind, false)
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         let (sender_id, summary_text, to) = (sender.id.clone(), summary.to_string(), peer.clone());
-        let receipt = crate::mcp::tools::service::mutation_receipt::spawn_blocking(move || {
+        let receipt = crate::tools::service::mutation_receipt::spawn_blocking(move || {
             peer_mailbox::send_to_user_peer(
                 &cas_root,
                 &sender_id,
@@ -653,7 +653,7 @@ impl CasService {
     }
 
     /// Queue-on-registration is reserved for names CAS is actually spawning.
-    pub(in crate::mcp::tools::service) fn message_target_has_pending_spawn(
+    pub(in crate::tools::service) fn message_target_has_pending_spawn(
         &self,
         target: &str,
         factory_session: Option<&str>,
@@ -670,7 +670,7 @@ impl CasService {
 
     /// `message_status id=<peer message id>`: the cloud delivery receipt of a
     /// message sent to a peer supervisor.
-    pub(in crate::mcp::tools::service) async fn peer_message_status(
+    pub(in crate::tools::service) async fn peer_message_status(
         &self,
         id: String,
     ) -> Result<CallToolResult, McpError> {

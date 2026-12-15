@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
-use crate::mcp::server::{CasCore, ServerHooks};
+use crate::server::{CasCore, ServerHooks};
 use crate::store::open_agent_store;
 
 /// Run the MCP server with 13 meta-tools (11 Cassy + 2 proxy)
-pub(in crate::mcp) async fn run_server(hooks: ServerHooks) -> anyhow::Result<()> {
+pub(crate) async fn run_server(hooks: ServerHooks) -> anyhow::Result<()> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     return tokio::select! {
         result = run_transport(hooks) => result,
@@ -144,8 +144,8 @@ fn startup_cloud_pull(
 }
 
 pub(super) type PreparedService = (
-    crate::mcp::tools::CasService,
-    Option<Arc<crate::mcp::daemon::EmbeddedDaemon>>,
+    crate::tools::CasService,
+    Option<Arc<crate::daemon::EmbeddedDaemon>>,
 );
 
 /// Build the active service only after the stable front authorizes activation.
@@ -155,8 +155,8 @@ pub(super) async fn prepare_service_with_credentials(
 ) -> anyhow::Result<PreparedService> {
     let enable_daemon = true;
     use crate::cloud::CloudConfig;
-    use crate::mcp::daemon::{EmbeddedDaemonConfig, spawn_daemon};
-    use crate::mcp::tools::CasService;
+    use crate::daemon::{EmbeddedDaemonConfig, spawn_daemon};
+    use crate::tools::CasService;
 
     let sandbox = qa_sandbox(&cas_root)?;
     let cloud_sync_allowed = sandbox.is_none()
@@ -537,14 +537,14 @@ async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
     // hold the database mid-migration indefinitely. See `parent_watchdog` for
     // why stdin EOF is not sufficient and why the server reaps itself rather
     // than being reaped.
-    let parent_watchdog = crate::mcp::server::parent_watchdog::spawn(hooks.classify_parent);
+    let parent_watchdog = crate::server::parent_watchdog::spawn(hooks.classify_parent);
 
     // cas-2a49 (GH #1143): start reading stdin now, ahead of the multi-second
     // store, daemon and proxy boot. A client's pre-initialize version probe
     // (Claude Code's `server/discover`) then gets an immediate Method-not-found
     // reply instead of reaching rmcp first, which made this process exit.
     let guarded_stdin =
-        crate::mcp::server::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
+        crate::server::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
 
     let (service, daemon) = prepare_service_with_credentials(
         cas_root.clone(),
@@ -932,9 +932,9 @@ pub(super) fn live_factory_worker_harness(pid: u32, starttime: Option<u64>) -> b
     std::env::var("CAS_AGENT_ROLE").as_deref() == Ok("worker")
         && std::env::var("CAS_FACTORY_SESSION").is_ok_and(|session| !session.is_empty())
         && pid > 1
-        && crate::mcp::daemon::pid_alive(pid)
+        && crate::daemon::pid_alive(pid)
         && starttime.is_none_or(|expected| {
-            crate::mcp::daemon::read_pid_starttime(pid).is_none_or(|actual| actual == expected)
+            crate::daemon::read_pid_starttime(pid).is_none_or(|actual| actual == expected)
         })
 }
 

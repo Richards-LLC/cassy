@@ -1,5 +1,5 @@
 use super::*;
-use crate::mcp::tools::core::task::lifecycle::close_ops::{
+use crate::tools::core::task::lifecycle::close_ops::{
     EpicCloseGateOutcome, run_epic_close_merge_gate,
 };
 use cas_types::{Agent, AgentRole, Priority, Task, TaskStatus, TaskType};

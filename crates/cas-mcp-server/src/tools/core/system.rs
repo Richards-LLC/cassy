@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 use cas_types::{Entry, MemoryTier};
 use tokio::sync::oneshot;
 
@@ -889,7 +889,7 @@ async fn run_bm25_reindex(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::tools::service::CasService;
+    use crate::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use cas_types::{Rule, Skill, Task};
 

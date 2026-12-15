@@ -13,8 +13,8 @@ use cas_types::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::mcp::tools::core::imports::*;
-use crate::mcp::tools::core::task::lifecycle::{repository_proof, review_tier};
+use crate::tools::core::imports::*;
+use crate::tools::core::task::lifecycle::{repository_proof, review_tier};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct Candidate {
@@ -83,7 +83,7 @@ fn bounded_candidate_preparation(
         flight
     };
     let claim = CandidatePreparationClaim(key);
-    let phase = crate::mcp::tools::service::mutation_receipt::phase("candidate_preparation");
+    let phase = crate::tools::service::mutation_receipt::phase("candidate_preparation");
     let (send, receive) = std::sync::mpsc::channel();
     // Receipt acknowledgement closes the timeout/send race: a completed result
     // that missed the response still produces its existing supervisor notice.
@@ -211,7 +211,7 @@ fn candidate_preparation_notice(
         // after the first, so the held retry never resolved (GH #2106).
         crate::supervisor_notices::enqueue_with_context(&core.cas_root, &recipient, "premerge_candidate_failed",
             &format!("Merge candidate for {} failed: {}. Resolve the failure, then retry {retry}.", task.id,
-                crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(&failure)),
+                crate::tools::service::agent_search_system::system::redact_known_credentials(&failure)),
             &format!("{key}:{}", uuid::Uuid::new_v4()),
             Some(serde_json::json!({"task_id":task.id, "branch_tip":current.deliverables.factory_branch_anchor})))
             .map_err(|e| e.to_string())
@@ -335,9 +335,9 @@ struct TargetAdvance {
 mod peer;
 mod carryover;
 mod automatic;
-pub(in crate::mcp::tools::core) use automatic::{DispatchTiming, run_harness_with_timing};
+pub(in crate::tools::core) use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
-pub(in crate::mcp::tools::core) use automatic::{LaunchError, Retry, retry_for_code};
+pub(in crate::tools::core) use automatic::{LaunchError, Retry, retry_for_code};
 pub(crate) use automatic::{direct_verdict, waiting_on_exhausted_accounts};
 mod review_scope;
 #[cfg(test)]
@@ -397,7 +397,7 @@ fn git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         crate::worktree::git::ensure_merge_drivers(repo, args.get(2..).unwrap_or_default());
     }
     let _phase = (args.first() == Some(&"merge-tree"))
-        .then(|| crate::mcp::tools::service::mutation_receipt::phase("merge-tree"));
+        .then(|| crate::tools::service::mutation_receipt::phase("merge-tree"));
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -853,7 +853,7 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
     let Some(parent) = tasks.get_parent_epic(&task.id).map_err(|error| error.to_string())? else {
         return Ok(Vec::new());
     };
-    let scope = crate::mcp::tools::core::task::ProjectScope::current(root);
+    let scope = crate::tools::core::task::ProjectScope::current(root);
     if !scope.shows(task) || !scope.shows(&parent) {
         return Err(format!("Parent plan {} is outside this project's task scope", parent.id));
     }
@@ -1369,7 +1369,7 @@ impl Approval {
         {
             return Err(crate::gates::tag("G-104", "the exact candidate approval is no longer current"));
         }
-        let report = crate::mcp::tools::core::task::lifecycle::report_proof::require_report_verdict(root, true, task, task);
+        let report = crate::tools::core::task::lifecycle::report_proof::require_report_verdict(root, true, task, task);
         let Ok(report) = report else {
             return Err(crate::gates::tag("G-104", "the approved report proof is no longer current"));
         };
@@ -1545,7 +1545,7 @@ impl CasCore {
         // tip that a batch receipt names; any other anchor is not.
         if !task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor| {
             git(&candidate.repository, &["merge-base", "--is-ancestor", anchor, &candidate.source_sha]).is_ok()
-        }) && !crate::mcp::tools::core::task::lifecycle::close_ops::verified_delivery::batch_landed_anchor_carries_review(
+        }) && !crate::tools::core::task::lifecycle::close_ops::verified_delivery::batch_landed_anchor_carries_review(
             &self.cas_root, repo, task, &candidate, target,
         ) {
             return Err(fail("landed candidate does not match this task delivery"));
@@ -1571,7 +1571,7 @@ impl CasCore {
         task: &Task,
         dispatch: &VerificationDispatch,
     ) -> Result<Option<std::thread::JoinHandle<()>>, McpError> {
-        let _phase = crate::mcp::tools::service::mutation_receipt::phase("dispatch");
+        let _phase = crate::tools::service::mutation_receipt::phase("dispatch");
         if self.daemon.is_some() {
             return match automatic::launch(self, task, dispatch) {
                 Ok(handle) => Ok(handle),
@@ -1587,7 +1587,7 @@ impl CasCore {
             "Review the disposable candidate at {} (head {}). PASS continues this merge; no worker close retry or second verifier is needed.",
             proof.worktree_root, proof.head_commit,
         ));
-        crate::mcp::tools::core::task::lifecycle::supervisor_push::emit_candidate_verification_handoff(
+        crate::tools::core::task::lifecycle::supervisor_push::emit_candidate_verification_handoff(
             &self.cas_root, queue.as_ref(), dispatch, task.assignee.as_deref().unwrap_or("worker"),
             location.as_deref().unwrap_or("Review the exact candidate bound to this dispatch."),
             &automatic::retry_call(&self.cas_root, dispatch),
@@ -1651,7 +1651,7 @@ impl CasCore {
             Some("hold_escalate")
         } else { None };
         let class_gap = rejection.and_then(|_|
-            crate::mcp::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id));
+            crate::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id));
         let action = match (rejection, class_gap) {
             (Some(_), Some(gap)) => format!("Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: {gap} Unrelated deliveries may continue."),
             (Some(_), None) => "Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: the rejection has no blocking finding, the worker cannot be reached, or the repair round is exhausted. Unrelated deliveries may continue.".into(),
@@ -1704,7 +1704,7 @@ impl CasCore {
         &self, task: &Task, dispatch: &VerificationDispatch,
         verdict: Option<&Verification>, findings: &str,
     ) -> Result<Option<String>, McpError> {
-        use crate::mcp::tools::core::task::lifecycle::supervisor_push;
+        use crate::tools::core::task::lifecycle::supervisor_push;
         use cas_types::{IssueSeverity, TaskStatus};
         if let Some(receipt) = &task.deliverables.premerge_repair {
             if receipt.dispatch_id == dispatch.id {
@@ -1721,7 +1721,7 @@ impl CasCore {
         }
         // cas-fd7b: recorded failing tests need a class audit, which only the
         // supervisor's request_changes can name; the hold notice says so.
-        if crate::mcp::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id).is_some() {
+        if crate::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id).is_some() {
             return Ok(None);
         }
         // cas-1909: every blocking rejection restarts its owner on the finding;
@@ -1735,7 +1735,7 @@ impl CasCore {
         let reason = format!("Automatic repair for dispatch {}.\n{findings}", dispatch.id);
         let outcome = cas_store::auto_return_premerge_rejection(&self.cas_root, &task.id,
             &dispatch.owner_agent_id, &reason, &dispatch.id, &candidate.source_sha)
-            .map_err(|error| crate::mcp::tools::core::task::repeat_review::transition_error(&self.cas_root, &task.id, error))?;
+            .map_err(|error| crate::tools::core::task::repeat_review::transition_error(&self.cas_root, &task.id, error))?;
         if outcome.is_none() {
             let current = self.open_task_store()?.get(&task.id).map_err(fail)?;
             if current.deliverables.premerge_repair.as_ref().is_some_and(|receipt| receipt.dispatch_id == dispatch.id) {
@@ -1822,7 +1822,7 @@ impl CasCore {
         let config = self.load_config();
         let fast_lane =
             crate::fast_lane::owns_review(&self.cas_root, task, repo, Some((source, target)));
-        use crate::mcp::tools::core::task::lifecycle::report_proof::require_report_verdict;
+        use crate::tools::core::task::lifecycle::report_proof::require_report_verdict;
         let report = require_report_verdict(&self.cas_root, config.verification_enabled(), &current, task)
             .and_then(|gate| gate.retire_stale(&self.cas_root))
             .map_err(|message| fail(crate::gates::tag("G-68", message)))?;
@@ -1984,7 +1984,7 @@ impl CasCore {
                         "exact dispatch {} timed out. A registered supervisor must recover it. {} Then the supervisor retries {}factory action=worktree_merge id={} task_id={}. Do not ask the worker to finish an expired review.",
                         dispatch.id,
                         automatic::direct_verdict(dispatch),
-                        crate::mcp::tools::core::guidance::supervisor_prefix(),
+                        crate::tools::core::guidance::supervisor_prefix(),
                         source,
                         task.id,
                     )));
@@ -2038,7 +2038,7 @@ impl CasCore {
             )?;
             drifted_dispatch = Some(&dispatch.id);
         }
-        crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::ledger_preflight(
+        crate::tools::core::task::lifecycle::qa_evidence_gate::ledger_preflight(
             &self.cas_root,
             task,
             true,
@@ -2149,7 +2149,7 @@ impl CasCore {
         source: &str,
         target: &str,
     ) -> Result<Candidate, McpError> {
-        crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::ledger_preflight(
+        crate::tools::core::task::lifecycle::qa_evidence_gate::ledger_preflight(
             &self.cas_root,
             task,
             true,

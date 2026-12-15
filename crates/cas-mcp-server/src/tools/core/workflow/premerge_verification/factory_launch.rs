@@ -3,7 +3,7 @@ use super::*;
 use super::automatic::store_refusal;
 
 #[cfg(all(test, target_os = "linux"))]
-pub(super) use crate::mcp::tools::core::workflow_bindings::request_verifier as request;
+pub(super) use crate::tools::core::workflow_bindings::request_verifier as request;
 
 /// The dispatch owner must be a live registered supervisor. cas-5d2e: a lookup
 /// that failed, such as on a busy store connection, keeps its own cause and
@@ -12,8 +12,8 @@ pub(super) use crate::mcp::tools::core::workflow_bindings::request_verifier as r
 /// a refusal names the agent and its status, never the whole row.
 // gate[G-158 verifier-launch]: Verifier launch owner must be a live registered supervisor with a running process
 fn owner_authority(core: &CasCore) -> Result<(), String> {
-    use crate::mcp::daemon::{LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint};
-    use crate::mcp::tools::core::task::lifecycle::close_ops::SupervisorAuthorityError;
+    use crate::daemon::{LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint};
+    use crate::tools::core::task::lifecycle::close_ops::SupervisorAuthorityError;
     let owner = core.resolve_live_supervisor_authority().map_err(|error| match error {
         SupervisorAuthorityError::NotLive(agent) => format!(
             "verifier_factory_owner: live registered supervisor required (agent {} is {} with status {:?})",
@@ -80,12 +80,12 @@ pub(crate) fn launch_with(
         );
     }
     let daemon =
-        crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+        crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
             cas_root: root.to_path_buf(),
             ..Default::default()
         });
     let core = CasCore::with_daemon(root.to_path_buf(), None, Some(std::sync::Arc::new(daemon)));
-    core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal)
+    core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal)
         .map_err(|e| e.to_string())?;
     owner_authority(&core)?;
     let task = core
@@ -121,7 +121,7 @@ mod authority_tests {
         );
         owner.pid = Some(std::process::id());
         core.open_agent_store().unwrap().register(&owner).unwrap();
-        core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal)
+        core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal)
             .unwrap();
         owner_authority(&core).expect("a live registered supervisor owns the dispatch");
 
@@ -163,9 +163,9 @@ mod authority_tests {
             cas_types::AgentRole::Supervisor,
         );
         owner.pid = Some(harness.id());
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut owner, harness.id());
+        crate::daemon::stamp_pid_fingerprint(&mut owner, harness.id());
         core.open_agent_store().unwrap().register(&owner).unwrap();
-        core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal)
+        core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal)
             .unwrap();
         owner_authority(&core).expect("an owner whose process runs is live");
         harness.kill().unwrap();
@@ -191,7 +191,7 @@ mod authority_tests {
         let agents = core.open_agent_store().unwrap();
         agents.register(&owner).unwrap();
         agents.graceful_shutdown(&owner.id).unwrap();
-        core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal)
+        core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal)
             .unwrap();
         let refused = owner_authority(&core).unwrap_err();
         assert!(refused.starts_with("verifier_factory_owner:"), "{refused}");
@@ -338,7 +338,7 @@ mod handoff_tests {
         let (native, native_child) = running("cas-f9d7-native", false);
         // cas-8999: its REJECTED verdict was then refused: the claim's issuer had shut down.
         let (judged, judge) = running("cas-8999-verdict", true);
-        let verifier = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+        let verifier = crate::CasCore::with_daemon(root.clone(), None, None);
         verifier.set_agent_id_for_testing(judge.clone());
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let submit = || runtime.block_on(crate::async_runtime::heap_future(|| {
@@ -351,7 +351,7 @@ mod handoff_tests {
         agents.register(&supervisor("supervisor-after")).unwrap();
         assert!(submit().is_err(), "a shut-down issuer's claim no supervisor adopted stays refused");
         let successor = agents.get("supervisor-after").unwrap();
-        crate::mcp::daemon::recover_supervisor_verification_dispatches(&root, &agents, &successor);
+        crate::daemon::recover_supervisor_verification_dispatches(&root, &agents, &successor);
         launch(&root, "steady-factory", &errored.id)
             .unwrap_or_else(|error| panic!("{error}"))
             .expect("an unresolved dispatch must launch once")
@@ -372,7 +372,7 @@ mod handoff_tests {
         // A second restart keeps the claim too, and the running verifier's verdict lands.
         agents.register(&supervisor("supervisor-again")).unwrap();
         let successor = agents.get("supervisor-again").unwrap();
-        crate::mcp::daemon::recover_supervisor_verification_dispatches(&root, &agents, &successor);
+        crate::daemon::recover_supervisor_verification_dispatches(&root, &agents, &successor);
         submit().expect("the adopted successor vouches for the preserved claim");
         let verdict = cas_store::get_verification_for_dispatch(&root, &judged.id).unwrap().unwrap();
         assert_eq!(verdict.status, cas_types::VerificationStatus::Rejected);
@@ -402,7 +402,7 @@ mod handoff_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
+    use crate::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
@@ -431,7 +431,7 @@ mod tests {
         if role == "worker" {
             let root = PathBuf::from(std::env::var_os("CAS_TEST_BROKER_ROOT").unwrap());
             let daemon =
-                crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+                crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
                     cas_root: root.clone(),
                     ..Default::default()
                 });

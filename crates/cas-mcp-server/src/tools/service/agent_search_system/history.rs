@@ -12,10 +12,10 @@
 //! wiring (or vice versa), which is exactly how the knowledge channel shipped
 //! inert.
 
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn history_search_impl(
+    pub(in crate::tools::service) async fn history_search_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {

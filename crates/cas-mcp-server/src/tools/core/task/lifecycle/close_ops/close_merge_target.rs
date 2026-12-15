@@ -151,7 +151,7 @@ pub(crate) fn check_factory_branch_merge_reality_with_delivery_mode(
     // cas-dc1b (M38/M03): the steps follow the delivery model. An epic
     // parent integrates by a supervisor merge (never a PR against the epic
     // branch), local_merge never pushes, and every command is complete.
-    let tool_prefix = crate::mcp::tools::core::guidance::caller_prefix();
+    let tool_prefix = crate::tools::core::guidance::caller_prefix();
     let task_id = task_id.unwrap_or("<task-id>");
     let local_merge = delivery_mode == cas_types::DeliveryMode::LocalMerge;
     let [push, target_log, lane_log, switch, cherry_pick, pr] =
@@ -517,7 +517,7 @@ pub(crate) fn effective_close_work_target(
     {
         return Some(target.clone());
     }
-    crate::mcp::tools::core::task::repo_context::effective_task_work_target(task, parent_epic)
+    crate::tools::core::task::repo_context::effective_task_work_target(task, parent_epic)
 }
 
 /// cas-7efe: the single, authoritative parent-branch resolution policy for
@@ -697,7 +697,7 @@ pub(super) fn supervisor_merged_anchor_close(
 }
 
 pub(super) fn receipt_is_on_target(
-    context: &crate::mcp::tools::core::task::repo_context::RepoContext,
+    context: &crate::tools::core::task::repo_context::RepoContext,
     receipt: &str,
 ) -> bool {
     resolve_task_commit_receipt_sha(&context.repo_root, receipt)
@@ -707,10 +707,10 @@ pub(super) fn receipt_is_on_target(
 // gate-audit[input]: Validates requested Git refs and receipt bindings; caller retains gate authority.
 pub(super) fn validate_pre_close_worktree(
     path: &std::path::Path,
-    expected: &crate::mcp::tools::core::task::repo_context::RepoContext,
+    expected: &crate::tools::core::task::repo_context::RepoContext,
     expected_branch: Option<&str>,
 ) -> Result<(), TaskLifecycleGateError> {
-    let actual = crate::mcp::tools::core::task::repo_context::resolve_path_context(
+    let actual = crate::tools::core::task::repo_context::resolve_path_context(
         path,
         &expected.target_branch,
     )
@@ -725,11 +725,11 @@ pub(super) fn validate_pre_close_worktree(
     // checkout as the full set of identities it answers to; retain that same
     // equivalence here instead of reintroducing a raw-string close-path gate.
     let selector_matches =
-        crate::mcp::tools::core::task::repo_context::canonical_selector(&actual.repo_selector)
-            == crate::mcp::tools::core::task::repo_context::canonical_selector(
+        crate::tools::core::task::repo_context::canonical_selector(&actual.repo_selector)
+            == crate::tools::core::task::repo_context::canonical_selector(
                 &expected.repo_selector,
             )
-            || crate::mcp::tools::core::task::repo_context::repo_answers_to(
+            || crate::tools::core::task::repo_context::repo_answers_to(
                 &actual.repo_root,
                 &expected.repo_selector,
             );

@@ -7,7 +7,7 @@
 //! close, with every QA, verification, proof and merge gate; only the
 //! supervisor's verification skip is withheld (see `as_cassy_merge_close`).
 
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 use super::close_ops::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close};
 
@@ -126,7 +126,7 @@ pub(crate) fn pushed_delivery_tip(
         return Err(crate::gates::tag("G-91", "the task has no assignee"));
     };
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);
-    if !crate::mcp::tools::core::workflow::task_delivery_branch_matches(
+    if !crate::tools::core::workflow::task_delivery_branch_matches(
         branch, worker, &task.id,
     ) {
         return Err(crate::gates::tag("G-91", format!("{branch} is not {worker}'s delivery branch for {}", task.id)));

@@ -4,9 +4,9 @@ pub(crate) mod ui_hooks;
 use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
 use crate::factory_target_cache::missing_gitdir_checkouts;
 use crate::factory_auth_health::{codex_home_path, installed_codex_version, resolve_lane_account_models};
-use crate::mcp::host::FleetContext;
-use crate::mcp::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
-use crate::mcp::tools::service::imports::*;
+use crate::host::FleetContext;
+use crate::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
+use crate::tools::service::imports::*;
 use crate::opencode_preflight::{
     OpenCodeRoute, hosted_lane_for_selector, hosted_serving_identity, opencode_route_for_selector,
     preflight_hosted_from_env, require_supported_selector, validate_hosted_effort_for_lane,
@@ -39,7 +39,7 @@ pub(crate) use worker_spec::*;
 pub(crate) use shutdown_safety::*;
 pub(crate) use spawn_specs::*;
 use lifecycle_helpers::*;
-pub(in crate::mcp::tools::service) use gc_report::*;
+pub(in crate::tools::service) use gc_report::*;
 pub(crate) use process_cleanup::*;
 pub(crate) use worker_sync::*;
 pub(crate) use worker_activity::*;
@@ -135,7 +135,7 @@ fn resolve_sync_all_workers_target(
         .filter(|b| !b.is_empty())
     {
         let bare = normalize_branch_ref(branch);
-        let current = crate::mcp::tools::core::task::repo_context::effective_epic_ref(cas_root, &bare);
+        let current = crate::tools::core::task::repo_context::effective_epic_ref(cas_root, &bare);
         return Ok(if current == bare {
             branch.to_string()
         } else {
@@ -225,7 +225,7 @@ impl CasService {
         provisioner_build: Option<&str>,
         next_name: &mut (dyn FnMut() -> String + Send),
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::types::validate_delivery_mode;
+        use crate::tools::types::validate_delivery_mode;
         use crate::store::{open_agent_store, open_spawn_queue_store, open_task_store};
         use cas_types::{TaskStatus, TaskType};
 
@@ -278,7 +278,7 @@ impl CasService {
             .map(str::to_string);
         if let Some(brief) = spawn_brief.as_deref() {
             if let Some(message) =
-                crate::mcp::tools::core::task::caller_note_marker_rejection(brief)
+                crate::tools::core::task::caller_note_marker_rejection(brief)
             {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, message));
             }
@@ -322,7 +322,7 @@ impl CasService {
             if let Some(hold) =
                 crate::cloud::epic_split::split_hold_for(&self.inner.cas_root, task_id)
             {
-                let prefix = crate::mcp::tools::core::guidance::caller_prefix();
+                let prefix = crate::tools::core::guidance::caller_prefix();
                 return Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     hold.refusal(task_id, &prefix),
@@ -341,7 +341,7 @@ impl CasService {
                          (count=1, or exactly one name in worker_names) — got {requested_worker_count} \
                          worker(s) requested. Assign the task after spawning instead: \
                          {tool_prefix}task action=update id={task_id} assignee=<worker-name>.",
-                        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                        tool_prefix = crate::tools::core::guidance::caller_prefix()
                     ),
                 ));
             }
@@ -361,7 +361,7 @@ impl CasService {
             if let Some(requested) = req.branch.as_deref() {
                 let epic = task_store.get_parent_epic(task_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                let target = crate::mcp::tools::core::task::repo_context::effective_task_work_target(&task, epic.as_ref());
+                let target = crate::tools::core::task::repo_context::effective_task_work_target(&task, epic.as_ref());
                 let effective = target.as_ref().map(|target| target.target_branch.as_str());
                 let normalize = Application::normalize_external_target_branch;
                 if requested.trim().is_empty() || effective.is_none_or(|target| normalize(requested) != normalize(target)) {
@@ -375,7 +375,7 @@ impl CasService {
                 }
             }
             // cas-bc25: a repair for recorded failing tests needs its class audit.
-            if let Some(class) = crate::mcp::tools::core::task::repair_class::require_class(
+            if let Some(class) = crate::tools::core::task::repair_class::require_class(
                 task_store.as_ref(),
                 task_id,
                 req.class_audit.as_deref(),
@@ -527,7 +527,7 @@ impl CasService {
                 })
         };
         let force_peer_claim = req.force.unwrap_or(false);
-        let prefix = crate::mcp::tools::core::guidance::caller_prefix();
+        let prefix = crate::tools::core::guidance::caller_prefix();
         let mut peer_notice = String::new();
         let source_ids = req.task_ids.clone().unwrap_or_else(|| req.task_id.iter().cloned().collect());
         self.refresh_task_sources(&source_ids).await?;
@@ -569,7 +569,7 @@ impl CasService {
             if let Some(why) = check.unavailable {
                 peer_notice.push_str(&format!(
                     "\n⚠️  PEERS NOT CHECKED — Cassy Cloud is unreachable ({}), so whether a session on another machine already holds {} could not be checked.",
-                    crate::mcp::tools::truncate_str(&why, 200),
+                    crate::tools::truncate_str(&why, 200),
                     req.task_id.as_deref().unwrap_or("this work"),
                 ));
             }
@@ -1153,7 +1153,7 @@ impl CasService {
             task_id_note.push_str(&format!("\n{notice}"));
         }
         if let Some(warning) = preassigned_task.as_ref().and_then(|task| {
-            use crate::mcp::tools::core::task::repo_context;
+            use crate::tools::core::task::repo_context;
             let epic = task_store.get_parent_epic(&task.id).ok().flatten();
             let target = repo_context::effective_task_work_target(task, epic.as_ref())?;
             let context = repo_context::resolve_repo_context(&self.inner.cas_root, &target).ok()?;
@@ -1223,14 +1223,14 @@ impl CasService {
                 .and_then(Application::preferred_epic_id)
                 .and_then(|id| task_store.get(&id).ok()));
         let release_notice = release_subject.as_ref().map(|subject| {
-            crate::mcp::tools::core::task::lifecycle::epic_lane::published_release_note(
+            crate::tools::core::task::lifecycle::epic_lane::published_release_note(
                 &self.inner.cas_root, task_store.as_ref(), subject,
             )
         }).unwrap_or_default();
         let related_context = recall_subject
             .and_then(|subject| {
                 self.inner.related_recall_excluding(
-                    &crate::mcp::tools::core::task::lifecycle::task_recall_query(
+                    &crate::tools::core::task::lifecycle::task_recall_query(
                         &subject.title,
                         &subject.labels,
                         &subject.description,

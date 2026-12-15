@@ -2,7 +2,7 @@
 //! its portable proof. The worker's lane may end in another task's delivery;
 //! that delivery is never measured, parked or anchored as this task's.
 use super::*;
-use crate::mcp::CasService;
+use crate::CasService;
 use crate::store::{
     open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
     open_worktree_store,
@@ -566,7 +566,7 @@ async fn ordinary_park_requires_every_cited_local_proof_cas_dae1() {
         git(&checkout, &["add", ".gitignore", "own.md"]);
         git(&checkout, &["commit", "-qm", "docs(cas-dae1): owned delivery"]);
         git(&checkout, &["push", "-q", "origin", &lane]);
-        let capture = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+        let capture = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
             &f.cas_dir(), &f.task(id),
         ).unwrap().join("capture.txt");
         let log = checkout.join("target/run.log");
@@ -642,7 +642,7 @@ async fn repark_replaces_older_evidence_summary_cas_7c35() {
     git(&checkout, &["add", "own.md"]);
     git(&checkout, &["commit", "-qm", "docs(cas-7c35): owned delivery"]);
     git(&checkout, &["push", "-q", "origin", &lane]);
-    let dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+    let dir = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
         &f.cas_dir(), &f.task(id),
     ).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
@@ -679,7 +679,7 @@ async fn inline_no_code_park_survives_its_own_evidence_sync_gh2442() {
         git(&checkout, &["add", "runbook.md"]);
         git(&checkout, &["commit", "-qm", "docs(cas-2442): deploy runbook"]);
         git(&checkout, &["push", "-q", "origin", &lane]);
-        let dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+        let dir = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
             &f.cas_dir(), &f.task(id),
         ).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
@@ -744,7 +744,7 @@ async fn no_code_park_reuses_published_bundle_and_skips_nested_raw_files_gh2212(
     git(&checkout, &["commit", "-qm", "docs(cas-2212): deploy runbook"]);
     git(&checkout, &["push", "-q", "origin", &lane]);
 
-    let dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+    let dir = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
         &f.cas_dir(), &f.task(id),
     ).unwrap();
     let write = |name: &str, body: &str| {
@@ -965,7 +965,7 @@ fn assert_closed_without_lane(f: &Fixture, id: &str, response: &str) {
     let task = f.task(id);
     assert_eq!(task.status, TaskStatus::Closed, "{response}");
     assert!(
-        !response.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) && !response.contains("DELIVERY BRANCH UNRESOLVED"),
+        !response.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) && !response.contains("DELIVERY BRANCH UNRESOLVED"),
         "{response}"
     );
     assert_ne!(
@@ -1850,7 +1850,7 @@ async fn no_code_task_with_possible_own_lane_commits_still_requires_merge() {
         )
         .await;
         assert!(
-            response.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) || response.contains("DELIVERY BRANCH UNRESOLVED"),
+            response.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) || response.contains("DELIVERY BRANCH UNRESOLVED"),
             "{subject}: {response}"
         );
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{subject}");
@@ -1939,7 +1939,7 @@ async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() 
             let deadline = chrono::Utc::now() + chrono::Duration::minutes(if state == "live" { 10 } else { -1 });
             let reviewed = recorded.then(|| {
                 let report = f.task(id);
-                crate::mcp::tools::core::task::lifecycle::report_proof::require_report_verdict(
+                crate::tools::core::task::lifecycle::report_proof::require_report_verdict(
                     &f.cas_dir(), true, &report, &report,
                 ).unwrap().proof_to_record().unwrap()
             });
@@ -1976,7 +1976,7 @@ async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() 
             }
             assert_ne!(current.id, old.id, "{no_code}/{recorded}/{state}: {response}");
             if recorded {
-                use crate::mcp::tools::core::task::lifecycle::report_proof::ReportProof;
+                use crate::tools::core::task::lifecycle::report_proof::ReportProof;
                 let kept = ReportProof::recorded(&f.cas_dir(), &current.id).unwrap();
                 assert!(kept.is_some(), "{state}: the replacement dispatch records no report proof: {response}");
                 assert_eq!(kept, ReportProof::recorded(&f.cas_dir(), &old.id).unwrap(), "{state}: {response}");
@@ -2117,7 +2117,7 @@ async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167
     let task = f.task(id);
     assert_eq!(task.status, TaskStatus::Closed, "{response}");
     assert!(
-        !response.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) && !response.contains("DELIVERY BRANCH UNRESOLVED"),
+        !response.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) && !response.contains("DELIVERY BRANCH UNRESOLVED"),
         "{response}"
     );
 }
@@ -2210,7 +2210,7 @@ async fn unnamed_lane_commit_still_gates_code_and_worker_no_code_closes_gh1167()
         }
         let response = call(&f.worker, request).await;
         assert!(
-            response.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) || response.contains("DELIVERY BRANCH UNRESOLVED"),
+            response.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff) || response.contains("DELIVERY BRANCH UNRESOLVED"),
             "{id}: {response}"
         );
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{id}");

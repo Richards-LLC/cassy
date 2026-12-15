@@ -1,6 +1,6 @@
 use super::audit;
-use crate::mcp::tools::core::imports::*;
-use crate::mcp::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
+use crate::tools::core::imports::*;
+use crate::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOPEN_LABEL;
 use crate::worktree::GitOperations;
 use thiserror::Error;
 
@@ -166,7 +166,7 @@ impl CasCore {
             .transpose().map_err(|error| McpError {
                 code: ErrorCode::INVALID_PARAMS, message: Cow::from(error.to_string()), data: None,
             })?;
-        let (risk, proof_targets) = crate::mcp::tools::types::parse_task_risk_declaration(
+        let (risk, proof_targets) = crate::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
         )
@@ -344,7 +344,7 @@ impl CasCore {
         validate_parent_blockers(epic_id.as_deref(), &blocked_by_ids)?;
 
         let execution_note =
-            crate::mcp::tools::types::validate_execution_note(req.execution_note.as_deref())
+            crate::tools::types::validate_execution_note(req.execution_note.as_deref())
                 .map_err(|msg| McpError {
                     code: ErrorCode::INVALID_PARAMS,
                     message: Cow::from(msg),
@@ -353,7 +353,7 @@ impl CasCore {
 
         // Absent/empty depth defaults to Deep (full rigor); an invalid value
         // is rejected with a clear error.
-        let depth = crate::mcp::tools::types::validate_depth(req.depth.as_deref())
+        let depth = crate::tools::types::validate_depth(req.depth.as_deref())
             .map_err(|msg| McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(msg),
@@ -361,7 +361,7 @@ impl CasCore {
             })?
             .unwrap_or_default();
         let requested_delivery_mode =
-            crate::mcp::tools::types::validate_delivery_mode(delivery_mode).map_err(|msg| {
+            crate::tools::types::validate_delivery_mode(delivery_mode).map_err(|msg| {
                 McpError {
                     code: ErrorCode::INVALID_PARAMS,
                     message: Cow::from(msg),
@@ -658,7 +658,7 @@ impl CasCore {
         crate::epic_design_review::observe(&self.cas_root, &id)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR,
                 format!("Task created, but epic design review trigger could not be evaluated: {error}")))?;
-        crate::mcp::tools::service::mutation_receipt::task_committed(&id);
+        crate::tools::service::mutation_receipt::task_committed(&id);
         let triage_notice = if task.assignee.is_some() {
             crate::finding_triage::staffing_notice(&self.cas_root, std::slice::from_ref(&task.id))
         } else { String::new() };
@@ -763,7 +763,7 @@ impl CasCore {
                 if let Ok(git_ops) =
                     GitOperations::detect_repo_root(project_root).map(GitOperations::new)
                 {
-                    let branch_name = crate::mcp::tools::epic_branch_name(&task.title, &id);
+                    let branch_name = crate::tools::epic_branch_name(&task.title, &id);
                     // Base epic branches on the configured trunk, never on
                     // the caller's incidental HEAD (cas-dc28).
                     let trunk = declared_context
@@ -1358,7 +1358,7 @@ impl CasCore {
                     Some(authorization) => crate::gates::override_tag("G-07", hold.override_note(&req.id, authorization)),
                     None => return Err(Self::error(
                         ErrorCode::INVALID_PARAMS,
-                        hold.refusal(&req.id, &crate::mcp::tools::core::guidance::caller_prefix()),
+                        hold.refusal(&req.id, &crate::tools::core::guidance::caller_prefix()),
                     )),
                 }
             }
@@ -1491,8 +1491,8 @@ impl CasCore {
                         ).map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
                         Some(format!("\nTask start preserved {previous}; starting on {worker_branch}."))
                     } else if task.status == TaskStatus::Open {
-                        crate::mcp::tools::worktree_head(worker_checkout)
-                            .and_then(|tip| crate::mcp::tools::parked_delivery_at_tip(
+                        crate::tools::worktree_head(worker_checkout)
+                            .and_then(|tip| crate::tools::parked_delivery_at_tip(
                                 task_store.as_ref(), &worker.name, &tip,
                             ))
                             .filter(|parked| parked.task_id != task.id
@@ -1611,7 +1611,7 @@ impl CasCore {
                             Some(&identity),
                             task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()),
                             |tip| {
-                                crate::mcp::tools::parked_delivery_at_tip(
+                                crate::tools::parked_delivery_at_tip(
                                     task_store.as_ref(),
                                     &worker.name,
                                     tip,
@@ -1869,7 +1869,7 @@ impl CasCore {
                         2. Or spawn a new worker:\n\
                            {tool_prefix}factory action=spawn_workers count=1 task_id=<task_id>\n\n\
                         Supervisors coordinate and review; workers execute tasks.",
-                        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                        tool_prefix = crate::tools::core::guidance::caller_prefix()
                     ))),
                     data: None,
                 });
@@ -1888,7 +1888,7 @@ impl CasCore {
                     format!(
                         "\n\n⚠️  IN PROGRESS ON ANOTHER MACHINE — {} is in progress for {assignee}, who is not an agent on this host. If they are still working it, you are duplicating their work: ask them first ({}coordination action=message target={assignee} summary=\"{}\" message=\"Are you still on {}?\").",
                         req.id,
-                        crate::mcp::tools::core::guidance::caller_prefix(),
+                        crate::tools::core::guidance::caller_prefix(),
                         req.id,
                         req.id,
                     )
@@ -2032,7 +2032,7 @@ impl CasCore {
                         hold.describe(),
                         req.id,
                         hold.until(),
-                        crate::mcp::tools::core::guidance::caller_prefix(),
+                        crate::tools::core::guidance::caller_prefix(),
                         req.id,
                     ));
                 }
@@ -2047,7 +2047,7 @@ impl CasCore {
                 Acquire::Unavailable(reason) => {
                     peer_notes.push_str(&format!(
                         "\n\n⚠️  PEERS NOT CHECKED — Cassy Cloud is unreachable ({}), so claims on {} from other machines could not be checked. Started on the local lease only.",
-                        crate::mcp::tools::truncate_str(&reason, 200),
+                        crate::tools::truncate_str(&reason, 200),
                         req.id,
                     ));
                 }
@@ -2110,7 +2110,7 @@ impl CasCore {
                             expires_at.format("%H:%M"),
                             task.id,
                             tool_prefix = self.supervisor_guidance_prefix().unwrap_or_else(
-                                crate::mcp::tools::core::guidance::caller_prefix,
+                                crate::tools::core::guidance::caller_prefix,
                             ),
                         )),
                     ));
@@ -2368,7 +2368,7 @@ impl CasCore {
                 if matches!(error, crate::store::StoreError::SyncDegradedAfterCommit { .. }) {
                     // The local status committed, but publishing its sync intent
                     // failed. Keep the matching lease and report the commit.
-                    crate::mcp::tools::service::mutation_receipt::task_terminal_committed(&req.id);
+                    crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
                 } else if let Some(epoch) = start_lease_epoch {
                     agent_store.release_lease_if_owner_epoch(
                         &req.id, &agent_id, epoch, "Task start status write failed",
@@ -2412,7 +2412,7 @@ impl CasCore {
 
         // Explicit even when notifications and Cloud syncing are disabled:
         // the receipt belongs to this start's completed local transition.
-        crate::mcp::tools::service::mutation_receipt::task_terminal_committed(&req.id);
+        crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
 
         // cas-0078: this start won the local lease, so a cloud claim another
         // agent of this database holds now moves here.
@@ -2555,7 +2555,7 @@ impl CasCore {
                 "WARNING: checkout branch {current} differs from recorded source branch {}.\n\
                  Keep working on {current}: commit and push your delivery, then ask the supervisor to use {prefix}task action=rebind_branch id={} (a rebind needs that pushed task commit); repeated start does not rebind.\n",
                 start.branch, task.id,
-                prefix = crate::mcp::tools::core::guidance::supervisor_prefix(),
+                prefix = crate::tools::core::guidance::supervisor_prefix(),
             ));
         }
         if let Some(warning) = declared_repo_context.as_ref()

@@ -1,7 +1,7 @@
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::mcp::tools::types::defaults::default_true;
+use crate::tools::types::defaults::default_true;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct WorktreeCreateRequest {

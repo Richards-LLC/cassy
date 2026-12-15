@@ -5,7 +5,7 @@ use std::process::Stdio;
 
 use crate::accounts::FinalRootCleanupHooks;
 use crate::factory_build_routing::Application;
-use crate::mcp::tools::core::workflow_bindings::run_harness;
+use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
 
@@ -26,8 +26,8 @@ pub(super) fn owns(root: &Path, dispatch: &VerificationDispatch) -> bool {
 pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<String, String> {
     let store = core.open_task_store().map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
-    let recorded = crate::mcp::tools::core::task::lifecycle::report_proof::ReportProof::recorded(&core.cas_root, &dispatch.id)?;
-    if recorded.is_none() && crate::mcp::tools::core::task::lifecycle::report_proof::is_report(task) {
+    let recorded = crate::tools::core::task::lifecycle::report_proof::ReportProof::recorded(&core.cas_root, &dispatch.id)?;
+    if recorded.is_none() && crate::tools::core::task::lifecycle::report_proof::is_report(task) {
         return Err(format!("{REPORT_PROOF_MISSING_CODE}: dispatch {} has no recorded report proof", dispatch.id));
     }
     // No-code close reviews bypass candidate preparation. Resolve committed
@@ -80,7 +80,7 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
     artifacts.extend(materialize_parent_plan_artifacts(&core.cas_root, task)?);
     let candidate = candidate_for_dispatch(&core.cas_root, dispatch)?;
     let inherited = candidate.as_ref().and_then(|candidate| candidate.inherited_supervisor_call.as_ref());
-    use crate::mcp::tools::core::task::lifecycle::qa_evidence_gate as evidence_gate;
+    use crate::tools::core::task::lifecycle::qa_evidence_gate as evidence_gate;
     let evidence_dir = evidence_gate::task_evidence_dir(&core.cas_root, task)?;
     let config = core.load_config();
     let qa = config.qa();
@@ -127,7 +127,7 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
         .collect::<Vec<_>>();
     // The delta task input drops notes, and a verifier trusts only authenticated
     // sources, so a supervisor's ruling on a criterion would never reach it.
-    let supervisor_decisions = crate::mcp::tools::core::task::supervisor_decisions(&core.cas_root, &task.id);
+    let supervisor_decisions = crate::tools::core::task::supervisor_decisions(&core.cas_root, &task.id);
     let review = super::review_scope::inputs(core, task, parent.as_ref(), dispatch)?;
     let mut task_input = serde_json::to_value(task).map_err(|e| e.to_string())?;
     let mut parent_input = serde_json::to_value(&parent).map_err(|e| e.to_string())?;
@@ -273,12 +273,12 @@ fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 
 /// supervisor CLI, any other assignee's worker CLI, or Claude (the stock
 /// worker harness) when the assignee is unregistered.
 fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
-    use crate::mcp::tools::service::factory_ops::{supervisor_cli_from_agent, worker_cli_from_agent};
+    use crate::tools::service::factory_ops::{supervisor_cli_from_agent, worker_cli_from_agent};
     let agents = core.open_agent_store().ok();
     task.assignee
         .as_deref()
         .zip(agents.as_deref())
-        .and_then(|(assignee, agents)| crate::mcp::tools::core::task::resolve_agent_identity(agents, assignee))
+        .and_then(|(assignee, agents)| crate::tools::core::task::resolve_agent_identity(agents, assignee))
         .map_or(cas_mux::SupervisorCli::Claude, |agent| match agent.role {
             cas_types::AgentRole::Supervisor => supervisor_cli_from_agent(&agent),
             _ => worker_cli_from_agent(&agent),
@@ -473,7 +473,7 @@ const CONTENTION_WINDOW: std::time::Duration = std::time::Duration::from_secs(15
 
 /// How the request side treats a refused launch (cas-4fd6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::mcp::tools::core) enum Retry {
+pub(in crate::tools::core) enum Retry {
     /// Retrying cannot change the answer.
     Never,
     /// A wait that clears on its own; queue behind it without spending an attempt.
@@ -484,14 +484,14 @@ pub(in crate::mcp::tools::core) enum Retry {
 
 /// A refused launch and what retrying it can achieve.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::mcp::tools::core) struct LaunchError {
+pub(in crate::tools::core) struct LaunchError {
     pub retry: Retry,
     pub message: String,
 }
 
 /// The daemon names each refusal with a leading code. The code, matched whole,
 /// is the classification; the message text after it is never searched.
-pub(in crate::mcp::tools::core) fn retry_for_code(message: &str) -> Retry {
+pub(in crate::tools::core) fn retry_for_code(message: &str) -> Retry {
     match refusal_code(message) {
         "verifier_factory_scope"
         | "verifier_factory_task_terminal"
@@ -568,7 +568,7 @@ fn request_with_retry(
 
 pub(super) fn recover_expired_claim(core: &CasCore, dispatch: &VerificationDispatch) -> Result<VerificationDispatch, String> {
     recover_expired_claim_with_probes(core, dispatch,
-        crate::mcp::daemon::pid_alive, crate::mcp::daemon::read_pid_starttime)
+        crate::daemon::pid_alive, crate::daemon::read_pid_starttime)
 }
 
 pub(super) fn recover_expired_claim_with_probes(
@@ -631,7 +631,7 @@ pub(super) fn recover_expired_claim_with_probes(
         || child.pid.is_some_and(|pid| {
             if !pid_alive(pid) { return true; }
             child.pid_starttime.or_else(|| child.metadata
-                .get(crate::mcp::daemon::PID_STARTTIME_KEY).and_then(|value| value.parse::<u64>().ok()))
+                .get(crate::daemon::PID_STARTTIME_KEY).and_then(|value| value.parse::<u64>().ok()))
                 .is_some_and(|expected| read_starttime(pid).is_some_and(|actual| actual != expected))
         });
     if !confirmed_dead { return Ok(dispatch.clone()); }
@@ -652,9 +652,9 @@ pub(super) fn launch_dispatch(root: &Path, id: &str, session: Option<&str>) -> R
     let dead = |agent: &cas_types::Agent| {
         agent.machine_id.as_deref() == Some(machine.as_str())
             && (agent.status == cas_types::AgentStatus::Shutdown || matches!(
-                crate::mcp::daemon::evaluate_liveness(agent,
-                    crate::mcp::daemon::pid_alive, crate::mcp::daemon::pid_matches_fingerprint),
-                crate::mcp::daemon::LivenessOutcome::Dead { .. }
+                crate::daemon::evaluate_liveness(agent,
+                    crate::daemon::pid_alive, crate::daemon::pid_matches_fingerprint),
+                crate::daemon::LivenessOutcome::Dead { .. }
             ))
     };
     for successor in agents.list(None).map_err(|e| store_refusal(&e))? {
@@ -683,7 +683,7 @@ pub(crate) fn launch(
         task,
         dispatch,
         #[cfg(unix)]
-        crate::mcp::tools::core::workflow_bindings::request_verifier,
+        crate::tools::core::workflow_bindings::request_verifier,
     )
 }
 
@@ -792,7 +792,7 @@ fn launch_with_runner(
     // verdict. The subprocess never receives a credential or this identity.
     child.pid = Some(std::process::id());
     child.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut child, std::process::id());
+    crate::daemon::stamp_pid_fingerprint(&mut child, std::process::id());
     child.metadata.insert(OWNER_KEY.into(), live.id.clone());
     child.factory_session = core
         .open_agent_store()
@@ -853,7 +853,7 @@ fn launch_with_runner(
             .map_or(live.deadline_at, |dispatch| dispatch.deadline_at);
         let mut told = false;
         if let Err(error) = result && chrono::Utc::now() < deadline && !resolved(&worker, &live) {
-            let error = crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(&error);
+            let error = crate::tools::service::agent_search_system::system::redact_known_credentials(&error);
             let code = refusal_code(&error);
             if matches!(code, PROOF_DRIFT_CODE | REPORT_PROOF_MISSING_CODE) {
                 let retired = cas_store::invalidate_verification_dispatch_for_proof_drift(&worker.cas_root, &live.id);
@@ -940,7 +940,7 @@ pub(crate) fn recovery(root: &Path, dispatch: &VerificationDispatch) -> String {
 /// The call that starts this dispatch's verifier: the train merge that owns
 /// the target holds single merges (G-101), so it is retried instead.
 pub(crate) fn retry_call(root: &Path, dispatch: &VerificationDispatch) -> String {
-    let prefix = crate::mcp::tools::core::guidance::supervisor_prefix();
+    let prefix = crate::tools::core::guidance::supervisor_prefix();
     match candidate_for_dispatch(root, dispatch).ok().flatten() {
         Some(candidate) => format!(
             "{prefix}factory action=worktree_merge id={} task_id={}",
@@ -955,7 +955,7 @@ pub(crate) fn retry_call(root: &Path, dispatch: &VerificationDispatch) -> String
 pub(crate) fn direct_verdict(dispatch: &VerificationDispatch) -> String {
     format!(
         "For mechanical evidence only, the registered supervisor may record it directly: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<review and verdict>\". Do not spawn a native Task/Agent verifier; it shares your MCP caller and cannot record.",
-        crate::mcp::tools::core::guidance::supervisor_prefix(),
+        crate::tools::core::guidance::supervisor_prefix(),
         dispatch.task_id,
         dispatch.id,
     )
@@ -1039,7 +1039,7 @@ fn run_with_failover(
 /// recovered from is not why it exited.
 fn usage_refusal_recorded(transcript: &Path) -> bool {
     let mut refused = false;
-    crate::mcp::tools::service::worker_liveness::tail_records(transcript, |record| {
+    crate::tools::service::worker_liveness::tail_records(transcript, |record| {
         if record.get("type").and_then(serde_json::Value::as_str) == Some("assistant") {
             refused = record.get("isApiErrorMessage").and_then(serde_json::Value::as_bool) == Some(true)
                 && record.get("apiError").and_then(serde_json::Value::as_str) == Some("usage_limit_reached");
@@ -1068,7 +1068,7 @@ const HARNESS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// Transcript growth this recent is progress (the verifier-lane window, cas-d4b7).
 const PROGRESS_WINDOW: chrono::Duration = chrono::Duration::minutes(5);
 
-pub(in crate::mcp::tools::core) struct DispatchTiming {
+pub(in crate::tools::core) struct DispatchTiming {
     pub ceiling: chrono::Duration,
     pub extension: chrono::Duration,
     pub extension_lead: chrono::Duration,
@@ -1080,7 +1080,7 @@ pub(in crate::mcp::tools::core) struct DispatchTiming {
 /// that deadline like the daemon sweep does, never past the one ceiling; a
 /// silent harness is still stopped at the deadline, and the sweep's one
 /// expiry relay names why.
-pub(in crate::mcp::tools::core) fn run_harness_with_timing(
+pub(in crate::tools::core) fn run_harness_with_timing(
     root: &Path,
     dispatch: &VerificationDispatch,
     command: &mut Command,
@@ -1153,7 +1153,7 @@ fn review(
     // ERROR, never a code verdict; the refused output stays in the logs.
     let (bytes, stderr, refused) = match run {
         HarnessRun::AccountsExhausted(detail) => {
-            let detail = crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(&detail);
+            let detail = crate::tools::service::agent_search_system::system::redact_known_credentials(&detail);
             (serde_json::json!({
                 "status": "supervisor_call", "summary": format!(
                     "{ACCOUNTS_EXHAUSTED_CODE}: No verifier account is available. {detail}. {}",
@@ -1194,7 +1194,7 @@ fn review(
     arguments.insert("verifier_capability".into(), serde_json::Value::Null);
     arguments.insert("duration_ms".into(), serde_json::Value::Null);
     arguments.insert("verification_type".into(), serde_json::json!("task"));
-    let request: crate::mcp::tools::VerificationAddRequest =
+    let request: crate::tools::VerificationAddRequest =
         serde_json::from_value(arguments.into())
             .map_err(|e| format!("invalid verifier response: {e}"))?;
     if !matches!(
@@ -1208,7 +1208,7 @@ fn review(
     verifier
         .bind_agent_identity(
             child.into(),
-            crate::mcp::AgentIdentitySource::ServerInternal,
+            crate::AgentIdentitySource::ServerInternal,
         )
         .map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1267,7 +1267,7 @@ fn tail(bytes: &[u8]) -> String {
     let window = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(2048)..]);
     let mut lines = window.lines().rev().take(8).collect::<Vec<_>>();
     lines.reverse();
-    let tail = crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(
+    let tail = crate::tools::service::agent_search_system::system::redact_known_credentials(
         &lines.join("\n"),
     );
     if tail.trim().is_empty() { "(empty)".into() } else { tail }
@@ -1392,9 +1392,9 @@ pub(super) async fn approved(
     let owner = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
     owner.bind_agent_identity(
         dispatch.owner_agent_id.clone(),
-        crate::mcp::AgentIdentitySource::ServerInternal,
+        crate::AgentIdentitySource::ServerInternal,
     )?;
-    let _phase = crate::mcp::tools::service::mutation_receipt::phase("verification_auto_merge");
+    let _phase = crate::tools::service::mutation_receipt::phase("verification_auto_merge");
     let result = crate::async_runtime::heap_future(|| {
         owner.worktree_merge(
             &candidate.source_branch,
@@ -1439,7 +1439,7 @@ pub(super) async fn approved(
                 .map_or_else(|| "unknown".to_string(), |task| task.status.to_string());
             let detail = format!("Merge refused for {branch} after dispatch {} approved it; task status now `{status}`. \
                 Refusal: {refusal}. The approval stands: resolve the refusal, then retry {}factory action=worktree_merge id={branch} task_id={}.",
-                dispatch.id, crate::mcp::tools::core::guidance::supervisor_prefix(), dispatch.task_id,
+                dispatch.id, crate::tools::core::guidance::supervisor_prefix(), dispatch.task_id,
                 branch = candidate.source_branch);
             crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,
                 &format!("automatic-approval:{}:{refusal}", dispatch.id),

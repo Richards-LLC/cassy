@@ -14,7 +14,7 @@
 //! past the heartbeat TTL; that cancellation records both identities.
 
 use crate::cloud::epic_split::{self, Caller};
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
     pub(super) async fn factory_epic_split(

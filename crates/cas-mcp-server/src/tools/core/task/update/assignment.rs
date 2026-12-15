@@ -1,6 +1,6 @@
 use super::super::{lifecycle, repo_context, resolve_agent_identity};
 use super::{assignment_agent, normalize_assignee_update_value, resolve_assignment_freshness_branch};
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 /// QA assignment reserves an immutable delivery, not an implementation base.
 /// An idle checkout may still belong to a previous review; preserve it and
@@ -39,7 +39,7 @@ fn immutable_qa_assignment_note(
                 task.id, pass.bound_head,
             ));
         }
-        let head = crate::mcp::tools::worktree_head(path)
+        let head = crate::tools::worktree_head(path)
             .ok_or_else(|| format!("Cannot assign QA task {}: reviewer checkout HEAD is unavailable", task.id))?;
         if head == pass.bound_head {
             note.push_str("Reviewer checkout matches the bound HEAD.");
@@ -63,8 +63,8 @@ fn parked_assignment_note(
     worker: &cas_types::Agent,
 ) -> Option<String> {
     let clone_path = worker.metadata.get("clone_path")?;
-    let head = crate::mcp::tools::worktree_head(std::path::Path::new(clone_path))?;
-    let parked = crate::mcp::tools::parked_delivery_at_tip(task_store, &worker.name, &head)?;
+    let head = crate::tools::worktree_head(std::path::Path::new(clone_path))?;
+    let parked = crate::tools::parked_delivery_at_tip(task_store, &worker.name, &head)?;
     if let Some(branch) = crate::factory_isolation::branch_at(std::path::Path::new(clone_path))
         .filter(|branch| {
             crate::factory_isolation::own_task_branch_task_id(&worker.name, branch).is_some()
@@ -231,7 +231,7 @@ impl CasCore {
                  `{tool_prefix}factory action=worker_status`. Use the \
                  worker's display name (e.g. 'codex-jester'), not \
                  their session UUID, for reliable `task mine` dispatch.",
-                tool_prefix = crate::mcp::tools::core::guidance::caller_prefix(),
+                tool_prefix = crate::tools::core::guidance::caller_prefix(),
             ));
             return Ok(assignee.to_string());
         };

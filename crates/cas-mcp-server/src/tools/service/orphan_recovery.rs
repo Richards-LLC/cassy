@@ -20,7 +20,7 @@ use std::sync::Arc;
 use cas_types::{Agent, AgentRole, AgentStatus, Event, EventEntityType, EventType, TaskStatus};
 use chrono::Utc;
 
-use crate::mcp::tools::core::task::lifecycle::supervisor_push::LIFECYCLE_WAKE_SOURCE_PREFIX;
+use crate::tools::core::task::lifecycle::supervisor_push::LIFECYCLE_WAKE_SOURCE_PREFIX;
 use crate::store::{
     AgentStore, NotificationPriority, TaskStore, open_event_store, open_prompt_queue_store,
     open_supervisor_queue_store, open_task_store,
@@ -1343,7 +1343,7 @@ mod cas_3dcb_death_relay_tests {
         let relay = &relays[0];
         assert_eq!(relay.target, "supervisor");
         assert!(
-            crate::mcp::tools::core::task::lifecycle::supervisor_push::is_lifecycle_wake_source(
+            crate::tools::core::task::lifecycle::supervisor_push::is_lifecycle_wake_source(
                 &relay.source
             ),
             "the relay must be wake-eligible or it neither wakes an idle supervisor nor \

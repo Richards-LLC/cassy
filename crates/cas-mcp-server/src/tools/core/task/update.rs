@@ -3,7 +3,7 @@ mod proof_scope;
 
 pub(crate) use proof_scope::refuse_retarget_of_parked_delivery;
 
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 use crate::cloud::{CloudConfig, TeamRegistration};
 
@@ -679,7 +679,7 @@ impl CasCore {
                 if !supervisor_override {
                     return Err(Self::error(
                         ErrorCode::INVALID_PARAMS,
-                        hold.refusal(&req.id, &crate::mcp::tools::core::guidance::caller_prefix()),
+                        hold.refusal(&req.id, &crate::tools::core::guidance::caller_prefix()),
                     ));
                 }
                 let supervisor = self.resolve_live_supervisor_authority().map_err(|_| {
@@ -768,7 +768,7 @@ impl CasCore {
         let effective_proof_targets = req
             .proof_targets
             .as_deref()
-            .map(|targets| crate::mcp::tools::types::parse_proof_targets(Some(targets)))
+            .map(|targets| crate::tools::types::parse_proof_targets(Some(targets)))
             .unwrap_or_else(|| cas_types::normalize_proof_targets(&task.proof_targets));
         let origin_project = req
             .origin_project
@@ -1179,7 +1179,7 @@ impl CasCore {
 
         if let Some(raw) = req.execution_note.as_deref() {
             let validated =
-                crate::mcp::tools::types::validate_execution_note(Some(raw)).map_err(|msg| {
+                crate::tools::types::validate_execution_note(Some(raw)).map_err(|msg| {
                     McpError {
                         code: ErrorCode::INVALID_PARAMS,
                         message: Cow::from(msg),
@@ -1209,7 +1209,7 @@ impl CasCore {
         }
 
         // Empty/absent depth is a no-op; an invalid value is rejected.
-        if let Some(depth) = crate::mcp::tools::types::validate_depth(req.depth.as_deref())
+        if let Some(depth) = crate::tools::types::validate_depth(req.depth.as_deref())
             .map_err(|msg| McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(msg),
@@ -1220,7 +1220,7 @@ impl CasCore {
             changes.push("depth");
         }
 
-        if let Some(delivery_mode) = crate::mcp::tools::types::validate_delivery_mode(delivery_mode)
+        if let Some(delivery_mode) = crate::tools::types::validate_delivery_mode(delivery_mode)
             .map_err(|msg| McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(msg),
@@ -2057,7 +2057,7 @@ impl CasCore {
             let who = self
                 .get_agent_id()
                 .unwrap_or_else(|_| "unknown".to_string());
-            let hold = crate::mcp::tools::core::task::block_hold::explicit(
+            let hold = crate::tools::core::task::block_hold::explicit(
                 explicit_block_reason.as_deref(),
                 &who,
             );
@@ -2380,7 +2380,7 @@ impl CasCore {
 
         // cas-062d: push blocked / closed transitions.
         if let Some((old_st, new_st)) = lifecycle_status_change {
-            use crate::mcp::tools::core::task::lifecycle::supervisor_push::LifecycleTransition;
+            use crate::tools::core::task::lifecycle::supervisor_push::LifecycleTransition;
             let kind = match new_st {
                 TaskStatus::Blocked => Some(LifecycleTransition::Blocked),
                 TaskStatus::Closed => Some(LifecycleTransition::Closed),
@@ -2389,7 +2389,7 @@ impl CasCore {
             if let Some(kind) = kind {
                 let actor = lifecycle_actor.as_deref().unwrap_or("unknown");
                 let occurrence =
-                    crate::mcp::tools::core::task::lifecycle::supervisor_push::occurrence_from_updated_at(
+                    crate::tools::core::task::lifecycle::supervisor_push::occurrence_from_updated_at(
                         task.updated_at,
                     );
                 if let Err(e) = self.push_task_lifecycle(
@@ -2402,7 +2402,7 @@ impl CasCore {
                     kind,
                     &occurrence,
                 ) {
-                    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
+                    use crate::tools::core::task::lifecycle::supervisor_push::{
                         lifecycle_push_failure_message, transition_key,
                     };
                     let key = transition_key(

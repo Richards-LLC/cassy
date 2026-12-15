@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::cloud::presence::{self, PresenceState};
 use crate::cloud::{CloudConfig, PROJECT_SCOPE_KEY};
 use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS};
-use crate::mcp::host::McpHost;
+use crate::host::McpHost;
 use crate::store::init_cas_dir;
 use crate::test_env_guard::TestEnvGuard;
 use serde_json::{Value, json};
@@ -425,7 +425,7 @@ async fn cas_f707_eager_supervisor_then_session_start_registers_once() {
     fx._env.set("CAS_AGENT_ROLE", "supervisor");
     let me = "sup-f707-factory";
     let daemon = Arc::new(daemon);
-    let core = crate::mcp::server::CasCore::with_daemon(
+    let core = crate::server::CasCore::with_daemon(
         fx.cas_root.clone(),
         None,
         Some(Arc::clone(&daemon)),
@@ -907,7 +907,7 @@ async fn cas_4ac8_round3_clear_auto_reinsert_stays_ended() {
     tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
         &crate::hooks::HookInput {session_id: id.into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
+    let core = crate::server::CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
     core.ensure_agent_active(id).unwrap();
     daemon.await_cloud_presence().await;
     let row = crate::store::open_agent_store(&fx.cas_root).unwrap().get(id).unwrap();
@@ -1120,17 +1120,17 @@ async fn cas_9735_old_core_after_clear_keeps_new_session_heartbeat() {
             .mount(&fx._server)
             .await;
         let store = crate::store::open_agent_store(&fx.cas_root).unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(
+        let core = crate::server::CasCore::with_daemon(
             fx.cas_root.clone(),
             None,
             Some(Arc::clone(&daemon)),
         );
         core.bind_agent_identity(
             old_id.into(),
-            crate::mcp::server::AgentIdentitySource::ServerInternal,
+            crate::server::AgentIdentitySource::ServerInternal,
         )
         .unwrap();
-        let service = crate::mcp::tools::CasService::new(
+        let service = crate::tools::CasService::new(
             core,
             #[cfg(feature = "mcp-proxy")]
             None,

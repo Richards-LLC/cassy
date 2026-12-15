@@ -1,4 +1,4 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
     pub(super) fn missing_id(&self, tool: &str, action: &str) -> McpError {
@@ -16,7 +16,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::RememberRequest;
+        use crate::tools::RememberRequest;
         let inner_req = RememberRequest {
             content: req.content.ok_or_else(|| {
                 Self::error(ErrorCode::INVALID_PARAMS, "content required for remember")
@@ -38,7 +38,7 @@ impl CasService {
     }
 
     pub(super) async fn memory_get(&self, req: MemoryRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("memory", "get"))?,
         };
@@ -46,7 +46,7 @@ impl CasService {
     }
 
     pub(super) async fn memory_list(&self, req: MemoryRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::MemoryListRequest;
+        use crate::tools::MemoryListRequest;
         let inner_req = MemoryListRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -63,7 +63,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::EntryUpdateRequest;
+        use crate::tools::EntryUpdateRequest;
         let inner_req = EntryUpdateRequest {
             valid_until: req.valid_until,
             id: req.id.ok_or_else(|| self.missing_id("memory", "update"))?,
@@ -79,7 +79,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("memory", "delete"))?,
         };
@@ -90,7 +90,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("memory", "archive"))?,
         };
@@ -101,7 +101,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req
                 .id
@@ -114,7 +114,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("memory", "helpful"))?,
         };
@@ -125,7 +125,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("memory", "harmful"))?,
         };
@@ -136,7 +136,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req
                 .id
@@ -149,7 +149,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::RecentRequest;
+        use crate::tools::RecentRequest;
         let inner_req = RecentRequest {
             n: req.limit.unwrap_or(10),
         };
@@ -160,7 +160,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::MemoryTierRequest;
+        use crate::tools::MemoryTierRequest;
         let inner_req = MemoryTierRequest {
             id: req
                 .id
@@ -176,7 +176,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::OpinionReinforceRequest;
+        use crate::tools::OpinionReinforceRequest;
         let inner_req = OpinionReinforceRequest {
             id: req
                 .id
@@ -194,7 +194,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::OpinionWeakenRequest;
+        use crate::tools::OpinionWeakenRequest;
         let inner_req = OpinionWeakenRequest {
             id: req
                 .id
@@ -210,7 +210,7 @@ impl CasService {
         &self,
         req: MemoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::OpinionContradictRequest;
+        use crate::tools::OpinionContradictRequest;
         let inner_req = OpinionContradictRequest {
             id: req
                 .id
@@ -226,7 +226,7 @@ impl CasService {
 
     // Task implementations
     pub(super) async fn task_create(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskCreateRequest;
+        use crate::tools::TaskCreateRequest;
         let target_repo = req.target_repo.clone();
         let target_branch = req.target_branch.clone();
         let target_project = req.project.clone();
@@ -248,12 +248,12 @@ impl CasService {
             .filter(|label| !label.is_empty())
             .map(ToOwned::to_owned)
             .collect::<Vec<_>>();
-        crate::mcp::tools::types::parse_task_risk_declaration(
+        crate::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        crate::mcp::tools::core::task::lifecycle::validate_demo_statement_requirement(
+        crate::tools::core::task::lifecycle::validate_demo_statement_requirement(
             task_type,
             &labels,
             req.demo_statement.as_deref(),
@@ -265,8 +265,8 @@ impl CasService {
         // Record finding provenance for every project and role; missing runtime
         // evidence stays theoretical, and severity × reach derives priority.
         let reviewer_origin = self.caller_review_origin();
-        let finding_origin = crate::mcp::tools::core::task::lifecycle::review_loop::spawn_gate(
-            &crate::mcp::tools::core::task::lifecycle::review_loop::SpawnRequest {
+        let finding_origin = crate::tools::core::task::lifecycle::review_loop::spawn_gate(
+            &crate::tools::core::task::lifecycle::review_loop::SpawnRequest {
                 origin: req.finding_origin.as_deref(),
                 repro: req.repro.as_deref(),
                 affected: req.affected.as_deref(),
@@ -310,7 +310,7 @@ impl CasService {
             req.notes = Some(format!("{}\n{evidence}", req.notes.as_deref().unwrap_or_default()));
         }
         if let Some(origin) = finding_origin.as_deref() {
-            use crate::mcp::tools::core::task::lifecycle::review_loop::{FINDING_LABEL, origin_note};
+            use crate::tools::core::task::lifecycle::review_loop::{FINDING_LABEL, origin_note};
             req.labels = Some(match req.labels.take().filter(|labels| !labels.trim().is_empty()) {
                 Some(labels) => format!("{labels},{FINDING_LABEL}"),
                 None => FINDING_LABEL.to_string(),
@@ -380,7 +380,7 @@ impl CasService {
         if created.as_ref().is_ok_and(|result| result.is_error != Some(true))
             && let Some(epic) = finding_epic.as_deref()
         {
-            crate::mcp::tools::core::task::lifecycle::review_loop::notify_when_tripped(&self.inner.cas_root, epic);
+            crate::tools::core::task::lifecycle::review_loop::notify_when_tripped(&self.inner.cas_root, epic);
         }
         created
     }
@@ -479,11 +479,11 @@ impl CasService {
     }
 
     pub(super) async fn task_show(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskShowRequest;
+        use crate::tools::TaskShowRequest;
         let inner_req = TaskShowRequest {
             id: req.id.ok_or_else(|| self.missing_id("task", "show"))?,
             with_deps: req.with_deps.unwrap_or(true),
-            read: crate::mcp::tools::TaskReadOptions {
+            read: crate::tools::TaskReadOptions {
                 full: req.full.unwrap_or(false),
                 offset: req.offset,
                 tail: req.tail.unwrap_or(false),
@@ -499,7 +499,7 @@ impl CasService {
             return Err(Self::error(ErrorCode::INVALID_PARAMS,
                 "Worker task queues are retired; spawn a fresh worker with task_id for each task"));
         }
-        use crate::mcp::tools::TaskUpdateRequest;
+        use crate::tools::TaskUpdateRequest;
         if req.task_type.is_some() {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -560,7 +560,7 @@ impl CasService {
     }
 
     pub(super) async fn task_start(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskStartRequest;
+        use crate::tools::TaskStartRequest;
         if let Some(id) = req.id.as_ref() { self.refresh_task_sources(std::slice::from_ref(id)).await?; }
         let inner_req = TaskStartRequest {
             id: req.id.ok_or_else(|| self.missing_id("task", "start"))?,
@@ -573,7 +573,7 @@ impl CasService {
     }
 
     pub(super) async fn task_close(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskCloseRequest;
+        use crate::tools::TaskCloseRequest;
         let inline_external_ref = req.external_ref.clone();
         // cas-099d, recurring after GH #272/#294/#304/#333: the unified
         // request schema accepts execution_note on close, so dropping it here
@@ -581,13 +581,13 @@ impl CasService {
         // verification had locked the ordinary update path.
         let inline_execution_note = req.execution_note.clone();
         let evidence_only = req.evidence_only.unwrap_or(false).then(|| {
-            crate::mcp::tools::EvidenceOnlyCloseRequest {
+            crate::tools::EvidenceOnlyCloseRequest {
                 artifact_path: req.evidence_only_artifact_path,
                 reference: req.evidence_only_reference,
             }
         });
         let negative_result = req.negative_result.unwrap_or(false).then(|| {
-            crate::mcp::tools::NegativeResultCloseRequest {
+            crate::tools::NegativeResultCloseRequest {
                 artifact_path: req.negative_result_artifact_path,
                 reference: req.negative_result_reference,
             }
@@ -632,7 +632,7 @@ impl CasService {
     }
 
     pub(super) async fn task_reopen(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskReopenRequest;
+        use crate::tools::TaskReopenRequest;
         let inner_req = TaskReopenRequest {
             id: req.id.ok_or_else(|| self.missing_id("task", "reopen"))?,
             reason: req.reason,
@@ -641,7 +641,7 @@ impl CasService {
     }
 
     pub(super) async fn task_cancel(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskCancelRequest;
+        use crate::tools::TaskCancelRequest;
         let inner_req = TaskCancelRequest {
             id: req
                 .id
@@ -661,7 +661,7 @@ impl CasService {
         &self,
         req: TaskRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskRequestChangesRequest;
+        use crate::tools::TaskRequestChangesRequest;
         let inner_req = TaskRequestChangesRequest {
             id: req.id.ok_or_else(|| {
                 Self::error(
@@ -683,7 +683,7 @@ impl CasService {
     }
 
     pub(super) async fn task_delete(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("task", "delete"))?,
         };
@@ -691,7 +691,7 @@ impl CasService {
     }
 
     pub(super) async fn task_list(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskListRequest;
+        use crate::tools::TaskListRequest;
         if req.offset.is_some() {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -714,7 +714,7 @@ impl CasService {
     }
 
     pub(super) async fn task_ready(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskReadyBlockedRequest;
+        use crate::tools::TaskReadyBlockedRequest;
         let inner_req = TaskReadyBlockedRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -727,7 +727,7 @@ impl CasService {
     }
 
     pub(super) async fn task_blocked(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskReadyBlockedRequest;
+        use crate::tools::TaskReadyBlockedRequest;
         let inner_req = TaskReadyBlockedRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -740,7 +740,7 @@ impl CasService {
     }
 
     pub(super) async fn task_notes(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::{TaskNotesReadRequest, TaskNotesRequest, TaskReadOptions};
+        use crate::tools::{TaskNotesReadRequest, TaskNotesRequest, TaskReadOptions};
         let supervisor_override = req.supervisor_override;
         let id = req.id.ok_or_else(|| self.missing_id("task", "notes"))?;
 
@@ -772,7 +772,7 @@ impl CasService {
     }
 
     pub(super) async fn task_dep_add(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::DependencyRequest;
+        use crate::tools::DependencyRequest;
         let inner_req = DependencyRequest {
             from_id: req.id.ok_or_else(|| self.missing_id("task", "dep_add"))?,
             to_id: req.to_id.or(req.blocked_by).ok_or_else(|| {
@@ -790,7 +790,7 @@ impl CasService {
         &self,
         req: TaskRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::DependencyRequest;
+        use crate::tools::DependencyRequest;
         let inner_req = DependencyRequest {
             from_id: req
                 .id
@@ -807,7 +807,7 @@ impl CasService {
     }
 
     pub(super) async fn task_dep_list(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("task", "dep_list"))?,
         };
@@ -815,7 +815,7 @@ impl CasService {
     }
 
     pub(super) async fn task_claim(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskClaimRequest;
+        use crate::tools::TaskClaimRequest;
         if let Some(id) = req.id.as_ref() { self.refresh_task_sources(std::slice::from_ref(id)).await?; }
         let inner_req = TaskClaimRequest {
             task_id: req.id.ok_or_else(|| self.missing_id("task", "claim"))?,
@@ -826,7 +826,7 @@ impl CasService {
     }
 
     pub(super) async fn task_release(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskReleaseRequest;
+        use crate::tools::TaskReleaseRequest;
         let inner_req = TaskReleaseRequest {
             task_id: req.id.ok_or_else(|| self.missing_id("task", "release"))?,
             force: None,
@@ -835,7 +835,7 @@ impl CasService {
     }
 
     pub(super) async fn task_reset(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskReleaseRequest;
+        use crate::tools::TaskReleaseRequest;
         let inner_req = TaskReleaseRequest {
             task_id: req.id.ok_or_else(|| self.missing_id("task", "reset"))?,
             force: req.force,
@@ -844,7 +844,7 @@ impl CasService {
     }
 
     pub(super) async fn task_transfer(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskTransferRequest;
+        use crate::tools::TaskTransferRequest;
         if let Some(id) = req.id.as_ref() { self.refresh_task_sources(std::slice::from_ref(id)).await?; }
         let inner_req = TaskTransferRequest {
             task_id: req.id.ok_or_else(|| self.missing_id("task", "transfer"))?,
@@ -857,7 +857,7 @@ impl CasService {
                          task between agents. For initial assignment use \
                          `action=update id=<task> assignee=<worker-name>` instead. \
                          Example: {tool_prefix}task action=transfer id=cas-abc1 to_agent=worker-2",
-                        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                        tool_prefix = crate::tools::core::guidance::caller_prefix()
                     ),
                 )
             })?,
@@ -894,7 +894,7 @@ impl CasService {
         &self,
         req: TaskRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::TaskAvailableRequest;
+        use crate::tools::TaskAvailableRequest;
         let inner_req = TaskAvailableRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -906,7 +906,7 @@ impl CasService {
     }
 
     pub(super) async fn task_mine(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LimitRequest;
+        use crate::tools::LimitRequest;
         let inner_req = LimitRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -922,7 +922,7 @@ impl CasService {
         if req.scope.as_deref() == Some("global") {
             return self.create_personal_rule(req).await;
         }
-        use crate::mcp::tools::RuleCreateRequest;
+        use crate::tools::RuleCreateRequest;
         let inner_req = RuleCreateRequest {
             approval_notification_id: req.approval_notification_id,
             stakeholder: req.stakeholder,
@@ -943,7 +943,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_show(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("rule", "show"))?,
         };
@@ -951,7 +951,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_update(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::RuleUpdateRequest;
+        use crate::tools::RuleUpdateRequest;
         let inner_req = RuleUpdateRequest {
             approval_notification_id: req.approval_notification_id,
             stakeholder: req.stakeholder,
@@ -972,7 +972,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_delete(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("rule", "delete"))?,
         };
@@ -980,7 +980,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_history(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VersionRequest;
+        use crate::tools::VersionRequest;
         let inner_req = VersionRequest {
             id: req
                 .id
@@ -994,7 +994,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_restore(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VersionRequest;
+        use crate::tools::VersionRequest;
         let inner_req = VersionRequest {
             id: req
                 .id
@@ -1025,7 +1025,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_list_all(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LimitRequest;
+        use crate::tools::LimitRequest;
         let inner_req = LimitRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -1037,7 +1037,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_helpful(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("rule", "helpful"))?,
         };
@@ -1052,7 +1052,7 @@ impl CasService {
     }
 
     pub(super) async fn rule_harmful(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("rule", "harmful"))?,
         };
@@ -1192,7 +1192,7 @@ impl CasService {
 
     // Skill implementations
     pub(super) async fn skill_create(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::SkillCreateRequest;
+        use crate::tools::SkillCreateRequest;
         let inner_req = SkillCreateRequest {
             name: req
                 .name
@@ -1225,7 +1225,7 @@ impl CasService {
     }
 
     pub(super) async fn skill_show(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("skill", "show"))?,
         };
@@ -1233,7 +1233,7 @@ impl CasService {
     }
 
     pub(super) async fn skill_update(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::SkillUpdateRequest;
+        use crate::tools::SkillUpdateRequest;
         let inner_req = SkillUpdateRequest {
             id: req.id.ok_or_else(|| self.missing_id("skill", "update"))?,
             name: req.name,
@@ -1252,7 +1252,7 @@ impl CasService {
     }
 
     pub(super) async fn skill_delete(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("skill", "delete"))?,
         };
@@ -1263,7 +1263,7 @@ impl CasService {
         &self,
         req: SkillRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VersionRequest;
+        use crate::tools::VersionRequest;
         let inner_req = VersionRequest {
             id: req
                 .id
@@ -1280,7 +1280,7 @@ impl CasService {
         &self,
         req: SkillRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VersionRequest;
+        use crate::tools::VersionRequest;
         let inner_req = VersionRequest {
             id: req
                 .id
@@ -1301,7 +1301,7 @@ impl CasService {
         &self,
         req: SkillRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::LimitRequest;
+        use crate::tools::LimitRequest;
         let inner_req = LimitRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -1313,7 +1313,7 @@ impl CasService {
     }
 
     pub(super) async fn skill_enable(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("skill", "enable"))?,
         };
@@ -1324,7 +1324,7 @@ impl CasService {
         &self,
         req: SkillRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("skill", "disable"))?,
         };
@@ -1336,7 +1336,7 @@ impl CasService {
     }
 
     pub(super) async fn skill_use(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req.id.ok_or_else(|| self.missing_id("skill", "use"))?,
         };
@@ -1355,7 +1355,7 @@ mod tests {
     async fn check_similar_warns_on_candidate_read_failure_cas_0ab2() {
         let project = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(project.path()).unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+        let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
         assert!(core.cached_config.set(crate::config::Config::default()).is_ok());
         let rule = crate::types::Rule::new("cas-0ab2".into(), "Keep candidate reads visible".into());
         core.open_rule_store().unwrap().init().unwrap();

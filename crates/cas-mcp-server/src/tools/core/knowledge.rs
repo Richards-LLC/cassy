@@ -9,7 +9,7 @@
 //! Everything reads through `KnowledgeStore`. Bodies never enter SQLite: the
 //! index rows are in the DB, the markdown is on disk under `.cas/knowledge/`.
 
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 use cas_mcp::KnowledgeRequest;
 use cas_store::{IngestBatch, KnowledgePage, PageWrite, canonical_rel_path};

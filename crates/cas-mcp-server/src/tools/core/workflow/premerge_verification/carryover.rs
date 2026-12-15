@@ -28,7 +28,7 @@ fn scope(root: &Path, task: &Task) -> Result<String, String> {
     let mut seen = std::collections::HashSet::new();
     while let Some(plan) = current {
         if !seen.insert(plan.id.clone()) { return Err("cyclic carry-over plan".into()); }
-        if !crate::mcp::tools::core::task::retired_trains::is_release_train(&plan) {
+        if !crate::tools::core::task::retired_trains::is_release_train(&plan) {
             let mut context = task_context(&plan);
             context.as_object_mut().unwrap().remove("work_target");
             context.as_object_mut().unwrap().remove("proof");
@@ -64,7 +64,7 @@ impl CasCore {
         if dispatch.state != cas_types::VerificationDispatchState::Resolved { return Ok(()); }
         let Some(verdict) = verdict(&self.cas_root, &dispatch).map_err(fail)? else { return Ok(()) };
         let Some(original) = original_candidate_for_dispatch(&self.cas_root, &dispatch).map_err(fail)? else { return Ok(()) };
-        let context = crate::mcp::tools::core::task::repo_context::resolve_repo_context(&self.cas_root, target).map_err(fail)?;
+        let context = crate::tools::core::task::repo_context::resolve_repo_context(&self.cas_root, target).map_err(fail)?;
         if context.repo_root.canonicalize().map_err(fail)? != original.repository
             || target.target_branch == original.target_branch { return Ok(()); }
         repository_proof::verify_repository_proof(&original.proof).map_err(fail)?;

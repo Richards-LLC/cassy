@@ -481,7 +481,7 @@ impl CasCore {
                         code: ErrorCode::INVALID_PARAMS,
                         message: Cow::from(format!(
                             "Active tasks have different epic or target bindings. Retry {tool_prefix}task action=create with an explicit epic, target_repo or target_branch; epic=\"\" creates a standalone task.",
-                            tool_prefix = crate::mcp::tools::core::guidance::caller_prefix(),
+                            tool_prefix = crate::tools::core::guidance::caller_prefix(),
                         )),
                         data: None,
                     });

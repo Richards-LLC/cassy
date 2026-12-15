@@ -328,7 +328,7 @@ mod tests {
     /// stay on the supervisor factory tool, outside the worker-loaded schema.
     #[test]
     fn coordination_and_factory_publish_their_own_actions_and_params() {
-        let tools = crate::mcp::tools::CasService::tool_definitions_for_build();
+        let tools = crate::tools::CasService::tool_definitions_for_build();
         let schema_of = |name: &str| {
             tools
                 .iter()
@@ -423,7 +423,7 @@ mod tests {
         use cas_types::tool_contract::{SUPERVISOR_TOOLS, WORKER_TOOLS};
         use std::collections::BTreeSet;
 
-        let tools = crate::mcp::tools::CasService::tool_definitions_for_build();
+        let tools = crate::tools::CasService::tool_definitions_for_build();
         let marked = |role: &str| -> BTreeSet<String> {
             mark_always_loaded(tools.clone(), role)
                 .into_iter()

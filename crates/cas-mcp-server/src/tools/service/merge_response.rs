@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{CasService, mutation_receipt::Receipt};
-use crate::mcp::tools::core::workflow::premerge_verification as premerge;
+use crate::tools::core::workflow::premerge_verification as premerge;
 
 type ToolResult = Result<CallToolResult, rmcp::ErrorData>;
 type Joined = Result<ToolResult, tokio::task::JoinError>;
@@ -426,7 +426,7 @@ impl MutationResponseReceipt {
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
         if held_on_verdict
             && let Some(task) = &self.task
-            && let Err(error) = crate::mcp::tools::core::workflow::premerge_verification::record_held_allow_trunk(
+            && let Err(error) = crate::tools::core::workflow::premerge_verification::record_held_allow_trunk(
                 &service.inner.cas_root, task, self.allow_trunk)
         {
             tracing::warn!(%task, %error, "held merge's allow_trunk not recorded; its approval cannot replay it");
@@ -497,7 +497,7 @@ impl MutationResponseReceipt {
 
 fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {
     let Ok(Err(error)) = joined else { return None };
-    let dispatch = crate::mcp::tools::core::workflow::premerge_verification::queued_dispatch(error)?;
+    let dispatch = crate::tools::core::workflow::premerge_verification::queued_dispatch(error)?;
     Some((dispatch, error.data.as_ref().and_then(|data| data["production_batch_qa"].as_str())))
 }
 

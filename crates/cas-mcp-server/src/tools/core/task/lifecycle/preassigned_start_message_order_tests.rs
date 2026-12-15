@@ -1,5 +1,5 @@
-use crate::mcp::server::CasCore;
-use crate::mcp::tools::types::TaskStartRequest;
+use crate::server::CasCore;
+use crate::tools::types::TaskStartRequest;
 use crate::store::AgentStore;
 use crate::types::{Agent, AgentRole, AgentType, Task, TaskStatus};
 use rmcp::handler::server::wrapper::Parameters;
@@ -26,7 +26,7 @@ fn register_agent(
 /// Follow the emitted coordination target through the real message router.
 #[tokio::test]
 async fn forced_peer_takeover_notice_routes_to_own_supervisor_cas_c2b0() {
-    use crate::mcp::tools::service::CasService;
+    use crate::tools::service::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use rmcp::model::{ContentBlock, ErrorCode};
     use serde_json::json;

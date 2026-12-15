@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 use crate::sync::{Syncer, rule_projection::RuleFileDeletion};
 use cas_types::Rule;
 

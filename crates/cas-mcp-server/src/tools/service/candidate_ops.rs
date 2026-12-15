@@ -7,7 +7,7 @@ use std::process::Stdio;
 
 use super::factory_ops::{WorkerClonePathResolve, resolve_worker_clone_path};
 use crate::factory_candidate_queue::{self as queue, CandidateRequest, Enqueued};
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 fn refuse(reason: impl std::fmt::Display) -> McpError {
     CasService::error(

@@ -209,7 +209,7 @@ fn cas_7f60_idle_owner_with_live_process_is_not_adopted() {
     let pid = std::process::id();
     let mut idle = agent("id-idle", "idle-sup", cas_types::AgentStatus::Active, 6 * 3_600);
     idle.pid = Some(pid);
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut idle, pid);
+    crate::daemon::stamp_pid_fingerprint(&mut idle, pid);
     assert_eq!(owner_process(&idle), OwnerProcess::Alive);
     assert_eq!(dead_owner_adoption("idle-sup", &[idle], Utc::now(), owner_process), None);
     let nopid = agent("id-nopid", "nopid-sup", cas_types::AgentStatus::Active, 6 * 3_600);
@@ -291,7 +291,7 @@ async fn close_finished_epic_with_spec(
     verified: bool,
     main_ci: Option<[&str; 2]>,
 ) -> HandlerClose {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store};
     use cas_types::{Agent, AgentRole, Dependency, DependencyType};
 

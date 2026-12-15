@@ -1,12 +1,12 @@
-use crate::mcp::server::CasCore;
-use crate::mcp::tools::service::imports::*;
+use crate::server::CasCore;
+use crate::tools::service::imports::*;
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn search_impl(
+    pub(in crate::tools::service) async fn search_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::SearchRequest;
+        use crate::tools::SearchRequest;
         let max_tokens = req.max_tokens;
         let provenance_version = req.provenance_version;
         let session_id = req.session_id;
@@ -42,7 +42,7 @@ impl CasService {
             .await
     }
 
-    pub(in crate::mcp::tools::service) async fn retrieval_feedback_impl(
+    pub(in crate::tools::service) async fn retrieval_feedback_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -95,7 +95,7 @@ impl CasService {
         Ok(Self::success(response.to_string()))
     }
 
-    pub(in crate::mcp::tools::service) async fn retrieval_metrics_impl(
+    pub(in crate::tools::service) async fn retrieval_metrics_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -353,7 +353,7 @@ impl CasService {
             .min()
     }
 
-    pub(in crate::mcp::tools::service) async fn skill_impact_impl(
+    pub(in crate::tools::service) async fn skill_impact_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -373,7 +373,7 @@ impl CasService {
         ))
     }
 
-    pub(in crate::mcp::tools::service) async fn context_impl(
+    pub(in crate::tools::service) async fn context_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -395,7 +395,7 @@ impl CasService {
             return Ok(CasCore::bounded_search_context(result, req.max_tokens));
         }
 
-        use crate::mcp::tools::LimitRequest;
+        use crate::tools::LimitRequest;
         let inner_req = LimitRequest {
             limit: req.limit,
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
@@ -410,11 +410,11 @@ impl CasService {
         Ok(CasCore::bounded_search_context(result, req.max_tokens))
     }
 
-    pub(in crate::mcp::tools::service) async fn context_for_subagent_impl(
+    pub(in crate::tools::service) async fn context_for_subagent_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::SubAgentContextRequest;
+        use crate::tools::SubAgentContextRequest;
         let inner_req = SubAgentContextRequest {
             task_id: req
                 .task_id
@@ -427,11 +427,11 @@ impl CasService {
             .await
     }
 
-    pub(in crate::mcp::tools::service) async fn observe_impl(
+    pub(in crate::tools::service) async fn observe_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::ObserveRequest;
+        use crate::tools::ObserveRequest;
         let inner_req = ObserveRequest {
             content: req
                 .content
@@ -446,11 +446,11 @@ impl CasService {
         self.inner.cas_observe(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn entity_list_impl(
+    pub(in crate::tools::service) async fn entity_list_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::EntityListRequest;
+        use crate::tools::EntityListRequest;
         let inner_req = EntityListRequest {
             entity_type: req.entity_type.clone(),
             query: req.query.clone(),
@@ -463,11 +463,11 @@ impl CasService {
         self.inner.cas_entity_list(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn entity_show_impl(
+    pub(in crate::tools::service) async fn entity_show_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::IdRequest;
+        use crate::tools::IdRequest;
         let inner_req = IdRequest {
             id: req
                 .id
@@ -476,11 +476,11 @@ impl CasService {
         self.inner.cas_entity_show(Parameters(inner_req)).await
     }
 
-    pub(in crate::mcp::tools::service) async fn entity_extract_impl(
+    pub(in crate::tools::service) async fn entity_extract_impl(
         &self,
         req: SearchContextRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::EntityExtractRequest;
+        use crate::tools::EntityExtractRequest;
         let inner_req = EntityExtractRequest {
             query: req.query,
             scope: req.scope,

@@ -23,7 +23,7 @@ fn refreshes_generated_docs(task: &Task) -> bool {
 // gate-audit[forward]: G-55 Renders already-tagged policy refusals; no independent check or acceptor.
 pub(crate) fn park_reply(mut refusals: Vec<String>) -> String {
     refusals.dedup();
-    if let Some(receipt) = crate::mcp::tools::service::mutation_receipt::current()
+    if let Some(receipt) = crate::tools::service::mutation_receipt::current()
         .filter(|receipt| receipt.tool() == "task" && receipt.action() == "close")
     {
         let mut summary = String::from("refused:");
@@ -59,12 +59,12 @@ fn compact_gate(mut gate: &str) -> String {
         .map(|(_, next)| next.split("\n\n").next().unwrap_or_default())
         .or_else(|| gate.rsplit_once("\n\n").map(|(_, last)| last))
         .unwrap_or(inline);
-    let code = crate::mcp::tools::truncate_str(code, 96);
+    let code = crate::tools::truncate_str(code, 96);
     if action.is_empty() {
         return code;
     }
     let action = action.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("{code}: {}", crate::mcp::tools::truncate_str(&action, 320))
+    format!("{code}: {}", crate::tools::truncate_str(&action, 320))
 }
 
 /// A prerequisite failure stops dependent checks, retaining every refusal
@@ -99,7 +99,7 @@ fn cut_last_check(text: &str) -> Option<(String, String)> {
     let line = text[start..end].trim_start_matches("- ");
     let label = line.split([':', '(']).next().unwrap_or(line).trim();
     let cut_from = if start > heading { start - 1 } else { start };
-    Some((format!("{}{}", &text[..cut_from], &text[end..]), crate::mcp::tools::truncate_str(label, 40)))
+    Some((format!("{}{}", &text[..cut_from], &text[end..]), crate::tools::truncate_str(label, 40)))
 }
 
 /// `advisory` within `limit` bytes, with every cut named. The named lines go
@@ -128,7 +128,7 @@ pub(crate) fn cut_to_fit(advisory: &str, limit: usize) -> Option<String> {
     }
 }
 
-pub(in crate::mcp) trait ReturnedDeliveryHistory {
+pub(crate) trait ReturnedDeliveryHistory {
     fn returned_delivery_tips(
         &self,
         git: &crate::worktree::GitOperations,
@@ -142,7 +142,7 @@ impl CasCore {
     /// Each line is conditional on the same inputs its gate reads, so a project
     /// or task the gate would skip does not list it.
     // gate[N-36 notice]: Task-note context blocks (start close checks, test principle, QA impact)
-    pub(in crate::mcp) fn close_requirements_with_history(
+    pub(crate) fn close_requirements_with_history(
         &self,
         task: &Task,
         history: &impl ReturnedDeliveryHistory,

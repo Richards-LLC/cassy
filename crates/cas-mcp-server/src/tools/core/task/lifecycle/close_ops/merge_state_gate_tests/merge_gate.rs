@@ -266,7 +266,7 @@ fn landed_anchor_does_not_clear_a_newer_unmerged_receipt_gh1022() {
         },
     ) {
         MergeStateGateOutcome::Reject(message) => {
-            assert!(message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
+            assert!(message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
             assert!(message.contains(&newer), "{message}");
         }
         other => panic!("expected MERGE REQUIRED for the unmerged receipt, got {other:?}"),
@@ -324,7 +324,7 @@ fn worker_task_close_rejects_when_factory_branch_unmerged() {
 
         match out {
             MergeStateGateOutcome::Reject(msg) => {
-                assert!(msg.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
+                assert!(msg.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
                 // pin: the live close gate quotes the worker delivery ref.
                 assert!(msg.contains("git push origin 'factory/worker{a,b}!e'"), "{msg}");
                 let prefix = coord.strip_suffix("coordination").unwrap();
@@ -654,7 +654,7 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
             assert_eq!(resolve_branch_sha(p, &format!("{source}^{{tree}}")).unwrap(), candidate.tree);
         }
         let mut dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, "supervisor-id", "supervisor-id", &VerificationProofBoundary::task_at(candidate.proof.clone()), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
-        let recorded = core.cas_verification_add(Parameters(crate::mcp::tools::VerificationAddRequest {
+        let recorded = core.cas_verification_add(Parameters(crate::tools::VerificationAddRequest {
             task_id: task.id.clone(), status: "approved".into(), summary: "Reviewed premerge candidate before queue publication".into(), confidence: Some(1.0),
             issues: None, files_reviewed: Some("delivery.rs,second.rs".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
         })).await;
@@ -728,7 +728,7 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
         if row == "batch-target-proof" {
             let proof = super::super::super::repository_proof::capture_repository_proof_at_target(p, "main", vec![source.clone()]).unwrap();
             dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, "supervisor-id", "supervisor-id", &VerificationProofBoundary::task_at(proof), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
-            core.cas_verification_add(Parameters(crate::mcp::tools::VerificationAddRequest {
+            core.cas_verification_add(Parameters(crate::tools::VerificationAddRequest {
                 task_id: task.id.clone(), status: "approved".into(), summary: "Reviewed the landed target before later sibling work".into(), confidence: Some(1.0),
                 issues: None, files_reviewed: Some("delivery.rs".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
             })).await.unwrap();
@@ -764,7 +764,7 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
             assert!(!git_commit_is_ancestor(p, &candidate.proof.head_commit, "origin/main"));
         }
         if row == "methodology-cleared" {
-            use crate::mcp::CasService;
+            use crate::CasService;
             env.set("CAS_AGENT_ROLE", "supervisor");
             CasService::new(core.clone(), None).task(Parameters(serde_json::from_value(serde_json::json!({
                 "action": "update", "id": task.id, "proof_scope_fix": true, "execution_note": "",
@@ -927,7 +927,7 @@ async fn approved_correction_must_land_after_rejected_anchor_cas_53bb() {
         let proof = super::super::super::repository_proof::capture_repository_proof_with_anchors(p, wt.path(), vec![head.into()]).unwrap();
         cas_store::create_verification_dispatch_bound(&root, &task.id, "worker-id", "supervisor-id", &VerificationProofBoundary::task_at(proof), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap()
     };
-    let verdict = |id: String, status: &str| crate::mcp::tools::VerificationAddRequest {
+    let verdict = |id: String, status: &str| crate::tools::VerificationAddRequest {
         task_id: task.id.clone(), status: status.into(), summary: "Reviewed exact delivery boundary".into(), confidence: Some(0.99),
         issues: None, files_reviewed: Some("fixed.txt".into()), duration_ms: None, verification_type: None, verifier_capability: None, dispatch_id: Some(id),
     };
@@ -948,14 +948,14 @@ async fn approved_correction_must_land_after_rejected_anchor_cas_53bb() {
     sibling.deliverables.factory_branch_anchor = Some(b.clone());
     tasks.add(&sibling).unwrap();
     let held = worker.cas_task_close(Parameters(base_req(&task.id))).await.unwrap();
-    let handoff = held.content.iter().any(|content| matches!(content, rmcp::model::ContentBlock::Text(text) if text.text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff)));
+    let handoff = held.content.iter().any(|content| matches!(content, rmcp::model::ContentBlock::Text(text) if text.text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff)));
     let held = format!("{held:?}");
     assert!(handoff && held.contains(&b), "{held}");
     assert_eq!(tasks.get(&task.id).unwrap().deliverables.factory_branch_anchor.as_deref(), Some(a.as_str()));
     sibling.status = TaskStatus::Closed;
     tasks.update(&sibling).unwrap();
     let response = worker.cas_task_close(Parameters(base_req(&task.id))).await.unwrap();
-    let handoff = response.content.iter().any(|content| matches!(content, rmcp::model::ContentBlock::Text(text) if text.text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff)));
+    let handoff = response.content.iter().any(|content| matches!(content, rmcp::model::ContentBlock::Text(text) if text.text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff)));
     let text = format!("{response:?}");
     let parked = tasks.get(&task.id).unwrap();
     assert_ne!(parked.status, TaskStatus::Closed, "{text}");
@@ -979,7 +979,7 @@ async fn approved_correction_must_land_after_rejected_anchor_cas_53bb() {
 
 #[cfg(unix)]
 async fn queue_proof_close_cas_4386(case: &str, supervisor_override: bool) -> (Task, String) {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store};
     use cas_types::{Agent, AgentRole, WorkTarget};
 
@@ -1445,7 +1445,7 @@ fn local_merge_merge_required_remediation_never_suggests_a_push() {
     for parent in ["main", "epic/local-lane"] {
         match run_factory_branch_merge_gate(&task, &req, parent, dir.path()) {
             MergeStateGateOutcome::Reject(msg) => {
-                assert!(msg.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parent}: {msg}");
+                assert!(msg.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parent}: {msg}");
                 assert!(
                     !msg.contains("If this gate has now refused you twice"),
                     "routine merge handoff must not suggest a premise stop: {msg}"
@@ -1497,7 +1497,7 @@ fn worker_task_close_on_local_epic_branch_points_at_supervisor_merge_not_pr() {
 
         match out {
             MergeStateGateOutcome::Reject(msg) => {
-                assert!(msg.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
+                assert!(msg.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
                 let prefix = coord.strip_suffix("coordination").unwrap();
                 assert!(msg.contains(&format!("{prefix}task action=close")), "{msg}");
                 assert!(
@@ -1866,7 +1866,7 @@ fn cleared_no_code_missing_factory_branch_closes_on_external_proof_cas_3067() {
 
 #[tokio::test]
 async fn missing_lane_scope_repair_closes_through_handler_cas_3067() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
     };
@@ -1928,7 +1928,7 @@ async fn missing_lane_scope_repair_closes_through_handler_cas_3067() {
         .join("\n");
     assert!(text.contains("FACTORY BRANCH MISSING"), "{text}");
     assert!(
-        !text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff)
+        !text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff)
             && !text.contains("merge-tree")
             && !text.contains("git push"),
         "{text}"
@@ -1986,7 +1986,7 @@ async fn missing_lane_scope_repair_closes_through_handler_cas_3067() {
 
 #[tokio::test]
 async fn shipped_anchor_closes_without_replaying_park_paperwork_cas_4cbf() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use cas_types::{Agent, AgentRole, FactoryBranchStart, WorkTarget};
     let mut env = TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
@@ -2067,7 +2067,7 @@ async fn shipped_anchor_closes_without_replaying_park_paperwork_cas_4cbf() {
 /// timed-out verifier dispatch passes only when the reason names it.
 #[tokio::test]
 async fn shipped_override_close_passes_batch_pending_blocker_and_named_timeout_cas_5bbe() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
         open_worktree_store,

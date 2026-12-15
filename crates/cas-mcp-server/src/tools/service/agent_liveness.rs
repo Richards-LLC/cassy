@@ -135,7 +135,7 @@ mod tests {
         a.ppid = Some(7);
         if let Some(starttime) = ppid_fingerprint {
             a.metadata.insert(
-                crate::mcp::daemon::PPID_STARTTIME_KEY.to_string(),
+                crate::daemon::PPID_STARTTIME_KEY.to_string(),
                 starttime.to_string(),
             );
         }
@@ -198,13 +198,13 @@ mod tests {
         a.pid = Some(i32::MAX as u32);
         a.ppid = Some(harness);
         a.metadata.insert(
-            crate::mcp::daemon::PPID_STARTTIME_KEY.to_string(),
-            crate::mcp::daemon::read_pid_starttime(harness)
+            crate::daemon::PPID_STARTTIME_KEY.to_string(),
+            crate::daemon::read_pid_starttime(harness)
                 .expect("own start time is readable")
                 .to_string(),
         );
         assert!(agent_process_is_alive(&a));
-        a.metadata.remove(crate::mcp::daemon::PPID_STARTTIME_KEY);
+        a.metadata.remove(crate::daemon::PPID_STARTTIME_KEY);
         assert!(
             !agent_process_is_alive(&a),
             "without the fingerprint the dead child decides"
@@ -213,16 +213,16 @@ mod tests {
 
     #[test]
     fn harness_parent_fingerprint_is_only_stamped_for_a_harness_gh_1143() {
-        let key = crate::mcp::daemon::PPID_STARTTIME_KEY;
+        let key = crate::daemon::PPID_STARTTIME_KEY;
         let mut a = restarted_mcp_child_row(Some(70));
-        crate::mcp::daemon::stamp_harness_parent_fingerprint(&mut a, 1);
+        crate::daemon::stamp_harness_parent_fingerprint(&mut a, 1);
         assert!(
             !a.metadata.contains_key(key),
             "init/launchd must never vouch"
         );
         let mut a = restarted_mcp_child_row(Some(70));
         // The test binary is not a claude/codex/grok harness.
-        crate::mcp::daemon::stamp_harness_parent_fingerprint(&mut a, std::process::id());
+        crate::daemon::stamp_harness_parent_fingerprint(&mut a, std::process::id());
         assert!(
             !a.metadata.contains_key(key),
             "a previous parent's fingerprint is cleared"

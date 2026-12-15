@@ -30,7 +30,7 @@ pub(super) fn pending_verification_summary(cas_root: &std::path::Path, task: &ca
         return None;
     }
     if task.status == cas_types::TaskStatus::Blocked
-        && !crate::mcp::tools::core::task::block_hold::blocked_only_by_verification_wait(
+        && !crate::tools::core::task::block_hold::blocked_only_by_verification_wait(
             cas_root, &task.id, &dispatch.id,
         )
     {
@@ -505,7 +505,7 @@ pub(super) fn worker_answers_to(worker: &cas_types::Agent, target: &str) -> bool
 pub(super) const SPAWN_QUEUE_DUPLICATE_SCAN: usize = 100;
 
 pub(super) fn no_active_epic_guidance(why: &str) -> String {
-    let tool_prefix = crate::mcp::tools::core::guidance::caller_prefix();
+    let tool_prefix = crate::tools::core::guidance::caller_prefix();
     format!(
         "No active EPIC found, and {why} Either name the work directly or open an EPIC:\n\
          0. Spawn for one existing open task (no EPIC needed): \

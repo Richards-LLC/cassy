@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 /// Read the persisted delivery source, never infer it from the current checkout.
 pub(super) fn recorded_source_readback(task: &Task) -> String {
@@ -1173,7 +1173,7 @@ impl CasCore {
         // Apply sorting to the task field of each tuple. cas-06f9 (GH #104):
         // same defaulting as `ready` — this is the same triage surface, and it
         // carried the identical silent cap.
-        let sort_opts = crate::mcp::tools::ready_blocked_sort_options(
+        let sort_opts = crate::tools::ready_blocked_sort_options(
             req.sort.as_deref(),
             req.sort_order.as_deref(),
         );
@@ -1197,7 +1197,7 @@ impl CasCore {
         let total = blocked.len();
         let shown = total.min(limit);
         let mut output =
-            crate::mcp::tools::truncated_list_header("Blocked tasks", total, shown, &sort_opts);
+            crate::tools::truncated_list_header("Blocked tasks", total, shown, &sort_opts);
         for (task, blockers) in blocked.iter().take(limit) {
             let blocker_ids: Vec<_> = blockers.iter().map(|t| t.id.as_str()).collect();
             let external = cas_store::ExternalTaskDependencyStore::open(&self.cas_root)
@@ -1222,7 +1222,7 @@ impl CasCore {
                 rendered_blockers.join(", ")
             ));
         }
-        output.push_str(&crate::mcp::tools::truncated_list_footer(total, shown));
+        output.push_str(&crate::tools::truncated_list_footer(total, shown));
         if let Some(footer) = super::foreign_tasks_hidden_footer(hidden_foreign) {
             output.push_str("\n");
             output.push_str(&footer);

@@ -284,7 +284,7 @@ impl CasCore {
             // cas-ec74: `updated_at` is store-owned; derive the occurrence from
             // the stamp the store persisted, not from the pre-write value.
             Ok(persisted_at) => {
-                crate::mcp::tools::service::mutation_receipt::task_disposition_committed(
+                crate::tools::service::mutation_receipt::task_disposition_committed(
                     &task.id,
                     &format!("task `{}` parked awaiting_merge on {} at {}", task.id,
                         parked.deliverables.parked_branch.as_deref().unwrap_or("recorded delivery branch"),
@@ -807,7 +807,7 @@ impl CasCore {
         let inherited_repo_context = close_work_target
             .as_ref()
             .map(|target| {
-                crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                crate::tools::core::task::repo_context::resolve_repo_context(
                     &self.cas_root,
                     target,
                 )

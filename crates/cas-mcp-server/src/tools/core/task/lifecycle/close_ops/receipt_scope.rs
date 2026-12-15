@@ -127,7 +127,7 @@ fn park_host_os() -> &'static str {
 
 /// The class selector the last request_changes recorded for this task.
 fn recorded_class_audit(cas_root: &Path, task_id: &str) -> Option<String> {
-    crate::mcp::tools::core::task::repair_class::recorded_class(
+    crate::tools::core::task::repair_class::recorded_class(
         crate::store::open_task_store(cas_root).ok()?.as_ref(), task_id)
 }
 
@@ -210,7 +210,7 @@ fn listed_park_refusals(
             task.id,
         ));
     }
-    let caller = crate::mcp::tools::core::guidance::caller_prefix();
+    let caller = crate::tools::core::guidance::caller_prefix();
     // A receipt minted on the machine that can build a platform-gated test
     // travels on the task row (cas-289b), so park reads it too.
     let passing = PassingTests::new(cas_root, proof_repo, head).with_target(target)
@@ -248,7 +248,7 @@ fn listed_park_refusals(
         let (foreign, missing): (Vec<_>, Vec<_>) = missing.into_iter()
             .partition(|test| gates.get(test).is_some_and(|os| !os.contains(park_host_os())));
         let lane = foreign.iter().any(|test| gates[test].contains(stability::LANE_CI_OS))
-            .then(|| crate::mcp::tools::core::workflow::delivery_tip_rust_tests(head, proof_repo));
+            .then(|| crate::tools::core::workflow::delivery_tip_rust_tests(head, proof_repo));
         let foreign = foreign.into_iter()
             .filter(|test| !(lane.is_some_and(|(_, tested)| tested) && gates[test].contains(stability::LANE_CI_OS)))
             .collect::<Vec<_>>();
@@ -289,7 +289,7 @@ fn listed_park_refusals(
     // cas-bc25: a repair verdict that named failing tests also named their
     // class; park needs a passing capped run of all of it at this tip.
     if let Some(class) = recorded_class_audit(cas_root, &task.id)
-        && !crate::mcp::tools::core::task::repair_class::receipts_cover_class(&passing.filters(), &class)
+        && !crate::tools::core::task::repair_class::receipts_cover_class(&passing.filters(), &class)
     {
         // cas-8a5c: name the Cargo targets that register the class; an
         // integration module is not in --lib.
@@ -392,7 +392,7 @@ fn changelog_refusal(
     if changelog_changed && has_titled_unreleased_delta(repo, head, target, delivery_ranges, &task.id) {
         return None;
     }
-    let caller = crate::mcp::tools::core::guidance::caller_prefix();
+    let caller = crate::tools::core::guidance::caller_prefix();
     let entry = if fragments {
         format!(
             "Add a fragment file `{CHANGELOG_FRAGMENT_DIR}/{}.md` holding a `### Added — <area>` or `### Fixed — <area>` heading and a per-delivery line such as `- **Title** — What changed.`; do not edit `CHANGELOG.md` itself, because concurrent pull requests that insert at the top of `## [Unreleased]` conflict in GitHub's merge queue. The release cut folds fragments into the version section.",

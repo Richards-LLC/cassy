@@ -416,7 +416,7 @@ fn render_receipt(receipt: &DelegationReceipt) -> CallToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::server::CasCore;
+    use crate::server::CasCore;
     use crate::store::{init_cas_dir, open_task_store};
     use crate::types::{AgentRole, Task, TaskType};
     use cmcp_core::config::{
@@ -479,7 +479,7 @@ mod tests {
         let engine = cmcp_core::ProxyEngine::from_configs(Default::default())
             .await
             .unwrap();
-        crate::mcp::server::install_proxy_policy(&engine, &config).await;
+        crate::server::install_proxy_policy(&engine, &config).await;
         let service = CasService::new(core, Some(std::sync::Arc::new(engine)));
         let req: VerificationRequest = serde_json::from_value(json!({
             "action": "external_verify",
@@ -577,7 +577,7 @@ mod tests {
             cmcp_core::ProxyEngine::from_configs(HashMap::from([("review".to_string(), upstream)]))
                 .await
                 .unwrap();
-        crate::mcp::server::install_proxy_policy(&engine, &config).await;
+        crate::server::install_proxy_policy(&engine, &config).await;
         let service = CasService::new(core, Some(std::sync::Arc::new(engine)));
         let req: VerificationRequest = serde_json::from_value(json!({
             "action": "external_verify",

@@ -368,7 +368,7 @@ mod tests {
             "worker contract matches the reviewed launch behavior",
         );
         let config = crate::config::Config::default();
-        crate::mcp::tools::traffic_limits::validate_note_body(
+        crate::tools::traffic_limits::validate_note_body(
             "decision", &note, &config, "cas-b97f", false, false, None,
         )
         .expect("the refusal's suggested approval must fit the actual note gate");
@@ -420,7 +420,7 @@ mod tests {
         let error = check(&tip, "").unwrap();
         assert!(error.contains(&identity), "guidance must bind the complete snapshot: {error}");
         let note = format!("snapshot-approved: {path} — {identity} — reviewed shared preferences footer in all 20 emails");
-        crate::mcp::tools::traffic_limits::validate_note_body(
+        crate::tools::traffic_limits::validate_note_body(
             "decision", &note, &crate::config::Config::default(), "cas-b98d", false, false, None,
         ).unwrap();
         assert!(check(&tip, &note).is_none(), "one note must cover the file");

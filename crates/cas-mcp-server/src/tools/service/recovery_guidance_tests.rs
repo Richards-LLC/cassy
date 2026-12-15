@@ -860,7 +860,7 @@ async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
     dead.factory_session = Some("factory-before-power-loss".into());
     dead.status = AgentStatus::Active;
     dead.last_heartbeat = chrono::Utc::now() - chrono::Duration::minutes(2);
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut dead, predecessor.id());
+    crate::daemon::stamp_pid_fingerprint(&mut dead, predecessor.id());
     agents.update(&dead).unwrap();
     let mut successor = agents.get("recovery-caller").unwrap();
     successor.factory_session = Some("factory-after-reboot".into());
@@ -958,7 +958,7 @@ async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
     assert_eq!(git(root, &["rev-parse", source]), tip);
     // The real private pre-push guard still refuses a supervisor's ordinary
     // push from the dead worker's checkout. Recovery has no foreign-ref bypass.
-    use crate::mcp::tools::Application;
+    use crate::tools::Application;
     let hooks = tempfile::TempDir::new().unwrap();
     let hook = hooks.path().join("pre-push");
     std::fs::write(&hook, Application::worker_pre_push_hook()).unwrap();
@@ -1004,7 +1004,7 @@ async fn tool_defaults_bound_output_and_full_flags_recover_detail_cas_06b1() {
         tasks.add_dependency(&Dependency::new(id, epic.id.clone(), DependencyType::ParentChild)).unwrap();
         let mut agent = Agent::new_with_role(format!("output-worker-{index}"), format!("worker-{index}-{}", "x".repeat(100)), AgentRole::Worker);
         agent.pid = Some(std::process::id());
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
+        crate::daemon::stamp_pid_fingerprint(&mut agent, std::process::id());
         agents.register(&agent).unwrap();
         reminders.create("recovery-caller", None, &payload, cas_store::ReminderTriggerType::Event,
             None, Some("worker_idle"), None, 3600, None).unwrap();

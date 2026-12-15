@@ -8,7 +8,7 @@ use super::*;
 /// supervisor override close naming the merged commit closes it.
 #[tokio::test]
 async fn override_close_with_merged_receipt_ignores_workers_next_branch_cas_f01b() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
         open_worktree_store,
@@ -150,7 +150,7 @@ async fn override_close_with_merged_receipt_ignores_workers_next_branch_cas_f01b
 /// The supervisor receipt names the old delivery on its declared target;
 /// closing it must not require a review-gate override.
 async fn detached_assignee_close_cas_258f(supervisor: bool, self_close: bool, merged: bool) {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
         open_worktree_store,
@@ -359,7 +359,7 @@ async fn non_supervisor_close_cannot_skip_detached_assignee_cas_258f() {
 /// checkout switches to unrelated work. Exercise the public close entry,
 /// rather than manufacturing pre-close hook evidence directly.
 async fn retired_worker_receipt_close_cas_9ffa(status: TaskStatus, published: bool) {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
     };
@@ -452,7 +452,7 @@ async fn retired_worker_receipt_close_cas_9ffa(status: TaskStatus, published: bo
     let after = store.get(&task.id).unwrap();
     if published {
         assert!(!text.contains("PRE-CLOSE HOOK CONTEXT REJECTED"), "{text}");
-        assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
+        assert!(text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
         assert_eq!(after.status, TaskStatus::AwaitingMerge, "{text}");
         assert_eq!(after.deliverables.factory_branch_anchor.as_deref(), Some(corrected.as_str()), "{text}");
         assert_eq!(after.deliverables.parked_branch.as_deref(), Some(branch), "{text}");
@@ -487,7 +487,7 @@ async fn supervisor_refuses_unpublished_retired_workers_receipt_cas_9ffa() {
 /// It must instead reach the merge gate and park A as awaiting_merge.
 #[tokio::test]
 async fn supervisor_close_of_stacked_delivery_parks_for_merge_cas_f1f4() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
         open_worktree_store,
@@ -578,7 +578,7 @@ async fn supervisor_close_of_stacked_delivery_parks_for_merge_cas_f1f4() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(!text.contains("PRE-CLOSE HOOK CONTEXT REJECTED"), "{text}");
-    assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
+    assert!(text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
     let parked = store.get(&task.id).unwrap();
     assert_eq!(parked.status, TaskStatus::AwaitingMerge, "{text}");
     assert!(parked.notes.contains("Task parked as awaiting_merge"), "{}", parked.notes);
@@ -637,7 +637,7 @@ async fn run_epic_close_fixture_cas_7e91e(
     ci: Option<(&str, bool)>,
     owner_verification: bool,
 ) -> EpicCloseRun {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
     };
@@ -1342,7 +1342,7 @@ fn missing_factory_branch_reports_unresolved_evidence_cas_3067() {
         MergeStateGateOutcome::Unresolved(message) => {
             assert!(message.contains("factory/worker"), "{message}");
             assert!(
-                !message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff),
+                !message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff),
                 "{message}"
             );
             assert!(

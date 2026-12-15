@@ -6,7 +6,7 @@ mod persistence;
 mod tests;
 
 use super::super::imports::*;
-use crate::mcp::tools::core::task::lifecycle::repository_proof::{
+use crate::tools::core::task::lifecycle::repository_proof::{
     capture_repository_proof_with_anchors, verify_repository_proof,
 };
 use cas_types::{

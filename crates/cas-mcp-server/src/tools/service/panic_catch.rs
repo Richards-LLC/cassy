@@ -18,7 +18,7 @@
 //!
 //! `cas serve` startup installs a process-wide panic hook that writes the
 //! panic location + backtrace to `{cas_root}/logs/cas-serve-{date}.log`
-//! (see `crate::mcp::server::runtime::install_serve_panic_hook`). That
+//! (see `crate::server::runtime::install_serve_panic_hook`). That
 //! hook runs on the panicking worker thread **before** the `JoinError`
 //! surfaces here, so by the time we synthesize the client-facing error
 //! the forensic trail is already on disk.
@@ -41,7 +41,7 @@ use tracing::Instrument;
 /// Prefix context lives only for this request and never rewrites response text.
 pub(super) async fn dispatch_with_guidance<F>(
     tool_name: &'static str,
-    core: crate::mcp::server::CasCore,
+    core: crate::server::CasCore,
     future: F,
 ) -> Result<CallToolResult, McpError>
 where
@@ -50,7 +50,7 @@ where
     dispatch_with_catch(tool_name, async move {
         let prefix = core.guidance_prefix();
         let supervisor = core.supervisor_guidance_prefix();
-        crate::mcp::tools::core::guidance::with_caller_prefix(prefix, supervisor, future).await
+        crate::tools::core::guidance::with_caller_prefix(prefix, supervisor, future).await
     })
     .await
 }
@@ -162,7 +162,7 @@ mod tests {
     async fn recovery_guidance_dispatch_retains_panic_isolation() {
         let _env = crate::test_env_guard::TestEnvGuard::new();
         let dir = tempfile::TempDir::new().unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(dir.path().to_path_buf(), None, None);
+        let core = crate::server::CasCore::with_daemon(dir.path().to_path_buf(), None, None);
         let error = dispatch_with_guidance("task", core.clone(), async {
             panic!("guidance dispatch panic");
             #[allow(unreachable_code)]

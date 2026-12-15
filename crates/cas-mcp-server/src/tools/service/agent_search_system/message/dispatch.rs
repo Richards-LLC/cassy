@@ -5,8 +5,8 @@ use super::receipts::{
 };
 use super::routing::{ReplyReference, classify_reply_reference, row_factory_session, row_source};
 use super::{COMMANDER_SOURCE_PREFIX, operator_clock_at, peer_copy_text, target_is_reserved_source};
-use crate::mcp::host::FleetContext;
-use crate::mcp::tools::service::imports::*;
+use crate::host::FleetContext;
+use crate::tools::service::imports::*;
 use crate::prompt_revalidation::{
     assignment_solicited_task_id, assignment_stale_task, urgent_assignment_task_id,
 };
@@ -146,7 +146,7 @@ impl CasService {
         Ok(true)
     }
 
-    pub(in crate::mcp::tools::service) async fn message_send(
+    pub(in crate::tools::service) async fn message_send(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -255,7 +255,7 @@ impl CasService {
         // cas-6ee6 (GH #1006 item 1): an over-cap body is refused below unless
         // a supervisor sends it to a factory agent, in which case it spills
         // to an artifact. Identity resolution in between is read-only.
-        let over_cap_refusal = crate::mcp::tools::traffic_limits::validate_message_body(
+        let over_cap_refusal = crate::tools::traffic_limits::validate_message_body(
             &source,
             &message,
             &config,
@@ -341,14 +341,14 @@ impl CasService {
                 .as_ref()
                 .map(|agent| agent.name.clone())
                 .unwrap_or_else(|| source.clone());
-            message = crate::mcp::tools::traffic_limits::spill_message_to_artifact(
-                crate::mcp::tools::traffic_limits::message_spill_root(&self.inner.cas_root, &config).as_deref(),
+            message = crate::tools::traffic_limits::spill_message_to_artifact(
+                crate::tools::traffic_limits::message_spill_root(&self.inner.cas_root, &config).as_deref(),
                 req.task_id.as_deref(),
                 &sender,
                 &target,
                 &summary,
                 &message,
-                crate::mcp::tools::traffic_limits::message_body_limit(
+                crate::tools::traffic_limits::message_body_limit(
                     &config,
                     req.blocker.unwrap_or(false),
                     req.merge_request.unwrap_or(false),
@@ -524,7 +524,7 @@ impl CasService {
                         format!("Failed to queue external message: {error}"),
                     )
                 })?;
-            crate::mcp::tools::service::mutation_receipt::message_ref_committed(
+            crate::tools::service::mutation_receipt::message_ref_committed(
                 &format!("external-inbox notification {notification_id}"),
             );
 
@@ -859,7 +859,7 @@ impl CasService {
         // names the one AwaitingMerge task; only an explicit merge request is
         // eligible for revalidation and suppression.
         if role == "worker" && req.merge_request.unwrap_or(false) {
-            use crate::mcp::tools::core::task::repo_context::{
+            use crate::tools::core::task::repo_context::{
                 resolve_repo_context, resolve_repo_context_from_local_root,
             };
             use crate::prompt_revalidation::{
@@ -970,7 +970,7 @@ impl CasService {
                 // not whatever this shared repository last saw. Refresh the
                 // remote-tracking ref first (bounded, best effort; a repo with
                 // no origin just keeps its local ref).
-                crate::mcp::tools::core::task::lifecycle::close_ops::fetch_parent_branch_best_effort(
+                crate::tools::core::task::lifecycle::close_ops::fetch_parent_branch_best_effort(
                     &repo.repo_root,
                     &repo.target_branch,
                 );
@@ -1182,7 +1182,7 @@ impl CasService {
                                 return Ok(Self::success(format!(
                                     "MERGE REQUEST REQUIRES RE-PARK: {} is parked at {anchor}, but its pushed source is {branch_tip}. No merge request was queued and no anchor was advanced. Re-run `{}task action=close id={}` at {branch_tip} with checks for that tip, then send the merge request again.",
                                     task.id,
-                                    crate::mcp::tools::core::guidance::caller_prefix(),
+                                    crate::tools::core::guidance::caller_prefix(),
                                     task.id,
                                 )));
                             }
@@ -1200,7 +1200,7 @@ impl CasService {
                                 );
                             }
                             let commits_not_on_target_base =
-                                crate::mcp::tools::core::task::lifecycle::close_ops::count_unmerged_factory_commits(
+                                crate::tools::core::task::lifecycle::close_ops::count_unmerged_factory_commits(
                                     &repo.repo_root,
                                     &branch_tip,
                                     &target_tip,
@@ -1436,7 +1436,7 @@ impl CasService {
             Vec::new();
         let mut halt_bindings: Vec<(String, u64)> = Vec::new();
         {
-            use crate::mcp::tools::core::task::lifecycle::stale_close_guard::{
+            use crate::tools::core::task::lifecycle::stale_close_guard::{
                 HaltWorkerCandidate, apply_halt_metadata, bind_halt_to_task_if_generation,
                 halt_targets_for_urgent, is_merge_reclose_exempt_urgent, may_source_role_set_halt,
                 may_source_set_halt, next_halt_generation, session_scoped_worker_names,
@@ -1815,7 +1815,7 @@ impl CasService {
                 (enqueue_outcome.id(), duplicate_suppressed, None)
             };
 
-        crate::mcp::tools::service::mutation_receipt::message_committed(message_id);
+        crate::tools::service::mutation_receipt::message_committed(message_id);
         if req.merge_request.unwrap_or(false) && let Some(task) = req.task_id.as_deref() {
             crate::factory_delivery_wake::arm_task_id(&self.inner.cas_root, task, &source);
         }
@@ -1838,7 +1838,7 @@ impl CasService {
         {
             if req.blocker.unwrap_or(false) && sender.role == cas_types::AgentRole::Worker {
                 req.task_id.as_deref().map(|task| {
-                    crate::mcp::tools::core::task::block_hold::record_blocker_ask(
+                    crate::tools::core::task::block_hold::record_blocker_ask(
                         &self.inner.cas_root, sender, task, blocker_question.as_deref().unwrap_or(&message),
                     )
                 }).transpose().map(|_| ())
@@ -1848,7 +1848,7 @@ impl CasService {
                 let task_id = req.task_id.as_deref().or_else(|| {
                     replied_blocker.as_ref().and_then(|blocker| blocker.task_id.as_deref())
                 });
-                crate::mcp::tools::core::task::block_hold::record_supervisor_answer(
+                crate::tools::core::task::block_hold::record_supervisor_answer(
                     &self.inner.cas_root, sender, recipient, task_id, message_id,
                 )
             } else { Ok(()) }
@@ -1902,7 +1902,7 @@ impl CasService {
         // send armed to its exact prompt id. A later urgent has a newer
         // generation and is deliberately left untouched by this write.
         if !halt_bindings.is_empty() {
-            use crate::mcp::tools::core::task::lifecycle::stale_close_guard::bind_halt_to_prompt_if_generation;
+            use crate::tools::core::task::lifecycle::stale_close_guard::bind_halt_to_prompt_if_generation;
             use crate::store::open_agent_store;
             if let Ok(agent_store) = open_agent_store(&self.inner.cas_root) {
                 for (agent_id, generation) in &halt_bindings {
@@ -1932,7 +1932,7 @@ impl CasService {
             && sender.role == cas_types::AgentRole::Supervisor
             && crate::factory_session_scope::adopted_worker_supervisor(&self.inner.cas_root, worker)
                 .is_some_and(|owner| owner.id == sender.id)
-            && crate::mcp::tools::service::factory_ops::worker_cli_from_agent(worker)
+            && crate::tools::service::factory_ops::worker_cli_from_agent(worker)
                 == cas_mux::SupervisorCli::Claude
             && queue
                 .recipient_receipt(message_id, &worker.name)
@@ -2014,7 +2014,7 @@ impl CasService {
         let resolved_target_role = resolved_target_agent.as_ref().map(|agent| agent.role);
         let resolved_target_cli = resolved_target_agent
             .as_ref()
-            .map(|agent| crate::mcp::tools::service::factory_ops::worker_cli_from_agent(agent));
+            .map(|agent| crate::tools::service::factory_ops::worker_cli_from_agent(agent));
         let target_is_supervisor = addressed_logical_supervisor
             || resolved_target_role == Some(cas_types::AgentRole::Supervisor);
         let mut counterparty_aliases = vec![resolved_target.as_str()];
@@ -2056,7 +2056,7 @@ impl CasService {
         // newer halt that replaced this exchange, or one whose urgent the
         // worker could not yet have seen.
         if role == "worker" && target_is_supervisor {
-            use crate::mcp::tools::core::task::lifecycle::stale_close_guard::{
+            use crate::tools::core::task::lifecycle::stale_close_guard::{
                 clear_halt_metadata, halt_prompt_id, reply_discharges_halt,
             };
             use crate::store::open_agent_store;

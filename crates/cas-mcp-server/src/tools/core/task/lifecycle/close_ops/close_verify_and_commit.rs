@@ -169,7 +169,7 @@ impl CasCore {
                             &self.cas_root, &close_project_root, &task, &resolved_parent_branch,
                         )
                     })
-                    && crate::mcp::tools::core::task::lifecycle::repository_proof::verify_repository_proof(
+                    && crate::tools::core::task::lifecycle::repository_proof::verify_repository_proof(
                         repository,
                     )
                     .is_err()
@@ -276,8 +276,8 @@ impl CasCore {
                             waited_mins: Some(elapsed_mins),
                             recovery_action: Some(&recovery_action),
                         },
-                        crate::mcp::tools::core::guidance::supervisor_prefix(),
-                        crate::mcp::tools::core::guidance::caller_prefix(),
+                        crate::tools::core::guidance::supervisor_prefix(),
+                        crate::tools::core::guidance::caller_prefix(),
                         crate::harness_policy::is_worker_from_env(),
                     ))));
                 }
@@ -540,7 +540,7 @@ impl CasCore {
                         let epic_proof_ref = if published_epic_proof.is_some() {
                             published_epic_proof.clone()
                         } else if is_epic
-                            && crate::mcp::tools::core::task::lifecycle::repository_proof::is_git_worktree(&close_project_root)
+                            && crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(&close_project_root)
                         {
                             let branch = if gone_epic_branch_receipt.is_some() {
                                 resolve_close_gate_default_branch(&close_project_root)
@@ -586,18 +586,18 @@ impl CasCore {
                                 )
                             } else if let Some(dispatch) = rejected_review_dispatch.as_deref() {
                                 gate_text::rejected_premerge_review(
-                                    &task.id, dispatch, crate::mcp::tools::core::guidance::supervisor_prefix(),
+                                    &task.id, dispatch, crate::tools::core::guidance::supervisor_prefix(),
                                 )
                             } else {
                                 format!(
                                     "PRE-MERGE APPROVAL MISSING: factory delivery {} has no reusable pre-merge verdict. Close does not dispatch a post-merge verifier. For a historical delivery already integrated, a live registered supervisor audits its ancestry and content, then uses `{}task action=close id={} commit_receipt={} supervisor_override=true reason=\"Reviewed the integrated historical delivery and missing pre-merge approval\"`. This records a recovery decision; it does not create a pre-merge approval. An already-contained worktree_merge cannot supply the missing verdict. Request changes only when a code correction is needed, then review that correction before publication.",
-                                    task.id, crate::mcp::tools::core::guidance::supervisor_prefix(), task.id,
+                                    task.id, crate::tools::core::guidance::supervisor_prefix(), task.id,
                                     task.deliverables.factory_branch_anchor.as_deref().unwrap_or("<integrated-delivery-sha>")
                                 )
                             };
                             return Ok(Self::tool_error(crate::gates::tag("G-70", refusal)));
                         }
-                        let proof_boundary = if crate::mcp::tools::core::task::lifecycle::repository_proof::is_git_worktree(
+                        let proof_boundary = if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(
                                 &proof_worktree,
                             ) {
                                 // cas-5c33: bind the delivered commit identity
@@ -614,7 +614,7 @@ impl CasCore {
                                 } else if let Some((_, anchors)) = peer_lane_proof.as_ref() {
                                     anchors.clone()
                                 } else {
-                                    crate::mcp::tools::core::task::lifecycle::repository_proof::delivered_anchor_commits(
+                                    crate::tools::core::task::lifecycle::repository_proof::delivered_anchor_commits(
                                     &proof_worktree,
                                     // cas-5200/cas-a32c: after a merge the receipt
                                     // and parked anchor are the whole delivery;
@@ -632,7 +632,7 @@ impl CasCore {
                                 let repository_proof = if let Some(reference) = takeover_head.as_deref().or(epic_proof_ref.as_deref())
                                     .or(peer_lane_proof.as_ref().map(|(reference, _)| reference.as_str()))
                                 {
-                                    crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
+                                    crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
                                         &close_project_root, reference, anchor_commits,
                                     )
                                 } else if use_target_branch_proof {
@@ -644,21 +644,21 @@ impl CasCore {
                                         // this target is checked out in a linked
                                         // worktree; bind the target branch tip
                                         // instead of its incidental HEAD (GH #821).
-                                        crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
+                                        crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
                                             &context.repo_root,
                                             &context.target_branch,
                                             anchor_commits,
                                         )
                                     } else {
                                         // GH2240: never the closer's incidental HEAD.
-                                        crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
+                                        crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
                                             &close_project_root,
                                             &resolved_parent_branch,
                                             anchor_commits,
                                         )
                                     }
                                 } else {
-                                    crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_with_anchors(
+                                    crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_with_anchors(
                                         &close_project_root,
                                         &proof_worktree,
                                         anchor_commits,
@@ -682,7 +682,7 @@ impl CasCore {
                                                 delivery_receipt, commit_receipt_window.as_ref(), false,
                                             ).is_ok() && proof_checkout_clean()))
                                     {
-                                        crate::mcp::tools::core::task::lifecycle::repository_proof::pin_repository_proof_to_head(&proof)
+                                        crate::tools::core::task::lifecycle::repository_proof::pin_repository_proof_to_head(&proof)
                                     } else {
                                         Ok(proof)
                                     }
@@ -746,13 +746,13 @@ impl CasCore {
                         // Send verification blocked activity event (for supervisor visibility)
                         // gate[N-18 notice]: Worker verification-blocked activity
                         if let Ok(agent_id) = self.get_agent_id() {
-                            let event = crate::mcp::socket::DaemonEvent::WorkerActivity {
+                            let event = crate::socket::DaemonEvent::WorkerActivity {
                                 session_id: agent_id,
                                 event_type: "worker_verification_blocked".to_string(),
                                 description: format!("Awaiting verification: {}", req.id),
                                 entity_id: Some(req.id.clone()),
                             };
-                            let _ = crate::mcp::socket::send_event(&self.cas_root, &event);
+                            let _ = crate::socket::send_event(&self.cas_root, &event);
                         }
 
                         // A fresh cycle that replaced an approved verdict on
@@ -853,7 +853,7 @@ impl CasCore {
                         if is_factory_worker && !automatic_review {
                             match crate::store::open_prompt_queue_store(&self.cas_root) {
                                 Ok(prompt_queue) => {
-                                    match crate::mcp::tools::core::task::lifecycle::supervisor_push::emit_verification_dispatch_handoff(
+                                    match crate::tools::core::task::lifecycle::supervisor_push::emit_verification_dispatch_handoff(
                                         &self.cas_root,
                                         prompt_queue.as_ref(),
                                         &dispatch.id,
@@ -916,7 +916,7 @@ impl CasCore {
                             // the selection via worker_coordination_tool()).
                             let coord = format!(
                                 "{}coordination",
-                                crate::mcp::tools::core::guidance::caller_prefix()
+                                crate::tools::core::guidance::caller_prefix()
                             );
                             // cas-7998: escape the free-text reason so a
                             // quote/newline can't break the quoted
@@ -971,7 +971,7 @@ impl CasCore {
                             // Codex supervisor, mcp__cas__ for Claude).
                             let sup_ver = format!(
                                 "{}verification",
-                                crate::mcp::tools::core::guidance::supervisor_prefix()
+                                crate::tools::core::guidance::supervisor_prefix()
                             );
                             format!(
                                 "You implemented this task yourself. Review it and record the verdict directly; \
@@ -1001,7 +1001,7 @@ impl CasCore {
                         };
                         let sup_ver = format!(
                             "{}verification",
-                            crate::mcp::tools::core::guidance::supervisor_prefix()
+                            crate::tools::core::guidance::supervisor_prefix()
                         );
                         let supervisor_recovery_hint = format!(
                             "If the bound worker or verifier is unavailable, a registered supervisor can recover without them: {sup_ver} action=add task_id={} dispatch_id={} status=approved summary=\"...\", then the supervisor must retry ordinary task close; never ask the worker to re-close. {}",
@@ -1114,7 +1114,7 @@ impl CasCore {
                                 req.id,
                                 factory = format!(
                                     "{}factory",
-                                    crate::mcp::tools::core::guidance::caller_prefix()
+                                    crate::tools::core::guidance::caller_prefix()
                                 ),
                             ))));
                         }
@@ -1243,7 +1243,7 @@ impl CasCore {
                         work on disk is genuinely disposable.",
                         worker_wt.display(),
                         req.id,
-                        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                        tool_prefix = crate::tools::core::guidance::caller_prefix()
                     ))));
                 }
                 // Tree is not dirty — but "not dirty" is not automatically
@@ -1696,7 +1696,7 @@ impl CasCore {
                 &changed_paths,
                 &task.notes,
                 &task.id,
-                crate::mcp::tools::core::guidance::caller_prefix(),
+                crate::tools::core::guidance::caller_prefix(),
             ) {
                 return Ok(Self::tool_error(crate::gates::tag("G-75", error)));
             }
@@ -2350,7 +2350,7 @@ impl CasCore {
         let _terminal_close_lock = terminal_close_lock(&self.cas_root, &req.id);
         // gate[G-84 close-after-merge integrity]: Final-write compare-and-swap (changed while running)
         let close_refused = |change: &str| {
-            let caller = crate::mcp::tools::core::guidance::caller_prefix();
+            let caller = crate::tools::core::guidance::caller_prefix();
             Self::tool_error(crate::gates::tag("G-84", format!(
                 "CLOSE REFUSED: task {} changed while this close was running ({change}), for example a supervisor proof_scope_fix or request_changes. Nothing was closed and the newer state was kept. Reload it with `{caller}task action=show id={}`, then retry `{caller}task action=close id={}`.",
                 req.id, req.id, req.id
@@ -2434,7 +2434,7 @@ impl CasCore {
         // lifecycle outbox, dependents, leases); the dispatch may answer
         // the caller while it finishes.
         drop(_phase);
-        crate::mcp::tools::service::mutation_receipt::task_disposition_committed(
+        crate::tools::service::mutation_receipt::task_disposition_committed(
             &req.id, &format!("task `{}` closed", req.id),
         );
         crate::fixy::after_task_change(&self.cas_root, &req.id);
@@ -2772,7 +2772,7 @@ impl CasCore {
                             if is_factory_worker && !crate::release_reconcile::active() {
                                 // Send real notification to supervisor via daemon event
                                 if let Ok(agent_id) = self.get_agent_id() {
-                                    let event = crate::mcp::socket::DaemonEvent::WorkerActivity {
+                                    let event = crate::socket::DaemonEvent::WorkerActivity {
                                         session_id: agent_id,
                                         event_type: "epic_subtasks_complete".to_string(),
                                         description: format!(
@@ -2781,7 +2781,7 @@ impl CasCore {
                                         ),
                                         entity_id: Some(parent.id.clone()),
                                     };
-                                    let _ = crate::mcp::socket::send_event(&self.cas_root, &event);
+                                    let _ = crate::socket::send_event(&self.cas_root, &event);
                                 }
 
                                 format!(
@@ -2797,7 +2797,7 @@ impl CasCore {
                                     parent.id,
                                     parent.id,
                                     tool_prefix =
-                                        crate::mcp::tools::core::guidance::caller_prefix()
+                                        crate::tools::core::guidance::caller_prefix()
                                 )
                             }
                         } else {

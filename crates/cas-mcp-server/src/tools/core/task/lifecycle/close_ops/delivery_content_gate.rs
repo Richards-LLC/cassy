@@ -521,7 +521,7 @@ pub(super) fn validated_delivery_content_review(
 pub(super) const DELIVERY_GATE_BUDGET: std::time::Duration = std::time::Duration::from_secs(35);
 
 pub(super) fn delivery_gate_timeout(gate: &'static str, message: String) -> MergeStateGateOutcome {
-    if let Some(receipt) = crate::mcp::tools::service::mutation_receipt::current() {
+    if let Some(receipt) = crate::tools::service::mutation_receipt::current() {
         let _ = receipt.close_gate_timeout.set(gate);
     }
     MergeStateGateOutcome::Unresolved(crate::gates::tag(gate, message))
@@ -538,7 +538,7 @@ pub(super) fn anchored_delivery_content_gate(
     commit_receipt: Option<&str>,
     supervisor_override_reason: Option<&str>,
 ) -> Option<MergeStateGateOutcome> {
-    let _phase = crate::mcp::tools::service::mutation_receipt::phase("G-56");
+    let _phase = crate::tools::service::mutation_receipt::phase("G-56");
     let _scope = epic_measurement::deadline().is_none()
         .then(|| epic_measurement::Scope::new(DELIVERY_GATE_BUDGET));
     let audit = PromotionAudit::new();

@@ -1,16 +1,16 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 const EXTERNAL_BRANCH_CONTAINED_EVENT: &str = "branch_contained_in";
 const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
 const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
 
-pub(in crate::mcp) enum WorkflowSelection {
+pub(crate) enum WorkflowSelection {
     Resolved(u64),
     Unknown,
     Ambiguous(Vec<(u64, String)>),
 }
 
-pub(in crate::mcp) struct ReminderHooks {
+pub(crate) struct ReminderHooks {
     pub filter_string: fn(&serde_json::Value, &[&str]) -> Option<String>,
     pub normalize_target: fn(&str) -> &str,
     pub valid_ci_filter: fn(&serde_json::Value) -> bool,
@@ -243,7 +243,7 @@ impl CasService {
         target: &str,
         owner_id: &str,
     ) -> std::result::Result<(String, String), McpError> {
-        use crate::mcp::tools::service::agent_search_system::message::
+        use crate::tools::service::agent_search_system::message::
             resolve_worker_supervisor_target;
         use crate::store::open_agent_store;
         use cas_types::AgentStatus;
@@ -962,7 +962,7 @@ fn ended_reminder_desc(reminder: &cas_store::Reminder) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::mcp::daemon::FactoryTestHost;
+    use crate::daemon::FactoryTestHost;
 
     fn validate_external_reminder(
         event_type: &str,
@@ -975,7 +975,7 @@ mod tests {
             filter,
             cross_session,
             ttl_secs,
-            &crate::mcp::host::REMINDER_HOOKS,
+            &crate::host::REMINDER_HOOKS,
         )
     }
 
@@ -1016,14 +1016,14 @@ mod tests {
         env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
         let cas_root = temp.path().join(".cas");
         std::fs::create_dir_all(&cas_root).unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+        let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
         let agent = cas_types::Agent::new("ci-owner".into(), "ci-owner".into());
         core.open_agent_store().unwrap().register(&agent).unwrap();
         core.set_agent_id_for_testing(agent.id.clone());
         #[cfg(feature = "mcp-proxy")]
-        let service = crate::mcp::tools::service::CasService::new(core, None);
+        let service = crate::tools::service::CasService::new(core, None);
         #[cfg(not(feature = "mcp-proxy"))]
-        let service = crate::mcp::tools::service::CasService::new(core);
+        let service = crate::tools::service::CasService::new(core);
         let request = |selector: &str| serde_json::from_value(serde_json::json!({
             "action": "remind", "remind_message": "CI completion", "remind_event": "ci_completed",
             "cross_session": true,
@@ -1089,7 +1089,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temporary Cassy root");
         let cas_root = temp.path().join(".cas");
         std::fs::create_dir_all(&cas_root).expect("Cassy root");
-        let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+        let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
         let agents = core.open_agent_store().expect("agent store");
 
         let mut worker = Agent::new("worker-id".into(), "worker-a".into());
@@ -1112,10 +1112,10 @@ mod tests {
 
         core.set_agent_id_for_testing(worker.id.clone());
         #[cfg(feature = "mcp-proxy")]
-        let service = crate::mcp::tools::service::CasService::new(core, None);
+        let service = crate::tools::service::CasService::new(core, None);
         #[cfg(not(feature = "mcp-proxy"))]
-        let service = crate::mcp::tools::service::CasService::new(core);
-        let request: crate::mcp::tools::service::FactoryRequest =
+        let service = crate::tools::service::CasService::new(core);
+        let request: crate::tools::service::FactoryRequest =
             serde_json::from_value(serde_json::json!({
                 "action": "remind",
                 "target": "supervisor",
@@ -1143,7 +1143,7 @@ mod tests {
             "must not target a supervisor from another factory session"
         );
 
-        let explicit_request: crate::mcp::tools::service::FactoryRequest =
+        let explicit_request: crate::tools::service::FactoryRequest =
             serde_json::from_value(serde_json::json!({
                 "action": "remind",
                 "target": supervisor_b.id.clone(),

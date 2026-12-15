@@ -370,7 +370,7 @@ pub(super) fn declared_system_b_merge_target(
     // epic scope rather than a deliberate task lane. The live epic branch
     // must therefore win for merge just as it does for task creation/spawn.
     let target_is_epic_default = epic.is_some_and(|epic| {
-        crate::mcp::tools::core::task::repo_context::default_child_work_target_from_epic(task, epic)
+        crate::tools::core::task::repo_context::default_child_work_target_from_epic(task, epic)
             .is_some()
     });
     if let Some(target) = target.filter(|_| !target_is_epic_default) {
@@ -386,7 +386,7 @@ pub(super) fn declared_system_b_merge_target(
     }
 
     let epic = epic?;
-    if let Some(branch) = crate::mcp::tools::core::task::repo_context::effective_epic_branch(epic)
+    if let Some(branch) = crate::tools::core::task::repo_context::effective_epic_branch(epic)
         .filter(|_| epic.branch.as_deref().is_some_and(|branch| !branch.trim().is_empty()))
     {
         return Some(ResolvedSystemBMergeTarget {
@@ -449,7 +449,7 @@ fn epic_lane_bypassed_by_trunk_target(
             return None;
         }
     }
-    let lane = crate::mcp::tools::core::task::repo_context::effective_epic_branch(epic)?;
+    let lane = crate::tools::core::task::repo_context::effective_epic_branch(epic)?;
     (lane != resolved_branch).then(|| lane.to_string())
 }
 

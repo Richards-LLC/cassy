@@ -1,7 +1,7 @@
 //! Stakeholder-source ownership uses the existing Slack and advisory task claims.
 use crate::cloud::peer_claims::github_source_key;
 use crate::cloud::peer_claims::{Acquire, ClaimKind, PeerBudget, PeerClaims};
-use crate::mcp::CasCore;
+use crate::CasCore;
 use crate::types::AgentRole;
 use rmcp::{ErrorData as McpError, model::ErrorCode};
 

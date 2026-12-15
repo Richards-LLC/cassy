@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 use cas_types::{IssueSeverity, review_issue_blocks_today as blocks_today};
 
 /// Structured task label marking an Open task that was reopened by a rejected
@@ -335,7 +335,7 @@ impl CasCore {
         })?;
 
         if let Some(target) = task.deliverables.work_target.as_ref() {
-            crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+            crate::tools::core::task::repo_context::resolve_repo_context(
                 &self.cas_root,
                 target,
             )
@@ -348,7 +348,7 @@ impl CasCore {
 
         // cas-b269: refuse verification against an already-closed task so
         // stale post-close guidance cannot restart the verify/re-close loop.
-        if crate::mcp::tools::core::task::lifecycle::stale_close_guard::is_terminal_closed(
+        if crate::tools::core::task::lifecycle::stale_close_guard::is_terminal_closed(
             task.status,
         ) {
             // A supervisor may replay its identical exact verdict after Cassy
@@ -388,7 +388,7 @@ impl CasCore {
             return Err(McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(
-                    crate::mcp::tools::core::task::lifecycle::stale_close_guard::verification_on_closed_message(
+                    crate::tools::core::task::lifecycle::stale_close_guard::verification_on_closed_message(
                         &req.task_id,
                     ),
                 ),
@@ -723,7 +723,7 @@ impl CasCore {
         // cas-1145: if an older assignment halt names a task that was never
         // created, clear it durably before applying the normal halt gate.
         let mut cleared_metadata = caller.metadata.clone();
-        match crate::mcp::tools::core::task::lifecycle::stale_close_guard::clear_missing_task_halt(
+        match crate::tools::core::task::lifecycle::stale_close_guard::clear_missing_task_halt(
             &mut cleared_metadata,
             task_store.as_ref(),
         ) {
@@ -747,24 +747,24 @@ impl CasCore {
             ),
         }
         let halt_exempt =
-            crate::mcp::tools::core::task::lifecycle::stale_close_guard::halt_exempt_for_owned_task(
+            crate::tools::core::task::lifecycle::stale_close_guard::halt_exempt_for_owned_task(
                 task.status,
-                crate::mcp::tools::core::task::task_assignee_matches_agent(
+                crate::tools::core::task::task_assignee_matches_agent(
                     agent_store.as_ref(),
                     task.assignee.as_deref(),
                     &caller,
                 ),
             );
-        if crate::mcp::tools::core::task::lifecycle::stale_close_guard::agent_task_work_halted(
+        if crate::tools::core::task::lifecycle::stale_close_guard::agent_task_work_halted(
             &caller.metadata,
         ) && !halt_exempt
         {
             return Err(McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(
-                    crate::mcp::tools::core::task::lifecycle::stale_close_guard::halt_blocks_task_work_message(
+                    crate::tools::core::task::lifecycle::stale_close_guard::halt_blocks_task_work_message(
                         "verification action=add",
-                        crate::mcp::tools::core::task::lifecycle::stale_close_guard::halt_prompt_id(
+                        crate::tools::core::task::lifecycle::stale_close_guard::halt_prompt_id(
                             &caller.metadata,
                         ),
                     ),
@@ -805,7 +805,7 @@ impl CasCore {
         // tree is recorded on the verdict instead of refusing it.
         let mut repository_drift_note: Option<String> = None;
         if let Some(repository) = proof_dispatch.repository.as_ref() {
-            match crate::mcp::tools::core::task::lifecycle::repository_proof::evaluate_repository_proof(
+            match crate::tools::core::task::lifecycle::repository_proof::evaluate_repository_proof(
                 repository,
             ) {
                 Ok(status) => repository_drift_note = status.drift_note(),
@@ -913,7 +913,7 @@ impl CasCore {
                 cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed
             )
             && let Some(verifier) = proof_dispatch.verifier_agent_id.as_deref().filter(|id| *id != caller_id)
-            && agent_store.get(verifier).is_ok_and(|agent| crate::mcp::tools::service::agent_liveness::verifier_is_running(&agent))
+            && agent_store.get(verifier).is_ok_and(|agent| crate::tools::service::agent_liveness::verifier_is_running(&agent))
         {
             let existing = cas_store::get_verification_for_dispatch(&self.cas_root, &requested_dispatch_id)
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
@@ -952,7 +952,7 @@ impl CasCore {
                     // post-commit wake failed. An identical supervisor retry
                     // repairs that wake without recording a second verdict.
                     let hold = if existing.status == VerificationStatus::Rejected {
-                        crate::mcp::tools::core::task::repeat_review::settle(&self.cas_root, &task.id)
+                        crate::tools::core::task::repeat_review::settle(&self.cas_root, &task.id)
                     } else { Ok(None) };
                     let retry_note = if let Err(error) = &hold {
                         format!("\nVerdict recorded; repeat-review action incomplete: {error}. Repair remains held; retry this exact verdict.")
@@ -977,13 +977,13 @@ impl CasCore {
                         if let Some(outcome) = self.close_no_delivery_after_verdict(&req.task_id, &requested_dispatch_id).await? {
                             outcome
                         } else {
-                            match crate::mcp::tools::core::task::lifecycle::supervisor_push::queue_approved_verification_close_recovery(
+                            match crate::tools::core::task::lifecycle::supervisor_push::queue_approved_verification_close_recovery(
                                 &self.cas_root,
                                 &task,
                                 &proof_dispatch,
                             ) {
-                                Ok(crate::mcp::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::Queued) => "; Supervisor close recovery queued for the exact dispatch".to_string(),
-                                Ok(crate::mcp::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::NotQueued(reason)) => format!("; no supervisor recovery queued: {reason}"),
+                                Ok(crate::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::Queued) => "; Supervisor close recovery queued for the exact dispatch".to_string(),
+                                Ok(crate::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::NotQueued(reason)) => format!("; no supervisor recovery queued: {reason}"),
                                 Err(error) => format!("; supervisor recovery notice failed: {error}; the supervisor must retry ordinary task close"),
                             }
                         }
@@ -1005,7 +1005,7 @@ impl CasCore {
                         code: ErrorCode::INVALID_PARAMS,
                         message: Cow::from(crate::gates::tag("G-155", format!(
                             "Supervisor-direct verification rejected: the exact dispatch was already resolved with a different verdict. To change the outcome, record your ruling with {prefix}task action=notes id={task} note_type=decision notes=\"<ruling>\", then {prefix}task action=request_changes id={task} reason=\"<repair>\"; the next review receives the ruling in supervisor_decisions.",
-                            prefix = crate::mcp::tools::core::guidance::caller_prefix(),
+                            prefix = crate::tools::core::guidance::caller_prefix(),
                             task = req.task_id,
                         ))),
                         data: None,
@@ -1351,7 +1351,7 @@ impl CasCore {
                 message: Cow::from(format!("Failed to commit verification transaction: {e}")),
                 data: None,
             })?;
-            crate::mcp::tools::service::mutation_receipt::verification_add_committed(
+            crate::tools::service::mutation_receipt::verification_add_committed(
                 &req.task_id,
                 &verification.id,
             );
@@ -1364,7 +1364,7 @@ impl CasCore {
         }
 
         if !matches!(verification.status, VerificationStatus::SupervisorCall | VerificationStatus::Error) {
-            let _phase = crate::mcp::tools::service::mutation_receipt::phase(
+            let _phase = crate::tools::service::mutation_receipt::phase(
                 "verification_reclaim_targets",
             );
             crate::factory_review_scratch::reclaim_task_targets(&self.cas_root, &req.task_id).await;
@@ -1387,7 +1387,7 @@ impl CasCore {
             &self.cas_root, &task, &proof_dispatch, &verification,
         ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?;
         let repeat_hold = if verification.status == VerificationStatus::Rejected {
-            crate::mcp::tools::core::task::repeat_review::settle(&self.cas_root, &task.id)
+            crate::tools::core::task::repeat_review::settle(&self.cas_root, &task.id)
         } else { Ok(None) };
         let repeat_review_held = !matches!(&repeat_hold, Ok(None));
         let close_retry = if let Err(error) = &repeat_hold {
@@ -1402,14 +1402,14 @@ impl CasCore {
         } else if verification.status == VerificationStatus::Error {
             format!("\nReview infrastructure failed; dispatch {} remains pending. Retry the original review request, or its supervisor can record a verdict on this exact dispatch.", requested_dispatch_id)
         } else if candidate.is_some() {
-            let _phase = crate::mcp::tools::service::mutation_receipt::phase(
+            let _phase = crate::tools::service::mutation_receipt::phase(
                 "verification_continuation",
             );
             self.continue_premerge_after_verdict(&proof_dispatch, verification.status).await.unwrap_or_else(|error| format!("\nVerdict recorded; merge continuation unavailable: {}. Retry this exact verdict or worktree_merge.", error.message))
         } else if verification.status == VerificationStatus::SupervisorCall {
             peer_guidance.clone().map(|guidance| format!("\n{guidance}")).unwrap_or_else(|| format!(
                 "\nSupervisor decision required. Answer on this dispatch: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<answer and final verdict>\". No re-dispatch is needed.",
-                crate::mcp::tools::core::guidance::caller_prefix(),
+                crate::tools::core::guidance::caller_prefix(),
                 req.task_id,
                 requested_dispatch_id,
             ))
@@ -1424,7 +1424,7 @@ impl CasCore {
             } else {
                 // cas-eda0: a delivery Cassy merged green is closed by Cassy now;
                 // the supervisor owns recovery when a gate still holds.
-                use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
+                use crate::tools::core::task::lifecycle::merge_close::CassyMergeClose;
                 let cassy_close = self
                     .close_green_merged_delivery_after_verdict(&req.task_id, Some(&verification.id))
                     .await;
@@ -1438,15 +1438,15 @@ impl CasCore {
                         "\nNo worker close retry was queued: the gate above is the supervisor's to resolve before this merged delivery can close.".to_string()
                     }
                     CassyMergeClose::NotEligible | CassyMergeClose::Held(_) => match task_store.get(&req.task_id) {
-                        Ok(current) => match crate::mcp::tools::core::task::lifecycle::supervisor_push::queue_approved_verification_close_recovery(
+                        Ok(current) => match crate::tools::core::task::lifecycle::supervisor_push::queue_approved_verification_close_recovery(
                             &self.cas_root,
                             &current,
                             &proof_dispatch,
                         ) {
-                            Ok(crate::mcp::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::Queued) => "\nSupervisor close recovery queued for the exact dispatch; no worker retry is permitted.".to_string(),
+                            Ok(crate::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::Queued) => "\nSupervisor close recovery queued for the exact dispatch; no worker retry is permitted.".to_string(),
                             // cas-7fc3 (GH #1388): name the actual reason instead
                             // of claiming no live worker exists.
-                            Ok(crate::mcp::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::NotQueued(reason)) => format!("\nNo supervisor recovery was queued: {reason}. The supervisor owns ordinary task close."),
+                            Ok(crate::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::NotQueued(reason)) => format!("\nNo supervisor recovery was queued: {reason}. The supervisor owns ordinary task close."),
                             Err(error) => format!("\nSupervisor recovery notice failed after the verdict was recorded: {error}. The supervisor must retry ordinary task close; do not ask the worker."),
                         },
                         Err(error) => format!("\nSupervisor recovery could not read the task after the verdict was recorded: {error}. The supervisor must inspect the task and retry ordinary close; do not ask the worker."),
@@ -1705,7 +1705,7 @@ impl CasCore {
             message: Cow::from(format!("Parked verification recovery refused: {message}")),
             data: None,
         };
-        if crate::mcp::tools::core::task::lifecycle::stale_close_guard::agent_task_work_halted(
+        if crate::tools::core::task::lifecycle::stale_close_guard::agent_task_work_halted(
             &caller.metadata,
         ) {
             return Err(refuse("the supervisor's task work is halted".into()));
@@ -1735,7 +1735,7 @@ impl CasCore {
                 .and_then(|anchor| git.resolve_commit(anchor));
             match anchor {
                 Some(anchor) => {
-                    let proof = crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
+                    let proof = crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
                         &repo, &target, vec![anchor.clone()],
                     ).map_err(&refuse)?;
                     if git.is_ancestor(&anchor, &proof.head_commit) {
@@ -1761,7 +1761,7 @@ impl CasCore {
             .work_target
             .as_ref()
             .map(|target| {
-                crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                crate::tools::core::task::repo_context::resolve_repo_context(
                     &self.cas_root,
                     target,
                 )
@@ -1775,7 +1775,7 @@ impl CasCore {
             .ok_or_else(|| refuse("repository root unavailable".into()))?;
         let proof = match contained_proof {
             Some(proof) => proof,
-            None => crate::mcp::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof(
+            None => crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof(
                 root, task, context.as_ref().map(|context| context.target_branch.as_str()),
             ).map_err(&refuse)?,
         };
@@ -1873,7 +1873,7 @@ fn supervisor_verification_retry_matches(
 #[cfg(test)]
 mod lifecycle_friction_tests {
     use super::*;
-    use crate::mcp::CasCore;
+    use crate::CasCore;
     use crate::test_env_guard::TestEnvGuard;
     use cas_types::{Agent, AgentRole, Task, TaskStatus, VerificationProofBoundary};
 
@@ -2258,7 +2258,7 @@ mod lifecycle_friction_tests {
             "exited-verifier".into(), "task-verifier".into(), "review-supervisor".into(),
         );
         child.pid = Some(process.id());
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut child, process.id());
+        crate::daemon::stamp_pid_fingerprint(&mut child, process.id());
         process.wait().unwrap();
         core.open_agent_store().unwrap().register(&child).unwrap();
         let issued = cas_store::issue_verifier_capability(
@@ -2405,7 +2405,7 @@ mod lifecycle_friction_tests {
         blocked.status = TaskStatus::Blocked;
         tasks.update(&blocked).unwrap();
         let result = core
-            .cas_task_request_changes(Parameters(crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
+            .cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest { class_audit: None,
                 id: task.id.clone(),
                 reason: "Fix the rejected delivery while keeping its ownership".into(),
             }))

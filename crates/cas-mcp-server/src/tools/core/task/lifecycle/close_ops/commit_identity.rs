@@ -162,7 +162,7 @@ pub(super) fn include_approved_verification_delivery_commits(
         return;
     };
     if repository.anchor_commits.is_empty()
-        || crate::mcp::tools::core::task::lifecycle::repository_proof::verify_repository_proof(
+        || crate::tools::core::task::lifecycle::repository_proof::verify_repository_proof(
             repository,
         )
         .is_err()

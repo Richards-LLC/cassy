@@ -252,7 +252,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
         if case == "question-sibling" { owner.factory_session = Some("ready-session".into()); }
         let agents = core.open_agent_store().unwrap();
         agents.register(&owner).unwrap();
-        core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+        core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
         let mut task = Task::new("cas-de6d-retry".into(), "Expired verifier retry".into());
         task.depth = cas_types::TaskDepth::Deep;
         task.assignee = Some("worker".into());
@@ -275,7 +275,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
         process.wait().unwrap();
         if matches!(case, "live" | "unreadable" | "mismatch" | "shutdown" | "stale-heartbeat" | "question-sibling") {
             child.pid = Some(std::process::id());
-            crate::mcp::daemon::stamp_pid_fingerprint(&mut child, std::process::id());
+            crate::daemon::stamp_pid_fingerprint(&mut child, std::process::id());
             if case == "mismatch" { child.pid_starttime = Some(child.pid_starttime.expect("readable fixture fingerprint") + 1); }
         }
         if case == "unknown" { child.pid = None; }
@@ -303,7 +303,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
             // GH #2405: the verifier asked its question and exited, so the
             // expired claim holds a supervisor_call, not a verdict.
             let asker = CasCore::with_daemon(root.clone(), None, None);
-            asker.bind_agent_identity(child.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+            asker.bind_agent_identity(child.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
             let request = serde_json::from_value(serde_json::json!({
                 "task_id": task.id, "dispatch_id": dispatch.id,
                 "status": "supervisor_call", "summary": "Is the deferred journey acceptable?",
@@ -328,7 +328,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
             let peer = cas_types::Agent::new_with_role("peer-owner".into(), "peer".into(), cas_types::AgentRole::Supervisor);
             agents.register(&peer).unwrap();
             let retry = CasCore::with_daemon(root.clone(), None, None);
-            retry.bind_agent_identity(peer.id, crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+            retry.bind_agent_identity(peer.id, crate::AgentIdentitySource::ServerInternal).unwrap();
             retry
         } else if case == "question-sibling" {
             // The retry arrives on another live identity of the owner's session.
@@ -338,7 +338,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
             sibling.factory_session = owner.factory_session.clone();
             agents.register(&sibling).unwrap();
             let retry = CasCore::with_daemon(root.clone(), None, None);
-            retry.bind_agent_identity(sibling.id, crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+            retry.bind_agent_identity(sibling.id, crate::AgentIdentitySource::ServerInternal).unwrap();
             retry
         } else if case == "timedout-retired-owner" {
             // GH #2363: the owner's session ended and a claimed local
@@ -351,7 +351,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
             cas_store::SqliteAgentStore::open(&root).unwrap().claim_supervisor_handoffs(&next).unwrap();
             expected_owner = next.id.clone();
             let retry = CasCore::with_daemon(root.clone(), None, None);
-            retry.bind_agent_identity(next.id, crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+            retry.bind_agent_identity(next.id, crate::AgentIdentitySource::ServerInternal).unwrap();
             retry
         } else { core.clone() };
         let before = cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap();
@@ -374,7 +374,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
             // Keep the consumer/store real; inject only a failed OS read
             // while its PID existence probe still observes the live process.
             let observed = automatic::recover_expired_claim_with_probes(&retry_core, &before,
-                crate::mcp::daemon::pid_alive, |_| None).unwrap();
+                crate::daemon::pid_alive, |_| None).unwrap();
             assert_eq!(observed.state, before.state, "unreadable fingerprint must retain the live claim");
         }
         let held = retry_core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train");
@@ -454,7 +454,7 @@ fn production_delivery(file: &str) -> ProductionDelivery {
     let agents = core.open_agent_store().unwrap();
     let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
     agents.register(&owner).unwrap();
-    core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
     let mut worker = cas_types::Agent::new_with_role("worker".into(), "worker".into(), cas_types::AgentRole::Worker);
     worker.metadata.insert("clone_path".into(), checkout.to_string_lossy().into_owned());
     agents.register(&worker).unwrap();
@@ -601,7 +601,7 @@ fn cas_da35c_expired_supervisor_approval_reuses_only_unchanged_candidate() {
             "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
         );
         core.open_agent_store().unwrap().register(&owner).unwrap();
-        core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+        core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
         let mut task = Task::new("cas-da35c-reuse".into(), "Review approval reuse".into());
         task.depth = cas_types::TaskDepth::Deep;
         task.assignee = Some("worker".into());
@@ -645,7 +645,7 @@ fn cas_da35c_expired_supervisor_approval_reuses_only_unchanged_candidate() {
         // old cycle, but merging only the new train changes no reviewed patch.
         run(repo, &["checkout", "-q", "-b", "epic/next"]);
         commit_file(repo, "src/sibling.rs", "sibling train work\n", "successor train");
-        let service = crate::mcp::CasService::new(core.clone(), None);
+        let service = crate::CasService::new(core.clone(), None);
         let correction = serde_json::from_value(serde_json::json!({
             "action":"update", "id":task.id, "proof_scope_fix":true,
             "target_branch":"epic/next", "reason":"carry approved delivery to successor train",
@@ -772,7 +772,7 @@ fn check_main_catch_up(change: &str) {
         "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
     );
     core.open_agent_store().unwrap().register(&owner).unwrap();
-    core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
     let mut task = Task::new("cas-d8cd5-merge-only".into(), "Merge-only re-park".into());
     task.depth = cas_types::TaskDepth::Deep;
     task.assignee = Some("worker".into());
@@ -1088,14 +1088,14 @@ async fn replay_premerge_rejection(transactional: bool) {
         }
         core.open_task_store().unwrap().add(&task).unwrap();
         let decide = |note: &str| core.cas_task_notes(rmcp::handler::server::wrapper::Parameters(
-            crate::mcp::tools::TaskNotesRequest {
+            crate::tools::TaskNotesRequest {
                 id: task.id.clone(), note_type: "decision".into(), note: note.into(), reason: None, supervisor_override: None,
             }
         ));
         // A ruling the reviewer already had does not amend anything afterwards.
         if name == "documentation" { decide("AC3 reads by its outcome").await.unwrap(); }
         if name == "failing_tests" {
-            crate::mcp::tools::core::task::repair_class::record_failing_tests(&root, &task.id, &["ui::list::sorts".into()]);
+            crate::tools::core::task::repair_class::record_failing_tests(&root, &task.id, &["ui::list::sorts".into()]);
         }
         let candidate = core.build_verification_candidate_sync(&task, repo, "factory/w", "main",
             context_digest(&root, &task).unwrap(), None).unwrap();
@@ -1124,14 +1124,14 @@ async fn replay_premerge_rejection(transactional: bool) {
         verdict.issuer_agent_id = Some(owner.id.clone());
         verdict.dispatch_id = Some(dispatch.id.clone());
         verdict.issues = issues.clone();
-        core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::VerificationAddRequest {
+        core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::tools::VerificationAddRequest {
             task_id: task.id.clone(), status: "rejected".into(), summary: "Review findings".into(),
             confidence: Some(1.0), issues: Some(serde_json::to_string(&issues).unwrap()),
             files_reviewed: Some("work.txt".into()), duration_ms: None,
             verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
         })).await.unwrap();
         for _ in 0..2 {
-            assert!(crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_none());
+            assert!(crate::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_none());
             core.continue_premerge_after_verdict(&dispatch, verdict.status).await.unwrap();
         }
         let mut current = core.open_task_store().unwrap().get(&task.id).unwrap();
@@ -1222,7 +1222,7 @@ async fn replay_premerge_rejection(transactional: bool) {
             verdict.id.push_str("-next");
             verdict.dispatch_id = Some(next.id.clone());
             record_supervisor_rejection(&root, &verdict, &next);
-            assert!(crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_some());
+            assert!(crate::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_some());
             assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
             let after = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(200).unwrap();
             assert_eq!(after.iter().filter(|p| p.target == owner_name).count(), worker_prompts.len());
@@ -1338,7 +1338,7 @@ async fn premerge_rejection_notice_carries_findings_cas_381f() {
     verdict.summary = "REJECTED: candidate loses the operator draft".into();
     verdict.dispatch_id = Some(dispatch.id.clone());
     record_supervisor_rejection(&root, &verdict, &dispatch);
-    assert!(crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_none());
+    assert!(crate::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_none());
     core.continue_premerge_after_verdict(&dispatch, verdict.status).await.unwrap();
     let prompts = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
     assert_eq!(prompts.len(), 1);
@@ -2085,7 +2085,7 @@ async fn rejection_of_a_superseded_tip_redispatches_cas_fb3b() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slow_merge_candidate_returns_durable_receipt_and_later_notice_cas_f39e() {
-    use crate::mcp::tools::service::CasService;
+    use crate::tools::service::CasService;
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -2126,7 +2126,7 @@ async fn slow_merge_candidate_returns_durable_receipt_and_later_notice_cas_f39e(
     let build_repo = repo.to_path_buf();
     let (done, finished) = tokio::sync::oneshot::channel();
     let future = async move {
-        crate::mcp::tools::service::mutation_receipt::run_on_blocking_pool(async move {
+        crate::tools::service::mutation_receipt::run_on_blocking_pool(async move {
             let result = worker.prepare_premerge_verification(&task, &build_repo, "factory/w", "main")
                 .map(|_| rmcp::model::CallToolResult::success(vec![]));
             let _ = done.send(());
@@ -2207,7 +2207,7 @@ async fn slow_merge_candidate_returns_durable_receipt_and_later_notice_cas_f39e(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
-    use crate::mcp::tools::service::CasService;
+    use crate::tools::service::CasService;
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -2263,7 +2263,7 @@ async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
 fn candidate_regenerates_dist_like_worktree_merge_cas_e4b9() {
     use std::os::unix::fs::PermissionsExt;
 
-    use crate::mcp::tools::core::workflow_bindings::test_fixtures::TeamsManager;
+    use crate::tools::core::workflow_bindings::test_fixtures::TeamsManager;
 
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();

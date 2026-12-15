@@ -51,7 +51,7 @@ pub(crate) fn platform_risk_implausibility(
         } else {
             String::new()
         },
-        supervisor = crate::mcp::tools::core::guidance::supervisor_prefix(),
+        supervisor = crate::tools::core::guidance::supervisor_prefix(),
     ))
 }
 
@@ -257,7 +257,7 @@ pub(super) fn epic_build_proof_basis(
                 ));
             }
             let read = &candidates[..candidates.len().min(EPIC_CI_READS)];
-            let ci = crate::mcp::tools::core::workflow::epic_tip_ci_proof(read, &default, repo)
+            let ci = crate::tools::core::workflow::epic_tip_ci_proof(read, &default, repo)
                 .map_err(|reason| {
                     // GH #2825: name the SHA and receipt the gate would accept,
                     // and where a recorded proof covers a different SHA, say so.
@@ -624,8 +624,8 @@ pub(super) fn validate_risk_close_proofs_with_base_and_target_and_cache(
         } else {
             ""
         };
-        let caller = crate::mcp::tools::core::guidance::caller_prefix();
-        let supervisor = crate::mcp::tools::core::guidance::supervisor_prefix();
+        let caller = crate::tools::core::guidance::caller_prefix();
+        let supervisor = crate::tools::core::guidance::supervisor_prefix();
         let correction = format!(
             "If platform risk was declared in error, a live registered supervisor may run \
              `{supervisor}task action=update id={id} risk=none proof_scope_fix=true reason=\"correct erroneous platform risk\"` \

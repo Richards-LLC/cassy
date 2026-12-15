@@ -287,7 +287,7 @@ pub(super) fn account_dir_harness(dir: &str) -> Option<cas_mux::SupervisorCli> {
 pub(super) fn worker_spec_from_agent(agent: &cas_types::Agent) -> cas_mux::WorkerSpec {
     if let Some(mut spec) = agent
         .metadata
-        .get(crate::mcp::daemon::WORKER_LAUNCH_SPEC)
+        .get(crate::daemon::WORKER_LAUNCH_SPEC)
         .and_then(|recipe| serde_json::from_str::<cas_mux::WorkerSpec>(recipe).ok())
     {
         spec.name = Some(agent.name.clone());

@@ -48,7 +48,7 @@ fn worker_status_names_artifact_backed_codex_turn_start() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-07-31T20:01:05Z")
         .unwrap()
         .with_timezone(&chrono::Utc);
-    let observed = crate::mcp::tools::service::harness_observation::latest_turn_observations(
+    let observed = crate::tools::service::harness_observation::latest_turn_observations(
         &rollout, cas_mux::SupervisorCli::Codex,
     );
     assert_eq!((now - observed.wake.as_ref().unwrap().at).num_seconds(), 3);
@@ -71,7 +71,7 @@ fn worker_status_reports_artifact_backed_claude_turn_boundaries() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-07-31T20:01:05Z")
         .unwrap()
         .with_timezone(&chrono::Utc);
-    let observed = crate::mcp::tools::service::harness_observation::latest_turn_observations(
+    let observed = crate::tools::service::harness_observation::latest_turn_observations(
         &transcript, cas_mux::SupervisorCli::Claude,
     );
     assert_eq!((now - observed.wake.as_ref().unwrap().at).num_seconds(), 3);

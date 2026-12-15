@@ -166,7 +166,7 @@ fn cas_ced2_server_rows_are_single_line_and_bounded() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn cas_ced2_server_list_caps_running_and_excludes_unverified() {
-    use crate::mcp::{CasCore, CasService};
+    use crate::{CasCore, CasService};
     use rmcp::model::ContentBlock;
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -174,7 +174,7 @@ async fn cas_ced2_server_list_caps_running_and_excludes_unverified() {
     let service = CasService::new(CasCore::with_daemon(root.clone(), None, None), None);
     let pid = std::process::id();
     let starttime =
-        crate::mcp::daemon::read_pid_starttime(pid).expect("current process fingerprint");
+        crate::daemon::read_pid_starttime(pid).expect("current process fingerprint");
     for i in 0..25 {
         let mut server = record(&format!("live-{i}"), true);
         server.pid = pid;

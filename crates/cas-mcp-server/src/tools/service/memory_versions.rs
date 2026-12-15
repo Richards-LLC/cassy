@@ -151,7 +151,7 @@ impl CasService {
         + 'static,
     ) -> Result<T, McpError> {
         let root = self.inner.cas_root.clone();
-        if crate::mcp::qa_sandbox(&root)
+        if crate::qa_sandbox(&root)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
             .is_some()
         {

@@ -12,7 +12,7 @@ use super::CasService;
 use crate::cloud::SyncQueue;
 use crate::config::Config;
 use crate::hybrid_search::DocType;
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 use crate::store::{MarkdownStore, SqliteStore, Store, SyncingEntryStore};
 use crate::types::{BeliefType, Entry, MemoryTier};
 
@@ -423,7 +423,7 @@ async fn versioned_supersession_through_mcp() {
     const RECORDED: &str = "2026-12-13T00:00:00Z";
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    env.remove(crate::mcp::QA_SANDBOX_ENV);
+    env.remove(crate::QA_SANDBOX_ENV);
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);
@@ -670,7 +670,7 @@ fn register_policy_supervisor(service: &CasService) {
     core.open_agent_store().unwrap().register(&agent).unwrap();
     core.bind_agent_identity(
         agent.id,
-        crate::mcp::server::AgentIdentitySource::ServerInternal,
+        crate::server::AgentIdentitySource::ServerInternal,
     )
     .unwrap();
 }
@@ -913,7 +913,7 @@ async fn relayed_hard_rule_approval_accepts_a_verified_reply_to_an_ask() {
         .id();
     let words = "Review prompt changes in pull requests.";
     // The real Commander ingress wraps a reply's stored prompt.
-    let reply = crate::mcp::daemon::FactoryTestHost::enqueue_verified_operator_reply(
+    let reply = crate::daemon::FactoryTestHost::enqueue_verified_operator_reply(
         &cas_dir, "factory-1", "supervisor", words, ask,
     )
     .unwrap()

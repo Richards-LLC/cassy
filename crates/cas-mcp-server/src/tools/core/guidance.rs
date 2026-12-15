@@ -1,6 +1,6 @@
 //! Request-local rendering context for Cassy-authored recovery templates.
 //! This never transforms response text or participates in authorization.
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 
 tokio::task_local! {
     static CALLER_PREFIX: (&'static str, Option<&'static str>);

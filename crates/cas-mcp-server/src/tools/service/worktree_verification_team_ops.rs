@@ -1,4 +1,4 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
     pub(super) async fn worktree_create(
@@ -87,7 +87,7 @@ impl CasService {
         &self,
         req: VerificationRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VerificationAddRequest;
+        use crate::tools::VerificationAddRequest;
         let inner_req = VerificationAddRequest {
             task_id: req.task_id.ok_or_else(|| {
                 Self::error(ErrorCode::INVALID_PARAMS, "task_id required for add")
@@ -111,7 +111,7 @@ impl CasService {
         &self,
         req: VerificationRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VerificationShowRequest;
+        use crate::tools::VerificationShowRequest;
         let id = req
             .id
             .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, "id required for show"))?;
@@ -137,7 +137,7 @@ impl CasService {
         &self,
         req: VerificationRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VerificationListRequest;
+        use crate::tools::VerificationListRequest;
         let inner_req = VerificationListRequest {
             task_id: req.task_id.ok_or_else(|| {
                 Self::error(ErrorCode::INVALID_PARAMS, "task_id required for list")
@@ -153,7 +153,7 @@ impl CasService {
         &self,
         req: VerificationRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::VerificationListRequest;
+        use crate::tools::VerificationListRequest;
         let inner_req = VerificationListRequest {
             task_id: req.task_id.ok_or_else(|| {
                 Self::error(ErrorCode::INVALID_PARAMS, "task_id required for latest")

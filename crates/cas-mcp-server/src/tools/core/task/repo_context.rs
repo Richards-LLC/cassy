@@ -1013,7 +1013,7 @@ pub(crate) fn unanchored_task_start_warning(
          target_repo=<path> target_branch=<branch>` to anchor it and silence this.\n\
          If it is contamination: `cas cloud purge-foreign` (preview first) to drop \
          foreign rows and re-pull.",
-        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+        tool_prefix = crate::tools::core::guidance::caller_prefix()
     )
 }
 
@@ -2530,7 +2530,7 @@ exec "$CAS_TEST_REAL_GIT" "$@"
         guard.set_current_dir(&repo_a);
 
         assert!(
-            crate::mcp::tools::check_unmerged_epic_branches(&repo_b, "cas-epic", "main").is_empty(),
+            crate::tools::check_unmerged_epic_branches(&repo_b, "cas-epic", "main").is_empty(),
             "repo A epic branch noise must not contaminate repo B close"
         );
 
@@ -2552,15 +2552,15 @@ exec "$CAS_TEST_REAL_GIT" "$@"
         );
         git(&repo_b, &["checkout", "-q", "main"]);
         assert_eq!(
-            crate::mcp::tools::check_unmerged_epic_branches(&repo_b, "cas-epic", "main"),
+            crate::tools::check_unmerged_epic_branches(&repo_b, "cas-epic", "main"),
             vec!["cas-epic/real"]
         );
     }
 
     #[test]
     fn wrong_spawn_repo_is_not_used_for_declared_repo_close_gate() {
-        use crate::mcp::tools::TaskCloseRequest;
-        use crate::mcp::tools::core::task::lifecycle::close_ops::{
+        use crate::tools::TaskCloseRequest;
+        use crate::tools::core::task::lifecycle::close_ops::{
             MergeStateGateOutcome, TaskCommitReceiptWindow, count_unmerged_factory_commits,
             run_factory_branch_merge_gate, validate_task_commit_receipt,
         };

@@ -27,7 +27,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 
 fn pinned_repo_context_with_remote(
     dir: &std::path::Path,
-) -> crate::mcp::tools::core::task::repo_context::RepoContext {
+) -> crate::tools::core::task::repo_context::RepoContext {
     git(dir, &["init", "-q", "-b", "main"]);
     git(
         dir,
@@ -39,7 +39,7 @@ fn pinned_repo_context_with_remote(
         "[project]\ncanonical_id = \"cas-src\"\n",
     )
     .unwrap();
-    crate::mcp::tools::core::task::repo_context::resolve_path_context(dir, "main")
+    crate::tools::core::task::repo_context::resolve_path_context(dir, "main")
         .expect("pinned repository context")
 }
 
@@ -48,7 +48,7 @@ fn pre_close_hook_accepts_remote_target_for_project_pinned_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let actual = pinned_repo_context_with_remote(dir.path());
     assert_eq!(actual.repo_selector, "project:cas-src");
-    let expected = crate::mcp::tools::core::task::repo_context::RepoContext {
+    let expected = crate::tools::core::task::repo_context::RepoContext {
         repo_selector: "remote:github.com/pippenz/cas".to_string(),
         repo_root: actual.repo_root.clone(),
         git_common_dir: actual.git_common_dir.clone(),
@@ -63,7 +63,7 @@ fn pre_close_hook_accepts_remote_target_for_project_pinned_checkout() {
 fn pre_close_hook_rejects_a_foreign_remote_target() {
     let dir = tempfile::tempdir().unwrap();
     let actual = pinned_repo_context_with_remote(dir.path());
-    let expected = crate::mcp::tools::core::task::repo_context::RepoContext {
+    let expected = crate::tools::core::task::repo_context::RepoContext {
         repo_selector: "remote:github.com/someone/other".to_string(),
         repo_root: actual.repo_root.clone(),
         git_common_dir: actual.git_common_dir.clone(),

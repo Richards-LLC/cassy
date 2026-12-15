@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 impl CasCore {
     fn parse_csv_env(value: &str) -> Vec<String> {
@@ -182,7 +182,7 @@ impl CasCore {
         // cas-e98e: status token comes from authoritative supervision
         // liveness (heartbeat + OS process), not the raw registry row alone
         // — so process-alive mid-turn workers agree with worker_status.
-        use crate::mcp::tools::service::agent_liveness::{
+        use crate::tools::service::agent_liveness::{
             agent_list_status_label, is_live_factory_worker,
         };
         for agent in agents.iter().take(limit) {
@@ -259,7 +259,7 @@ impl CasCore {
                 .collect();
             if store.mark_stale(&agent.id).is_ok() {
                 marked_stale += 1;
-                let summary = crate::mcp::tools::service::orphan_recovery::recover_worker_vanished(
+                let summary = crate::tools::service::orphan_recovery::recover_worker_vanished(
                     &self.cas_root,
                     store.as_ref(),
                     agent,
@@ -288,7 +288,7 @@ impl CasCore {
 
         if !expired.is_empty() {
             let summaries =
-                crate::mcp::tools::service::orphan_recovery::recover_expired_leases_for_dead_holders(
+                crate::tools::service::orphan_recovery::recover_expired_leases_for_dead_holders(
                     &self.cas_root,
                     store.as_ref(),
                     &expired,

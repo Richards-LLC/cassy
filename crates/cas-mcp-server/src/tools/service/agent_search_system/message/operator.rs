@@ -1,5 +1,5 @@
 use super::{COMMANDER_REPLY_CONTRACT_POINTER, operator_turn_waiting_for_commander};
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 /// Fixed sender namespace the Commander daemon path writes (cas-7f81). The
 /// label after it is what the client sent; identity comes from the stamp.
@@ -452,7 +452,7 @@ impl CasService {
                 )
             })?;
         let reply_id = reply.id();
-        crate::mcp::tools::service::mutation_receipt::message_committed(reply_id);
+        crate::tools::service::mutation_receipt::message_committed(reply_id);
         // cas-2f55: replying to the hub's "saved" message confirms use of
         // a secret the operator chose to delete after use.
         let used = match req.in_reply_to.map(|answered| {

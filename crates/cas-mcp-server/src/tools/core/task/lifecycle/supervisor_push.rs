@@ -20,7 +20,7 @@ use cas_types::{AgentRole, TaskStatus};
 use std::path::Path;
 
 use super::TaskLifecycleGateError;
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 use crate::store::{open_prompt_queue_store, open_supervisor_queue_store};
 
 /// Named lifecycle transitions that must push to the owning supervisor.
@@ -503,7 +503,7 @@ fn owner_route(cas_root: &Path, task: &cas_types::Task) -> Result<OwnerRoute, St
         .collect::<Vec<_>>();
     // A late heartbeat or a same-name successor is not a dead owner: a running
     // harness keeps its unsaved work, so it is woken, never relaunched.
-    let is_live = |agent: &cas_types::Agent| crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live();
+    let is_live = |agent: &cas_types::Agent| crate::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live();
     if named.iter().any(is_live) {
         return Ok(named
             .iter()
@@ -518,7 +518,7 @@ fn owner_route(cas_root: &Path, task: &cas_types::Task) -> Result<OwnerRoute, St
     else {
         return Ok(OwnerRoute::Unreachable);
     };
-    Ok(match crate::mcp::tools::service::factory_ops::resolve_worker_relaunch_spec(&owner) {
+    Ok(match crate::tools::service::factory_ops::resolve_worker_relaunch_spec(&owner) {
         Ok(spec) => OwnerRoute::Relaunch(owner, spec),
         Err(_) => OwnerRoute::Unreachable,
     })
@@ -807,7 +807,7 @@ pub fn lifecycle_push_failure_message(
         kind.as_event_type(),
         coord = format!(
             "{}coordination",
-            crate::mcp::tools::core::guidance::caller_prefix()
+            crate::tools::core::guidance::caller_prefix()
         ),
     )
 }
@@ -1562,7 +1562,7 @@ fn worker_owns_task_reminder(
     now: DateTime<Utc>,
 ) -> bool {
     use cas_store::{ReminderStore, ReminderTriggerType};
-    let Some(worker) = crate::mcp::tools::core::task::resolve_agent_identity(agents, worker) else {
+    let Some(worker) = crate::tools::core::task::resolve_agent_identity(agents, worker) else {
         return false;
     };
     let Ok(reminders) = cas_store::SqliteReminderStore::open(root) else { return false };

@@ -27,10 +27,10 @@ pub(super) fn include_superseded_commits(
     identity: &mut TaskCommitIdentity,
 ) -> Result<(), String> {
     let Some(target) = task.deliverables.work_target.as_ref() else { return Ok(()) };
-    let Ok((primary, _)) = crate::mcp::tools::core::task::repo_context::git_layout(repo) else { return Ok(()) };
+    let Ok((primary, _)) = crate::tools::core::task::repo_context::git_layout(repo) else { return Ok(()) };
     let root = primary.join(".cas");
     if !root.join("cas.db").is_file()
-        || !crate::mcp::tools::core::task::repo_context::repo_answers_to(&primary, &target.repo_selector)
+        || !crate::tools::core::task::repo_context::repo_answers_to(&primary, &target.repo_selector)
     {
         return Ok(());
     }
@@ -41,7 +41,7 @@ pub(super) fn include_superseded_commits(
             &previous.terminal_outcome,
             Some(cas_types::TaskTerminalOutcome::Cancelled { superseded_by: Some(id) }) if id == &task.id
         ) || !previous.deliverables.work_target.as_ref().is_some_and(|target|
-            crate::mcp::tools::core::task::repo_context::repo_answers_to(&primary, &target.repo_selector))
+            crate::tools::core::task::repo_context::repo_answers_to(&primary, &target.repo_selector))
         {
             continue;
         }
@@ -89,10 +89,10 @@ pub(crate) fn include_cycle_anchors(repo: &Path, task: &Task, identity: &mut Tas
         return;
     }
     let Some(target) = task.deliverables.work_target.as_ref() else { return };
-    let Ok((primary, _)) = crate::mcp::tools::core::task::repo_context::git_layout(repo) else { return };
+    let Ok((primary, _)) = crate::tools::core::task::repo_context::git_layout(repo) else { return };
     let root = primary.join(".cas");
     if !root.join("cas.db").is_file()
-        || !crate::mcp::tools::core::task::repo_context::repo_answers_to(&primary, &target.repo_selector)
+        || !crate::tools::core::task::repo_context::repo_answers_to(&primary, &target.repo_selector)
     {
         return;
     }
@@ -126,7 +126,7 @@ pub(super) fn validated_started_delivery(
     // Linked factory checkouts may have no local project pin. The shared
     // primary repository still supplies their identity, as it does at start.
     let repository_matches = |root: &Path| {
-        crate::mcp::tools::core::task::repo_context::repo_answers_to(
+        crate::tools::core::task::repo_context::repo_answers_to(
             root,
             &current_target.repo_selector,
         )
@@ -134,13 +134,13 @@ pub(super) fn validated_started_delivery(
     // Inherited identity proves repository membership, not checkout-local
     // attribution for an unnamed empty checkpoint.
     let checkout_identity_matches = repository_matches(repo)
-        && (!crate::mcp::tools::core::task::repo_context::canonical_selector(
+        && (!crate::tools::core::task::repo_context::canonical_selector(
             &current_target.repo_selector,
         ).starts_with("project:")
             || crate::cloud::canonical_id_from_config_toml(&repo.join(".cas"))
                 .is_some_and(|id| !id.trim().is_empty()));
     if !(checkout_identity_matches
-        || crate::mcp::tools::core::task::repo_context::git_layout(repo)
+        || crate::tools::core::task::repo_context::git_layout(repo)
             .is_ok_and(|(primary, _)| repository_matches(&primary)))
     {
         return Ok(None);
@@ -350,7 +350,7 @@ pub(super) fn recover_stale_start_for_integrated_receipt(
     });
     if target != &start.work_target
         || task.assignee.as_deref() != Some(start.assignee.as_str())
-        || !crate::mcp::tools::core::task::repo_context::repo_answers_to(repo, &target.repo_selector)
+        || !crate::tools::core::task::repo_context::repo_answers_to(repo, &target.repo_selector)
         || !is_safe_git_refname(&start.branch)
         || !matches!(start.base_sha.len(), 40 | 64)
         || !start.base_sha.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -677,7 +677,7 @@ pub(crate) fn gated_prior_target_refs(repo: &Path, target: &str, task: &Task) ->
     if candidates.is_empty() {
         return Vec::new();
     }
-    let Ok((primary, _)) = crate::mcp::tools::core::task::repo_context::git_layout(repo) else { return Vec::new() };
+    let Ok((primary, _)) = crate::tools::core::task::repo_context::git_layout(repo) else { return Vec::new() };
     let root = primary.join(".cas");
     if !root.join("cas.db").is_file() {
         return Vec::new();
@@ -730,7 +730,7 @@ pub(crate) fn published_trunk_for_gone_target(repo: &Path, target: &str, proof: 
 /// the local trunk in a repository without that remote ref. None when the
 /// trunk is the target itself or unresolvable.
 pub(crate) fn released_trunk_ref(repo: &Path, target: &str) -> Option<String> {
-    let trunk = crate::mcp::tools::core::task::repo_context::resolve_default_branch(repo).ok()?;
+    let trunk = crate::tools::core::task::repo_context::resolve_default_branch(repo).ok()?;
     let target = target.strip_prefix("origin/").unwrap_or(target);
     if trunk == target || !is_safe_git_refname(&trunk) {
         return None;

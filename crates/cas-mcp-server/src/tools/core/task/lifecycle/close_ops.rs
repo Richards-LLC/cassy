@@ -1,5 +1,5 @@
 use crate::delivery_identity::{ContentBoundary, DeliveryIdentity};
-use crate::mcp::tools::core::task::audit;
+use crate::tools::core::task::audit;
 pub(crate) mod gate_text;
 mod loaded_proof;
 mod registry_upkeep;
@@ -8,7 +8,7 @@ mod fast_lane_gate;
 mod proof_claims;
 pub(crate) mod gate_preflight;
 pub(crate) use gate_preflight::is_merge_handoff;
-use crate::mcp::tools::core::task::close_refusal;
+use crate::tools::core::task::close_refusal;
 #[cfg(test)]
 mod loaded_proof_tests;
 pub(crate) mod task_attribution;
@@ -66,7 +66,7 @@ use crate::harness_policy::{
     is_supervisor_from_env, supervisor_harness_from_env,
     verification_policy, worker_harness_from_env,
 };
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 use cas_types::TaskRisk;
 mod close_context;
 use close_context::{
@@ -337,7 +337,7 @@ mod close_verify_and_commit;
 struct CloseAfterParkChecks<'a> {
     req: TaskCloseRequest,
     inline_external_ref: Option<String>,
-    phase: crate::mcp::tools::service::mutation_receipt::Phase,
+    phase: crate::tools::service::mutation_receipt::Phase,
     caller_task: String,
     task_store: &'a std::sync::Arc<dyn cas_store::TaskStore>,
     task: Task,
@@ -359,7 +359,7 @@ struct CloseAfterParkChecks<'a> {
     published_delivery: Option<close_context::PublishedDeliveryProof>,
     parent_epic: Option<Task>,
     close_project_root: std::path::PathBuf,
-    declared_repo_context: Option<crate::mcp::tools::core::task::repo_context::RepoContext>,
+    declared_repo_context: Option<crate::tools::core::task::repo_context::RepoContext>,
     close_repo_verified: bool,
     resolved_parent_branch: String,
     worker_worktree_path: Option<std::path::PathBuf>,
@@ -573,7 +573,7 @@ impl CasCore {
         if let Some(message) = req
             .reason
             .as_deref()
-            .and_then(crate::mcp::tools::core::task::caller_note_marker_rejection)
+            .and_then(crate::tools::core::task::caller_note_marker_rejection)
         {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, message));
         }
@@ -645,7 +645,7 @@ impl CasCore {
                      invalidated before fresh review scope). To change status \
                      directly, use: `{}task action=update id={} status=open`.",
                     task.status,
-                    crate::mcp::tools::core::guidance::caller_prefix(),
+                    crate::tools::core::guidance::caller_prefix(),
                     req.id
                 ),
             ));

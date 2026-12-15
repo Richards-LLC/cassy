@@ -707,7 +707,7 @@ fn epic_close_still_prints_the_merge_command_for_genuinely_absent_work() {
                 "genuine unmerged work must still be mergeable: {message}"
             );
             assert!(
-                message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff),
+                message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff),
                 "headline must stay actionable when merging is correct: {message}"
             );
         }
@@ -763,7 +763,7 @@ fn epic_close_rejects_when_any_child_factory_unmerged() {
     let out = run_epic_close_merge_gate(&task, &req, "main", dir.path(), &subtasks);
     match out {
         EpicCloseGateOutcome::Reject(msg) => {
-            assert!(msg.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
+            assert!(msg.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
             assert!(msg.contains("cas-754b-test"), "missing epic id: {msg}");
             assert!(msg.contains("cas-c2"), "missing offending child id: {msg}");
             assert!(msg.contains("factory/bravo"), "missing branch: {msg}");
@@ -1468,7 +1468,7 @@ fn epic_close_rejects_genuinely_unmerged_child_anchor() {
 
     match run_epic_close_merge_gate(&task, &req, "main", p, &[child]) {
         EpicCloseGateOutcome::Reject(msg) => {
-            assert!(msg.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing hard block: {msg}");
+            assert!(msg.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing hard block: {msg}");
             assert!(msg.contains("cas-unmerged"), "missing child id: {msg}");
             assert!(
                 msg.contains("factory/worker"),

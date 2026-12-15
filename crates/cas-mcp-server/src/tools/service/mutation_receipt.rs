@@ -62,7 +62,7 @@ where
     // body began. Boxed, each layer moves a pointer.
     let future = Box::pin(future);
     let receipt = current();
-    let caller = crate::mcp::tools::core::guidance::current_caller_context();
+    let caller = crate::tools::core::guidance::current_caller_context();
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         #[cfg(test)]
@@ -71,7 +71,7 @@ where
             let future = async move {
                 match caller {
                     Some((prefix, supervisor)) => {
-                        crate::mcp::tools::core::guidance::with_caller_prefix(
+                        crate::tools::core::guidance::with_caller_prefix(
                             prefix, supervisor, future,
                         )
                         .await
@@ -365,7 +365,7 @@ mod tests {
     /// close renders guidance for the process's own harness.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn blocking_pool_keeps_caller_guidance_context_cas_0081d() {
-        use crate::mcp::tools::core::guidance;
+        use crate::tools::core::guidance;
         let seen = guidance::with_caller_prefix("mcp__cs__", Some("mcp__cas__"), async {
             run_on_blocking_pool(async {
                 (

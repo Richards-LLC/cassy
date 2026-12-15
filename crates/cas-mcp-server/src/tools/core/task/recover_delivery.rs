@@ -1,6 +1,6 @@
 //! Audited recovery of integrated delivery identity before independent QA.
 use super::lifecycle::close_ops;
-use crate::mcp::CasCore;
+use crate::CasCore;
 use cas_types::TaskType;
 use rmcp::{
     ErrorData as McpError,

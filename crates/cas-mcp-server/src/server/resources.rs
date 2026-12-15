@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{ErrorCode, Resource};
 
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 use crate::types::{RuleStatus, SkillStatus};
 
 /// A plain-text `cas://` resource listing entry.

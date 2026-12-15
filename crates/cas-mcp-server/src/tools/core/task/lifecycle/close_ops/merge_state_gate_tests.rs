@@ -28,7 +28,7 @@ use tempfile::TempDir;
 // and its prior review cycle must not supply integration evidence.
 #[tokio::test]
 async fn retargeted_remote_only_epic_parks_unmerged_delivery_cas_1cc7() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use cas_store::TaskStore;
     use cas_types::{Agent, AgentRole, WorkTarget};
 
@@ -148,7 +148,7 @@ async fn retargeted_remote_only_epic_parks_unmerged_delivery_cas_1cc7() {
         "{response:?}"
     );
     assert_eq!(response.is_error, Some(true));
-    assert!(response.content.iter().any(|content| matches!(content, rmcp::model::ContentBlock::Text(text) if text.text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff))));
+    assert!(response.content.iter().any(|content| matches!(content, rmcp::model::ContentBlock::Text(text) if text.text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff))));
     let message = format!("{response:?}");
     assert!(
         message.contains("epic/current-cas-new-parent")
@@ -308,7 +308,7 @@ fn base_req(id: &str) -> TaskCloseRequest {
 /// advertised alternative, so guidance cannot offer an unusable escape.
 #[tokio::test]
 async fn epic_timeout_recovery_commands_execute_cas_bf13() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use cas_types::{Agent, AgentRole, VerificationProofBoundary};
 
     let mut env = TestEnvGuard::temp_home();

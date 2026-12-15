@@ -5,8 +5,8 @@
 //! worker. The replacement must be able to start it; this guards against the
 //! former AwaitingMerge-only restart gate reappearing after the task has been
 //! reopened and reassigned.
-use crate::mcp::server::CasCore;
-use crate::mcp::tools::types::TaskStartRequest;
+use crate::server::CasCore;
+use crate::tools::types::TaskStartRequest;
 use crate::store::AgentStore;
 use crate::types::{Agent, AgentRole, AgentType, EventEntityType, Task, TaskStatus};
 use cas_store::{

@@ -49,7 +49,7 @@ impl CasCore {
             let _ancestry = ancestry.enter();
             std::future::Future::poll(close.as_mut(), cx)
         }).await;
-        if let Err(error) = crate::mcp::tools::core::task::close_refusal::record(&self.cas_root, &id, &result) {
+        if let Err(error) = crate::tools::core::task::close_refusal::record(&self.cas_root, &id, &result) {
             tracing::warn!(task_id = %id, %error, "could not record latest close outcome for progress watchdog");
         }
         #[cfg(test)]
@@ -96,12 +96,12 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         #[cfg(test)]
         crate::async_runtime::stack_probe::mark("close_body");
-        let _phase = crate::mcp::tools::service::mutation_receipt::phase("close_gates");
+        let _phase = crate::tools::service::mutation_receipt::phase("close_gates");
         let caller_task = format!("{}task", self.guidance_prefix());
         if let Some(message) = [req.reason.as_deref(), req.stranded_branch_override.as_deref()]
             .into_iter()
             .flatten()
-            .find_map(crate::mcp::tools::core::task::caller_note_marker_rejection)
+            .find_map(crate::tools::core::task::caller_note_marker_rejection)
         {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, message));
         }
@@ -126,7 +126,7 @@ impl CasCore {
                 "CHECKPOINT IN FLIGHT: Cassy asked you to checkpoint {id}, and a close would park partial work as awaiting_merge. \
                  Commit, push, write HANDOFF.md, then send `{prefix}coordination action=message target=supervisor kind=respawn task_id={id} summary=Checkpoint message=<return contract>`. \
                  The replacement worker continues this task and closes it when done.",
-                id = task.id, prefix = crate::mcp::tools::core::guidance::caller_prefix(),
+                id = task.id, prefix = crate::tools::core::guidance::caller_prefix(),
             ))));
         }
 
@@ -198,7 +198,7 @@ impl CasCore {
                     "Cannot close task {}: blocking dependencies are still open: {}. Close those blocker tasks first, \
                      or remove an incorrect `blocks` dependency with `{}task action=dep_remove id={} to_id=<blocker-id> dep_type=blocks`. \
                      A blocker whose delivery is already on its target no longer holds a close; these have none there.",
-                    req.id, held.join(", "), crate::mcp::tools::core::guidance::caller_prefix(), req.id
+                    req.id, held.join(", "), crate::tools::core::guidance::caller_prefix(), req.id
                 ))));
             }
         }
@@ -555,8 +555,8 @@ impl CasCore {
                                 waited_mins: None,
                                 recovery_action: None,
                             },
-                            crate::mcp::tools::core::guidance::supervisor_prefix(),
-                            crate::mcp::tools::core::guidance::caller_prefix(),
+                            crate::tools::core::guidance::supervisor_prefix(),
+                            crate::tools::core::guidance::caller_prefix(),
                             crate::harness_policy::is_worker_from_env(),
                         )))));
                     }
@@ -566,7 +566,7 @@ impl CasCore {
                     // forever. Retire it here and fall through to mint a
                     // fresh cycle bound to the current state.
                     if let Some(repository) = dispatch.repository.as_ref()
-                        && let Err(drift) = crate::mcp::tools::core::task::lifecycle::repository_proof::verify_repository_proof(
+                        && let Err(drift) = crate::tools::core::task::lifecycle::repository_proof::verify_repository_proof(
                             repository,
                         )
                     {
@@ -604,7 +604,7 @@ impl CasCore {
                         {
                             return Ok(Self::tool_error(gate_preflight::refusal_reply(gate_refusals, message.to_string())));
                         }
-                        let sup_ver = format!("{}verification", crate::mcp::tools::core::guidance::supervisor_prefix());
+                        let sup_ver = format!("{}verification", crate::tools::core::guidance::supervisor_prefix());
                         let bound_head = dispatch
                             .repository
                             .as_ref()
@@ -628,8 +628,8 @@ impl CasCore {
                             waited_mins: None,
                             recovery_action: None,
                         },
-                        crate::mcp::tools::core::guidance::supervisor_prefix(),
-                        crate::mcp::tools::core::guidance::caller_prefix(),
+                        crate::tools::core::guidance::supervisor_prefix(),
+                        crate::tools::core::guidance::caller_prefix(),
                         crate::harness_policy::is_worker_from_env(),
                     )))));
                 }
@@ -699,7 +699,7 @@ impl CasCore {
                                 super::super::stale_close_guard::halt_blocks_task_work_message(
                                     &format!(
                                         "{}task action=close",
-                                        crate::mcp::tools::core::guidance::caller_prefix()
+                                        crate::tools::core::guidance::caller_prefix()
                                     ),
                                     super::super::stale_close_guard::halt_prompt_id(&agent.metadata),
                                 ),
@@ -811,7 +811,7 @@ impl CasCore {
         // supervisor-selected task target.
         let mut declared_repo_context = match close_work_target.as_ref() {
             Some(target) => {
-                match crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                match crate::tools::core::task::repo_context::resolve_repo_context(
                     &self.cas_root,
                     target,
                 ) {
@@ -1181,7 +1181,7 @@ impl CasCore {
                 data: None,
             })?;
             recovered_epic = declared_repo_context.as_ref().and_then(|_| {
-                crate::mcp::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
+                crate::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
                     &self.cas_root, &close_project_root, &task, &mut subtasks,
                 )
             });
@@ -1230,7 +1230,7 @@ impl CasCore {
                     target_branch,
                     target_branch,
                     req.id,
-                    tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                    tool_prefix = crate::tools::core::guidance::caller_prefix()
                 ))))));
             }
 
@@ -2096,7 +2096,7 @@ impl CasCore {
                         && !cas_store::has_active_verification_dispatch(&self.cas_root, &task.id)
                             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
                     {
-                        let prefix = crate::mcp::tools::core::guidance::caller_prefix();
+                        let prefix = crate::tools::core::guidance::caller_prefix();
                         let command = format!("{prefix}factory action=worktree_merge id={branch} task_id={}", task.id);
                         return Ok(close_refusal::gate(
                             "worktree_merge_required",
@@ -2177,7 +2177,7 @@ impl CasCore {
                             && anchor.as_deref().zip(parked.deliverables.factory_branch_anchor.as_deref())
                                 .is_some_and(|(tip, recorded)| tip == recorded)
                         {
-                            crate::mcp::tools::service::mutation_receipt::task_disposition_committed(
+                            crate::tools::service::mutation_receipt::task_disposition_committed(
                                 &task.id,
                                 &format!("task `{}` parked awaiting_merge on {} at {}", task.id,
                                     parked.deliverables.parked_branch.as_deref().unwrap_or("recorded delivery branch"),
@@ -2276,7 +2276,7 @@ impl CasCore {
             && let Some(epic) = parent_epic.as_ref()
             && !epic.is_terminal()
             && let (Some(epic_branch), Some(target)) = (
-                crate::mcp::tools::core::task::repo_context::effective_epic_branch(epic),
+                crate::tools::core::task::repo_context::effective_epic_branch(epic),
                 epic.deliverables.work_target.as_ref(),
             )
         {

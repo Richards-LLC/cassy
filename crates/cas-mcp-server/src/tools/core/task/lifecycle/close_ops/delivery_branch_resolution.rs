@@ -632,7 +632,7 @@ pub(crate) fn resolve_close_delivery_branch(
         }
     }
     let task_branch = crate::factory_isolation::worker_task_branch(assignee, &task.id);
-    let caller = crate::mcp::tools::core::guidance::caller_prefix();
+    let caller = crate::tools::core::guidance::caller_prefix();
     // GH #2357: H-40 admits a lane push only when the local and remote
     // names match, so name the per-task branch locally before publishing it.
     let [name, push] = crate::worktree::GitOperations::git_remedies([
@@ -702,7 +702,7 @@ pub(super) fn no_delivery_source_is_empty_or_sibling_only(repo: &std::path::Path
         || task.deliverables.work_target.as_ref() != Some(&start.work_target)
         || !identity.known_commits.is_empty()
         || !is_safe_git_refname(&start.branch)
-        || !crate::mcp::tools::core::task::repo_context::repo_answers_to(repo, &start.work_target.repo_selector)
+        || !crate::tools::core::task::repo_context::repo_answers_to(repo, &start.work_target.repo_selector)
     {
         return false;
     }
@@ -911,7 +911,7 @@ pub(super) fn measure_no_delivery(
         let start = source.filter(|start| supervisor_source_recovery
             && delivery.work_target.as_ref().is_some_and(|target|
                 target.repo_selector == start.work_target.repo_selector)
-            && crate::mcp::tools::core::task::repo_context::repo_answers_to(
+            && crate::tools::core::task::repo_context::repo_answers_to(
                 repo, &start.work_target.repo_selector)
             && is_safe_git_refname(&start.branch)
             && matches!(start.base_sha.len(), 40 | 64)

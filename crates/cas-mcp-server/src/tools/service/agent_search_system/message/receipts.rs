@@ -2,10 +2,10 @@ use super::{
     recipient_receipt_narrative, recipient_transport_warning, recipient_verdict,
     wake_attempt_narrative,
 };
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn message_status_query(
+    pub(in crate::tools::service) async fn message_status_query(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -21,9 +21,9 @@ impl CasService {
         // reconciled by its continuation id, never by resending it.
         if req.notification_id.is_none()
             && let Some(id) = req.id.as_deref().map(str::trim)
-                .filter(|id| id.starts_with(crate::mcp::tools::service::server_handler::SEND_CONTINUATION_PREFIX))
+                .filter(|id| id.starts_with(crate::tools::service::server_handler::SEND_CONTINUATION_PREFIX))
         {
-            return crate::mcp::tools::service::server_handler::send_continuation_status(&self.inner.cas_root, id)
+            return crate::tools::service::server_handler::send_continuation_status(&self.inner.cas_root, id)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error));
         }
         let notification_id = match req.notification_id {
@@ -367,20 +367,20 @@ pub(super) fn enrich_report_from_harness_artifact(
     }) else {
         return;
     };
-    let cli = crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&agent);
+    let cli = crate::tools::service::factory_ops::worker_cli_from_agent(&agent);
     if cli == cas_mux::SupervisorCli::OpenCode {
         let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
         let now_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        let Some(observation) = crate::mcp::tools::service::opencode_liveness::observe(
+        let Some(observation) = crate::tools::service::opencode_liveness::observe(
             cas_root,
             session_id,
             now_ms,
-            crate::mcp::tools::service::agent_liveness::agent_process_is_alive(&agent),
+            crate::tools::service::agent_liveness::agent_process_is_alive(&agent),
         ) else {
             return;
         };
         let Some(mapped_session) =
-            crate::mcp::tools::service::opencode_liveness::mapped_session_id(&observation)
+            crate::tools::service::opencode_liveness::mapped_session_id(&observation)
         else {
             return;
         };
@@ -416,11 +416,11 @@ pub(super) fn enrich_report_from_harness_artifact(
         return;
     }
     let Some(path) =
-        crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(cas_root, &agent)
+        crate::tools::service::factory_ops::worker_transcript_path_for_agent(cas_root, &agent)
     else {
         return;
     };
-    let observations = crate::mcp::tools::service::harness_observation::observations_after_delivery(
+    let observations = crate::tools::service::harness_observation::observations_after_delivery(
         &path,
         cli,
         delivered_at,

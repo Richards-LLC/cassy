@@ -573,7 +573,7 @@ async fn platform_risk_without_title_prefix_warns_on_create_and_update_gh_2314()
     ] {
         let mut fields = fields;
         fields["id"] = serde_json::json!(id);
-        let request: crate::mcp::tools::types::TaskUpdateRequest = serde_json::from_value(fields).unwrap();
+        let request: crate::tools::types::TaskUpdateRequest = serde_json::from_value(fields).unwrap();
         let updated = text(core.cas_task_update(Parameters(request)).await.unwrap());
         assert_eq!(updated.contains(&warning), warns, "{updated}");
     }
@@ -745,7 +745,7 @@ async fn create_supervisor_assignee_skips_worker_staleness_cas_9197() {
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(root.join("config.toml"),
         "[project]\ncanonical_id=\"github.com/acme/fixture\"\n[factory]\nwarn_stale_assignment=true\nblock_stale_assignment=true\nstale_threshold_commits=1\n").unwrap();
-    assert_eq!(crate::mcp::tools::count_unheld_behind(repo, "epic/fixture"), Some(1));
+    assert_eq!(crate::tools::count_unheld_behind(repo, "epic/fixture"), Some(1));
     let core = CasCore::with_daemon(root.clone(), None, None);
     let agents = core.open_agent_store().unwrap();
     let caller = Agent::new_with_role("caller-id".into(), "filing-worker".into(), AgentRole::Worker);
@@ -1459,7 +1459,7 @@ async fn epic_create_adopts_an_explicit_epic_target_as_its_lane_gh_1216() {
         "the child inherits the adopted lane"
     );
     assert_eq!(
-        crate::mcp::tools::core::task::repo_context::inherited_work_target_from_epic(&epic)
+        crate::tools::core::task::repo_context::inherited_work_target_from_epic(&epic)
             .map(|target| target.target_branch)
             .as_deref(),
         Some("epic/violet-log-hygiene"),
@@ -1469,7 +1469,7 @@ async fn epic_create_adopts_an_explicit_epic_target_as_its_lane_gh_1216() {
 
 #[tokio::test]
 async fn removed_epic_worktree_recovers_recorded_delivery_lane_g10() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use cas_types::{Agent, AgentRole, EpicBranchOrigin, WorkTarget};
     use super::super::repo_context;
 
@@ -1932,10 +1932,10 @@ async fn stakeholder_source_create_names_the_slack_claim_owner_cas_12c1() {
                     req.external_ref = Some(source.into());
                     core.cas_task_create(Parameters(req)).await
                 }
-                "assign" => core.cas_task_update(Parameters(serde_json::from_value::<crate::mcp::tools::TaskUpdateRequest>(serde_json::json!({"id":synced.id,"assignee":"new-worker"})).unwrap())).await,
+                "assign" => core.cas_task_update(Parameters(serde_json::from_value::<crate::tools::TaskUpdateRequest>(serde_json::json!({"id":synced.id,"assignee":"new-worker"})).unwrap())).await,
                 "start" => core.cas_task_start(Parameters(IdRequest { id: synced.id.clone() })).await,
-                "claim" => core.cas_task_claim(Parameters(crate::mcp::tools::TaskClaimRequest {task_id:synced.id.clone(),duration_secs:600,reason:None})).await,
-                _ => core.cas_task_transfer(Parameters(serde_json::from_value::<crate::mcp::tools::TaskTransferRequest>(serde_json::json!({"task_id":synced.id,"to_agent":"new-worker"})).unwrap())).await,
+                "claim" => core.cas_task_claim(Parameters(crate::tools::TaskClaimRequest {task_id:synced.id.clone(),duration_secs:600,reason:None})).await,
+                _ => core.cas_task_transfer(Parameters(serde_json::from_value::<crate::tools::TaskTransferRequest>(serde_json::json!({"task_id":synced.id,"to_agent":"new-worker"})).unwrap())).await,
             };
             let response = result.map(text).unwrap_or_else(|error| error.message.to_string());
             assert!(response.contains(&owner), "{role}/{entry}: {response}");

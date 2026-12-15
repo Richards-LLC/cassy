@@ -278,13 +278,13 @@ pub(super) fn no_code_close_proof<'a>(
     let proof_reference = external_ref.map(str::trim).filter(|value| !value.is_empty()).ok_or_else(|| {
         crate::gates::tag("G-32", format!(
             "⚠️ NO-CODE PROOF REQUIRED\n\nTask {task_id} declares execution_note=no-code, but no external_ref was supplied inline or persisted on the task. Retry close with `{caller}task action=close id={task_id} execution_note=no-code external_ref=<portable-reference>` so the paired metadata is validated before verification dispatch.",
-            caller = crate::mcp::tools::core::guidance::caller_prefix(),
+            caller = crate::tools::core::guidance::caller_prefix(),
         ))
     })?;
     if let Some(reason) = delivery_audit_text_rejection(proof_reference) {
         return Err(crate::gates::tag("G-32", format!(
             "⚠️ NO-CODE PROOF REQUIRED\n\nTask {task_id} declares execution_note=no-code, but the supplied external_ref {reason}. Retry with `{caller}task action=close id={task_id} execution_note=no-code external_ref=<portable-reference>` so the paired metadata is validated before verification dispatch.",
-            caller = crate::mcp::tools::core::guidance::caller_prefix(),
+            caller = crate::tools::core::guidance::caller_prefix(),
         )));
     }
     if has_reviewable_code {
@@ -329,12 +329,12 @@ pub(super) fn prepare_no_code_close_metadata(
 ) -> Result<(), String> {
     let validated_inline = match inline_execution_note {
         Some(raw) => {
-            let validated = crate::mcp::tools::types::validate_execution_note(Some(raw))
+            let validated = crate::tools::types::validate_execution_note(Some(raw))
                 .map_err(|message| crate::gates::tag("G-32", message))?;
             if validated.as_deref() != Some("no-code") {
                 return Err(crate::gates::tag("G-32", format!(
                     "INLINE EXECUTION NOTE REJECTED: task close accepts only execution_note=no-code, paired with a portable external_ref. Record other execution methodologies with `{}task action=update id={} execution_note=<methodology>` before requesting verification.",
-                    crate::mcp::tools::core::guidance::caller_prefix(),
+                    crate::tools::core::guidance::caller_prefix(),
                     task.id,
                 )));
             }
@@ -503,7 +503,7 @@ pub(super) fn published_delivery_proof(
     {
         return None;
     }
-    let branch = crate::mcp::tools::core::task::repo_context::resolve_default_branch(&repo).ok()?;
+    let branch = crate::tools::core::task::repo_context::resolve_default_branch(&repo).ok()?;
     let target = format!("refs/remotes/origin/{branch}");
     let target_sha = crate::qa_batch::commit(&repo, &target)?;
     if !git_commit_is_ancestor(&repo, &anchor, &target_sha) { return None; }

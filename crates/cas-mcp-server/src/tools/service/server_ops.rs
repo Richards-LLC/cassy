@@ -5,8 +5,8 @@
 //! the MCP surface over it, and the operator-facing rendering that answers
 //! "what is listening and who started it" without `ps`/`lsof` archaeology.
 
-use crate::mcp::tools::service::imports::*;
-use crate::mcp::tools::{Application, HostValue};
+use crate::tools::service::imports::*;
+use crate::tools::{Application, HostValue};
 use std::{io, path::Path};
 
 /// Lifecycle state of a registry entry. `Running` is a claim about the last

@@ -2020,7 +2020,7 @@ fn declared_merge_target_moves_duplicate_child_default_to_live_epic_lane_cas_d22
 #[tokio::test]
 async fn explicit_epic_child_target_survives_lifecycle_cas_e721() {
     use cas_store::{AgentStore, TaskStore};
-    use crate::mcp::tools::core::task::repo_context::effective_task_work_target;
+    use crate::tools::core::task::repo_context::effective_task_work_target;
     use rmcp::handler::server::wrapper::Parameters;
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -2043,16 +2043,16 @@ async fn explicit_epic_child_target_survives_lifecycle_cas_e721() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = \"merge-e721\"\n").unwrap();
     crate::store::known_repos::ensure_host_schema().unwrap();
-    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::CasCore::with_daemon(root.clone(), None, None);
     let tasks = core.open_task_store().unwrap();
     let agents = core.open_agent_store().unwrap();
     let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
     agents.register(&owner).unwrap();
-    core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
     let executor = cas_types::Agent::new("executor".into(), "executor".into());
     agents.register(&executor).unwrap();
-    let executor_core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-    executor_core.bind_agent_identity(executor.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    let executor_core = crate::CasCore::with_daemon(root.clone(), None, None);
+    executor_core.bind_agent_identity(executor.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
     let target = |branch: &str| cas_types::WorkTarget { repo_selector: "project:merge-e721".into(), target_branch: branch.into() };
     let mut epic = cas_types::Task::new("cas-e721-epic".into(), "epic".into());
     epic.task_type = cas_types::TaskType::Epic;
@@ -2075,7 +2075,7 @@ async fn explicit_epic_child_target_survives_lifecycle_cas_e721() {
         core.cas_task_create_with_target(request, repo_arg, branch, true).await.unwrap();
         let child = tasks.list(None).unwrap().into_iter().find(|task| task.title == case).unwrap();
         assert_eq!(effective_task_work_target(&child, Some(&epic)), Some(target(expected)), "{case}: create");
-        executor_core.cas_task_start(Parameters(crate::mcp::tools::IdRequest { id: child.id.clone() })).await.unwrap();
+        executor_core.cas_task_start(Parameters(crate::tools::IdRequest { id: child.id.clone() })).await.unwrap();
         let started = tasks.get(&child.id).unwrap();
         assert_eq!(started.deliverables.work_target, Some(target(expected)), "{case}: start");
         let resolved = super::resolve_system_b_merge_target(

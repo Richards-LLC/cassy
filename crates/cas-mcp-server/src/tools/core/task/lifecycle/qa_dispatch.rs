@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 use crate::qa_pass::QA_PASS_LABEL;
 use cas_types::QaPass;
 
@@ -101,7 +101,7 @@ impl CasCore {
                     pass.task_id,
                     pass.head8(),
                     report.render(),
-                    crate::mcp::tools::core::guidance::caller_prefix(),
+                    crate::tools::core::guidance::caller_prefix(),
                     qa_task.id,
                     qa_task.id,
                 ))),

@@ -1,7 +1,7 @@
 //! Factory operations supplied by the application. Keep the wire kind opaque
 //! between validation and encoding so only the adapter needs the protocol.
 
-use crate::mcp::tools::HostValue;
+use crate::tools::HostValue;
 
 pub(crate) struct MessageDelivery {
     pub session_targets: fn(&str) -> std::io::Result<Vec<String>>,

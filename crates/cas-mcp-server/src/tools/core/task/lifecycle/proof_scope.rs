@@ -13,7 +13,7 @@ use cas_types::{
 };
 
 use super::TaskLifecycleGateError;
-use crate::mcp::tools::TaskUpdateRequest;
+use crate::tools::TaskUpdateRequest;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ProofScopeOperation<'a> {
@@ -29,7 +29,7 @@ pub(crate) fn methodology_recovery_command(task_id: &str, methodology: &str) -> 
     let proof = if methodology == "no-code" { " external_ref=<portable-reference>" } else { "" };
     format!(
         "{}task action=update id={task_id} proof_scope_fix=true execution_note={methodology:?}{proof} reason=\"correct recorded execution methodology\"",
-        crate::mcp::tools::core::guidance::supervisor_prefix(),
+        crate::tools::core::guidance::supervisor_prefix(),
     )
 }
 
@@ -323,7 +323,7 @@ pub(crate) fn guard_task_proof_scope(
     ) {
         format!(
             " To repair a renamed delivery target, ask a live registered supervisor to run `{}task action=update id={} target_branch=<current-epic-lane> proof_scope_fix=true reason=\"repair target after epic rename\"`. This audits and invalidates the old proof cycle; ordinary close proofs still apply.",
-            crate::mcp::tools::core::guidance::supervisor_prefix(),
+            crate::tools::core::guidance::supervisor_prefix(),
             task.id
         )
     } else {
@@ -331,7 +331,7 @@ pub(crate) fn guard_task_proof_scope(
     };
     let methodology_remedy = if let ProofScopeOperation::TaskUpdate { request, .. } = operation
         && let Some(methodology) = request.execution_note.as_deref()
-        && crate::mcp::tools::types::validate_execution_note(Some(methodology)).is_ok()
+        && crate::tools::types::validate_execution_note(Some(methodology)).is_ok()
     {
         format!(" To correct the methodology, ask a live registered supervisor to run `{}`. This invalidates the old proof cycle and reopens the task; ordinary close proofs still apply.", methodology_recovery_command(&task.id, methodology))
     } else {
@@ -343,13 +343,13 @@ pub(crate) fn guard_task_proof_scope(
             let remediation = if matches!(operation, ProofScopeOperation::ParentLink) {
                 format!(
                     "Ask a registered supervisor to run `{}task action=request_changes id={} reason=\"re-link task to epic after proof scope changed\"`, then retry `{}task action=dep_add id={} to_id=<epic-id> dep_type=parent`.",
-                    crate::mcp::tools::core::guidance::supervisor_prefix(),
+                    crate::tools::core::guidance::supervisor_prefix(),
                     task.id,
-                    crate::mcp::tools::core::guidance::caller_prefix(),
+                    crate::tools::core::guidance::caller_prefix(),
                     task.id
                 )
             } else {
-                let supervisor = crate::mcp::tools::core::guidance::supervisor_prefix();
+                let supervisor = crate::tools::core::guidance::supervisor_prefix();
                 match close_authoritative_task_proof_dispatch(cas_root, &task.id) {
                     Ok(Some(dispatch))
                         if task.status == TaskStatus::Blocked
@@ -374,7 +374,7 @@ pub(crate) fn guard_task_proof_scope(
                         match unanswered_supervisor_call_dispatch(cas_root, &task.id) {
                             Some(dispatch) => format!(
                                 "{base} {}",
-                                crate::mcp::tools::core::workflow::premerge_verification::direct_verdict(&dispatch),
+                                crate::tools::core::workflow::premerge_verification::direct_verdict(&dispatch),
                             ),
                             None => base.to_string(),
                         }

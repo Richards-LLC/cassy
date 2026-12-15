@@ -1,6 +1,6 @@
 use super::{INBOX_REDELIVERY_MARKER, response_text};
 use crate::bounded_process::Command;
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 use crate::prompt_revalidation::assignment_solicited_task_id;
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole, Task, TaskStatus, WorkTarget};
@@ -115,7 +115,7 @@ async fn cas_f17b_successor_reads_abandoned_content() {
             .assignment_stale
             .is_some()
     );
-    let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     core.set_agent_id_for_testing(successor.id.clone());
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -210,7 +210,7 @@ async fn named_inbox_read_survives_stale_ttl_without_auto_surfacing_stale_rows()
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().expect("agent store");
     let mut supervisor = Agent::new("supervisor-id".into(), "supervisor".into());
     supervisor.role = AgentRole::Supervisor;
@@ -278,7 +278,7 @@ async fn an_over_length_notice_reaches_the_supervisor_in_full_once() {
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let mut supervisor = Agent::new("supervisor-id".into(), "supervisor".into());
     supervisor.role = AgentRole::Supervisor;
     supervisor.factory_session = Some("factory-a".into());
@@ -360,7 +360,7 @@ async fn post_merge_suppression_requires_the_explicit_merge_request_type() {
     );
 
     let cas_root = repo.join(".cas");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().expect("agent store");
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
     worker.role = AgentRole::Worker;
@@ -566,7 +566,7 @@ async fn unreviewed_reopen_merge_request_reaches_supervisor_cas_1cc7() {
     .unwrap()
     .trim()
     .to_string();
-    let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     let agents = core.open_agent_store().unwrap();
     agents.init().unwrap();
     agents
@@ -607,7 +607,7 @@ async fn unreviewed_reopen_merge_request_reaches_supervisor_cas_1cc7() {
     ))
     .await
     .unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     core.set_agent_id_for_testing("worker-id".into());
     env.set("CAS_AGENT_ROLE", "worker");
     #[cfg(feature = "mcp-proxy")]
@@ -646,7 +646,7 @@ async fn unreviewed_reopen_merge_request_reaches_supervisor_cas_1cc7() {
         ),
         crate::prompt_revalidation::MergeRequestDelivery::Deliver
     );
-    let inbox_core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let inbox_core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     inbox_core.set_agent_id_for_testing("supervisor-id".into());
     #[cfg(feature = "mcp-proxy")]
     let inbox_service = CasService::new(inbox_core, None);
@@ -739,7 +739,7 @@ async fn merge_request_on_a_per_task_branch_is_not_judged_by_the_merged_default_
     git(repo, &["checkout", "-q", "main"]);
 
     let cas_root = repo.join(".cas");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().expect("agent store");
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
     worker.role = AgentRole::Worker;
@@ -833,7 +833,7 @@ async fn stale_source_merge_request_gh1179(offline: bool, local_merge: bool, sta
     }
 
     let cas_root = repo.join(".cas");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().unwrap();
     let mut worker = Agent::new("worker-id".into(), "worker-a".into());
     worker.role = AgentRole::Worker;
@@ -892,7 +892,7 @@ async fn stale_source_merge_request_gh1179(offline: bool, local_merge: bool, sta
         assert!(matches!(crate::prompt_revalidation::merge_request_delivery_decision(
             Some(&closed), &envelope, &cached_landed,
         ), crate::prompt_revalidation::MergeRequestDelivery::SuppressResolved { .. }));
-        let inbox_core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+        let inbox_core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
         inbox_core.set_agent_id_for_testing("supervisor-id".into());
         #[cfg(feature = "mcp-proxy")]
         let inbox = CasService::new(inbox_core, None);
@@ -979,7 +979,7 @@ async fn merge_request_rebase_force_push_requires_repark_before_envelope_cas749f
     );
 
     let cas_root = repo.join(".cas");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().expect("agent store");
     let mut worker = Agent::new("worker-id".into(), "worker-a".into());
     worker.role = AgentRole::Worker;
@@ -1069,7 +1069,7 @@ async fn shared_clone_worker_messages_follow_the_registered_owner_session() {
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().expect("agent store");
 
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
@@ -1163,7 +1163,7 @@ async fn typed_worker_respawn_queues_one_recycle_cas_53ed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join(".cas");
     std::fs::create_dir_all(&root).unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     let agents = core.open_agent_store().unwrap();
     let mut worker = Agent::new("worker-id".into(), "worker-a".into());
     worker.role = AgentRole::Worker;
@@ -1201,7 +1201,7 @@ async fn typed_worker_respawn_queues_one_recycle_cas_53ed() {
     let mut foreign = request.clone();
     foreign.target = Some(sibling.name.clone());
     assert!(service.message_send(foreign).await.is_err());
-    let owner_core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let owner_core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     owner_core.set_agent_id_for_testing(owner.id.clone());
     assert!(gh_1171_service(&owner_core).message_send(request.clone()).await.is_err());
     let response = service.message_send(request.clone()).await.expect("typed respawn accepted");
@@ -1247,7 +1247,7 @@ async fn worker_status_and_ready_kinds_are_scoped_to_the_same_session_supervisor
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().expect("agent store");
 
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
@@ -1389,7 +1389,7 @@ async fn folded_worker_acknowledgements_remain_inbox_only_cas_6920() {
         let root = tempfile::tempdir().unwrap();
         let cas_root = root.path().join(".cas");
         std::fs::create_dir_all(&cas_root).unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+        let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
         let worker = register_gh_1171_fleet(&core, false);
         let agents = core.open_agent_store().unwrap();
         let mut supervisor = agents.get("supervisor-a-id").unwrap();
@@ -1410,7 +1410,7 @@ async fn folded_worker_acknowledgements_remain_inbox_only_cas_6920() {
         let transports = queue
             .peek_for_targets(&[&supervisor.name], worker.factory_session.as_deref(), 10)
             .unwrap();
-        let recipient_core = crate::mcp::server::CasCore::with_daemon(cas_root, None, None);
+        let recipient_core = crate::server::CasCore::with_daemon(cas_root, None, None);
         recipient_core.set_agent_id_for_testing(supervisor.id.clone());
         let request = serde_json::from_value(serde_json::json!({
             "action": "inbox_poll", "notification_id": row.id,
@@ -1455,7 +1455,7 @@ async fn cas_ad3d_named_long_poll_does_not_repeat_the_consumed_body() {
         env.set("CAS_FACTORY_SUPERVISOR_CLI", if claimed { "claude" } else { "codex" });
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+        let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
         register_gh_1171_fleet(&core, false);
         let agents = core.open_agent_store().unwrap();
         let mut supervisor = agents.get("supervisor-a-id").unwrap();
@@ -1614,7 +1614,7 @@ async fn cas_bfef_named_poll_after_a_wake_line_is_the_first_delivery() {
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "claude");
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     register_gh_1171_fleet(&core, false);
     let agents = core.open_agent_store().unwrap();
     let mut supervisor = agents.get("supervisor-a-id").unwrap();
@@ -1695,7 +1695,7 @@ async fn cas_bfef_named_poll_after_a_wake_line_is_the_first_delivery() {
 /// worker's session metadata names its supervisor, a sole sessionless
 /// live supervisor is accepted, and another stamped session's supervisor
 /// is never chosen.
-fn register_gh_1171_fleet(core: &crate::mcp::server::CasCore, with_b: bool) -> Agent {
+fn register_gh_1171_fleet(core: &crate::server::CasCore, with_b: bool) -> Agent {
     let agents = core.open_agent_store().expect("agent store");
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
     worker.role = AgentRole::Worker;
@@ -1716,7 +1716,7 @@ fn register_gh_1171_fleet(core: &crate::mcp::server::CasCore, with_b: bool) -> A
     worker
 }
 
-fn gh_1171_service(core: &crate::mcp::server::CasCore) -> CasService {
+fn gh_1171_service(core: &crate::server::CasCore) -> CasService {
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core.clone(), None);
     #[cfg(not(feature = "mcp-proxy"))]
@@ -1738,7 +1738,7 @@ async fn worker_supervisor_target_follows_session_metadata_to_an_unstamped_super
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let worker = register_gh_1171_fleet(&core, true);
     core.set_agent_id_for_testing(worker.id.clone());
 
@@ -1761,7 +1761,7 @@ async fn worker_supervisor_target_accepts_the_sole_sessionless_live_supervisor_g
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let worker = register_gh_1171_fleet(&core, true);
     core.set_agent_id_for_testing(worker.id.clone());
 
@@ -1788,7 +1788,7 @@ async fn worker_supervisor_target_never_borrows_another_sessions_supervisor_gh_1
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     let agents = core.open_agent_store().expect("agent store");
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
     worker.role = AgentRole::Worker;
@@ -1817,7 +1817,7 @@ async fn message_requires_a_non_empty_summary() {
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root, None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root, None, None);
 
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -1860,7 +1860,7 @@ fn assignment_message_fixture() -> (tempfile::TempDir, CasService) {
         task.assignee = Some("eager-cobra-57".into());
         tasks.add(&task).unwrap();
     }
-    let core = crate::mcp::server::CasCore::with_daemon(root, None, None);
+    let core = crate::server::CasCore::with_daemon(root, None, None);
     core.set_agent_id_for_testing("supervisor-id".into());
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -2026,7 +2026,7 @@ async fn current_assignee_followups_survive_send_and_inbox_gh1421() {
     let root = &service.inner.cas_root;
     let tasks = crate::store::open_task_store_local(root).unwrap();
     let queue = crate::store::open_prompt_queue_store(root).unwrap();
-    let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(root.clone(), None, None);
     core.set_agent_id_for_testing("worker-id".into());
     #[cfg(feature = "mcp-proxy")]
     let worker = CasService::new(core, None);
@@ -2191,7 +2191,7 @@ async fn message_cap_rejects_before_queueing() {
     supervisor.role = AgentRole::Supervisor;
     agents.register(&supervisor).expect("register supervisor");
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(worker.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -2246,7 +2246,7 @@ async fn supervisor_over_cap_message_spills_to_artifact_and_is_delivered_cas_6ee
     supervisor.role = AgentRole::Supervisor;
     agents.register(&supervisor).expect("register supervisor");
 
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -2314,7 +2314,7 @@ async fn unknown_supervisor_target_is_refused_before_queueing() {
     supervisor.role = AgentRole::Supervisor;
     supervisor.factory_session = Some("factory-unknown-target".to_string());
     agents.register(&supervisor).expect("register supervisor");
-    let core = crate::mcp::server::CasCore::with_daemon(cas_root.clone(), None, None);
+    let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(supervisor.id);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);

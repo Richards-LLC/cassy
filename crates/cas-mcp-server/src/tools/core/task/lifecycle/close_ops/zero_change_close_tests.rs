@@ -85,8 +85,8 @@ fn init_worker_repo_with_origin() -> (TempDir, TempDir) {
 
 fn declared_main_context(
     dir: &Path,
-) -> crate::mcp::tools::core::task::repo_context::RepoContext {
-    crate::mcp::tools::core::task::repo_context::RepoContext {
+) -> crate::tools::core::task::repo_context::RepoContext {
+    crate::tools::core::task::repo_context::RepoContext {
         repo_selector: "remote:example.invalid/cas92da".to_string(),
         repo_root: dir.to_path_buf(),
         git_common_dir: dir.join(".git"),
@@ -428,7 +428,7 @@ async fn released_epic_dispatch_binds_identical_tree_squash_cas_6fd8() {
 }
 
 async fn released_epic_dispatch_binds_landing(squash: bool) {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
@@ -578,7 +578,7 @@ esac
 
     commit_file(p, "next.rs", "another unrelated target push during review");
     git(p, &["push", "-q", "origin", target]);
-    crate::mcp::tools::core::task::lifecycle::repository_proof::verify_repository_proof(repository)
+    crate::tools::core::task::lifecycle::repository_proof::verify_repository_proof(repository)
         .expect("a later main push must not stale the release review");
     service.task(Parameters(request)).await.unwrap();
     let retry = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id).unwrap().unwrap();
@@ -602,7 +602,7 @@ esac
 /// stale its dispatch (three re-dispatches in 20 minutes on 2026-10-27).
 #[tokio::test]
 async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
-    use crate::mcp::CasService;
+    use crate::CasService;
     use crate::test_env_guard::TestEnvGuard;
     use crate::store::{
         open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
@@ -665,7 +665,7 @@ async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
     git(p, &["checkout", "-q", "epic/live"]);
     git(p, &["merge", "-q", "--no-ff", "factory/sibling", "-m", "merge sibling"]);
     git(p, &["push", "-q", "origin", "epic/live"]);
-    crate::mcp::tools::core::task::lifecycle::repository_proof::verify_repository_proof(&repository)
+    crate::tools::core::task::lifecycle::repository_proof::verify_repository_proof(&repository)
         .expect("a sibling merge into the epic must not stale a no-code dispatch");
     service.task(Parameters(request)).await.unwrap();
     let retry = cas_store::get_latest_verification_dispatch(&cas_dir, &task.id).unwrap().unwrap();
@@ -705,7 +705,7 @@ async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
     git(p, &["merge", "-q", "--no-ff", "factory/sibling-2", "-m", "merge sibling 2"]);
     git(p, &["push", "-q", "origin", "epic/live"]);
     std::fs::write(p.join("scratch.md"), "uncommitted investigation notes").unwrap();
-    crate::mcp::tools::core::task::lifecycle::repository_proof::verify_repository_proof(&repository)
+    crate::tools::core::task::lifecycle::repository_proof::verify_repository_proof(&repository)
         .expect("epic movement and uncommitted files must not stale a no-delivery dispatch");
     std::fs::remove_file(p.join("scratch.md")).unwrap();
 
@@ -1983,7 +1983,7 @@ fn cas77af_valid_short_receipt_resolves_to_full_commit_and_proceeds() {
     git(dir.path(), &["checkout", "-q", "factory/test-worker"]);
     git(dir.path(), &["reset", "--hard", "main"]);
 
-    let context = crate::mcp::tools::core::task::repo_context::RepoContext {
+    let context = crate::tools::core::task::repo_context::RepoContext {
         repo_selector: "remote:example.invalid/cas77af".to_string(),
         repo_root: dir.path().to_path_buf(),
         git_common_dir: dir.path().join(".git"),
@@ -2038,7 +2038,7 @@ fn cas77af_unmerged_short_receipt_reports_ancestry_not_format_or_merge_required(
 
     let message = commit_receipt_rejection(dir.path(), "cas-receipt", short_receipt, "main", &reason);
     assert!(message.contains("INVALID TASK COMMIT RECEIPT"), "{message}");
-    assert!(!message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
+    assert!(!message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
 }
 
 /// GH #597: when a receipt is a parent of an already-landed supervisor
@@ -2458,7 +2458,7 @@ fn cas41cd_approved_verification_merge_receipt_survives_reclaim() {
     };
 
     let repository =
-        crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
+        crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
             repo,
             "main",
             vec![merged_receipt.clone()],

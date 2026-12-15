@@ -11,7 +11,7 @@ use std::time::Duration;
 use cas_store::TaskStore;
 
 use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 use crate::types::{DependencyType, Scope, Task, TaskStatus, TaskType};
 
 // Unlike individual tasks, epics describe outcomes in prose. Require at least

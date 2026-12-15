@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::task::lifecycle::close_ops::recovery_delivery_tests::*;
+use crate::tools::core::task::lifecycle::close_ops::recovery_delivery_tests::*;
 
 /// GH #1944 (cas-f45f): the worker's own commit, recorded in this task's
 /// delivery cycle when it was made, names the regression it fixes. Start and
@@ -36,7 +36,7 @@ async fn recorded_own_commit_naming_another_task_stays_this_delivery_gh1944() {
     tasks.update(&reopened).unwrap();
     env.set("CAS_AGENT_ROLE", "worker");
     let restarted = text(f.core.cas_task_start_with_options(Parameters(
-        crate::mcp::tools::TaskStartRequest { id: TASK.into(), brief: Some(true), force: None },
+        crate::tools::TaskStartRequest { id: TASK.into(), brief: Some(true), force: None },
     )).await.unwrap());
     let resumed = tasks.get(TASK).unwrap();
     assert_eq!(resumed.status, TaskStatus::InProgress, "{restarted}");
@@ -72,7 +72,7 @@ async fn granted_commit_inside_no_ff_import_keeps_the_merge_gh1988() {
     env.set("CAS_AGENT_ROLE", "supervisor");
     let supervisor = CasCore::with_daemon(cas_dir.clone(), None, None);
     supervisor.set_agent_id_for_testing("supervisor-session".into());
-    supervisor.cas_task_request_changes(Parameters(crate::mcp::tools::TaskRequestChangesRequest { class_audit: None,
+    supervisor.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest { class_audit: None,
         id: TASK.into(),
         reason: format!("Reuse the red test merge_source={reused}"),
     })).await.unwrap();
@@ -163,7 +163,7 @@ async fn blocked_retarget_rebind_publishes_and_reparks_gh1593() {
         assert!(rebound.deliverables.parked_branch.is_none());
         assert!(rebound.deliverables.historical_factory_branch_anchors.contains(&original_tip));
         env.set("CAS_AGENT_ROLE", "worker");
-        f.core.cas_task_start_with_options(Parameters(crate::mcp::tools::TaskStartRequest {
+        f.core.cas_task_start_with_options(Parameters(crate::tools::TaskStartRequest {
             id: TASK.into(), brief: Some(true), force: None,
         })).await.unwrap();
         let hook = serde_json::from_value(serde_json::json!({
@@ -210,7 +210,7 @@ async fn resumed_retargeted_delivery_uses_complete_net_scope_cas_ded9() {
         })).unwrap())).await.unwrap();
     }
     async fn start(core: &CasCore) {
-        core.cas_task_start_with_options(Parameters(crate::mcp::tools::TaskStartRequest {
+        core.cas_task_start_with_options(Parameters(crate::tools::TaskStartRequest {
             id: TASK.into(), brief: Some(true), force: None,
         })).await.unwrap();
     }
@@ -426,7 +426,7 @@ async fn contained_pr_accepts_authenticated_supervisor_review_cas_b73e() {
     let mut prior_error = None;
     if history.ends_with("error") || history.ends_with("rejected") {
         let dispatch = history.starts_with("typed").then(|| {
-            let proof = crate::mcp::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
+            let proof = crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
                 repo, "main", vec![f.final_tip.clone()],
             ).unwrap();
             cas_store::create_verification_dispatch_bound(

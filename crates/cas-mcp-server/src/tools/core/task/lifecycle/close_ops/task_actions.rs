@@ -60,7 +60,7 @@ impl CasCore {
     ) -> Result<cas_types::Agent, SupervisorAuthorityError> {
         let caller_id = self.get_registered_agent_id_read_only().map_err(|error| {
             let busy = error.data.as_ref().and_then(|data| data.get("error_code"))
-                == Some(&serde_json::json!(crate::mcp::server::STORE_BUSY_CODE));
+                == Some(&serde_json::json!(crate::server::STORE_BUSY_CODE));
             if busy {
                 SupervisorAuthorityError::StoreBusy(error.message.to_string())
             } else {
@@ -71,7 +71,7 @@ impl CasCore {
             .open_agent_store()
             .map_err(|error| SupervisorAuthorityError::Store(error.to_string()))?
             .get(&caller_id)
-            .map_err(|error| match crate::mcp::server::store_busy_error(&error) {
+            .map_err(|error| match crate::server::store_busy_error(&error) {
                 Some(_) => SupervisorAuthorityError::StoreBusy(error.to_string()),
                 None => SupervisorAuthorityError::NotRegistered {
                     caller_id,
@@ -101,7 +101,7 @@ impl CasCore {
                     "GATE CLOSE REJECTED: task {} has no non-empty recorded DECISION note. Record the decision first with {tool_prefix}task action=notes id={} note_type=decision notes=\"...\", then retry close.",
                     task.id,
                     task.id,
-                    tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                    tool_prefix = crate::tools::core::guidance::caller_prefix()
                 ),
             });
         }
@@ -255,7 +255,7 @@ impl CasCore {
     pub(crate) fn resolve_worker_worktree_path(
         &self,
         task: &cas_types::Task,
-        declared_repo_context: Option<&crate::mcp::tools::core::task::repo_context::RepoContext>,
+        declared_repo_context: Option<&crate::tools::core::task::repo_context::RepoContext>,
     ) -> Result<Option<std::path::PathBuf>, String> {
         let system_a = task.worktree_id.as_deref().and_then(|worktree_id| {
             self.open_worktree_store()
@@ -466,7 +466,7 @@ impl CasCore {
                 "TASK CANCEL REJECTED: reason is required and must not be blank.",
             ));
         }
-        if let Some(message) = crate::mcp::tools::core::task::caller_note_marker_rejection(reason) {
+        if let Some(message) = crate::tools::core::task::caller_note_marker_rejection(reason) {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, message));
         }
         let superseded_by = req
@@ -477,7 +477,7 @@ impl CasCore {
             .map(str::to_string);
         if let Some(message) = superseded_by
             .as_deref()
-            .and_then(crate::mcp::tools::core::task::caller_note_marker_rejection)
+            .and_then(crate::tools::core::task::caller_note_marker_rejection)
         {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, message));
         }
@@ -615,7 +615,7 @@ impl CasCore {
             ));
         }
         if let Some(message) =
-            crate::mcp::tools::core::task::caller_note_marker_rejection(&req.reason)
+            crate::tools::core::task::caller_note_marker_rejection(&req.reason)
         {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, message));
         }
@@ -739,7 +739,7 @@ impl CasCore {
 
         let (outcome, reason) = super::super::super::repeat_review::repair_transition(
             &self.cas_root, &task.id, &req.reason, |reason, reviewed| {
-                let effective_class = crate::mcp::tools::core::task::repair_class::require_class(task_store.as_ref(), &task.id, class_audit)
+                let effective_class = crate::tools::core::task::repair_class::require_class(task_store.as_ref(), &task.id, class_audit)
                     .unwrap_or_else(|warning| {
                         tracing::warn!(task_id = %task.id, %warning);
                         None

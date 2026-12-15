@@ -143,7 +143,7 @@ pub(super) fn last_worker_activity_secs_with_harness_turn(
         last_worker_activity_secs_with_transcript(events, agent_id, cli, transcript_path);
     let turn_start = transcript_path
         .and_then(|path| {
-            crate::mcp::tools::service::harness_observation::latest_turn_observations(path, cli)
+            crate::tools::service::harness_observation::latest_turn_observations(path, cli)
                 .wake
         })
         .map(|wake| ((now - wake.at).num_seconds().max(0), "turn start"));
@@ -216,7 +216,7 @@ pub(super) fn format_harness_turn_observation_at(
         );
     };
     let observations =
-        crate::mcp::tools::service::harness_observation::latest_turn_observations(path, cli);
+        crate::tools::service::harness_observation::latest_turn_observations(path, cli);
     let Some(wake) = observations.wake else {
         let completion = observations
             .completion

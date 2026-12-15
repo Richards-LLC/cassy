@@ -376,7 +376,7 @@ fn supervisor_override_requires_receipt_for_pre_task_delivery_gh_1028() {
     };
     match close_gate(&req, &window) {
         MergeStateGateOutcome::Reject(message) => {
-            assert!(message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
+            assert!(message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
             assert!(message.contains("commit_receipt"), "{message}");
         }
         other => panic!("historical delivery closed without receipt: {other:?}"),
@@ -395,7 +395,7 @@ fn supervisor_override_requires_receipt_for_pre_task_delivery_gh_1028() {
         },
     ) {
         MergeStateGateOutcome::Reject(message) => {
-            assert!(message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
+            assert!(message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
             assert!(message.contains("commit_receipt"), "{message}");
         }
         other => panic!("test-first historical delivery closed without receipt: {other:?}"),
@@ -405,7 +405,7 @@ fn supervisor_override_requires_receipt_for_pre_task_delivery_gh_1028() {
     window.identity.known_commits.push(receipt.clone());
     match close_gate(&req, &window) {
         MergeStateGateOutcome::Reject(message) => {
-            assert!(message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
+            assert!(message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
         }
         other => panic!("unmerged historical receipt closed: {other:?}"),
     }
@@ -447,7 +447,7 @@ fn task_attributable_unmerged_commits_still_reject() {
     );
     match out {
         MergeStateGateOutcome::Reject(msg) => {
-            assert!(msg.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
+            assert!(msg.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
             assert!(
                 msg.contains("1 commit(s) from this task"),
                 "rejection must count only task-attributable commits: {msg}"
@@ -614,7 +614,7 @@ fn merge_recovery_rebase_before_restart_is_still_this_tasks_delivery_cas_08f9() 
     );
     match out {
         MergeStateGateOutcome::Reject(msg) => {
-            assert!(msg.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
+            assert!(msg.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "missing header: {msg}");
             assert!(
                 msg.contains("2 commit(s) from this task"),
                 "both rebased commits name the task; the residue does not: {msg}"
@@ -843,7 +843,7 @@ fn restarted_task_with_known_unmerged_delivery_receipt_still_requires_merge_gh_4
     );
     match out {
         MergeStateGateOutcome::Reject(message) => {
-            assert!(message.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
+            assert!(message.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{message}");
             assert!(message.contains(&receipt), "{message}");
         }
         other => panic!(

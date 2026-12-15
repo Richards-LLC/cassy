@@ -115,7 +115,7 @@ pub(super) fn stale_rebased_anchor_rejection(
         .map(|tip| {
             format!(
                 " The current worker branch tip is `{tip}`. If that commit carries this task's work, park it with `{tool_prefix}task action=close id={task_id} commit_receipt={tip}`; the supervisor merges the delivery into `{parent_branch}`."
-            , tool_prefix = crate::mcp::tools::core::guidance::caller_prefix())
+            , tool_prefix = crate::tools::core::guidance::caller_prefix())
         })
         .unwrap_or_else(|| {
             " No task-owned replacement tip was established; the shared checkout's HEAD is not a delivery receipt.".to_string()
@@ -197,7 +197,7 @@ pub(super) fn parked_anchor_delivery_ref(
 // gate-audit[forward]: G-41 Receipt validation for declared pre-close context; run_declared_pre_close_hook returns the coded refusal.
 pub(crate) fn validate_pushed_task_receipt(
     task: &Task,
-    context: &crate::mcp::tools::core::task::repo_context::RepoContext,
+    context: &crate::tools::core::task::repo_context::RepoContext,
     receipt: &str,
 ) -> Result<(String, String), String> {
     let receipt = receipt.trim();
@@ -295,7 +295,7 @@ pub(super) fn pre_close_unreachable_rejection(
 // gate-audit[supervisor_override]: selector Selects a separately validated pushed-receipt recovery context; the declared pre-close hook still runs.
 pub(crate) fn run_declared_pre_close_hook(
     task: &cas_types::Task,
-    repo_context: &crate::mcp::tools::core::task::repo_context::RepoContext,
+    repo_context: &crate::tools::core::task::repo_context::RepoContext,
     worker_worktree_path: Option<&std::path::Path>,
     commit_receipt: Option<&str>,
     supervisor_override: bool,

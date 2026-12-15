@@ -27,8 +27,8 @@ use rmcp::{ErrorData as McpError, tool, tool_router};
 
 use self::agent_search_system::message::delivery::{MessageDelivery, ReceiptPolicy};
 use crate::async_runtime::heap_future;
-use crate::mcp::server::CasCore;
-use crate::mcp::tools::FixyRequest;
+use crate::server::CasCore;
+use crate::tools::FixyRequest;
 
 mod imports;
 
@@ -223,7 +223,7 @@ impl ToolWork {
 
 impl CasService {
     async fn factory_remind(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
-        self.factory_remind_with(req, &crate::mcp::host::REMINDER_HOOKS)
+        self.factory_remind_with(req, &crate::host::REMINDER_HOOKS)
             .await
     }
 
@@ -1292,7 +1292,7 @@ impl CasService {
             let health_epoch = proxy.health_epoch();
             let outcome = proxy.execute(&caller, &req.code, req.max_length).await;
             if proxy.health_epoch() != health_epoch {
-                crate::mcp::write_proxy_health_cache(&self.inner.cas_root, proxy).await;
+                crate::write_proxy_health_cache(&self.inner.cas_root, proxy).await;
             }
             match outcome {
                 Ok(result) => {
@@ -1703,7 +1703,7 @@ impl CasService {
                             })?;
                         if !config.worktrees_enabled() {
                             return Ok(Self::success(
-                                crate::mcp::tools::core::workflow::SYSTEM_A_WORKTREES_DISABLED_MESSAGE,
+                                crate::tools::core::workflow::SYSTEM_A_WORKTREES_DISABLED_MESSAGE,
                             ));
                         }
                     }
@@ -1900,7 +1900,7 @@ mod epic_split_ops;
 #[cfg(feature = "mcp-proxy")]
 mod external_verification;
 pub(crate) mod factory_ops;
-pub(in crate::mcp) mod factory_remind;
+pub(crate) mod factory_remind;
 mod fixy_ops;
 pub(crate) mod harness_observation;
 pub(crate) mod mutation_receipt;
@@ -1998,7 +1998,7 @@ mod tests {
         )]))
         .await
         .unwrap();
-        crate::mcp::server::install_proxy_policy(&engine, &config).await;
+        crate::server::install_proxy_policy(&engine, &config).await;
         assert_eq!(
             engine.callable_tools_banner().await,
             "callable tools: [neon.list_projects (supervisors only), neon.run_sql (supervisors only)]; 0 denied by the allowlist"

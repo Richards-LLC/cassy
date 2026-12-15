@@ -3,7 +3,7 @@ use super::{
     branch_update_work_target, refresh_epic_lane_binding, set_execution_state_patch_field,
     update_result,
 };
-use crate::mcp::{host::McpHost, tools::core::imports::*};
+use crate::{host::McpHost, tools::core::imports::*};
 
 fn last_recorded_close_blocker(cas_root: &std::path::Path, task_id: &str) -> Option<String> {
     let events = crate::store::open_event_store(cas_root).ok()?
@@ -67,7 +67,7 @@ impl CasCore {
         let risk_fix = req.risk.is_some();
         let methodology_fix = req.execution_note.is_some();
         let corrected_methodology = req.execution_note.as_deref()
-            .map(|raw| crate::mcp::tools::types::validate_execution_note(Some(raw)))
+            .map(|raw| crate::tools::types::validate_execution_note(Some(raw)))
             .transpose().map_err(|message| McpError {
                 code: ErrorCode::INVALID_PARAMS, message: Cow::from(message), data: None,
             })?;
@@ -549,19 +549,19 @@ impl CasCore {
             let remediation = match repo_context::inherited_work_target_from_epic(&epic) {
                 Some(target) => format!(
                     "To repair the recorded delivery target, ask a live registered supervisor to run `{}task {}`. This invalidates the old proof; only after that recovery, re-link with `{}task action=dep_add id={} to_id={} dep_type=parent`.",
-                    crate::mcp::tools::core::guidance::supervisor_prefix(),
+                    crate::tools::core::guidance::supervisor_prefix(),
                     serde_json::json!({
                         "action": "update", "id": task.id,
                         "target_branch": target.target_branch, "proof_scope_fix": true,
                         "reason": format!("retarget recorded delivery to epic {epic_id}")
                     }),
-                    crate::mcp::tools::core::guidance::supervisor_prefix(),
+                    crate::tools::core::guidance::supervisor_prefix(),
                     task.id,
                     epic_id,
                 ),
                 None => format!(
                     "Ask a registered supervisor to run `{}task action=request_changes id={} reason=\"re-link recorded delivery to epic {}\"` and declare the epic work target before re-linking.",
-                    crate::mcp::tools::core::guidance::supervisor_prefix(),
+                    crate::tools::core::guidance::supervisor_prefix(),
                     task.id,
                     epic_id,
                 ),
@@ -620,7 +620,7 @@ pub(crate) fn refuse_retarget_of_parked_delivery(
             id = task.id,
             repo = target.repo_selector,
             branch = target.target_branch,
-            prefix = crate::mcp::tools::core::guidance::supervisor_prefix(),
+            prefix = crate::tools::core::guidance::supervisor_prefix(),
         ))),
         data: None,
     })

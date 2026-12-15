@@ -7,7 +7,7 @@ struct UnpushedAnchorFixture {
     dir: TempDir,
     _bare: TempDir,
     store: std::sync::Arc<dyn cas_store::TaskStore>,
-    service: crate::mcp::CasService,
+    service: crate::CasService,
     task_id: String,
     branch: String,
     pushed: String,
@@ -78,7 +78,7 @@ fn unpushed_anchor_fixture(status: TaskStatus, recorded_anchor: AnchorChoice) ->
         dir,
         _bare: bare,
         store,
-        service: crate::mcp::CasService::new(core, None),
+        service: crate::CasService::new(core, None),
         task_id,
         branch,
         pushed,
@@ -268,7 +268,7 @@ async fn cas_44e93_reclose_from_pushed_tip_reanchors_unpushed_anchor() {
     git(fixture.dir.path(), &["reset", "-q", "--hard", &fixture.pushed]);
     let (is_error, text) = close_text(&fixture).await;
     assert_eq!(is_error, Some(true), "{text}");
-    assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
+    assert!(text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
     let stored = fixture.store.get(&fixture.task_id).unwrap();
     assert_eq!(stored.status, TaskStatus::AwaitingMerge, "{text}");
     assert_eq!(
@@ -286,7 +286,7 @@ async fn cas_44e93_pushed_descendant_still_advances_parked_anchor() {
     git(fixture.dir.path(), &["push", "-q", "origin", &fixture.branch]);
     let (is_error, text) = close_text(&fixture).await;
     assert_eq!(is_error, Some(true), "{text}");
-    assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
+    assert!(text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
     let stored = fixture.store.get(&fixture.task_id).unwrap();
     assert_eq!(
         stored.deliverables.factory_branch_anchor.as_deref(),
@@ -377,7 +377,7 @@ async fn routed_park_evidence_reaches_the_peer_reviewer_cas_e571() {
     );
     fixture.store.update(&task).unwrap();
     let worker_evidence =
-        crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&root, &task).unwrap();
+        crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&root, &task).unwrap();
     let ledger = crate::qa_ledger::scaffold(&task, &[], &fixture.local).into_bytes();
     let evidence: [(&str, Vec<u8>); 4] = [
         ("LEDGER.md", ledger),
@@ -408,7 +408,7 @@ async fn routed_park_evidence_reaches_the_peer_reviewer_cas_e571() {
 
     let (is_error, text) = close_text(&fixture).await;
     assert_eq!(is_error, Some(true), "{text}");
-    assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
+    assert!(text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
     let mut parked = fixture.store.get(&fixture.task_id).unwrap();
     assert_eq!(parked.status, TaskStatus::AwaitingMerge, "{}", parked.notes);
 
@@ -485,7 +485,7 @@ async fn cas_b0a5_park_replaces_orphaned_anchor_with_pushed_amended_tip() {
 
         let (is_error, text) = close_text(&fixture).await;
         assert_eq!(is_error, Some(true), "{text}");
-        assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
+        assert!(text.lines().any(crate::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
         let stored = fixture.store.get(&fixture.task_id).unwrap();
         assert_eq!(stored.status, TaskStatus::AwaitingMerge, "{text}");
         assert_eq!(
@@ -727,7 +727,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     assert_eq!(history.iter().find(|row| row.id == manual).unwrap().status, ReminderStatus::Pending);
     core.advance_awaiting_merge_anchor(&tasks, &advanced, repo, "main", Some(&next)).unwrap();
     assert_eq!(reminders.list_for_task(&task.id).unwrap().len(), history.len());
-    crate::mcp::host::task_tests::sweep_progress(&root, "relay-fixture-session", chrono::Utc::now());
+    crate::host::task_tests::sweep_progress(&root, "relay-fixture-session", chrono::Utc::now());
     let prompts = cas_store::SqlitePromptQueueStore::open(&root).unwrap().peek_all(20).unwrap();
     assert!(prompts.iter().all(|row| !row.source.starts_with(&format!("lifecycle-wake:{}:", crate::factory_delivery_wake::MISSING_WAKE))));
 }
@@ -784,8 +784,8 @@ fn adopted_park_arms_its_wakes_and_no_sweep_calls_them_missing_gh2332() {
     core.set_agent_id_for_testing("adopter-id".into());
     // The watchdog samples between the park's commit and its arming.
     let hook_root = root.clone();
-    crate::mcp::tools::core::task::lifecycle::close_ops::lifecycle_race_hook::after_park(&task.id, move || {
-        crate::mcp::host::task_tests::sweep_progress(&hook_root, SESSION, chrono::Utc::now());
+    crate::tools::core::task::lifecycle::close_ops::lifecycle_race_hook::after_park(&task.id, move || {
+        crate::host::task_tests::sweep_progress(&hook_root, SESSION, chrono::Utc::now());
     });
     core.park_task_awaiting_merge(&tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
         Some(second.clone()), false, Some(branch.clone()), None, ParkSource::Delivery).unwrap();
@@ -951,9 +951,9 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
         let sender = CasCore::with_daemon(root.clone(), None, None);
         sender.set_agent_id_for_testing("relay-supervisor-id".into());
         #[cfg(feature = "mcp-proxy")]
-        let service = crate::mcp::tools::CasService::new(sender, None);
+        let service = crate::tools::CasService::new(sender, None);
         #[cfg(not(feature = "mcp-proxy"))]
-        let service = crate::mcp::tools::CasService::new(sender);
+        let service = crate::tools::CasService::new(sender);
         let request = serde_json::from_value(serde_json::json!({
             "action":"message", "target":"relay-peer", "merge_request":true,
             "task_id":task.id, "summary":"delivery ready", "message":"Merge the recorded delivery.",
@@ -972,7 +972,7 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
         git(&peer_repo, &["push", "-q", "origin", "main"]);
         let watch = reminders.list_for_task(&task.id).unwrap().into_iter()
             .find(|watch| watch.trigger_event.as_deref() == Some("branch_contained_in")).unwrap();
-        let mut ready = crate::mcp::host::task_tests::probe_external_reminder(&repo, &watch);
+        let mut ready = crate::host::task_tests::probe_external_reminder(&repo, &watch);
         assert_eq!(ready.len(), 1);
         let wake = ready.remove(0);
         assert_ne!(wake.compared_sha(), landed);

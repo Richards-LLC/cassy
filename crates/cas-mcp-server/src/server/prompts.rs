@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{ErrorCode, GetPromptResult, Prompt, PromptArgument, PromptMessage, Role};
 
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 use crate::types::{RuleStatus, TaskStatus};
 
 impl CasCore {

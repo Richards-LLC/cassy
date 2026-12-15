@@ -1,7 +1,7 @@
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::mcp::tools::types::defaults::{default_observation_type, default_scope_project};
+use crate::tools::types::defaults::{default_observation_type, default_scope_project};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ObserveRequest {

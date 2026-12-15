@@ -371,7 +371,7 @@ async fn cas_3963_worker_status_flags_old_mcp_against_installed_binary() {
     );
     worker.factory_session = Some("release-session".into());
     worker.pid = Some(std::process::id());
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut worker, std::process::id());
+    crate::daemon::stamp_pid_fingerprint(&mut worker, std::process::id());
     crate::store::open_agent_store(&root).unwrap().register(&worker).unwrap();
     assert_ne!(worker.pid, Some(daemon.0.id()));
     let banner = crate::factory_binary_skew::supervisor_banner(&root, Some("release-session")).unwrap();
@@ -832,7 +832,7 @@ fn worker_status_codex_rollout_drives_activity_and_in_flight_suppression() {
         "fresh rollout must beat the stale Cassy event: {age}"
     );
 
-    let in_flight = crate::mcp::tools::service::factory_ops::transcript_evidence::transcript_has_in_flight_tool_call(
+    let in_flight = crate::tools::service::factory_ops::transcript_evidence::transcript_has_in_flight_tool_call(
         &path,
         cas_mux::SupervisorCli::Codex,
     );
@@ -1306,7 +1306,7 @@ fn worker_recipe_round_trips_for_every_harness_cas_033a() {
         ]);
         let mut agent = cas_types::Agent::new("sess".into(), format!("{cli:?}-worker"));
         agent.role = cas_types::AgentRole::Worker;
-        crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
+        crate::daemon::apply_factory_worker_metadata(&mut agent, None);
         let spec = worker_spec_from_agent(&agent);
         assert_eq!(spec.cli, cli);
         assert_eq!(spec.model.as_deref(), Some(model), "{cli:?}");
@@ -1418,8 +1418,8 @@ fn codex_worker_recycled_twice_keeps_its_harness_model_and_effort_cas_9153() {
             let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&vars);
             let mut agent = cas_types::Agent::new(session.clone(), "happy-spider-16".into());
             agent.role = cas_types::AgentRole::Worker;
-            crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
-            crate::mcp::daemon::register_with_role_reconciliation(
+            crate::daemon::apply_factory_worker_metadata(&mut agent, None);
+            crate::daemon::register_with_role_reconciliation(
                 store.as_ref(),
                 &agent,
                 Some(cas_types::AgentRole::Worker),

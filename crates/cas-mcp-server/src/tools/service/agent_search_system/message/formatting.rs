@@ -1,7 +1,7 @@
 use super::{
     MESSAGE_PROVENANCE_STALE_AFTER_SECS, OperatorClass, operator_class, queued_message_provenance,
 };
-use crate::mcp::tools::service::receipt_policy;
+use crate::tools::service::receipt_policy;
 
 /// The operator's host-local clock, including its actual zone abbreviation.
 /// Chrono's Local offset formats `%Z` as a numeric offset; libc retains the

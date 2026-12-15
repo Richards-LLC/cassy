@@ -39,7 +39,7 @@ use crate::cloud::{
 };
 use crate::daemon::{CodeWatcher, DaemonConfig, DaemonRunResult, WatcherConfig};
 use crate::error::CasError;
-use crate::mcp::socket::{self, DaemonEvent, DaemonResponse};
+use crate::socket::{self, DaemonEvent, DaemonResponse};
 use crate::store::open_agent_store;
 use crate::store::{
     SqliteStore, open_commit_link_store, open_event_store, open_file_change_store,
@@ -470,7 +470,7 @@ impl EmbeddedDaemon {
         if !changed {
             let retried = proxy.retry_unhealthy().await > 0;
             if retried || self.proxy_snapshot_refresh_due() {
-                match crate::mcp::server::write_proxy_snapshot_cache(&self.config.cas_root, &proxy)
+                match crate::server::write_proxy_snapshot_cache(&self.config.cas_root, &proxy)
                     .await
                 {
                     Ok(()) => self.mark_proxy_snapshot_refreshed(),
@@ -489,7 +489,7 @@ impl EmbeddedDaemon {
 
         eprintln!("[Cassy] Proxy config changed, reloading...");
 
-        let cfg = crate::mcp::server::load_proxy_config_for_process(&self.config.cas_root);
+        let cfg = crate::server::load_proxy_config_for_process(&self.config.cas_root);
 
         match cfg {
             Ok(cfg) => {
@@ -506,13 +506,13 @@ impl EmbeddedDaemon {
                     .await;
                 match proxy.reload(cfg.servers).await {
                     Ok(()) => {
-                        crate::mcp::server::install_proxy_policy(&proxy, &snapshot_config).await;
+                        crate::server::install_proxy_policy(&proxy, &snapshot_config).await;
                         let tool_count = proxy.tool_count().await;
                         eprintln!(
                             "[Cassy] Proxy reloaded ({server_count} server(s), {tool_count} tools)"
                         );
                         eprintln!("[Cassy] {}", proxy.callable_tools_banner().await);
-                        match crate::mcp::server::write_proxy_snapshot_cache_for_config(
+                        match crate::server::write_proxy_snapshot_cache_for_config(
                             &self.config.cas_root,
                             &proxy,
                             &snapshot_config,
@@ -527,10 +527,10 @@ impl EmbeddedDaemon {
                     }
                     Err(e) => {
                         eprintln!("[Cassy] Proxy reload failed: {e}");
-                        match crate::mcp::server::write_unavailable_proxy_snapshot_cache(
+                        match crate::server::write_unavailable_proxy_snapshot_cache(
                             &self.config.cas_root,
                             Some(&snapshot_config),
-                            crate::mcp::server::ProxySnapshotFailure::EngineReloadFailed,
+                            crate::server::ProxySnapshotFailure::EngineReloadFailed,
                         ) {
                             Ok(()) => self.mark_proxy_snapshot_refreshed(),
                             Err(error) => {
@@ -544,10 +544,10 @@ impl EmbeddedDaemon {
             }
             Err(e) => {
                 eprintln!("[Cassy] Failed to load proxy config: {e}");
-                match crate::mcp::server::write_unavailable_proxy_snapshot_cache(
+                match crate::server::write_unavailable_proxy_snapshot_cache(
                     &self.config.cas_root,
                     None,
-                    crate::mcp::server::ProxySnapshotFailure::ConfigInvalid,
+                    crate::server::ProxySnapshotFailure::ConfigInvalid,
                 ) {
                     Ok(()) => self.mark_proxy_snapshot_refreshed(),
                     Err(error) => {
@@ -592,7 +592,7 @@ impl EmbeddedDaemon {
 
         let root = self.config.cas_root.clone();
         tokio::task::spawn_blocking(move || {
-            crate::mcp::tools::service::close_continuation::recover(&root);
+            crate::tools::service::close_continuation::recover(&root);
         });
 
         // Create shutdown channel
@@ -1469,7 +1469,7 @@ impl EmbeddedDaemon {
                                 result.errors.push(msg);
                             }
                         }
-                        let _ = crate::mcp::tools::service::orphan_recovery::recover_worker_vanished(
+                        let _ = crate::tools::service::orphan_recovery::recover_worker_vanished(
                             &cas_root,
                             agent_store.as_ref(),
                             &agent,
@@ -1492,7 +1492,7 @@ impl EmbeddedDaemon {
                 eprintln!("[Cassy] {msg}");
                 result.errors.push(msg);
             } else if !expired.is_empty() {
-                let _ = crate::mcp::tools::service::orphan_recovery::recover_expired_leases_for_dead_holders(
+                let _ = crate::tools::service::orphan_recovery::recover_expired_leases_for_dead_holders(
                     &cas_root,
                     agent_store.as_ref(),
                     &expired,
@@ -2036,7 +2036,7 @@ impl EmbeddedDaemon {
                     self.send_agent_heartbeat().await;
                     let root = self.config.cas_root.clone();
                     tokio::task::spawn_blocking(move || {
-                        crate::mcp::tools::service::close_continuation::recover(&root);
+                        crate::tools::service::close_continuation::recover(&root);
                         for error in crate::cloud::peer_mailbox::train_parks::reseal_adopted(&root) {
                             tracing::debug!(%error, "Train park re-seal deferred");
                         }

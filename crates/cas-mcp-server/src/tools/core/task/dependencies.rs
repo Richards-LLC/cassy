@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 /// The `dep_type` both `dep_add` and `dep_remove` read (cas-96ab): one
 /// parser, so the edge `dep_add` writes is the one a matching `dep_remove`

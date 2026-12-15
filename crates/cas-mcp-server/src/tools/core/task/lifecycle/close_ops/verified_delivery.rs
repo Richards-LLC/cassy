@@ -1,6 +1,6 @@
 //! An approval for correction B cannot close the already-merged delivery A.
 use super::*;
-use crate::mcp::tools::core::workflow::premerge_verification::{self, Candidate};
+use crate::tools::core::workflow::premerge_verification::{self, Candidate};
 
 #[cfg(test)]
 mod missing_manifest_tests {

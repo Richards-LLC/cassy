@@ -61,7 +61,7 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         core.set_agent_id_for_testing(owner.id.clone());
         let ruling = format!("AC1 reads by its outcome ({change})");
         tokio::runtime::Runtime::new().unwrap().block_on(core.cas_task_notes(rmcp::handler::server::wrapper::Parameters(
-            crate::mcp::tools::TaskNotesRequest {
+            crate::tools::TaskNotesRequest {
                 id: task.id.clone(), note_type: "decision".into(), note: ruling.clone(), reason: None, supervisor_override: None,
             }
         ))).unwrap();
@@ -184,7 +184,7 @@ async fn peer_artifacts_are_verified_before_dispatch_cas_f6ca() {
             core.open_task_store().unwrap().append_trusted_note(&task.id, &note).unwrap();
         }
         task = core.open_task_store().unwrap().get(&task.id).unwrap();
-        let expected = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+        let expected = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
             &core.cas_root, if parent_scope { owner } else { &task }).unwrap().join("art-peer-plan-decision-brief.md");
         assert!(!expected.exists());
         let view = if mode == "missing" { ResponseTemplate::new(404) } else if mode == "revoked" { ResponseTemplate::new(410) } else {
@@ -304,7 +304,7 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
     } else {
         parent.clone()
     };
-    let owner_dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+    let owner_dir = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
         &core.cas_root, &owner,
     ).unwrap();
     let source = owner_dir.join("checks/decision.md");
@@ -400,7 +400,7 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
     tasks.add_dependency(&cas_types::Dependency::new(
         child.id.clone(), parent.id.clone(), cas_types::DependencyType::ParentChild,
     )).unwrap();
-    let remote_evidence = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&remote, &owner).unwrap();
+    let remote_evidence = crate::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&remote, &owner).unwrap();
     std::fs::create_dir_all(&remote_evidence).unwrap();
     std::fs::write(remote_evidence.join(&record.name), bytes).unwrap();
     if separate_owner {
@@ -490,7 +490,7 @@ fn age_claim(root: &Path, claim: &VerificationDispatch, by: chrono::Duration) {
 
 #[cfg(target_os = "linux")]
 fn merge_retry(case: &'static str) {
-    use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
+    use crate::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
@@ -512,7 +512,7 @@ fn merge_retry(case: &'static str) {
     let source = super::super::tests::commit_file(&lane, "README.md", "delivery\n", "delivery");
     env.set("CAS_ROOT", &root);
     env.set("CAS_AGENT_ROLE", "supervisor");
-    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+    let daemon = crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
         cas_root: root.clone(),
         ..Default::default()
     });
@@ -523,7 +523,7 @@ fn merge_retry(case: &'static str) {
     owner.factory_session = Some("gh-2023".into());
     owner.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
     core.open_agent_store().unwrap().register(&owner).unwrap();
-    core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    core.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
     let mut task = Task::new("cas-2023-retry".into(), "Retry after harness failure".into());
     task.status = cas_types::TaskStatus::AwaitingMerge;
     task.depth = cas_types::TaskDepth::Deep;
@@ -687,7 +687,7 @@ fn failed_launch_is_retried_unless_permanent_cas_d824() {
 #[cfg(target_os = "linux")]
 #[test]
 fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
-    use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
+    use crate::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
@@ -752,7 +752,7 @@ fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
-    use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
+    use crate::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
@@ -809,10 +809,10 @@ fn daemon_bound_owner_is_a_live_supervisor_even_when_its_process_is_another_harn
     let mut owner = cas_types::Agent::new("supervisor-owner-d824".into(), "supervisor-owner".into());
     owner.role = cas_types::AgentRole::Supervisor;
     owner.pid = Some(harness.id());
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut owner, harness.id());
+    crate::daemon::stamp_pid_fingerprint(&mut owner, harness.id());
     crate::store::open_agent_store(&root).unwrap().register(&owner).unwrap();
     let bound = CasCore::with_daemon(root.clone(), None, None);
-    bound.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+    bound.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
     let resolved = bound.resolve_live_supervisor_authority();
     // An identity inherited from the environment is still refused.
     let inherited = CasCore::with_daemon(root.clone(), None, None);
@@ -1110,7 +1110,7 @@ fn provider_policy_refusal_is_an_infrastructure_error_with_a_supervisor_route_gh
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);
-    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+    let daemon = crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
         cas_root: root.clone(),
         ..Default::default()
     });
@@ -1152,7 +1152,7 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);
-    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+    let daemon = crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
         cas_root: root.clone(),
         ..Default::default()
     });
@@ -1200,12 +1200,12 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
 /// ceiling, are still stopped at their deadline before they print one.
 #[test]
 fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_cas_aeda() {
-    use crate::mcp::tools::core::workflow_bindings::test_fixtures::DISPATCH_CEILING;
+    use crate::tools::core::workflow_bindings::test_fixtures::DISPATCH_CEILING;
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);
-    let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+    let daemon = crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
         cas_root: root.clone(),
         ..Default::default()
     });
@@ -1455,7 +1455,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         env.set("CAS_ROOT", &root);
         env.set("CAS_AGENT_ROLE", "supervisor");
         let daemon =
-            crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+            crate::daemon::EmbeddedDaemon::new(crate::daemon::EmbeddedDaemonConfig {
                 cas_root: root.clone(),
                 ..Default::default()
             });
@@ -1468,7 +1468,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         core.open_agent_store().unwrap().register(&owner).unwrap();
         core.bind_agent_identity(
             owner.id.clone(),
-            crate::mcp::AgentIdentitySource::ServerInternal,
+            crate::AgentIdentitySource::ServerInternal,
         )
         .unwrap();
         let mut task = Task::new("cas-381f-auto".into(), "Automatic verifier fixture".into());
@@ -1784,7 +1784,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             assert_ne!(replacement.verifier_agent_id.as_deref(), Some(old_child));
             assert!(core.emit_premerge_review_handoff(&task, &replacement).unwrap().is_none());
             let stale = CasCore::with_daemon(root.clone(), None, core.daemon.clone());
-            stale.bind_agent_identity(old_child.into(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+            stale.bind_agent_identity(old_child.into(), crate::AgentIdentitySource::ServerInternal).unwrap();
             let request = serde_json::from_value(serde_json::json!({
                 "task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
                 "summary":"stale child's competing verdict", "issues":"[]",
@@ -1828,8 +1828,8 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             "summary": "no-code proof reviewed", "confidence": 0.9,
             "files_reviewed": "", "issues": "[]"}).to_string()).unwrap();
         env.set("CAS_TEST_VERIFIER_RESPONSE", &response);
-        let daemon = crate::mcp::daemon::EmbeddedDaemon::new(
-            crate::mcp::daemon::EmbeddedDaemonConfig { cas_root: root.clone(), ..Default::default() },
+        let daemon = crate::daemon::EmbeddedDaemon::new(
+            crate::daemon::EmbeddedDaemonConfig { cas_root: root.clone(), ..Default::default() },
         );
         let core = CasCore::with_daemon(root.clone(), None, Some(std::sync::Arc::new(daemon)));
         let mut owner = cas_types::Agent::new_with_role(
@@ -1842,7 +1842,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         );
         worker.factory_session = owner.factory_session.clone();
         core.open_agent_store().unwrap().register(&worker).unwrap();
-        core.bind_agent_identity(worker.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+        core.bind_agent_identity(worker.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
         let mut candidate_head = None;
         if case == "candidate-lane" {
             use super::super::tests::{commit_file, run};
@@ -1866,7 +1866,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         }
         // Factory reviews cross the real local control boundary. A session
         // name alone cannot stand in for the daemon that claims the review.
-        use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
+        use crate::tools::core::workflow_bindings::test_fixtures::{
             ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
             decode_length, encode_message, gui_socket_path, local_gui_capabilities,
         };
@@ -1944,7 +1944,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(worker.id.as_str()));
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(owner.id.as_str()));
         // The worker records the documented verification wait (GH #2383).
-        let wait = crate::mcp::tools::core::task::block_hold::verification_wait_note(&dispatch.id);
+        let wait = crate::tools::core::task::block_hold::verification_wait_note(&dispatch.id);
         let blocked = runtime.block_on(core.cas_task_update(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({"id": task.id, "status": "blocked", "notes": wait})).unwrap(),
         ))).unwrap();

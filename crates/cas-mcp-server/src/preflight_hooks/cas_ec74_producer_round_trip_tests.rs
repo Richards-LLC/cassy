@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::task::lifecycle::supervisor_push::occurrence_from_updated_at;
+use crate::tools::core::task::lifecycle::supervisor_push::occurrence_from_updated_at;
 use crate::prompt_revalidation::{LifecyclePromptDecision, revalidate_lifecycle_prompt};
 use crate::types::Task;
 use cas_store::{SqliteTaskStore, TaskStore};

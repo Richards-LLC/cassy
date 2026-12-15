@@ -68,7 +68,7 @@ impl Pending {
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         };
-        let refused = crate::mcp::tools::core::task::close_refusal::current(store.as_ref(), &task)
+        let refused = crate::tools::core::task::close_refusal::current(store.as_ref(), &task)
             .is_ok_and(|refusal| refusal.is_some_and(|refusal| !refusal.operator_action_required));
         // A note-store failure must still wake the supervisor and retain the
         // journal for the next recovery pass.

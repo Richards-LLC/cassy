@@ -6,7 +6,7 @@
 //! the same store transition the supervisor's `request_changes` uses, and
 //! closes the QA work item either way.
 
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 use crate::qa_pass::PreExistingIssue;
 use cas_types::{Dependency, DependencyType, QaPass, QaVerdict, TaskStatus};
 
@@ -96,7 +96,7 @@ impl CasService {
             .map_err(|error: cas_types::TypeError| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
         let summary = required(req.summary.as_deref(), "summary")?;
         if let Some(message) =
-            crate::mcp::tools::core::task::caller_note_marker_rejection(summary)
+            crate::tools::core::task::caller_note_marker_rejection(summary)
         {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-118", format!("qa_record rejected: {message}"))));
         }
@@ -151,7 +151,7 @@ impl CasService {
             let state = self.inner.open_task_store()?.get_execution_state(task_id)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
             if let Some(impact) = state.as_ref().and_then(|state| state.get("qa_impact"))
-                && let Some(refusal) = crate::mcp::tools::core::task::lifecycle::qa_impact::ledger_refusal(
+                && let Some(refusal) = crate::tools::core::task::lifecycle::qa_impact::ledger_refusal(
                     impact, &claimed.bound_head, &ledger_text)
             {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-118", refusal)));
@@ -220,7 +220,7 @@ impl CasService {
         }
         let task_id = required(req.task_id.as_deref(), "task_id")?;
         let reason = required(req.summary.as_deref(), "summary (the waiver reason)")?;
-        if let Some(message) = crate::mcp::tools::core::task::caller_note_marker_rejection(reason) {
+        if let Some(message) = crate::tools::core::task::caller_note_marker_rejection(reason) {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-119", format!("qa_waive rejected: {message}"))));
         }
         let supervisor = self.inner.get_agent_id()?;
@@ -612,7 +612,7 @@ impl CasService {
         let mut out = String::new();
         if !filed.is_empty() {
             if let Some(epic) = epic.as_ref() {
-                crate::mcp::tools::core::task::lifecycle::review_loop::notify_when_tripped(&self.inner.cas_root, &epic.id);
+                crate::tools::core::task::lifecycle::review_loop::notify_when_tripped(&self.inner.cas_root, &epic.id);
             }
             let note = format!(
                 "[{}] Independent QA round {} recorded {} pre-existing issue(s) as follow-ups: {} (not counted against this delivery; ledger {ledger_path})",
@@ -714,7 +714,7 @@ impl CasService {
             .and_then(|store| store.get(&pass.task_id).ok())
             .map(|task| task.status);
         let (routed, brief) = if task_status == Some(TaskStatus::AwaitingMerge) {
-            match crate::mcp::tools::core::task::repeat_review::repair_parked(
+            match crate::tools::core::task::repeat_review::repair_parked(
                 &self.inner.cas_root,
                 &pass.task_id,
                 reviewer,
@@ -727,7 +727,7 @@ impl CasService {
                         pass.task_id
                     ), Some(brief))
                 }
-                Err(error) if crate::mcp::tools::core::task::repeat_review::is_repair_hold(&error) => (error.message.into_owned(), None),
+                Err(error) if crate::tools::core::task::repeat_review::is_repair_hold(&error) => (error.message.into_owned(), None),
                 Err(error) => (format!(
                     "request_changes could not reopen {}: {error}. The task stays parked.",
                     pass.task_id
@@ -817,7 +817,7 @@ mod tests {
         store.init().unwrap();
         let delivery = cas_types::Task::new("cas-delivery".into(), "Delivery".into());
         store.create_atomic(&delivery, &[], None, None).unwrap();
-        let service = CasService::new(crate::mcp::server::CasCore::with_daemon(root, None, None),
+        let service = CasService::new(crate::server::CasCore::with_daemon(root, None, None),
             #[cfg(feature = "mcp-proxy")] None);
         let now = chrono::Utc::now();
         let pass = QaPass {

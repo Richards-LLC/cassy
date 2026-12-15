@@ -9,7 +9,7 @@ use super::lifecycle::close_ops::{
     resolve_close_parent_branch, resolve_task_commit_receipt_sha, squash_text_paths_survive,
 };
 use crate::git_evidence::measurement::CommandExt as _;
-use crate::mcp::CasCore;
+use crate::CasCore;
 use cas_types::{IntegrationBatchEvidence, Task, TaskStatus};
 
 fn git(repo: &Path, args: &[&str]) -> Option<Vec<u8>> {

@@ -19,7 +19,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::{CasService, SystemRequest};
-use crate::mcp::server::CasCore;
+use crate::server::CasCore;
 
 /// Construct a fresh `CasService` over a temporary DB. The `TempDir` is
 /// returned so the caller keeps it alive for the duration of the test;

@@ -12,11 +12,11 @@ impl CasService {
     /// `last_commit_unix` helpers that back the close-time gates in
     /// `close_ops.rs`, so the report can never disagree with what
     /// the gate actually enforces.
-    pub(in crate::mcp::tools::service) async fn factory_epic_status(
+    pub(in crate::tools::service) async fn factory_epic_status(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::tools::core::task::lifecycle::close_ops::{
+        use crate::tools::core::task::lifecycle::close_ops::{
             EPIC_STATUS_BUDGET, EpicStatusOptions, collect_epic_branch_statuses_with_options,
             render_epic_status_collection,
         };
@@ -67,7 +67,7 @@ impl CasService {
             .work_target
             .as_ref()
             .map(|target| {
-                crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                crate::tools::core::task::repo_context::resolve_repo_context(
                     &self.inner.cas_root,
                     target,
                 )
@@ -91,7 +91,7 @@ impl CasService {
             )
         })?;
         let recovered_epic = declared_repo_context.as_ref().and_then(|_| {
-            crate::mcp::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
+            crate::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
                 &self.inner.cas_root, &close_project_root, &epic, &mut subtasks,
             )
         });
@@ -139,7 +139,7 @@ impl CasService {
                 .work_target
                 .as_ref()
                 .and_then(|target| {
-                    crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                    crate::tools::core::task::repo_context::resolve_repo_context(
                         &self.inner.cas_root,
                         target,
                     )
@@ -175,20 +175,20 @@ impl CasService {
         report.push_str(&retained.render());
         // cas-9452: merged-to-epic is not shipped. Same determination epic
         // close refuses on, printed as one token.
-        let shipping = crate::mcp::tools::core::task::lifecycle::close_ops::epic_shipping(
+        let shipping = crate::tools::core::task::lifecycle::close_ops::epic_shipping(
             &close_project_root, &epic,
             declared_repo_context.as_ref().map(|context| context.target_branch.as_str()),
             None,
         ).status_token();
         report.push_str(&format!("\n{shipping}\n"));
-        if let Some(gain) = crate::mcp::tools::core::task::lifecycle::review_loop::epic_loop_gain(&self.inner.cas_root, epic_id) {
+        if let Some(gain) = crate::tools::core::task::lifecycle::review_loop::epic_loop_gain(&self.inner.cas_root, epic_id) {
             report.push_str(&gain.status_line());
         }
         // cas-fd4c: a successor stacked on an open predecessor epic must not
         // silently fall behind it until the predecessor lands.
         let mut stale_base = String::new();
         if let Some(branch) = epic.branch.as_deref().filter(|branch| !branch.trim().is_empty()) {
-            use crate::mcp::tools::core::task::lifecycle::epic_lane;
+            use crate::tools::core::task::lifecycle::epic_lane;
             let blockers: Vec<String> = task_store
                 .get_blockers(epic_id)
                 .unwrap_or_default()
@@ -240,7 +240,7 @@ impl CasService {
                 format!("Failed to list encode chores: {error}"),
             )
         })?;
-        let encode_chores = crate::mcp::tools::core::rules::render_pending_encode_chores(&project_tasks);
+        let encode_chores = crate::tools::core::rules::render_pending_encode_chores(&project_tasks);
         report.push_str(&encode_chores);
 
         if default_view {
@@ -281,12 +281,12 @@ impl CasService {
         Ok(Self::success(report))
     }
 
-    pub(in crate::mcp::tools::service) async fn factory_focus_epic(
+    pub(in crate::tools::service) async fn factory_focus_epic(
         &self,
         req: FactoryRequest,
     ) -> Result<CallToolResult, McpError> {
-        use crate::mcp::host::{McpHost, OperationError};
-        use crate::mcp::tools::types::validate_delivery_mode;
+        use crate::host::{McpHost, OperationError};
+        use crate::tools::types::validate_delivery_mode;
 
         let factory_session = current_factory_session().ok_or_else(|| {
             Self::error(
@@ -365,12 +365,12 @@ impl CasService {
                         ));
                         hold.shared_epic_note(
                             &epic,
-                            &crate::mcp::tools::core::guidance::caller_prefix(),
+                            &crate::tools::core::guidance::caller_prefix(),
                         )
                     }
                     Ok(Some(Acquire::Unavailable(why))) | Err(why) => format!(
                         "\n\n⚠️  PEERS NOT CHECKED — Cassy Cloud is unreachable ({}), so whether a session on another machine already works {epic} could not be checked.",
-                        crate::mcp::tools::truncate_str(&why, 200),
+                        crate::tools::truncate_str(&why, 200),
                     ),
                     Ok(_) => String::new(),
                 }

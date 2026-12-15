@@ -188,7 +188,7 @@ async fn drain_timeout_keeps_old_backend_and_pending_calls_cas_81c4() {
     std::fs::write(&program, "old").unwrap();
     let _serving_file = std::fs::File::open(&program).unwrap();
     let image = Arc::new(std::sync::Mutex::new(Some(
-        crate::mcp::socket::ExeIdentity::from_exe_path(program.clone()))));
+        crate::socket::ExeIdentity::from_exe_path(program.clone()))));
     let replacement = temp.path().join("replacement");
     std::fs::write(&replacement, "new").unwrap();
     std::fs::rename(&replacement, &program).unwrap();
@@ -225,7 +225,7 @@ async fn deferred_binary_is_not_respawned_until_install_changes_cas_81c4() {
     std::fs::write(&program, "old").unwrap();
     // Keep the old inode alive, as an executing backend does on Unix.
     let _serving_file = std::fs::File::open(&program).unwrap();
-    let serving = crate::mcp::socket::ExeIdentity::from_exe_path(program.clone());
+    let serving = crate::socket::ExeIdentity::from_exe_path(program.clone());
     let image = std::sync::Arc::new(std::sync::Mutex::new(Some(serving)));
     let replacement = temp.path().join("replacement");
     std::fs::write(&replacement, "incompatible").unwrap();

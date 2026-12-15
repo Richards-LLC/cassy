@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use crate::mcp::host::McpHost;
+use crate::host::McpHost;
 use crate::worktree::GitOperations;
 
 /// The explicit target an epic create adopts as its lane, if any.

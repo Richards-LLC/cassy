@@ -20,13 +20,13 @@ struct Backend {
     control_input: Writer,
     control_output: Reader,
     child: Option<tokio::process::Child>,
-    image: Option<crate::mcp::socket::ExeIdentity>,
+    image: Option<crate::socket::ExeIdentity>,
     retry_after_drain: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 #[derive(Debug)]
 enum Event {
-    Serving { version: String, pid: Option<u32>, image: Option<crate::mcp::socket::ExeIdentity> },
+    Serving { version: String, pid: Option<u32>, image: Option<crate::socket::ExeIdentity> },
     Prepared,
     Deferred(String),
 }
@@ -271,7 +271,7 @@ struct Connection {
     control_input: Writer,
     control_output: Frames<Reader>,
     child: Option<tokio::process::Child>,
-    image: Option<crate::mcp::socket::ExeIdentity>,
+    image: Option<crate::socket::ExeIdentity>,
     retry_after_drain: Option<tokio::sync::oneshot::Sender<()>>,
     info: Value,
     tools: Vec<Value>,
@@ -367,7 +367,7 @@ impl Connection {
     }
 
     async fn activate(&mut self) -> Result<()> {
-        if self.image.as_ref().is_some_and(crate::mcp::socket::ExeIdentity::is_stale) {
+        if self.image.as_ref().is_some_and(crate::socket::ExeIdentity::is_stale) {
             bail!("installed backend changed during readiness; retaining serving backend");
         }
         self.control("activate").await?;
@@ -447,8 +447,8 @@ pub(crate) fn serving_state(root: &std::path::Path, front_pid: u32) -> Option<Se
     let state = reported_state(root, front_pid)?;
     (crate::agent_id::get_parent_of_pid(front_pid) == Some(state.harness_pid)
         && crate::agent_id::get_parent_of_pid(state.backend_pid) == Some(front_pid)
-        && crate::mcp::daemon::pid_matches_fingerprint(front_pid, state.front_starttime)
-        && crate::mcp::daemon::pid_matches_fingerprint(state.backend_pid, state.backend_starttime))
+        && crate::daemon::pid_matches_fingerprint(front_pid, state.front_starttime)
+        && crate::daemon::pid_matches_fingerprint(state.backend_pid, state.backend_starttime))
         .then_some(state)
 }
 
@@ -467,7 +467,7 @@ fn backend_command(program: &std::path::Path, standby: bool, control_fd: std::os
 fn spawn_backend(program: &std::path::Path, standby: bool) -> Result<Backend> {
     use std::os::fd::AsRawFd;
     use std::process::Stdio;
-    let image = crate::mcp::socket::ExeIdentity::from_exe_path(program.to_owned());
+    let image = crate::socket::ExeIdentity::from_exe_path(program.to_owned());
     let (control, child_control) = std::os::unix::net::UnixStream::pair()?;
     let fd = child_control.as_raw_fd();
     let mut command = backend_command(program, standby, fd);
@@ -495,7 +495,7 @@ fn spawn_backend(program: &std::path::Path, standby: bool) -> Result<Backend> {
 #[cfg(unix)]
 async fn watch_updates(
     program: std::path::PathBuf,
-    image: std::sync::Arc<std::sync::Mutex<Option<crate::mcp::socket::ExeIdentity>>>,
+    image: std::sync::Arc<std::sync::Mutex<Option<crate::socket::ExeIdentity>>>,
     updates: mpsc::Sender<Backend>,
     mut spawn: impl FnMut(&std::path::Path, bool) -> Result<Backend>,
 ) {
@@ -509,9 +509,9 @@ async fn watch_updates(
             drain_retry = None;
         }
         let stale = image.lock().map(|image| image.as_ref()
-            .is_some_and(crate::mcp::socket::ExeIdentity::is_stale)).unwrap_or(false);
+            .is_some_and(crate::socket::ExeIdentity::is_stale)).unwrap_or(false);
         if !stale || updates.capacity() == 0 { continue; }
-        let installed = crate::mcp::socket::ExeIdentity::from_exe_path(program.clone());
+        let installed = crate::socket::ExeIdentity::from_exe_path(program.clone());
         if attempted.as_ref() == Some(&installed) { continue; }
         // Failures and incompatibility suppress this image until the next
         // install. A drain timeout alone permits another idle-boundary attempt.
@@ -535,7 +535,7 @@ pub(super) async fn run(
 ) -> Result<()> {
     let root = super::runtime::resolve_mcp_serve_root()?;
     let harness_pid = std::os::unix::process::parent_id();
-    let harness_starttime = crate::mcp::daemon::read_pid_starttime(harness_pid);
+    let harness_starttime = crate::daemon::read_pid_starttime(harness_pid);
     let watchdog = super::parent_watchdog::spawn(classify_parent);
     let input = super::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
     let program = std::env::args_os().next().map(std::path::PathBuf::from)
@@ -579,8 +579,8 @@ pub(super) async fn run(
                         front_build: Some(hash.to_owned()),
                         harness_pid, backend_pid,
                         front_version: cas_types::CAS_VERSION.into(), backend_version: version, deferred: None,
-                        front_starttime: crate::mcp::daemon::read_pid_starttime(pid).unwrap_or(0),
-                        backend_starttime: crate::mcp::daemon::read_pid_starttime(backend_pid).unwrap_or(0) });
+                        front_starttime: crate::daemon::read_pid_starttime(pid).unwrap_or(0),
+                        backend_starttime: crate::daemon::read_pid_starttime(backend_pid).unwrap_or(0) });
                 }
                 Event::Deferred(reason) => {
                     eprintln!("[Cassy] MCP upgrade deferred; current backend remains serving: {reason}");

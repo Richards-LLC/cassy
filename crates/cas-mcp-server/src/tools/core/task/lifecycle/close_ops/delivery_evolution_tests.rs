@@ -89,11 +89,11 @@ fn release_preview_reuses_parallel_proofs_with_identical_outcomes_cas_b7be() {
                 cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap()
                     .into_iter()
                     .map(|(id, outcome)| (id,
-                        crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose::from(outcome)))
+                        crate::tools::core::task::lifecycle::merge_close::CassyMergeClose::from(outcome)))
                     .collect();
             assert_eq!(outcomes.len(), members);
             assert!(outcomes.values().all(|outcome| matches!(outcome,
-                crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose::Held(code)
+                crate::tools::core::task::lifecycle::merge_close::CassyMergeClose::Held(code)
                     if code == "REVIEW_MISSING")));
             results.push(serde_json::to_vec(&outcomes).unwrap());
             env.remove("GIT_TRACE2_EVENT");

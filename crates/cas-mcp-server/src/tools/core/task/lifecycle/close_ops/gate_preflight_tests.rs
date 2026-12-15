@@ -1,5 +1,5 @@
 use super::*;
-use crate::mcp::CasCore;
+use crate::CasCore;
 use crate::store::open_task_store;
 use crate::test_env_guard::TestEnvGuard;
 

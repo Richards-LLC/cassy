@@ -87,12 +87,12 @@ fn forged_cached_proxy_health_is_sanitized_before_preflight_json() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
-    let snapshot = crate::mcp::ProxySnapshotCache {
+    let snapshot = crate::ProxySnapshotCache {
         schema_version: 1,
         generation: "snapshot-forged-1".to_string(),
         generated_at_ms,
-        config_fingerprint: Some(crate::mcp::proxy_config_fingerprint(&merged)),
-        state: crate::mcp::ProxySnapshotState::Ready,
+        config_fingerprint: Some(crate::proxy_config_fingerprint(&merged)),
+        state: crate::ProxySnapshotState::Ready,
         failure: None,
         catalog: std::collections::BTreeMap::new(),
         health: cmcp_core::ProxyHealthSnapshot {
@@ -160,17 +160,17 @@ fn repository_collection_keeps_host_home_separate_from_project_cas_root() {
     std::fs::create_dir(project.path().join(".cas")).unwrap();
 
     let active =
-        crate::mcp::tools::core::task::repo_context::resolve_path_context(project.path(), "main")
+        crate::tools::core::task::repo_context::resolve_path_context(project.path(), "main")
             .unwrap();
     let configured =
-        crate::mcp::tools::core::task::repo_context::resolve_path_context(project.path(), "main")
+        crate::tools::core::task::repo_context::resolve_path_context(project.path(), "main")
             .unwrap();
     assert_eq!(
         active.repo_selector,
         "remote:example.invalid/org/preflight-boundary"
     );
     assert_eq!(active.repo_selector, configured.repo_selector);
-    let resolved = crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+    let resolved = crate::tools::core::task::repo_context::resolve_repo_context(
         &project.path().join(".cas"),
         &cas_types::WorkTarget {
             repo_selector: active.repo_selector.clone(),
@@ -179,7 +179,7 @@ fn repository_collection_keeps_host_home_separate_from_project_cas_root() {
     );
     assert!(resolved.is_ok(), "direct resolution failed: {resolved:?}");
 
-    let probe = crate::mcp::tools::core::task::repo_context::BoundedRepoProbe::new(
+    let probe = crate::tools::core::task::repo_context::BoundedRepoProbe::new(
         Deadline::after(Duration::from_secs(2)),
         Duration::from_millis(500),
         8,
@@ -229,13 +229,13 @@ fn repository_preflight_honors_binding_without_disclosing_host_paths() {
         crate::store::known_repos::register_repo_strict(repo).unwrap();
     }
     let (selector, root_b, common_b) =
-        crate::mcp::tools::core::task::repo_context::binding_identity_for_path(&clone_b).unwrap();
+        crate::tools::core::task::repo_context::binding_identity_for_path(&clone_b).unwrap();
     crate::store::known_repos::open_host_known_repo_store()
         .unwrap()
         .bind(&selector, &root_b, &common_b)
         .unwrap();
 
-    let probe = crate::mcp::tools::core::task::repo_context::BoundedRepoProbe::new(
+    let probe = crate::tools::core::task::repo_context::BoundedRepoProbe::new(
         Deadline::after(Duration::from_secs(2)),
         Duration::from_millis(500),
         8,

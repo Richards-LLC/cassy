@@ -1,5 +1,5 @@
 use super::*;
-use crate::mcp::tools::service::CasService;
+use crate::tools::service::CasService;
 use rmcp::handler::server::wrapper::Parameters;
 
 fn git(repo: &Path, args: &[&str]) {

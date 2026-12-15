@@ -1,7 +1,7 @@
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::mcp::tools::types::defaults::{
+use crate::tools::types::defaults::{
     default_scope_global, default_scope_project, default_skill_type,
 };
 

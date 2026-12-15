@@ -367,7 +367,7 @@ async fn dep_add_parent_moves_a_trunk_fallback_onto_a_lane_targeted_epic_cas_6fb
         target_branch: branch.into(),
     };
     assert!(
-        crate::mcp::tools::core::task::repo_context::resolve_repo_context(&cas_dir, &at("main")).is_ok(),
+        crate::tools::core::task::repo_context::resolve_repo_context(&cas_dir, &at("main")).is_ok(),
         "precondition: the fixture project resolves"
     );
 

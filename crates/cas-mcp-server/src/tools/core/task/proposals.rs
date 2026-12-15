@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 use cas_store::{ExternalTaskDependencyProjection, ExternalTaskDependencyStore};
 
@@ -159,7 +159,7 @@ impl CasCore {
             .map(ToOwned::to_owned)
             .collect::<Vec<_>>();
         let supervisor_override = req.supervisor_override.unwrap_or(false);
-        let (risk, proof_targets) = crate::mcp::tools::types::parse_task_risk_declaration(
+        let (risk, proof_targets) = crate::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
         )
@@ -176,7 +176,7 @@ impl CasCore {
         let door = req.door.as_deref().map(str::parse::<cas_types::TaskDoor>)
             .transpose().map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
         let client = self.proposal_client_after_authority()?;
-        let delivery_mode = crate::mcp::tools::types::validate_delivery_mode(delivery_mode)
+        let delivery_mode = crate::tools::types::validate_delivery_mode(delivery_mode)
             .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?
             .map(|mode| mode.to_string());
 

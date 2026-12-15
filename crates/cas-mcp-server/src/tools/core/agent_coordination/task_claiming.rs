@@ -1,6 +1,6 @@
-use crate::mcp::tools::core::task::audit;
+use crate::tools::core::task::audit;
 use crate::harness_policy::is_supervisor_from_env;
-use crate::mcp::tools::core::imports::*;
+use crate::tools::core::imports::*;
 
 impl CasCore {
     pub async fn cas_task_claim(
@@ -21,7 +21,7 @@ impl CasCore {
         if let Some(hold) = crate::cloud::epic_split::split_hold_for(&self.cas_root, &req.task_id) {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
-                hold.refusal(&req.task_id, &crate::mcp::tools::core::guidance::caller_prefix()),
+                hold.refusal(&req.task_id, &crate::tools::core::guidance::caller_prefix()),
             ));
         }
 
@@ -112,7 +112,7 @@ impl CasCore {
                         2. Or spawn a new worker:\n\
                            {tool_prefix}factory action=spawn_workers count=1 task_id=<task_id>\n\n\
                         Supervisors coordinate and review; workers execute tasks.",
-                        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                        tool_prefix = crate::tools::core::guidance::caller_prefix()
                     )),
                     data: None,
                 });
@@ -233,7 +233,7 @@ impl CasCore {
                 use crate::cloud::peer_claims::{Acquire, ClaimKind};
                 let kind = claim_kind;
                 let local = crate::cloud::peer_claims::local_agent_ids(agent_store.as_ref());
-                let prefix = crate::mcp::tools::core::guidance::caller_prefix();
+                let prefix = crate::tools::core::guidance::caller_prefix();
                 let (answer, fence, snapshot) = {
                     let cas_root = self.cas_root.clone();
                     let (id, agent, name) =
@@ -282,7 +282,7 @@ impl CasCore {
                     ),
                     Acquire::Unavailable(reason) => format!(
                         "\n⚠️  PEERS NOT CHECKED — Cassy Cloud is unreachable ({}); other machines' claims on {} could not be checked.",
-                        crate::mcp::tools::truncate_str(&reason, 200),
+                        crate::tools::truncate_str(&reason, 200),
                         req.task_id,
                     ),
                 }
@@ -788,7 +788,7 @@ impl CasCore {
                     .as_deref()
                     .filter(|original| *original != session)
                 && (worker.is_alive()
-                    || crate::mcp::tools::service::agent_liveness::agent_process_is_alive(worker))
+                    || crate::tools::service::agent_liveness::agent_process_is_alive(worker))
                 && !crate::factory_session_scope::adopted_worker_supervisor(&self.cas_root, worker)
                     .is_some_and(|owner| {
                         Some(&owner.id) == caller_id.as_ref()
@@ -830,7 +830,7 @@ impl CasCore {
         // gate[G-134 reset]: Live worker reset safety guard
         let reset_override = req.force.unwrap_or(false) && task.assignee.as_deref()
             .and_then(|assignee| super::super::task::resolve_agent_identity(agent_store.as_ref(), assignee))
-            .is_some_and(|agent| (chrono::Utc::now()-agent.last_heartbeat).num_seconds() <= crate::mcp::tools::service::factory_ops::WORKER_STALE_SECS);
+            .is_some_and(|agent| (chrono::Utc::now()-agent.last_heartbeat).num_seconds() <= crate::tools::service::factory_ops::WORKER_STALE_SECS);
         if !req.force.unwrap_or(false) {
             if let Some(ref assignee) = task.assignee {
                 // Resolve either the display name or opaque id. The registry
@@ -839,7 +839,7 @@ impl CasCore {
                 if let Some(agent) =
                     super::super::task::resolve_agent_identity(agent_store.as_ref(), assignee)
                 {
-                    use crate::mcp::tools::service::factory_ops::WORKER_STALE_SECS;
+                    use crate::tools::service::factory_ops::WORKER_STALE_SECS;
                     let elapsed = (chrono::Utc::now() - agent.last_heartbeat).num_seconds();
                     if elapsed <= WORKER_STALE_SECS {
                         return Ok(Self::success(crate::gates::refusal_tag("G-134", format!(
@@ -857,7 +857,7 @@ impl CasCore {
                             WORKER_STALE_SECS,
                             assignee,
                             req.task_id,
-                            tool_prefix = crate::mcp::tools::core::guidance::caller_prefix()
+                            tool_prefix = crate::tools::core::guidance::caller_prefix()
                         ))));
                     }
                 }
@@ -986,11 +986,11 @@ impl CasCore {
         // semantics `ready`/`blocked` use (cas-06f9 / GH #104): unspecified
         // means priority, and an unrecognised field means unspecified rather
         // than silently falling back to creation order.
-        let sort_opts = crate::mcp::tools::ready_blocked_sort_options(
+        let sort_opts = crate::tools::ready_blocked_sort_options(
             req.sort.as_deref(),
             req.sort_order.as_deref(),
         );
-        crate::mcp::tools::sort_task_refs(&mut available, &sort_opts);
+        crate::tools::sort_task_refs(&mut available, &sort_opts);
 
         if available.is_empty() {
             let mut output = "No available tasks (all claimed or none ready)".to_string();
@@ -1015,7 +1015,7 @@ impl CasCore {
         let shown = total.min(limit);
         // State the ordering, so honouring `sort` is observable to the caller
         // rather than something they have to infer from the rows.
-        let order = crate::mcp::tools::sort_order_label(&sort_opts);
+        let order = crate::tools::sort_order_label(&sort_opts);
         let mut output = format!("Available Tasks ({total} total, {order}):\n\n");
 
         for task in available.iter().take(limit) {
@@ -1024,7 +1024,7 @@ impl CasCore {
                 task.priority.0, task.id, task.title
             ));
         }
-        output.push_str(&crate::mcp::tools::truncated_list_footer(total, shown));
+        output.push_str(&crate::tools::truncated_list_footer(total, shown));
         if let Some(footer) = super::super::task::foreign_tasks_hidden_footer(hidden_foreign) {
             output.push('\n');
             output.push_str(&footer);
@@ -1056,7 +1056,7 @@ impl CasCore {
         if let Some(message) = req
             .note
             .as_deref()
-            .and_then(crate::mcp::tools::core::task::caller_note_marker_rejection)
+            .and_then(crate::tools::core::task::caller_note_marker_rejection)
         {
             return Err(McpError {
                 code: ErrorCode::INVALID_PARAMS,
@@ -1091,7 +1091,7 @@ impl CasCore {
         if let Some(hold) = crate::cloud::epic_split::split_hold_for(&self.cas_root, &req.task_id) {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
-                hold.refusal(&req.task_id, &crate::mcp::tools::core::guidance::caller_prefix()),
+                hold.refusal(&req.task_id, &crate::tools::core::guidance::caller_prefix()),
             ));
         }
 
@@ -1239,7 +1239,7 @@ impl CasCore {
         }
 
         let repair_review = if !super::super::task::task_assignee_matches_agent(agent_store.as_ref(), task.assignee.as_deref(), &target_agent) {
-            crate::mcp::tools::core::task::repeat_review::require_review(&self.cas_root, &task.id)?
+            crate::tools::core::task::repeat_review::require_review(&self.cas_root, &task.id)?
         } else { None };
 
         // Validate/copy the branch before releasing a lease or changing the
@@ -1296,7 +1296,7 @@ impl CasCore {
             format!("[{timestamp}] Handoff from {agent_id} to {}", target_label)
         };
 
-        let review_brief = repair_review.as_deref().map(crate::mcp::tools::core::task::repeat_review::mismatch_brief).unwrap_or_default();
+        let review_brief = repair_review.as_deref().map(crate::tools::core::task::repeat_review::mismatch_brief).unwrap_or_default();
         let handoff_note = format!("{handoff_note}{review_brief}");
         if task.notes.is_empty() {
             task.notes = handoff_note;

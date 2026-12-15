@@ -943,7 +943,7 @@ pub(super) fn update_close_snapshot_preserving_notes(
 }
 
 pub(super) fn append_close_decision_note(task_store: &dyn cas_store::TaskStore, task: &mut Task, note: &str) -> bool {
-    let _phase = crate::mcp::tools::service::mutation_receipt::phase("notes");
+    let _phase = crate::tools::service::mutation_receipt::phase("notes");
     if task.notes.contains(note) {
         return false;
     }
@@ -1078,7 +1078,7 @@ pub(super) fn commit_receipt_rejection(
     parent_branch: &str,
     reason: &str,
 ) -> String {
-    let caller = crate::mcp::tools::core::guidance::caller_prefix();
+    let caller = crate::tools::core::guidance::caller_prefix();
     let stop = gate_text::repeated_close_refusal_stop(task_id, caller);
     let merge_recovery = supervisor_merge_commit_for_receipt(repo_path, receipt, parent_branch)
         .map(|merge| {
@@ -1308,16 +1308,16 @@ pub(crate) fn check_zero_commit_close(
                `{supervisor_prefix}task action=close id={task_id} supervisor_override=true external_verification_receipt=<dr-id> reason=\"...\"`. \
                `supervisor_override` alone does not satisfy zero-commit \
                delivery evidence.\n\n{stop}",
-            tool_prefix = crate::mcp::tools::core::guidance::caller_prefix(),
-            supervisor_prefix = crate::mcp::tools::core::guidance::supervisor_prefix(),
+            tool_prefix = crate::tools::core::guidance::caller_prefix(),
+            supervisor_prefix = crate::tools::core::guidance::supervisor_prefix(),
             receipt_steps = gate_text::commit_receipt_recovery_steps(
                 task_id,
                 parent_branch,
-                crate::mcp::tools::core::guidance::caller_prefix(),
+                crate::tools::core::guidance::caller_prefix(),
             ),
             stop = gate_text::repeated_close_refusal_stop(
                 task_id,
-                crate::mcp::tools::core::guidance::caller_prefix(),
+                crate::tools::core::guidance::caller_prefix(),
             ),
         )));
     }
@@ -1358,16 +1358,16 @@ pub(crate) fn check_zero_commit_close(
            `{supervisor_prefix}task action=close id={task_id} supervisor_override=true external_verification_receipt=<dr-id> reason=\"...\"`. \
            `supervisor_override` alone does not satisfy zero-commit delivery \
            evidence.\n\n{stop}",
-        tool_prefix = crate::mcp::tools::core::guidance::caller_prefix(),
-        supervisor_prefix = crate::mcp::tools::core::guidance::supervisor_prefix(),
+        tool_prefix = crate::tools::core::guidance::caller_prefix(),
+        supervisor_prefix = crate::tools::core::guidance::supervisor_prefix(),
         receipt_steps = gate_text::commit_receipt_recovery_steps(
             task_id,
             parent_branch,
-            crate::mcp::tools::core::guidance::caller_prefix(),
+            crate::tools::core::guidance::caller_prefix(),
         ),
         stop = gate_text::repeated_close_refusal_stop(
             task_id,
-            crate::mcp::tools::core::guidance::caller_prefix(),
+            crate::tools::core::guidance::caller_prefix(),
         ),
     )))
 }

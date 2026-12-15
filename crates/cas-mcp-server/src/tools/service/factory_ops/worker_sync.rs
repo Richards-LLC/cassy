@@ -48,7 +48,7 @@ pub(super) fn worker_activity_has_no_rows(
 /// for messaging (metadata if set, else convention). Sync treats that as a
 /// **retryable** skip (registration/provisioning lag), not a success.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::mcp::tools::service) enum WorkerClonePathResolve {
+pub(in crate::tools::service) enum WorkerClonePathResolve {
     /// Worktree path exists and is ready for git ops / status.
     Ready(std::path::PathBuf),
     /// No worktree on disk at metadata or convention path.
@@ -59,7 +59,7 @@ pub(in crate::mcp::tools::service) enum WorkerClonePathResolve {
     },
 }
 
-pub(in crate::mcp::tools::service) fn resolve_worker_clone_path(
+pub(in crate::tools::service) fn resolve_worker_clone_path(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
 ) -> WorkerClonePathResolve {
@@ -243,7 +243,7 @@ pub(super) fn apply_task_delivery_git_status_with_gh(
     gh_program: &std::path::Path,
 ) {
     let branch = task.deliverables.parked_branch.clone().unwrap_or_else(|| {
-        crate::mcp::tools::core::task::lifecycle::close_ops::close_measured_factory_branch(
+        crate::tools::core::task::lifecycle::close_ops::close_measured_factory_branch(
             repo, task, worker,
         )
     });

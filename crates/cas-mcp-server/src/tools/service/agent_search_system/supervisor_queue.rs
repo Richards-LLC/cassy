@@ -1,4 +1,4 @@
-use crate::mcp::tools::service::imports::*;
+use crate::tools::service::imports::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LinkedLifecycleAck {
@@ -25,7 +25,7 @@ pub(crate) fn acknowledge_linked_lifecycle_notification(
     };
     let dedupe_key = match notification.event_type.as_str() {
         "task_lifecycle" => {
-            crate::mcp::tools::core::task::lifecycle::supervisor_push::lifecycle_prompt_dedupe_key(
+            crate::tools::core::task::lifecycle::supervisor_push::lifecycle_prompt_dedupe_key(
                 notification_id,
             )
         }
@@ -66,7 +66,7 @@ pub(crate) fn acknowledge_linked_lifecycle_notification(
 }
 
 impl CasService {
-    pub(in crate::mcp::tools::service) async fn queue_notify(
+    pub(in crate::tools::service) async fn queue_notify(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -118,7 +118,7 @@ impl CasService {
         )))
     }
 
-    pub(in crate::mcp::tools::service) async fn queue_poll(
+    pub(in crate::tools::service) async fn queue_poll(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -171,7 +171,7 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    pub(in crate::mcp::tools::service) async fn queue_peek(
+    pub(in crate::tools::service) async fn queue_peek(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {
@@ -227,7 +227,7 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    pub(in crate::mcp::tools::service) async fn queue_ack(
+    pub(in crate::tools::service) async fn queue_ack(
         &self,
         req: AgentRequest,
     ) -> Result<CallToolResult, McpError> {

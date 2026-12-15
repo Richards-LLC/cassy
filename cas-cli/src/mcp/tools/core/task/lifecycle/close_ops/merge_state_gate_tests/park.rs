@@ -852,6 +852,7 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
         std::fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\non: push\n").unwrap();
         let root = repo.join(".cas");
         std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
         let (core, tasks, queue, mut task) = close_relay_fixture_cas_3a82(&root);
         git(&repo, &["init", "-q", "-b", "main"]);
         git(&repo, &["commit", "--allow-empty", "-qm", "base"]);
@@ -862,6 +863,17 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
         git(&repo, &["checkout", "-qb", "factory/relay-worker-cas-3a82"]);
         git(&repo, &["commit", "--allow-empty", "-qm", "delivery"]);
         git(&repo, &["push", "-q", "origin", "factory/relay-worker-cas-3a82"]);
+        if final_append {
+            // A rejected follow-up leaves cached origin and the prior push intact.
+            // Neither establishes publication of the new task tip.
+            use std::os::unix::fs::PermissionsExt;
+            let hook = origin.join("hooks/pre-receive");
+            std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            git(&repo, &["commit", "--allow-empty", "-qm", "follow-up"]);
+            assert!(!git_command(&repo, &["push", "origin", "factory/relay-worker-cas-3a82"])
+                .output().unwrap().status.success());
+        }
         let tip = String::from_utf8(git_command(&repo, &["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
         env.set_current_dir(&repo);
         task.deliverables.work_target = Some(cas_types::WorkTarget {
@@ -904,6 +916,17 @@ async fn ct2_p1_park_sends_one_relay_after_upkeep_notes() {
             Some("PASS delivery-tip: relay fixture"), ParkSource::Delivery,
         ).unwrap();
         let parked = tasks.get(&task.id).unwrap();
+        if final_append {
+            assert!(parked.deliverables.published_delivery.is_none(),
+                "the remote rejected this tip, despite an older cached origin ref");
+        } else {
+            let publication = parked.deliverables.published_delivery.as_ref()
+                .expect("a real origin observation survives task-store serialization");
+            assert_eq!(publication.branch, "factory/relay-worker-cas-3a82");
+            assert_eq!(publication.commit, tip);
+            assert_eq!(publication.work_target, parked.deliverables.work_target);
+            assert_eq!(publication.delivery_cycle, parked.deliverables.delivery_cycle);
+        }
         let watches = crate::store::open_reminder_store(&root).unwrap().list_all_pending().unwrap();
         assert_eq!(watches.len(), 2);
         for watch in &watches {

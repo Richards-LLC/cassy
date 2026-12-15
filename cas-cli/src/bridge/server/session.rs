@@ -403,15 +403,28 @@ fn worker_task_facts(
         });
     }
     let delivery = &task.deliverables;
-    if let Some(branch) = delivery.parked_branch.as_ref() {
+    let publication_target = delivery.work_target.clone().or_else(|| {
+        status_task_store(root)?.get_parent_epic(&task.id).ok().flatten()?.deliverables.work_target
+    });
+    let publication = delivery.published_delivery.as_ref().filter(|proof| {
+        task.delivery_mode == cas_types::DeliveryMode::PushBranch
+            && delivery.parked_branch.as_ref() == Some(&proof.branch)
+            && delivery.factory_branch_anchor.as_ref() == Some(&proof.commit)
+            && publication_target == proof.work_target
+            && delivery.delivery_cycle == proof.delivery_cycle
+            && started.as_ref().is_some_and(|start| proof.observed_at >= start.created_at)
+    });
+    if let Some(proof) = publication {
         trail.push(AgentTrailJson {
             step: "pushed",
-            at: None,
-            reference: branch.clone(),
+            at: Some(proof.observed_at.to_rfc3339()),
+            reference: format!("origin/{}@{}", proof.branch, proof.commit),
         });
     }
-    if delivery.merge_ci_admission == Some(MergeCiAdmission::Green)
+    if publication.is_some()
+        && delivery.merge_ci_admission == Some(MergeCiAdmission::Green)
         && let Some(sha) = delivery.green_merge_commit.as_ref()
+        && delivery.merge_commit.as_ref().or(delivery.delivery_pr_merge_commit.as_ref()) == Some(sha)
     {
         trail.push(AgentTrailJson {
             step: "ci_green",
@@ -1136,6 +1149,9 @@ mod focused_epic_tests {
         start.created_at = chrono::Utc::now() - chrono::Duration::minutes(10);
         events.record(&start).unwrap();
         task.deliverables.parked_branch = Some("factory/worker".into());
+        task.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:trail".into(), target_branch: "main".into(),
+        });
         task.deliverables.merge_commit = Some("merge-sha".into());
         task.deliverables.green_merge_commit = Some("merge-sha".into());
         task.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Advisory);
@@ -1151,6 +1167,14 @@ mod focused_epic_tests {
                 .map(|mark| mark.step)
                 .collect::<Vec<_>>()
         };
+        // A commit-time branch or a rejected push is not publication evidence.
+        assert_eq!(steps(&task), ["started", "merged"]);
+        task.deliverables.published_delivery = Some(cas_types::PublishedDelivery {
+            branch: "factory/worker".into(), commit: "local-commit".into(),
+            work_target: task.deliverables.work_target.clone(),
+            delivery_cycle: task.deliverables.delivery_cycle,
+            observed_at: chrono::Utc::now(),
+        });
         assert_eq!(steps(&task), ["started", "pushed", "merged"]);
         task.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Green);
         verdict.id = "ver-current".into();
@@ -1160,6 +1184,25 @@ mod focused_epic_tests {
             steps(&task),
             ["started", "pushed", "ci_green", "merged", "verified"]
         );
+        // Stale branch, SHA, cycle, target and prior-cycle observations stay unknown.
+        for change in ["branch", "sha", "cycle", "target", "time", "local_merge", "ci_failed", "ci_stale"] {
+            let mut changed = task.clone();
+            let proof = changed.deliverables.published_delivery.as_mut().unwrap();
+            match change {
+                "branch" => proof.branch = "factory/other".into(),
+                "sha" => proof.commit = "older-sha".into(),
+                "cycle" => proof.delivery_cycle += 1,
+                "target" => proof.work_target.as_mut().unwrap().target_branch = "staging".into(),
+                "time" => proof.observed_at = start.created_at - chrono::Duration::seconds(1),
+                "local_merge" => changed.delivery_mode = cas_types::DeliveryMode::LocalMerge,
+                "ci_failed" => changed.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Advisory),
+                "ci_stale" => changed.deliverables.green_merge_commit = Some("older-merge".into()),
+                _ => unreachable!(),
+            }
+            let actual = steps(&changed);
+            assert!(!actual.contains(&"ci_green"), "{change}: {actual:?}");
+            assert_eq!(actual.contains(&"pushed"), matches!(change, "ci_failed" | "ci_stale"), "{change}: {actual:?}");
+        }
         verdict.status = cas_types::VerificationStatus::Rejected;
         store.update(&verdict).unwrap();
         assert_eq!(steps(&task), ["started", "pushed", "ci_green", "merged"]);

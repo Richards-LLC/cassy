@@ -393,6 +393,7 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
 
         let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
         let start = read_pid_starttime(our_cc_pid()).unwrap();
+        let exit_reason = "exit";
         for (id, status, stamp) in [
             ("stale", AgentStatus::Stale, Some(start)),
             ("unstamped", AgentStatus::Active, None),
@@ -416,18 +417,18 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
                 registry.record_session_end(id, Some("front_transport_closed")).unwrap();
                 prior.name = "renamed-after-close".into();
                 store.update(&prior).unwrap();
-                crate::hooks::handlers::cleanup_agent_leases_for_end(&fx.cas_root, id, Some("exit")).unwrap();
+                crate::hooks::handlers::cleanup_agent_leases_for_end(&fx.cas_root, id, Some(exit_reason)).unwrap();
             } else {
                 match id {
                     "already-ended" => registry.record_session_end(id, None).unwrap(),
-                    "exit-first" => registry.record_session_end(id, Some("exit")).unwrap(),
+                    "exit-first" => registry.record_session_end(id, Some(exit_reason)).unwrap(),
                     _ => {}
                 }
                 crate::mcp::server::release_front_session(&fx.cas_root, id).unwrap();
             }
             if matches!(id, "transport-first" | "exit-first") {
                 let (_, end) = registry.last_supervisor_end(id).unwrap().unwrap();
-                assert_eq!(end.reason, "exit", "{id}");
+                assert_eq!(end.reason, exit_reason, "{id}");
                 assert_eq!(end.name, id, "preserve the first snapshot");
             }
             assert!(store.get(id).is_err());

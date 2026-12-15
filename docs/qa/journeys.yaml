@@ -4715,6 +4715,7 @@ journeys:
   steps: [Start the supervisor, Process a wake, Resume work with its recorded context]
   owners:
   - cas-cli/src/mcp/daemon.rs
+  - cas-cli/src/mcp/daemon/**
   - cas-cli/src/mcp/daemon_tests/tests.rs
   - cas-cli/src/cloud/sync_lease.rs
   - cas-cli/src/cloud/syncer/**
@@ -4727,7 +4728,8 @@ journeys:
   - cas-cli/src/ui/factory/daemon/reexec.rs
   - cas-cli/src/ui/factory/daemon/runtime/**
   - cas-cli/src/ui/factory/director/events.rs
-  - cas-cli/src/ui/factory/director/events*/**
+  - cas-cli/src/ui/factory/director/events/**
+  - cas-cli/src/ui/factory/director/events_tests/**
   - cas-cli/src/ui/factory/director/prompts.rs
   - cas-cli/src/ui/factory/director/prompts/**
   - cas-cli/src/ui/factory/director/supervisor_stall_tests.rs
@@ -4784,6 +4786,7 @@ journeys:
   - cas-cli/src/mcp/tools/core/task/lifecycle.rs
   - cas-cli/src/mcp/tools/core/task/rebind.rs
   - cas-cli/src/qa_evidence.rs
+  - cas-cli/src/qa_evidence/**
   - cas-cli/src/deliverable/capture.rs
   - cas-cli/src/deliverable/capture/journeys.rs
   - cas-cli/src/deliverable/pairs.rs
@@ -4821,6 +4824,7 @@ journeys:
   - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/release_parent.rs
   - cas-cli/src/cli/release_automation.rs
   - cas-cli/src/cli/release_report.rs
+  - cas-cli/src/cli/release_report/**
   - cas-cli/src/cli/update.rs
   - cas-cli/src/cli/update/**
   - cas-cli/src/mcp/tools/core/task/retired_trains.rs

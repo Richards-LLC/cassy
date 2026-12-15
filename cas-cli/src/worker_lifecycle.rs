@@ -1,6 +1,18 @@
-use std::path::Path;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use cas_types::{Agent, AgentRole, Task, TaskStatus, TaskType};
+
+/// Application bindings for worker and supervisor workflows.
+pub(crate) struct Application;
+
+pub(crate) trait WorkerHooks {
+    fn try_shutdown_guard(&self, root: &Path, worker: &str) -> Result<Option<File>, String>;
+    fn transcript_path(&self, root: &Path, worker: &Agent) -> Option<PathBuf>;
+    fn worker_cli(&self, worker: &Agent) -> cas_mux::SupervisorCli;
+    fn input_tokens(&self, root: &Path, worker: &Agent, path: &Path) -> Option<u64>;
+    fn relaunch_spec(&self, worker: &Agent) -> Result<cas_mux::WorkerSpec, cas_factory::RoutingError>;
+}
 
 pub(crate) const INPUT_LIMIT: u64 = 200_000;
 const TASK_BINDING: &str = "worker_task_id";
@@ -134,7 +146,7 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
         current.metadata.insert("worker_retired_task".into(), task.id.clone());
         agents.update(&current)?;
     }
-    let Some(_close_guard) = crate::mcp::tools::service::close_continuation::try_shutdown_guard(root, &worker.id)
+    let Some(_close_guard) = Application.try_shutdown_guard(root, &worker.id)
         .map_err(crate::error::CasError::Other)? else { return Ok(()) };
     let queue = crate::store::open_spawn_queue_store(root)?;
     let pending = queue.peek(1000)?.into_iter().find(|request| {
@@ -209,9 +221,7 @@ pub(crate) fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
             retire(root, &worker, task)?;
             continue;
         }
-        let path = crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(
-            root, &worker,
-        );
+        let path = Application.transcript_path(root, &worker);
         if let Some(task) = assigned
             .iter()
             .find(|task| matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked))
@@ -228,18 +238,17 @@ fn reconcile_context(
     task: &Task,
     transcript: Option<&Path>,
 ) -> crate::Result<()> {
-    use crate::mcp::tools::service::factory_ops::{worker_cli_from_agent, worker_context_usage};
-    let cli = worker_cli_from_agent(worker);
+    let cli = Application.worker_cli(worker);
     if !matches!(
         cli,
         cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex
     ) {
         return Ok(());
     }
-    let Some(usage) = transcript.and_then(|path| worker_context_usage(root, worker, path)) else {
+    let Some(input_tokens) = transcript.and_then(|path| Application.input_tokens(root, worker, path)) else {
         return Ok(());
     };
-    if usage.input_tokens < INPUT_LIMIT {
+    if input_tokens < INPUT_LIMIT {
         return Ok(());
     }
     let Some(session) = worker.factory_session.as_deref() else {
@@ -282,14 +291,14 @@ fn reconcile_context(
             // A pending close or a live detached run refuses the recycle, and
             // every refusal used to queue the next request from here. Hold
             // until that owner finishes, then queue once.
-            let Some(_close_guard) = crate::mcp::tools::service::close_continuation::try_shutdown_guard(root, &worker.id)
+            let Some(_close_guard) = Application.try_shutdown_guard(root, &worker.id)
                 .map_err(crate::error::CasError::Other)? else { return Ok(()) };
             if crate::factory_worker_runs::snapshot(root, &worker.name, None, chrono::Utc::now())
                 .is_ok_and(|runs| runs.running)
             {
                 return Ok(());
             }
-            let spec = crate::mcp::tools::service::factory_ops::resolve_worker_relaunch_spec(worker)
+            let spec = Application.relaunch_spec(worker)
                 .map_err(|error| crate::error::CasError::Other(error.to_string()))?;
             let recipe = serde_json::to_string(&spec)?;
             crate::store::open_spawn_queue_store(root)?.enqueue_recycle(
@@ -304,7 +313,7 @@ fn reconcile_context(
     let prefix = cli.backend().capabilities().tool_prefix;
     let prompt = format!(
         "Cassy measured {} {CHECKPOINT_NUDGE} {INPUT_LIMIT}). Checkpoint task {} now: commit your work, push unless local_merge, write the current state and next steps to {}, then send {prefix}coordination action=message target=supervisor kind=respawn task_id={} summary=Checkpoint message=<return-contract>. Do not close or park the task. End the turn. Cassy will restart this worker on the same task after the checkpoint; your worktree stays intact.",
-        usage.input_tokens,
+        input_tokens,
         task.id,
         handoffs[0].display(),
         task.id,
@@ -327,13 +336,33 @@ fn reconcile_context(
 }
 
 #[cfg(test)]
+pub(crate) trait LifecycleTestHooks {
+    fn test_core(&self, root: &Path, agent: &str) -> impl TestCore;
+    fn request_changes(&self, root: &Path, task: &Task, decision: &str, branch: &str) -> Result<i64, String>;
+    fn shutdown_guards(&self, root: &Path, worker: &str) -> Result<Vec<File>, String>;
+}
+
+#[cfg(test)]
+type ToolResult = Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
+
+#[cfg(test)]
+pub(crate) trait TestCore {
+    fn service(self) -> impl TestService;
+    async fn start(&self, id: &str) -> ToolResult;
+    async fn close(&self, request: serde_json::Value) -> ToolResult;
+    async fn advance_queue_after_delivery(&self, id: &str) -> Result<Option<String>, rmcp::ErrorData>;
+}
+
+#[cfg(test)]
+pub(crate) trait TestService {
+    async fn task_request(&self, request: serde_json::Value) -> ToolResult;
+    async fn factory_request(&self, request: serde_json::Value) -> ToolResult;
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        mcp::{CasCore, CasService},
-        test_support::TestEnvGuard,
-    };
-    use rmcp::handler::server::wrapper::Parameters;
+    use crate::test_env_guard::TestEnvGuard;
 
     fn fixture(env: &mut TestEnvGuard, cli: &str) -> (std::path::PathBuf, Agent, Task) {
         let project = env.home().join(cli);
@@ -388,13 +417,8 @@ mod tests {
             let (root, worker, first) = fixture(&mut env, cli);
             let tasks = crate::store::open_task_store(&root).unwrap();
             let agents = crate::store::open_agent_store(&root).unwrap();
-            let core = CasCore::with_daemon(root.clone(), None, None);
-            core.set_agent_id_for_testing("owner".into());
-            let service = CasService::new(
-                core,
-                #[cfg(feature = "mcp-proxy")]
-                None,
-            );
+            let core = Application.test_core(&root, "owner");
+            let service = core.service();
             let second = Task::new(format!("cas-{cli}-second"), "Next".into());
             tasks.add(&second).unwrap();
             for state in [
@@ -406,36 +430,26 @@ mod tests {
                 let mut first = first.clone();
                 first.status = state;
                 tasks.update(&first).unwrap();
-                let request = serde_json::from_value(serde_json::json!({
+                let request = serde_json::json!({
                     "action":"update", "id":second.id, "assignee":worker.name,
-                }))
-                .unwrap();
-                assert!(service.task(Parameters(request)).await.is_err());
+                });
+                assert!(service.task_request(request).await.is_err());
                 assert!(tasks.get(&second.id).unwrap().assignee.is_none());
                 let mut assigned = second.clone();
                 assigned.assignee = Some(worker.name.clone());
                 assert!(crate::task_assignment::enqueue(&root, &assigned).is_err());
-                let worker_core = CasCore::with_daemon(root.clone(), None, None);
-                worker_core.set_agent_id_for_testing(worker.id.clone());
-                assert!(
-                    worker_core
-                        .cas_task_start(Parameters(crate::mcp::tools::IdRequest {
-                            id: second.id.clone()
-                        }))
-                        .await
-                        .is_err()
-                );
+                let worker_core = Application.test_core(&root, &worker.id);
+                assert!(worker_core.start(&second.id).await.is_err());
                 assert_eq!(tasks.get(&second.id).unwrap().status, TaskStatus::Open);
             }
             let mut fresh = worker.clone();
             fresh.id = format!("{cli}-fresh-session");
             fresh.name = format!("{cli}-fresh-worker");
             agents.register(&fresh).unwrap();
-            let request = serde_json::from_value(serde_json::json!({
+            let request = serde_json::json!({
                 "action":"update", "id":second.id, "assignee":fresh.name,
-            }))
-            .unwrap();
-            service.task(Parameters(request)).await.unwrap();
+            });
+            service.task_request(request).await.unwrap();
             assert_eq!(
                 tasks.get(&second.id).unwrap().assignee.as_deref(),
                 Some(fresh.name.as_str())
@@ -450,44 +464,30 @@ mod tests {
             draft.status = TaskStatus::Blocked;
             draft.labels.push(cas_store::FIXY_DRAFT_HOLD.into());
             tasks.add(&draft).unwrap();
-            let assign = || serde_json::from_value(serde_json::json!({
+            let assign = || serde_json::json!({
                 "action":"update", "id":draft.id, "assignee":held.name,
-            })).unwrap();
-            assert!(service.task(Parameters(assign())).await.is_err());
+            });
+            assert!(service.task_request(assign()).await.is_err());
             assert!(tasks.get(&draft.id).unwrap().assignee.is_none());
             // Assigned before sync held it, the worker's start still refuses.
             draft.assignee = Some(held.name.clone());
             tasks.update(&draft).unwrap();
-            let held_core = CasCore::with_daemon(root.clone(), None, None);
-            held_core.set_agent_id_for_testing(held.id.clone());
-            assert!(held_core
-                .cas_task_start(Parameters(crate::mcp::tools::IdRequest { id: draft.id.clone() }))
-                .await
-                .is_err());
+            let held_core = Application.test_core(&root, &held.id);
+            assert!(held_core.start(&draft.id).await.is_err());
             assert_eq!(tasks.get(&draft.id).unwrap().status, TaskStatus::Blocked);
             draft.assignee = None;
             draft.labels.clear();
             tasks.update(&draft).unwrap();
-            service.task(Parameters(assign())).await.unwrap();
+            service.task_request(assign()).await.unwrap();
             assert_eq!(tasks.get(&draft.id).unwrap().assignee.as_deref(), Some(held.name.as_str()));
             for request in [
                 serde_json::json!({"action":"update", "assignee":fresh.name, "task_ids":[first.id, second.id]}),
                 serde_json::json!({"action":"spawn_workers", "task_ids":[first.id, second.id]}),
             ] {
                 if request["action"] == "update" {
-                    assert!(
-                        service
-                            .task(Parameters(serde_json::from_value(request).unwrap()))
-                            .await
-                            .is_err()
-                    );
+                    assert!(service.task_request(request).await.is_err());
                 } else {
-                    assert!(
-                        service
-                            .factory(Parameters(serde_json::from_value(request).unwrap()))
-                            .await
-                            .is_err()
-                    );
+                    assert!(service.factory_request(request).await.is_err());
                 }
             }
         }
@@ -506,12 +506,9 @@ mod tests {
         assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
 
         // The worker follows its checkpoint with a close.
-        let core = CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing(worker.id.clone());
+        let core = Application.test_core(&root, &worker.id);
         let refused = core
-            .cas_task_close(Parameters(
-                serde_json::from_value(serde_json::json!({"id": task.id, "reason": "partial"})).unwrap(),
-            ))
+            .close(serde_json::json!({"id": task.id, "reason": "partial"}))
             .await
             .unwrap();
         let text: String = refused
@@ -541,8 +538,7 @@ mod tests {
         for cli in ["claude", "codex"] {
             let (root, worker, mut task) = fixture(&mut env, cli);
             let tasks = crate::store::open_task_store(&root).unwrap();
-            let core = CasCore::with_daemon(root.clone(), None, None);
-            core.set_agent_id_for_testing("owner".into());
+            let core = Application.test_core(&root, "owner");
             let pending = Task::new(format!("cas-{cli}-tail"), "Legacy tail".into());
             tasks.add(&pending).unwrap();
             let queues =
@@ -572,7 +568,7 @@ mod tests {
                 if status == TaskStatus::AwaitingMerge {
                     task.status = TaskStatus::Open;
                     tasks.update(&task).unwrap();
-                    let prompt = crate::mcp::tools::core::task::lifecycle::supervisor_push::queue_request_changes_notice(
+                    let prompt = Application.request_changes(
                         &root, &tasks.get(&task.id).unwrap(), "fix the finding", "keep the branch",
                     )
                     .unwrap();
@@ -581,11 +577,8 @@ mod tests {
                         .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 10)
                         .unwrap();
                     assert!(notices.iter().any(|row| row.id == prompt));
-                    let worker_core = CasCore::with_daemon(root.clone(), None, None);
-                    worker_core.set_agent_id_for_testing(worker.id.clone());
-                    let start = || worker_core.cas_task_start(Parameters(crate::mcp::tools::IdRequest {
-                        id: task.id.clone(),
-                    }));
+                    let worker_core = Application.test_core(&root, &worker.id);
+                    let start = || worker_core.start(&task.id);
                     let _ = start().await;
                     start().await.unwrap();
                     assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::InProgress);
@@ -601,18 +594,11 @@ mod tests {
             let spawns = crate::store::open_spawn_queue_store(&root).unwrap();
             task.status = TaskStatus::InProgress;
             tasks.update(&task).unwrap();
-            let service = CasService::new(
-                core,
-                #[cfg(feature = "mcp-proxy")]
-                None,
-            );
+            let service = core.service();
             service
-                .task(Parameters(
-                    serde_json::from_value(serde_json::json!({
-                        "action":"cancel", "id":task.id, "reason":"Disposable task cancelled",
-                    }))
-                    .unwrap(),
-                ))
+                .task_request(serde_json::json!({
+                    "action":"cancel", "id":task.id, "reason":"Disposable task cancelled",
+                }))
                 .await
                 .unwrap();
             assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::Cancelled);
@@ -780,9 +766,7 @@ mod tests {
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
 
         // cas-8a12: the worker's close holds its lock shared until CLOSE_OUTCOME.
-        let close = crate::mcp::tools::service::close_continuation::shutdown_guards(
-            &root, [worker.id.as_str()],
-        ).unwrap();
+        let close = Application.shutdown_guards(&root, &worker.id).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();
         let spawns = crate::store::open_spawn_queue_store(&root).unwrap();
         for _ in 0..3 {

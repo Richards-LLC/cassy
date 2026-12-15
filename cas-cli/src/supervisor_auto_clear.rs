@@ -22,6 +22,15 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::worker_lifecycle::Application;
+
+pub(crate) trait AutoClearHooks {
+    type Usage: Copy;
+    fn occupancy(&self, usage: Self::Usage) -> (u64, Option<u64>);
+    fn worker_states(&self, root: &Path, store: &dyn cas_store::AgentStore, session: Option<&str>, now: DateTime<Utc>)
+        -> Result<Vec<(String, &'static str)>, String>;
+}
+
 pub(crate) const SOURCE: &str = "supervisor-auto-clear";
 const ROLE: &str = "supervisor";
 /// A turn read back from an old transcript is history, not a wake.
@@ -71,7 +80,7 @@ pub(crate) struct TurnEnd<'a> {
     pub cli: cas_mux::SupervisorCli,
     pub factory_session: &'a str,
     pub harness_session: &'a str,
-    pub usage: Option<crate::mcp::tools::service::factory_ops::ContextUsage>,
+    pub usage: Option<<Application as AutoClearHooks>::Usage>,
     pub hard_limit: bool,
     pub at: DateTime<Utc>,
     /// A newer turn had already started when the scan stopped reading.
@@ -299,12 +308,12 @@ fn compact_snapshot(snapshot: &mut cas_store::SupervisorLaneSnapshot, now: DateT
 /// the registry row's status.
 fn annotate_liveness(root: &Path, agent: &Agent, snapshot: &mut cas_store::SupervisorLaneSnapshot) {
     let rows = crate::store::open_agent_store(root).map_err(|e| e.to_string()).and_then(|store| {
-        crate::mcp::tools::service::factory_ops::worker_liveness_rows(root, store.as_ref(), agent.factory_session.as_deref(), Utc::now())
+        Application.worker_states(root, store.as_ref(), agent.factory_session.as_deref(), Utc::now())
     });
     let Ok(rows) = rows else { return };
     for worker in &mut snapshot.workers {
-        if let Some((_, observation)) = rows.iter().find(|(name, _)| worker["name"].as_str() == Some(name.as_str())) {
-            worker["liveness"] = Value::String(observation.state.as_str().into());
+        if let Some((_, state)) = rows.iter().find(|(name, _)| worker["name"].as_str() == Some(name.as_str())) {
+            worker["liveness"] = Value::String((*state).into());
         }
     }
 }
@@ -362,7 +371,7 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: 
     let mut out = format!(
         "Lane snapshot at {}. Last observed input: {}; budget: {}.\n\
          Snapshot: {}\nHandoff receipt: {}\n",
-        crate::cli::release_report::eastern_time(state.triggered_at),
+        cas_runtime::fs_stamp::eastern_time(state.triggered_at),
         tokens(state.trigger_tokens),
         tokens(state.budget),
         snapshot.reason,
@@ -407,7 +416,7 @@ fn save_handoff(root: &Path, agent: &Agent, state: &State) -> anyhow::Result<()>
     let title = format!(
         "Supervisor handoff before automatic context clear ({}, {})",
         agent.name,
-        crate::cli::release_report::eastern_time(state.triggered_at)
+        cas_runtime::fs_stamp::eastern_time(state.triggered_at)
     );
     add_handoff(root, &title, render(&snapshot, state, &receipt, stale_notices), agent)
 }
@@ -440,10 +449,10 @@ pub(crate) fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &Turn
             if cap == 0 || Utc::now() - turn.at > Duration::minutes(FRESH_MINUTES) {
                 return Ok(false);
             }
-            let window = turn.usage.and_then(|usage| usage.model_context_window).filter(|window| *window > 0)
+            let (trigger_tokens, window) = turn.usage.map(|usage| Application.occupancy(usage)).unwrap_or_default();
+            let window = window.filter(|window| *window > 0)
                 .or_else(|| harness_window(root, turn.harness_session));
             let budget = context_budget(cap, window);
-            let trigger_tokens = turn.usage.map_or(0, |usage| usage.input_tokens);
             if !turn.hard_limit && trigger_tokens < clear_floor(budget) {
                 return Ok(false);
             }

@@ -218,23 +218,18 @@ pub(super) fn deliver_worker_task_brief(
     worker_cli: cas_mux::SupervisorCli,
     review: Option<&str>,
 ) -> anyhow::Result<i64> {
-    let enqueue = || {
-        let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
-        crate::task_assignment::enqueue_spawn_message(
-            cas_dir, factory_session, worker_name, task_id, &message,
-        )
-    };
-    let id = match enqueue() {
+    let message = || worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
+    let id = match crate::task_assignment::enqueue_spawn_message(
+        cas_dir, factory_session, worker_name, task_id, &message(),
+    ) {
         Err(error) if error.is_busy() => {
-            // Re-read the binding without reassigning. The same launch-scoped
-            // assignment key makes replay safe even if a row already exists.
             let _grant = cas_store::wait_budget::grant_waits_for(
                 super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
             );
-            if let Some(reason) = preassign_failure_reason(cas_dir, task_id, worker_name) {
-                anyhow::bail!("{reason}");
-            }
-            enqueue()?
+            open_prompt_queue_store(cas_dir)?.replay_spawn_brief(
+                worker_name, factory_session, task_id, &message(),
+                &crate::task_assignment::assignment_key(factory_session, worker_name, task_id),
+            )?
         }
         result => result?,
     };

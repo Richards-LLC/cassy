@@ -176,7 +176,7 @@ pub(crate) fn live_target_cache_worktrees(agent_store: &dyn cas_store::AgentStor
                 crate::factory_target_cache::legacy::lane_target(cas_root, path, &path.join("target"))
             });
             if lane { crate::factory_target_cache::legacy::registered_live(agent) }
-            else { crate::mcp::tools::service::agent_liveness::evaluate_supervision_liveness(agent).is_live() }
+            else { cas_runtime::agent_liveness::evaluate_supervision_liveness(agent).is_live() }
         })
         .filter_map(|agent| {
             agent
@@ -230,13 +230,13 @@ pub(super) fn live_factory_workers_from_agents(
     agents
         .into_iter()
         .filter(|agent| agent.role == AgentRole::Worker)
-        .filter(crate::mcp::tools::service::agent_liveness::is_live_factory_worker)
+        .filter(cas_runtime::agent_liveness::is_live_factory_worker)
         .map(|agent| (agent.name, agent.factory_session))
         .collect()
 }
 
 pub(super) fn process_group_has_live_owner(
-    record: &crate::ui::factory::process_groups::TrackedProcessGroup,
+    record: &TrackedProcessGroup,
     live_workers: &LiveFactoryWorkers,
 ) -> bool {
     live_workers.contains(&(
@@ -247,11 +247,7 @@ pub(super) fn process_group_has_live_owner(
 
 /// Factory sessions currently running, by name.
 pub(super) fn live_factory_sessions() -> std::collections::HashSet<String> {
-    crate::ui::factory::SessionManager::new()
-        .list_sessions()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|session| session.is_running)
+    Application::running_sessions()
         .map(|session| session.name)
         .collect()
 }
@@ -264,18 +260,18 @@ pub(super) fn live_factory_sessions() -> std::collections::HashSet<String> {
 pub(super) fn scan_orphan_processes(
     cas_root: &std::path::Path,
     live_workers: &LiveFactoryWorkers,
-) -> crate::ui::factory::orphan_gc::OrphanReport {
+) -> OrphanReport {
     let protected_pgids: std::collections::HashSet<u32> =
-        crate::ui::factory::process_groups::list(cas_root)
+        Application::process_groups(cas_root)
             .unwrap_or_default()
             .into_iter()
             .filter(|record| {
-                crate::ui::factory::process_groups::is_live(record)
+                Application::group_is_live(record)
                     || process_group_has_live_owner(record, live_workers)
             })
             .map(|record| record.pgid)
             .collect();
-    crate::ui::factory::orphan_gc::scan(
+    Application::scan_orphans(
         cas_root,
         &live_factory_sessions(),
         &protected_pgids,
@@ -290,11 +286,7 @@ pub(super) fn deregistered_worker_worktrees(
     let repo_root = cas_root.parent().unwrap_or(cas_root);
     let config = crate::config::Config::load(cas_root).unwrap_or_default();
     let default_root = config.worktrees().resolve_base_path(repo_root);
-    crate::ui::factory::SessionManager::new()
-        .list_sessions()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|session| session.is_running)
+    Application::running_sessions()
         .flat_map(|session| {
             let session_name = session.name;
             let worktree_root = default_root.clone();
@@ -323,43 +315,27 @@ pub(super) fn orphan_process_groups(
     stale_after_secs: i64,
     live_workers: &LiveFactoryWorkers,
 ) -> (
-    Vec<crate::ui::factory::process_groups::TrackedProcessGroup>,
-    Vec<crate::ui::factory::process_groups::TrackedProcessGroup>,
+    Vec<TrackedProcessGroup>,
+    Vec<TrackedProcessGroup>,
     usize,
-    Vec<crate::ui::factory::process_groups::TrackedProcessGroup>,
+    Vec<TrackedProcessGroup>,
 ) {
-    let live_sessions: std::collections::HashSet<String> =
-        crate::ui::factory::SessionManager::new()
-            .list_sessions()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|session| session.is_running)
-            .map(|session| session.name)
-            .collect();
-    let records = crate::ui::factory::process_groups::list(cas_root).unwrap_or_default();
+    let live_sessions = live_factory_sessions();
+    let records = Application::process_groups(cas_root).unwrap_or_default();
     let stale_records = records
         .iter()
-        .filter(|record| {
-            matches!(
-                crate::ui::factory::process_groups::status(record),
-                crate::ui::factory::process_groups::ProcessGroupStatus::Gone
-                    | crate::ui::factory::process_groups::ProcessGroupStatus::FingerprintMismatch
-            )
-        })
+        .filter(|record| Application::group_is_stale(record))
         .count();
     let unverifiable_records: Vec<_> = records
         .iter()
-        .filter(|record| {
-            crate::ui::factory::process_groups::status(record)
-                == crate::ui::factory::process_groups::ProcessGroupStatus::Unverifiable
-        })
+        .filter(|record| Application::group_is_unverifiable(record))
         .cloned()
         .collect();
     let minimum_age = std::time::Duration::from_secs(stale_after_secs.max(0) as u64);
     let candidates: Vec<_> = records
         .into_iter()
-        .filter(crate::ui::factory::process_groups::is_live)
-        .filter(|record| crate::ui::factory::process_groups::age(record) >= minimum_age)
+        .filter(Application::group_is_live)
+        .filter(|record| Application::group_age(record) >= minimum_age)
         .filter(|record| {
             !live_sessions.contains(&record.factory_session)
                 || !process_group_has_live_owner(record, live_workers)
@@ -418,7 +394,7 @@ pub(crate) fn retire_dead_worker_for_shutdown(
                 && agent.visible_to_factory_session(factory_session)
         })
         .collect();
-    if matching.is_empty() || super::super::agent_liveness::has_live_agent_named(&matching, name) {
+    if matching.is_empty() || cas_runtime::agent_liveness::has_live_agent_named(&matching, name) {
         return Ok(None);
     }
     cas_mux::port_slots::release(cas_root, name);

@@ -738,24 +738,16 @@ pub(super) fn current_factory_session() -> Option<String> {
 }
 
 pub(super) fn factory_session_uses_local_merge(session: Option<&str>) -> bool {
-    let Some(session) = session else {
-        return false;
-    };
-    let Ok(raw) = std::fs::read_to_string(crate::ui::factory::metadata_path(session)) else {
-        return false;
-    };
-    serde_json::from_str::<crate::ui::factory::SessionMetadata>(&raw)
-        .map(|metadata| metadata.delivery_mode == cas_types::DeliveryMode::LocalMerge)
-        .unwrap_or(false)
+    session
+        .and_then(read_session_metadata)
+        .is_some_and(|metadata| metadata.delivery_mode == cas_types::DeliveryMode::LocalMerge)
 }
 
 pub(super) fn factory_session_pinned_epic_branch(
     session: Option<&str>,
     tasks: &[cas_types::Task],
 ) -> Option<String> {
-    let session = session?;
-    let raw = std::fs::read_to_string(crate::ui::factory::metadata_path(session)).ok()?;
-    let metadata = serde_json::from_str::<crate::ui::factory::SessionMetadata>(&raw).ok()?;
+    let metadata = read_session_metadata(session?)?;
     let epic_id = metadata
         .pinned_epic_id
         .as_deref()

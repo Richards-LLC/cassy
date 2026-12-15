@@ -2,7 +2,7 @@
 //! The bytes still use the published-artifact ledger and Cloud transport.
 mod manifest;
 
-use super::integration::{evidence_dir, visible_tasks};
+use super::{Application, ArtifactPolicy};
 use super::{SignedView, cloud::ArtifactUploadClient, digest_file, paths::PublishRoots, storage};
 use manifest::{
     EVIDENCE_REPORT, EVIDENCE_SAMPLE, EvidenceReport, EvidenceReportRef, EvidenceSync, SyncedFile,
@@ -132,6 +132,15 @@ pub fn lookup_metadata(
     task_id: Option<&str>,
     id: &str,
 ) -> anyhow::Result<PublishedArtifact> {
+    lookup_metadata_with_policy(&Application, cas_root, task_id, id)
+}
+
+pub(crate) fn lookup_metadata_with_policy(
+    policy: &impl ArtifactPolicy,
+    cas_root: &Path,
+    task_id: Option<&str>,
+    id: &str,
+) -> anyhow::Result<PublishedArtifact> {
     let store = SqliteArtifactStore::open(cas_root)?;
     let local = store.get(id)?;
     if let Some(artifact) = local.as_ref().filter(|artifact| artifact.revocation.is_some()) {
@@ -163,7 +172,7 @@ pub fn lookup_metadata(
         }
     } else {
         // Match task-reader visibility, including accepted project proposals.
-        let visible = visible_tasks(cas_root);
+        let visible = policy.visible_tasks(cas_root);
         for task in tasks.list(None)?.into_iter().filter(visible) {
             if let Some(reference) = from_notes(&task.notes, id, &task.id)? {
                 if let Some(previous) = &found {
@@ -663,8 +672,18 @@ fn publish_routed_evidence(
     publish_park_evidence(cas_root, task, proof_repo, &[])
 }
 
-// gate-audit[allow_local]: selector Cloud task_not_found can select evidence bound to the publishing machine. Routed review still requires publication.
 pub(crate) fn publish_park_evidence(
+    cas_root: &Path,
+    task: &cas_types::Task,
+    proof_repo: &Path,
+    visual_files: &[PathBuf],
+) -> Result<Option<String>, String> {
+    publish_park_evidence_with_policy(&Application, cas_root, task, proof_repo, visual_files)
+}
+
+// gate-audit[allow_local]: selector Cloud task_not_found can select evidence bound to the publishing machine. Routed review still requires publication.
+pub(crate) fn publish_park_evidence_with_policy(
+    policy: &impl ArtifactPolicy,
     cas_root: &Path,
     task: &cas_types::Task,
     proof_repo: &Path,
@@ -674,7 +693,7 @@ pub(crate) fn publish_park_evidence(
     let machine_id = cas_types::Agent::get_or_generate_machine_id();
     let routed = source.as_deref().is_some_and(|source| source != machine_id)
         || crate::cloud::peer_mailbox::train_parks::host_worker(cas_root,task).is_some();
-    let dir = evidence_dir(cas_root, task).map_err(|error| error.to_string())?;
+    let dir = policy.evidence_dir(cas_root, task).map_err(|error| error.to_string())?;
     let fail = |detail: String| format!(
         "EVIDENCE PUBLICATION INCOMPLETE: {detail}. Task {} has local evidence in {}; publish it before a peer reviews the delivery.",
         task.id, short_evidence_text(&dir.display().to_string(), 1024));
@@ -924,11 +943,12 @@ fn newer_local_publication(
 /// The newest routed-park manifest restored byte-identical where the verifier
 /// reads, or a refusal naming both machines' evidence directories (cas-e571).
 fn materialize_manifest(
+    policy: &impl ArtifactPolicy,
     cas_root: &Path,
     task: &cas_types::Task,
     sync: &EvidenceSync,
 ) -> Result<(), String> {
-    let dir = evidence_dir(cas_root, task).map_err(|error| error.to_string())?;
+    let dir = policy.evidence_dir(cas_root, task).map_err(|error| error.to_string())?;
     let mut missing = Vec::new();
     let store = SqliteArtifactStore::open(cas_root).map_err(|error| error.to_string())?;
     let config = crate::config::Config::load(cas_root).unwrap_or_default();
@@ -1001,7 +1021,12 @@ fn materialize_manifest(
 
 /// A large park keeps its manifest in a published report; the synced note
 /// holds only a reference to it.
-fn expand_report(cas_root: &Path, task: &cas_types::Task, sync: &EvidenceSync) -> Result<EvidenceSync, String> {
+fn expand_report(
+    policy: &impl ArtifactPolicy,
+    cas_root: &Path,
+    task: &cas_types::Task,
+    sync: &EvidenceSync,
+) -> Result<EvidenceSync, String> {
     let reference = sync.report.as_ref().ok_or("evidence manifest has no report")?;
     let mut loaded = (|| -> anyhow::Result<EvidenceSync> {
         anyhow::ensure!(reference.path == EVIDENCE_REPORT, "invalid evidence report path");
@@ -1018,7 +1043,7 @@ fn expand_report(cas_root: &Path, task: &cas_types::Task, sync: &EvidenceSync) -
                 &format!("{id}-{EVIDENCE_REPORT}"))?
         } else {
             anyhow::ensure!(!sync.strict, "strict evidence report is not published");
-            evidence_dir(cas_root, task)?.join(&reference.path)
+            policy.evidence_dir(cas_root, task)?.join(&reference.path)
         };
         let report: EvidenceReport = serde_json::from_slice(&std::fs::read(path)?)?;
         anyhow::ensure!(report.manifest.report.is_none(), "nested evidence report");
@@ -1039,11 +1064,20 @@ fn expand_report(cas_root: &Path, task: &cas_types::Task, sync: &EvidenceSync) -
 /// a missing capture is the ledger's own refusal and an older park's bytes
 /// must not revive it.
 pub(crate) fn restore_cited_evidence(cas_root: &Path, task: &cas_types::Task, ledger: &Path) {
+    restore_cited_evidence_with_policy(&Application, cas_root, task, ledger)
+}
+
+pub(crate) fn restore_cited_evidence_with_policy(
+    policy: &impl ArtifactPolicy,
+    cas_root: &Path,
+    task: &cas_types::Task,
+    ledger: &Path,
+) {
     let Some(mut sync) = task.notes.lines().rev().find_map(|line| {
         serde_json::from_str::<EvidenceSync>(line.strip_prefix(EVIDENCE_SYNC)?).ok()
     }) else { return };
     let dir = ledger.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let Ok(task_dir) = evidence_dir(cas_root, task) else { return };
+    let Ok(task_dir) = policy.evidence_dir(cas_root, task) else { return };
     let task_dir = task_dir.as_path();
     let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok().is_some_and(|a| b.canonicalize().ok() == Some(a));
     if !same(dir, task_dir)
@@ -1065,7 +1099,7 @@ pub(crate) fn restore_cited_evidence(cas_root: &Path, task: &cas_types::Task, le
             return;
         }
         if sync.report.is_some() {
-            match expand_report(cas_root, task, &sync) {
+            match expand_report(policy, cas_root, task, &sync) {
                 Ok(full) => sync = full,
                 Err(error) => {
                     tracing::warn!(task_id = %task.id, %error, "cited ledger evidence manifest not loaded");
@@ -1081,7 +1115,7 @@ pub(crate) fn restore_cited_evidence(cas_root: &Path, task: &cas_types::Task, le
             machine_id: sync.machine_id.clone(), root: sync.root.clone(), files,
             strict: false, local_only: false, report: None,
         };
-        if let Err(error) = materialize_manifest(cas_root, task, &wanted) {
+        if let Err(error) = materialize_manifest(policy, cas_root, task, &wanted) {
             tracing::warn!(task_id = %task.id, %error, "cited ledger evidence not restored");
             return;
         }
@@ -1095,6 +1129,14 @@ pub(crate) fn restore_cited_evidence(cas_root: &Path, task: &cas_types::Task, le
 /// missing-evidence path; it never blocks the dispatch. A routed park's
 /// manifest is the exception: it must arrive byte-identical (cas-e571).
 pub(crate) fn materialize_peer_evidence(cas_root: &Path, task: &cas_types::Task) -> Result<(), String> {
+    materialize_peer_evidence_with_policy(&Application, cas_root, task)
+}
+
+pub(crate) fn materialize_peer_evidence_with_policy(
+    policy: &impl ArtifactPolicy,
+    cas_root: &Path,
+    task: &cas_types::Task,
+) -> Result<(), String> {
     let manifest = task.notes.lines().rev().find_map(|line| {
         serde_json::from_str::<EvidenceSync>(line.strip_prefix(EVIDENCE_SYNC)?).ok()
     });
@@ -1110,9 +1152,9 @@ pub(crate) fn materialize_peer_evidence(cas_root: &Path, task: &cas_types::Task)
         sync.strict |= sealed;
         let restored = (|| {
             if sync.report.is_some() {
-                sync = expand_report(cas_root, task, &sync)?;
+                sync = expand_report(policy, cas_root, task, &sync)?;
             }
-            materialize_manifest(cas_root, task, &sync)
+            materialize_manifest(policy, cas_root, task, &sync)
         })();
         if sync.strict {
             return restored;
@@ -1198,7 +1240,7 @@ impl PeerReviewer {
     }
 
     pub(crate) fn evidence_dir(&self) -> PathBuf {
-        evidence_dir(&self.root, &self.task).unwrap()
+        Application.evidence_dir(&self.root, &self.task).unwrap()
     }
 }
 

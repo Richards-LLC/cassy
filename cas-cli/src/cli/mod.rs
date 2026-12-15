@@ -16,6 +16,7 @@ pub(crate) mod fixy_cmd;
 mod history_cmd;
 mod install_on_publish;
 mod artifact_cmd;
+mod artifact_policy;
 pub use artifact_cmd::render_artifact_line;
 pub(crate) mod hub;
 mod hub_operator;

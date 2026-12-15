@@ -867,6 +867,11 @@ pub(crate) fn valid_session_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
 }
 
+/// The running executable's build, even after the installed binary changes.
+pub(super) fn build_hash() -> &'static str {
+    cas_factory_ops::host::host().build_identity().0
+}
+
 /// Create initial session metadata
 pub fn create_metadata(
     session_name: &str,
@@ -920,7 +925,7 @@ pub fn create_metadata(
         name: session_name.to_string(),
         created_at: Local::now().to_rfc3339(),
         daemon_pid,
-        daemon_build_hash: Some(option_env!("CAS_GIT_HASH").unwrap_or("unknown").to_string()),
+        daemon_build_hash: Some(build_hash().to_string()),
         supervisor_launch: Some(crate::factory_binary_skew::BuildIdentity::compiled()),
         daemon_pid_starttime: process_liveness::read_pid_starttime(daemon_pid),
         socket_path: socket_path(session_name).to_string_lossy().to_string(),

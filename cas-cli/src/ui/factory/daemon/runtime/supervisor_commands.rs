@@ -1434,6 +1434,7 @@ impl FactoryDaemon {
 #[cfg(test)]
 mod tests {
     use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
+    use super::super::supervisor_single_turn_tests::known_build_hash;
     use super::*;
 
     #[test]
@@ -1489,7 +1490,7 @@ mod tests {
         agent.pid = Some(pid);
         cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, pid);
         store.update(&agent).unwrap();
-        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
+        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), known_build_hash());
         epoch.pid = Some(pid.into()); epoch.version = version.map(str::to_owned);
         cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch).unwrap();
     }
@@ -1594,7 +1595,7 @@ mod tests {
         // cas-8c4f: proof is the installed build, so the fixture names one.
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
         // The fixture servers record this test binary's own build hash.
-        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
         let command: Command = serde_json::from_str("\"mcp\"").unwrap();
         let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
         for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
@@ -1728,7 +1729,7 @@ mod tests {
                 other.execute_batch("COMMIT").unwrap();
             });
             release.recv().unwrap();
-            let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), option_env!("CAS_GIT_HASH"));
+            let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), known_build_hash());
             epoch.pid = Some(replacement.0.id().into()); epoch.version = Some("9.99.2".into());
             let _ = cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch);
             writer.join().unwrap();
@@ -1856,7 +1857,7 @@ mod tests {
         if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
-        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Claude).await;
         let name = daemon.app.supervisor_name().to_owned();
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();

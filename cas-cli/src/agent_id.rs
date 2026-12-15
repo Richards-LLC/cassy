@@ -198,7 +198,8 @@ pub fn cleanup_pid_mapping_for_cc_pid(cas_root: &Path, cc_pid: u32) {
 /// Queries the daemon via Unix socket for the session mapped to this Claude Code PID.
 /// The daemon maintains PID → session mappings in memory (set by SessionStart hook).
 pub fn read_session_for_mcp(cas_root: &Path) -> std::io::Result<String> {
-    use crate::mcp::socket::{DaemonEvent, DaemonResponse, send_event};
+    use crate::account_registry::{AccountWorkflowHooks, RootAccountHost};
+    type DaemonResponse = <RootAccountHost as AccountWorkflowHooks>::DaemonResponse;
 
     #[cfg(unix)]
     let cc_pid = get_cc_pid_for_mcp();
@@ -206,8 +207,7 @@ pub fn read_session_for_mcp(cas_root: &Path) -> std::io::Result<String> {
     let cc_pid = std::process::id();
 
     debug!(cc_pid = cc_pid, "Requesting session mapping for MCP");
-    let event = DaemonEvent::GetSession { cc_pid };
-    match send_event(cas_root, &event) {
+    match RootAccountHost::session_for_pid(cas_root, cc_pid) {
         Ok(DaemonResponse::Session { session_id }) => {
             info!(
                 cc_pid = cc_pid,

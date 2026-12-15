@@ -24,7 +24,18 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
+use crate::account_registry::RootAccountHost;
 use crate::types::{Dependency, DependencyType, Task, TaskType};
+
+pub(crate) trait TaskWorkflowHooks {
+    fn message_references_task(message: &str, task_id: &str) -> bool;
+    fn resolve_default_branch(repo: &Path) -> Result<String, String>;
+    fn integration_branch(root: &Path) -> Option<String>;
+    fn freshest_target_ref(repo: &Path, target: &str) -> String;
+    fn supervisor_decisions(root: &Path, task_id: &str) -> Vec<String>;
+    fn notes_await_decision(notes: &str) -> bool;
+    fn recorded_branches(text: &str) -> Option<(String, Vec<(String, String)>)>;
+}
 
 /// A task untouched this long is reported as idle.
 pub(crate) const IDLE_DAYS: i64 = 14;
@@ -379,14 +390,13 @@ pub(crate) fn stale_citation_line(finding: &StaleCitations) -> String {
 /// workers commit `fix(cas-1234): …`, while a body that mentions a task as
 /// context does not deliver it. Epics are kind 2's.
 pub(crate) fn delivered_open(tasks: &[Task], commits: &[CommitRecord]) -> Vec<DeliveredOpen> {
-    use crate::mcp::tools::core::task::lifecycle::close_ops::message_references_task;
     let mut found: Vec<DeliveredOpen> = tasks
         .iter()
         .filter(|task| task.is_open() && task.task_type != TaskType::Epic)
         .filter_map(|task| {
             let mut matching = commits
                 .iter()
-                .filter(|commit| message_references_task(&commit.subject, &task.id));
+                .filter(|commit| RootAccountHost::message_references_task(&commit.subject, &task.id));
             let commit = matching.next()?.clone();
             // Never fall back to an older delivery when the latest effect
             // naming this task is a revert. A later normal delivery can count.
@@ -416,12 +426,11 @@ fn is_revert(subject: &str) -> bool {
 /// A subject alone cannot establish that a revert-of-a-revert re-delivered
 /// the work, so it also requires review rather than an automatic close hint.
 fn reverted_open(tasks: &[Task], commits: &[CommitRecord]) -> Vec<DeliveredOpen> {
-    use crate::mcp::tools::core::task::lifecycle::close_ops::message_references_task;
     tasks
         .iter()
         .filter(|task| task.is_open() && task.task_type != TaskType::Epic)
         .filter_map(|task| {
-            let commit = commits.iter().find(|c| message_references_task(&c.subject, &task.id))?;
+            let commit = commits.iter().find(|c| RootAccountHost::message_references_task(&c.subject, &task.id))?;
             is_revert(&commit.subject).then(|| DeliveredOpen {
                 task_id: task.id.clone(),
                 title: task.title.clone(),
@@ -461,10 +470,9 @@ fn delivery_tree_restored(
     deadline: std::time::Instant,
     cache: &mut std::collections::HashMap<String, Vec<u8>>,
 ) -> Result<bool, String> {
-    use crate::mcp::tools::core::task::lifecycle::close_ops::message_references_task;
     let matching: Vec<_> = commits
         .iter()
-        .filter(|c| message_references_task(&c.subject, &finding.task_id))
+        .filter(|c| RootAccountHost::message_references_task(&c.subject, &finding.task_id))
         .take_while(|c| !is_revert(&c.subject))
         .collect();
     let mut before = TreeEntries::new();
@@ -669,7 +677,7 @@ fn scan_with_visibility(
 /// The default branch as git knows it: `origin/<branch>` when the remote ref
 /// exists, since that is what shipped, else the local branch.
 fn default_ref(repo: &Path) -> Result<String, String> {
-    let branch = crate::mcp::tools::core::task::repo_context::resolve_default_branch(repo)?;
+    let branch = RootAccountHost::resolve_default_branch(repo)?;
     let remote = format!("refs/remotes/origin/{branch}");
     let has_remote = crate::bounded_process::Command::new("git")
         .arg("-C")

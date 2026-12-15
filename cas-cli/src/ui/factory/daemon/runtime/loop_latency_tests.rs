@@ -7,6 +7,7 @@
 //! SQLite connections. `flock` locks belong to the open file description and
 //! SQLite locks to the connection, so the daemon code waits on them exactly
 //! as it waits on another process.
+use super::test_mcp_hooks::TEST_HOOKS;
 use super::super::imports::*;
 use crate::ui::factory::app::task_dialog_load::TaskDialogLoad;
 use cas_store::wait_budget;
@@ -470,7 +471,7 @@ async fn flv2_external_reminders_never_on_lane() {
 /// and run as before.
 #[test]
 fn flv2_no_blocking_call_on_lanes() {
-    use crate::cli::factory::wedged::{self, ProcessTable as _};
+    use cas_runtime::agent_liveness::{ProcessTable as _, RealProcessTable};
     use cas_store::lane_guard::{self, BlockingKind, GuardMode, Lane};
 
     let (dir, cas_dir) = logged_in_project();
@@ -490,13 +491,13 @@ fn flv2_no_blocking_call_on_lanes() {
             if cfg!(target_os = "macos") {
                 // RealProcessTable is a no-op off Linux. Exercise libproc,
                 // the native process read used for macOS PID fingerprints.
-                assert!(crate::mcp::daemon::read_pid_starttime(std::process::id()).is_some());
+                assert!(cas_runtime::process_liveness::read_pid_starttime(std::process::id()).is_some());
             } else {
-                let _ = wedged::RealProcessTable.pids();
+                let _ = RealProcessTable.pids();
             }
         }),
         (BlockingKind::Transcript, &|| {
-            let _ = wedged::transcript_has_in_flight_tool_call(
+            let _ = (TEST_HOOKS.transcript_has_in_flight_tool_call)(
                 &transcript,
                 cas_mux::SupervisorCli::Claude,
             );

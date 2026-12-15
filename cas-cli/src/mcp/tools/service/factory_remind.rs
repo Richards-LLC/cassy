@@ -962,6 +962,8 @@ fn ended_reminder_desc(reminder: &cas_store::Reminder) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::mcp::daemon::FactoryTestHost;
+
     fn validate_external_reminder(
         event_type: &str,
         filter: Option<&serde_json::Value>,
@@ -980,9 +982,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
-        use crate::ui::factory::daemon::runtime::ci_watch::{
-            GhCiTransport, ci_completed_runs, parse_ci_completed,
-        };
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         for args in [
@@ -1044,18 +1043,17 @@ mod tests {
         assert_eq!(pending.len(), 3);
         // A transport is one poll's view of GitHub (it reads the run list once,
         // cas-0bc1), so each poll builds its own, as the daemon does.
-        let transport = GhCiTransport::from_project(temp.path()).unwrap();
+        let transport = FactoryTestHost::ci_transport(temp.path()).unwrap();
         for reminder in &pending {
             let filter = reminder.trigger_filter.as_ref().unwrap();
             assert_eq!(filter["workflow"], "17");
-            let condition = parse_ci_completed(filter).unwrap();
-            assert!(ci_completed_runs(&transport, &condition).unwrap().is_none());
+            assert!(FactoryTestHost::ci_completed_runs(&transport, filter).unwrap().is_none());
         }
         std::fs::write(temp.path().join("runs.json"), runs("completed").to_string()).unwrap();
-        let transport = GhCiTransport::from_project(temp.path()).unwrap();
+        let transport = FactoryTestHost::ci_transport(temp.path()).unwrap();
         for reminder in &pending {
-            let condition = parse_ci_completed(reminder.trigger_filter.as_ref().unwrap()).unwrap();
-            let completed = ci_completed_runs(&transport, &condition).unwrap().unwrap();
+            let filter = reminder.trigger_filter.as_ref().unwrap();
+            let completed = FactoryTestHost::ci_completed_runs(&transport, filter).unwrap().unwrap();
             assert_eq!(completed.iter().map(|run| run.id).collect::<Vec<_>>(), vec![101]);
         }
         // cas-a746: the refusal's own example selector resolves once the
@@ -1206,8 +1204,8 @@ mod tests {
 
     #[test]
     fn cas_3349_validated_aliases_are_parseable() {
-        use crate::ui::factory::daemon::runtime::ci_watch::{
-            ExternalWakeCondition, parse_external_wake_condition,
+        let parse = |filter: &serde_json::Value| {
+            FactoryTestHost::parse_external_wake_condition("branch_contained_in", filter)
         };
 
         // A malformed preferred key must not hide a usable legacy alias.
@@ -1224,22 +1222,19 @@ mod tests {
                 validate_external_reminder("branch_contained_in", Some(&filter), true, 0)
                     .expect("valid aliases are accepted at creation");
                 assert_eq!(
-                    parse_external_wake_condition("branch_contained_in", &filter),
-                    Ok(ExternalWakeCondition::BranchContained {
-                        commit: "abc123".into(),
-                        target_branch: "main".into(),
-                    }),
+                    parse(&filter),
+                    Ok(FactoryTestHost::branch_contained("abc123", "main")),
                     "accepted reminder must be executable: {filter}"
                 );
             }
             let filter = serde_json::json!({"commit": invalid, "target_branch": "main"});
             assert!(validate_external_reminder("branch_contained_in", Some(&filter), true, 0).is_err());
-            assert!(parse_external_wake_condition("branch_contained_in", &filter).is_err());
+            assert!(parse(&filter).is_err());
         }
         let filter = serde_json::json!({"commit": "first", "branch_tip": "second", "target_branch": "main", "target": "staging"});
         assert_eq!(
-            parse_external_wake_condition("branch_contained_in", &filter),
-            Ok(ExternalWakeCondition::BranchContained { commit: "first".into(), target_branch: "main".into() })
+            parse(&filter),
+            Ok(FactoryTestHost::branch_contained("first", "main"))
         );
     }
 

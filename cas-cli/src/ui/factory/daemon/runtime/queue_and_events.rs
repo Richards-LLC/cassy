@@ -235,6 +235,62 @@ use spawn_verification::{
 #[path = "message_attention.rs"]
 pub(crate) mod message_attention;
 
+/// Test-only application entry points shared by the daemon's nested test modules.
+#[cfg(test)]
+pub(crate) mod subdir_test_hooks {
+    use cas_core::hooks::types::{HookInput, HookOutput, MachinePromptProvenance};
+    use cas_store::{ObservationStatus, PromptQueueStore, QueuedPrompt, WakeAttempt};
+    use cas_types::Agent;
+    use chrono::{DateTime, Utc};
+    use std::path::Path;
+
+    pub(crate) struct SubdirTestApp;
+
+    pub(crate) trait SubdirTestMcpHooks {
+        type Service;
+        const CALLBACKS: SubdirTestCallbacks;
+
+        async fn publish_test_review(root: &Path, task_id: &str, supervisor_id: &str) -> String;
+        fn queue_inspector(root: &Path, supervisor_id: String) -> impl Fn(&str) -> String;
+        fn service_for_owner(root: &Path, owner: &Agent) -> Self::Service;
+        async fn coordination(service: &Self::Service, request: serde_json::Value);
+    }
+
+    pub(crate) const TEST: SubdirTestCallbacks = SubdirTestApp::CALLBACKS;
+
+    pub(crate) struct SubdirTestCallbacks {
+        pub awaiting_merge_source: fn(i64) -> String,
+        pub closed_source: fn(i64) -> String,
+        pub verification_dispatch_source_prefix: &'static str,
+        pub emit_verification_dispatch_handoff: fn(
+            &Path,
+            &dyn PromptQueueStore,
+            &str,
+            &str,
+            &str,
+            DateTime<Utc>,
+            &str,
+            Option<&str>,
+            Option<&str>,
+            Option<&str>,
+        ) -> Result<(), String>,
+        pub apply_factory_worker_metadata: fn(&mut Agent, Option<&str>),
+        pub register_agent: fn(&Path, &str, &str),
+        pub session_agent_models:
+            fn(&crate::ui::factory::SessionInfo) -> Vec<crate::agent_model::AgentModel>,
+        pub queued_message_provenance: fn(&QueuedPrompt) -> String,
+        pub peer_copy_text: fn(&str, &str, &str) -> String,
+        pub wake_attempt_narrative: fn(WakeAttempt, ObservationStatus) -> String,
+        pub consume_provenance: fn(&Path, &str, &str) -> Option<MachinePromptProvenance>,
+        pub render_surfaced: fn(&[QueuedPrompt]) -> String,
+        pub handle_user_prompt_submit:
+            fn(&HookInput, Option<&Path>) -> Result<HookOutput, cas_runtime::error::MemError>,
+        pub execute_is_wedged: fn(Option<&Path>, &str, bool) -> anyhow::Result<()>,
+        pub execute_debug: fn(Option<&Path>, &str, usize) -> anyhow::Result<()>,
+        pub execute_worker_hook: fn(&str) -> anyhow::Result<()>,
+    }
+}
+
 #[cfg(test)]
 #[path = "message_attention_tests.rs"]
 mod message_attention_tests;

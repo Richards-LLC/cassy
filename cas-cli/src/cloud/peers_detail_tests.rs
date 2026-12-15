@@ -1,4 +1,5 @@
 use super::*;
+use crate::cloud::{Application, CloudWorkflowHooks};
 use chrono::Duration;
 use serde_json::json;
 
@@ -828,12 +829,7 @@ async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
     task.deliverables.factory_branch_anchor = Some("a".repeat(40));
     tasks.add(&task).unwrap();
 
-    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
-    let reset_task = |task_id: &str| {
-        core.cas_task_reset(rmcp::handler::server::wrapper::Parameters(
-            crate::mcp::tools::TaskReleaseRequest { task_id: task_id.into(), force: None },
-        ))
-    };
+    let reset_task = Application.task_resetter(&root);
     reset_task("cas-reset").await.unwrap();
     let reset = tasks.get("cas-reset").unwrap();
     assert_eq!(reset.deliverables.parked_branch, None);
@@ -888,13 +884,10 @@ async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
     git(&["checkout", "-q", "-b", "factory/dead-worker-cas-reset"]);
     git(&["commit", "-q", "--allow-empty", "-m", "dead worker's stranded work"]);
     git(&["checkout", "-q", "main"]);
-    let gate = crate::mcp::tools::core::task::lifecycle::close_ops::collect_epic_branch_statuses(
-        &[tasks.get("cas-reset").unwrap()],
-        "main",
-        repo.path(),
-    );
-    assert_eq!(gate[0].factory_branch.as_deref(), Some("factory/dead-worker-cas-reset"));
-    assert_eq!(gate[0].unmerged_count, 1, "{:?}", gate[0]);
+    let (branch, count) =
+        Application.branch_status(&tasks.get("cas-reset").unwrap(), "main", repo.path());
+    assert_eq!(branch.as_deref(), Some("factory/dead-worker-cas-reset"));
+    assert_eq!(count, 1);
 
     // cas-2b10: an old-style shared lane retired by reset is still measured,
     // and commits claiming another task strand nothing here (cas-dbbf).
@@ -906,17 +899,12 @@ async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
     reset_task("cas-shared").await.unwrap();
     git(&["checkout", "-q", "-b", "factory/dead-worker", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "feat: later lane work (cas-beef)"]);
-    let measure = || {
-        crate::mcp::tools::core::task::lifecycle::close_ops::collect_epic_branch_statuses(
-            &[tasks.get("cas-shared").unwrap()],
-            "main",
-            repo.path(),
-        )
-        .remove(0)
-    };
-    let row = measure();
-    assert_eq!(row.factory_branch.as_deref(), Some("factory/dead-worker"), "{row:?}");
-    assert_eq!(row.unmerged_count, 0, "{row:?}");
+    let measure =
+        || Application.branch_status(&tasks.get("cas-shared").unwrap(), "main", repo.path());
+    let (branch, count) = measure();
+    assert_eq!(branch.as_deref(), Some("factory/dead-worker"));
+    assert_eq!(count, 0);
     git(&["commit", "-q", "--allow-empty", "-m", "dead worker's own shared-lane work"]);
-    assert_eq!(measure().unmerged_count, 2, "own work blocks epic close");
+    let (_, count) = measure();
+    assert_eq!(count, 2, "own work blocks epic close");
 }

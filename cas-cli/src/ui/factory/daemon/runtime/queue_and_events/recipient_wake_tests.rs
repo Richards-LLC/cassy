@@ -1,3 +1,4 @@
+use super::subdir_test_hooks::TEST;
 use super::{
     PaneWakeState, SILENCE_FOR_ACTIVE_RECIPIENT_WAKE, SILENCE_FOR_IDLE_RECIPIENT_WAKE,
     SupervisorWakeClass, ToolCallEvidence, WakeOutcome, WakeSender, is_exact_agent_name_match,
@@ -495,12 +496,9 @@ fn a_daemon_row_without_a_known_envelope_still_does_not_wake() {
 /// indistinguishable from routine chatter behaving exactly as designed.
 #[test]
 fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
-    let source = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 77);
+    let source = (TEST.awaiting_merge_source)(77);
 
     // Eligible, but the operator has an unsubmitted draft in the composer.
     let refused = FactoryDaemon::supervisor_wake_decision(
@@ -762,9 +760,6 @@ fn verified_commander_text_reaches_idle_and_busy_harness_input_cas_e999() {
 #[tokio::test]
 async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     use crate::factory_standby::{self as standby, HeldWorker, Standby};
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
     use crate::ui::factory::{ClientMessage, DaemonMessage, MessageAttribution};
     use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
 
@@ -780,7 +775,7 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
         }).unwrap();
     }
     let name = daemon.app.supervisor_name().to_string();
-    let lifecycle = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 41);
+    let lifecycle = (TEST.awaiting_merge_source)(41);
     let denied = |sender: &WakeSender, source: &str, prompt: &str| {
         daemon.standby_denies(sender, source, prompt)
     };
@@ -886,12 +881,9 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
 
 #[test]
 fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
-    let source = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 41);
+    let source = (TEST.awaiting_merge_source)(41);
 
     assert!(
         FactoryDaemon::delivery_should_nudge_pane(
@@ -914,11 +906,8 @@ fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
 /// steady state, not an in-flight turn.
 #[test]
 fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
     let now = chrono::Utc::now();
-    let source = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 44);
+    let source = (TEST.awaiting_merge_source)(44);
     let data = director_data_with(vec![agent_summary(
         "cosmic-bear-43",
         Some("cas-0290"), // supervisor owns the epic
@@ -989,9 +978,6 @@ fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
 /// supervisor pane.
 #[test]
 fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
 
@@ -1026,7 +1012,7 @@ fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
         "a caller-settable source must not by itself buy a PTY write into the supervisor pane"
     );
 
-    let fyi = lifecycle_prompt_source(LifecycleTransition::Closed, 42);
+    let fyi = (TEST.closed_source)(42);
     assert!(
         !FactoryDaemon::delivery_should_nudge_pane(
             &data,
@@ -1047,11 +1033,8 @@ fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
 /// gate must independently veto.
 #[test]
 fn supervisor_wake_respects_every_pane_level_veto() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
     let now = chrono::Utc::now();
-    let source = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 43);
+    let source = (TEST.awaiting_merge_source)(43);
     let body = awaiting_merge_payload("cas-f02b");
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
 
@@ -1099,10 +1082,7 @@ fn supervisor_wake_respects_every_pane_level_veto() {
 /// not acquire wake bookkeeping (cas-1e7e2).
 #[test]
 fn the_throttle_only_covers_genuine_lifecycle_wake_rows() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
-    let wake_source = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 3109);
+    let wake_source = (TEST.awaiting_merge_source)(3109);
 
     assert!(
         FactoryDaemon::row_is_supervisor_wake(
@@ -1170,10 +1150,7 @@ fn worker_nudge_behavior_is_unchanged_by_the_supervisor_wake() {
 /// actually woken the supervisor.
 #[test]
 fn wake_rows_are_identifiable_for_retry_regardless_of_pane_state() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
-    let source = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 41);
+    let source = (TEST.awaiting_merge_source)(41);
     assert!(FactoryDaemon::row_is_supervisor_wake(
         &WakeSender::Daemon,
         "cosmic-bear-43",
@@ -1381,12 +1358,9 @@ fn a_recipient_with_unreadable_transcript_evidence_is_still_woken_when_parked() 
 /// unreadable — specimen 3 was a supervisor that never surfaced a turn.
 #[test]
 fn a_supervisor_lifecycle_wake_survives_unreadable_transcript_evidence() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, lifecycle_prompt_source,
-    };
     let now = chrono::Utc::now();
     let data = director_data_with(vec![agent_summary("cosmic-bear-43", None, None, None)]);
-    let source = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 41);
+    let source = (TEST.awaiting_merge_source)(41);
 
     let decision = FactoryDaemon::delivery_wake_decision(
         &data,

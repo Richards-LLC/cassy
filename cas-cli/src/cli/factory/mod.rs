@@ -2905,3 +2905,472 @@ mod tests {
         }
     }
 }
+
+// Application bindings keep MCP and daemon services out of the workflows.
+mod workflow_bindings {
+    use std::path::{Path, PathBuf};
+
+    use anyhow::Result;
+    use cas_store::{AgentStore, TaskStore};
+    use cas_types::{Agent, Task, Verification, VerificationDispatch, WorkTarget};
+
+    use crate::factory_autostaff::{self, AutostaffHooks};
+    use crate::factory_binary_skew::{
+        self, BinarySkewHooks, BuildIdentity, ServingState, SupervisorMetadata,
+    };
+    use crate::factory_candidate_queue::{self, CandidateQueueHooks};
+    use crate::factory_delivery_wake::{
+        self, CiRunEvidence, CloseObservation, DeliveryCiRun, DeliveryReconciler,
+        DeliveryWakeHooks, GitProbe,
+    };
+    use crate::factory_session_scope::{self, SessionScopeHooks, WorkerHost};
+    use crate::factory_standby::{self, StandbyResumer};
+    use crate::mcp::tools::core::task::{
+        self,
+        lifecycle::{close_ops, merge_close::CassyMergeClose, supervisor_push},
+        repo_context,
+    };
+    use crate::mcp::{CasCore, CasService};
+    use crate::ui::factory::daemon::runtime::{ci_watch, teams};
+    use crate::ui::factory::{self as ui, SessionMetadata};
+
+    impl DeliveryWakeHooks for factory_delivery_wake::Application {
+        fn worker_supervisor_id(
+            &self,
+            agents: &dyn AgentStore,
+            session: Option<&str>,
+        ) -> Option<String> {
+            supervisor_push::resolve_worker_supervisor(agents, session).map(|owner| owner.agent_id)
+        }
+
+        fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String> {
+            crate::mcp::tools::service::orphan_recovery::live_session_supervisors(agents, session)
+        }
+
+        fn notice_recipient_id(&self, agents: &dyn AgentStore, session: Option<&str>) -> String {
+            supervisor_push::resolve_notice_recipient(agents, session).id
+        }
+
+        fn supervisor_prefix(&self) -> &'static str {
+            crate::mcp::tools::core::guidance::supervisor_prefix()
+        }
+
+        fn default_branch(&self, project: &Path) -> Result<String, String> {
+            repo_context::resolve_default_branch(project)
+        }
+
+        fn effective_work_target(&self, task: &Task, epic: Option<&Task>) -> Option<WorkTarget> {
+            close_ops::effective_close_work_target(task, epic)
+        }
+
+        fn parent_branch(
+            &self,
+            worktree: Option<String>,
+            epic_branch: Option<String>,
+            epic_target: Option<String>,
+            project: &Path,
+        ) -> Result<String, String> {
+            close_ops::resolve_close_parent_branch(worktree, epic_branch, epic_target, project)
+        }
+
+        fn repo_context(
+            &self,
+            root: &Path,
+            target: &WorkTarget,
+        ) -> Result<(PathBuf, String), String> {
+            let context = repo_context::resolve_repo_context(root, target)?;
+            Ok((context.repo_root, context.target_branch))
+        }
+
+        fn repo_answers_to(&self, project: &Path, selector: &str) -> bool {
+            repo_context::repo_answers_to(project, selector)
+        }
+
+        fn branch_matches(&self, branch: &str, assignee: &str, task_id: &str) -> bool {
+            crate::mcp::tools::core::workflow::task_delivery_branch_matches(
+                branch, assignee, task_id,
+            )
+        }
+
+        fn commit_claims_another_task(&self, project: &Path, sha: &str, task: &Task) -> bool {
+            let identity = close_ops::task_commit_identity(task, None);
+            close_ops::task_attribution::commit_claims_another_task(project, sha, &identity)
+        }
+
+        fn task_owned_by_project(
+            &self,
+            task: &Task,
+            root: &Path,
+            project_id: Option<&str>,
+        ) -> bool {
+            task::task_owned_by_project(task, root, project_id)
+        }
+
+        fn is_release_train(&self, epic: &Task) -> bool {
+            task::retired_trains::is_release_train(epic)
+        }
+
+        fn normalize_target<'a>(&self, target: &'a str) -> &'a str {
+            ci_watch::normalize_external_target_branch(target)
+        }
+
+        fn local_workflow_defined(&self, project: &Path, selector: &str) -> bool {
+            ci_watch::local_workflow_defined(project, selector)
+        }
+
+        fn git_probe(&self, project: &Path, args: &[&str]) -> Option<GitProbe> {
+            let args: Vec<_> = args.iter().map(|arg| arg.to_string()).collect();
+            let output = ci_watch::run_external_git_command(project, &args).ok()?;
+            Some(GitProbe {
+                success: output.success,
+                stdout: output.stdout,
+            })
+        }
+
+        fn published_tip(&self, project: &Path, task: &Task) -> Option<(String, String)> {
+            close_ops::parked_push::published_tip(project, task)
+        }
+
+        fn pushed_continuation(&self, project: &Path, task: &Task) -> Option<(String, String)> {
+            close_ops::parked_push::pushed_continuation(project, task)
+        }
+
+        fn close_approved(
+            &self,
+            root: &Path,
+            dispatch: Option<&VerificationDispatch>,
+            legacy: Option<&Verification>,
+        ) -> cas_store::Result<bool> {
+            Ok(close_ops::close_cycle_verdict(root, dispatch, legacy)?
+                .is_some_and(|verdict| verdict.status == cas_types::VerificationStatus::Approved))
+        }
+
+        fn reconciler(&self, root: &Path, agent: &Agent) -> Result<impl DeliveryReconciler> {
+            use crate::mcp::daemon::{EmbeddedDaemon, EmbeddedDaemonConfig};
+            // The embedded daemon supplies the automatic verifier for a reconciled delivery.
+            let daemon = EmbeddedDaemon::new(EmbeddedDaemonConfig {
+                cas_root: root.to_path_buf(),
+                cloud_sync_enabled: false,
+                ..Default::default()
+            });
+            let core =
+                CasCore::with_daemon(root.to_path_buf(), None, Some(std::sync::Arc::new(daemon)));
+            core.bind_agent_identity(
+                agent.id.clone(),
+                crate::mcp::AgentIdentitySource::ServerInternal,
+            )
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            Ok(core)
+        }
+    }
+
+    impl DeliveryReconciler for CasCore {
+        fn park_observed_delivery(
+            &self,
+            writer: &dyn TaskStore,
+            task: &Task,
+            landed: &str,
+            branch: &str,
+            tip: &str,
+        ) -> Result<(), String> {
+            CasCore::park_observed_delivery(self, writer, task, landed, branch, tip)
+        }
+
+        async fn close_contained(&self, task_id: &str, landed: &str) -> CloseObservation {
+            let outcome =
+                close_ops::as_contained_reconcile_close(self.close_after_published_merge(
+                    task_id,
+                    landed,
+                    cas_types::MergeCiAdmission::Advisory,
+                    None,
+                ))
+                .await;
+            CloseObservation {
+                followup: outcome.followup(task_id),
+                held_gate: match outcome {
+                    CassyMergeClose::Held(gate) => Some(gate),
+                    _ => None,
+                },
+            }
+        }
+
+        fn follow_parked_push(
+            &self,
+            supervisor: &Self,
+            writer: &dyn TaskStore,
+            task: &Task,
+            project: &Path,
+            target: &str,
+            branch: &str,
+            tip: &str,
+        ) -> bool {
+            CasCore::follow_parked_push(
+                self, supervisor, writer, task, project, target, branch, tip,
+            )
+        }
+    }
+
+    impl CiRunEvidence for ci_watch::CiRun {
+        fn delivery_evidence(&self) -> DeliveryCiRun<'_> {
+            DeliveryCiRun {
+                id: self.id,
+                run_attempt: self.run_attempt,
+                name: &self.name,
+                event: &self.event,
+                head_branch: &self.head_branch,
+                head_sha: &self.head_sha,
+                conclusion: self.conclusion.as_deref(),
+                updated_at: self.updated_at,
+            }
+        }
+    }
+
+    impl BinarySkewHooks for factory_binary_skew::Application {
+        fn serving_state(&self, root: &Path, front_pid: u32) -> Option<ServingState> {
+            let state = crate::mcp::serving_state(root, front_pid)?;
+            Some(ServingState {
+                backend_pid: state.backend_pid,
+                harness_pid: state.harness_pid,
+                backend_version: state.backend_version,
+                front_version: state.front_version,
+                front_build: state.front_build,
+                deferred: state.deferred.is_some(),
+                #[cfg(target_os = "linux")]
+                front_pid: state.front_pid,
+                #[cfg(target_os = "linux")]
+                front_starttime: state.front_starttime,
+                #[cfg(target_os = "linux")]
+                backend_starttime: state.backend_starttime,
+            })
+        }
+
+        #[cfg(test)]
+        fn loaded_badge(&self, server: &factory_binary_skew::ServerVersion) -> Option<String> {
+            ui::daemon::runtime::supervisor_commands::loaded_badge(server)
+        }
+    }
+
+    impl SupervisorMetadata for SessionMetadata {
+        #[cfg(target_os = "linux")]
+        fn daemon_process(&self) -> Option<(u32, u64)> {
+            self.daemon_pid_starttime
+                .map(|stamp| (self.daemon_pid, stamp))
+        }
+
+        fn daemon_build_hash(&self) -> Option<&str> {
+            self.daemon_build_hash.as_deref()
+        }
+
+        fn supervisor_launch(&self) -> Option<BuildIdentity> {
+            self.supervisor_launch.clone()
+        }
+    }
+
+    impl SessionScopeHooks for factory_session_scope::Application {
+        type Metadata = SessionMetadata;
+
+        fn decode_metadata(&self, bytes: &[u8]) -> serde_json::Result<Self::Metadata> {
+            serde_json::from_slice(bytes)
+        }
+
+        fn valid_session_name(&self, session: &str) -> bool {
+            ui::valid_session_name(session)
+        }
+    }
+
+    impl factory_session_scope::SessionMetadata for SessionMetadata {
+        fn worker_host(&self) -> Option<&WorkerHost> {
+            self.worker_host.as_ref()
+        }
+        fn project_dir(&self) -> Option<&str> {
+            self.project_dir.as_deref()
+        }
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn daemon_pid(&self) -> u32 {
+            self.daemon_pid
+        }
+        fn daemon_pid_starttime(&self) -> Option<u64> {
+            self.daemon_pid_starttime
+        }
+        fn daemon_identity_is_live(&self) -> bool {
+            ui::daemon_identity_is_live(self)
+        }
+        fn supervisor_name(&self) -> &str {
+            &self.supervisor.name
+        }
+    }
+
+    impl AutostaffHooks for factory_autostaff::Application {
+        fn spawner(
+            &self,
+            root: &Path,
+            session: &str,
+        ) -> impl std::ops::AsyncFn(serde_json::Value) -> Result<(), String> {
+            let core = CasCore::with_daemon(root.to_path_buf(), None, None);
+            let service = CasService::new(
+                core,
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            );
+            let ctx = crate::ops::fleet::FleetContext::operator(session);
+            async move |request| {
+                let request = serde_json::from_value(request).map_err(|error| error.to_string())?;
+                service
+                    .factory_spawn_workers_in(&ctx, request)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.message.to_string())
+            }
+        }
+
+        fn morning_reply(&self, message: String) -> serde_json::Result<String> {
+            serde_json::to_string(&ui::OperatorReplyPayload {
+                schema_version: 2,
+                reply_to: None,
+                message,
+                summary: "Autostaff morning report".to_string(),
+                device_id: "*".to_string(),
+                operator_label: None,
+                kind: ui::OperatorTurnKind::Status,
+                options: Vec::new(),
+                attachments: Vec::new(),
+                reply_to_session: None,
+                task_id: None,
+            })
+        }
+
+        #[cfg(test)]
+        fn declare_main_target(&self, root: &Path) -> Result<Option<WorkTarget>, String> {
+            repo_context::declare_work_target(root, None, Some("main"))
+        }
+    }
+
+    impl StandbyResumer for factory_standby::Application {
+        async fn resume_as_operator(
+            &self,
+            root: &Path,
+            session: &str,
+        ) -> Result<String, rmcp::ErrorData> {
+            let ctx = crate::ops::fleet::FleetContext::operator(session);
+            let core = CasCore::with_daemon(root.to_path_buf(), None, None);
+            CasService::new(
+                core,
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            )
+            .standby_resume(&ctx, session, None)
+            .await
+        }
+
+        async fn resume_from_env(
+            &self,
+            root: PathBuf,
+            session: &str,
+        ) -> Result<String, rmcp::ErrorData> {
+            let core = CasCore::with_daemon(root, None, None);
+            CasService::new(
+                core,
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            )
+            .standby_resume_from_env(session)
+            .await
+        }
+    }
+
+    impl CandidateQueueHooks for factory_candidate_queue::Application {
+        fn strip_deleted_suffix(&self, path: PathBuf) -> PathBuf {
+            ui::strip_deleted_suffix(path)
+        }
+
+        fn candidate_task_dir(&self, root: &Path, task: &str) -> Result<PathBuf> {
+            crate::cli::qa::candidate_task_dir(root, task)
+        }
+
+        fn provisioner_executable(&self) -> Result<PathBuf> {
+            ui::provisioner_executable()
+        }
+
+        #[cfg(test)]
+        type TestClient = CasService;
+
+        #[cfg(test)]
+        fn test_client(&self, root: &Path, agent: &str) -> Self::TestClient {
+            let core = CasCore::with_daemon(root.to_path_buf(), None, None);
+            core.set_agent_id_for_testing(agent.to_string());
+            CasService::new(
+                core,
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            )
+        }
+
+        #[cfg(test)]
+        fn cli_command(&self) -> clap::Command {
+            use clap::CommandFactory;
+            crate::cli::Cli::command()
+        }
+    }
+
+    #[cfg(test)]
+    impl factory_candidate_queue::CandidateRequestClient for CasService {
+        async fn call_factory(
+            &self,
+            request: rmcp::handler::server::wrapper::Parameters<
+                cas_mcp::types::CoordinationRequest,
+            >,
+        ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+            CasService::factory(self, request).await
+        }
+    }
+
+    #[cfg(test)]
+    impl crate::factory_worker_runs::WorkerCheckCli for crate::factory_worker_runs::Application {
+        fn execute_worker_check(&self, root: &Path, argv: &[&str]) -> Result<()> {
+            use clap::Parser;
+            let cli = crate::cli::Cli::try_parse_from(argv.iter().copied()).unwrap();
+            let Some(crate::cli::Commands::Factory(args)) = &cli.command else {
+                panic!("factory command");
+            };
+            super::execute(args, &cli, Some(root))
+        }
+    }
+
+    impl crate::factory_permission_relay::PermissionRelayHooks
+        for crate::factory_permission_relay::Application
+    {
+        fn redact_credentials(&self, text: &str) -> String {
+            crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(text)
+        }
+
+        fn lock_inbox(&self, path: &Path) -> Result<std::fs::File> {
+            teams::open_locked_inbox(path)
+        }
+
+        fn replace_inbox(&self, path: &Path, contents: &[u8]) -> std::io::Result<()> {
+            teams::replace_inbox_file(path, contents)
+        }
+    }
+
+    impl crate::factory_isolation::IsolationHooks for crate::factory_isolation::Application {
+        fn caller_prefix(&self) -> &'static str {
+            crate::mcp::tools::core::guidance::caller_prefix()
+        }
+
+        #[cfg(test)]
+        fn worker_hook_templates(&self) -> [&'static str; 2] {
+            [
+                teams::TeamsManager::WORKER_PRE_COMMIT_HOOK,
+                teams::TeamsManager::WORKER_PRE_PUSH_HOOK,
+            ]
+        }
+    }
+
+    impl crate::factory_context_reset::TranscriptReader for crate::factory_context_reset::Application {
+        fn jsonl_tail(&self, path: &Path, window: u64) -> Option<(u64, String)> {
+            crate::mcp::tools::service::worker_liveness::read_jsonl_tail(path, window)
+        }
+    }
+}

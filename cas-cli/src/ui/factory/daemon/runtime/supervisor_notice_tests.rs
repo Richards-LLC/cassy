@@ -1,12 +1,11 @@
+use super::test_mcp_hooks::{LifecyclePushResult, LifecycleTransition, TEST_HOOKS};
+use super::super::mcp_hooks::MCP;
 use super::lifecycle::{WorkerAttentionRelayOutcome, enqueue_merge_queue_ejection_relay};
 use crate::store::{open_agent_store, open_prompt_queue_store, open_task_store};
 use cas_types::{Agent, AgentRole, AgentStatus, Task};
 
 #[test]
 fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecyclePushResult, LifecycleTransition, emit_task_lifecycle_transition,
-    };
     let home = tempfile::TempDir::new().unwrap();
     let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
         ("HOME", Some(home.path().to_str().unwrap())),
@@ -27,7 +26,7 @@ fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
     agents.register(&worker).unwrap();
     let sq = crate::store::open_supervisor_queue_store(&root).unwrap();
     let pq = open_prompt_queue_store(&root).unwrap();
-    let result = emit_task_lifecycle_transition(
+    let result = (TEST_HOOKS.emit_task_lifecycle_transition)(
         sq.as_ref(),
         Some(pq.as_ref()),
         agents.as_ref(),
@@ -53,7 +52,7 @@ fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
         .unwrap();
     assert!(
         matches!(
-            emit_task_lifecycle_transition(
+            (TEST_HOOKS.emit_task_lifecycle_transition)(
                 sq.as_ref(),
                 Some(pq.as_ref()),
                 agents.as_ref(),
@@ -179,9 +178,6 @@ fn ct2_p3_dead_owner_notice_rerouted() {
 
 #[test]
 fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
-    use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
-        LifecycleTransition, drain_lifecycle_outbox_with_agents, emit_task_lifecycle_transition,
-    };
     let _env =
         crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "old-session")]);
     let temp = tempfile::TempDir::new().unwrap();
@@ -193,7 +189,7 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
         Agent::new_with_role("former-id".into(), "former".into(), AgentRole::Supervisor);
     owner.factory_session = Some("old-session".into());
     agents.register(&owner).unwrap();
-    let result = emit_task_lifecycle_transition(
+    let result = (TEST_HOOKS.emit_task_lifecycle_transition)(
         sq.as_ref(),
         None,
         agents.as_ref(),
@@ -215,11 +211,11 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
     peer.factory_session = Some("new-session".into());
     agents.register(&peer).unwrap();
     let report =
-        drain_lifecycle_outbox_with_agents(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
+        (MCP.drain_lifecycle_outbox_with_agents)(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
     assert_eq!(report.recovered, 0);
     let rows = pq.peek_all(10).unwrap();
     assert!(rows.is_empty());
-    let result = emit_task_lifecycle_transition(
+    let result = (TEST_HOOKS.emit_task_lifecycle_transition)(
         sq.as_ref(),
         Some(pq.as_ref()),
         agents.as_ref(),
@@ -233,7 +229,7 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
         "fresh",
     )
     .unwrap();
-    assert!(matches!(result, crate::mcp::tools::core::task::lifecycle::supervisor_push::LifecyclePushResult::NoSupervisor));
+    assert!(matches!(result, LifecyclePushResult::NoSupervisor));
     assert!(sq.peek("operator", 10).unwrap().is_empty());
     let mut successor = Agent::new_with_role(
         "successor".into(),
@@ -243,7 +239,7 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
     successor.factory_session = Some("successor-session".into());
     agents.register(&successor).unwrap();
     let report =
-        drain_lifecycle_outbox_with_agents(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
+        (MCP.drain_lifecycle_outbox_with_agents)(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
     assert_eq!(
         report.recovered, 1,
         "the same owner's successor may receive the saved transition"

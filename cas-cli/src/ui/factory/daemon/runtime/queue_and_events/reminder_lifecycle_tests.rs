@@ -1,3 +1,4 @@
+use super::subdir_test_hooks::{SubdirTestApp, SubdirTestMcpHooks};
 use super::{matches_event_filter, reminder_matches_factory_session};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::director::DirectorEvent;
@@ -255,28 +256,21 @@ fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
 
 #[tokio::test]
 async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1() {
-    use rmcp::handler::server::wrapper::Parameters;
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
     let cas = root.path();
-    let core = crate::mcp::CasCore::with_daemon(cas.to_path_buf(), None, None);
     let mut owner = cas_types::Agent::new_with_role(
         "reminder-owner".into(), "owner".into(), cas_types::AgentRole::Supervisor);
     owner.factory_session = Some("owner-session".into());
-    core.open_agent_store().unwrap().register(&owner).unwrap();
-    core.set_agent_id_for_testing(owner.id.clone());
+    let service = SubdirTestApp::service_for_owner(cas, &owner);
     let tasks = crate::store::open_task_store(cas).unwrap();
     tasks.add(&Task::new("cas-remote".into(), "remote task".into())).unwrap();
-    #[cfg(feature = "mcp-proxy")]
-    let service = crate::mcp::tools::service::CasService::new(core, None);
-    #[cfg(not(feature = "mcp-proxy"))]
-    let service = crate::mcp::tools::service::CasService::new(core);
     for ttl in [None, Some(60)] {
         let mut req = serde_json::json!({"action": "remind", "remind_event": "task_completed",
             "remind_filter": "{\"task_id\":\"cas-remote\"}", "cross_session": true,
             "remind_message": "release after remote completion"});
         if let Some(ttl) = ttl { req["remind_ttl_secs"] = serde_json::json!(ttl); }
-        service.coordination(Parameters(serde_json::from_value(req).unwrap())).await.unwrap();
+        SubdirTestApp::coordination(&service, req).await;
     }
     let reminders = crate::store::open_reminder_store(cas).unwrap();
     let pending = reminders.list_pending(&owner.id).unwrap();

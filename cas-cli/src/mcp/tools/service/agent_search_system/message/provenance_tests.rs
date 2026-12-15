@@ -1,4 +1,5 @@
 use super::queued_message_provenance_at;
+use crate::mcp::tools::service::Application;
 use cas_store::{NotificationPriority, QueuedPrompt};
 
 #[test]
@@ -119,7 +120,7 @@ fn delayed_messages_and_wakes_show_the_host_clock_cas_06eb() {
         assert!(peer.contains("peer-supervisor peer-supervisor@soundwave via-cloud 300s replay]"), "{peer}");
         assert!(peer.ends_with(&format!("[{expected}]")), "{peer}");
         for id in [Some(row.id), None] {
-            let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload_at("supervisor", id, now);
+            let wake = Application::pointer_wake_payload_at("supervisor", id, now);
             assert!(wake.ends_with(&format!("[{expected}]")), "{wake}");
             assert_eq!(wake.lines().count(), 1);
         }

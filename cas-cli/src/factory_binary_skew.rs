@@ -77,11 +77,11 @@ fn live_local_agent(agent: &Agent, now: DateTime<Utc>, local_machine: &str) -> O
     let fingerprint = agent.pid_starttime.or_else(|| {
         agent
             .metadata
-            .get(crate::mcp::daemon::PID_STARTTIME_KEY)?
+            .get(cas_runtime::server_signals::PID_STARTTIME_KEY)?
             .parse()
             .ok()
     })?;
-    crate::mcp::daemon::pid_matches_fingerprint(pid, fingerprint).then_some(pid)
+    cas_runtime::server_signals::pid_matches_fingerprint(pid, fingerprint).then_some(pid)
 }
 
 /// Read start time and parent from one process-info call, so a recycled PID
@@ -198,7 +198,7 @@ pub(crate) fn snapshot_with_installed(
         let Some(mut parent_pid) = epoch_live_parent(pid, &epoch.started_at) else {
             continue;
         };
-        let (version, front_version) = if let Some(state) = crate::mcp::serving_state(cas_root, parent_pid) {
+        let (version, front_version) = if let Some(state) = Application.serving_state(cas_root, parent_pid) {
             // A prepared candidate may already have a daemon epoch. Only the
             // front's confirmed serving child is user-visible version proof.
             if state.backend_pid != pid { continue; }
@@ -452,7 +452,7 @@ impl BuildImage {
     fn running(pid: u32, fingerprint: u64, installed: Option<(&Self, &BuildIdentity)>) -> Option<BuildIdentity> {
         let path = format!("/proc/{pid}/exe");
         let image = Self::open(Path::new(&path))?;
-        if !crate::mcp::daemon::pid_matches_fingerprint(pid, fingerprint) {
+        if !cas_runtime::server_signals::pid_matches_fingerprint(pid, fingerprint) {
             return None;
         }
         if let Some((_, build)) = installed.filter(|(installed, _)| image.inode == installed.inode) {
@@ -574,7 +574,7 @@ impl UpdateInFlight {
         let marker = UpdateMarker {
             version: version.to_owned(),
             pid,
-            pid_starttime: crate::mcp::daemon::read_pid_starttime(pid),
+            pid_starttime: cas_runtime::server_signals::read_pid_starttime(pid),
             finished_at: None,
         };
         std::fs::create_dir_all(path.parent()?).ok()?;
@@ -597,30 +597,60 @@ pub(crate) fn update_in_flight(now: DateTime<Utc>) -> Option<String> {
     let active = match marker.finished_at {
         Some(at) => now.signed_duration_since(at).num_seconds() < UPDATE_GRACE_SECS,
         None => marker.pid_starttime.map_or_else(
-            || crate::mcp::daemon::pid_alive(marker.pid),
-            |stamp| crate::mcp::daemon::pid_matches_fingerprint(marker.pid, stamp),
+            || cas_runtime::server_signals::pid_alive(marker.pid),
+            |stamp| cas_runtime::server_signals::pid_matches_fingerprint(marker.pid, stamp),
         ),
     };
     active.then_some(marker.version)
 }
 
+pub(crate) struct Application;
+
+pub(crate) trait BinarySkewHooks {
+    fn serving_state(&self, root: &Path, front_pid: u32) -> Option<ServingState>;
+
+    #[cfg(test)]
+    fn loaded_badge(&self, server: &ServerVersion) -> Option<String>;
+}
+
+pub(crate) struct ServingState {
+    pub backend_pid: u32,
+    pub harness_pid: u32,
+    pub backend_version: String,
+    pub front_version: String,
+    pub front_build: Option<String>,
+    pub deferred: bool,
+    #[cfg(target_os = "linux")]
+    pub front_pid: u32,
+    #[cfg(target_os = "linux")]
+    pub front_starttime: u64,
+    #[cfg(target_os = "linux")]
+    pub backend_starttime: u64,
+}
+
+pub(crate) trait SupervisorMetadata {
+    #[cfg(target_os = "linux")]
+    fn daemon_process(&self) -> Option<(u32, u64)>;
+    fn daemon_build_hash(&self) -> Option<&str>;
+    fn supervisor_launch(&self) -> Option<BuildIdentity>;
+}
+
 pub(crate) fn supervisor_runtime(
     root: &Path,
-    metadata: &crate::ui::factory::SessionMetadata,
+    metadata: &impl SupervisorMetadata,
     server: Option<&ServerVersion>,
 ) -> SupervisorRuntime {
     let front = server.and_then(|server| {
         let pid = crate::agent_id::get_parent_of_pid(server.pid)?;
-        crate::mcp::serving_state(root, pid).filter(|state| state.backend_pid == server.pid)
+        Application.serving_state(root, pid).filter(|state| state.backend_pid == server.pid)
     });
-    let deferred = front.as_ref().is_some_and(|state| state.deferred.is_some());
+    let deferred = front.as_ref().is_some_and(|state| state.deferred);
     #[cfg(target_os = "linux")]
     let (installed, daemon_image, front_image, backend_image) = {
         let image = BuildImage::installed();
         let installed = image.as_ref().and_then(BuildImage::build);
         let running = |pid, stamp| BuildImage::running(pid, stamp, image.as_ref().zip(installed.as_ref()));
-        let daemon = metadata.daemon_pid_starttime
-            .and_then(|stamp| running(metadata.daemon_pid, stamp));
+        let daemon = metadata.daemon_process().and_then(|(pid, stamp)| running(pid, stamp));
         let front_image = front.as_ref().and_then(|state| running(state.front_pid, state.front_starttime));
         let backend = front.as_ref().and_then(|state| running(state.backend_pid, state.backend_starttime));
         (installed, daemon, front_image, backend)
@@ -628,10 +658,10 @@ pub(crate) fn supervisor_runtime(
     #[cfg(not(target_os = "linux"))]
     let (installed, daemon_image, front_image, backend_image) = (installed_identity().map(BuildIdentity::from), None, None, None);
     let daemon = daemon_image.or_else(|| {
-        let hash = metadata.daemon_build_hash.as_ref().filter(|hash| *hash != "unknown")?;
+        let hash = metadata.daemon_build_hash().filter(|hash| *hash != "unknown")?;
         Some(BuildIdentity::from((
-            installed.as_ref().filter(|build| build.hash.as_ref() == Some(hash))
-                .map_or_else(|| "unknown version".into(), |build| build.version.clone()), Some(hash.clone()),
+            installed.as_ref().filter(|build| build.hash.as_deref() == Some(hash))
+                .map_or_else(|| "unknown version".into(), |build| build.version.clone()), Some(hash.to_owned()),
         )))
     });
     let backend = backend_image.or_else(|| {
@@ -640,7 +670,7 @@ pub(crate) fn supervisor_runtime(
     });
     let front = front_image.or_else(|| front.map(|state| BuildIdentity::from((state.front_version, state.front_build))));
     SupervisorRuntime {
-        installed, daemon, front, backend, launch: metadata.supervisor_launch.clone(), deferred,
+        installed, daemon, front, backend, launch: metadata.supervisor_launch(), deferred,
         updating: update_in_flight(Utc::now()),
     }
 }
@@ -802,7 +832,7 @@ mod tests {
         let mut ready = BufReader::new(daemon.0.stdout.take().unwrap());
         assert!(ready.read_line(&mut String::new()).unwrap() > 0);
         let pid = daemon.0.id();
-        let start = crate::mcp::daemon::read_pid_starttime(pid).unwrap();
+        let start = cas_runtime::server_signals::read_pid_starttime(pid).unwrap();
         let image_path = format!("/proc/{pid}/exe");
         assert_ne!(BuildImage::open(Path::new(&image_path)).unwrap().inode, installed.inode);
         daemon.0.stdin.take().unwrap().write_all(b"\n").unwrap();
@@ -811,7 +841,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(crate::mcp::daemon::read_pid_starttime(pid), Some(start));
+        assert_eq!(cas_runtime::server_signals::read_pid_starttime(pid), Some(start));
         let mut runtime = SupervisorRuntime {
             daemon: BuildImage::running(pid, start, Some((&installed, &current))),
             installed: Some(current.clone()),
@@ -887,7 +917,7 @@ mod tests {
             Agent::new_with_role("worker-old".into(), "old-worker".into(), AgentRole::Worker);
         worker.factory_session = Some("factory-release".into());
         worker.pid = Some(std::process::id());
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut worker, std::process::id());
+        cas_runtime::server_signals::stamp_pid_fingerprint(&mut worker, std::process::id());
         let store = open_agent_store(&root).unwrap();
         store.register(&worker).unwrap();
         assert_ne!(worker.pid, Some(child.0.id()));
@@ -947,15 +977,15 @@ mod tests {
         let front = std::process::id();
         let harness = crate::agent_id::get_parent_of_pid(front).unwrap();
         worker.pid = Some(harness);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut worker, harness);
+        cas_runtime::server_signals::stamp_pid_fingerprint(&mut worker, harness);
         open_agent_store(&root).unwrap().update(&worker).unwrap();
         let path = root.join("mcp-fronts").join(format!("{front}.json"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut report = serde_json::json!({"front_pid":front, "harness_pid":harness,
             "backend_pid":child.0.id(), "front_version":"9.99.1", "backend_version":"9.99.7",
             "deferred":null,
-            "front_starttime":crate::mcp::daemon::read_pid_starttime(front).unwrap(),
-            "backend_starttime":crate::mcp::daemon::read_pid_starttime(child.0.id()).unwrap()});
+            "front_starttime":cas_runtime::server_signals::read_pid_starttime(front).unwrap(),
+            "backend_starttime":cas_runtime::server_signals::read_pid_starttime(child.0.id()).unwrap()});
         for (front_version, current) in [("9.99.1", false), ("9.99.7", true), ("9.99.9", false)] {
             report["front_version"] = serde_json::json!(front_version);
             std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
@@ -965,7 +995,7 @@ mod tests {
             assert_eq!(server.front_version.as_deref(), Some(front_version));
             assert_eq!(server.is_installed_build("9.99.7", server.build.as_deref()), current, "{server:?}");
             if !current {
-                let badge = crate::ui::factory::daemon::runtime::supervisor_commands::loaded_badge(server).unwrap();
+                let badge = Application.loaded_badge(server).unwrap();
                 assert!(badge.contains("9.99.7") && badge.contains(front_version), "{badge}");
             }
         }
@@ -1002,7 +1032,7 @@ mod tests {
         );
         direct.factory_session = Some("factory-release".into());
         direct.pid = Some(child.0.id());
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut direct, child.0.id());
+        cas_runtime::server_signals::stamp_pid_fingerprint(&mut direct, child.0.id());
         open_agent_store(&root).unwrap().register(&direct).unwrap();
         let snapshot = snapshot_with_installed(&root, "9.99.2", Utc::now()).unwrap();
         assert!(

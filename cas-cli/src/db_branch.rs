@@ -20,6 +20,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::account_registry::RootAccountHost;
+use crate::backlog_hygiene::TaskWorkflowHooks;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -557,7 +559,7 @@ pub fn project_binding(project_root: &Path) -> Result<NeonProjectBinding, String
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        if let Some((project_id, labels)) = crate::cli::integrate::neon::recorded_branches(&text) {
+        if let Some((project_id, labels)) = RootAccountHost::recorded_branches(&text) {
             return Ok(NeonProjectBinding {
                 project_id,
                 labels,

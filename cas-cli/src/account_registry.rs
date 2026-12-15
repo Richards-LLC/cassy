@@ -18,6 +18,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Provider};
 
+/// Application bindings shared by the account workflows.
+pub(crate) struct RootAccountHost;
+
+pub(crate) trait AccountWorkflowHooks {
+    type SharedQuota: Send;
+    type DaemonResponse;
+
+    fn validate_new_profile_name(name: &str, main_name: &str) -> Result<(), String>;
+    fn take_typeahead_line() -> Option<String>;
+    fn read_answer(input: &mut impl std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>>;
+    fn quota_on(home: &Path) -> bool;
+    fn shared_quota(home: &Path) -> Self::SharedQuota;
+    fn probe_login_state(account: &Account) -> LoginState;
+    fn session_for_pid(root: &Path, cc_pid: u32) -> std::io::Result<Self::DaemonResponse>;
+}
+
 /// One deadline for the entire account list, including login and usage probes.
 pub const USAGE_DEADLINE: Duration = Duration::from_secs(4);
 
@@ -355,7 +371,7 @@ pub fn collect_for(
 /// The one usage reader for accounts built outside `collect`: the gateway's
 /// numbers (or none) when it's on; untouched when it's off.
 pub(crate) fn apply_usage_source(home: &Path, accounts: &mut [Account]) {
-    crate::hub::shared_quota(home).apply(accounts);
+    RootAccountHost::shared_quota(home).apply(accounts);
 }
 
 /// One account through the same reader; `None` when the gateway is off and
@@ -368,9 +384,9 @@ pub(crate) fn gateway_reading(home: &Path, provider: Provider, folder: &Path) ->
 }
 
 fn refresh(home: &Path, accounts: &mut [Account]) {
-    let gateway = crate::hub::quota_on(home);
+    let gateway = RootAccountHost::quota_on(home);
     std::thread::scope(|scope| {
-        let quota = gateway.then(|| scope.spawn(|| crate::hub::shared_quota(home)));
+        let quota = gateway.then(|| scope.spawn(|| RootAccountHost::shared_quota(home)));
         probe(accounts, !gateway);
         if let Some(Ok(quota)) = quota.map(|quota| quota.join()) {
             quota.apply(accounts);
@@ -393,10 +409,7 @@ fn probe(accounts: &mut [Account], read_usage: bool) {
             });
         }
         std::thread::spawn(move || {
-            let observation = login::observe(a.provider, &a.folder, || match a.provider {
-                Provider::Claude => crate::cli::claude::probe_login_state(&a.name, &a.folder),
-                Provider::Codex => crate::cli::codex::probe_login_state(&a.name, &a.folder),
-            });
+            let observation = login::observe(a.provider, &a.folder, || RootAccountHost::probe_login_state(&a));
             let _ = sender.send((i, Some(observation), None));
         });
     }

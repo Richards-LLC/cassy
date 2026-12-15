@@ -82,14 +82,14 @@ fn assignment_is_stale_for_recipient(
 /// is the same decision for the hook, which would otherwise render the queued
 /// text under its original heading. Anything it cannot read stays surfaced.
 fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, row: &QueuedPrompt) -> bool {
-    use crate::hooks::integration::{DIRECTOR_AGENT_NAME, parse_director_prompt};
+    use crate::hooks::integration::{DIRECTOR_AGENT_NAME, director_merge_alert_task_id};
     if row.origin != Some(cas_store::QueueOrigin::Daemon) || row.source != DIRECTOR_AGENT_NAME {
         return false;
     }
-    let Some(evidence) = parse_director_prompt(&row.target, &row.prompt).and_then(|prompt| prompt.merge_alert) else {
+    let Some(task_id) = director_merge_alert_task_id(&row.target, &row.prompt) else {
         return false;
     };
-    task_store.get(&evidence.task_id).is_ok_and(|task| {
+    task_store.get(&task_id).is_ok_and(|task| {
         !matches!(
             task.status,
             crate::types::TaskStatus::InProgress | crate::types::TaskStatus::Blocked | crate::types::TaskStatus::AwaitingMerge

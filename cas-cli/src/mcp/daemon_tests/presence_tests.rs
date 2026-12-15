@@ -1261,6 +1261,94 @@ async fn cas_9735_unowned_daemon_adopts_live_pid_registration() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
+    use crate::bounded_process::Command;
+    use crate::cloud::peers::{PeerDiscovery, discover_peers};
+    use crate::mcp::server::CasCore;
+
+    // The front activates its candidate while the previous backend still owns
+    // the row. Isolate the one-shot harness binding in the candidate process.
+    let Ok(previous) = std::env::var("CASSY_TEST_OLD_BACKEND") else {
+        let mut old = Command::new("sh")
+            .args(["-c", "read line || exit 0"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mcp::daemon::presence_tests::replacement_backend_keeps_unstamped_supervisor_online_cas_7a27",
+                "--nocapture",
+            ])
+            .env("CASSY_TEST_OLD_BACKEND", old.id().to_string())
+            .status();
+        old.wait().unwrap();
+        assert!(result.unwrap().success());
+        return;
+    };
+    let front = std::os::unix::process::parent_id();
+    let harness = crate::agent_id::get_parent_of_pid(front).unwrap();
+    crate::agent_id::bind_mcp_front_harness(harness).unwrap();
+    let (mut fx, daemon) = fixture("cas-7a27").await;
+    let daemon = Arc::new(daemon);
+    let id = "replacement-supervisor";
+    fx._env.set("CAS_SESSION_ID", id);
+    fx._env.set("CAS_AGENT_ROLE", "supervisor");
+    let store = open_agent_store(&fx.cas_root).unwrap();
+    let mut prior = Agent::new(id.into(), "supervisor".into());
+    prior.role = AgentRole::Supervisor;
+    prior.machine_id = Some(Agent::get_or_generate_machine_id());
+    prior.factory_session = Some(SESSION.into());
+    let pid = previous.parse().unwrap();
+    prior.pid = Some(pid);
+    stamp_pid_fingerprint(&mut prior, pid);
+    prior.ppid = Some(harness);
+    prior.cc_session_id = Some(id.into());
+    prior.last_heartbeat -= chrono::Duration::seconds(41);
+    store.register(&prior).unwrap();
+    daemon.kick_cloud_presence(id.into()).await;
+    daemon.await_cloud_presence().await;
+    fx.cloud.state().agents.get_mut(id).unwrap()["last_heartbeat"] =
+        json!(Utc::now() - chrono::Duration::seconds(7064));
+    let live_ids = || {
+        let PeerDiscovery::Found { peers, .. } = discover_peers(&fx.peer_root, None).unwrap()
+        else {
+            panic!("missing peer list")
+        };
+        peers
+            .into_iter()
+            .filter(|peer| peer.live)
+            .map(|peer| peer.agent_id)
+            .collect::<Vec<_>>()
+    };
+    assert!(live_ids().is_empty());
+    let core = CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
+    for (status, session) in [
+        (AgentStatus::Stale, SESSION),
+        (AgentStatus::Active, "foreign"),
+    ] {
+        let mut ineligible = prior.clone();
+        ineligible.status = status;
+        ineligible.factory_session = Some(session.into());
+        store.update(&ineligible).unwrap();
+        assert!(
+            core.register_agent(id.into(), prior.name.clone(), None)
+                .is_err()
+        );
+    }
+    store.update(&prior).unwrap();
+    let owner = core
+        .register_agent(id.into(), prior.name.clone(), None)
+        .unwrap();
+    daemon.set_agent_id(owner).await;
+    heartbeat_tick(&daemon).await;
+    assert_eq!(store.get(id).unwrap().pid, Some(std::process::id()));
+    assert_eq!(fx.cloud.state().heartbeats.last(), Some(&(id.into(), 200)));
+    assert_eq!(live_ids(), [id]);
+}
+
 #[tokio::test]
 async fn cas_9735_clear_context_keeps_durable_worker_heartbeat_and_lease() {
     for cli in ["claude", "codex"] {

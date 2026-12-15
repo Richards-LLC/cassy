@@ -1,0 +1,8 @@
+title: Bestow can find the active supervisor after a backend replacement
+statement: >-
+  When a harness has no recorded start time, a replacement backend under the
+  same verified front keeps the current supervisor live in Cloud. A stale
+  supervisor or a different factory session cannot use this recovery path.
+tasks: [cas-7a27]
+journeys: [FACTORY-SUPERVISE, HUB-J28]
+invariants: [HUB-J28-GOAL]

@@ -217,6 +217,34 @@ pub(crate) fn ensure_factory_process_owner(
             "Factory identity {id} belongs to another machine"
         )));
     }
+    // A hot swap activates the candidate before retiring its sibling. For an
+    // unstamped harness the recorded PPID is one level above their shared
+    // front. Only the private control socket can bind that grandparent.
+    #[cfg(unix)]
+    if prior.role == AgentRole::Supervisor
+        && prior.is_alive()
+        && prior.machine_id.is_some()
+        && !prior.metadata.contains_key(PPID_STARTTIME_KEY)
+        && let LivenessOutcome::Alive {
+            cc_pid,
+            fingerprint_checked: true,
+        } = liveness
+        && incoming_pid == Some(std::process::id())
+        && std::env::var("CAS_SESSION_ID").is_ok_and(|session| session == id)
+        && let Some(factory) = prior.factory_session.as_deref().filter(|s| !s.is_empty())
+        && std::env::var("CAS_FACTORY_SESSION").is_ok_and(|session| session == factory)
+        && let Some(harness) = prior.ppid.filter(|&pid| pid > 1)
+        && incoming_ppid == Some(harness)
+        && crate::agent_id::get_cc_pid_for_mcp() == harness
+    {
+        let front = std::os::unix::process::parent_id();
+        if front > 1
+            && crate::agent_id::get_parent_of_pid(cc_pid) == Some(front)
+            && crate::agent_id::get_parent_of_pid(front) == Some(harness)
+        {
+            return Ok(());
+        }
+    }
     Err(crate::store::StoreError::Other(format!(
         "Factory identity {id} belongs to another live harness; nested harnesses must use their own session identity"
     )))

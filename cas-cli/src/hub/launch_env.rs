@@ -855,9 +855,9 @@ mod tests {
         crate::test_paths::warm_stub(&client, "#!/bin/sh\nprintf '%s' '{\"loggedIn\":false}'\n");
         env.set("CAS_TEST_CLAUDE_BIN", &client);
         // The retired-main premise needs confirmed logout even on macOS.
-        assert_eq!(
-            crate::cli::claude::probe_login_state("main", &h.join(".claude")),
-            crate::account_registry::LoginState::LoggedOut
+        assert!(
+            !probe_login(SupervisorCli::Claude, &client, &[], &["CLAUDE_CONFIG_DIR".into()])
+                .unwrap()
         );
         for (provider, cli, key) in [
             (crate::accounts::Provider::Claude, SupervisorCli::Claude, "CLAUDE_CONFIG_DIR"),
@@ -1028,7 +1028,7 @@ mod tests {
             if provider == crate::accounts::Provider::Claude { accounts[0].windows.push(crate::account_registry::UsageWindow { name: "extra usage".into(), used_percent: None, resets_at: None }); }
             let mut rows = vec![LaunchProfile { name: "chosen".into(), logged_in: true, is_default: false, recommendation: None, usage: None, windows: Vec::new(), usage_observed_at: None, usage_source: None, usage_last_read_at: None, exclusion: None }];
             mark_recommendation(&Default::default(), &mut rows, &accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
-            assert_eq!(rows[0].recommendation.as_deref(), Some(format!("{}, 41% left", crate::cli::limits::format_reset(Some("2026-10-27T18:00:00Z".parse().unwrap()), "2026-10-27T12:00:00Z".parse().unwrap())).as_str()), "{cli:?}");
+            assert_eq!(rows[0].recommendation.as_deref(), Some("resets Tue 2:00 PM ET (in 6h), 41% left"), "{cli:?}");
             assert_eq!(rows[0].windows, accounts[0].windows);
             assert_eq!(rows[0].usage_observed_at, accounts[0].usage_observed_at);
             for name in ["5h", "weekly"] {
@@ -1052,8 +1052,8 @@ mod tests {
             idle_accounts.extend([later, duplicate]);
             rows.extend(["later", "duplicate"].map(|name| LaunchProfile { name: name.into(), logged_in: true, is_default: false, recommendation: None, usage: None, windows: Vec::new(), usage_observed_at: None, usage_source: None, usage_last_read_at: None, exclusion: None }));
             mark_recommendation(&Default::default(), &mut rows, &idle_accounts, provider, "2026-10-27T12:00:00Z".parse().unwrap(), &soonest);
-            assert_eq!(rows[0].recommendation.as_deref(), Some(format!("{}, 90% left", crate::cli::limits::format_reset(Some("2026-10-27T18:00:00Z".parse().unwrap()), "2026-10-27T12:00:00Z".parse().unwrap())).as_str()));
-            assert_eq!(rows[1].exclusion.as_deref(), Some(format!("resets later than chosen; {}", crate::cli::limits::format_reset(Some("2026-10-30T00:00:00Z".parse().unwrap()), "2026-10-27T12:00:00Z".parse().unwrap())).as_str()));
+            assert_eq!(rows[0].recommendation.as_deref(), Some("resets Tue 2:00 PM ET (in 6h), 90% left"));
+            assert_eq!(rows[1].exclusion.as_deref(), Some("resets later than chosen; resets Thu Oct 29 8:00 PM ET (in 2d 12h)"));
             assert_eq!(rows[2].exclusion.as_deref(), Some("duplicate of chosen"));
             assert!(rows[1].logged_in && rows[2].logged_in, "exclusions stay manually selectable");
             let mut unknown_reset_accounts = accounts.clone();

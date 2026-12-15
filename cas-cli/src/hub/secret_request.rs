@@ -218,13 +218,13 @@ fn save(
         .filter(|row| {
             row.source == "supervisor"
                 && row.target.eq_ignore_ascii_case("operator")
-                && row.kind.as_deref() == Some(crate::ui::factory::OperatorTurnKind::Secret.as_str())
+                && row.kind.as_deref() == Some(Application::secret_turn_kind())
                 && row.factory_session.as_deref() == Some(session)
                 && row.acked_at.is_none()
         })
         .ok_or(Refusal::NotOpen)?;
     let name = request.summary.as_deref().map(str::trim).unwrap_or_default().to_owned();
-    if !crate::ui::factory::valid_secret_name(&name) {
+    if !Application::valid_secret_name(&name) {
         return Err(Refusal::NotOpen);
     }
     let (outcome, text, summary) = match value {
@@ -292,7 +292,7 @@ fn save(
         tracing::warn!(%error, %session, notification_id, "cas-2f55: after-use secret could not bind its reply");
     }
     if matches!(reply, cas_store::EnqueueOutcome::Created(_)) {
-        crate::ui::factory::daemon::runtime::delivery::wake_daemon_after_enqueue(&cas_dir);
+        Application::wake_daemon_after_enqueue(&cas_dir);
     }
     Ok((name, outcome))
 }

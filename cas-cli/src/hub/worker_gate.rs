@@ -142,7 +142,7 @@ impl WorkerGate {
 mod tests {
     use super::*;
     use crate::hub::proxy_frame;
-    use crate::ui::factory::{DaemonMessage, PaneInfo, PaneKind, SessionState};
+    use crate::hub::factory_wire::{DaemonMessage, PaneInfo, PaneKind, SessionState};
 
     fn pane(id: &str, kind: PaneKind) -> PaneInfo {
         PaneInfo {

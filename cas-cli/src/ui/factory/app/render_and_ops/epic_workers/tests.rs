@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::factory::relay_token::worker_tests::{EpicWorkerTestHooks, WorkerMcp};
 use crate::factory_isolation::WORKER_CLEANUP_STAGED;
 use cas_types::{Task, TaskStatus};
 use tempfile::TempDir;
@@ -14,7 +15,7 @@ async fn dead_pane_recycle_reports_and_retries_retirement_failure_cas_f501() {
         let agents = open_agent_store(&cas_dir).unwrap();
         let mut agent = cas_types::Agent::new_with_role("old-id".into(), "dead-worker".into(), cas_types::AgentRole::Worker);
         agent.pid = Some(i32::MAX as u32);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
         agent.last_heartbeat = chrono::Utc::now() - chrono::Duration::hours(1);
         agents.register(&agent).unwrap();
         let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
@@ -182,7 +183,7 @@ async fn restart_replays_deferred_cleanup_intent_cas_af63() {
             agent.role = cas_types::AgentRole::Worker;
             agent.status = cas_types::AgentStatus::Stale;
             agent.pid = Some(i32::MAX as u32);
-            crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
+            cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
             agent.last_heartbeat = chrono::Utc::now() - chrono::Duration::hours(1);
             agents.register(&agent).unwrap();
             let mut sibling = agent.clone();
@@ -217,12 +218,12 @@ async fn restart_replays_deferred_cleanup_intent_cas_af63() {
             let saved = root.join("worker-cleanups/saved");
             std::fs::rename(&incoming, &saved).unwrap();
             std::fs::write(&incoming, "not a directory").unwrap();
-            let failed = crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(&root, name, None);
+            let failed = WorkerMcp::retire_dead_worker(&root, name);
             std::fs::remove_file(&incoming).unwrap();
             std::fs::rename(saved, &incoming).unwrap();
             assert!(failed.is_err(), "an undurable snapshot must fail shutdown");
             assert_eq!(tasks.get(&task.id).unwrap().assignee, task.assignee, "failed staging retains WIP bindings");
-            crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(&root, name, None).unwrap();
+            WorkerMcp::retire_dead_worker(&root, name).unwrap();
             assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 2, "partial retry stages each registration once");
             let mut before: serde_json::Value = serde_json::from_slice(&captured).unwrap();
             let mut after: serde_json::Value = serde_json::from_slice(&std::fs::read(original).unwrap()).unwrap();
@@ -237,7 +238,7 @@ async fn restart_replays_deferred_cleanup_intent_cas_af63() {
             let agents = open_agent_store(&root).unwrap();
             agent.role = cas_types::AgentRole::Worker;
             agent.pid = Some(i32::MAX as u32);
-            crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
+            cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
             agent.status = if disposition == "staged" { cas_types::AgentStatus::Stale } else { cas_types::AgentStatus::Shutdown };
             agent.last_heartbeat = chrono::Utc::now() - chrono::Duration::hours(1);
             agents.register(&agent).unwrap();
@@ -257,7 +258,7 @@ async fn restart_replays_deferred_cleanup_intent_cas_af63() {
             std::fs::write(&proof, "preserve").unwrap();
             let mut app = FactoryApp::for_test_at(root.clone());
             if disposition == "staged" {
-                crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(&root, name, None).unwrap();
+                WorkerMcp::retire_dead_worker(&root, name).unwrap();
                 assert_eq!(std::fs::read_dir(root.join("worker-cleanups/incoming")).unwrap().count(), 1,
                     "registrations sharing one checkout must stage one cleanup with all owner facts");
                 let parked = crate::store::open_task_store_cached(&root).unwrap().get(&task.id).unwrap();
@@ -370,7 +371,7 @@ async fn held_worktree_cleanup_leaves_control_and_reserves_name_cas_f9f7() {
     agent.role = cas_types::AgentRole::Worker;
     if dead {
         agent.pid = Some(i32::MAX as u32);
-        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
         agent.status = cas_types::AgentStatus::Shutdown;
     }
     agent.metadata.insert("clone_path".into(), worker.display().to_string());
@@ -574,17 +575,7 @@ async fn cas_50713_stale_reset_releases_cloud_then_replacement_starts_without_cl
                 .notes
                 .contains("Prior WIP must survive reset")
         );
-        let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-        core.set_agent_id_for_testing("new-session".into());
-        core.cas_task_start_with_options(rmcp::handler::server::wrapper::Parameters(
-            crate::mcp::tools::TaskStartRequest {
-                id: task.id.clone(),
-                brief: Some(true),
-                force: None,
-            },
-        ))
-        .await
-        .unwrap();
+        WorkerMcp::start(&cas_dir, "new-session", &task.id, Some(true)).await.unwrap();
         assert_eq!(holder.lock().unwrap().as_deref(), Some("new-session"));
         let root = cas_dir.clone();
         let report = tokio::task::spawn_blocking(move || {
@@ -760,9 +751,7 @@ async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172() {
             cas_types::AgentRole::Supervisor,
         ))
         .unwrap();
-    let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing("supervisor-id".into());
-    let service = crate::mcp::CasService::new(core, None);
+    let service = WorkerMcp::new(&cas_dir, "supervisor-id");
     let req = serde_json::from_value(serde_json::json!({"action":"spawn_workers", "task_id":"cas-qa3172", "count":1, "cli":"codex"})).unwrap();
     service.factory_request(Parameters(req)).await.expect("MCP accepts replacement spawn");
     let queue = crate::store::open_spawn_queue_store(&cas_dir).unwrap();
@@ -785,13 +774,9 @@ async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172() {
             cas_types::AgentRole::Worker,
         ))
         .unwrap();
-    let core = crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None);
-    core.set_agent_id_for_testing("replacement-id".into());
-    core.cas_task_start(Parameters(crate::mcp::tools::IdRequest {
-        id: "cas-qa3172".into(),
-    }))
-    .await
-    .expect("replacement starts same round now, not at deadline");
+    WorkerMcp::start(&cas_dir, "replacement-id", "cas-qa3172", None)
+        .await
+        .expect("replacement starts same round now, not at deadline");
     let pass = cas_store::latest_qa_pass(&cas_dir, &before.task_id, chrono::Utc::now())
         .unwrap()
         .unwrap();
@@ -956,7 +941,7 @@ fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
     const CHILD: &str = "CAS_0299_SPAWN_ADOPT_CHILD";
     if std::env::var_os(CHILD).is_none() {
         use std::os::unix::fs::PermissionsExt;
-        let cas = crate::test_support::fake_cas_on_path();
+        let cas = crate::test_env_guard::fake_cas_on_path();
         let codex = cas.bin().join("codex");
         std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1211,7 +1196,7 @@ fn same_name_relaunch_gets_its_own_assignment_row() {
     const CHILD: &str = "CAS_SAME_NAME_RELAUNCH_CHILD";
     if std::env::var_os(CHILD).is_none() {
         use std::os::unix::fs::PermissionsExt;
-        let cas = crate::test_support::fake_cas_on_path();
+        let cas = crate::test_env_guard::fake_cas_on_path();
         let codex = cas.bin().join("codex");
         std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1457,7 +1442,7 @@ fn retired_worker(cas_dir: &std::path::Path) -> cas_types::Agent {
     // like every pid assignment (cas-389c); a dead pid has no starttime,
     // so the stamp records nothing and the row stays unfingerprinted.
     agent.pid = Some(u32::MAX - 1);
-    crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, u32::MAX - 1);
+    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, u32::MAX - 1);
     crate::store::open_agent_store(cas_dir).unwrap().register(&agent).unwrap();
     agent
 }
@@ -1505,7 +1490,7 @@ fn recycle_retirement_preserves_reassigned_snapshot_cas_35af() {
     assert_eq!(settle_retired_worker_bindings(
         &cas_dir, agents.as_ref(), &agent, &snapshot, WorkerRetirement::Recycle,
     ), 0);
-    crate::mcp::tools::service::orphan_recovery::recover_worker_vanished(
+    WorkerMcp::recover_worker_vanished(
         &cas_dir, agents.as_ref(), &agent, &snapshot, "late exit after recycle",
     );
     let after = tasks.get("cas-e0be").unwrap();
@@ -2166,8 +2151,7 @@ fn resolve_live_worker_harness_falls_back_on_unknown_harness_string() {
 async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
     for queued in [true, false] {
     use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
-    use crate::mcp::{CasCore, CasService};
-    use crate::mcp::tools::core::task::audit;
+    use cas_project::task_audit as audit;
     use crate::store::{
         init_cas_dir, open_rule_store_local, open_skill_store_local, open_store_local,
         open_task_store, open_task_store_local,
@@ -2422,11 +2406,7 @@ async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
         reassigned.deliverables.factory_branch_start,
         task.deliverables.factory_branch_start
     );
-    let service = |id: &str| {
-        let core = CasCore::with_daemon(root.clone(), None, None);
-        core.set_agent_id_for_testing(id.into());
-        CasService::new(core, None)
-    };
+    let service = |id: &str| WorkerMcp::new(&root, id);
     let worker = service("replacement-id");
     let supervisor = service("supervisor-id");
     let request = |value| Parameters(serde_json::from_value(value).unwrap());

@@ -2,7 +2,7 @@
 //! supervisor's own harness and account, read from that harness's own list.
 //! Reading only; sending the pick stays behind `pane:input` and the input lease.
 use super::*;
-use crate::ui::factory::model_catalog::{ModelOption, model_list, pick_is_session_only};
+use crate::hub::factory_wire::ModelOption;
 
 #[derive(Serialize)]
 struct Current {
@@ -55,12 +55,12 @@ fn read(row: HubSession) -> Option<Models> {
     let cli = crate::harness_policy::parse_harness(row.harness.as_deref()?)?;
     let home = dirs::home_dir()?;
     let dir = row.account.as_deref().and_then(|key| crate::hub::session_account::dir(&home, key));
-    let list = model_list(cli, dir.as_deref());
+    let list = Application::model_list(cli, dir.as_deref());
     Some(Models {
         session: row.name,
         harness: cli.backend().name().to_owned(),
         current: Current { model: row.model, effort: row.effort },
-        pick_scope: list.as_ref().map(|_| if pick_is_session_only(cli) { "session" } else { "default" }),
+        pick_scope: list.as_ref().map(|_| if Application::pick_is_session_only(cli) { "session" } else { "default" }),
         source: list.as_ref().map(|list| list.source),
         read_at: list.as_ref().map(|list| list.read_at),
         stale: list.as_ref().is_some_and(|list| list.stale),

@@ -351,8 +351,8 @@ async fn round_trip(scene: Option<String>) {
         );
         let updated = a.save(spec.clone(), None, None, "prowl").unwrap();
         assert_eq!(
-            (updated.id, updated.description, updated.machine()),
-            (saved.id, String::new(), Some("prowl"))
+            (updated.id.as_str(), updated.description.as_str(), updated.machine()),
+            (saved.id.as_str(), "", Some("prowl"))
         );
 
         if spec.scene.is_none() {

@@ -2213,6 +2213,10 @@ button.reply-task {
 .reply-task-ref { white-space: nowrap; }
 /* Room for the bracket or comma held on its line. */
 .reply-task-ref > .reply-task { max-inline-size: calc(100% - 1em); }
+/* A narrow cell wraps a tag onto two lines: a small block margin keeps stacked
+ * tags apart, and centring keeps a bracket or comma beside the tag instead of
+ * under its last line. */
+.thread .evi-row .reply-task { margin-block: calc(2 * var(--space-unit)); vertical-align: middle; }
 @media (pointer: coarse) { .reply-task::after { content: ""; position: absolute; inset: calc(-1 * var(--space-2)) 0; } }
 .reply-option[data-answered="true"]::after { content: " · Answered"; }
 .thread .bub.receipt { display: flex; gap: calc(9 * var(--space-unit)); }

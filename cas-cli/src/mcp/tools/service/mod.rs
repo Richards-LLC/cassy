@@ -25,12 +25,27 @@ use rmcp::model::ContentBlock;
 use rmcp::model::{CallToolResult, ErrorCode};
 use rmcp::{ErrorData as McpError, tool, tool_router};
 
+use self::agent_search_system::message::delivery::{MessageDelivery, ReceiptPolicy};
 use crate::async_runtime::heap_future;
 use crate::mcp::server::CasCore;
 use crate::mcp::tools::FixyRequest;
-use crate::ui::message_delivery::{FACTORY_MESSAGES, FactoryMessages, RECEIPT_POLICY};
 
 mod imports;
+
+pub(crate) struct Application;
+
+/// The application owns the operator wire format and factory activity tracking.
+pub(crate) trait ServiceUiHooks {
+    type OperatorKind: 'static;
+
+    const MESSAGES: &'static MessageDelivery<Self::OperatorKind>;
+    const RECEIPT_POLICY: ReceiptPolicy;
+
+    fn record_supervisor_mcp_call();
+}
+
+type FactoryMessages = MessageDelivery<<Application as ServiceUiHooks>::OperatorKind>;
+const RECEIPT_POLICY: ReceiptPolicy = Application::RECEIPT_POLICY;
 
 // Re-export types from cas-mcp for MCP tool parameters
 pub use cas_mcp::{
@@ -199,7 +214,7 @@ impl CasService {
             proxy,
             tool_router: Self::tool_router(),
             factory_context: Default::default(),
-            messages: &FACTORY_MESSAGES,
+            messages: Application::MESSAGES,
             message_sweep_lock: Default::default(),
             tool_work: Default::default(),
         }
@@ -329,7 +344,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_guidance("memory", this.inner.clone(), async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -405,7 +420,7 @@ impl CasService {
         let this = self.clone();
         // cas-1567: box the action match once, as in coordination_dispatch.
         panic_catch::dispatch_with_guidance("task", this.inner.clone(), Box::pin(async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let mut req = req;
             let action = canonical_task_action(&req.action).to_string();
             req.action.clone_from(&action);
@@ -545,7 +560,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("rule", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -605,7 +620,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("skill", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -728,7 +743,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("search", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "search" => this.search_impl(req).await,
@@ -776,7 +791,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("system", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             // cas-3b51 regression seam: double-underscore action cannot
             // collide with real input; `#[cfg(test)]` strips in release.
             #[cfg(test)]
@@ -837,7 +852,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("verification", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "shadow" => this.inner.shadow_review(req.review.as_deref()).await,
@@ -887,7 +902,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("artifact", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(action.as_str(), "publish" | "post" | "fetch" | "revoke");
 
@@ -930,7 +945,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("fixy", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let links_task = action == "create" && req.task_id.is_some();
             let result = match action.as_str() {
@@ -961,7 +976,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("knowledge", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = action == "write";
 
@@ -1003,7 +1018,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("theme", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
 
             let result = match action.as_str() {
@@ -1045,7 +1060,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("team", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "list" => this.team_list(req).await,
@@ -1082,7 +1097,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("pattern", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
                 "create" => this.pattern_create(req).await,
@@ -1132,7 +1147,7 @@ impl CasService {
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
         panic_catch::dispatch_with_catch("spec", async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let action = req.action.clone();
             let is_mutating = matches!(
                 req.action.as_str(),
@@ -1193,7 +1208,7 @@ impl CasService {
         &self,
         #[allow(unused_variables)] Parameters(req): Parameters<ExecuteRequest>,
     ) -> Result<CallToolResult, McpError> {
-        crate::ui::factory::record_supervisor_mcp_call();
+        Application::record_supervisor_mcp_call();
         #[cfg(feature = "mcp-proxy")]
         {
             let proxy = self.proxy.as_ref().ok_or_else(|| {
@@ -1237,7 +1252,7 @@ impl CasService {
         &self,
         Parameters(req): Parameters<ExecuteRequest>,
     ) -> Result<CallToolResult, McpError> {
-        crate::ui::factory::record_supervisor_mcp_call();
+        Application::record_supervisor_mcp_call();
         #[cfg(feature = "mcp-proxy")]
         {
             let proxy = self.proxy.as_ref().ok_or_else(|| {
@@ -1353,7 +1368,7 @@ impl CasService {
         // on the caller's 2 MiB test/request thread. Box it once here so the
         // wrappers move a pointer.
         panic_catch::dispatch_with_guidance("coordination", this.inner.clone(), Box::pin(async move {
-            crate::ui::factory::record_supervisor_mcp_call();
+            Application::record_supervisor_mcp_call();
             let mut req = req;
             let action = canonical_coordination_action(&req.action).to_string();
             req.action.clone_from(&action);
@@ -2058,7 +2073,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn active_system_preflight_is_live_mcp_evidence_without_project_registration() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = TempDir::new().unwrap();
         crate::bounded_process::Command::new("git")
             .args(["init", "-q", "-b", "main"])

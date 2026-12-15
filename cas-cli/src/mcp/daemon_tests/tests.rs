@@ -11,6 +11,21 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::test_env_guard::TestEnvGuard;
 
+#[tokio::test(flavor = "current_thread")]
+async fn heartbeat_does_not_schedule_artifact_retention_in_a_unit_test_process() {
+    let env = TestEnvGuard::temp_home();
+    let daemon = EmbeddedDaemon::new(EmbeddedDaemonConfig {
+        cas_root: env.home().join(".cas"),
+        cloud_sync_enabled: false,
+        index_code: false,
+        ..Default::default()
+    });
+    if let Some(sweep) = daemon.spawn_artifact_retention() {
+        sweep.await.unwrap();
+        panic!("unit-test heartbeat scheduled automatic artifact retention");
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {

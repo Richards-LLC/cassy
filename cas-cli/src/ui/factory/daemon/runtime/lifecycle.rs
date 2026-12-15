@@ -474,7 +474,7 @@ pub(super) mod worker_attention_tests {
         // A dropped one raises the flag the loop drains to release the key the
         // tracker recorded, so the set wakes again one interval later; a
         // delivered one raises nothing and keeps its key.
-        use crate::ui::factory::director::{SupervisorActionableState, SupervisorStallTracker};
+        use crate::ui::factory::director::{SupervisorActionableState, SupervisorStallDetector, SupervisorStallTracker};
         let now = chrono::Utc::now();
         let silent = Some(now - chrono::Duration::seconds(3600));
         let wake = |tracker: &mut SupervisorStallTracker, at: i64| {

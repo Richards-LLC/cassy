@@ -1,6 +1,6 @@
 use super::data::{AgentSummary, DirectorData, TaskSummary};
 use super::events::{
-    SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, DeliveryHold, MergedCloseBlockedTask, SupervisorActionableState, SupervisorStallTracker,
+    SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, DeliveryHold, MergedCloseBlockedTask, SupervisorActionableState, SupervisorStallDetector, SupervisorStallTracker,
     blocker_note_after_park, hold_decision_after_park, supervisor_actionable_state,
     supervisor_actionable_state_with_classifiers,
     supervisor_actionable_state_with_merge_classifier, task_delivery_ref,

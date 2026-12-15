@@ -232,7 +232,11 @@ impl Config {
             ),
             (
                 "factory.supervisor_wake_input_budget".to_string(),
-                factory.supervisor_wake_input_budget.to_string(),
+                factory.supervisor_wake_input_budget.map_or_else(|| "(default)".to_string(), |cap| cap.to_string()),
+            ),
+            (
+                "factory.supervisor_context_budget_percent".to_string(),
+                factory.supervisor_context_budget_percent().to_string(),
             ),
             (
                 "factory.message_max_chars".to_string(),
@@ -996,6 +1000,9 @@ impl Config {
     pub fn factory(&self) -> FactoryConfig {
         let mut factory = self.factory.clone().unwrap_or_default();
         factory.max_workers = factory.max_workers.or(self.user_max_workers);
+        factory.supervisor_context_budget_percent = factory
+            .supervisor_context_budget_percent
+            .or(self.user_supervisor_context_budget_percent);
         factory
     }
 

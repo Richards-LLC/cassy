@@ -67,6 +67,7 @@ pub mod factory_hook_canary;
 pub mod factory_permission_relay;
 pub mod factory_standby;
 pub mod factory_tools_ready;
+pub mod factory_wire;
 pub mod fast_lane;
 pub mod fast_lane_walk;
 pub mod fixy;

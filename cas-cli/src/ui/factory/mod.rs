@@ -90,7 +90,7 @@ mod notification;
 pub(crate) mod orphan_gc;
 pub(crate) mod phoenix;
 pub(crate) mod process_groups;
-mod protocol;
+use cas_delivery::factory_wire::protocol;
 pub mod supervisor_commands;
 pub(crate) mod relay_token;
 pub mod renderer;
@@ -152,11 +152,7 @@ pub use daemon::{
 };
 pub use layout::{Direction, MissionControlLayout, PANE_SIDECAR, PaneGrid};
 pub use notification::{Notifier, NotifyBackend, NotifyConfig};
-#[cfg(test)]
-pub(crate) use protocol::{DaemonWelcome, SupervisorCommandReceiptFrame};
-pub(crate) use protocol::{
-    COMMANDER_REPLAY_BYTES_PER_PANE, MAX_MESSAGE_SIZE, encode_message, local_gui_capabilities,
-};
+pub(crate) use protocol::{MAX_MESSAGE_SIZE, encode_message, local_gui_capabilities};
 pub(crate) use session::{gui_socket_path, sessions_dir, valid_session_name, validate_daemon_start};
 pub use protocol::{
     ClientMessage, ConversationHistoryMessage, ConversationHistoryReply, DaemonMessage, OperatorNotice,

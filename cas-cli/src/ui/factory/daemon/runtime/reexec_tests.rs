@@ -368,6 +368,7 @@ fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
             });
         assert_eq!(wire_receipt.pid, child.id());
         assert_eq!(wire_receipt.fallback, fail_adopt);
+        assert_eq!(wire_receipt.build, cas_factory_ops::host::host().build_identity().0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {

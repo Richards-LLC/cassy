@@ -514,6 +514,7 @@ pub(crate) fn evidence_merged_close_blocked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::factory::director::SupervisorStallDetector;
 
     #[test]
     fn cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips() {

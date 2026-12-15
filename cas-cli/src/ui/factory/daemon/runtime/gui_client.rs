@@ -394,6 +394,7 @@ impl FactoryDaemon {
             }
 
             ClientMessage::BindingIntakePause { request } => {
+                use super::violet_intake::CurrentRuntimeIdentity;
                 let nonce = request.nonce;
                 let result = (|| {
                     let root = self.app.cas_dir();

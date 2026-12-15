@@ -716,8 +716,13 @@ impl Cursor {
         if agent.role == AgentRole::Supervisor
             && let Some(mut usage) = mcp().context_usage(value, self.source.cli)
         {
+            // GH #2922: agy declares each row's window from its own model, so
+            // a previous model's window must not survive a switch to an unknown one.
+            let carried = self.context_usage
+                .filter(|_| self.source.cli != cas_mux::SupervisorCli::Agy)
+                .and_then(|previous| previous.model_context_window);
             usage.model_context_window = usage.model_context_window
-                .or(self.context_usage.and_then(|previous| previous.model_context_window))
+                .or(carried)
                 .or_else(|| {
                     (self.source.cli == cas_mux::SupervisorCli::Grok)
                         .then(|| mcp().grok_context_window(&self.path))

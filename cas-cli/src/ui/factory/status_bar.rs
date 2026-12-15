@@ -587,7 +587,7 @@ impl StatusBar {
         }
         right_spans.push(Span::raw(" │ "));
         right_spans.push(Span::styled(
-            format!("Cassy v{}", env!("CARGO_PKG_VERSION")),
+            format!("Cassy v{}", cas_types::CAS_VERSION),
             styles.text_accent.add_modifier(Modifier::BOLD),
         ));
         right_spans.push(Span::raw(" "));
@@ -877,7 +877,7 @@ impl StatusBar {
                 .and_then(|cache| cache.latest_version)
         };
         Self::version_badge(
-            env!("CARGO_PKG_VERSION"),
+            cas_types::CAS_VERSION,
             Self::installed_version_nonblocking().as_deref(),
             latest.as_deref(),
         )
@@ -965,7 +965,7 @@ impl StatusBar {
             let previous = Self::read_update_cache(&cache_path);
             let _ = Self::fetch_and_store_update_cache(
                 &cache_path,
-                env!("CARGO_PKG_VERSION"),
+                cas_types::CAS_VERSION,
                 now,
                 previous.as_ref(),
             );
@@ -1142,7 +1142,7 @@ mod tests {
     }
 
     fn running_version_label() -> String {
-        format!("Cassy v{}", env!("CARGO_PKG_VERSION"))
+        format!("Cassy v{}", cas_types::CAS_VERSION)
     }
 
     #[test]

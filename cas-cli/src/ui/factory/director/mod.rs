@@ -37,7 +37,7 @@ pub(crate) use events::{
     supervisor_actionable_state_with_classifiers, task_delivery_ref, DeliveryHold,
     FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS,
 };
-pub(crate) use events::MergedCloseBlockedTask;
+pub(crate) use events::{MergedCloseBlockedTask, SupervisorStallDetector};
 pub(crate) use events::{SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, SUPERVISOR_STALL_REFIRE_SECS};
 pub(crate) use events::{
     TranscriptFingerprint, WorkerHealthReport, WorkerHealthRequest, run_worker_health_probe,

@@ -394,7 +394,7 @@ pub(super) fn from_app_after_fork(
         let path = crate::ui::factory::session::metadata_path(&session_name);
         let mut metadata: crate::ui::factory::protocol::SessionMetadata =
             serde_json::from_slice(&std::fs::read(path)?)?;
-        metadata.daemon_build_hash = Some(option_env!("CAS_GIT_HASH").unwrap_or("unknown").into());
+        metadata.daemon_build_hash = Some(crate::ui::factory::session::build_hash().into());
         session_manager.save_daemon_metadata(metadata, app.cas_dir())?;
     }
 

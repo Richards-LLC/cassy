@@ -994,11 +994,19 @@ pub struct FactoryConfig {
     #[serde(default = "default_supervisor_message_wakes_per_hour")]
     pub supervisor_message_wakes_per_hour: u64,
 
-    /// Latest-call input cap for idle-boundary supervisor clearing. When the
-    /// harness reports a window, the threshold is also capped at 80% of it.
-    /// 0 disables the automatic clear.
-    #[serde(default = "default_supervisor_wake_input_budget")]
-    pub supervisor_wake_input_budget: u64,
+    /// Optional latest-call input ceiling for idle-boundary supervisor
+    /// clearing (GH #2922). When set it caps the percentage budget, and it is
+    /// the budget when the model window is unknown. Unset, a known window uses
+    /// the percentage alone and an unknown one uses
+    /// [`DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET`]. 0 disables the automatic clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor_wake_input_budget: Option<u64>,
+
+    /// Share of the model's context window a supervisor turn may fill before
+    /// the idle-boundary clear (GH #2922). Inherits `~/.cas/config.toml` when
+    /// the project leaves it unset; read through the accessor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor_context_budget_percent: Option<u8>,
 
     /// Maximum number of characters accepted in an ordinary agent message.
     #[serde(default = "default_message_max_chars")]
@@ -1276,6 +1284,13 @@ impl FactoryConfig {
         self.max_workers.unwrap_or_else(default_max_workers)
     }
 
+    /// Effective clear percentage; an out-of-range stored value reads as the default.
+    pub fn supervisor_context_budget_percent(&self) -> u8 {
+        self.supervisor_context_budget_percent
+            .filter(|percent| (1..=100).contains(percent))
+            .unwrap_or(DEFAULT_SUPERVISOR_CONTEXT_BUDGET_PERCENT)
+    }
+
     /// Retired `[factory]` keys this config file still carries.
     pub fn retired_keys(&self) -> Vec<&'static str> {
         [
@@ -1378,7 +1393,10 @@ fn default_supervisor_message_debounce_secs() -> u64 { 20 }
 
 fn default_supervisor_message_wakes_per_hour() -> u64 { 6 }
 
-fn default_supervisor_wake_input_budget() -> u64 { 300_000 }
+/// Supervisor clear budget when the model window is unknown and no explicit
+/// `factory.supervisor_wake_input_budget` is set.
+pub const DEFAULT_SUPERVISOR_WAKE_INPUT_BUDGET: u64 = 300_000;
+pub const DEFAULT_SUPERVISOR_CONTEXT_BUDGET_PERCENT: u8 = 80;
 
 fn default_message_max_chars() -> usize {
     1200
@@ -1495,7 +1513,8 @@ impl Default for FactoryConfig {
             write_roots: Vec::new(),
             supervisor_message_debounce_secs: default_supervisor_message_debounce_secs(),
             supervisor_message_wakes_per_hour: default_supervisor_message_wakes_per_hour(),
-            supervisor_wake_input_budget: default_supervisor_wake_input_budget(),
+            supervisor_wake_input_budget: None,
+            supervisor_context_budget_percent: None,
             message_max_chars: default_message_max_chars(),
             message_max_chars_escalation: default_message_max_chars_escalation(),
             note_max_chars: default_note_max_chars(),

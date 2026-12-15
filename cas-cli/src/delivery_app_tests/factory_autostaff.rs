@@ -170,7 +170,7 @@ async fn morning_report_carries_the_four_numbers_once_a_day() {
     state.sample(at(1, 0), 2);
     state.sample(at(4, 0), 4);
     state.staffed.insert("cas-overnight".into(), at(4, 0));
-    save_state(&fx.root, SESSION, &state);
+    save_state_for_test(&fx.root, SESSION, &state);
 
     assert_eq!(morning_report_with(&fx.root, SESSION, at(6, 59), &FakeGithub), None);
     let report = morning_report_with(&fx.root, SESSION, at(7, 0), &FakeGithub).unwrap();

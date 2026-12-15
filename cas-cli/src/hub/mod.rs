@@ -219,7 +219,7 @@ impl HealthResponse {
         Self {
             schema_version: HUB_SCHEMA_VERSION,
             ready: true,
-            build: env!("CARGO_PKG_VERSION").into(),
+            build: cas_types::CAS_VERSION.into(),
         }
     }
 }

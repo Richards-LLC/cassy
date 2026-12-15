@@ -14,7 +14,7 @@ pub const LEGACY_PROTOCOL_VERSION: u32 = 1;
 /// Current additive daemon protocol version.
 pub const PROTOCOL_VERSION: u32 = 3;
 /// Maximum recent PTY output replayed per active pane on client attach.
-pub(crate) const COMMANDER_REPLAY_BYTES_PER_PANE: usize = 64 * 1024;
+pub const COMMANDER_REPLAY_BYTES_PER_PANE: usize = 64 * 1024;
 /// Default bounded page of durable Commander conversation turns.
 pub const COMMANDER_HISTORY_PAGE_SIZE: u16 = 50;
 /// How many of other sessions' newest Commander turns ride with a session's
@@ -23,7 +23,7 @@ pub const COMMANDER_EARLIER_SESSIONS_LIMIT: usize = 30;
 
 /// Independently negotiable daemon protocol features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ProtocolCapability {
     /// Local framed Unix GUI control only; never advertised by WS/relay.
@@ -695,7 +695,7 @@ pub enum ClientMessage {
 
     /// Durable local-only admission pause. WS/relay must refuse this control.
     BindingIntakePause {
-        request: super::daemon::runtime::violet_intake::PauseRequest,
+        request: super::violet_intake::PauseRequest,
     },
     /// Read the durable local gate; this is not a drain acknowledgement.
     BindingIntakeStatus { nonce: uuid::Uuid },
@@ -718,6 +718,20 @@ pub enum PaneSizeAuthority {
     Viewer,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReexecReceipt {
+    pub session: String,
+    pub nonce: String,
+    pub pid: u32,
+    pub old_version: String,
+    pub version: String,
+    pub build: String,
+    pub panes_adopted: usize,
+    pub fallback: bool,
+    pub error: Option<String>,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
 macro_rules! daemon_message {
     ($(#[$welcome_attr:meta])* Welcome { $($fields:tt)* },
      { $($before_receipt:tt)* }, SupervisorCommandReceipt { $($receipt_fields:tt)* }, $($other:tt)*) => {
@@ -731,19 +745,17 @@ macro_rules! daemon_message {
             $($other)*
         }
 
-        #[cfg(test)]
-        #[expect(dead_code, reason = "Schema-only projection of the serialized Welcome frame")]
+        #[cfg(any(test, feature = "test-support"))]
         #[derive(schemars::JsonSchema)]
         #[schemars(deny_unknown_fields)]
-        pub(crate) enum DaemonWelcome {
+        pub enum DaemonWelcome {
             Welcome { $($fields)* },
         }
 
-        #[cfg(test)]
-        #[expect(dead_code, reason = "Schema-only projection of the serialized command receipt frame")]
+        #[cfg(any(test, feature = "test-support"))]
         #[derive(schemars::JsonSchema)]
         #[schemars(deny_unknown_fields)]
-        pub(crate) enum SupervisorCommandReceiptFrame {
+        pub enum SupervisorCommandReceiptFrame {
             SupervisorCommandReceipt { $($receipt_fields)* },
         }
     };
@@ -775,10 +787,10 @@ daemon_message! {
 
     {
         VerifierLaunched { dispatch_id: String },
-        ReexecResult { receipt: super::daemon::reexec::ReexecReceipt },
+        ReexecResult { receipt: ReexecReceipt },
         /// Local-only response. An acknowledgement exists only after both tasks drain.
         BindingIntake {
-            reply: super::daemon::runtime::violet_intake::IntakeReply,
+            reply: super::violet_intake::IntakeReply,
         },
     },
     SupervisorCommandReceipt { receipt: SupervisorCommandReceipt },
@@ -1021,7 +1033,7 @@ pub struct SessionCardSummary {
 
 /// Snapshot of session state
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct SessionState {
     /// Currently focused pane ID
     pub focused_pane: Option<String>,
@@ -1038,7 +1050,7 @@ pub struct SessionState {
 
 /// Information about a single pane
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct PaneInfo {
     /// Pane ID (also the name)
     pub id: String,
@@ -1060,7 +1072,7 @@ pub struct PaneInfo {
 
 /// Per-pane attach metadata. This deliberately contains no terminal content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct PaneBootstrap {
     pub pane_id: String,
     pub epoch: u64,
@@ -1072,7 +1084,7 @@ pub struct PaneBootstrap {
 
 /// Kind of pane (matches cas_mux::PaneKind)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(any(test, feature = "test-support"), derive(schemars::JsonSchema))]
 pub enum PaneKind {
     /// Worker agent pane
     Worker,
@@ -1100,7 +1112,7 @@ impl From<cas_mux::PaneKind> for PaneKind {
 pub struct SessionMetadata {
     /// Remote train owner; this daemon hosts workers without a supervisor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worker_host: Option<crate::factory_session_scope::WorkerHost>,
+    pub worker_host: Option<cas_workflow::factory_session_scope::WorkerHost>,
     /// Session name
     pub name: String,
     /// When the session was created
@@ -1111,7 +1123,7 @@ pub struct SessionMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon_build_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub supervisor_launch: Option<crate::factory_binary_skew::BuildIdentity>,
+    pub supervisor_launch: Option<cas_workflow::factory_binary_skew::BuildIdentity>,
     /// OS process-start fingerprint paired with `daemon_pid` to reject reuse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon_pid_starttime: Option<u64>,
@@ -1165,7 +1177,7 @@ pub struct SessionMetadata {
     pub last_supervisor_mcp_call_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Persisted detector cadence and actionable-idle metric for this session.
     #[serde(default)]
-    pub supervisor_stall: crate::ui::factory::director::SupervisorStallTracker,
+    pub supervisor_stall: super::session::SupervisorStallTracker,
     /// Project directory this session belongs to (for multi-project isolation)
     #[serde(default)]
     pub project_dir: Option<String>,
@@ -1220,7 +1232,7 @@ pub fn decode_length(header: &[u8; FRAME_HEADER_SIZE]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use crate::ui::factory::protocol::*;
+    use super::*;
 
     fn attributed_remote_operator() -> MessageAttribution {
         MessageAttribution {

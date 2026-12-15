@@ -225,7 +225,7 @@ const SPINNER_FRAMES: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦
 
 /// Progress bar gradient characters (smooth fill)
 const PROGRESS_CHARS: &[char] = &['▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const APP_VERSION: &str = cas_types::CAS_VERSION;
 
 /// Boot screen state for rendering
 pub(crate) struct BootScreen {

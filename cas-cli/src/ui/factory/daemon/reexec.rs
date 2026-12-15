@@ -33,26 +33,14 @@ pub(super) struct Handoff {
     pub(super) app: AppHandoff,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReexecReceipt {
-    pub session: String,
-    pub nonce: String,
-    pub pid: u32,
-    pub old_version: String,
-    pub version: String,
-    pub build: String,
-    pub panes_adopted: usize,
-    pub fallback: bool,
-    pub error: Option<String>,
-    pub at: chrono::DateTime<chrono::Utc>,
-}
+pub use cas_delivery::factory_wire::protocol::ReexecReceipt;
 
 fn running_version() -> String {
     #[cfg(test)]
     if let Ok(version) = std::env::var("CAS_REEXEC_TEST_VERSION") {
         return version;
     }
-    env!("CARGO_PKG_VERSION").to_owned()
+    cas_types::CAS_VERSION.to_owned()
 }
 
 pub fn handoff_check(schema: u32) -> Result<serde_json::Value> {
@@ -617,7 +605,7 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
         } else {
             running_version()
         },
-        build: option_env!("CAS_GIT_HASH").unwrap_or("unknown").into(),
+        build: crate::ui::factory::session::build_hash().into(),
         panes_adopted: manifest.app.mux.panes.len(),
         fallback,
         error: fallback.then(|| "Candidate failed before adoption; restored previous image".into()),

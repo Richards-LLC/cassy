@@ -4,8 +4,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use cas_mux::SupervisorCli;
-use chrono::{DateTime, Utc};
-use serde::Serialize;
+pub use cas_delivery::factory_wire::model_catalog::{ModelList, ModelOption, ModelSpeed};
+use chrono::Utc;
 use serde_json::Value;
 
 pub(super) trait ModelSource: Send + Sync {
@@ -26,30 +26,6 @@ const EFFORT_ORDER: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "m
 const AGY_REFRESH: Duration = Duration::from_secs(600);
 const AGY_RETRY: Duration = Duration::from_secs(60);
 const REGISTRY_SOURCE: &str = "Cassy lane registry";
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ModelSpeed {
-    pub id: String,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ModelOption {
-    pub id: String,
-    pub label: String,
-    #[serde(skip)]
-    pub group: String,
-    pub efforts: Vec<String>,
-    pub speeds: Vec<ModelSpeed>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelList {
-    pub models: Vec<ModelOption>,
-    pub source: &'static str,
-    pub read_at: DateTime<Utc>,
-    pub stale: bool,
-}
 
 struct Entry {
     list: Option<ModelList>,

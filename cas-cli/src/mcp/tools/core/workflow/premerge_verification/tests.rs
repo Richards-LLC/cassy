@@ -2263,7 +2263,7 @@ async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
 fn candidate_regenerates_dist_like_worktree_merge_cas_e4b9() {
     use std::os::unix::fs::PermissionsExt;
 
-    use crate::ui::factory::daemon::runtime::teams::TeamsManager;
+    use crate::mcp::tools::core::workflow_bindings::test_fixtures::TeamsManager;
 
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();

@@ -1874,7 +1874,7 @@ fn supervisor_verification_retry_matches(
 mod lifecycle_friction_tests {
     use super::*;
     use crate::mcp::CasCore;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use cas_types::{Agent, AgentRole, Task, TaskStatus, VerificationProofBoundary};
 
     fn fixture(

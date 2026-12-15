@@ -1,5 +1,6 @@
 //! Durable assignment dispatch shared by task mutations and the director.
 
+use crate::factory_build_routing::{Application, BuildRoutingHooks};
 use cas_types::{AgentRole, Task, TaskStatus, TaskType};
 use std::path::Path;
 
@@ -218,8 +219,7 @@ fn enqueue_with_queue_occurrence(cas_dir: &Path, task: &Task, occurrence: Option
     {
         return Ok(None);
     }
-    let cli = crate::mcp::tools::service::factory_ops::worker_cli_from_agent(worker);
-    let prefix = cli.backend().capabilities().tool_prefix;
+    let prefix = Application.worker_tool_prefix(worker);
     let mut text = format!(
         "You have been assigned a new task:\nTask ID: {}\nTitle: {}\n\n\
          View full details: {prefix}task action=show id={}\n\

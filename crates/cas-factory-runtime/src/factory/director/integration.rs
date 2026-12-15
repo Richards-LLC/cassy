@@ -15,7 +15,7 @@ pub(super) use cas_runtime::worker_process::BackgroundProcessState;
 static HOST: OnceLock<&'static dyn DirectorHost> = OnceLock::new();
 
 pub fn install(host: &'static dyn DirectorHost) {
-    let _ = HOST.set(host);
+    crate::host_slot::install(&HOST, host);
 }
 
 pub(super) fn host() -> &'static dyn DirectorHost {

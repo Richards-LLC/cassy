@@ -22,7 +22,7 @@ pub(super) use crate::factory::director::Liveness;
 static HOST: OnceLock<&'static dyn DaemonMcpHooks> = OnceLock::new();
 
 pub fn install(host: &'static dyn DaemonMcpHooks) {
-    let _ = HOST.set(host);
+    crate::host_slot::install(&HOST, host);
 }
 
 pub fn mcp() -> &'static dyn DaemonMcpHooks {

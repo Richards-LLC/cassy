@@ -5,7 +5,7 @@ use std::path::Path;
 static HOST: std::sync::OnceLock<&'static dyn DaemonLifecycleHooks> = std::sync::OnceLock::new();
 
 pub fn install(host: &'static dyn DaemonLifecycleHooks) {
-    let _ = HOST.set(host);
+    crate::host_slot::install(&HOST, host);
 }
 
 pub fn lifecycle_host() -> &'static dyn DaemonLifecycleHooks {
@@ -22,7 +22,7 @@ static TEST_HOST: std::sync::OnceLock<&'static dyn DaemonLifecycleTestHooks> =
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn install_test_hooks(host: &'static dyn DaemonLifecycleTestHooks) {
-    let _ = TEST_HOST.set(host);
+    crate::host_slot::install(&TEST_HOST, host);
 }
 
 #[cfg(any(test, feature = "test-support"))]

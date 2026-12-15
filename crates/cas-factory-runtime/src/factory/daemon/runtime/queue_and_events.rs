@@ -250,7 +250,7 @@ pub mod subdir_test_hooks {
     static HOST: OnceLock<&'static dyn SubdirTestMcpHooks> = OnceLock::new();
 
     pub fn install(host: &'static dyn SubdirTestMcpHooks) {
-        let _ = HOST.set(host);
+        crate::host_slot::install(&HOST, host);
     }
 
     pub fn subdir_hooks() -> &'static dyn SubdirTestMcpHooks {

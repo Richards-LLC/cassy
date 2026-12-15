@@ -111,7 +111,7 @@ pub mod test_mcp_hooks {
     static TEST_HOST: OnceLock<&'static dyn DaemonTestMcpHooks> = OnceLock::new();
 
     pub fn install(host: &'static dyn DaemonTestMcpHooks) {
-        let _ = TEST_HOST.set(host);
+        crate::host_slot::install(&TEST_HOST, host);
     }
 
     pub fn test_hooks() -> &'static dyn DaemonTestMcpHooks {

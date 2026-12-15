@@ -63,6 +63,8 @@ mod unit_test_process {
     }
 }
 
+mod host_slot;
+
 pub mod components;
 pub mod factory;
 pub mod markdown;

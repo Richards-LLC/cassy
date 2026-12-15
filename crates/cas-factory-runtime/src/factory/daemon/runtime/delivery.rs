@@ -900,7 +900,7 @@ pub(super) fn commander_control_from_message(
 static HOST: std::sync::OnceLock<&'static dyn DeliveryHost> = std::sync::OnceLock::new();
 
 pub fn install(host: &'static dyn DeliveryHost) {
-    let _ = HOST.set(host);
+    crate::host_slot::install(&HOST, host);
 }
 
 pub fn delivery_host() -> &'static dyn DeliveryHost {

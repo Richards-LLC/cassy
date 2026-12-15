@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
 
 pub fn install(host: &'static dyn Host) {
-    let _ = HOST.set(host);
+    crate::host_slot::install(&HOST, host);
 }
 
 pub fn hooks() -> &'static dyn Host {

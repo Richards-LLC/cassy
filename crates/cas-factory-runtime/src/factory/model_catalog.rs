@@ -8,14 +8,14 @@ pub use cas_delivery::factory_wire::model_catalog::{ModelList, ModelOption, Mode
 use chrono::Utc;
 use serde_json::Value;
 
-pub(super) trait ModelSource: Send + Sync {
+pub trait ModelSource: Send + Sync {
     fn agy_models_text(&self) -> Option<String>;
 }
 
 static SOURCE: OnceLock<&'static dyn ModelSource> = OnceLock::new();
 
-pub(super) fn install(source: &'static dyn ModelSource) {
-    let _ = SOURCE.set(source);
+pub fn install(source: &'static dyn ModelSource) {
+    crate::host_slot::install(&SOURCE, source);
 }
 
 fn model_source() -> &'static dyn ModelSource {

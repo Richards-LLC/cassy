@@ -81,7 +81,10 @@ fn deny_reason(out: &cas_core::hooks::types::HookOutput) -> Option<String> {
 // Role-only fixtures also clear the worker clone path. Workspace tests below
 // explicitly set it through the same guard when they need a real worktree.
 fn set_role_env(env: &mut TestEnvGuard, role: Option<&str>) {
-    set_role_env(env, role);
+    match role {
+        Some(role) => env.set("CAS_AGENT_ROLE", role),
+        None => env.remove("CAS_AGENT_ROLE"),
+    }
     env.remove("CAS_CLONE_PATH");
 }
 

@@ -107,7 +107,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Codex,
                 by_test(
-                    "crates/cas-hooks/src/lib.rs",
+                    "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
                     "codex_factory_session_start_registers_only_the_cas_session_identity_cas_d0fe",
                 ),
             ),
@@ -378,6 +378,7 @@ mod tests {
         "cas-cli/src/cli/hook_tests/tests.rs",
         "cas-cli/src/cli/limits.rs",
         "cas-cli/src/cli/limits/antigravity.rs",
+        "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
         "cas-cli/src/mcp/tools/service/factory_ops.rs",
         "cas-cli/src/mcp/tools/service/harness_observation.rs",
         "cas-cli/src/mcp/tools/service/tool_schema.rs",

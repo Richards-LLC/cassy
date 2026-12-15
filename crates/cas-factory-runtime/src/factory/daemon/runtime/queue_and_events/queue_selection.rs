@@ -135,6 +135,24 @@ pub struct RowFacts {
     pub stall_nudge: Option<StallNudgeRead>,
 }
 
+impl crate::supervisor_message_wakes::RowBatchFacts for RowFacts {
+    fn can_batch(&self) -> bool {
+        self.assignment_stale.is_none()
+            && self.deferred_inbox.is_none()
+            && self.lifecycle_task.is_none()
+            && self.merge_request.is_none()
+    }
+
+    fn set_senders(&mut self, senders: Vec<String>) {
+        self.message_senders = senders;
+    }
+
+    fn set_batch(&mut self, passengers: Vec<cas_store::QueuedPrompt>, senders: Vec<String>) {
+        self.message_batch = passengers;
+        self.message_senders = senders;
+    }
+}
+
 /// Read one selected row's [`RowFacts`] on the selecting job's thread.
 pub fn read_row_facts(
     cas_dir: &std::path::Path,

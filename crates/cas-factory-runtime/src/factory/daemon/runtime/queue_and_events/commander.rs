@@ -5,17 +5,17 @@ use std::sync::Arc;
 /// An operator reply for Commander clients, read and stamped by
 /// `QueueSelect` (cas-786a6).
 #[derive(Debug, Clone)]
-pub(crate) struct OperatorReplyRead {
-    pub(crate) queued: cas_store::QueuedPrompt,
-    pub(crate) device_id: String,
-    pub(crate) payload: crate::factory::OperatorReplyPayload,
-    pub(crate) notice: Option<crate::factory::OperatorNotice>,
+pub struct OperatorReplyRead {
+    pub queued: cas_store::QueuedPrompt,
+    pub device_id: String,
+    pub payload: crate::factory::OperatorReplyPayload,
+    pub notice: Option<crate::factory::OperatorNotice>,
 }
 
 /// Retry state for a pending Commander reply. Tokio's monotonic clock lets
 /// the real forwarding path be exercised without wall-clock sleeps.
 #[derive(Debug, Clone)]
-pub(crate) struct OperatorReplyRetry {
+pub struct OperatorReplyRetry {
     next_attempt: tokio::time::Instant,
     delay: std::time::Duration,
 }

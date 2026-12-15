@@ -4,15 +4,15 @@ use std::path::Path;
 
 static HOST: std::sync::OnceLock<&'static dyn DaemonLifecycleHooks> = std::sync::OnceLock::new();
 
-pub(crate) fn install(host: &'static dyn DaemonLifecycleHooks) {
+pub fn install(host: &'static dyn DaemonLifecycleHooks) {
     let _ = HOST.set(host);
 }
 
-pub(crate) fn lifecycle_host() -> &'static dyn DaemonLifecycleHooks {
+pub fn lifecycle_host() -> &'static dyn DaemonLifecycleHooks {
     *HOST.get().expect("Cassy daemon lifecycle host is not installed")
 }
 
-pub(crate) trait DaemonLifecycleHooks: Send + Sync {
+pub trait DaemonLifecycleHooks: Send + Sync {
     fn idle_supervisor_name(&self, root: &Path, session: Option<&str>) -> String;
 }
 
@@ -21,18 +21,18 @@ static TEST_HOST: std::sync::OnceLock<&'static dyn DaemonLifecycleTestHooks> =
     std::sync::OnceLock::new();
 
 #[cfg(test)]
-pub(crate) fn install_test_hooks(host: &'static dyn DaemonLifecycleTestHooks) {
+pub fn install_test_hooks(host: &'static dyn DaemonLifecycleTestHooks) {
     let _ = TEST_HOST.set(host);
 }
 
 #[cfg(test)]
-pub(crate) fn lifecycle_test_hooks() -> &'static dyn DaemonLifecycleTestHooks {
+pub fn lifecycle_test_hooks() -> &'static dyn DaemonLifecycleTestHooks {
     *TEST_HOST.get().expect("Cassy daemon lifecycle test host is not installed")
 }
 
 /// Exercise the application's real handlers and parser in daemon integration tests.
 #[cfg(test)]
-pub(crate) trait DaemonLifecycleTestHooks: Send + Sync {
+pub trait DaemonLifecycleTestHooks: Send + Sync {
     fn verifier_factory_request_timeout(&self) -> Duration;
 
     /// Parse `argv` with the application's command-line parser.
@@ -69,7 +69,7 @@ pub(crate) trait DaemonLifecycleTestHooks: Send + Sync {
 
 /// One registered caller's task tools; requests are the tools' JSON arguments.
 #[cfg(test)]
-pub(crate) trait LifecycleTestTools {
+pub trait LifecycleTestTools {
     fn task_close(
         &self,
         request: serde_json::Value,
@@ -104,7 +104,7 @@ pub(super) const DAEMON_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 /// Stable identity for one alarm episode, independent of delivery retries.
 /// Session scope belongs to the caller's outer key. Tuple encoding prevents
 /// separators inside a kind or subject from aliasing a different episode.
-pub(crate) fn attention_episode_key(
+pub fn attention_episode_key(
     kind: &str,
     subject: &str,
     episode_start: chrono::DateTime<chrono::Utc>,
@@ -252,7 +252,7 @@ use attention_relays::{
 };
 #[cfg(test)]
 use attention_relays::enqueue_worker_attention_relay_for_episode;
-pub(crate) use attention_relays::idle_wake_blocked;
+pub use attention_relays::idle_wake_blocked;
 pub(super) use attention_relays::{
     FoldedRelayAttempt, WorkerAttentionRelayOutcome, enqueue_blocked_pty_write_relay,
     enqueue_folded_worker_deaths_relay, enqueue_supervisor_unread_relay,
@@ -264,13 +264,13 @@ pub(super) use attention_relays::{
 pub(super) use attention_relays::enqueue_correlated_worker_deaths_relay;
 #[cfg(test)]
 use daemon_loop::persist_communication_session_summary;
-pub(crate) use delivery_ci::apply_delivery_pr_observation;
+pub use delivery_ci::apply_delivery_pr_observation;
 pub(super) use delivery_ci::{
     MergeQueueExit, enqueue_merge_queue_ejection_relay, enqueue_pr_lane_failure_relay,
 };
 #[cfg(test)]
 use delivery_ci::{enqueue_delivery_pr_merged_wake, relay_delivery_pr_merge_timeouts};
-pub(crate) use verification_dispatches::{
+pub use verification_dispatches::{
     DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD,
 };
 pub(super) use verification_dispatches::{

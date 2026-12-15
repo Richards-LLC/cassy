@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
 
-pub(crate) const QUIET_SECS: i64 = 45 * 60;
+pub const QUIET_SECS: i64 = 45 * 60;
 
 /// Per-session episode: the last fingerprint, when it was first seen, and
 /// the last wake cadence and whether this episode paged the operator.
@@ -26,7 +26,7 @@ type CloseHeld = BTreeMap<String, cas_types::TaskCloseRefusal>;
 
 /// cas-e37f: one sample's reads, gathered off the store writer; only
 /// [`apply`] writes.
-pub(crate) struct Observation {
+pub struct Observation {
     fingerprint: String,
     waiting: Vec<String>,
     supervisor: crate::supervisor_notices::Recipient,
@@ -48,7 +48,7 @@ pub(crate) struct Observation {
 /// message change. `None` when a store is unreadable: uncertainty is
 /// neither progress nor a stall. Reads only: the full task scans and git
 /// calls here must never hold the store writer (cas-e37f).
-pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Observation> {
+pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Observation> {
     use cas_types::{AgentRole, TaskStatus};
     let agents: Vec<_> = crate::store::open_agent_store(cas_dir).ok()?.list(None).ok()?
         .into_iter().filter(|agent| agent.factory_session.as_deref() == Some(session)).collect();
@@ -258,14 +258,14 @@ fn delivery_is_contained(repo: &Path, task: &cas_types::Task, target: &str) -> b
 
 /// One watchdog sample for `session` at `now`.
 #[cfg(test)]
-pub(crate) fn sweep(cas_dir: &Path, session: &str, now: DateTime<Utc>) {
+pub fn sweep(cas_dir: &Path, session: &str, now: DateTime<Utc>) {
     if let Some(observation) = observe(cas_dir, session, now) {
         apply(cas_dir, session, now, observation);
     }
 }
 
 /// The sample's writes, on the store writer: wake edges, notices and pages.
-pub(crate) fn apply(cas_dir: &Path, session: &str, now: DateTime<Utc>, observation: Observation) {
+pub fn apply(cas_dir: &Path, session: &str, now: DateTime<Utc>, observation: Observation) {
     let Observation { fingerprint, waiting, supervisor, supervisor_agent, check_secs, close_held, parked, held, unwatched } = observation;
     // Preserve held deliveries' own notices, and leave durable completion
     // edges ready for the hold's lift.

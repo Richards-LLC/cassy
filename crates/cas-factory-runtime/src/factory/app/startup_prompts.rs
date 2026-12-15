@@ -34,7 +34,7 @@ pub(super) fn stamp_trusted_factory_supervisor(
 }
 
 impl FactoryApp {
-    pub(crate) fn queue_initial_supervisor_intro(&mut self) {
+    pub fn queue_initial_supervisor_intro(&mut self) {
         if self.worker_host {
             return;
         }
@@ -49,7 +49,7 @@ impl FactoryApp {
         );
     }
 
-    pub(crate) fn queue_supervisor_brief_reload(
+    pub fn queue_supervisor_brief_reload(
         &self,
         session: &str,
         installed_digest: [u8; 32],
@@ -66,7 +66,7 @@ impl FactoryApp {
         Ok(())
     }
 
-    pub(crate) fn installed_supervisor_brief_digest(&self) -> [u8; 32] {
+    pub fn installed_supervisor_brief_digest(&self) -> [u8; 32] {
         use sha2::{Digest, Sha256};
 
         let cli = self.supervisor_cli;
@@ -91,7 +91,7 @@ impl FactoryApp {
 
     /// Swap in a new supervisor pane under a new lead session (cas-b492).
     /// Returns the previous pane for the caller to drop off the control loop.
-    pub(crate) fn restart_supervisor_pane(
+    pub fn restart_supervisor_pane(
         &mut self,
         lead_session_id: &str,
     ) -> anyhow::Result<Option<cas_mux::Pane>> {
@@ -104,7 +104,7 @@ impl FactoryApp {
     }
 }
 
-pub(crate) fn queue_supervisor_intro_prompt(
+pub fn queue_supervisor_intro_prompt(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
     supervisor_cli: cas_mux::SupervisorCli,
@@ -125,7 +125,7 @@ pub(crate) fn queue_supervisor_intro_prompt(
 
 /// The intro for a supervisor that replaced its predecessor in a running
 /// factory (cas-b492). `session_id` must be new: it scopes the intro's dedupe.
-pub(crate) fn queue_supervisor_restart_prompt(
+pub fn queue_supervisor_restart_prompt(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
     supervisor_cli: cas_mux::SupervisorCli,
@@ -332,7 +332,7 @@ fn queued_supervisor_session_start_context(
         .filter(|context| !context.trim().is_empty())
 }
 
-pub(crate) fn queue_codex_worker_intro_prompt(
+pub fn queue_codex_worker_intro_prompt(
     cas_dir: &std::path::Path,
     worker_name: &str,
     worker_cli: cas_mux::SupervisorCli,
@@ -387,7 +387,7 @@ pub(crate) fn queue_codex_worker_intro_prompt(
 /// Deliver immutable target-seed provenance as part of the worker startup
 /// prompt state. This is separate from the backend-specific role contract so
 /// every harness sees the same snapshot commit, age, and skipped-crate list.
-pub(crate) fn queue_worker_target_seed_notice(
+pub fn queue_worker_target_seed_notice(
     cas_dir: &std::path::Path,
     worker_name: &str,
     receipt: &str,
@@ -403,7 +403,7 @@ pub(crate) fn queue_worker_target_seed_notice(
 /// cas-7a05: a routine director receipt is state. `inbox_poll` reads it; it
 /// spends no recipient turn. Daemon origin plus the quiet marker is the
 /// classification (`supervisor_digest:quiet`), shared with the CI-retry landing.
-pub(crate) fn enqueue_state_notice(
+pub fn enqueue_state_notice(
     queue: &dyn cas_store::PromptQueueStore,
     source: &str,
     target: &str,

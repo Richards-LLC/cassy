@@ -17,7 +17,7 @@ mod merge_alerts;
 mod templates;
 
 use merge_alerts::is_merge_required_idle;
-pub(crate) use merge_alerts::{
+pub use merge_alerts::{
     fresh_merge_alert_tip_evidence, pr_publication_guidance, refresh_ci_merge_signal,
     resolve_merge_target_for_task, target_is_protected_default,
 };
@@ -81,7 +81,7 @@ fn dispatchable_ready_count(data: &DirectorData, gated_task_ids: &HashSet<String
 /// report an absence ("no dispatchable tasks") — the one claim whose truth
 /// decays (cas-ae6d, GH #100). Second-resolution UTC keeps it readable and
 /// directly comparable to `task action=ready` output timestamps.
-pub(crate) fn snapshot_stamp(snapshot_at: chrono::DateTime<chrono::Utc>) -> String {
+pub fn snapshot_stamp(snapshot_at: chrono::DateTime<chrono::Utc>) -> String {
     format!("snapshot {}", snapshot_at.format("%Y-%m-%d %H:%M:%SZ"))
 }
 
@@ -105,7 +105,7 @@ fn task_assigned_to_worker(data: &DirectorData, task: &TaskSummary, worker: &str
             .any(|(id, name)| name == worker && task.assignee.as_deref() == Some(id.as_str()))
 }
 
-/// cas-ed6c: `pub(crate)` re-export of the same lease-independent
+/// cas-ed6c: `pub` re-export of the same lease-independent
 /// assignment predicate the `WorkerIdle` delivery-time revalidation arm
 /// already uses (`revalidate_event_for_delivery_with_context`), so the
 /// inbox-retraction sweep (`TeamsManager::prune_stale_idle_alerts`, wired
@@ -126,7 +126,7 @@ pub fn worker_now_has_real_assignment(data: &DirectorData, worker: &str) -> bool
 /// unverifiable rather than stale, so it deliberately returns `true`. This
 /// fail-open direction keeps transient/incomplete snapshots from suppressing
 /// or retracting a legitimate supervisor notification.
-pub(crate) fn epic_completion_is_current(data: &DirectorData, epic_id: &str) -> bool {
+pub fn epic_completion_is_current(data: &DirectorData, epic_id: &str) -> bool {
     let Some(epic) = data.epic_tasks.iter().find(|epic| epic.id == epic_id) else {
         return true;
     };
@@ -675,7 +675,7 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    pub(crate) fn is_merge_ready(&self) -> bool {
+    pub fn is_merge_ready(&self) -> bool {
         self.merge_ready && self.merge_alert.is_some()
     }
 }
@@ -702,7 +702,7 @@ impl Prompt {
 /// in. Only `Stale` — positive evidence that the merge landed or the task left
 /// `AwaitingMerge` — suppresses; `NotApplicable` (nothing to verify against)
 /// delivers, matching the fail-open stance of every other predicate here.
-pub(crate) fn prompt_is_still_deliverable(
+pub fn prompt_is_still_deliverable(
     prompt: &Prompt,
     data: &DirectorData,
     repo_root: &Path,
@@ -739,7 +739,7 @@ pub(crate) fn prompt_is_still_deliverable(
 }
 
 /// Same local evidence as worker_status; task/heartbeat rows cannot prove idle.
-pub(crate) fn idle_worker_liveness(
+pub fn idle_worker_liveness(
     cas_root: &Path,
     worker: &str,
 ) -> Option<Observation> {
@@ -756,7 +756,7 @@ pub(crate) fn idle_worker_liveness(
     Some(integration::host().worker_liveness_for_agent(cas_root, agent, chrono::Utc::now(), threshold))
 }
 
-pub(crate) fn apply_idle_liveness(
+pub fn apply_idle_liveness(
     prompt: &mut Prompt,
     worker: &str,
     observation: &Observation,
@@ -809,7 +809,7 @@ pub fn with_response_instructions(
 /// the sender itself when it is a registered agent here, the external owner
 /// inbox for OpenClaw, and otherwise says there is no reply route and points
 /// a needed human answer at the authenticated operator channel.
-pub(crate) fn external_response_hint(cas_root: &std::path::Path, from: &str) -> String {
+pub fn external_response_hint(cas_root: &std::path::Path, from: &str) -> String {
     let from = from.trim();
     let registered = crate::store::open_agent_store(cas_root)
         .ok()
@@ -837,7 +837,7 @@ pub(crate) fn external_response_hint(cas_root: &std::path::Path, from: &str) -> 
 /// `cas factory message`) for `target`. Sender text cannot carry a server
 /// assignment binding: leading `<cas-assignment>` lookalikes are stripped with
 /// the same function the MCP route uses before the reply line is added.
-pub(crate) fn enqueue_external_message(
+pub fn enqueue_external_message(
     cas_root: &std::path::Path,
     from: &str,
     target: &str,
@@ -850,7 +850,7 @@ pub(crate) fn enqueue_external_message(
 
 /// The CLI resolves its destination explicitly; bridge callers retain their
 /// process-local session through `enqueue_external_message` above.
-pub(crate) fn enqueue_external_message_for_session(
+pub fn enqueue_external_message_for_session(
     cas_root: &std::path::Path,
     from: &str,
     target: &str,

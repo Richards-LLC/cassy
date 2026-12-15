@@ -10,7 +10,7 @@ const IDENTITY_HEADER_MIN_HEIGHT: u16 = 20;
 ///
 /// Keep Claude's established shorthand (`cc`) so role tags stay narrow in
 /// split-pane layouts while still making heterogeneous sessions legible.
-pub(crate) fn backend_tag(cli: cas_mux::SupervisorCli) -> &'static str {
+pub fn backend_tag(cli: cas_mux::SupervisorCli) -> &'static str {
     match cli {
         cas_mux::SupervisorCli::Claude => "cc",
         cas_mux::SupervisorCli::Codex => "codex",
@@ -21,7 +21,7 @@ pub(crate) fn backend_tag(cli: cas_mux::SupervisorCli) -> &'static str {
     }
 }
 
-pub(crate) fn role_tag(role: &str, cli: cas_mux::SupervisorCli) -> String {
+pub fn role_tag(role: &str, cli: cas_mux::SupervisorCli) -> String {
     format!("[{role}:{}]", backend_tag(cli))
 }
 
@@ -29,7 +29,7 @@ pub(crate) fn role_tag(role: &str, cli: cas_mux::SupervisorCli) -> String {
 ///
 /// Matches `ratatui::widgets::Block::inner` for a default all-sides border so
 /// Stop-click / PTY coordinates align with painted cells (cas-7f6f).
-pub(crate) fn bordered_pty_content(outer: Rect) -> Rect {
+pub fn bordered_pty_content(outer: Rect) -> Rect {
     // Keep identical to `full_mode_pty_content` in sidecar_and_selection.
     crate::factory::app::sidecar_and_selection::full_mode_pty_content(outer)
 }
@@ -106,11 +106,11 @@ impl FactoryApp {
         self.host_cursor_for_area(pane_name, content)
     }
 
-    pub(crate) fn full_host_cursor_state(&self) -> Option<CursorState> {
+    pub fn full_host_cursor_state(&self) -> Option<CursorState> {
         self.full_host_cursor().map(|(_, state)| state)
     }
 
-    pub(crate) fn compact_host_cursor_state(&self) -> Option<CursorState> {
+    pub fn compact_host_cursor_state(&self) -> Option<CursorState> {
         self.compact_host_cursor().map(|(_, state)| state)
     }
 
@@ -121,7 +121,7 @@ impl FactoryApp {
     /// render scheduler draws no frame for output from other panes
     /// (cas-77f39, factory loop v2 §5.1); a layout change redraws and
     /// refreshes this.
-    pub(crate) fn pane_on_screen(&self, pane: &str) -> bool {
+    pub fn pane_on_screen(&self, pane: &str) -> bool {
         use crate::factory::renderer::FactoryViewMode;
         if !self.drawn_pane_ids.contains(pane) {
             // New since the last frame: its slot is not laid out yet.
@@ -147,7 +147,7 @@ impl FactoryApp {
     /// pane set and which panes exited, focus, the error banner, spawns in
     /// progress, the worker list and the view and dialog switches. Pane
     /// output, input and director refreshes are noted separately.
-    pub(crate) fn render_fingerprint(&self) -> u64 {
+    pub fn render_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for pane in self.mux.panes() {
@@ -170,11 +170,11 @@ impl FactoryApp {
         hasher.finish()
     }
 
-    pub(crate) fn full_pane_hyperlink_map(&self) -> HyperlinkMap {
+    pub fn full_pane_hyperlink_map(&self) -> HyperlinkMap {
         self.full_pane_hyperlinks.clone()
     }
 
-    pub(crate) fn compact_pane_hyperlink_map(&self) -> HyperlinkMap {
+    pub fn compact_pane_hyperlink_map(&self) -> HyperlinkMap {
         self.compact_pane_hyperlinks.clone()
     }
 
@@ -196,7 +196,7 @@ impl FactoryApp {
         }
     }
 
-    pub(crate) fn prune_full_pane_hyperlinks(&self, area: Rect) {
+    pub fn prune_full_pane_hyperlinks(&self, area: Rect) {
         Self::prune_pane_hyperlinks(&self.full_pane_hyperlinks, area);
     }
 
@@ -326,7 +326,7 @@ impl FactoryApp {
         }
     }
 
-    pub(crate) fn identity_header_rows(area: Rect) -> u16 {
+    pub fn identity_header_rows(area: Rect) -> u16 {
         u16::from(area.height >= IDENTITY_HEADER_MIN_HEIGHT)
     }
 
@@ -954,7 +954,7 @@ impl FactoryApp {
     }
 
     /// Get a status icon for a worker based on their Cassy task state
-    pub(crate) fn get_worker_status_icon(&self, worker_name: &str) -> &'static str {
+    pub fn get_worker_status_icon(&self, worker_name: &str) -> &'static str {
         // Check if worker has an in-progress task
         for task in &self.director_data.in_progress_tasks {
             if let Some(assignee) = &task.assignee {
@@ -1250,7 +1250,7 @@ impl FactoryApp {
         }
     }
 
-    pub(crate) fn activity_backend_tags(&self) -> HashMap<String, &'static str> {
+    pub fn activity_backend_tags(&self) -> HashMap<String, &'static str> {
         self.director_data
             .agent_id_to_name
             .iter()

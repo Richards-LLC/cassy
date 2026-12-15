@@ -739,7 +739,7 @@ pub(super) fn persist_ci_watch_results(
 /// receipt only after the worker wake is durable. A failed prompt write leaves
 /// the merge unrecorded so the next GitHub poll retries the complete handoff.
 // gate[W-45 watchdog]: Delivery PR merged observation and wake
-pub(crate) fn apply_delivery_pr_observation(
+pub fn apply_delivery_pr_observation(
     cas_dir: &std::path::Path,
     observation: &ci_watch::DeliveryPrObservation,
 ) -> Result<(), String> {

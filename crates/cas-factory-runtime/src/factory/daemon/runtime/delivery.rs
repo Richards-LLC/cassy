@@ -27,7 +27,7 @@ use super::super::FactoryDaemon;
 
 mod provenance;
 
-pub(crate) use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
+pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
 
 /// Wake the daemon after a producer appends to `prompt_queue`.
 ///
@@ -36,7 +36,7 @@ pub(crate) use provenance::{prepare_pty_machine_delivery, register_pty_machine_p
 /// and other internally generated prompts at the mercy of the next unrelated
 /// wake. The queue remains durable when no daemon is listening; this helper is
 /// only the low-latency handoff signal.
-pub(crate) fn wake_daemon_after_enqueue(cas_dir: &Path) {
+pub fn wake_daemon_after_enqueue(cas_dir: &Path) {
     if let Err(error) = cas_factory::notify_daemon(cas_dir) {
         tracing::debug!(
             target: "cas::coordination",
@@ -49,7 +49,7 @@ pub(crate) fn wake_daemon_after_enqueue(cas_dir: &Path) {
 /// cas-ac97 (GH #1153): wake detail for a PTY-channel delivery. The typed
 /// payload is the only wake this channel has, and it is not a turn until the
 /// recipient's harness records one.
-pub(crate) const PTY_DELIVERY_WAKE_DETAIL: &str = "recipient delivered via PTY: the typed payload is the wake; \
+pub const PTY_DELIVERY_WAKE_DETAIL: &str = "recipient delivered via PTY: the typed payload is the wake; \
      turn start unconfirmed until the delivery watchdog reads harness evidence";
 
 /// The result of a delivery that may carry a wake nudge (cas-7a01, GH #155).
@@ -61,23 +61,23 @@ pub(crate) const PTY_DELIVERY_WAKE_DETAIL: &str = "recipient delivered via PTY: 
 /// dropping the wake state, which is precisely how three GH incidents produced
 /// a `wake: unobserved` with no way to tell what had happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NudgeReport {
+pub struct NudgeReport {
     /// Transport outcome for the primary delivery.
-    pub(crate) outcome: InjectOutcome,
+    pub outcome: InjectOutcome,
     /// Actual primary transport, including Teams-to-PTY fallback. A PTY
     /// wake after a Teams write does not change the primary channel.
-    pub(crate) channel: DeliveryChannel,
+    pub channel: DeliveryChannel,
     /// What the wake nudge did.
-    pub(crate) wake: WakeAttempt,
+    pub wake: WakeAttempt,
     /// Why a wake failed, or which gate declined it.
-    pub(crate) wake_detail: Option<String>,
+    pub wake_detail: Option<String>,
 }
 
 impl NudgeReport {
     /// A PTY-channel delivery: the typed payload is the wake, so a completed
     /// write is a fired wake (GH #2185). Whether a turn started is still the
     /// recipient's evidence (`MessageDeliveryReport::wake`), never this.
-    pub(crate) fn pty_delivered(outcome: InjectOutcome) -> Self {
+    pub fn pty_delivered(outcome: InjectOutcome) -> Self {
         Self {
             outcome,
             channel: DeliveryChannel::Pty,
@@ -87,7 +87,7 @@ impl NudgeReport {
     }
 
     /// A delivery where no wake was attempted, with the reason stated.
-    pub(crate) fn not_attempted(
+    pub fn not_attempted(
         outcome: InjectOutcome,
         channel: DeliveryChannel,
         detail: &str,
@@ -103,7 +103,7 @@ impl NudgeReport {
 
 /// Outcome of executing a context-reset control command (cas-dffe, GH #145).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ContextResetDelivery {
+pub enum ContextResetDelivery {
     /// The harness's reset command was typed into the pane.
     Injected,
     /// The turn break went out; the command follows once the pane settles,
@@ -121,7 +121,7 @@ pub(crate) enum ContextResetDelivery {
 /// The channel a message should be delivered over, decided by the recipient's
 /// harness and whether the factory is running native Agent Teams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DeliveryChannel {
+pub enum DeliveryChannel {
     /// Direct PTY write via `Mux::inject`.
     Pty,
     /// Claude Agent-Teams inbox file via `TeamsManager::write_to_inbox`.
@@ -141,7 +141,7 @@ enum MergeAlertPhase {
 }
 
 /// Finish delivery (including PTY fallback) through the ordinary dispatcher.
-pub(crate) struct CompletedMergeAlert {
+pub struct CompletedMergeAlert {
     prompt: crate::factory::director::Prompt,
     native: NativeInboxWrite,
     inject_ms: f64,
@@ -214,7 +214,7 @@ fn queue_team_tree_incident(
 ///   (`--team-name`/`--agent-id`/`--teammate-mode` don't exist for it), so
 ///   it can never read a Claude team inbox regardless of the supervisor's
 ///   teams mode.
-pub(crate) fn choose_channel(harness: SupervisorCli, teams_active: bool) -> DeliveryChannel {
+pub fn choose_channel(harness: SupervisorCli, teams_active: bool) -> DeliveryChannel {
     match harness {
         SupervisorCli::Codex | SupervisorCli::Grok => DeliveryChannel::Pty,
         // cas-a5da owns OpenCode factory delivery; it has no Teams transport.
@@ -236,7 +236,7 @@ pub(crate) fn choose_channel(harness: SupervisorCli, teams_active: bool) -> Deli
 /// after the inbox handoff succeeds" invariant so it is unit-testable and cannot
 /// drift between call sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum QueuedDeliveryOutcome {
+pub enum QueuedDeliveryOutcome {
     /// Handoff to the recipient's channel succeeded (inbox write / PTY inject) —
     /// the queue row may be marked processed.
     MarkProcessed,
@@ -266,7 +266,7 @@ pub(crate) enum QueuedDeliveryOutcome {
 /// the message deliverable on the next tick, matching the durable director-events
 /// lane. `process_prompt_queue`'s single-target branch calls this directly, so
 /// the contract is exercised by the production path (not a hand-written mirror).
-pub(crate) fn classify_queued_delivery(
+pub fn classify_queued_delivery(
     delivered_ok: bool,
     pane_known: bool,
     target_is_current: bool,
@@ -293,7 +293,7 @@ pub(crate) fn classify_queued_delivery(
 ///
 /// Claude inbox writes are plain file writes with no readline race, so they never
 /// need the gate.
-pub(crate) fn requires_pty_readiness_gate(harness: SupervisorCli, teams_active: bool) -> bool {
+pub fn requires_pty_readiness_gate(harness: SupervisorCli, teams_active: bool) -> bool {
     matches!(choose_channel(harness, teams_active), DeliveryChannel::Pty)
 }
 
@@ -322,7 +322,7 @@ pub(crate) fn requires_pty_readiness_gate(harness: SupervisorCli, teams_active: 
 /// requirement, Grok should behave like Claude's PTY-fallback case: bare,
 /// unframed. Revisit once Phase 2/3 actually authors Grok's coordination
 /// prompt, if it turns out to need its own recognition convention.
-pub(crate) fn pty_payload_needs_framing(harness: SupervisorCli) -> bool {
+pub fn pty_payload_needs_framing(harness: SupervisorCli) -> bool {
     matches!(harness, SupervisorCli::Codex)
 }
 
@@ -333,14 +333,14 @@ pub(crate) fn pty_payload_needs_framing(harness: SupervisorCli) -> bool {
 /// a Claude recipient in a non-teams factory) already received the message
 /// over the one channel it can read; nudging again would type the same text
 /// a second time into its pane.
-pub(crate) fn idle_nudge_applies(channel: DeliveryChannel) -> bool {
+pub fn idle_nudge_applies(channel: DeliveryChannel) -> bool {
     channel == DeliveryChannel::TeamsInbox
 }
 
 /// How a director-generated prompt should reach its recipient this tick
 /// (cas-ae6d / GH #100).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DirectorPromptRoute {
+pub enum DirectorPromptRoute {
     /// Hand the payload straight to the recipient's channel now.
     InjectNow,
     /// Park it in the durable `prompt_queue` instead, so the queue lane
@@ -366,7 +366,7 @@ pub(crate) enum DirectorPromptRoute {
 /// FYI (today: `TaskAssigned`). Such a prompt bound for a PTY pane that isn't
 /// ready goes to the durable queue rather than being written into the void.
 /// Everything else keeps its historical behavior byte-for-byte.
-pub(crate) fn route_director_prompt(
+pub fn route_director_prompt(
     channel: DeliveryChannel,
     pane_ready: bool,
     durable: bool,
@@ -385,7 +385,7 @@ pub(crate) fn route_director_prompt(
 /// pane we already determined was NOT ready for injection (reached only when
 /// the durable enqueue itself failed) must not be treated as delivery, or the
 /// enqueue-failure path silently reinstates the very loss this fixes.
-pub(crate) fn durable_delivery_landed(inject_delivered: bool, pane_was_unready: bool) -> bool {
+pub fn durable_delivery_landed(inject_delivered: bool, pane_was_unready: bool) -> bool {
     inject_delivered && !pane_was_unready
 }
 
@@ -396,7 +396,7 @@ pub(crate) fn durable_delivery_landed(inject_delivered: bool, pane_was_unready: 
 /// attempt did not land — a transport error, or a
 /// [`InjectOutcome::DeferredComposerDirty`] deferral that the director lane has
 /// no way to retry on its own.
-pub(crate) fn needs_durable_followup(delivered: bool, durable: bool) -> bool {
+pub fn needs_durable_followup(delivered: bool, durable: bool) -> bool {
     durable && !delivered
 }
 
@@ -407,7 +407,7 @@ pub(crate) fn needs_durable_followup(delivered: bool, durable: bool) -> bool {
 /// uncertainty and deliberately delivers; only positive terminal evidence
 /// suppresses the stale `task start` imperative.
 #[cfg(test)]
-pub(crate) fn assignment_terminal_status(
+pub fn assignment_terminal_status(
     cas_dir: &Path,
     prompt: &str,
 ) -> Option<(String, cas_types::TaskStatus)> {
@@ -419,7 +419,7 @@ pub(crate) fn assignment_terminal_status(
 /// has already moved its assigned task beyond `Open`; terminal tasks are stale
 /// for every recipient, while in-progress/blocked/parked tasks are stale only
 /// for their current assignee. Missing or unreadable state fails open.
-pub(crate) fn assignment_stale_status(
+pub fn assignment_stale_status(
     cas_dir: &Path,
     prompt: &str,
     recipient: &str,
@@ -443,7 +443,7 @@ pub(crate) fn assignment_stale_status(
 /// so `process_prompt_queue` applies identical recipient routing and Codex
 /// framing — a queued wake-up reaches a Codex worker exactly the way a direct
 /// one would have, only with retries behind it.
-pub(crate) fn enqueue_director_prompt(
+pub fn enqueue_director_prompt(
     cas_dir: &std::path::Path,
     factory_session: &str,
     target: &str,
@@ -501,7 +501,7 @@ fn enqueue_director_event(
 }
 
 /// Only a daemon-stamped queue row may use this context for wake authority.
-pub(crate) fn parse_director_prompt(
+pub fn parse_director_prompt(
     target: &str,
     text: &str,
 ) -> Option<crate::factory::director::Prompt> {
@@ -517,7 +517,7 @@ pub(crate) fn parse_director_prompt(
 }
 
 /// Green director readiness uses the same durable episode as park/manual mail.
-pub(crate) fn enqueue_merge_ready_prompt(
+pub fn enqueue_merge_ready_prompt(
     cas_dir: &Path,
     factory_session: &str,
     prompt: &crate::factory::director::Prompt,
@@ -537,7 +537,7 @@ pub(crate) fn enqueue_merge_ready_prompt(
 
 /// Restore the immutable director identity for the queue's final live check.
 /// Callers must require daemon provenance before granting it wake authority.
-pub(crate) fn parse_merge_ready_prompt(
+pub fn parse_merge_ready_prompt(
     target: &str, text: &str,
 ) -> Option<crate::factory::director::Prompt> {
     let (body, json) = text.rsplit_once("\n\n<cas-director-ready>")?;
@@ -553,7 +553,7 @@ pub(crate) fn parse_merge_ready_prompt(
 
 /// Stall nudges always enter the durable lane, even for a ready pane.
 /// The episode identity and its session scope survive daemon retries.
-pub(crate) fn enqueue_worker_stall_nudge(
+pub fn enqueue_worker_stall_nudge(
     cas_dir: &Path,
     factory_session: &str,
     worker: &str,
@@ -579,7 +579,7 @@ pub(crate) fn enqueue_worker_stall_nudge(
 /// Emits exactly `Message from <sender>: <text>` — no summary interpolation before
 /// the colon — because the Codex prompt (cas-83c8) matches on that literal prefix.
 /// `source` is the human-readable sender name ("supervisor" or a worker name).
-pub(crate) fn attribute_for_pty(source: &str, text: &str) -> String {
+pub fn attribute_for_pty(source: &str, text: &str) -> String {
     format!("Message from {source}: {text}")
 }
 
@@ -603,7 +603,7 @@ const ROUTINE_CARD_COLUMNS: usize = 76;
 /// card keeps the ids and ends with the command that reads the row in full: a
 /// named `inbox_poll` serves it for as long as retention keeps it, acked or
 /// not.
-pub(crate) fn compact_routine_supervisor_body(queued: &cas_store::QueuedPrompt) -> Option<String> {
+pub fn compact_routine_supervisor_body(queued: &cas_store::QueuedPrompt) -> Option<String> {
     let peer_copy = queued.kind.as_deref() == Some(cas_store::PEER_COPY_KIND);
     if queued.urgent || (queued.kind.is_some() && !peer_copy) || queued.operator.is_some() {
         return None;
@@ -719,11 +719,11 @@ fn excerpt(text: &str, max: usize) -> String {
 /// the `inbox_poll` that always reads the body. The old "(body not repeated
 /// here)" was false: the hook expanded the body and the Teams copy then
 /// rendered it again.
-pub(crate) fn pointer_wake_payload(source: &str, notification_id: Option<i64>) -> String {
+pub fn pointer_wake_payload(source: &str, notification_id: Option<i64>) -> String {
     pointer_wake_payload_at(source, notification_id, chrono::Utc::now())
 }
 
-pub(crate) fn pointer_wake_payload_at(
+pub fn pointer_wake_payload_at(
     source: &str,
     notification_id: Option<i64>,
     observed_at: chrono::DateTime<chrono::Utc>,
@@ -761,7 +761,7 @@ pub(crate) fn pointer_wake_payload_at(
 /// ([`cas_store::fits_hook_surface`], measured exactly as the hook measures
 /// it) keeps its full `text` here: Claude Code caps hook context near 10,000
 /// characters, and the hook leaves such a row unread with a note instead.
-pub(crate) fn claude_teams_inbox_text(
+pub fn claude_teams_inbox_text(
     text: &str,
     body: &str,
     source: &str,
@@ -784,7 +784,7 @@ pub(crate) fn claude_teams_inbox_text(
 /// Urgent delivery previously skipped this helper, so Codex recipients saw bare
 /// text that their prompt contract does not recognise as an actionable message
 /// (cas-ab80). Claude/Grok payloads stay byte-for-byte unchanged.
-pub(crate) fn frame_pty_payload(harness: SupervisorCli, source: &str, text: &str) -> String {
+pub fn frame_pty_payload(harness: SupervisorCli, source: &str, text: &str) -> String {
     if pty_payload_needs_framing(harness) {
         attribute_for_pty(source, text)
     } else {
@@ -797,7 +797,7 @@ pub(crate) fn frame_pty_payload(harness: SupervisorCli, source: &str, text: &str
 /// dispatchers thin adapters: neither transport can grow a second interrupt or
 /// semantic-message implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CommanderControl {
+pub enum CommanderControl {
     SupervisorCommand {
         request: crate::factory::supervisor_commands::SupervisorCommandRequest,
         client_ref: String,
@@ -899,15 +899,15 @@ pub(super) fn commander_control_from_message(
 
 static HOST: std::sync::OnceLock<&'static dyn DeliveryHost> = std::sync::OnceLock::new();
 
-pub(crate) fn install(host: &'static dyn DeliveryHost) {
+pub fn install(host: &'static dyn DeliveryHost) {
     let _ = HOST.set(host);
 }
 
-pub(crate) fn delivery_host() -> &'static dyn DeliveryHost {
+pub fn delivery_host() -> &'static dyn DeliveryHost {
     *HOST.get().expect("Cassy delivery host is not installed")
 }
 
-pub(crate) trait DeliveryHost: Send + Sync {
+pub trait DeliveryHost: Send + Sync {
     #[allow(clippy::too_many_arguments)]
     fn enqueue_commander_message_with_client_ref(
         &self,
@@ -992,7 +992,7 @@ pub(super) fn operator_stamp(attribution: &MessageAttribution) -> cas_store::Ope
 /// different trees is the bug, so we decline to guess and keep writing into the
 /// daemon's own tree, which is no worse than the pre-fix behaviour and stays
 /// visible to the retract sweeps.
-pub(crate) fn recipient_config_dir(spec: &cas_mux::WorkerSpec) -> Option<String> {
+pub fn recipient_config_dir(spec: &cas_mux::WorkerSpec) -> Option<String> {
     let raw = spec
         .config_dir
         .clone()
@@ -1232,7 +1232,7 @@ impl FactoryDaemon {
     /// queue drained by MCP coordination messages. Delivery therefore reuses
     /// the existing inbox+wake and urgent interrupt-and-redirect machinery.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn enqueue_attributed_message(
+    pub fn enqueue_attributed_message(
         &self,
         target: &str,
         text: &str,
@@ -1264,7 +1264,7 @@ impl FactoryDaemon {
 
     /// Targeted Commander interrupt. Coordination urgent delivery enters the
     /// same canonical `Mux::break_turn` primitive before injecting its message.
-    pub(crate) async fn interrupt_pane_turn(&self, pane_id: &str) -> anyhow::Result<()> {
+    pub async fn interrupt_pane_turn(&self, pane_id: &str) -> anyhow::Result<()> {
         let actual = self.resolve_pane_name(pane_id);
         self.app.mux.break_turn(&actual).await.map_err(Into::into)
     }
@@ -1288,7 +1288,7 @@ impl FactoryDaemon {
     /// own tree, and if provisioning the mirror fails (a write into the
     /// daemon's tree is no worse than today's behaviour and keeps the row's
     /// retract tags where the sweeps can see them).
-    pub(crate) fn recipient_teams_view(
+    pub fn recipient_teams_view(
         &self,
         pane_target: &str,
     ) -> Option<super::teams::TeamsManager> {
@@ -1327,7 +1327,7 @@ impl FactoryDaemon {
     ///
     /// Resolves the recipient's harness and pane readiness, then defers to the
     /// pure [`route_director_prompt`] decision.
-    pub(crate) fn route_director_prompt_to_queue(
+    pub fn route_director_prompt_to_queue(
         &self,
         prompt: &crate::factory::director::Prompt,
     ) -> bool {
@@ -1348,7 +1348,7 @@ impl FactoryDaemon {
     /// Refresh the live target for both native inbox and PTY delivery.
     /// A batch verdict can reach the loop after the supervisor's merge/push;
     /// sending it through another loop turn would reopen that stale window.
-    pub(crate) fn submit_merge_alert_inbox(
+    pub fn submit_merge_alert_inbox(
         &mut self,
         prompt: &crate::factory::director::Prompt,
         refresh_started: Instant,
@@ -1414,7 +1414,7 @@ impl FactoryDaemon {
         true
     }
 
-    pub(crate) async fn finish_merge_alert_inbox(&mut self, mut completed: CompletedMergeAlert) {
+    pub async fn finish_merge_alert_inbox(&mut self, mut completed: CompletedMergeAlert) {
         if completed.phase == MergeAlertPhase::Native
             && completed.native.result.as_ref().is_err_and(teams_path_missing)
         {
@@ -1473,7 +1473,7 @@ impl FactoryDaemon {
     /// worker (cas-4491f: never on the loop). `stage` names the log line:
     /// `director_prompt_queued` for an unready pane, `director_prompt_requeued`
     /// after a direct attempt that did not land.
-    pub(crate) fn submit_director_prompt_enqueue(
+    pub fn submit_director_prompt_enqueue(
         &self,
         store_worker: &super::store_worker::StoreWorker,
         prompt: &crate::factory::director::Prompt,
@@ -1542,7 +1542,7 @@ impl FactoryDaemon {
     /// Returns `Delivered` only after a successful write to the chosen
     /// channel. A composer-dirty PTY target returns `DeferredComposerDirty`
     /// so the durable prompt queue can leave its row pending.
-    pub(crate) async fn deliver_to_worker(
+    pub async fn deliver_to_worker(
         &self,
         target: &str,
         source: &str,
@@ -1573,7 +1573,7 @@ impl FactoryDaemon {
     /// prompt `body`: a Claude Teams recipient's inbox gets a pointer to the
     /// row, and the CAS hook shows the body (cas-1f0c). Every other channel
     /// carries `text` as before.
-    pub(crate) async fn deliver_queued_to_worker(
+    pub async fn deliver_queued_to_worker(
         &self,
         target: &str,
         source: &str,
@@ -1601,7 +1601,7 @@ impl FactoryDaemon {
     /// cas-1f0c: write `text` to `recipient`'s Claude Teams inbox and
     /// nowhere else: no PTY fallback, so an error means the write itself
     /// failed and nothing reached the recipient.
-    pub(crate) fn write_teams_inbox_only(
+    pub fn write_teams_inbox_only(
         &self,
         recipient: &str,
         source: &str,
@@ -1834,7 +1834,7 @@ impl FactoryDaemon {
     /// `queued_body` (cas-1f0c): the row's own prompt, which decides whether
     /// a Claude Teams copy is a pointer or must carry the full `text`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn deliver_to_worker_with_idle_nudge(
+    pub async fn deliver_to_worker_with_idle_nudge(
         &self,
         target: &str,
         source: &str,
@@ -1905,7 +1905,7 @@ impl FactoryDaemon {
     /// pending (the caller's `wake_deferred` bookkeeping is unchanged) and a
     /// later poll retries on the re-nudge cadence. Its `reason` is recorded so
     /// the veto is diagnosable (cas-9e81).
-    pub(crate) async fn nudge_pane_only(
+    pub async fn nudge_pane_only(
         &self,
         target: &str,
         source: &str,
@@ -1922,7 +1922,7 @@ impl FactoryDaemon {
         self.pty_nudge(target, source, notification_id).await
     }
 
-    pub(crate) fn context_reset_preflight(
+    pub fn context_reset_preflight(
         &self,
         target: &str,
     ) -> Result<(String, &'static str), ContextResetDelivery> {
@@ -1965,7 +1965,7 @@ impl FactoryDaemon {
     ///
     /// Returns the queue bookkeeping the caller should apply, so the decision
     /// stays in one place and can't drift from the log lines that explain it.
-    pub(crate) async fn deliver_context_reset(&mut self, target: &str) -> ContextResetDelivery {
+    pub async fn deliver_context_reset(&mut self, target: &str) -> ContextResetDelivery {
         let (pane_target, command) = match self.context_reset_preflight(target) {
             Ok(ready) => ready,
             Err(outcome) => return outcome,
@@ -2113,7 +2113,7 @@ impl FactoryDaemon {
 
 /// Whether `id` was already surfaced to any of `names` by a hook or their own
 /// inbox poll. Unreadable store means "not shown": a wake is never lost to an error.
-pub(crate) fn pointer_row_already_shown(cas_dir: &Path, id: i64, names: &[&str]) -> bool {
+pub fn pointer_row_already_shown(cas_dir: &Path, id: i64, names: &[&str]) -> bool {
     let Ok(queue) = crate::store::open_prompt_queue_store(cas_dir) else {
         return false;
     };

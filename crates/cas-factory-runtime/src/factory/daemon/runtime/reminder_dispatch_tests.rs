@@ -245,7 +245,7 @@ fn write_supervisor_transcript(root: &tempfile::TempDir, daemon: &FactoryDaemon,
 
 /// Register agent `id` Active with `lines` as the Claude transcript the wake
 /// read consults, quiet for ten minutes.
-pub(crate) fn write_agent_transcript(
+pub fn write_agent_transcript(
     root: &std::path::Path,
     cas: &std::path::Path,
     id: &str,

@@ -3,7 +3,7 @@ use crate::factory::daemon::mcp_hooks::mcp;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
-pub(crate) use cas_delivery::factory_wire::supervisor_commands::{Birth, SavedRecord};
+pub use cas_delivery::factory_wire::supervisor_commands::{Birth, SavedRecord};
 use crate::store::supervisor_commands as durable;
 use crate::factory::{MessageAttribution, DaemonMessage};
 use crate::factory::model_catalog::{ModelOption, model_list};
@@ -23,7 +23,7 @@ const RECEIPT_CAP: usize = 256;
 const REPLAY_WINDOW: Duration = Duration::from_secs(10 * 60);
 const COMMAND_OUTCOME_DEADLINE: Duration = Duration::from_secs(90);
 #[derive(Default)]
-pub(crate) struct CommandState {
+pub struct CommandState {
     restored: bool,
     records: HashMap<Owner, Record>,
     /// Native turn evidence is read off-loop; footer repaint is not a turn.
@@ -47,7 +47,7 @@ const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
 /// when the turn ends, once per installed build. Codex's reload costs its context and stays
 /// the operator's confirmed Reload Cassy; Commander names any supervisor still behind.
 #[derive(Default)]
-pub(crate) struct AutoReload {
+pub struct AutoReload {
     scan: Option<tokio::task::JoinHandle<Option<String>>>,
     scanned: Option<Instant>,
     /// The installed build the supervisor's MCP lags behind, as of the last scan.
@@ -157,7 +157,7 @@ fn front_note(server: &crate::factory_binary_skew::ServerVersion) -> String {
 }
 
 /// The durable on-screen result: what this live MCP process loaded, and when.
-pub(crate) fn loaded_badge(server: &crate::factory_binary_skew::ServerVersion) -> Option<String> {
+pub fn loaded_badge(server: &crate::factory_binary_skew::ServerVersion) -> Option<String> {
     let version = server.version.as_deref()?;
     let at = crate::factory_binary_skew::process_started_at(server.pid)?;
     Some(format!("cassy {version}{} · loaded {}", front_note(server), cas_runtime::fs_stamp::eastern_time(at)))

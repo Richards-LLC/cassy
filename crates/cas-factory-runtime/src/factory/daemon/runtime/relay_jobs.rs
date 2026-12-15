@@ -29,12 +29,12 @@ use super::jobs::{Criticality, JobResult, JobSpec, Lane, Submitted};
 use super::prompt_queue_jobs::{ExternalOutcome, QueueJobs};
 use super::queue_and_events::{ObservedWorkerExit, RelayOperatorAlert};
 
-pub(crate) const RELAY_READ: &str = "RelayRead";
-pub(crate) const RELAY_WRITE: &str = "RelayWrite";
+pub const RELAY_READ: &str = "RelayRead";
+pub const RELAY_WRITE: &str = "RelayWrite";
 
 /// Whether an external job result belongs to the relays (the director
 /// refresh takes every other one).
-pub(crate) fn is_relay_kind(kind: &str) -> bool {
+pub fn is_relay_kind(kind: &str) -> bool {
     kind == RELAY_READ || kind == RELAY_WRITE
 }
 
@@ -50,7 +50,7 @@ const PROGRESS_WATCHDOG_READ_BUDGET: Duration = Duration::from_secs(10);
 
 /// One relay's read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Relay {
+pub enum Relay {
     UsageLimit,
     NormalProbes,
     IdleUnread,
@@ -89,14 +89,14 @@ impl Relay {
 /// A teammate permission request the read found, with whether CAS already
 /// allowed that exact call.
 #[derive(Debug, Clone)]
-pub(crate) struct PermissionCandidate {
-    pub(crate) root: PathBuf,
-    pub(crate) request: crate::factory_permission_relay::WorkerPermissionRequest,
-    pub(crate) pre_approved: bool,
+pub struct PermissionCandidate {
+    pub root: PathBuf,
+    pub request: crate::factory_permission_relay::WorkerPermissionRequest,
+    pub pre_approved: bool,
 }
 
 /// What a relay job hands back to the loop.
-pub(crate) enum RelayOutput {
+pub enum RelayOutput {
     NormalProbeRead(Vec<super::delivery_probe_jobs::NormalPrepared>),
     NormalFlagWritten {
         row_id: i64,
@@ -223,14 +223,14 @@ pub(crate) enum RelayOutput {
 }
 
 /// A finished relay job: its output, and the generation it ran under.
-pub(crate) struct RelayDone {
-    pub(crate) generation: u64,
-    pub(crate) output: RelayOutput,
+pub struct RelayDone {
+    pub generation: u64,
+    pub output: RelayOutput,
 }
 
 /// The relays' jobs in flight and their finished results.
 #[derive(Default)]
-pub(crate) struct RelayJobs {
+pub struct RelayJobs {
     generation: u64,
     /// Job keys in flight: the generation whose result is awaited, and when
     /// it was submitted. A result for any other generation is stale and is
@@ -245,28 +245,28 @@ pub(crate) struct RelayJobs {
     last_refusal_warning: Option<Instant>,
     /// Test hook: give up in-flight reads after this.
     #[cfg(test)]
-    pub(crate) timeout_override: Option<Duration>,
+    pub timeout_override: Option<Duration>,
     /// cas-58a3 review M1: crashed workers' reaps and worktree checks not yet
     /// applied, by cleanup key. Each runs after its death record reports, or
     /// at once if that record was refused or vanished, and is resubmitted
     /// until it reports, so a reap is never lost.
-    pub(crate) crash_cleanups: HashMap<String, PendingCrashCleanup>,
+    pub crash_cleanups: HashMap<String, PendingCrashCleanup>,
     /// cas-ff42 L3: recorded-death rows the sweep already reported giving
     /// up on, so each is warned about once.
-    pub(crate) death_sweep_given_up: std::collections::HashSet<i64>,
+    pub death_sweep_given_up: std::collections::HashSet<i64>,
     /// Test hook (cas-26c8): relay a death group with this instead of
     /// `relay_death_group_io`, e.g. to make a group keep asking for a retry.
     #[cfg(test)]
-    pub(crate) death_group_override:
+    pub death_group_override:
         Option<fn(&std::path::Path, &str, &[ObservedWorkerExit], chrono::Duration) -> bool>,
     /// Test hook (cas-ff42): record a worker death with this instead of
     /// `record_worker_death_io`, e.g. to make the record job panic.
     #[cfg(test)]
-    pub(crate) death_record_override: Option<DeathRecordFn>,
+    pub death_record_override: Option<DeathRecordFn>,
     /// Test hook (cas-58a3): run a crashed worker's cleanup with this instead
     /// of `crash_cleanup_io`, e.g. to make it slow.
     #[cfg(test)]
-    pub(crate) crash_cleanup_override: Option<
+    pub crash_cleanup_override: Option<
         fn(
             &crate::factory::app::render_and_ops::epic_workers::CrashCleanup,
         ) -> crate::factory::app::render_and_ops::epic_workers::CrashCleanupOutcome,
@@ -275,20 +275,20 @@ pub(crate) struct RelayJobs {
 
 /// cas-58a3: one crashed worker's cleanup and what it waits for.
 #[derive(Debug)]
-pub(crate) struct PendingCrashCleanup {
-    pub(crate) worker: String,
+pub struct PendingCrashCleanup {
+    pub worker: String,
     /// Its exit in the correlation window, if it waits there.
-    pub(crate) at: Option<chrono::DateTime<chrono::Utc>>,
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
     /// The death record still awaited, by job key; `None` once it reported.
-    pub(crate) record_key: Option<String>,
-    pub(crate) cleanup: crate::factory::app::render_and_ops::epic_workers::CrashCleanup,
+    pub record_key: Option<String>,
+    pub cleanup: crate::factory::app::render_and_ops::epic_workers::CrashCleanup,
     /// Submissions so far; after the cap the cleanup is given up, loudly.
-    pub(crate) attempts: u32,
+    pub attempts: u32,
 }
 
 /// The shape of `record_worker_death_io`, for the cas-ff42 test hook.
 #[cfg(test)]
-pub(crate) type DeathRecordFn = fn(
+pub type DeathRecordFn = fn(
     &std::path::Path,
     &str,
     &str,
@@ -307,23 +307,23 @@ impl RelayJobs {
 
     /// Whether no relay job is in flight.
     #[cfg(test)]
-    pub(crate) fn idle(&self) -> bool {
+    pub fn idle(&self) -> bool {
         self.in_flight.is_empty()
     }
 
     /// Whether `relay`'s read is in flight.
-    pub(crate) fn reading(&self, relay: Relay) -> bool {
+    pub fn reading(&self, relay: Relay) -> bool {
         self.in_flight.contains_key(&relay.key())
     }
 
     /// Whether the write keyed `key` is in flight.
-    pub(crate) fn writing(&self, key: &str) -> bool {
+    pub fn writing(&self, key: &str) -> bool {
         self.in_flight.contains_key(&write_key(key))
     }
 
     /// Run `read` for `relay` on the blocking lane, unless its read is in
     /// flight. Returns whether it was submitted.
-    pub(crate) fn submit_read(
+    pub fn submit_read(
         &mut self,
         jobs: &mut QueueJobs,
         relay: Relay,
@@ -347,7 +347,7 @@ impl RelayJobs {
     /// cas-e37f: run the progress watchdog's read (full task scans and git)
     /// on the External lane, unless it is in flight, so it never holds the
     /// store writer; its writes follow as a write job.
-    pub(crate) fn submit_progress_watchdog_read(
+    pub fn submit_progress_watchdog_read(
         &mut self,
         jobs: &mut QueueJobs,
         read: impl FnOnce() -> RelayOutput + Send + 'static,
@@ -372,7 +372,7 @@ impl RelayJobs {
     /// External lane, so slow git never holds up the store worker. Like a
     /// write it is never given up and its key is `RelayWrite:<key>`. Returns
     /// whether it was submitted.
-    pub(crate) fn submit_blocking_write(
+    pub fn submit_blocking_write(
         &mut self,
         jobs: &mut QueueJobs,
         key: &str,
@@ -381,7 +381,7 @@ impl RelayJobs {
         self.submit_process_write(jobs, key, Lane::External, CRASH_CLEANUP_BUDGET, work)
     }
 
-    pub(crate) fn submit_verifier_launch_retry(
+    pub fn submit_verifier_launch_retry(
         &mut self,
         jobs: &mut QueueJobs,
         work: impl FnOnce() -> RelayOutput + Send + 'static,
@@ -421,7 +421,7 @@ impl RelayJobs {
     /// Reconcile due thread-authority journal rows outside the control loop.
     /// The service enforces its 8 s total / 5 s per-call budget; one row per
     /// job keeps the external-lane occupancy bounded by that same limit.
-    pub(crate) fn submit_external_work_reconciliation(
+    pub fn submit_external_work_reconciliation(
         &mut self,
         jobs: &mut QueueJobs,
         work: impl FnOnce() -> Result<usize, String> + Send + 'static,
@@ -445,7 +445,7 @@ impl RelayJobs {
     /// job, so it is `Latest`: a resubmit after the in-flight timeout replaces
     /// the one waiting behind a slow lane instead of stacking (GH #2327), and
     /// reexec abandons it instead of waiting on it.
-    pub(crate) fn submit_worker_task_queue_reconciliation(
+    pub fn submit_worker_task_queue_reconciliation(
         &mut self, jobs: &mut QueueJobs, root: PathBuf, session: String,
     ) -> bool {
         let key = "RelayRead:worker-task-queue-reconcile";
@@ -465,7 +465,7 @@ impl RelayJobs {
     /// keyed `key` is in flight, or `basis` (the generation of the read the
     /// decision came from) predates that key's last write: such a read may
     /// not have seen it (review M3). Returns whether it was submitted.
-    pub(crate) fn submit_write(
+    pub fn submit_write(
         &mut self,
         jobs: &mut QueueJobs,
         key: &str,
@@ -548,7 +548,7 @@ impl RelayJobs {
     /// timeout frees its key so the next scan reads again. A write is never
     /// given up: the store worker runs every write it takes, and a second
     /// one could repeat a notice (review M2).
-    pub(crate) fn take(&mut self, jobs: &mut QueueJobs) -> Vec<RelayDone> {
+    pub fn take(&mut self, jobs: &mut QueueJobs) -> Vec<RelayDone> {
         jobs.apply_completions();
         self.forget_settled_writes();
         let mut writes = Vec::new();
@@ -597,7 +597,7 @@ impl RelayJobs {
 
     /// Write records kept for reads in flight (tests).
     #[cfg(test)]
-    pub(crate) fn write_records(&self) -> usize {
+    pub fn write_records(&self) -> usize {
         self.written_at.len()
     }
 

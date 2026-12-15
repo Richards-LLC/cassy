@@ -87,7 +87,7 @@ async fn preflight(binary: &Path) -> Result<()> {
 }
 
 impl FactoryDaemon {
-    pub(crate) async fn reexec(
+    pub async fn reexec(
         &mut self,
         binary: &Path,
         _version: &str,

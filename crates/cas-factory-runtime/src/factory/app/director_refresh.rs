@@ -37,14 +37,14 @@ use crate::factory::director::{
 };
 
 /// Each idle worker's liveness, `None` when it could not be observed.
-pub(crate) type IdleLivenessMap = HashMap<String, Option<Observation>>;
+pub type IdleLivenessMap = HashMap<String, Option<Observation>>;
 
 /// The stall candidates' transcript fingerprints, by path (cas-3b16).
-pub(crate) type TranscriptFingerprints = HashMap<PathBuf, TranscriptFingerprint>;
+pub type TranscriptFingerprints = HashMap<PathBuf, TranscriptFingerprint>;
 
 /// Everything a director refresh read needs, captured on the loop.
 #[derive(Debug, Clone)]
-pub(crate) struct DirectorRefreshRequest {
+pub struct DirectorRefreshRequest {
     cas_dir: PathBuf,
     worktree_root: Option<PathBuf>,
     git_due: bool,
@@ -74,7 +74,7 @@ pub(crate) struct DirectorRefreshRequest {
 }
 
 /// The result of a director refresh read.
-pub(crate) struct DirectorRefreshLoad {
+pub struct DirectorRefreshLoad {
     qa_progress: Option<crate::qa_walk_progress::Report>,
     fingerprint: CasDbFingerprint,
     git_due: bool,
@@ -117,11 +117,11 @@ enum DirectorLoad {
 
 impl DirectorRefreshRequest {
     /// Read the store (and git when due). Runs on any thread.
-    pub(crate) fn read(&self, stores: Option<&DirectorStores>) -> DirectorRefreshLoad {
+    pub fn read(&self, stores: Option<&DirectorStores>) -> DirectorRefreshLoad {
         self.read_with_process_table(stores, &cas_runtime::agent_liveness::RealProcessTable)
     }
 
-    pub(crate) fn read_with_process_table(
+    pub fn read_with_process_table(
         &self,
         stores: Option<&DirectorStores>,
         process_table: &dyn cas_runtime::agent_liveness::ProcessTable,
@@ -218,7 +218,7 @@ impl DirectorRefreshRequest {
 
 /// What the delivery stage's fresh read needs.
 #[derive(Debug, Clone)]
-pub(crate) struct DeliveryRequest {
+pub struct DeliveryRequest {
     qa_needed: bool,
     cas_dir: PathBuf,
     worktree_root: Option<PathBuf>,
@@ -248,14 +248,14 @@ pub(crate) struct DeliveryRequest {
 /// config, transcripts and `/proc`, so the daemon runs it on the blocking
 /// lane (cas-3b16, C2 review round 2, L2).
 #[derive(Debug, Clone)]
-pub(crate) struct IdleLivenessRequest {
+pub struct IdleLivenessRequest {
     cas_dir: PathBuf,
     workers: Vec<String>,
 }
 
 impl IdleLivenessRequest {
     /// Observe each worker. Runs on any thread.
-    pub(crate) fn read(&self) -> IdleLivenessMap {
+    pub fn read(&self) -> IdleLivenessMap {
         self.workers
             .iter()
             .map(|worker| {
@@ -270,7 +270,7 @@ impl IdleLivenessRequest {
 
 /// The delivery stage's fresh read: the unfiltered snapshot events are
 /// revalidated against, and the `Blocks` dependencies that gate dispatch.
-pub(crate) struct DeliveryInputs {
+pub struct DeliveryInputs {
     pub(super) qa_progress: Option<crate::qa_walk_progress::Report>,
     pub(super) answered_blocked_workers: std::collections::HashSet<String>,
     /// cas-fcd5b (GH #1693): idle workers whose spawn or recycle is still in
@@ -296,7 +296,7 @@ impl DeliveryInputs {
     /// `RevalidateFresh` read).
     /// A delivery read whose fresh read failed.
     #[cfg(test)]
-    pub(crate) fn failed_for_test() -> Self {
+    pub fn failed_for_test() -> Self {
         Self {
             qa_progress: None,
             answered_blocked_workers: Default::default(),
@@ -313,22 +313,22 @@ impl DeliveryInputs {
 
     /// The idle-worker liveness joined with this read (tests).
     #[cfg(test)]
-    pub(crate) fn idle_liveness_for_test(&self) -> &IdleLivenessMap {
+    pub fn idle_liveness_for_test(&self) -> &IdleLivenessMap {
         &self.idle_liveness
     }
 
     /// Join the idle-worker liveness observed beside this read.
-    pub(crate) fn set_idle_liveness(&mut self, liveness: IdleLivenessMap) {
+    pub fn set_idle_liveness(&mut self, liveness: IdleLivenessMap) {
         self.idle_liveness = liveness;
     }
 
     /// Whether the fresh read succeeded. A failed read is retried before
     /// its events are delivered unrevalidated (cas-223f review round 2, M3).
-    pub(crate) fn is_fresh(&self) -> bool {
+    pub fn is_fresh(&self) -> bool {
         self.data.is_ok()
     }
 
-    pub(crate) fn into_data(self) -> anyhow::Result<DirectorData> {
+    pub fn into_data(self) -> anyhow::Result<DirectorData> {
         self.data
     }
 }
@@ -363,10 +363,10 @@ mod qa_walk_tests {
 impl DeliveryRequest {
     /// Merge and supervisor-stall reads may query CI or peer claims, so they
     /// belong on the external lane rather than the shared store read lane.
-    pub(crate) fn needs_external_lane(&self) -> bool { !self.merge_events.is_empty() || self.stall.is_some() }
+    pub fn needs_external_lane(&self) -> bool { !self.merge_events.is_empty() || self.stall.is_some() }
     /// Move the idle-worker liveness out of this read, for a job of its own
     /// on the blocking lane. `None` when no `WorkerIdle` event needs it.
-    pub(crate) fn take_idle_liveness(&mut self) -> Option<IdleLivenessRequest> {
+    pub fn take_idle_liveness(&mut self) -> Option<IdleLivenessRequest> {
         if self.idle_workers.is_empty() {
             return None;
         }
@@ -377,7 +377,7 @@ impl DeliveryRequest {
     }
 
     /// Read the delivery snapshot. Runs on any thread.
-    pub(crate) fn read(&self, stores: Option<&DirectorStores>) -> DeliveryInputs {
+    pub fn read(&self, stores: Option<&DirectorStores>) -> DeliveryInputs {
         let data = DirectorData::load_with_stores_for_project(
             &self.cas_dir,
             self.worktree_root.as_deref(),
@@ -461,7 +461,7 @@ impl DeliveryRequest {
 /// Whether a director prompt must be re-checked against a fresh read right
 /// before transport (retractable epic or merge alerts, and taskless-worker
 /// alerts that drop once the worker is assigned).
-pub(crate) fn prompt_needs_fresh_recheck(prompt: &Prompt) -> bool {
+pub fn prompt_needs_fresh_recheck(prompt: &Prompt) -> bool {
     prompt.retract_epic.is_some()
         || prompt.retract_task.is_some()
         || prompt.drop_if_worker_assigned.is_some()
@@ -472,7 +472,7 @@ pub(crate) fn prompt_needs_fresh_recheck(prompt: &Prompt) -> bool {
 /// task state is read at the transport boundary (GH #682, cas-2b0b). The
 /// daemon reads both in the `RevalidateFresh` job, never on the loop
 /// (cas-4491f).
-pub(crate) fn prompt_needs_inject_read(prompt: &Prompt) -> bool {
+pub fn prompt_needs_inject_read(prompt: &Prompt) -> bool {
     prompt_needs_fresh_recheck(prompt)
         || (prompt.stall_nudge_task.is_none()
             && crate::prompt_revalidation::assignment_solicited_task_id(&prompt.text).is_some())
@@ -481,7 +481,7 @@ pub(crate) fn prompt_needs_inject_read(prompt: &Prompt) -> bool {
 /// What the transport-boundary read found for an assignment wake
 /// (cas-4491f: read in the `RevalidateFresh` job).
 #[derive(Debug, Clone, Default)]
-pub(crate) enum AssignmentRead {
+pub enum AssignmentRead {
     /// Not an assignment wake.
     #[default]
     NotAssignment,
@@ -500,7 +500,7 @@ pub(crate) enum AssignmentRead {
 /// What [`resolve_unread_assignment`] did with an assignment wake whose task
 /// was never read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnreadAssignmentOutcome {
+pub enum UnreadAssignmentOutcome {
     /// Not an assignment wake: deliver it as usual.
     NotAssignment,
     /// The task moved on for this recipient: suppressed (GH #682).
@@ -522,7 +522,7 @@ pub(crate) enum UnreadAssignmentOutcome {
 /// durable assignment row, as the inject path does after a successful
 /// re-check. Blocks on the stores, so the daemon runs it on its store
 /// worker.
-pub(crate) fn resolve_unread_assignment(
+pub fn resolve_unread_assignment(
     cas_dir: &std::path::Path,
     factory_session: &str,
     prompt: &Prompt,
@@ -570,7 +570,7 @@ pub(crate) fn resolve_unread_assignment(
 impl AssignmentRead {
     /// Read the assignment state `prompt` solicits. Blocks on the task
     /// store; `stores` is the read lane's connection.
-    pub(crate) fn read(
+    pub fn read(
         cas_dir: &std::path::Path,
         stores: Option<&DirectorStores>,
         prompt: &Prompt,
@@ -606,7 +606,7 @@ impl AssignmentRead {
 /// The inject loop's final re-check (`RevalidateFresh`): one fresh read for a
 /// batch of prompts, taken after the tick's epic merges.
 #[derive(Debug, Clone)]
-pub(crate) struct DeliverabilityRequest {
+pub struct DeliverabilityRequest {
     cas_dir: PathBuf,
     worktree_root: Option<PathBuf>,
     repo_root: PathBuf,
@@ -616,7 +616,7 @@ pub(crate) struct DeliverabilityRequest {
 
 impl DeliverabilityRequest {
     /// Final merge-signal builder check, executed on the external release lane.
-    pub(crate) fn refresh_merge_prompt(&self, prompt: &mut Prompt) -> bool {
+    pub fn refresh_merge_prompt(&self, prompt: &mut Prompt) -> bool {
         if prompt.merge_alert.is_none() {
             return self.read(None, std::slice::from_mut(prompt)) == [true];
         }
@@ -631,7 +631,7 @@ impl DeliverabilityRequest {
     /// fresh read: a failed read is uncertainty, and an uncertain prompt is
     /// delivered. Never retract a legitimate notification from cached data
     /// (app/mod.rs, `prompt_is_still_deliverable`).
-    pub(crate) fn read(&self, stores: Option<&DirectorStores>, prompts: &mut [Prompt]) -> Vec<bool> {
+    pub fn read(&self, stores: Option<&DirectorStores>, prompts: &mut [Prompt]) -> Vec<bool> {
         if !prompts.iter().any(prompt_needs_fresh_recheck) {
             return vec![true; prompts.len()];
         }
@@ -663,7 +663,7 @@ impl DeliverabilityRequest {
     }
 
     /// Each prompt's assignment state (cas-4491f). Runs on any thread.
-    pub(crate) fn read_assignments(
+    pub fn read_assignments(
         &self,
         stores: Option<&DirectorStores>,
         prompts: &[Prompt],
@@ -681,7 +681,7 @@ impl DeliverabilityRequest {
 /// is a watchdog step with the 10 ms control budget instead: the slow ring,
 /// the status line and the `cas::loop_watchdog` WARN name it, so this log
 /// only covers calls off the lane (cas-6931).
-pub(crate) fn timed<T>(step: &'static str, run: impl FnOnce() -> T) -> T {
+pub fn timed<T>(step: &'static str, run: impl FnOnce() -> T) -> T {
     use crate::factory::daemon::runtime::loop_watchdog;
     let watched = loop_watchdog::scoped(loop_watchdog::Step::control(step));
     if watched.is_some() {
@@ -703,14 +703,14 @@ pub(crate) fn timed<T>(step: &'static str, run: impl FnOnce() -> T) -> T {
 
 impl FactoryApp {
     /// The project the director's loads are scoped to (cas-0c98).
-    pub(crate) fn project_scope(&self) -> Option<String> {
+    pub fn project_scope(&self) -> Option<String> {
         self.director_stores
             .as_ref()
             .and_then(|stores| stores.project_id.clone())
     }
 
     /// Capture what the next director refresh read needs.
-    pub(crate) fn director_refresh_request(&self) -> DirectorRefreshRequest {
+    pub fn director_refresh_request(&self) -> DirectorRefreshRequest {
         let identity_due = !self.director_data.git_loaded
             || self.last_git_refresh.elapsed() >= self.git_refresh_interval;
         DirectorRefreshRequest {
@@ -750,7 +750,7 @@ impl FactoryApp {
 
     /// External evidence for parked deliveries. Without one, there is no
     /// job (cas-223f review M1).
-    pub(crate) fn ci_status_request(&self) -> Option<CiStatusRequest> {
+    pub fn ci_status_request(&self) -> Option<CiStatusRequest> {
         CiStatusRequest::new(
             self.delivery_repo_root(), &self.parked_facts,
             std::sync::Arc::clone(&self.lane_ci_pending),
@@ -759,13 +759,13 @@ impl FactoryApp {
     }
 
     /// Apply a finished `CiStatus` job.
-    pub(crate) fn apply_ci_status(&mut self, evidence: StallExternalEvidence) {
+    pub fn apply_ci_status(&mut self, evidence: StallExternalEvidence) {
         self.git_evidence = evidence.git;
     }
 
     /// Capture what the delivery stage's fresh read needs to revalidate
     /// `events`.
-    pub(crate) fn delivery_request(&self, events: &[DirectorEvent]) -> DeliveryRequest {
+    pub fn delivery_request(&self, events: &[DirectorEvent]) -> DeliveryRequest {
         let idle_workers: Vec<String> = events
             .iter()
             .filter_map(|event| match event {
@@ -801,7 +801,7 @@ impl FactoryApp {
     }
 
     /// Capture what the inject loop's final fresh re-check needs.
-    pub(crate) fn deliverability_request(&self) -> DeliverabilityRequest {
+    pub fn deliverability_request(&self) -> DeliverabilityRequest {
         DeliverabilityRequest {
             cas_dir: self.cas_dir.clone(),
             worktree_root: self.worktree_manager.as_ref().map(|m| m.worktree_root()),
@@ -812,7 +812,7 @@ impl FactoryApp {
 
     /// Apply a finished director read: merge it into panel data and detect
     /// state changes. In-memory work plus the session metadata files.
-    pub(crate) fn apply_director_refresh(
+    pub fn apply_director_refresh(
         &mut self,
         load: DirectorRefreshLoad,
     ) -> anyhow::Result<Vec<DirectorEvent>> {

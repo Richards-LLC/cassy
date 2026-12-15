@@ -10,16 +10,16 @@ mod spawn_base;
 mod task_assignments;
 
 pub use shutdown::{CrashCleanup, CrashCleanupOutcome, crash_cleanup_io};
-pub(crate) use shutdown::{ShutdownReport, WORKER_CLEANUP_WARN_AFTER, WorkerCleanupJob};
-pub(crate) use spawn::{load_spawn_name_registry, spawn_provision_receipt, target_seed_receipt};
-pub(crate) use spawn_base::{
+pub use shutdown::{ShutdownReport, WORKER_CLEANUP_WARN_AFTER, WorkerCleanupJob};
+pub use spawn::{load_spawn_name_registry, spawn_provision_receipt, target_seed_receipt};
+pub use spawn_base::{
     SpawnBaseSource, TaskBase, base_diverges_from_focus, preflight_spawn_base, resolve_spawn_base,
     resolve_spawn_worktree_repo, settle_pinned_target, spawn_base_provenance_notice,
     spawn_worktree_repo_root, task_epic_base,
 };
 #[cfg(test)]
-pub(crate) use task_assignments::settle_retired_worker_bindings;
-pub(crate) use task_assignments::{
+pub use task_assignments::settle_retired_worker_bindings;
+pub use task_assignments::{
     INTERRUPTED_HOLD_WHO, Interruption, StartupHandoff, WorkerRetirement,
     assign_task_to_new_worker_with_review, enqueue_context_resume_brief,
     enqueue_recycle_resume_brief, recycle_resume_brief, release_preassign_if_bound,
@@ -40,7 +40,7 @@ pub(super) use spawn::resolve_live_worker_harness;
 /// cas-7587 (GH #122): the epic branch a pre-assigned task belongs to,
 /// resolved from the task store at spawn time.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TaskEpicBase {
+pub struct TaskEpicBase {
     /// The task the spawn was requested for (`spawn_workers task_id=...`).
     pub task_id: String,
     /// The epic that owns that task (or the task itself when it *is* an epic).
@@ -62,7 +62,7 @@ pub(crate) struct TaskEpicBase {
 /// check out. This carries the owner so the receipt can say whether the task
 /// itself or its parent epic provided the authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SpawnWorkTarget {
+pub struct SpawnWorkTarget {
     pub task_id: String,
     /// Portable selector for the repository whose target branch owns this
     /// spawn. A task's store remains in the factory session repository, but
@@ -73,13 +73,13 @@ pub(crate) struct SpawnWorkTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WorkTargetOwner {
+pub enum WorkTargetOwner {
     Task,
     Epic { epic_id: String },
 }
 
 #[derive(Default)]
-pub(crate) struct SettledBindings {
+pub struct SettledBindings {
     pub held: usize,
     pub released: usize,
 }

@@ -21,17 +21,17 @@ pub(super) use crate::factory::director::Liveness;
 
 static HOST: OnceLock<&'static dyn DaemonMcpHooks> = OnceLock::new();
 
-pub(crate) fn install(host: &'static dyn DaemonMcpHooks) {
+pub fn install(host: &'static dyn DaemonMcpHooks) {
     let _ = HOST.set(host);
 }
 
-pub(crate) fn mcp() -> &'static dyn DaemonMcpHooks {
+pub fn mcp() -> &'static dyn DaemonMcpHooks {
     *HOST.get().expect("Cassy daemon MCP host is not installed")
 }
 
 /// One step of an agy transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AgyStep {
+pub enum AgyStep {
     TurnStart,
     ToolCalls(usize),
     ToolResult,
@@ -41,14 +41,14 @@ pub(crate) enum AgyStep {
 
 /// Live prompt occupancy and the harness-reported context window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ContextUsage {
+pub struct ContextUsage {
     pub input_tokens: u64,
     pub model_context_window: Option<u64>,
 }
 
 /// How a worker death reaches its supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DeathRelay {
+pub enum DeathRelay {
     /// An unexpected death: one blocker-class `worker_died` relay.
     Alarm,
     /// The supervisor asked for this stop; it hears about it in the shutdown receipt.
@@ -59,14 +59,14 @@ pub(crate) enum DeathRelay {
 
 /// One concrete harness record and when it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ArtifactObservation {
+pub struct ArtifactObservation {
     pub at: DateTime<Utc>,
     pub evidence: String,
 }
 
 /// The wake, reaction and completion records a harness wrote for a turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HarnessObservations {
+pub struct HarnessObservations {
     pub wake: Option<ArtifactObservation>,
     pub reaction: Option<ArtifactObservation>,
     pub completion: Option<ArtifactObservation>,
@@ -74,7 +74,7 @@ pub(crate) struct HarnessObservations {
 
 /// Result of one lifecycle outbox drain.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct LifecycleOutboxDrainReport {
+pub struct LifecycleOutboxDrainReport {
     pub attempted: usize,
     pub recovered: usize,
     pub already_complete: usize,
@@ -84,28 +84,28 @@ pub(crate) struct LifecycleOutboxDrainReport {
 
 /// One worker's OpenCode session projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OpenCodeObservation {
+pub struct OpenCodeObservation {
     pub state: cas_mux::OpenCodeSessionState,
     pub verdict: cas_mux::OpenCodeLivenessVerdict,
 }
 
 /// Summary of a single orphan recovery pass.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct OrphanRecoverySummary {
+pub struct OrphanRecoverySummary {
     pub recovered_task_ids: Vec<String>,
     pub held_task_ids: Vec<String>,
 }
 
 /// The supervisor that owns a factory session.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OwningSupervisor {
+pub struct OwningSupervisor {
     pub agent_id: String,
     pub name: String,
 }
 
 /// A held `worker_died` row not yet stamped as relayed.
 #[derive(Debug, Clone)]
-pub(crate) struct UnstampedWorkerDeath {
+pub struct UnstampedWorkerDeath {
     pub supervisor: String,
     pub notification_id: i64,
     pub incident: String,
@@ -114,7 +114,7 @@ pub(crate) struct UnstampedWorkerDeath {
 
 /// Usage-limit evidence read from a worker's transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum UsageLimitEvidence {
+pub enum UsageLimitEvidence {
     Limited { first_evidence: String },
     Recovered,
     Unavailable,
@@ -122,12 +122,12 @@ pub(crate) enum UsageLimitEvidence {
 
 /// Worker-death rows folded by one coalescing pass.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WorkerDeathCoalesceReport {
+pub struct WorkerDeathCoalesceReport {
     pub families: usize,
     pub duplicates: usize,
 }
 
-pub(crate) trait DaemonMcpHooks: Send + Sync {
+pub trait DaemonMcpHooks: Send + Sync {
     fn expired_dispatch_escalation_window_hours(&self) -> i64;
     fn lifecycle_source_prefix(&self) -> &'static str;
     fn lifecycle_wake_source_prefix(&self) -> &'static str;

@@ -60,7 +60,7 @@ pub(in crate::factory::app::render_and_ops) fn resolve_live_worker_harness(cas_d
 /// Human-readable provision receipt. Keep the session store implicit in this
 /// line: `Worktree repository` is the Git venue, while the worker's `CAS_ROOT`
 /// continues to be the spawning session's store.
-pub(crate) fn spawn_provision_receipt(prep: &crate::factory::app::WorkerSpawnPrep) -> String {
+pub fn spawn_provision_receipt(prep: &crate::factory::app::WorkerSpawnPrep) -> String {
     match prep.worktree_info.as_ref() {
         Some(worktree) => {
             let checkout_base = worktree
@@ -83,7 +83,7 @@ pub(crate) fn spawn_provision_receipt(prep: &crate::factory::app::WorkerSpawnPre
 /// Receipt emitted after slow provisioning has completed. Unlike the initial
 /// provision receipt this can truthfully name the immutable snapshot and the
 /// hardlink counts observed in the new worker target.
-pub(crate) fn target_seed_receipt(
+pub fn target_seed_receipt(
     result: &crate::factory::app::WorkerSpawnResult,
 ) -> Option<String> {
     result.target_seed.as_ref().map(|stats| {
@@ -106,7 +106,7 @@ pub(crate) fn target_seed_receipt(
 /// cas-dc08 (N1): the registry a spawn's names are checked against, read from
 /// the repository the provisioner will use. It reads Git and the stores, so
 /// the daemon runs it on a blocking thread, never on its loop.
-pub(crate) fn load_spawn_name_registry(
+pub fn load_spawn_name_registry(
     cas_dir: &std::path::Path,
     project_path: &std::path::Path,
     task_id: Option<&str>,
@@ -143,7 +143,7 @@ pub(super) fn cleanup_cancelled_spawn_worktree_with_manager(
 }
 
 impl WorkerSpawnContext {
-    pub(crate) fn resolve(mut self) -> anyhow::Result<WorkerSpawnPrep> {
+    pub fn resolve(mut self) -> anyhow::Result<WorkerSpawnPrep> {
         if let Some(id) = self.task_id.as_deref() {
             let task = open_task_store_cached(&self.cas_dir)?.get(id)?;
             crate::task_assignment::ensure_worker_staffing(&task).map_err(anyhow::Error::msg)?;
@@ -601,7 +601,7 @@ impl FactoryApp {
     /// epic focus — the two can name different epics, and the task is right.
     /// Capture only in-memory spawn state. All store, config and Git work is
     /// resolved by the cancellable provisioner, never on the daemon loop.
-    pub(crate) fn snapshot_worker_spawn(
+    pub fn snapshot_worker_spawn(
         &self,
         name: Option<&str>,
         isolate: bool,
@@ -614,7 +614,7 @@ impl FactoryApp {
     /// cas-dc08 (N1): `names` is the registry read off the loop; a supplied
     /// name that would share a registered worker's or a factory branch's
     /// namespace is refused, and a generated one is redrawn.
-    pub(crate) fn snapshot_worker_spawn_with(
+    pub fn snapshot_worker_spawn_with(
         &self,
         name: Option<&str>,
         isolate: bool,
@@ -1044,7 +1044,7 @@ impl FactoryApp {
     /// Refuse known backend launch failures while the old worker still runs.
     /// OS/process failures can still race the later spawn; this checks the
     /// actual workspace trust and isolation configuration, not only routing.
-    pub(crate) fn preflight_worker_recycle(
+    pub fn preflight_worker_recycle(
         &mut self,
         name: &str,
         teams: Option<&cas_mux::TeamsSpawnConfig>,

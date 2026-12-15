@@ -10,21 +10,21 @@ use std::sync::OnceLock;
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
 
-pub(crate) fn install(host: &'static dyn Host) {
+pub fn install(host: &'static dyn Host) {
     let _ = HOST.set(host);
 }
 
-pub(crate) fn services() -> &'static dyn Host {
+pub fn services() -> &'static dyn Host {
     *HOST.get().expect("Cassy factory app host is not installed")
 }
 
-pub(crate) struct SpawnAdoption {
+pub struct SpawnAdoption {
     pub branch: Option<String>,
     pub brief: String,
     pub notice: String,
 }
 
-pub(crate) trait Host: Send + Sync {
+pub trait Host: Send + Sync {
     fn claim_fallback(&self, root: &Path, session: &str) -> bool;
     fn session_context(
         &self,

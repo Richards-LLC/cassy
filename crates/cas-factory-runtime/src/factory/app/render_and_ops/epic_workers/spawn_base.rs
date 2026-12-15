@@ -19,7 +19,7 @@ pub(super) fn worker_base_for_spawn(epic_branch: Option<&str>, manager: &Worktre
 /// (→ keep the legacy focus fallback). Collapsing both into `None` is what
 /// let an epic-less task get cut from a stale focus branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TaskBase {
+pub enum TaskBase {
     /// The task resolved to an epic (possibly one whose branch is missing).
     Epic(TaskEpicBase),
     /// The task exists and provably belongs to no epic.
@@ -34,7 +34,7 @@ pub(crate) enum TaskBase {
 
 impl TaskBase {
     /// The resolved epic, when there is one.
-    pub(crate) fn epic(&self) -> Option<&TaskEpicBase> {
+    pub fn epic(&self) -> Option<&TaskEpicBase> {
         match self {
             TaskBase::Epic(epic) => Some(epic),
             _ => None,
@@ -44,7 +44,7 @@ impl TaskBase {
     /// The declared WorkTarget for this task, or (when the task has none) its
     /// owning epic. This is the same explicit authority the System-B merge
     /// path honors for a directly targeted task.
-    pub(crate) fn work_target(&self) -> Option<&SpawnWorkTarget> {
+    pub fn work_target(&self) -> Option<&SpawnWorkTarget> {
         match self {
             TaskBase::Epic(epic) => epic.work_target.as_ref(),
             TaskBase::NoEpic { work_target, .. } => work_target.as_ref(),
@@ -53,7 +53,7 @@ impl TaskBase {
     }
 
     /// The declared integration branch, when a WorkTarget exists.
-    pub(crate) fn target_branch(&self) -> Option<&str> {
+    pub fn target_branch(&self) -> Option<&str> {
         self.work_target()
             .map(|target| target.target_branch.as_str())
             .map(str::trim)
@@ -63,7 +63,7 @@ impl TaskBase {
 
 /// cas-7587 (GH #122): where a worker's spawn base came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SpawnBaseSource {
+pub enum SpawnBaseSource {
     /// The task (or its owning epic) declared the integration branch to use.
     WorkTarget {
         task_id: String,
@@ -112,7 +112,7 @@ pub(crate) enum SpawnBaseSource {
 ///   6. configured trunk / detected default branch.
 ///
 /// Pure so the precedence itself is unit-testable without a factory app.
-pub(crate) fn resolve_spawn_base(
+pub fn resolve_spawn_base(
     task_base: &TaskBase,
     focused_epic_branch: Option<&str>,
     trunk: &str,
@@ -174,7 +174,7 @@ pub(crate) fn resolve_spawn_base(
 /// a supervisor reading spawn output never has to guess which epic's history a
 /// worker actually got. When the task's epic differs from the pinned focus the
 /// divergence is spelled out explicitly — that silent divergence was the bug.
-pub(crate) fn spawn_base_provenance_notice(
+pub fn spawn_base_provenance_notice(
     base: &str,
     source: &SpawnBaseSource,
     focused_epic_branch: Option<&str>,
@@ -271,7 +271,7 @@ pub(super) fn stale_legacy_slug_notice(
 /// cas-d897 (GH #146): the same applies when an epic-less task sends the spawn
 /// to trunk while a focus is pinned — the operator expected their focus branch
 /// and must be told it was intentionally overridden.
-pub(crate) fn base_diverges_from_focus(
+pub fn base_diverges_from_focus(
     base: &str,
     source: &SpawnBaseSource,
     focused_epic_branch: Option<&str>,
@@ -312,7 +312,7 @@ fn spawn_target_repo(
 /// that selector through the host repository bindings before any branch or
 /// worktree operation so a branch that exists only there is never looked up in
 /// the session repository.
-pub(crate) fn resolve_spawn_worktree_repo(
+pub fn resolve_spawn_worktree_repo(
     cas_dir: &std::path::Path,
     session_repo_root: &std::path::Path,
     target: Option<&SpawnWorkTarget>,
@@ -356,7 +356,7 @@ pub(crate) fn resolve_spawn_worktree_repo(
 /// the caller then keeps the pre-cas-7587 focus-based behavior. cas-d897
 /// (GH #146): a task that provably has *no* epic returns `TaskBase::NoEpic`
 /// instead, which routes the spawn to trunk rather than the pinned focus.
-pub(crate) fn task_epic_base(
+pub fn task_epic_base(
     cas_dir: &std::path::Path,
     repo_root: &std::path::Path,
     task_id: &str,
@@ -657,7 +657,7 @@ pub(super) fn stale_spawn_base_notice(
 /// Cheap, read-only checks shared by the MCP enqueue path. Provisioning still
 /// fetches and checks again, since refs may change after a request is queued.
 /// Resolve the same repository the provisioner will use, before choosing names.
-pub(crate) fn spawn_worktree_repo_root(
+pub fn spawn_worktree_repo_root(
     cas_dir: &std::path::Path,
     session_repo_root: &std::path::Path,
     task_id: Option<&str>,
@@ -666,7 +666,7 @@ pub(crate) fn spawn_worktree_repo_root(
     resolve_spawn_worktree_repo(cas_dir, session_repo_root, base.work_target()).map_err(|error| error.to_string())
 }
 
-pub(crate) fn preflight_spawn_base(
+pub fn preflight_spawn_base(
     cas_dir: &std::path::Path,
     session_repo_root: &std::path::Path,
     task_id: Option<&str>,
@@ -753,7 +753,7 @@ pub(super) fn lane_behind_trunk_notice(
     ))
 }
 
-pub(crate) fn settle_pinned_target(
+pub fn settle_pinned_target(
     cas_dir: &std::path::Path,
     session_repo_root: &std::path::Path,
     task_id: Option<&str>,

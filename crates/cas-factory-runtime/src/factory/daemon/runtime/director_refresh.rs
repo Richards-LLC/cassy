@@ -59,14 +59,14 @@ const MAX_DELIVERY_READ_RETRIES: u32 = 3;
 /// round 3, L-d).
 #[cfg(test)]
 #[derive(Default)]
-pub(crate) struct ReadGate {
+pub struct ReadGate {
     open: std::sync::Mutex<bool>,
     opened: std::sync::Condvar,
 }
 
 #[cfg(test)]
 impl ReadGate {
-    pub(crate) fn open(&self) {
+    pub fn open(&self) {
         *self.open.lock().unwrap() = true;
         self.opened.notify_all();
     }
@@ -190,10 +190,10 @@ impl<T> Slot<T> {
 
 /// Prompts waiting for their fresh re-check, kept so a re-check that never
 /// reports still delivers them: uncertainty delivers.
-pub(crate) struct PendingDeliverability {
-    pub(crate) prompts: Vec<Prompt>,
-    pub(crate) events: Vec<DirectorEvent>,
-    pub(crate) refresh_started: Instant,
+pub struct PendingDeliverability {
+    pub prompts: Vec<Prompt>,
+    pub events: Vec<DirectorEvent>,
+    pub refresh_started: Instant,
     since: Instant,
 }
 
@@ -223,7 +223,7 @@ struct HealthInFlight {
 
 /// Background refresh jobs for one daemon loop. The jobs run on the daemon's
 /// [`QueueJobs`] runtime, passed to each call.
-pub(crate) struct DirectorRefresh {
+pub struct DirectorRefresh {
     generation: u64,
     director: Slot<DirectorRefreshLoad>,
     delivery: Slot<(Vec<DirectorEvent>, DeliveryInputs)>,
@@ -270,17 +270,17 @@ pub(crate) struct DirectorRefresh {
     stale_delivery_reads: Option<Arc<std::sync::atomic::AtomicUsize>>,
     /// Late results ignored because their job was already given up (tests).
     #[cfg(test)]
-    pub(crate) late_results_ignored: usize,
+    pub late_results_ignored: usize,
 }
 
 /// What a blocked-task reconcile is keyed on: the task's `updated_at` and
 /// assignee in the director snapshot.
-pub(crate) type BlockedTaskState = (Option<chrono::DateTime<chrono::Utc>>, Option<String>);
+pub type BlockedTaskState = (Option<chrono::DateTime<chrono::Utc>>, Option<String>);
 
 /// cas-1be6: an unchanged blocked task is reconciled again after this, for
 /// what its row does not show: a dispatch or blocker deadline passing, a
 /// dependency closing, a reminder. Those deadlines are minutes long.
-pub(crate) const BLOCKED_RECONCILE_RECHECK: Duration = Duration::from_secs(30);
+pub const BLOCKED_RECONCILE_RECHECK: Duration = Duration::from_secs(30);
 
 impl DirectorRefresh {
     /// cas-1be6: the blocked tasks whose lifecycle alert must be reconciled
@@ -289,7 +289,7 @@ impl DirectorRefresh {
     /// stores on the store writer (about 48 ms warm, 450 ms cold, on a copy
     /// of a 7,500-task store), so running it for every unchanged blocked task
     /// on every refresh tick held the writer for seconds.
-    pub(crate) fn blocked_reconciles_due(
+    pub fn blocked_reconciles_due(
         &mut self,
         blocked: Vec<(String, BlockedTaskState)>,
         now: Instant,
@@ -315,17 +315,17 @@ impl DirectorRefresh {
 
     /// cas-979c: the flag the store-worker relay raises for a dropped
     /// idle-factory wake.
-    pub(crate) fn idle_wake_relay_dropped_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    pub fn idle_wake_relay_dropped_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         std::sync::Arc::clone(&self.idle_wake_relay_dropped)
     }
 
     /// cas-979c: whether the relay dropped an idle-factory wake since the
     /// last call.
-    pub(crate) fn take_idle_wake_relay_dropped(&self) -> bool {
+    pub fn take_idle_wake_relay_dropped(&self) -> bool {
         self.idle_wake_relay_dropped.swap(false, std::sync::atomic::Ordering::AcqRel)
     }
 
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             generation: 0,
             director: Slot::default(),
@@ -356,26 +356,26 @@ impl DirectorRefresh {
 
     /// Model a read job that dies without a result.
     #[cfg(test)]
-    pub(crate) fn with_panicking_reads(mut self) -> Self {
+    pub fn with_panicking_reads(mut self) -> Self {
         self.hook.panics = true;
         self
     }
 
     #[cfg(test)]
-    pub(crate) fn set_panicking_reads(&mut self, panics: bool) {
+    pub fn set_panicking_reads(&mut self, panics: bool) {
         self.hook.panics = panics;
     }
 
     /// Model an idle-worker liveness job that dies without a result.
     #[cfg(test)]
-    pub(crate) fn with_failing_liveness(mut self) -> Self {
+    pub fn with_failing_liveness(mut self) -> Self {
         self.hook.liveness_panics = true;
         self
     }
 
     /// Supply the OS process table on the real background snapshot lane.
     #[cfg(test)]
-    pub(crate) fn with_process_table(
+    pub fn with_process_table(
         mut self,
         table: fn() -> Box<dyn cas_runtime::agent_liveness::ProcessTable>,
     ) -> Self {
@@ -385,21 +385,21 @@ impl DirectorRefresh {
 
     /// Model a slow store: every read sleeps `delay` first.
     #[cfg(test)]
-    pub(crate) fn with_read_delay(mut self, delay: Duration) -> Self {
+    pub fn with_read_delay(mut self, delay: Duration) -> Self {
         self.hook.delay = delay;
         self
     }
 
     /// Model a slow store deterministically: every read waits for `gate`.
     #[cfg(test)]
-    pub(crate) fn with_read_gate(mut self, gate: Arc<ReadGate>) -> Self {
+    pub fn with_read_gate(mut self, gate: Arc<ReadGate>) -> Self {
         self.hook.gate = Some(gate);
         self
     }
 
     /// Model a store whose delivery reads keep failing; counts them.
     #[cfg(test)]
-    pub(crate) fn with_stale_delivery_reads(
+    pub fn with_stale_delivery_reads(
         mut self,
         reads: Arc<std::sync::atomic::AtomicUsize>,
     ) -> Self {
@@ -575,7 +575,7 @@ impl DirectorRefresh {
 
     /// Model a short in-flight timeout.
     #[cfg(test)]
-    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Self {
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout_override = Some(timeout);
         self
     }
@@ -586,7 +586,7 @@ impl DirectorRefresh {
     /// all); when the last retry fails too they are handed back to be
     /// delivered as detected, so a store that keeps failing cannot hold
     /// supervisor notices forever.
-    pub(crate) fn retry_stale_delivery(
+    pub fn retry_stale_delivery(
         &mut self,
         events: Vec<DirectorEvent>,
     ) -> Option<Vec<DirectorEvent>> {
@@ -606,7 +606,7 @@ impl DirectorRefresh {
     }
 
     /// A delivery read came back fresh.
-    pub(crate) fn note_fresh_delivery_read(&mut self) {
+    pub fn note_fresh_delivery_read(&mut self) {
         self.failed_delivery_reads = 0;
     }
 
@@ -667,7 +667,7 @@ impl DirectorRefresh {
 
     /// Whether a finished job is waiting to be applied, or events wait for a
     /// delivery read the loop can start now (review round 2, M2).
-    pub(crate) fn has_finished(&mut self, jobs: &mut QueueJobs) -> bool {
+    pub fn has_finished(&mut self, jobs: &mut QueueJobs) -> bool {
         self.poll(jobs);
         (!self.delivery_backlog.is_empty() && !self.delivery_busy())
             || (self.refresh_requested && !self.director.busy() && !self.delivery_busy())
@@ -683,7 +683,7 @@ impl DirectorRefresh {
     /// read in flight (with its liveness job) also defers it, so its events
     /// are delivered before the next detection. A deferred request is never
     /// dropped: it runs once they finish ([`Self::refresh_requested`]).
-    pub(crate) fn start_director_read(&mut self, app: &FactoryApp, jobs: &mut QueueJobs) {
+    pub fn start_director_read(&mut self, app: &FactoryApp, jobs: &mut QueueJobs) {
         self.poll(jobs);
         if self.director.busy() || self.delivery_busy() {
             self.refresh_requested = true;
@@ -748,11 +748,11 @@ impl DirectorRefresh {
     }
 
     /// A snapshot asked for while busy, still waiting to start.
-    pub(crate) fn refresh_requested(&self) -> bool {
+    pub fn refresh_requested(&self) -> bool {
         self.refresh_requested
     }
 
-    pub(crate) fn take_director_read(&mut self, jobs: &mut QueueJobs) -> Option<DirectorRefreshLoad> {
+    pub fn take_director_read(&mut self, jobs: &mut QueueJobs) -> Option<DirectorRefreshLoad> {
         self.poll(jobs);
         self.director.ready.take()
     }
@@ -761,7 +761,7 @@ impl DirectorRefresh {
     /// in flight wait for the next one. Hands the events back only when no
     /// job can run (the runtime refused it), so the caller can deliver them
     /// another way.
-    pub(crate) fn start_delivery_read(
+    pub fn start_delivery_read(
         &mut self,
         app: &FactoryApp,
         jobs: &mut QueueJobs,
@@ -856,12 +856,12 @@ impl DirectorRefresh {
 
     /// Prompt re-checks are still waiting; a later batch must wait behind
     /// them to keep prompt order (cas-3b16, C2 review round 1, L7).
-    pub(crate) fn has_pending_deliverability(&self) -> bool {
+    pub fn has_pending_deliverability(&self) -> bool {
         !self.deliverability_pending.is_empty() || !self.deliverability_ready.is_empty()
     }
 
     /// Start the delivery read for events that waited behind the last one.
-    pub(crate) fn start_delivery_backlog(
+    pub fn start_delivery_backlog(
         &mut self,
         app: &FactoryApp,
         jobs: &mut QueueJobs,
@@ -873,7 +873,7 @@ impl DirectorRefresh {
         self.start_delivery_read(app, jobs, events)
     }
 
-    pub(crate) fn take_delivery_read(
+    pub fn take_delivery_read(
         &mut self,
         jobs: &mut QueueJobs,
     ) -> Option<(Vec<DirectorEvent>, DeliveryInputs)> {
@@ -891,7 +891,7 @@ impl DirectorRefresh {
     /// Resolve the git half of the supervisor-stall evidence as a `CiStatus`
     /// job on the external lane, unless one is in flight (review M1).
     // gate[W-49 watchdog]: Director lane-CI evidence (CiStatus)
-    pub(crate) fn start_ci_status(&mut self, app: &FactoryApp, jobs: &mut QueueJobs) {
+    pub fn start_ci_status(&mut self, app: &FactoryApp, jobs: &mut QueueJobs) {
         if self.ci_status.busy() {
             return;
         }
@@ -910,7 +910,7 @@ impl DirectorRefresh {
     }
 
     /// A finished `CiStatus` job's evidence.
-    pub(crate) fn take_ci_status(&mut self, jobs: &mut QueueJobs) -> Option<StallExternalEvidence> {
+    pub fn take_ci_status(&mut self, jobs: &mut QueueJobs) -> Option<StallExternalEvidence> {
         self.poll(jobs);
         self.ci_status.ready.take()
     }
@@ -919,7 +919,7 @@ impl DirectorRefresh {
     /// (`RevalidateFresh`). The batch comes back from
     /// [`Self::take_deliverability`], in order. Hands the prompts back when
     /// no job can run.
-    pub(crate) fn start_deliverability_check(
+    pub fn start_deliverability_check(
         &mut self,
         app: &FactoryApp,
         jobs: &mut QueueJobs,
@@ -969,12 +969,12 @@ impl DirectorRefresh {
     }
 
     /// Re-checked prompt batches, in the order they finished.
-    pub(crate) fn take_deliverability(&mut self, jobs: &mut QueueJobs) -> Vec<DeliverabilityBatch> {
+    pub fn take_deliverability(&mut self, jobs: &mut QueueJobs) -> Vec<DeliverabilityBatch> {
         self.poll(jobs);
         std::mem::take(&mut self.deliverability_ready)
     }
 
-    pub(crate) fn take_merge_alert_inbox(
+    pub fn take_merge_alert_inbox(
         &mut self,
         jobs: &mut QueueJobs,
     ) -> Vec<super::delivery::CompletedMergeAlert> {
@@ -988,7 +988,7 @@ impl DirectorRefresh {
     /// inject loop did before cas-223f. No prompt is dropped. Waits on the
     /// runtime's timer, never by blocking the loop's thread (cas-3b16, C2
     /// review round 2, L1).
-    pub(crate) async fn drain_deliverability(
+    pub async fn drain_deliverability(
         &mut self,
         jobs: &mut QueueJobs,
         timeout: Duration,
@@ -1012,7 +1012,7 @@ impl DirectorRefresh {
 
     /// Run `requests` as `WorkerHealthProbe` jobs. Returns the probes that
     /// will not report, so the detector can ask again.
-    pub(crate) fn submit_health_probes(
+    pub fn submit_health_probes(
         &mut self,
         app: &FactoryApp,
         jobs: &mut QueueJobs,
@@ -1050,7 +1050,7 @@ impl DirectorRefresh {
     }
 
     /// Finished health probes, and probes that will not report.
-    pub(crate) fn take_health_reports(
+    pub fn take_health_reports(
         &mut self,
         jobs: &mut QueueJobs,
     ) -> (Vec<WorkerHealthReport>, Vec<(String, String)>) {

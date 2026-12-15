@@ -12,7 +12,7 @@ use super::frame_pty_payload;
 /// here, so hook capture may trust an absent envelope to mean an operator
 /// supplied the turn. The sidecar is keyed to the final bytes the harness will
 /// submit, never to the rendered provenance line inside those bytes.
-pub(crate) fn prepare_pty_machine_delivery(
+pub fn prepare_pty_machine_delivery(
     cas_dir: &std::path::Path,
     recipient: &str,
     harness: SupervisorCli,
@@ -28,7 +28,7 @@ pub(crate) fn prepare_pty_machine_delivery(
 /// Register raw machine input that must not receive sender framing, such as a
 /// harness-native reset command. Kept beside [`prepare_pty_machine_delivery`]
 /// so this cannot become a second provenance authority.
-pub(crate) fn register_pty_machine_payload(
+pub fn register_pty_machine_payload(
     cas_dir: &std::path::Path,
     recipient: &str,
     payload: &str,

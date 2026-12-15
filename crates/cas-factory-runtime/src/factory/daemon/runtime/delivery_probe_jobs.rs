@@ -14,20 +14,20 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-pub(crate) struct NormalPrepared {
-    pub(crate) row_id: i64,
-    pub(crate) probe: NormalDeliveryProbe,
-    pub(crate) activity: RecipientActivity,
-    pub(crate) evidence: NormalDeliveryTurnEvidence,
-    pub(crate) live: Arc<AtomicBool>,
+pub struct NormalPrepared {
+    pub row_id: i64,
+    pub probe: NormalDeliveryProbe,
+    pub activity: RecipientActivity,
+    pub evidence: NormalDeliveryTurnEvidence,
+    pub live: Arc<AtomicBool>,
 }
 #[derive(Default)]
-pub(crate) struct NormalProbeJobs {
+pub struct NormalProbeJobs {
     owned: HashMap<i64, (NormalDeliveryProbe, Arc<AtomicBool>)>,
-    pub(crate) ready: HashMap<i64, NormalPrepared>,
+    pub ready: HashMap<i64, NormalPrepared>,
 }
 impl NormalProbeJobs {
-    pub(crate) fn sync_current(&mut self, current: &HashMap<i64, NormalDeliveryProbe>) {
+    pub fn sync_current(&mut self, current: &HashMap<i64, NormalDeliveryProbe>) {
         let stale: Vec<_> = self
             .owned
             .iter()
@@ -40,20 +40,20 @@ impl NormalProbeJobs {
         self.ready
             .retain(|id, result| current.get(id) == Some(&result.probe));
     }
-    pub(crate) fn track(&mut self, id: i64, probe: &NormalDeliveryProbe) -> Arc<AtomicBool> {
+    pub fn track(&mut self, id: i64, probe: &NormalDeliveryProbe) -> Arc<AtomicBool> {
         self.owned
             .entry(id)
             .or_insert_with(|| (probe.clone(), Arc::new(AtomicBool::new(true))))
             .1
             .clone()
     }
-    pub(crate) fn forget_row(&mut self, id: i64) {
+    pub fn forget_row(&mut self, id: i64) {
         if let Some((_, live)) = self.owned.remove(&id) {
             live.store(false, Ordering::Release);
         }
         self.ready.remove(&id);
     }
-    pub(crate) fn forget_pane(&mut self, pane: &str) {
+    pub fn forget_pane(&mut self, pane: &str) {
         let ids: Vec<_> = self
             .owned
             .iter()
@@ -92,7 +92,7 @@ fn normal_probe_still_needed(
     super::poison_sweep_jobs::still_unread(queue, &row)
 }
 
-pub(crate) fn read_normal_probe(
+pub fn read_normal_probe(
     cas_dir: &std::path::Path,
     session: &str,
     row_id: i64,
@@ -170,10 +170,10 @@ pub(crate) fn read_normal_probe(
         live,
     }
 }
-pub(crate) const SUPERVISOR_RESTART_REQUESTER: &str = "delivery-watchdog";
+pub const SUPERVISOR_RESTART_REQUESTER: &str = "delivery-watchdog";
 
 // gate[W-28 watchdog]: Worker delivery stalled after bounded retry (worker_delivery_stalled)
-pub(crate) fn write_normal_flag(
+pub fn write_normal_flag(
     cas_dir: &std::path::Path,
     session: &str,
     row_id: i64,
@@ -231,11 +231,11 @@ pub(crate) fn write_normal_flag(
     }
     persisted
 }
-pub(crate) struct IdleCandidate {
-    pub(crate) row: cas_store::QueuedPrompt,
-    pub(crate) completion: Option<DateTime<Utc>>,
+pub struct IdleCandidate {
+    pub row: cas_store::QueuedPrompt,
+    pub completion: Option<DateTime<Utc>>,
 }
-pub(crate) fn read_idle_unread(context: &AttentionInputs, supervisor: &str) -> Vec<IdleCandidate> {
+pub fn read_idle_unread(context: &AttentionInputs, supervisor: &str) -> Vec<IdleCandidate> {
     let Ok(queue) = crate::store::open_prompt_queue_store(&context.cas_dir) else {
         return vec![];
     };
@@ -261,7 +261,7 @@ pub(crate) fn read_idle_unread(context: &AttentionInputs, supervisor: &str) -> V
         })
         .collect()
 }
-pub(crate) fn validate_idle_unread(
+pub fn validate_idle_unread(
     context: &AttentionInputs,
     candidate: IdleCandidate,
 ) -> Option<IdleCandidate> {
@@ -289,7 +289,7 @@ pub(crate) fn validate_idle_unread(
     Some(candidate)
 }
 
-pub(crate) fn write_idle_unread(
+pub fn write_idle_unread(
     context: &AttentionInputs,
     supervisor: &str,
     candidate: IdleCandidate,
@@ -348,7 +348,7 @@ pub(crate) fn write_idle_unread(
     }
 }
 
-pub(crate) fn authored_activity_io(
+pub fn authored_activity_io(
     cas_dir: &std::path::Path,
     session: &str,
     snapshot: Option<String>,
@@ -395,7 +395,7 @@ pub(crate) fn authored_activity_io(
     }
 }
 
-pub(crate) fn normal_delivery_turn_evidence_io(
+pub fn normal_delivery_turn_evidence_io(
     cas_dir: &std::path::Path,
     pane_target: &str,
     delivered_at: chrono::DateTime<chrono::Utc>,
@@ -436,7 +436,7 @@ pub(crate) fn normal_delivery_turn_evidence_io(
     )
 }
 
-pub(crate) fn recipient_turn_completion_after_io(
+pub fn recipient_turn_completion_after_io(
     cas_dir: &std::path::Path,
     pane_target: &str,
     after: chrono::DateTime<chrono::Utc>,

@@ -11,13 +11,13 @@ pub(super) const PROMPT_POISON_SWEEP_INTERVAL: Duration = Duration::from_secs(60
 
 /// cas-1f0c: how long a Claude Teams pointer copy may go unexpanded (no hook
 /// or poll showing its row) before the daemon writes the full body instead.
-pub(crate) const TEAMS_POINTER_FALLBACK_AFTER_SECS: i64 = 3 * 60;
+pub const TEAMS_POINTER_FALLBACK_AFTER_SECS: i64 = 3 * 60;
 
 /// cas-1f0c: how far back the sweep looks for unexpanded pointer copies:
 /// the queue's own stale TTL, so a daemon that was down for hours still
 /// covers every row a hook could still show. The re-sent copy keeps the
 /// row's `[cas #N … age]` line, so an old message does not read as new.
-pub(crate) const TEAMS_POINTER_FALLBACK_WINDOW_SECS: i64 = cas_store::PROMPT_QUEUE_STALE_TTL_SECS;
+pub const TEAMS_POINTER_FALLBACK_WINDOW_SECS: i64 = cas_store::PROMPT_QUEUE_STALE_TTL_SECS;
 
 pub(super) fn prompt_poison_sweep_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_some_and(|last| now.saturating_duration_since(last) >= PROMPT_POISON_SWEEP_INTERVAL)
@@ -26,7 +26,7 @@ pub(super) fn prompt_poison_sweep_due(last: Option<Instant>, now: Instant) -> bo
 /// cas-1f0c: the full Teams copy of `queued`, framed as the queue loop frames
 /// it (provenance line, reply hint, body), so the teammate turn that renders it
 /// carries the `[cas #N …]` envelope and body the turn recorder matches.
-pub(crate) fn teams_body_fallback_text(queued: &cas_store::QueuedPrompt) -> String {
+pub fn teams_body_fallback_text(queued: &cas_store::QueuedPrompt) -> String {
     // A reference is not a first body delivery. Keep body provenance and
     // reply framing out of the wire consumed by transcript correlation.
     if queued.reference_only {
@@ -40,7 +40,7 @@ pub(crate) fn teams_body_fallback_text(queued: &cas_store::QueuedPrompt) -> Stri
     )
 }
 
-pub(crate) fn delivery_stalled_notice(
+pub fn delivery_stalled_notice(
     queued: &cas_store::QueuedPrompt,
     recipient_harness: cas_mux::SupervisorCli,
     report: Option<&cas_store::MessageDeliveryReport>,
@@ -194,7 +194,7 @@ pub(in super::super) fn undelivered_relay_operator_alert(
 
 /// One operator alert raised by [`escalate_undelivered_supervisor_relays`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RelayOperatorAlert {
+pub struct RelayOperatorAlert {
     pub relay_id: i64,
     pub alert_id: i64,
     pub summary: String,
@@ -423,7 +423,7 @@ const DELIVERY_STALLED_DEADLINE_MARGIN_SECS: i64 = 3 * 60;
 /// (30 minutes) outlasted the 15-minute abandonment deadline, so a
 /// supervisor's decision to a busy worker could be dropped without its
 /// sender ever being told.
-pub(crate) fn delivery_stalled_threshold_before_abandonment(configured_secs: u64) -> i64 {
+pub fn delivery_stalled_threshold_before_abandonment(configured_secs: u64) -> i64 {
     delivery_stalled_threshold_i64(configured_secs)
         .min(cas_store::PROMPT_RETRY_MAX_AGE_SECS - DELIVERY_STALLED_DEADLINE_MARGIN_SECS)
 }

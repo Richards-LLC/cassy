@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-const CLAIM: &str = include_str!("../../../../../tests/fixtures/coordination_contract/v1/violet_activity--claim_v2.json");
-const ACK: &str = include_str!("../../../../../tests/fixtures/coordination_contract/v1/violet_activity--ack_v2.json");
-const RECEIPTS: &str = include_str!("../../../../../tests/fixtures/coordination_contract/v1/deliveries--receipts.json");
-const RECOVER: &str = include_str!("../../../../../tests/fixtures/coordination_contract/v1/deliveries--recover.json");
-const REBIND: &str = include_str!("../../../../../tests/fixtures/coordination_contract/v1/deliveries--rebind.json");
-const REPLY_INTENT: &str = include_str!("../../../../../tests/fixtures/coordination_contract/v1/external_work--reply_intents.json");
+const CLAIM: &str = include_str!("../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/violet_activity--claim_v2.json");
+const ACK: &str = include_str!("../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/violet_activity--ack_v2.json");
+const RECEIPTS: &str = include_str!("../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/deliveries--receipts.json");
+const RECOVER: &str = include_str!("../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/deliveries--recover.json");
+const REBIND: &str = include_str!("../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/deliveries--rebind.json");
+const REPLY_INTENT: &str = include_str!("../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--reply_intents.json");
 const REGISTRATION: &str = "reg-supervisor-alpha-01";
 const DELIVERY: &str = "0000de2a-1111-4111-8111-00000000de2a";
 

@@ -20,12 +20,12 @@ use chrono::{DateTime, Utc};
 /// The configurable silence threshold controls when an episode first becomes
 /// actionable; once it does, repeated wakes stay capped at one per ten minutes
 /// so a silent supervisor is nudged without producing a notification storm.
-pub(crate) const SUPERVISOR_STALL_REFIRE_SECS: i64 = 10 * 60;
+pub const SUPERVISOR_STALL_REFIRE_SECS: i64 = 10 * 60;
 
 /// cas-7456 (GH #1302 D): silence after which an unanswered supervisor-idle
 /// page also reaches the operator, once per silence episode. Two supervisors
 /// idled 11–12 h overnight while the page re-fired into a pane nobody read.
-pub(crate) const SUPERVISOR_IDLE_OPERATOR_PAGE_SECS: i64 = 2 * 60 * 60;
+pub const SUPERVISOR_IDLE_OPERATOR_PAGE_SECS: i64 = 2 * 60 * 60;
 
 /// cas-979c: prefix of the wake-once key an idle factory's ready-task set gets.
 const IDLE_READY_WORK_KEY_PREFIX: &str = "idle-ready-work:";
@@ -63,12 +63,12 @@ pub enum SupervisorActionableState {
 
 impl SupervisorActionableState {
     /// Keep event descriptions and exported facts independent of any harness.
-    pub(crate) fn next_step_text(&self) -> String {
+    pub fn next_step_text(&self) -> String {
         self.next_step_text_for("")
     }
 
     /// Render executable recovery hints only once the receiving harness is known.
-    pub(crate) fn next_step_text_for(&self, tool_prefix: &str) -> String {
+    pub fn next_step_text_for(&self, tool_prefix: &str) -> String {
         match self {
             Self::MergeBranches { branches } => {
                 let rows = branches
@@ -158,7 +158,7 @@ impl SupervisorActionableState {
     /// intentionally changes only when the task identity/anchor or target ref
     /// changes; unrelated target commits must not
     /// manufacture another close demand for the same merged delivery.
-    pub(crate) fn merged_close_blocked_relay_key(&self) -> Option<String> {
+    pub fn merged_close_blocked_relay_key(&self) -> Option<String> {
         let tasks = match self {
             Self::MergeCloseBlocked { tasks } | Self::MergeQueue {
                 merged_close_blocked: tasks,
@@ -181,7 +181,7 @@ impl SupervisorActionableState {
 
     /// Whether `fresh` asks the supervisor for the same step as `self`. The
     /// idle-factory step is the same whichever tasks wait (cas-979c).
-    pub(crate) fn same_step(&self, fresh: &Self) -> bool {
+    pub fn same_step(&self, fresh: &Self) -> bool {
         match (self, fresh) {
             (Self::IdleFactoryReadyWork { .. }, Self::IdleFactoryReadyWork { .. }) => true,
             _ => self == fresh,
@@ -189,7 +189,7 @@ impl SupervisorActionableState {
     }
 
     /// Render only the genuinely unmerged portion of a mixed merge queue.
-    pub(crate) fn unmerged_merge_state(&self) -> Option<Self> {
+    pub fn unmerged_merge_state(&self) -> Option<Self> {
         match self {
             Self::MergeQueue { branches, .. } if !branches.is_empty() => {
                 Some(Self::MergeBranches {
@@ -203,7 +203,7 @@ impl SupervisorActionableState {
 
 /// Resolve the branch a child task delivers into. A task-level WorkTarget
 /// wins; otherwise the parent epic's branch is the legacy target.
-pub(crate) fn merge_target_for_task(data: &DirectorData, task: &TaskSummary) -> Option<String> {
+pub fn merge_target_for_task(data: &DirectorData, task: &TaskSummary) -> Option<String> {
     task.branch.clone().or_else(|| {
         task.epic.as_ref().and_then(|epic_id| {
             data.epic_tasks
@@ -217,7 +217,7 @@ pub(crate) fn merge_target_for_task(data: &DirectorData, task: &TaskSummary) -> 
 pub use cas_delivery::factory_wire::session::SupervisorStallTracker;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SupervisorStallObservation {
+pub struct SupervisorStallObservation {
     pub wake: Option<SupervisorActionableState>,
     pub actionable_idle_secs: u64,
     /// This wake must also reach the operator (GH #1302 D): the silence
@@ -225,7 +225,7 @@ pub(crate) struct SupervisorStallObservation {
     pub operator_page_episode: Option<DateTime<Utc>>,
 }
 
-pub(crate) trait SupervisorStallDetector {
+pub trait SupervisorStallDetector {
     fn observe(
         &mut self,
         actionable: Option<SupervisorActionableState>,
@@ -371,7 +371,7 @@ pub enum DeliveryHold {
 /// on this delivery: `ci_completed` for its tip, or `branch_contained_in`
 /// for its tip or branch. Waiting on CI or on a merge to land is not a stall.
 /// A reminder for some other delivery leaves this one's merge alarm alone.
-pub(crate) fn supervisor_reminder_watches_delivery(
+pub fn supervisor_reminder_watches_delivery(
     data: &DirectorData,
     supervisor_name: &str,
     branch: &str,
@@ -418,7 +418,7 @@ pub(crate) fn supervisor_reminder_watches_delivery(
 
 /// cas-73b89: whether a pending reminder or queued message will wake this
 /// worker. A worker with neither will not resume on its own.
-pub(crate) fn worker_has_pending_wake(data: &DirectorData, agent: &AgentSummary) -> bool {
+pub fn worker_has_pending_wake(data: &DirectorData, agent: &AgentSummary) -> bool {
     agent.pending_messages > 0
         || data.reminders.iter().any(|reminder| {
             reminder.status == cas_store::ReminderStatus::Pending
@@ -437,7 +437,7 @@ const BLOCKER_NOTE_MARKER: &str = "🚫 BLOCKER";
 /// been re-parked: a newer park line means the delivery came back for merge.
 /// Notes with a blocker and no park line at all count as held (the blocker is
 /// the latest word on the delivery).
-pub(crate) fn blocker_note_after_park(notes: &str) -> bool {
+pub fn blocker_note_after_park(notes: &str) -> bool {
     let mut held = false;
     for line in notes.lines() {
         if line.contains(PARKED_FOR_MERGE_MARKER) {
@@ -468,7 +468,7 @@ fn opens_note_entry(line: &str) -> bool {
 /// Only an explicit worker delivery-ready return contract binds
 /// completion to this tip; check/test PASS receipts do not. Parking is already
 /// an explicit completion boundary and retains its ordinary one-shot signal.
-pub(crate) fn delivery_marked_ready(task: &cas_types::Task, tip: &str) -> bool {
+pub fn delivery_marked_ready(task: &cas_types::Task, tip: &str) -> bool {
     if task.status == TaskStatus::AwaitingMerge {
         return true;
     }
@@ -553,7 +553,7 @@ fn decision_lifts_hold(entry: &str) -> bool {
 /// came back for merge, and a later decision that lifts the hold clears it.
 /// As with [`blocker_note_after_park`], a hold with no park line at all is
 /// the latest word on the delivery.
-pub(crate) fn hold_decision_after_park(notes: &str) -> bool {
+pub fn hold_decision_after_park(notes: &str) -> bool {
     let mut held = false;
     let mut entry = String::new();
     let settle = |entry: &str, held: &mut bool| {
@@ -588,7 +588,7 @@ pub(crate) fn hold_decision_after_park(notes: &str) -> bool {
 /// entry (progress, discovery, question and proof notes, gate snapshots, a
 /// ruling-style decision) neither starts nor ends it: bookkeeping around an
 /// unanswered question does not answer it.
-pub(crate) fn notes_await_decision(notes: &str) -> bool {
+pub fn notes_await_decision(notes: &str) -> bool {
     let mut awaiting = false;
     let mut settle = |entry: &str| {
         if !entry.lines().next().is_some_and(opens_note_entry) {
@@ -629,7 +629,7 @@ pub(crate) fn notes_await_decision(notes: &str) -> bool {
 /// candidate whose tip contains the anchor wins and the anchor is the named
 /// commit; without one, the first candidate that resolves wins and its tip
 /// is named.
-pub(crate) fn task_delivery_ref(
+pub fn task_delivery_ref(
     task_id: &str,
     worker: &str,
     parked_branch: Option<&str>,
@@ -672,7 +672,7 @@ pub(crate) fn task_delivery_ref(
 /// Branch tips are resolved by the caller so tests stay pure and production
 /// can consult the live repository immediately before constructing the wake.
 #[cfg(test)]
-pub(crate) fn supervisor_actionable_state(
+pub fn supervisor_actionable_state(
     data: &DirectorData,
     focused_epic_id: Option<&str>,
     supervisor_name: &str,
@@ -695,7 +695,7 @@ pub(crate) fn supervisor_actionable_state(
 /// used by display/unit callers that do not have a repository-backed checker.
 /// Production now calls [`supervisor_actionable_state_with_classifiers`].
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn supervisor_actionable_state_with_merge_classifier(
+pub fn supervisor_actionable_state_with_merge_classifier(
     data: &DirectorData,
     focused_epic_id: Option<&str>,
     supervisor_name: &str,
@@ -736,7 +736,7 @@ pub(crate) fn supervisor_actionable_state_with_merge_classifier(
 /// night without staffing anything. Beyond the focused epic's exit steps
 /// (merge, close, assemble), only a factory with no workers at all and ready
 /// work waiting is one (cas-47d4).
-pub(crate) fn supervisor_actionable_state_with_classifiers(
+pub fn supervisor_actionable_state_with_classifiers(
     data: &DirectorData,
     focused_epic_id: Option<&str>,
     supervisor_name: &str,
@@ -925,14 +925,14 @@ const IDLE_RATE_LIMIT: Duration = Duration::from_secs(300);
 /// considered "recently alive" for the purposes of the idle gate (cas-4038).
 /// CC agents heartbeat on every tool call, so a 60s window covers one full
 /// turn without generating a false-idle notification.
-pub(crate) const FRESH_HEARTBEAT_SECS: i64 = 60;
+pub const FRESH_HEARTBEAT_SECS: i64 = 60;
 
 /// A worker whose `latest_activity` timestamp is within this many seconds of
 /// `now_utc` is considered "recently active" (cas-4038). Combined with the
 /// fresh-heartbeat gate: BOTH must be true to suppress a WorkerIdle tick.
 /// 120s gives one comfortable "between tasks" turn window at the 2s refresh
 /// rate without masking a genuinely stalled worker.
-pub(crate) const RECENT_ACTIVITY_SECS: i64 = 120;
+pub const RECENT_ACTIVITY_SECS: i64 = 120;
 
 /// Scale the base stall threshold by a worker's configured reasoning effort
 /// (cas-09d0). A high/xhigh-effort worker's read-and-think phase routinely
@@ -942,7 +942,7 @@ pub(crate) const RECENT_ACTIVITY_SECS: i64 = 120;
 /// legitimate silent-reasoning phase are also the ones most likely to trip a
 /// false stall. `None` (effort unknown/unset) scales as 1.0x, the pre-cas-09d0
 /// behavior.
-pub(crate) fn effective_stall_threshold_secs(
+pub fn effective_stall_threshold_secs(
     base_secs: u64,
     effort: Option<cas_mux::Effort>,
 ) -> u64 {
@@ -1056,48 +1056,48 @@ struct StallProbeCache {
 
 /// A transcript's modification time and length; `None` when it could not be
 /// read. A changed fingerprint means the worker wrote to its transcript.
-pub(crate) type TranscriptFingerprint = Option<(std::time::SystemTime, u64)>;
+pub type TranscriptFingerprint = Option<(std::time::SystemTime, u64)>;
 
 /// Factory loop v2 (cas-223f, spec §4.3): one `WorkerHealthProbe` job, the
 /// IO half of stall confirmation (`resolve_worker`, the `/proc` scan and the
 /// transcript reads). The detector asks for it, and the daemon runs it on the
 /// jobs runtime's blocking lane, single-flight per worker and task.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkerHealthRequest {
-    pub(crate) worker: String,
-    pub(crate) task: String,
-    pub(crate) threshold_secs: u64,
+pub struct WorkerHealthRequest {
+    pub worker: String,
+    pub task: String,
+    pub threshold_secs: u64,
     /// How long the verdict is cached once it lands (cas-7156: 5 s, doubling
     /// to 60 s while the transcript is unchanged).
-    pub(crate) delay_secs: i64,
+    pub delay_secs: i64,
     /// The detector tick that asked; the cached verdict is due again at
     /// `requested_at + delay_secs`.
-    pub(crate) requested_at: DateTime<Utc>,
+    pub requested_at: DateTime<Utc>,
 }
 
 /// The finished probe, applied with
 /// [`DirectorEventDetector::apply_worker_health_report`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkerHealthReport {
-    pub(crate) worker: String,
-    pub(crate) task: String,
+pub struct WorkerHealthReport {
+    pub worker: String,
+    pub task: String,
     /// Whether the checkpoint-age stall candidate is confirmed.
-    pub(crate) confirmed: bool,
-    pub(crate) transcript_path: Option<std::path::PathBuf>,
+    pub confirmed: bool,
+    pub transcript_path: Option<std::path::PathBuf>,
     /// Transcript mtime and length when probed, so a later write invalidates
     /// the cached verdict (with deferred probes, once the next snapshot job
     /// reads the new fingerprint; cas-3b16).
-    pub(crate) fingerprint: Option<(std::time::SystemTime, u64)>,
+    pub fingerprint: Option<(std::time::SystemTime, u64)>,
     /// Latest activity the probe saw (open tool call, background process or
     /// a fresh transcript write).
-    pub(crate) activity: Option<DateTime<Utc>>,
-    pub(crate) delay_secs: i64,
-    pub(crate) requested_at: DateTime<Utc>,
+    pub activity: Option<DateTime<Utc>>,
+    pub delay_secs: i64,
+    pub requested_at: DateTime<Utc>,
 }
 
 impl WorkerHealthReport {
     /// A report that carries a verdict but no transcript evidence.
-    pub(crate) fn verdict(request: &WorkerHealthRequest, confirmed: bool) -> Self {
+    pub fn verdict(request: &WorkerHealthRequest, confirmed: bool) -> Self {
         Self {
             worker: request.worker.clone(),
             task: request.task.clone(),
@@ -1115,7 +1115,7 @@ impl WorkerHealthReport {
 /// and open tool calls, and scan `/proc` for its background processes. Blocks
 /// on the filesystem and `/proc`, so the daemon runs it as a job, never on the
 /// loop. `cas_root = None` keeps the checkpoint-only fallback (confirmed).
-pub(crate) fn run_worker_health_probe(
+pub fn run_worker_health_probe(
     cas_root: Option<&std::path::Path>,
     request: &WorkerHealthRequest,
 ) -> WorkerHealthReport {
@@ -1235,7 +1235,7 @@ fn transcript_written_since(probed: TranscriptFingerprint, observed: TranscriptF
 
 /// Read a transcript's [`TranscriptFingerprint`]. Blocks on the filesystem,
 /// so the daemon calls it from its snapshot job, never on the loop (cas-3b16).
-pub(crate) fn transcript_fingerprint(path: &std::path::Path) -> TranscriptFingerprint {
+pub fn transcript_fingerprint(path: &std::path::Path) -> TranscriptFingerprint {
     stall_transcript_fingerprint(path)
 }
 
@@ -1413,7 +1413,7 @@ impl DirectorEventDetector {
     /// spawn brief. Mark the (task, assignee) pair announced so the next tick
     /// does not also emit `TaskAssigned` for it. A later reassignment to a
     /// different worker has a different key and is still announced.
-    pub(crate) fn note_assignment_briefed(&mut self, task_id: &str, assignee: &str) {
+    pub fn note_assignment_briefed(&mut self, task_id: &str, assignee: &str) {
         self.task_assigned_announced
             .insert(format!("{task_id}:{assignee}"));
     }
@@ -1459,7 +1459,7 @@ impl DirectorEventDetector {
 
     /// Consume one settled delivery decision only after its prompt survives
     /// rendering and liveness checks. Pending and unknown evidence never call this.
-    pub(crate) fn merge_alert_should_emit(
+    pub fn merge_alert_should_emit(
         &mut self,
         task_id: &str,
         branch_tip: &str,
@@ -1533,7 +1533,7 @@ impl DirectorEventDetector {
     /// resolving them via real `/proc` + filesystem I/O. See
     /// `transcript_age_override` field doc.
     #[cfg(test)]
-    pub(crate) fn set_transcript_age_override(&mut self, ages: HashMap<String, Option<Duration>>) {
+    pub fn set_transcript_age_override(&mut self, ages: HashMap<String, Option<Duration>>) {
         self.transcript_age_override = Some(ages);
     }
 
@@ -1541,7 +1541,7 @@ impl DirectorEventDetector {
     /// windows alongside `set_transcript_age_override`. Production uses
     /// `activity_fresh_window(cli)` from the resolved worker.
     #[cfg(test)]
-    pub(crate) fn set_transcript_window_override(&mut self, windows: HashMap<String, Duration>) {
+    pub fn set_transcript_window_override(&mut self, windows: HashMap<String, Duration>) {
         self.transcript_window_override = Some(windows);
     }
 
@@ -1551,14 +1551,14 @@ impl DirectorEventDetector {
     /// stale the (overridden) transcript age is — without needing a real
     /// JSONL fixture file.
     #[cfg(test)]
-    pub(crate) fn set_transcript_in_flight_override(&mut self, in_flight: HashMap<String, bool>) {
+    pub fn set_transcript_in_flight_override(&mut self, in_flight: HashMap<String, bool>) {
         self.transcript_in_flight_override = Some(in_flight);
     }
 
     /// (cas-9bf6) Test-only seam: inject the `worker_status` execution
     /// evidence (executing, HEAD commit age) the stall probe consults.
     #[cfg(test)]
-    pub(crate) fn set_worker_evidence_override(
+    pub fn set_worker_evidence_override(
         &mut self,
         evidence: HashMap<String, (bool, Option<Duration>)>,
     ) {
@@ -1660,14 +1660,14 @@ impl DirectorEventDetector {
     /// confirmation then queues [`WorkerHealthRequest`]s (collect them with
     /// [`Self::take_worker_health_requests`]) instead of scanning `/proc` and
     /// reading transcripts on the caller's thread.
-    pub(crate) fn set_deferred_health_probes(&mut self, deferred: bool) {
+    pub fn set_deferred_health_probes(&mut self, deferred: bool) {
         self.deferred_health_probes = deferred;
     }
 
     /// The transcripts whose cached stall verdict a write would invalidate,
     /// for the next snapshot job to fingerprint (cas-3b16). Empty unless
     /// probes are deferred.
-    pub(crate) fn stall_transcript_paths(&self) -> Vec<std::path::PathBuf> {
+    pub fn stall_transcript_paths(&self) -> Vec<std::path::PathBuf> {
         if !self.deferred_health_probes {
             return Vec::new();
         }
@@ -1682,7 +1682,7 @@ impl DirectorEventDetector {
     }
 
     /// The fingerprints a snapshot job read for [`Self::stall_transcript_paths`].
-    pub(crate) fn observe_transcript_fingerprints(
+    pub fn observe_transcript_fingerprints(
         &mut self,
         fingerprints: HashMap<std::path::PathBuf, TranscriptFingerprint>,
     ) {
@@ -1691,13 +1691,13 @@ impl DirectorEventDetector {
 
     /// Probes asked for since the last call, at most one per (worker, task)
     /// until its report is applied or cleared.
-    pub(crate) fn take_worker_health_requests(&mut self) -> Vec<WorkerHealthRequest> {
+    pub fn take_worker_health_requests(&mut self) -> Vec<WorkerHealthRequest> {
         std::mem::take(&mut self.health_probe_requests)
     }
 
     /// Apply a finished probe: cache its verdict for its backoff step and
     /// record the activity it saw. Returns the verdict.
-    pub(crate) fn apply_worker_health_report(&mut self, report: WorkerHealthReport) -> bool {
+    pub fn apply_worker_health_report(&mut self, report: WorkerHealthReport) -> bool {
         let key = (report.worker.clone(), report.task.clone());
         self.health_probes_in_flight.remove(&key);
         if let Some(activity) = report.activity {
@@ -1718,7 +1718,7 @@ impl DirectorEventDetector {
 
     /// A probe that will not report (refused, dropped or panicked): ask again
     /// on the next tick.
-    pub(crate) fn clear_worker_health_probe(&mut self, worker: &str, task: &str) {
+    pub fn clear_worker_health_probe(&mut self, worker: &str, task: &str) {
         self.health_probes_in_flight
             .remove(&(worker.to_string(), task.to_string()));
     }
@@ -1825,7 +1825,7 @@ impl DirectorEventDetector {
         self.idle_transition_at.get(worker_name).copied()
     }
 
-    pub(crate) fn worker_attention_episode_start(
+    pub fn worker_attention_episode_start(
         &self,
         event: &DirectorEvent,
     ) -> Option<DateTime<chrono::Utc>> {
@@ -2690,7 +2690,7 @@ impl DirectorEventDetector {
     /// WorkerIdle events use a longer rate limit (5 minutes) to prevent flooding
     /// the supervisor when multiple workers idle simultaneously.
     /// Events from removed (shutdown/crashed) workers are suppressed entirely.
-    pub(crate) fn debounce_events(&mut self, events: Vec<DirectorEvent>, now: Instant) -> Vec<DirectorEvent> {
+    pub fn debounce_events(&mut self, events: Vec<DirectorEvent>, now: Instant) -> Vec<DirectorEvent> {
         // Clean up old entries (use the longer idle rate limit as max TTL)
         self.last_prompt_times
             .retain(|_, time| now.duration_since(*time) < IDLE_RATE_LIMIT);
@@ -2875,7 +2875,7 @@ fn transcript_confirms_stall_for_age_with_background(
 /// epic with more in-progress subtasks always outranks one with fewer,
 /// regardless of ready-count. Used by both the init-time picker and the
 /// runtime EpicStarted strict-improvement gate.
-pub(crate) fn open_branch_epic_score(
+pub fn open_branch_epic_score(
     epic_id: &str,
     in_progress_tasks: &[TaskSummary],
     ready_tasks: &[TaskSummary],
@@ -2902,7 +2902,7 @@ pub(crate) fn open_branch_epic_score(
 /// Open-with-branch epic should own the factory panel.
 ///
 /// Returns `None` if no epic in `epic_tasks` is `Open` with a branch set.
-pub(crate) fn pick_best_open_branch_epic<'a>(
+pub fn pick_best_open_branch_epic<'a>(
     epic_tasks: &'a [TaskSummary],
     in_progress_tasks: &[TaskSummary],
     ready_tasks: &[TaskSummary],
@@ -2925,7 +2925,7 @@ const UNBOUND_REMINDER_HORIZON: chrono::Duration = chrono::Duration::minutes(10)
 /// A self-reminder is a promised wake, not a stalled worker. Old-task,
 /// cancelled, fired and expired reminders cannot hide the current idle signal.
 /// An unbound reminder covers only a near wake/expiry, never a distant promise.
-pub(crate) fn worker_has_pending_reminder(
+pub fn worker_has_pending_reminder(
     data: &DirectorData,
     worker: &str,
     task: Option<&str>,

@@ -132,7 +132,7 @@ fn resume_floor(
 type TranscriptSource = (String, cas_mux::SupervisorCli, Option<String>);
 
 #[derive(Default)]
-pub(crate) struct MirrorScanState {
+pub struct MirrorScanState {
     turns: super::quality_turns::Scanner,
     cursors: HashMap<String, TranscriptCursor>,
     resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,

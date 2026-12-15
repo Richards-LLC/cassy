@@ -32,10 +32,10 @@ use crate::factory::{
 
 /// How much of a transcript's tail is indexed when first read. Older turns
 /// are not served (`has_earlier` ends there); the index then grows forward.
-pub(crate) const TRANSCRIPT_WINDOW_BYTES: u64 = 64 * 1024 * 1024;
+pub const TRANSCRIPT_WINDOW_BYTES: u64 = 64 * 1024 * 1024;
 const LABEL_CHARS: usize = 120;
 /// Largest detail sent; a longer one is cut and marked `truncated`.
-pub(crate) const DETAIL_CHARS: usize = 16 * 1024;
+pub const DETAIL_CHARS: usize = 16 * 1024;
 /// Extra rows read past a page so rows sharing the cursor's millisecond are
 /// not lost to the SQL limit.
 const BOUNDARY_SLACK: usize = 32;
@@ -53,7 +53,7 @@ const JOB_BUDGET: Duration = Duration::from_secs(2);
 
 /// Redact with Cassy's existing passes: secret assignments, bearer values
 /// and PEM blocks by line, then secret-shaped tokens by word.
-pub(crate) fn redact(text: &str) -> String {
+pub fn redact(text: &str) -> String {
     let lines = crate::ai_enrichment::redact_string(text);
     hooks().redact_secrets(lines)
 }
@@ -116,7 +116,7 @@ fn timestamp(value: &Value) -> Option<DateTime<Utc>> {
 
 /// One supervisor of the session, as registered.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SupervisorSource {
+pub struct SupervisorSource {
     pub agent_id: String,
     pub agent_name: String,
     pub harness_session: String,
@@ -126,7 +126,7 @@ pub(crate) struct SupervisorSource {
 
 /// What one session's stream reads.
 #[derive(Debug, Clone)]
-pub(crate) struct WorkEventScope {
+pub struct WorkEventScope {
     pub session: String,
     pub supervisors: Vec<SupervisorSource>,
     /// The session's workers, read only for one worker's own timeline
@@ -140,7 +140,7 @@ pub(crate) struct WorkEventScope {
 
 impl WorkEventScope {
     /// The session's agents from the agent store.
-    pub(crate) fn from_agents(session: &str, agents: &[cas_types::Agent]) -> Self {
+    pub fn from_agents(session: &str, agents: &[cas_types::Agent]) -> Self {
         let members: Vec<&cas_types::Agent> = agents
             .iter()
             .filter(|agent| agent.factory_session.as_deref() == Some(session))
@@ -1298,13 +1298,13 @@ fn hook_event(scope: &WorkEventScope, event: &cas_types::Event) -> (SortKey, Wor
 
 /// Read-only stores the stream queries. Either may be missing.
 #[derive(Default)]
-pub(crate) struct WorkEventStores {
+pub struct WorkEventStores {
     pub queue: Option<SqliteSupervisorQueueStore>,
     pub events: Option<SqliteEventStore>,
 }
 
 impl WorkEventStores {
-    pub(crate) fn open(cas_dir: &Path) -> Self {
+    pub fn open(cas_dir: &Path) -> Self {
         Self {
             queue: SqliteSupervisorQueueStore::open(cas_dir).ok(),
             events: SqliteEventStore::open(cas_dir).ok(),
@@ -1313,22 +1313,22 @@ impl WorkEventStores {
 }
 
 /// Finds a supervisor's transcript.
-pub(crate) type TranscriptResolver<'a> = &'a dyn Fn(&SupervisorSource) -> Option<PathBuf>;
+pub type TranscriptResolver<'a> = &'a dyn Fn(&SupervisorSource) -> Option<PathBuf>;
 
 /// The status endpoint's allowlisted lifecycle projection, with no work text.
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct SupervisorPhase {
-    pub(crate) event_id: String,
-    pub(crate) kind: WorkEventKind,
-    pub(crate) lifecycle: WorkLifecycle,
+pub struct SupervisorPhase {
+    pub event_id: String,
+    pub kind: WorkEventKind,
+    pub lifecycle: WorkLifecycle,
     /// The open turn's running tool, by name only: never its input or output.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) step: Option<String>,
+    pub step: Option<String>,
     /// The newest transcript record, whatever it was.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) last_activity_at: Option<String>,
-    pub(crate) observed_at: String,
-    pub(crate) stale: bool,
+    pub last_activity_at: Option<String>,
+    pub observed_at: String,
+    pub stale: bool,
 }
 
 impl SupervisorPhase {
@@ -1409,7 +1409,7 @@ fn phase_hooks(cas_dir: &Path, session: &str, supervisor: &str, now: DateTime<Ut
 
 /// Read the same v2 source for the ordinary status stream, without opting
 /// the browser into work rows or details. Keep each session's index incremental.
-pub(crate) fn supervisor_phase_for_session(
+pub fn supervisor_phase_for_session(
     cas_dir: &Path,
     project_path: &Path,
     session: &str,
@@ -1477,7 +1477,7 @@ fn supervisor_phase_for_session_at(
 /// Per-daemon transcript indexes, kept across requests so paging and
 /// detail reads never re-parse a transcript.
 #[derive(Default)]
-pub(crate) struct WorkEventIndex {
+pub struct WorkEventIndex {
     transcripts: HashMap<String, TranscriptIndex>,
     /// Worker transcript paths the change probe stats (cas-ff22), resolved
     /// once per agent.
@@ -1486,7 +1486,7 @@ pub(crate) struct WorkEventIndex {
 }
 
 impl WorkEventIndex {
-    pub(crate) fn supervisor_phase(
+    pub fn supervisor_phase(
         &mut self,
         scope: &WorkEventScope,
         resolve: TranscriptResolver<'_>,
@@ -1579,7 +1579,7 @@ impl WorkEventIndex {
     }
 
     /// One page, newest `limit` events before `before`, oldest first.
-    pub(crate) fn page(
+    pub fn page(
         &mut self,
         scope: &WorkEventScope,
         stores: &WorkEventStores,
@@ -1688,7 +1688,7 @@ impl WorkEventIndex {
     /// stream's newest event and the length of each worker's transcript. A
     /// worker's transcript is only stat'ed here, never indexed; it is read
     /// when a client asks for that worker's timeline.
-    pub(crate) fn fingerprint(
+    pub fn fingerprint(
         &mut self,
         scope: &WorkEventScope,
         stores: &WorkEventStores,
@@ -1718,7 +1718,7 @@ impl WorkEventIndex {
     }
 
     /// The redacted detail of one event of this session.
-    pub(crate) fn detail(
+    pub fn detail(
         &mut self,
         scope: &WorkEventScope,
         stores: &WorkEventStores,
@@ -1785,7 +1785,7 @@ impl WorkEventIndex {
 }
 
 /// A request the job lane answers.
-pub(crate) enum WorkEventRequest {
+pub enum WorkEventRequest {
     Page {
         before: Option<String>,
         limit: u16,
@@ -1797,13 +1797,13 @@ pub(crate) enum WorkEventRequest {
 }
 
 /// How often the change probe runs while a client follows the stream.
-pub(crate) const PROBE_INTERVAL: Duration = Duration::from_secs(2);
+pub const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const PROBE_KEY: &str = "WorkEvents:probe";
 
 /// The daemon's handle: one shared index, and the requests in flight so a
 /// dropped or failed job still answers its client.
 #[derive(Default)]
-pub(crate) struct WorkEventService {
+pub struct WorkEventService {
     index: Arc<Mutex<WorkEventIndex>>,
     next: u64,
     pending: HashMap<String, (usize, String)>,
@@ -1816,7 +1816,7 @@ pub(crate) struct WorkEventService {
 }
 
 /// One answer for one WebSocket client.
-pub(crate) struct WorkEventReply {
+pub struct WorkEventReply {
     pub client_id: usize,
     pub message: DaemonMessage,
 }
@@ -1824,7 +1824,7 @@ pub(crate) struct WorkEventReply {
 impl WorkEventService {
     /// Run one request on the blocking lane; the loop never reads a
     /// transcript or the stores for it.
-    pub(crate) fn submit(
+    pub fn submit(
         &mut self,
         jobs: &mut QueueJobs,
         client_id: usize,
@@ -1880,7 +1880,7 @@ impl WorkEventService {
 
     /// Requests whose answers have not been handed out yet.
     #[cfg(test)]
-    pub(crate) fn in_flight(&self) -> usize {
+    pub fn in_flight(&self) -> usize {
         self.pending.len()
     }
 
@@ -1888,7 +1888,7 @@ impl WorkEventService {
     /// and the last probe is `PROBE_INTERVAL` old (cas-ff22). The probe runs
     /// on the blocking lane like a page; the loop only compares strings.
     // gate[W-68 watchdog]: Commander work-events change probe
-    pub(crate) fn probe_due(&mut self, now: Instant, live: impl Fn(usize) -> bool) -> bool {
+    pub fn probe_due(&mut self, now: Instant, live: impl Fn(usize) -> bool) -> bool {
         self.subscribers.retain(|client| live(*client));
         if self.subscribers.is_empty() {
             self.fingerprint = None;
@@ -1897,7 +1897,7 @@ impl WorkEventService {
         !self.probe_in_flight && self.last_probe.is_none_or(|last| now.duration_since(last) >= PROBE_INTERVAL)
     }
 
-    pub(crate) fn start_probe(
+    pub fn start_probe(
         &mut self,
         jobs: &mut QueueJobs,
         now: Instant,
@@ -1955,7 +1955,7 @@ impl WorkEventService {
 
     /// Answers whose jobs finished, including failures, and the change
     /// notices a finished probe produced.
-    pub(crate) fn take(&mut self, jobs: &mut QueueJobs) -> Vec<WorkEventReply> {
+    pub fn take(&mut self, jobs: &mut QueueJobs) -> Vec<WorkEventReply> {
         if self.pending.is_empty() && !self.probe_in_flight {
             return Vec::new();
         }

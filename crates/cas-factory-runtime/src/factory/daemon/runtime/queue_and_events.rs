@@ -16,9 +16,9 @@ mod spawn_queue;
 mod spawn_verification;
 mod worker_relays;
 
-pub(crate) use commander::{OperatorReplyRead, OperatorReplyRetry};
+pub use commander::{OperatorReplyRead, OperatorReplyRetry};
 pub(super) use commander::commander_history_send;
-pub(crate) use delivery_attention::{
+pub use delivery_attention::{
     RelayOperatorAlert,
     TEAMS_POINTER_FALLBACK_AFTER_SECS,
     TEAMS_POINTER_FALLBACK_WINDOW_SECS,
@@ -35,7 +35,7 @@ pub(super) use delivery_attention::{
     undelivered_relay_operator_alert,
     undelivered_supervisor_relay_candidates,
 };
-pub(crate) use delivery_probes::{
+pub use delivery_probes::{
     DELIVERY_WATCHDOG_NUDGE,
     InboxDeferredWrite,
     LEGACY_DELIVERY_WATCHDOG_NUDGE,
@@ -64,7 +64,7 @@ pub(super) use delivery_probes::{
     urgent_probe_action,
     urgent_wake_is_unresolved,
 };
-pub(crate) use delivery_receipts::{gate_decline_activity, injection_status_reached_transport};
+pub use delivery_receipts::{gate_decline_activity, injection_status_reached_transport};
 pub(super) use delivery_receipts::injection_event_status;
 pub use delivery_wakes::{
     PaneWakeState,
@@ -76,7 +76,7 @@ pub use delivery_wakes::{
     WakeSender,
     WorkerWaitState,
 };
-pub(crate) use delivery_wakes::{
+pub use delivery_wakes::{
     COMMANDER_PANE_HOLD,
     COMPOSER_HOLD_DETAIL,
     SUPERVISOR_STARTUP_SOURCE,
@@ -110,7 +110,7 @@ pub(super) use delivery_wakes::{
     wake_retry_due_to_turn_end,
     wake_starved_needs_supervisor,
 };
-pub(crate) use event_dispatch::{
+pub use event_dispatch::{
     DeferredWorkerDeath,
     FoldedGroupStep,
     GivenUpDeath,
@@ -132,7 +132,7 @@ pub(super) use event_dispatch::{
     WORKER_DEATH_CORRELATION_WINDOW,
 };
 use queue_selection::worker_recipient_shut_down;
-pub(crate) use queue_selection::{
+pub use queue_selection::{
     LifecycleTaskRead,
     QUEUE_SELECT_REPLIES_HOP,
     QUEUE_SELECT_ROWS_HOP,
@@ -141,7 +141,7 @@ pub(crate) use queue_selection::{
     read_row_facts,
     run_queue_select,
 };
-pub(crate) use reminders::{ReminderTriggerContext, fire_reminder, reminder_matches_factory_session};
+pub use reminders::{ReminderTriggerContext, fire_reminder, reminder_matches_factory_session};
 pub(super) use reminders::ci_completed_candidates;
 pub(super) use spawn_queue::{
     SPAWN_QUEUE_ORPHAN_AGE_SECS,
@@ -149,7 +149,7 @@ pub(super) use spawn_queue::{
     spawn_request_orphaned,
     stalled_spawn_requests,
 };
-pub(crate) use spawn_verification::{
+pub use spawn_verification::{
     enqueue_spawn_warning_notice,
     latest_spawn_brief,
     report_provision_failure,
@@ -233,11 +233,11 @@ use spawn_verification::{
 };
 
 #[path = "message_attention.rs"]
-pub(crate) mod message_attention;
+pub mod message_attention;
 
 /// Test-only application entry points shared by the daemon's nested test modules.
 #[cfg(test)]
-pub(crate) mod subdir_test_hooks {
+pub mod subdir_test_hooks {
     use cas_core::hooks::types::{HookInput, HookOutput, MachinePromptProvenance};
     use cas_store::{ObservationStatus, PromptQueueStore, QueuedPrompt, WakeAttempt};
     use cas_types::Agent;
@@ -249,21 +249,21 @@ pub(crate) mod subdir_test_hooks {
 
     static HOST: OnceLock<&'static dyn SubdirTestMcpHooks> = OnceLock::new();
 
-    pub(crate) fn install(host: &'static dyn SubdirTestMcpHooks) {
+    pub fn install(host: &'static dyn SubdirTestMcpHooks) {
         let _ = HOST.set(host);
     }
 
-    pub(crate) fn subdir_hooks() -> &'static dyn SubdirTestMcpHooks {
+    pub fn subdir_hooks() -> &'static dyn SubdirTestMcpHooks {
         *HOST.get().expect("Cassy subdirectory test host is not installed")
     }
 
     /// One registered owner's coordination tool; requests are its JSON arguments.
-    pub(crate) trait SubdirTestService {
+    pub trait SubdirTestService {
         fn coordination(&self, request: serde_json::Value)
         -> Pin<Box<dyn Future<Output = ()> + '_>>;
     }
 
-    pub(crate) trait SubdirTestMcpHooks: Send + Sync {
+    pub trait SubdirTestMcpHooks: Send + Sync {
         fn publish_test_review<'a>(
             &'a self,
             root: &'a Path,
@@ -416,7 +416,7 @@ mod delivery_probe_tests;
 
 #[cfg(test)]
 #[path = "reminder_dispatch_tests.rs"]
-pub(crate) mod reminder_dispatch_tests;
+pub mod reminder_dispatch_tests;
 
 #[cfg(test)]
 #[path = "relay_retry_exhaustion_tests.rs"]

@@ -180,13 +180,13 @@ const SPAWN_BRIEF_MARKER: &str = "📌 SPAWN BRIEF ";
 /// The task-note form of a supervisor spawn brief (cas-ee68; communication
 /// contract v2, P3.7). It is written before the worker exists, so `task show`,
 /// `task start` and the spawn message all carry it before any work begins.
-pub(crate) fn spawn_brief_note(brief: &str, at: chrono::DateTime<chrono::Utc>) -> String {
+pub fn spawn_brief_note(brief: &str, at: chrono::DateTime<chrono::Utc>) -> String {
     format!("[{}] {SPAWN_BRIEF_MARKER}{}", at.format("%Y-%m-%d %H:%M"), brief.trim())
 }
 
 /// The newest spawn brief in `notes`. A brief runs to the next note header,
 /// which is a blank line followed by `[YYYY-`.
-pub(crate) fn latest_spawn_brief(notes: &str) -> Option<&str> {
+pub fn latest_spawn_brief(notes: &str) -> Option<&str> {
     let start = notes.rfind(SPAWN_BRIEF_MARKER)? + SPAWN_BRIEF_MARKER.len();
     let rest = &notes[start..];
     let end = rest
@@ -226,7 +226,7 @@ pub(super) fn deliver_worker_task_brief(
 }
 
 /// Compose before launching: the first model turn has startup, task and brief.
-pub(crate) fn worker_spawn_prompt(
+pub fn worker_spawn_prompt(
     cas_dir: &std::path::Path, worker_name: &str, task_id: &str,
     task_title: &str, worker_cli: cas_mux::SupervisorCli, review: Option<&str>,
 ) -> String {
@@ -547,7 +547,7 @@ pub(super) fn append_spawn_audit_line(paths: impl IntoIterator<Item = std::path:
 /// inbox. Separate from [`enqueue_spawn_outcome_notice`] because the spawn did
 /// NOT fail — the worker exists, it just started on old history, and calling
 /// that a failure would train supervisors to ignore it.
-pub(crate) fn enqueue_spawn_warning_notice(
+pub fn enqueue_spawn_warning_notice(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
     factory_session: &str,
@@ -680,7 +680,7 @@ pub(super) fn record_terminal_spawn_state(
 /// cas-d741: a spawn that fails in provisioning ends its request row
 /// `failed` with the reason, so worker_status names it FAILED instead of
 /// leaving it "queued — UNCONFIRMED" with the cause only in the session log.
-pub(crate) fn report_provision_failure(
+pub fn report_provision_failure(
     cas_dir: &std::path::Path,
     factory_session: &str,
     supervisor_name: &str,

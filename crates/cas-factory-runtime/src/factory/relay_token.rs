@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, ensure};
 
 /// WebSocket handshake header the hub relay presents to a session daemon.
-pub(crate) const RELAY_TOKEN_HEADER: &str = "x-cas-relay-token";
+pub const RELAY_TOKEN_HEADER: &str = "x-cas-relay-token";
 
-pub(crate) fn token_path(hub_root: &Path, session: &str) -> PathBuf {
+pub fn token_path(hub_root: &Path, session: &str) -> PathBuf {
     hub_root
         .join("relay-tokens")
         .join(format!("{session}.token"))
@@ -128,7 +128,7 @@ fn ensure_private_dir(path: &Path) -> anyhow::Result<()> {
 }
 
 /// Mint a fresh 256-bit token for `session`, replacing any earlier one.
-pub(crate) fn mint(hub_root: &Path, session: &str) -> anyhow::Result<String> {
+pub fn mint(hub_root: &Path, session: &str) -> anyhow::Result<String> {
     use rand::RngCore as _;
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
@@ -156,19 +156,19 @@ pub(crate) fn mint(hub_root: &Path, session: &str) -> anyhow::Result<String> {
     Ok(token)
 }
 
-pub(crate) fn read(hub_root: &Path, session: &str) -> Option<String> {
+pub fn read(hub_root: &Path, session: &str) -> Option<String> {
     std::fs::read_to_string(token_path(hub_root, session))
         .ok()
         .map(|token| token.trim().to_owned())
         .filter(|token| !token.is_empty())
 }
 
-pub(crate) fn remove(hub_root: &Path, session: &str) {
+pub fn remove(hub_root: &Path, session: &str) {
     let _ = std::fs::remove_file(token_path(hub_root, session));
 }
 
 /// Constant-time comparison; an empty token never matches.
-pub(crate) fn matches(presented: Option<&str>, expected: &str) -> bool {
+pub fn matches(presented: Option<&str>, expected: &str) -> bool {
     use subtle::ConstantTimeEq as _;
     match presented {
         Some(presented) if !expected.is_empty() && presented.len() == expected.len() => {
@@ -178,10 +178,10 @@ pub(crate) fn matches(presented: Option<&str>, expected: &str) -> bool {
     }
 }
 
-pub(crate) type HandshakeRequest = tokio_tungstenite::tungstenite::handshake::client::Request;
+pub type HandshakeRequest = tokio_tungstenite::tungstenite::handshake::client::Request;
 
 /// The hub's upstream request to a session daemon, carrying the relay token.
-pub(crate) fn upstream_request(port: u16, token: Option<&str>) -> anyhow::Result<HandshakeRequest> {
+pub fn upstream_request(port: u16, token: Option<&str>) -> anyhow::Result<HandshakeRequest> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let mut request = format!("ws://127.0.0.1:{port}").into_client_request()?;
     if let Some(token) = token {
@@ -193,7 +193,7 @@ pub(crate) fn upstream_request(port: u16, token: Option<&str>) -> anyhow::Result
 }
 
 /// The relay token a WebSocket client presented in its handshake, if any.
-pub(crate) fn presented_token<B>(
+pub fn presented_token<B>(
     request: &tokio_tungstenite::tungstenite::http::Request<B>,
 ) -> Option<String> {
     request
@@ -205,7 +205,7 @@ pub(crate) fn presented_token<B>(
 
 /// Authenticate the hub relay at the WebSocket boundary. Anonymous local
 /// viewers remain usable but cannot supply operator provenance.
-pub(crate) async fn accept(
+pub async fn accept(
     stream: tokio::net::TcpStream,
     expected: Option<&str>,
 ) -> Result<(tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>, bool), tokio_tungstenite::tungstenite::Error> {

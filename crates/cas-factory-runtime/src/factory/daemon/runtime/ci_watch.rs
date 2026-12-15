@@ -19,31 +19,31 @@ mod git_wake;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use delivery_wake::{
+pub use delivery_wake::{
     CiCompleted, CiWake, DELIVERY_MERGE_CLOSE_GRACE, DeliveryPrObservation,
     EXTERNAL_CI_COMPLETED_EVENT, collect_ci_wakes, collect_delivery_pr_observations,
     delivery_ci_rearms, local_workflow_defined, parse_ci_completed,
 };
-pub(crate) use git_wake::{
+pub use git_wake::{
     EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_TAG_EXISTS_EVENT, EXTERNAL_WAKE_INTERVAL,
     ExternalGitOutput, ExternalProbeKey, ExternalWakeCondition, ExternalWakeObservation,
     ExternalWakeProbe, external_filter_string, normalize_external_target_branch,
     parse_external_wake_condition, run_external_git_command,
 };
 #[cfg(test)]
-pub(crate) use git_wake::{external_wake_condition_observation, external_wake_condition_satisfied};
+pub use git_wake::{external_wake_condition_observation, external_wake_condition_satisfied};
 
 /// The GitHub Actions polling cadence.  A factory uses at most 60 list calls
 /// per hour; failed runs add one jobs call and one optional log lookup.
-pub(crate) const CI_WATCH_INTERVAL: Duration = Duration::from_secs(60);
+pub const CI_WATCH_INTERVAL: Duration = Duration::from_secs(60);
 /// The watcher's cadence while a `ci_completed` reminder is pending, so a
 /// completed run wakes the supervisor within a minute.
-pub(crate) const CI_WAKE_INTERVAL: Duration = Duration::from_secs(30);
+pub const CI_WAKE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// cas-e369: poll at the faster wake cadence while a `ci_completed` reminder
 /// is pending or a tracked PR sits in the merge queue, so an ejection reaches
 /// the supervisor within 30 s.
-pub(crate) fn ci_watch_interval(ci_wake_pending: bool, tracked_pr_queued: bool) -> Duration {
+pub fn ci_watch_interval(ci_wake_pending: bool, tracked_pr_queued: bool) -> Duration {
     if ci_wake_pending || tracked_pr_queued {
         CI_WAKE_INTERVAL
     } else {
@@ -53,10 +53,10 @@ pub(crate) fn ci_watch_interval(ci_wake_pending: bool, tracked_pr_queued: bool) 
 const GH_CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// One open-PR merge-queue listing per repo per minute, machine-wide.
 const MERGE_QUEUE_PROBE_TTL: Duration = Duration::from_secs(60);
-pub(crate) const REQUIRED_PR_LANE_CHECK: &str = "Scoped Validation (factory/PR)";
+pub const REQUIRED_PR_LANE_CHECK: &str = "Scoped Validation (factory/PR)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CiFailure {
+pub struct CiFailure {
     pub branch: String,
     pub head_sha: String,
     pub run_id: u64,
@@ -79,13 +79,13 @@ struct SuppressedCiRun {
 }
 
 impl CiFailure {
-    pub(crate) fn dedupe_key(&self) -> String {
+    pub fn dedupe_key(&self) -> String {
         format!("ci-red-run:{}:{}", self.branch, self.head_sha)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PrLaneFailure {
+pub struct PrLaneFailure {
     pub task_id: String,
     pub worker: String,
     pub pr_number: u64,
@@ -96,13 +96,13 @@ pub(crate) struct PrLaneFailure {
 }
 
 impl PrLaneFailure {
-    pub(crate) fn dedupe_key(&self) -> String {
+    pub fn dedupe_key(&self) -> String {
         format!("pr-lane-failed:{}:{}", self.pr_number, self.head_sha)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CiWatchError {
+pub enum CiWatchError {
     /// `gh` missing, unauthenticated, rate-limited, or otherwise unavailable.
     /// The daemon logs this only once per process and keeps running.
     Unavailable(String),
@@ -118,7 +118,7 @@ impl std::fmt::Display for CiWatchError {
     }
 }
 
-pub(crate) trait CiTransport {
+pub trait CiTransport {
     fn completed_runs(&self) -> Result<Vec<CiRun>, CiWatchError>;
     /// The run's first job that actually failed (`failure` or `timed_out`),
     /// or `None` when no job did — a run whose jobs were only cancelled is not
@@ -202,7 +202,7 @@ pub(crate) trait CiTransport {
 
 /// cas-503b: a test that passed only on its merge-queue retry.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RetryFlake {
+pub struct RetryFlake {
     pub test: String,
     pub log: String,
     pub run_url: String,
@@ -211,13 +211,13 @@ pub(crate) struct RetryFlake {
 
 /// cas-e369: a failed job and the step inside it that failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FailedJob {
+pub struct FailedJob {
     pub name: String,
     pub step: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct CiRun {
+pub struct CiRun {
     pub id: u64,
     #[serde(default = "first_attempt")]
     pub run_attempt: u64,
@@ -247,7 +247,7 @@ fn first_attempt() -> u64 { 1 }
 /// queued or running, or before the first run exists. Scheduled runs count
 /// only when their workflow is named: they run on the default-branch tip on a
 /// timer, and some sit queued for days.
-pub(crate) fn ci_completed_runs(
+pub fn ci_completed_runs(
     transport: &impl CiTransport,
     condition: &CiCompleted,
 ) -> Result<Option<Vec<CiRun>>, CiWatchError> {
@@ -294,7 +294,7 @@ pub(crate) fn ci_completed_runs(
 
 /// The wake's overall verdict over its completed runs: `success`, `cancelled`
 /// when nothing failed but a run was cancelled (cas-ae6a), else `failure`.
-pub(crate) fn ci_outcome(runs: &[CiRun]) -> &'static str {
+pub fn ci_outcome(runs: &[CiRun]) -> &'static str {
     let passed =
         |run: &CiRun| matches!(run.conclusion.as_deref(), Some("success" | "skipped" | "neutral"));
     let cancelled = |run: &CiRun| run.conclusion.as_deref() == Some("cancelled");
@@ -308,7 +308,7 @@ pub(crate) fn ci_outcome(runs: &[CiRun]) -> &'static str {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AwaitingMergeDelivery {
+pub struct AwaitingMergeDelivery {
     pub task_id: String,
     pub worker: String,
     pub branch: String,
@@ -317,7 +317,7 @@ pub(crate) struct AwaitingMergeDelivery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct DeliveryPullRequest {
+pub struct DeliveryPullRequest {
     pub number: u64,
     #[serde(rename = "headRefName")]
     pub head_branch: String,
@@ -331,12 +331,12 @@ pub(crate) struct DeliveryPullRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct DeliveryMergeCommit {
+pub struct DeliveryMergeCommit {
     pub oid: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct MergeQueuePullRequest {
+pub struct MergeQueuePullRequest {
     #[serde(default)]
     pub url: Option<String>,
     pub number: u64,
@@ -358,24 +358,24 @@ pub(crate) struct MergeQueuePullRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct QueueRemovals {
+pub struct QueueRemovals {
     pub nodes: Vec<QueueRemoval>,
 }
 
 /// GitHub's `RemovedFromMergeQueueEvent`; `reason` is e.g. `checks_timed_out`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct QueueRemoval {
+pub struct QueueRemoval {
     pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct AutoMergeRequest {
+pub struct AutoMergeRequest {
     #[serde(rename = "enabledAt")]
     pub enabled_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct StatusCheckRollup {
+pub struct StatusCheckRollup {
     pub state: String,
 }
 
@@ -392,7 +392,7 @@ impl MergeQueuePullRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MergeQueueEjection {
+pub struct MergeQueueEjection {
     pub task_id: String,
     pub worker: String,
     pub pr_number: u64,
@@ -412,7 +412,7 @@ pub(crate) struct MergeQueueEjection {
 
 /// cas-f2ea: what the merge-group entry ahead of a failed run shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AheadEntry {
+pub enum AheadEntry {
     /// No entry ahead, or it did not fail.
     Clear,
     /// The entry ahead failed in this run.
@@ -454,13 +454,13 @@ fn ahead_entry(transport: &dyn CiTransport, failed: &CiRun, pr_number: u64) -> A
 /// cas-e369: a supervisor-owned PR (an open epic's `epic/` branch) that the
 /// watcher tracks through the merge queue like a parked delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SupervisorPr {
+pub struct SupervisorPr {
     pub task_id: String,
     pub branch: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct MergeQueuePoll {
+pub struct MergeQueuePoll {
     /// Reuse the bounded poll's actual PR records for read-only peer awareness.
     pub observed_prs: Vec<crate::cloud::peers_detail::PeerPr>,
     pub queued_prs: BTreeSet<u64>,
@@ -550,7 +550,7 @@ struct MergeQueuePullRequests {
 
 /// How a `ci_completed` workflow selector resolved against the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WorkflowSelection {
+pub enum WorkflowSelection {
     Resolved(u64),
     Unknown,
     /// Several workflows match and the commit's runs do not single one out:
@@ -561,7 +561,7 @@ pub(crate) enum WorkflowSelection {
 /// Real, bounded `gh` transport.  The watcher intentionally uses the CLI so
 /// it inherits the operator's normal `gh auth`/token setup without persisting
 /// credentials in Cassy.
-pub(crate) struct GhCiTransport {
+pub struct GhCiTransport {
     repo: String,
     cwd: PathBuf,
     gh_binary: PathBuf,
@@ -573,7 +573,7 @@ pub(crate) struct GhCiTransport {
 }
 
 impl GhCiTransport {
-    pub(crate) fn from_project(project: &Path) -> Result<Self, CiWatchError> {
+    pub fn from_project(project: &Path) -> Result<Self, CiWatchError> {
         let gh_binary = crate::github_repo::gh_binary();
         let repo = crate::github_repo::resolve_origin(project, &gh_binary, Duration::from_secs(2))
             .map_err(CiWatchError::Unavailable)?
@@ -591,7 +591,7 @@ impl GhCiTransport {
     /// A display name shared by several workflows (one repository has three
     /// named "CI") binds to the one that ran for `sha`, the workflow its run
     /// reports by that name; otherwise the candidates are returned.
-    pub(crate) fn resolve_workflow(
+    pub fn resolve_workflow(
         &self,
         selector: &str,
         sha: &str,
@@ -779,7 +779,7 @@ impl GhCiTransport {
 
     /// cas-dab7: put a PR back in the merge queue at exactly `head`, as
     /// delivery arms it.
-    pub(crate) fn requeue(&self, pr: u64, head: &str) -> Result<(), CiWatchError> {
+    pub fn requeue(&self, pr: u64, head: &str) -> Result<(), CiWatchError> {
         let args = ["pr", "merge", &pr.to_string(), "--repo", &self.repo, "--auto", "--merge", "--match-head-commit", head];
         self.gh_bytes(&args.map(str::to_string)).map(drop)
     }
@@ -1210,7 +1210,7 @@ fn pending_queue_run(runs: &[CiRun], pr_number: u64) -> Option<u64> {
 }
 
 /// GitHub's annotation on a job stopped by its `timeout-minutes`.
-pub(crate) const JOB_TIMEOUT: &str = "exceeded the maximum execution time";
+pub const JOB_TIMEOUT: &str = "exceeded the maximum execution time";
 
 /// cas-e722: the Rust test and observed run ids in a flake issue body's
 /// `<!-- cas-queue-flake: {json} -->` line (scripts/ci-queue-flakes.py).
@@ -1234,7 +1234,7 @@ fn merge_group_pr_number(branch: &str) -> Option<u64> {
 /// its open PR leaves a previously-observed queue, or when a failed
 /// `merge_group` run proves that ejection after a daemon restart.
 #[cfg(test)]
-pub(crate) fn collect_merge_queue_ejections(
+pub fn collect_merge_queue_ejections(
     transport: &dyn CiTransport,
     deliveries: &[AwaitingMergeDelivery],
     previously_queued: &BTreeSet<u64>,
@@ -1248,7 +1248,7 @@ pub(crate) fn collect_merge_queue_ejections(
 }
 
 #[cfg(test)]
-pub(crate) fn collect_merge_queue_ejections_with_arm_state(
+pub fn collect_merge_queue_ejections_with_arm_state(
     transport: &dyn CiTransport,
     deliveries: &[AwaitingMergeDelivery],
     previously_queued: &BTreeSet<u64>,
@@ -1265,7 +1265,7 @@ pub(crate) fn collect_merge_queue_ejections_with_arm_state(
 }
 
 /// One CI-watch poll's GitHub reads, without persisting anything.
-pub(crate) struct GithubPoll {
+pub struct GithubPoll {
     pub failures: Vec<CiFailure>,
     pub queue_poll: MergeQueuePoll,
     /// Each ejection with its failing job and whether the entry ahead of it
@@ -1284,7 +1284,7 @@ pub(crate) struct GithubPoll {
 
 /// cas-c24e: the daemon's poll and `cas factory ci-watch-dry-run` share this
 /// read, so the dry run spends exactly what one daemon poll spends.
-pub(crate) fn read_github(
+pub fn read_github(
     cas_dir: &Path,
     project: &Path,
     session_name: &str,
@@ -1400,7 +1400,7 @@ pub(crate) fn read_github(
 /// that leaves the queue unmerged wakes the supervisor exactly like a parked
 /// delivery does; it has no worker to instruct.
 // gate[W-44 watchdog]: Merge-queue ejection and repair cycle
-pub(crate) fn collect_tracked_merge_queue_ejections(
+pub fn collect_tracked_merge_queue_ejections(
     transport: &dyn CiTransport,
     deliveries: &[AwaitingMergeDelivery],
     supervisor_prs: &[SupervisorPr],
@@ -1530,7 +1530,7 @@ pub(crate) fn collect_tracked_merge_queue_ejections(
 /// stable check identity. Matching the current PR head prevents a stale red
 /// run from waking a worker after a corrective push.
 // gate[W-43 watchdog]: PR-lane failure (pr_lane_failed)
-pub(crate) fn collect_pr_lane_failures(
+pub fn collect_pr_lane_failures(
     transport: &dyn CiTransport,
     deliveries: &[AwaitingMergeDelivery],
     pulls: &[MergeQueuePullRequest],
@@ -1595,7 +1595,7 @@ fn is_branch_ci_verdict(run: &CiRun) -> bool {
 /// deliberately do this before looking up failed jobs/logs so a historical
 /// backlog is both silent and cheap to scan.
 // gate[W-42 watchdog]: CI red-run watcher
-pub(crate) fn collect_failures(
+pub fn collect_failures(
     transport: &dyn CiTransport,
     watched_branches: &BTreeSet<String>,
 ) -> Result<Vec<CiFailure>, CiWatchError> {
@@ -1669,7 +1669,7 @@ pub(crate) fn collect_failures(
 
 /// cas-6c13: name, for each red factory-lane run, a non-factory branch that
 /// already contains its commit (`git branch -a --contains`). Read-only Git.
-pub(crate) fn mark_merged_failures(project: &Path, mut failures: Vec<CiFailure>) -> Vec<CiFailure> {
+pub fn mark_merged_failures(project: &Path, mut failures: Vec<CiFailure>) -> Vec<CiFailure> {
     for failure in failures
         .iter_mut()
         .filter(|f| f.branch.starts_with("factory/"))
@@ -1696,13 +1696,13 @@ pub(crate) fn mark_merged_failures(project: &Path, mut failures: Vec<CiFailure>)
 
 /// Extract the common Rust/nextest failure shape without treating log parsing
 /// as authoritative.  Missing or unfamiliar logs simply omit the test name.
-pub(crate) fn first_failing_test(log: &str) -> Option<String> {
+pub fn first_failing_test(log: &str) -> Option<String> {
     failing_tests(log).next()
 }
 
 /// Every failing test in log order, each once (cas-25ce). cas-503b: a test
 /// that passed on its retry printed its first failure too; it is not one.
-pub(crate) fn failing_tests(log: &str) -> impl Iterator<Item = String> + '_ {
+pub fn failing_tests(log: &str) -> impl Iterator<Item = String> + '_ {
     let flaky: std::collections::HashSet<String> = log.lines()
         .filter_map(|line| passed_on_retry(&log_text(line)))
         .collect();
@@ -1742,7 +1742,7 @@ fn passed_on_retry(text: &str) -> Option<String> {
 /// cas-d5f6: a `gh run view --log-failed` line is `job<TAB>step<TAB>timestamp
 /// text`, with colour codes as ESC bytes or gh's caret form `^[[31;1m`.
 /// Return the text alone.
-pub(crate) fn log_text(line: &str) -> String {
+pub fn log_text(line: &str) -> String {
     let mut text = line;
     let mut columns = line.splitn(3, '\t');
     if let (Some(_), Some(_), Some(rest)) = (columns.next(), columns.next(), columns.next()) {
@@ -1772,7 +1772,7 @@ pub(crate) fn log_text(line: &str) -> String {
     out
 }
 
-pub(crate) fn relay_body(failure: &CiFailure) -> String {
+pub fn relay_body(failure: &CiFailure) -> String {
     let test = failure
         .failing_test
         .as_deref()
@@ -1813,7 +1813,7 @@ pub(crate) fn relay_body(failure: &CiFailure) -> String {
 
 /// Durable prompt handoff.  The stable key makes repeated polls and daemon
 /// restarts silent for the same `(branch, head_sha)` red run.
-pub(crate) fn emit_failure(
+pub fn emit_failure(
     queue: &dyn PromptQueueStore,
     factory_session: &str,
     failure: &CiFailure,

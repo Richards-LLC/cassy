@@ -893,7 +893,7 @@ fn commander_envelopes_ignore_inline_and_quoted_markers() {
 fn grok_native_reply_reaches_commander_cas_44f0() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let edge: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/grok-commander-edge-updates.jsonl"))
+        "/../../cas-cli/tests/fixtures/grok-commander-edge-updates.jsonl"))
         .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let mut failures = Vec::new();
     for case in ["terminal", "commander", "synthetic", "image", "cancelled", "error"] {
@@ -911,7 +911,7 @@ fn grok_native_reply_reaches_commander_cas_44f0() {
                 device_label: "phone".into(), scopes: vec!["message:send".into()], verified: true },
         ).unwrap().id());
         let mut records: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/grok-commander-updates.jsonl"))
+            "/../../cas-cli/tests/fixtures/grok-commander-updates.jsonl"))
             .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let base = records[0]["timestamp"].clone();
         if case == "synthetic" {
@@ -1739,7 +1739,7 @@ fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     let now = Utc::now() + chrono::Duration::seconds(1);
     let converse = |conversation: &str, prompt_id: i64| {
         let rows: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/agy-commander-transcript.jsonl"))
+            "/../../cas-cli/tests/fixtures/agy-commander-transcript.jsonl"))
             .replace("#6274 ", &format!("#{prompt_id} "))
             .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let created = |row: &Value| DateTime::parse_from_rfc3339(row["created_at"].as_str().unwrap()).unwrap();

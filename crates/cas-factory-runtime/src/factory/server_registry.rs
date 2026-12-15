@@ -60,7 +60,7 @@ const STOP_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
 /// resolve through [`liveness`] before acting on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ServerState {
+pub enum ServerState {
     /// Started and believed alive.
     Running,
     /// Deliberately stopped through [`stop`].
@@ -78,7 +78,7 @@ impl ServerState {
 
 /// Live verdict on a record's pid, resolved against `/proc` right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServerLiveness {
+pub enum ServerLiveness {
     /// The original process is still running.
     Live,
     /// The process is gone (or a zombie awaiting reaping).
@@ -93,7 +93,7 @@ pub(crate) enum ServerLiveness {
 
 /// A registered server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RegisteredServer {
+pub struct RegisteredServer {
     /// Stable registry id (`srv-<hex>`); the handle `server_stop` takes.
     pub id: String,
     /// Operator-facing label, unique-ish but not authoritative.
@@ -159,7 +159,7 @@ pub(crate) struct RegisteredServer {
 
 /// What the caller asked [`start`] for.
 #[derive(Debug, Clone)]
-pub(crate) struct ServerSpec {
+pub struct ServerSpec {
     pub name: String,
     pub command: String,
     pub cwd: PathBuf,
@@ -173,7 +173,7 @@ pub(crate) struct ServerSpec {
 
 /// Result of [`stop`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StopOutcome {
+pub enum StopOutcome {
     /// Signalled and observed to die.
     Stopped { pid: u32, ports: Vec<u16> },
     /// Already gone; the record was reconciled to `Dead`.
@@ -223,7 +223,7 @@ fn generate_id(name: &str, pid: u32) -> String {
     format!("srv-{stem}-{pid}-{unique:08x}")
 }
 
-pub(crate) fn write_record(cas_root: &Path, record: &RegisteredServer) -> io::Result<()> {
+pub fn write_record(cas_root: &Path, record: &RegisteredServer) -> io::Result<()> {
     let dir = registry_dir(cas_root);
     fs::create_dir_all(&dir)?;
     let json = serde_json::to_string_pretty(record)
@@ -234,7 +234,7 @@ pub(crate) fn write_record(cas_root: &Path, record: &RegisteredServer) -> io::Re
 /// Every record, newest first. Unreadable/corrupt files are skipped rather
 /// than failing the whole listing — one bad file must not blind a supervisor
 /// to the rest.
-pub(crate) fn list(cas_root: &Path) -> io::Result<Vec<RegisteredServer>> {
+pub fn list(cas_root: &Path) -> io::Result<Vec<RegisteredServer>> {
     let dir = registry_dir(cas_root);
     if !dir.exists() {
         return Ok(Vec::new());
@@ -261,7 +261,7 @@ pub(crate) fn list(cas_root: &Path) -> io::Result<Vec<RegisteredServer>> {
     Ok(records)
 }
 
-pub(crate) fn ensure_worktree_unused_by_shared_servers(
+pub fn ensure_worktree_unused_by_shared_servers(
     cas_root: &Path,
     worktree: &Path,
 ) -> io::Result<()> {
@@ -302,7 +302,7 @@ pub(crate) fn ensure_worktree_unused_by_shared_servers(
 /// it one way only: a pid that is gone (or reused by another process) becomes
 /// `Dead`. A record that already reached a terminal state is never revisited,
 /// so a recycled pid can never resurrect it.
-pub(crate) fn refresh(cas_root: &Path) -> io::Result<Vec<RegisteredServer>> {
+pub fn refresh(cas_root: &Path) -> io::Result<Vec<RegisteredServer>> {
     let mut records = list(cas_root)?;
     for record in &mut records {
         if record.state.is_terminal() {
@@ -324,7 +324,7 @@ pub(crate) fn refresh(cas_root: &Path) -> io::Result<Vec<RegisteredServer>> {
 }
 
 /// Resolve a registry id, or an exact name, to a record. Ids win over names.
-pub(crate) fn find(cas_root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>> {
+pub fn find(cas_root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>> {
     let records = list(cas_root)?;
     Ok(records
         .iter()
@@ -334,7 +334,7 @@ pub(crate) fn find(cas_root: &Path, handle: &str) -> io::Result<Option<Registere
 }
 
 /// Is the recorded process still the process we started?
-pub(crate) fn liveness(record: &RegisteredServer) -> ServerLiveness {
+pub fn liveness(record: &RegisteredServer) -> ServerLiveness {
     let Some(expected) = record.pid_starttime else {
         return if process_liveness::pid_alive(record.pid) {
             ServerLiveness::Unverifiable
@@ -386,7 +386,7 @@ fn is_zombie(_pid: u32) -> bool {
 /// TCP ports this server is listening on right now, as observed through
 /// `/proc`. Empty when nothing is bound, the process is gone, or the host
 /// does not expose the information.
-pub(crate) fn listening_ports(record: &RegisteredServer) -> Vec<u16> {
+pub fn listening_ports(record: &RegisteredServer) -> Vec<u16> {
     super::cgroup::listening_ports_for_pid_public(record.pid)
 }
 
@@ -399,7 +399,7 @@ pub(crate) fn listening_ports(record: &RegisteredServer) -> Vec<u16> {
 ///
 /// stdout/stderr go to a log file, never to the caller's: the MCP server
 /// speaks protocol over stdio, and a dev server's banner would corrupt it.
-pub(crate) fn start(cas_root: &Path, spec: &ServerSpec) -> io::Result<RegisteredServer> {
+pub fn start(cas_root: &Path, spec: &ServerSpec) -> io::Result<RegisteredServer> {
     let scope_ops = super::cgroup::SystemScopeOps;
     start_with_scope_ops(cas_root, spec, &scope_ops)
 }
@@ -718,7 +718,7 @@ fn read_published_pid(pid_file: &Path) -> io::Result<u32> {
 /// `pnpm start:dev -> nest --watch -> node` to receive the same signal. The
 /// original process tree is also fingerprinted and checked after escalation,
 /// because a child can deliberately call `setsid` and leave the group.
-pub(crate) fn stop(cas_root: &Path, record: &RegisteredServer) -> io::Result<StopOutcome> {
+pub fn stop(cas_root: &Path, record: &RegisteredServer) -> io::Result<StopOutcome> {
     let scope_ops = super::cgroup::SystemScopeOps;
     stop_with_scope_ops(cas_root, record, &scope_ops)
 }
@@ -893,7 +893,7 @@ impl ProcessDetails {
 /// Return the currently live descendants of a registered server. The count is
 /// deliberately ancestry-based rather than just a process-group count: a
 /// watcher that calls `setsid` is still a descendant and must be visible.
-pub(crate) fn live_descendant_count(record: &RegisteredServer) -> usize {
+pub fn live_descendant_count(record: &RegisteredServer) -> usize {
     descendants_from_snapshot(record.pid, &process_snapshot())
         .into_iter()
         .filter(ProcessDetails::is_live)
@@ -1116,7 +1116,7 @@ fn process_identity_live(process: ProcessIdentity) -> bool {
 
 /// Kill an unregistered orphan and its captured descendants without signalling
 /// a process group it may share with a live worker. Revalidate every identity.
-pub(crate) fn kill_process_tree_fingerprinted(
+pub fn kill_process_tree_fingerprinted(
     pid: u32,
     expected_starttime: Option<u64>,
 ) -> io::Result<bool> {
@@ -1308,13 +1308,13 @@ fn process_group_of(_pid: u32) -> Option<u32> {
 /// point at the worker's group; those remain pid-only to protect the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(any(test, not(target_os = "linux")))]
-pub(crate) enum SignalTarget {
+pub enum SignalTarget {
     Pid(u32),
     ProcessGroup(u32),
 }
 
 #[cfg(any(test, not(target_os = "linux")))]
-pub(crate) fn signal_target(record: &RegisteredServer) -> SignalTarget {
+pub fn signal_target(record: &RegisteredServer) -> SignalTarget {
     match record.pgid {
         Some(pgid) if Some(pgid) != process_group_of(std::process::id()) => {
             SignalTarget::ProcessGroup(pgid)
@@ -1335,7 +1335,7 @@ const HISTORY_RETENTION_HOURS: i64 = 24;
 /// Only ever terminal ones: an entry still claiming `Running` is never pruned,
 /// however old, because forgetting a live server is exactly the ambient-orphan
 /// state this registry exists to end.
-pub(crate) fn prune_history(cas_root: &Path, records: &[RegisteredServer]) -> io::Result<usize> {
+pub fn prune_history(cas_root: &Path, records: &[RegisteredServer]) -> io::Result<usize> {
     let cutoff = Utc::now() - chrono::Duration::hours(HISTORY_RETENTION_HOURS);
     let mut pruned = 0;
     for record in records {
@@ -1352,7 +1352,7 @@ pub(crate) fn prune_history(cas_root: &Path, records: &[RegisteredServer]) -> io
 }
 
 /// Drop a terminal record from the registry (history pruning).
-pub(crate) fn forget(cas_root: &Path, id: &str) -> io::Result<()> {
+pub fn forget(cas_root: &Path, id: &str) -> io::Result<()> {
     match fs::remove_file(record_path(cas_root, id)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

@@ -22,40 +22,40 @@ use crate::factory::daemon::FactoryDaemon;
 /// Everything the direct delivery path needs after its inject to record
 /// what happened (the same state `deliver_queue_selection` held inline).
 #[derive(Debug, Clone)]
-pub(crate) struct DirectDelivery {
-    pub(crate) message_batch: Vec<(cas_store::QueuedPrompt,u64)>,
-    pub(crate) message_senders: Vec<String>,
-    pub(crate) queued: cas_store::QueuedPrompt,
+pub struct DirectDelivery {
+    pub message_batch: Vec<(cas_store::QueuedPrompt,u64)>,
+    pub message_senders: Vec<String>,
+    pub queued: cas_store::QueuedPrompt,
     /// The pane the row was delivered to (`supervisor` is name-normalised).
-    pub(crate) pane_target: String,
+    pub pane_target: String,
     /// The in-flight generation `QueueJobs::admit` gave the inject.
-    pub(crate) generation: u64,
-    pub(crate) wake_deferred: bool,
-    pub(crate) prior_copy_unread: bool,
-    pub(crate) nudge_only: bool,
+    pub generation: u64,
+    pub wake_deferred: bool,
+    pub prior_copy_unread: bool,
+    pub nudge_only: bool,
     /// Charge cadence only after this attempt reports a non-composer outcome.
-    pub(crate) renudge_granted: bool,
-    pub(crate) urgent_wake_probe_opened: bool,
+    pub renudge_granted: bool,
+    pub urgent_wake_probe_opened: bool,
     /// Wall-clock floor for the normal-delivery watchdog (cas-ac97).
-    pub(crate) delivery_started_at_utc: chrono::DateTime<chrono::Utc>,
+    pub delivery_started_at_utc: chrono::DateTime<chrono::Utc>,
 }
 
 /// An all-workers broadcast whose urgent members are still settling.
 #[derive(Debug, Clone)]
-pub(crate) struct BroadcastTally {
-    pub(crate) queued: cas_store::QueuedPrompt,
-    pub(crate) attempted: u32,
-    pub(crate) succeeded: u32,
-    pub(crate) failed: u32,
+pub struct BroadcastTally {
+    pub queued: cas_store::QueuedPrompt,
+    pub attempted: u32,
+    pub succeeded: u32,
+    pub failed: u32,
     /// cas-99b5: members held for an in-flight tool call; the row stays open.
-    pub(crate) held: u32,
-    pub(crate) notes: Vec<String>,
+    pub held: u32,
+    pub notes: Vec<String>,
     /// Members whose inject has not reported yet.
-    pub(crate) pending: usize,
+    pub pending: usize,
 }
 
 impl BroadcastTally {
-    pub(crate) fn new(queued: cas_store::QueuedPrompt, attempted: u32) -> Self {
+    pub fn new(queued: cas_store::QueuedPrompt, attempted: u32) -> Self {
         Self {
             queued,
             attempted,
@@ -70,7 +70,7 @@ impl BroadcastTally {
 
 /// Who owns a started urgent inject.
 #[derive(Debug)]
-pub(crate) enum UrgentInject {
+pub enum UrgentInject {
     /// Normal body-bearing PTY row awaiting payload AND submit receipts.
     NormalRow {
         delivery: Box<DirectDelivery>,
@@ -99,18 +99,18 @@ pub(crate) enum UrgentInject {
 
 /// The daemon's started urgent injects and settling broadcasts.
 #[derive(Debug, Default)]
-pub(crate) struct UrgentInjects {
-    pub(crate) owners: HashMap<cas_mux::InjectTicket, UrgentInject>,
-    pub(crate) broadcasts: HashMap<i64, BroadcastTally>,
+pub struct UrgentInjects {
+    pub owners: HashMap<cas_mux::InjectTicket, UrgentInject>,
+    pub broadcasts: HashMap<i64, BroadcastTally>,
     /// Operator urgent injects waiting for their pane's settling inject
     /// (review M4): pane, payload, settle. Started in order.
-    pub(crate) operator_backlog: VecDeque<(String, String, std::time::Duration)>,
+    pub operator_backlog: VecDeque<(String, String, std::time::Duration)>,
 }
 
 impl UrgentInjects {
     /// Whether an urgent inject for queue row `row` is still settling. Such
     /// a row is not delivered again until its outcome is applied.
-    pub(crate) fn holds_row(&self, row: i64) -> bool {
+    pub fn holds_row(&self, row: i64) -> bool {
         self.broadcasts.contains_key(&row)
             || self.owners.values().any(|owner| match owner {
                 UrgentInject::Row { delivery, .. } | UrgentInject::NormalRow { delivery, .. } => {
@@ -127,7 +127,7 @@ impl FactoryDaemon {
     /// Advance every settling urgent inject and apply the outcomes that came
     /// in. Called once per loop pass and at the top of each prompt-queue
     /// pass; never waits.
-    pub(crate) async fn advance_urgent_injects(&mut self) {
+    pub async fn advance_urgent_injects(&mut self) {
         self.advance_urgent_injects_with_ports(std::time::Instant::now(), |write| {
             super::store_worker::submit_write("blocked PTY write notice", write);
         })
@@ -327,7 +327,7 @@ impl FactoryDaemon {
     /// a previous daemon of this session took but never handed off (review
     /// M2, spec §4.5 rule 5), before this daemon claims anything. Runs once,
     /// before the loop thread becomes a lane.
-    pub(crate) fn release_orphaned_claims_at_start(&mut self) {
+    pub fn release_orphaned_claims_at_start(&mut self) {
         let queue = match self.queue_jobs.store(self.app.cas_dir()) {
             Ok(queue) => queue,
             Err(error) => {
@@ -351,7 +351,7 @@ impl FactoryDaemon {
     /// the turn break now, the payload after the settle. Raw semantics, as
     /// before: no composer preservation. One that arrives while another
     /// urgent inject settles on the pane waits for it (review M4).
-    pub(crate) async fn begin_operator_urgent_inject(
+    pub async fn begin_operator_urgent_inject(
         &mut self,
         pane: &str,
         payload: &str,

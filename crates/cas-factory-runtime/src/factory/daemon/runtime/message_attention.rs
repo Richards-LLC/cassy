@@ -5,7 +5,7 @@ use super::*;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MessageAttention {
+pub enum MessageAttention {
     Needed,
     Satisfied,
     /// A transcript correlated the durable id and full body; persist on Write.
@@ -24,16 +24,16 @@ fn close_instruction_tasks(prompt: &str) -> Vec<String> {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct AttentionInputs {
-    pub(crate) cas_dir: std::path::PathBuf,
-    pub(crate) session_name: String,
+pub struct AttentionInputs {
+    pub cas_dir: std::path::PathBuf,
+    pub session_name: String,
     project_path: std::path::PathBuf,
     dead_workers: HashSet<String>,
     workers: Vec<String>,
     replacement_workers: HashSet<String>,
 }
 impl AttentionInputs {
-    pub(crate) fn from_daemon(daemon: &FactoryDaemon) -> Self {
+    pub fn from_daemon(daemon: &FactoryDaemon) -> Self {
         Self {
             cas_dir: daemon.app.cas_dir().to_path_buf(),
             session_name: daemon.session_name.clone(),
@@ -45,7 +45,7 @@ impl AttentionInputs {
     }
     /// Snapshot stores once and resolve each recipient transcript once per scan.
     /// All action evidence is bound to the row. Never fetch on the loop.
-    pub(crate) fn decisions(
+    pub fn decisions(
         &self,
         queue: &dyn cas_store::PromptQueueStore,
         rows: &[cas_store::QueuedPrompt],

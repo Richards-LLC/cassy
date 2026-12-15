@@ -36,19 +36,19 @@
 use std::time::{Duration, Instant};
 
 /// How long output from the pane that just took input counts as its echo.
-pub(crate) const ECHO_WINDOW: Duration = Duration::from_millis(250);
+pub const ECHO_WINDOW: Duration = Duration::from_millis(250);
 /// Layout frames are coalesced to at most one per this interval.
-pub(crate) const LAYOUT_COALESCE: Duration = Duration::from_millis(16);
+pub const LAYOUT_COALESCE: Duration = Duration::from_millis(16);
 /// Animation frames (a spinner) are drawn at most this often (10 frames/s).
-pub(crate) const ANIMATION_INTERVAL: Duration = Duration::from_millis(100);
+pub const ANIMATION_INTERVAL: Duration = Duration::from_millis(100);
 /// `[factory] render_max_fps` default.
-pub(crate) const DEFAULT_RENDER_MAX_FPS: u32 = 15;
+pub const DEFAULT_RENDER_MAX_FPS: u32 = 15;
 /// `[factory] render_unfocused_fps` default.
-pub(crate) const DEFAULT_RENDER_UNFOCUSED_FPS: u32 = 5;
+pub const DEFAULT_RENDER_UNFOCUSED_FPS: u32 = 5;
 
 /// How a pane that produced output is shown right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PaneView {
+pub enum PaneView {
     Focused,
     Unfocused,
     Hidden,
@@ -56,7 +56,7 @@ pub(crate) enum PaneView {
 
 /// Why a frame was drawn: the highest-priority cause pending at that time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum FrameCause {
+pub enum FrameCause {
     Input,
     Layout,
     Animation,
@@ -66,7 +66,7 @@ pub(crate) enum FrameCause {
 
 impl FrameCause {
     /// The `loop.json` key for frames of this cause.
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             FrameCause::Input => "input",
             FrameCause::Layout => "layout",
@@ -79,18 +79,18 @@ impl FrameCause {
 
 /// A frame the scheduler wants drawn now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Frame {
-    pub(crate) cause: FrameCause,
+pub struct Frame {
+    pub cause: FrameCause,
     /// Other pending causes this frame also carries.
-    pub(crate) coalesced: u32,
+    pub coalesced: u32,
 }
 
 /// Output frame caps, from `[factory] render_max_fps` and
 /// `render_unfocused_fps`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RenderCaps {
-    pub(crate) max_fps: u32,
-    pub(crate) unfocused_fps: u32,
+pub struct RenderCaps {
+    pub max_fps: u32,
+    pub unfocused_fps: u32,
 }
 
 impl Default for RenderCaps {
@@ -105,7 +105,7 @@ impl Default for RenderCaps {
 impl RenderCaps {
     /// `cas config set` refuses values outside 1..=120; a hand-edited 0 is
     /// read as 1 frame/s, with a warning.
-    pub(crate) fn from_config(config: &crate::config::Config) -> Self {
+    pub fn from_config(config: &crate::config::Config) -> Self {
         let factory = config.factory();
         let clamp = |key: &str, fps: u32| {
             if fps == 0 {
@@ -126,7 +126,7 @@ impl RenderCaps {
 
 /// Decides, pass by pass, whether to draw a frame.
 #[derive(Debug)]
-pub(crate) struct RenderScheduler {
+pub struct RenderScheduler {
     focused_interval: Duration,
     unfocused_interval: Duration,
     input: bool,
@@ -141,7 +141,7 @@ pub(crate) struct RenderScheduler {
 }
 
 impl RenderScheduler {
-    pub(crate) fn new(caps: RenderCaps) -> Self {
+    pub fn new(caps: RenderCaps) -> Self {
         Self {
             focused_interval: RenderCaps::interval(caps.max_fps),
             unfocused_interval: RenderCaps::interval(caps.unfocused_fps),
@@ -158,7 +158,7 @@ impl RenderScheduler {
     }
 
     /// Operator input arrived this pass, for `pane` when it went to one.
-    pub(crate) fn note_input(&mut self, pane: Option<&str>, now: Instant) {
+    pub fn note_input(&mut self, pane: Option<&str>, now: Instant) {
         self.input = true;
         if let Some(pane) = pane {
             self.last_input = Some((pane.to_string(), now));
@@ -166,18 +166,18 @@ impl RenderScheduler {
     }
 
     /// Something other than pane output changed what the TUI shows.
-    pub(crate) fn note_layout(&mut self) {
+    pub fn note_layout(&mut self) {
         self.layout = true;
     }
 
     /// Something on screen animates (the spawn spinner, a loading dialog):
     /// drawn at most every [`ANIMATION_INTERVAL`].
-    pub(crate) fn note_animation(&mut self) {
+    pub fn note_animation(&mut self) {
         self.animation = true;
     }
 
     /// `pane` produced output this pass.
-    pub(crate) fn note_output(&mut self, pane: &str, view: PaneView, now: Instant) {
+    pub fn note_output(&mut self, pane: &str, view: PaneView, now: Instant) {
         if view == PaneView::Hidden {
             return;
         }
@@ -202,7 +202,7 @@ impl RenderScheduler {
 
     /// The frame to draw now, if one is due. Taking it clears every pending
     /// cause, since one frame renders them all.
-    pub(crate) fn take_frame(&mut self, now: Instant) -> Option<Frame> {
+    pub fn take_frame(&mut self, now: Instant) -> Option<Frame> {
         let due = |last: Option<Instant>, interval: Duration| {
             last.is_none_or(|last| now.saturating_duration_since(last) >= interval)
         };

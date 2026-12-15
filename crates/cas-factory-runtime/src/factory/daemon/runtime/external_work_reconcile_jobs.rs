@@ -26,7 +26,7 @@ fn renew_check_due(now_ms: i64) -> bool {
 }
 
 // gate[W-67 watchdog]: External-work reconcile against Cloud and Violet
-pub(crate) fn reconcile_due(cas_dir: &Path, supervisor_name: &str) -> Result<usize, String> {
+pub fn reconcile_due(cas_dir: &Path, supervisor_name: &str) -> Result<usize, String> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let journal = SqliteRequestJournal::open(cas_dir).map_err(|error| error.to_string())?;
     let reconcile = journal.has_due(now_ms).map_err(|error| error.to_string())?;
@@ -92,7 +92,7 @@ impl VioletThreadResolver for NoViolet {
     }
 }
 
-pub(crate) fn reconcile_service_due(
+pub fn reconcile_service_due(
     service: &ExternalWorkService,
     now_ms: i64,
 ) -> Result<usize, String> {

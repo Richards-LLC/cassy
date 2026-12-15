@@ -28,7 +28,7 @@ use std::sync::Mutex;
 
 /// A process reaped by containment teardown, described for the operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ReapedProcess {
+pub struct ReapedProcess {
     pub pid: u32,
     pub comm: String,
     /// TCP ports this process was listening on, when determinable. This is the
@@ -42,7 +42,7 @@ pub(crate) struct ReapedProcess {
 /// model containment without ever moving or killing a process in the test
 /// runner's own session. Production callers use [`SystemScopeOps`]; tests use
 /// [`FakeScopeOps`].
-pub(crate) trait ScopeOps {
+pub trait ScopeOps {
     /// Whether `kill_scope` actually terminates every member of the scope.
     /// Test doubles report `false` so callers continue through their
     /// fingerprinted process fallback after recording a synthetic reap.
@@ -70,7 +70,7 @@ pub(crate) trait ScopeOps {
 
 /// The real cgroup implementation used outside tests.
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct SystemScopeOps;
+pub struct SystemScopeOps;
 
 impl ScopeOps for SystemScopeOps {
     fn create_scope(&self, factory_session: &str, worker_name: &str) -> Option<PathBuf> {
@@ -118,7 +118,7 @@ impl ScopeOps for SystemScopeOps {
 /// changes the current process's session.
 #[cfg(test)]
 #[derive(Debug)]
-pub(crate) struct FakeScopeOps {
+pub struct FakeScopeOps {
     root: tempfile::TempDir,
     scopes: Mutex<HashMap<PathBuf, Vec<ReapedProcess>>>,
 }
@@ -145,7 +145,7 @@ impl FakeScopeOps {
         Some(dir)
     }
 
-    pub(crate) fn scope_members(&self, dir: &Path) -> Vec<ReapedProcess> {
+    pub fn scope_members(&self, dir: &Path) -> Vec<ReapedProcess> {
         self.scopes
             .lock()
             .ok()
@@ -317,7 +317,7 @@ fn prefixed_scope_name(kind: &str, factory_session: &str, name: &str) -> String 
 }
 
 /// Human-readable teardown summary: what died, and what it was holding.
-pub(crate) fn describe_reaped(reaped: &[ReapedProcess]) -> String {
+pub fn describe_reaped(reaped: &[ReapedProcess]) -> String {
     if reaped.is_empty() {
         return "no surviving processes".to_string();
     }
@@ -462,7 +462,7 @@ fn writable_parent() -> Option<PathBuf> {
 ///
 /// `None` means the host has no usable cgroup v2 delegation; the caller keeps
 /// PGID containment and logs the downgrade once per worker.
-pub(crate) fn create_scope(factory_session: &str, worker_name: &str) -> Option<PathBuf> {
+pub fn create_scope(factory_session: &str, worker_name: &str) -> Option<PathBuf> {
     create_named_scope(scope_name(factory_session, worker_name), worker_name)
 }
 
@@ -472,7 +472,7 @@ pub(crate) fn create_scope(factory_session: &str, worker_name: &str) -> Option<P
 /// teardown kills its own scope's entire subtree, so a server nested under it
 /// would die with the worker no matter what the registry says. This is the
 /// placement that makes "registered-shared servers survive teardown" true.
-pub(crate) fn create_server_scope(factory_session: &str, server_name: &str) -> Option<PathBuf> {
+pub fn create_server_scope(factory_session: &str, server_name: &str) -> Option<PathBuf> {
     create_named_scope(
         prefixed_scope_name("cas-server", factory_session, server_name),
         server_name,
@@ -480,14 +480,14 @@ pub(crate) fn create_server_scope(factory_session: &str, server_name: &str) -> O
 }
 
 /// A detached daemon must not remain in a cgroup that a hub restart drains.
-pub(crate) fn outside_current_scope(dir: &Path) -> bool {
+pub fn outside_current_scope(dir: &Path) -> bool {
     own_cgroup_dir().is_some_and(|own| !dir.starts_with(own))
 }
 
 /// Place a detached, shared workload in a sibling scope before it forks or
 /// execs the real workload. The caller must establish a launch barrier first;
 /// cgroup membership is inherited by every later descendant.
-pub(crate) fn join_shared_scope(
+pub fn join_shared_scope(
     factory_session: &str,
     workload_name: &str,
     pid: u32,
@@ -515,7 +515,7 @@ pub(crate) fn join_shared_scope(
 /// Unlike a shared server, this scope is deliberately nested below the
 /// worker's current scope. Explicit `server_stop` can kill just this subtree,
 /// while worker teardown still kills it as part of the worker subtree.
-pub(crate) fn create_private_server_scope(
+pub fn create_private_server_scope(
     factory_session: &str,
     server_name: &str,
 ) -> Option<PathBuf> {
@@ -553,7 +553,7 @@ fn create_named_scope_in(parent: &Path, scope: String, label: &str) -> Option<Pa
 
 /// Move a process (and therefore every descendant it later forks) into the
 /// worker's cgroup.
-pub(crate) fn add_pid(dir: &Path, pid: u32) -> io::Result<()> {
+pub fn add_pid(dir: &Path, pid: u32) -> io::Result<()> {
     std::fs::write(dir.join("cgroup.procs"), format!("{pid}\n"))
 }
 
@@ -606,7 +606,7 @@ fn listening_ports_by_inode() -> HashMap<u64, u16> {
 /// The registry needs the same `/proc` answer teardown reports, so
 /// `server_list` says "listening on 5173" from observation rather than from
 /// what the caller claimed at registration time.
-pub(crate) fn listening_ports_for_pid_public(pid: u32) -> Vec<u16> {
+pub fn listening_ports_for_pid_public(pid: u32) -> Vec<u16> {
     listening_ports_for_pid(pid, &listening_ports_by_inode())
 }
 
@@ -632,7 +632,7 @@ fn listening_ports_for_pid(pid: u32, listening: &HashMap<u64, u16>) -> Vec<u16> 
 ///
 /// Prefers `cgroup.kill` (kernel 5.14+), which terminates the whole subtree
 /// atomically — no fork races. Falls back to SIGKILL per pid.
-pub(crate) fn kill_scope(dir: &Path) -> io::Result<Vec<ReapedProcess>> {
+pub fn kill_scope(dir: &Path) -> io::Result<Vec<ReapedProcess>> {
     kill_scope_with_own(dir, own_cgroup_dir().as_deref())
 }
 
@@ -689,7 +689,7 @@ fn kill_scope_with_own(dir: &Path, own: Option<&Path>) -> io::Result<Vec<ReapedP
 }
 
 /// Remove the (expected-empty) scope directory once its processes are gone.
-pub(crate) fn remove_scope(dir: &Path) {
+pub fn remove_scope(dir: &Path) {
     if !dir.exists() {
         return;
     }

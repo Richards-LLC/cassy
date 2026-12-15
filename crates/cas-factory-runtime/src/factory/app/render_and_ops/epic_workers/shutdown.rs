@@ -45,19 +45,19 @@ pub struct CrashCleanupOutcome {
     pub worktree: Option<crate::worktree::WorktreeResult<RemoveOutcome>>,
 }
 
-pub(crate) const WORKER_CLEANUP_WARN_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+pub const WORKER_CLEANUP_WARN_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
-pub(crate) struct WorkerCleanupJob {
-    pub(crate) worker: String,
-    pub(crate) occurrence: String,
-    pub(crate) started: Instant,
-    pub(crate) warned: bool,
-    pub(crate) handle: std::thread::JoinHandle<CrashCleanupOutcome>,
-    pub(crate) recovery_path: Option<PathBuf>,
+pub struct WorkerCleanupJob {
+    pub worker: String,
+    pub occurrence: String,
+    pub started: Instant,
+    pub warned: bool,
+    pub handle: std::thread::JoinHandle<CrashCleanupOutcome>,
+    pub recovery_path: Option<PathBuf>,
 }
 
 impl WorkerCleanupJob {
-    pub(crate) fn new(worker: String, handle: std::thread::JoinHandle<CrashCleanupOutcome>) -> Self {
+    pub fn new(worker: String, handle: std::thread::JoinHandle<CrashCleanupOutcome>) -> Self {
         Self { worker, occurrence: uuid::Uuid::new_v4().to_string(), started: Instant::now(), warned: false, handle, recovery_path: None }
     }
 }
@@ -229,7 +229,7 @@ pub(super) fn worker_has_open_tasks(cas_dir: &std::path::Path, agent_id: &str) -
 /// basis of the single receipt the supervisor gets instead of one death alarm
 /// per worker (spec-6194 P2.6).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct ShutdownReport {
+pub struct ShutdownReport {
     /// Workers stopped, each with the task ids its shutdown parked.
     pub stopped: Vec<(String, Vec<String>)>,
     /// Workers that could not be stopped, each with the reason.
@@ -248,7 +248,7 @@ fn shutdown_scope(count: Option<usize>, names: &[String]) -> &'static str {
 
 impl FactoryApp {
     #[cfg(test)]
-    pub(crate) fn stage_dead_worker_cleanup(root: &std::path::Path, agents: &[cas_types::Agent]) -> std::io::Result<()> {
+    pub fn stage_dead_worker_cleanup(root: &std::path::Path, agents: &[cas_types::Agent]) -> std::io::Result<()> {
         crate::factory_isolation::stage_dead_worker_cleanup(root, agents)
     }
 
@@ -622,7 +622,7 @@ impl FactoryApp {
     }
 
     /// Run before accepting spawn controls, restoring the old name fences first.
-    pub(crate) fn resume_deferred_worker_cleanups(&mut self) {
+    pub fn resume_deferred_worker_cleanups(&mut self) {
         self.adopt_worker_cleanup_intents(false);
         self.adopt_worker_cleanup_intents(true);
     }
@@ -702,7 +702,7 @@ impl FactoryApp {
 
     /// Called only after the exit budget. Keep the name fenced for this daemon's
     /// remaining teardown; persisted intents restore that fence in the next run.
-    pub(crate) fn detach_unfinished_worker_cleanups(&mut self) -> Vec<String> {
+    pub fn detach_unfinished_worker_cleanups(&mut self) -> Vec<String> {
         self.poll_worker_worktree_cleanups();
         let mut unfinished = Vec::new();
         for job in std::mem::take(&mut self.worktree_cleanup_jobs) {
@@ -715,23 +715,23 @@ impl FactoryApp {
         unfinished
     }
 
-    pub(crate) fn register_worker_cleanup(&mut self, job: WorkerCleanupJob) {
+    pub fn register_worker_cleanup(&mut self, job: WorkerCleanupJob) {
         *self.crash_cleanups_pending.entry(job.worker.clone()).or_default() += 1;
         self.worktree_cleanup_jobs.push(job);
     }
 
-    pub(crate) fn join_worker_worktree_cleanups(&mut self) {
+    pub fn join_worker_worktree_cleanups(&mut self) {
         for job in std::mem::take(&mut self.worktree_cleanup_jobs) {
             self.apply_worker_cleanup(job);
         }
     }
 
-    pub(crate) fn worker_cleanup_threads_running(&self) -> bool {
+    pub fn worker_cleanup_threads_running(&self) -> bool {
         self.worktree_cleanup_jobs.iter().any(|job| !job.handle.is_finished())
     }
 
     /// cas-3e412: a slow cleanup is logged once, not sent to the supervisor.
-    pub(crate) fn warn_worker_cleanups_at(&mut self, now: Instant) {
+    pub fn warn_worker_cleanups_at(&mut self, now: Instant) {
         for job in &mut self.worktree_cleanup_jobs {
             let elapsed = now.saturating_duration_since(job.started);
             if !job.warned && !job.handle.is_finished() && elapsed >= WORKER_CLEANUP_WARN_AFTER {
@@ -742,12 +742,12 @@ impl FactoryApp {
     }
 
     #[cfg(test)]
-    pub(crate) fn worker_worktree_cleanups_pending(&self) -> bool {
+    pub fn worker_worktree_cleanups_pending(&self) -> bool {
         !self.worktree_cleanup_jobs.is_empty()
     }
 
     /// Apply finished removals without waiting for Git or filesystem work.
-    pub(crate) fn poll_worker_worktree_cleanups(&mut self) {
+    pub fn poll_worker_worktree_cleanups(&mut self) {
         self.apply_finished_worker_cleanups();
         // Apply completion before adopting the next same-name queue entry, so
         // the fence transfers in this pass before any pending spawn runs.

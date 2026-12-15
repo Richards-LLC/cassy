@@ -24,7 +24,7 @@ pub(super) fn assign_task_to_new_worker(
     assign_task_to_new_worker_with_review(cas_dir, task_id, worker_name).is_ok()
 }
 
-pub(crate) fn assign_task_to_new_worker_with_review(
+pub fn assign_task_to_new_worker_with_review(
     cas_dir: &std::path::Path, task_id: &str, worker_name: &str,
 ) -> Result<Option<String>, String> {
     let store = match open_task_store_cached(cas_dir) {
@@ -234,7 +234,7 @@ fn reset_stale_preassign_holder(
 /// Why a worker's process was retired, which decides what happens to the
 /// tasks it was bound to (cas-a622).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WorkerRetirement {
+pub enum WorkerRetirement {
     /// The worker is gone for good: park what it held and release its
     /// bindings so another worker can take them.
     Shutdown,
@@ -247,7 +247,7 @@ pub(crate) enum WorkerRetirement {
 /// Settle the task bindings of a worker whose process has just been retired.
 /// Returns how many bindings were released.
 #[cfg(test)]
-pub(crate) fn settle_retired_worker_bindings(
+pub fn settle_retired_worker_bindings(
     cas_dir: &std::path::Path,
     agent_store: &dyn cas_store::AgentStore,
     agent: &cas_types::Agent,
@@ -260,7 +260,7 @@ pub(crate) fn settle_retired_worker_bindings(
 
 /// [`settle_retired_worker_bindings`], also returning the task ids the
 /// shutdown parked so the shutdown receipt can name them (cas-b06f).
-pub(crate) fn settle_retired_worker_bindings_reporting(
+pub fn settle_retired_worker_bindings_reporting(
     cas_dir: &std::path::Path,
     agent_store: &dyn cas_store::AgentStore,
     agent: &cas_types::Agent,
@@ -314,7 +314,7 @@ pub(crate) fn settle_retired_worker_bindings_reporting(
 
 /// The brief a recycled worker receives so its fresh conversation resumes its
 /// assigned work (cas-a622). `None` when it holds no nonterminal task.
-pub(crate) fn recycle_resume_brief(
+pub fn recycle_resume_brief(
     cas_dir: &std::path::Path,
     worker_name: &str,
     factory_session: &str,
@@ -527,7 +527,7 @@ pub(super) fn append_recycle_received_messages(
 
 /// Queue [`recycle_resume_brief`] to the recycled worker. Returns the prompt
 /// id, or `None` when there was nothing to resume.
-pub(crate) fn enqueue_recycle_resume_brief(
+pub fn enqueue_recycle_resume_brief(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
     factory_session: &str,
@@ -540,19 +540,19 @@ pub(crate) fn enqueue_recycle_resume_brief(
 /// tools may not exist when it launches (GH #2128), so it starts with no actionable
 /// prompt and its assignment travels the readiness-gated prompt queue.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum StartupHandoff {
+pub enum StartupHandoff {
     LaunchArgument,
     GatedQueue,
 }
 
-pub(crate) fn startup_handoff(cli: cas_mux::SupervisorCli) -> StartupHandoff {
+pub fn startup_handoff(cli: cas_mux::SupervisorCli) -> StartupHandoff {
     if cli == cas_mux::SupervisorCli::Codex { StartupHandoff::GatedQueue } else { StartupHandoff::LaunchArgument }
 }
 
 /// Shared by daemon recycle completion and a confirmed in-place context reset.
 /// Legacy callers without a factory session still receive their task brief;
 /// received-message history requires an authenticated session.
-pub(crate) fn enqueue_context_resume_brief(
+pub fn enqueue_context_resume_brief(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
     factory_session: Option<&str>,
@@ -585,19 +585,19 @@ pub(crate) fn enqueue_context_resume_brief(
 /// merge parking must not be clobbered by worker teardown).
 ///
 /// Best-effort: store failures are logged; returns the number of tasks cleared.
-pub(crate) fn release_worker_task_bindings(cas_dir: &std::path::Path, worker_name: &str) -> usize {
+pub fn release_worker_task_bindings(cas_dir: &std::path::Path, worker_name: &str) -> usize {
     settle_worker_task_bindings(cas_dir, worker_name, None).released
 }
 
-pub(crate) const INTERRUPTED_HOLD_WHO: &str = "factory-session-end:";
+pub const INTERRUPTED_HOLD_WHO: &str = "factory-session-end:";
 
-pub(crate) struct Interruption<'a> {
+pub struct Interruption<'a> {
     pub session: &'a str,
     pub reason: &'a str,
     pub evidence: &'a str,
 }
 
-pub(crate) fn settle_interrupted_worker_tasks(
+pub fn settle_interrupted_worker_tasks(
     cas_dir: &std::path::Path, worker_name: &str, interruption: &Interruption<'_>,
 ) -> SettledBindings {
     settle_worker_task_bindings(cas_dir, worker_name, Some(interruption))
@@ -745,7 +745,7 @@ fn release_worker_task_bindings_tasks_only(
 /// (or bound to anyone when `worker_name` is empty — used for failed pre-boots
 /// where we know the task_id but want a surgical clear only when assignee
 /// matches the aborted worker).
-pub(crate) fn release_preassign_if_bound(
+pub fn release_preassign_if_bound(
     cas_dir: &std::path::Path,
     task_id: &str,
     worker_name: &str,

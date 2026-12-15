@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 /// Outcomes remembered at most; the oldest go first.
-pub(crate) const INJECTION_EVENT_DEDUPE_CAPACITY: usize = 4096;
+pub const INJECTION_EVENT_DEDUPE_CAPACITY: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct InjectionOutcome {
@@ -37,14 +37,14 @@ struct InjectionOutcome {
 
 /// Bounded first-seen set of injection outcomes.
 #[derive(Debug)]
-pub(crate) struct InjectionEventDedupe {
+pub struct InjectionEventDedupe {
     seen: HashSet<InjectionOutcome>,
     order: VecDeque<InjectionOutcome>,
     capacity: usize,
 }
 
 impl InjectionEventDedupe {
-    pub(crate) fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize) -> Self {
         Self {
             seen: HashSet::new(),
             order: VecDeque::new(),
@@ -54,7 +54,7 @@ impl InjectionEventDedupe {
 
     /// True the first time an outcome is seen (record it), false for an
     /// identical repeat (skip it).
-    pub(crate) fn first_occurrence(
+    pub fn first_occurrence(
         &mut self,
         scope: &Path,
         prompt_id: i64,
@@ -93,7 +93,7 @@ static RECORDED_INJECTIONS: LazyLock<Mutex<InjectionEventDedupe>> =
 
 /// Process-wide check used by the queue loop before it writes a
 /// `supervisor_injected` event. A poisoned lock records rather than drops.
-pub(crate) fn should_record_injection(
+pub fn should_record_injection(
     scope: &Path,
     prompt_id: i64,
     target: &str,

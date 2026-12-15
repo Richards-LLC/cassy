@@ -1,7 +1,7 @@
 use crate::factory::app::imports::*;
 
 impl FactoryApp {
-    pub(crate) fn render_error_banner(&self, frame: &mut Frame, status_bar_area: Rect) {
+    pub fn render_error_banner(&self, frame: &mut Frame, status_bar_area: Rect) {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::{Line, Span};
         use ratatui::widgets::{Clear, Paragraph};
@@ -62,7 +62,7 @@ impl FactoryApp {
         frame.render_widget(Paragraph::new(line).style(styles.bg_primary), banner_area);
     }
 
-    pub(crate) fn render_inject_dialog(&self, frame: &mut Frame) {
+    pub fn render_inject_dialog(&self, frame: &mut Frame) {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::{Line, Span};
         use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
@@ -138,7 +138,7 @@ impl FactoryApp {
         frame.render_widget(dialog, dialog_area);
     }
 
-    pub(crate) fn render_changes_dialog(&mut self, frame: &mut Frame) {
+    pub fn render_changes_dialog(&mut self, frame: &mut Frame) {
         use cas_diffs::iter::DiffStyle;
         use cas_diffs::widget::DiffWidget;
         use ratatui::layout::Alignment;
@@ -373,7 +373,7 @@ impl FactoryApp {
         frame.render_widget(footer, footer_area);
     }
 
-    pub(crate) fn render_task_dialog(&mut self, frame: &mut Frame) {
+    pub fn render_task_dialog(&mut self, frame: &mut Frame) {
         use ratatui::layout::Alignment;
         use ratatui::style::{Modifier, Style};
         use ratatui::text::{Line, Span};
@@ -635,7 +635,7 @@ impl FactoryApp {
         self.task_dialog_max_scroll = max_scroll;
     }
 
-    pub(crate) fn render_reminder_dialog(&mut self, frame: &mut Frame) {
+    pub fn render_reminder_dialog(&mut self, frame: &mut Frame) {
         use cas_store::ReminderStatus;
         use ratatui::layout::Alignment;
         use ratatui::style::{Modifier, Style};
@@ -879,7 +879,7 @@ impl FactoryApp {
         frame.render_widget(footer, footer_area);
     }
 
-    pub(crate) fn render_feedback_dialog(&self, frame: &mut Frame) {
+    pub fn render_feedback_dialog(&self, frame: &mut Frame) {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::{Line, Span};
         use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
@@ -984,7 +984,7 @@ impl FactoryApp {
         frame.render_widget(footer, footer_area);
     }
 
-    pub(crate) fn render_terminal_dialog(&mut self, frame: &mut Frame) {
+    pub fn render_terminal_dialog(&mut self, frame: &mut Frame) {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::{Line, Span};
         use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
@@ -1069,7 +1069,7 @@ impl FactoryApp {
         frame.render_widget(footer, footer_area);
     }
 
-    pub(crate) fn render_help_overlay(&self, frame: &mut Frame) {
+    pub fn render_help_overlay(&self, frame: &mut Frame) {
         use ratatui::layout::Alignment;
         use ratatui::style::Style;
         use ratatui::text::{Line, Span};

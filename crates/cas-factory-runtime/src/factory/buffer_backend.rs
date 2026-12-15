@@ -76,7 +76,7 @@ impl BufferBackend {
     }
 
     /// Forward the child PTY's cursor shape and blink mode to the host.
-    pub(crate) fn set_cursor_style(&mut self, state: CursorState) -> io::Result<()> {
+    pub fn set_cursor_style(&mut self, state: CursorState) -> io::Result<()> {
         let style = match (state.shape, state.blinking) {
             (CursorShape::Block, true) => SetCursorStyle::BlinkingBlock,
             (CursorShape::Block, false) => SetCursorStyle::SteadyBlock,

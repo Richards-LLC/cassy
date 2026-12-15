@@ -3,13 +3,13 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct AppHandoff {
-    pub(crate) cas_dir: PathBuf,
+pub struct AppHandoff {
+    pub cas_dir: PathBuf,
     project_dir: PathBuf,
-    pub(crate) session: String,
+    pub session: String,
     #[serde(default)]
-    pub(crate) worker_host: bool,
-    pub(crate) mux: cas_mux::MuxHandoff,
+    pub worker_host: bool,
+    pub mux: cas_mux::MuxHandoff,
     supervisor_name: String,
     worker_names: Vec<String>,
     supervisor_cli: cas_mux::SupervisorCli,
@@ -34,7 +34,7 @@ pub(crate) struct AppHandoff {
 
 /// Shared metadata shape for daemon queues and app-owned jobs. Missing clocks
 /// and identities stay explicit rather than being inferred from display names.
-pub(crate) fn reexec_job_blocker(
+pub fn reexec_job_blocker(
     kind: &str,
     worker: &str,
     occurrence: &str,
@@ -48,7 +48,7 @@ pub(crate) fn reexec_job_blocker(
 }
 
 impl FactoryApp {
-    pub(crate) fn ensure_reexec_jobs_idle<'a>(
+    pub fn ensure_reexec_jobs_idle<'a>(
         &mut self,
         mut blockers: Vec<String>,
         crash_occurrences: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -102,7 +102,7 @@ impl FactoryApp {
         Ok(())
     }
 
-    pub(crate) async fn prepare_handoff(&mut self) -> anyhow::Result<AppHandoff> {
+    pub async fn prepare_handoff(&mut self) -> anyhow::Result<AppHandoff> {
         self.ensure_reexec_jobs_idle(Vec::new(), [])?;
         Ok(AppHandoff {
             cas_dir: self.cas_dir.clone(),
@@ -142,7 +142,7 @@ impl FactoryApp {
         })
     }
 
-    pub(crate) fn from_handoff(state: &AppHandoff) -> anyhow::Result<Self> {
+    pub fn from_handoff(state: &AppHandoff) -> anyhow::Result<Self> {
         let mux = cas_mux::Mux::from_handoff(&state.mux)?;
         let manager = match (&state.worktree_config, &state.worktree_repo) {
             (Some(config), Some(repo)) => Some(WorktreeManager::new(repo, config.clone())?),

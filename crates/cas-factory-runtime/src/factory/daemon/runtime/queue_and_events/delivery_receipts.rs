@@ -49,7 +49,7 @@ pub(in super::super) fn injection_event_status(
 /// A gate-deferred first write counts (cas-f7b0): the copy is in the inbox,
 /// which is all those waiters require. `awaiting_turn` also proves transport,
 /// while explicitly withholding startup's turn acceptance.
-pub(crate) fn injection_status_reached_transport(status: &str) -> bool {
+pub fn injection_status_reached_transport(status: &str) -> bool {
     matches!(status, "ok" | "deferred" | "awaiting_turn")
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn injection_status_reached_transport(status: &str) -> bool {
 /// API stream or a retry loop never looks silent (review H1). An operator
 /// draft, an unready pane or a taken wake slot say nothing about the worker
 /// either.
-pub(crate) fn gate_decline_activity(
+pub fn gate_decline_activity(
     decision: WakeDecision,
     tool_call: ToolCallEvidence,
 ) -> Option<&'static str> {
@@ -135,7 +135,7 @@ impl FactoryDaemon {
     /// claim release, transport stamps, event row and probes. cas-786a6: run
     /// inline after a normal delivery, and on a later pass for an urgent
     /// inject once its payload is typed. Every write is a job.
-    pub(crate) fn finish_direct_delivery(
+    pub fn finish_direct_delivery(
         &mut self,
         delivery: super::super::inject_commands::DirectDelivery,
         inject_result: anyhow::Result<super::super::delivery::NudgeReport>,
@@ -676,7 +676,7 @@ impl FactoryDaemon {
     /// Apply one all-workers member's inject outcome to its broadcast's
     /// tally (cas-2c5f truthful counts). cas-786a6: inline for a normal
     /// broadcast, on a later pass for an urgent member.
-    pub(crate) fn tally_broadcast_member(
+    pub fn tally_broadcast_member(
         &mut self,
         tally: &mut super::super::inject_commands::BroadcastTally,
         name: &str,
@@ -743,7 +743,7 @@ impl FactoryDaemon {
     /// Stamp a finished broadcast's outcome. cas-786a6 (L4): a QueueStamp;
     /// GH #1165: the broadcast already reached its panes, so the writer
     /// retries a busy store rather than losing it.
-    pub(crate) fn finish_broadcast(&mut self, tally: super::super::inject_commands::BroadcastTally) {
+    pub fn finish_broadcast(&mut self, tally: super::super::inject_commands::BroadcastTally) {
         let detail = if tally.notes.is_empty() {
             None
         } else {

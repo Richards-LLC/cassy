@@ -23,16 +23,16 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-pub(crate) struct Fixture {
+pub struct Fixture {
     repo: tempfile::TempDir,
     remote: tempfile::TempDir,
-    pub(crate) app: FactoryApp,
-    pub(crate) event: DirectorEvent,
-    pub(crate) _env: crate::test_env_guard::TestEnvGuard,
+    pub app: FactoryApp,
+    pub event: DirectorEvent,
+    pub _env: crate::test_env_guard::TestEnvGuard,
 }
 
 impl Fixture {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let repo = tempfile::tempdir().unwrap();
         let remote = tempfile::tempdir().unwrap();
@@ -168,7 +168,7 @@ impl Fixture {
         store.update(&task).unwrap();
     }
 
-    pub(crate) fn ci(&self, conclusion: Option<&str>) {
+    pub fn ci(&self, conclusion: Option<&str>) {
         std::fs::write(
             self.app.cas_dir.join("ci.json"),
             serde_json::json!({"check_runs": [{
@@ -188,7 +188,7 @@ impl Fixture {
             .1
     }
 
-    pub(crate) fn advance_target(&self, merge: bool) {
+    pub fn advance_target(&self, merge: bool) {
         let integration = tempfile::tempdir().unwrap();
         git(
             integration.path(),

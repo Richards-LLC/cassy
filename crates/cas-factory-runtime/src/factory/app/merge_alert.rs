@@ -507,7 +507,7 @@ impl Retries {
 }
 
 impl super::FactoryApp {
-    pub(crate) fn merge_alert_retry_events_at(&mut self, now: DateTime<Utc>) -> Vec<DirectorEvent> {
+    pub fn merge_alert_retry_events_at(&mut self, now: DateTime<Utc>) -> Vec<DirectorEvent> {
         // Only this supervisor's session workers may seed a delivery probe.
         self.merge_alert_retries.discover(&self.director_data, &self.worker_names, now);
         self.merge_alert_retries

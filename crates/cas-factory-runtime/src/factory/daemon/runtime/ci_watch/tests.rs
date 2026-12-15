@@ -424,7 +424,7 @@ fn ci_completed_settles_on_check_runs_through_gh_cas_ae6a() {
     let other_suite = check(90, "watchdog", 999, "queued", None);
     let incident = |second_cancel: Option<&str>| -> Vec<serde_json::Value> {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../../tests/fixtures/ci_displaced_job/run-47460159236-check-runs.json"
+            "../../../../../../../cas-cli/tests/fixtures/ci_displaced_job/run-47460159236-check-runs.json"
         )).unwrap();
         let mut checks = fixture["check_runs"].as_array().unwrap().clone();
         for check in &mut checks {

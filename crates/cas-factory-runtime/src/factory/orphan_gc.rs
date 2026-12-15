@@ -109,7 +109,7 @@ const BUILD_TOOL_COMMS: &[&str] = &["rustc", "rustdoc"];
 
 /// What the parent of a worktree process tells us about ownership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParentState {
+pub enum ParentState {
     /// A real parent is still running — something owns this process.
     Alive,
     /// Adopted by pid 1 or an init-like manager: the original parent died.
@@ -127,7 +127,7 @@ impl ParentState {
 /// What GC may do with one candidate. Every non-reapable variant carries the
 /// reason so the report can state it instead of dropping the row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OrphanDisposition {
+pub enum OrphanDisposition {
     /// Evidence is sufficient and nothing claims it: reap under the gate.
     Reapable,
     /// Registered `shared`: deliberately outlives its session (GH #88 says
@@ -145,10 +145,10 @@ pub(crate) enum OrphanDisposition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OrphanProcessClass { DeadParent, DeregisteredWorkerPane }
+pub enum OrphanProcessClass { DeadParent, DeregisteredWorkerPane }
 
 impl OrphanDisposition {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             OrphanDisposition::Reapable => "reapable",
             OrphanDisposition::SparedShared => "spared (shared)",
@@ -159,7 +159,7 @@ impl OrphanDisposition {
         }
     }
 
-    pub(crate) fn is_reapable(self) -> bool {
+    pub fn is_reapable(self) -> bool {
         self == OrphanDisposition::Reapable
     }
 }
@@ -169,7 +169,7 @@ impl OrphanDisposition {
 /// Pure so the whole matrix is testable without starting servers. Order is
 /// load-bearing: identity is checked before ownership, because a pid we cannot
 /// prove must never be signalled *whatever* the session state says.
-pub(crate) fn registry_disposition(
+pub fn registry_disposition(
     liveness: ServerLiveness,
     shared: bool,
     session_is_live: bool,
@@ -205,7 +205,7 @@ pub(crate) fn registry_disposition(
 /// This never widens candidacy on its own: `parent.is_adopted()` is still
 /// checked first, so a build tool belonging to a *running* cargo (parent
 /// `Alive`) is not a candidate at all.
-pub(crate) fn worktree_process_disposition(
+pub fn worktree_process_disposition(
     parent: ParentState,
     has_fingerprint: bool,
     owned_by_live_factory: bool,
@@ -227,12 +227,12 @@ pub(crate) fn worktree_process_disposition(
 
 /// True when `comm` names a build tool that cannot outlive its parent
 /// usefully. See `BUILD_TOOL_COMMS`.
-pub(crate) fn looks_like_build_tool(comm: &str) -> bool {
+pub fn looks_like_build_tool(comm: &str) -> bool {
     BUILD_TOOL_COMMS.iter().any(|tool| comm == *tool)
 }
 
 /// True when `command` looks like a dev server (advisory annotation only).
-pub(crate) fn looks_like_dev_server(command: &str) -> bool {
+pub fn looks_like_dev_server(command: &str) -> bool {
     let lowered = command.to_ascii_lowercase();
     DEV_SERVER_PATTERNS
         .iter()
@@ -241,7 +241,7 @@ pub(crate) fn looks_like_dev_server(command: &str) -> bool {
 
 /// A process still running inside a worktree with no live owner.
 #[derive(Debug, Clone)]
-pub(crate) struct OrphanProcess {
+pub struct OrphanProcess {
     pub pid: u32,
     pub comm: String,
     pub cwd: PathBuf,
@@ -263,7 +263,7 @@ pub(crate) struct OrphanProcess {
 
 /// A registry entry whose owning session is gone (or whose process is).
 #[derive(Debug, Clone)]
-pub(crate) struct OrphanServer {
+pub struct OrphanServer {
     pub record: RegisteredServer,
     pub liveness: ServerLiveness,
     pub ports: Vec<u16>,
@@ -272,13 +272,13 @@ pub(crate) struct OrphanServer {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct OrphanReport {
+pub struct OrphanReport {
     pub processes: Vec<OrphanProcess>,
     pub servers: Vec<OrphanServer>,
 }
 
 impl OrphanReport {
-    pub(crate) fn reapable_count(&self) -> usize {
+    pub fn reapable_count(&self) -> usize {
         self.processes
             .iter()
             .filter(|p| p.disposition.is_reapable())
@@ -292,7 +292,7 @@ impl OrphanReport {
 
     /// Ports held by reapable candidates — the operator-facing fact ("which
     /// port will be free").
-    pub(crate) fn squatted_ports(&self) -> Vec<u16> {
+    pub fn squatted_ports(&self) -> Vec<u16> {
         let mut ports: Vec<u16> = self
             .processes
             .iter()
@@ -311,7 +311,7 @@ impl OrphanReport {
     }
 
     /// Report body shared by `gc_report` and the session-start banner.
-    pub(crate) fn render(&self) -> String {
+    pub fn render(&self) -> String {
         let mut out = String::new();
         if !self.processes.is_empty() {
             out.push_str("\nOrphan processes in worktrees:\n");
@@ -420,7 +420,7 @@ impl OrphanReport {
 /// Result of a cleanup pass. `killed`/`records_cleared` are zero on a dry run
 /// by construction — nothing in `cleanup` acts unless `authorized`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct CleanupSummary {
+pub struct CleanupSummary {
     pub killed: Vec<u32>,
     pub records_cleared: Vec<String>,
     pub skipped: usize,
@@ -433,7 +433,7 @@ pub(crate) struct CleanupSummary {
 /// `live_sessions` are factory sessions currently running; `protected_pgids`
 /// are process groups of live workers (their descendants are owned, not
 /// orphaned).
-pub(crate) fn scan(
+pub fn scan(
     cas_root: &Path,
     live_sessions: &HashSet<String>,
     protected_pgids: &HashSet<u32>,
@@ -572,7 +572,7 @@ fn scan_worktree_processes(
 /// Classify a parent pid. See the module header on why `ppid == 1` alone is
 /// not enough.
 #[cfg(target_os = "linux")]
-pub(crate) fn parent_state(ppid: u32) -> ParentState {
+pub fn parent_state(ppid: u32) -> ParentState {
     if ppid <= 1 {
         return ParentState::Reaped;
     }
@@ -588,7 +588,7 @@ pub(crate) fn parent_state(ppid: u32) -> ParentState {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn parent_state(ppid: u32) -> ParentState {
+pub fn parent_state(ppid: u32) -> ParentState {
     if ppid <= 1 {
         ParentState::Reaped
     } else {
@@ -650,7 +650,7 @@ fn read_proc_cmdline(pid: u32) -> Option<String> {
 /// pid recycled between scan and execution is skipped rather than killed —
 /// the same revalidate-at-execution contract the worktree and target-cache
 /// GCs follow.
-pub(crate) fn cleanup(cas_root: &Path, report: &OrphanReport, authorized: bool) -> CleanupSummary {
+pub fn cleanup(cas_root: &Path, report: &OrphanReport, authorized: bool) -> CleanupSummary {
     let mut summary = CleanupSummary::default();
 
     for process in &report.processes {

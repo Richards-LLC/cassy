@@ -1,13 +1,13 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OverlongWordPolicy {
+pub enum OverlongWordPolicy {
     KeepWhole,
     HardWrap { spare_columns: usize },
     ShortenMiddle,
 }
 
-pub(crate) struct WrappedText {
-    pub(crate) lines: Vec<String>,
-    pub(crate) shortened: bool,
+pub struct WrappedText {
+    pub lines: Vec<String>,
+    pub shortened: bool,
 }
 
 /// Pack whitespace-separated words to a measured content width.
@@ -15,7 +15,7 @@ pub(crate) struct WrappedText {
 /// `HardWrap` uses `spare_columns` only when splitting a word wider than the
 /// full width. `KeepWhole` may return lines wider than the budget; callers
 /// choose it when preserving a value is more useful than fitting the row.
-pub(crate) fn wrap_words(
+pub fn wrap_words(
     text: &str,
     width: usize,
     measure: impl Fn(&str) -> usize,

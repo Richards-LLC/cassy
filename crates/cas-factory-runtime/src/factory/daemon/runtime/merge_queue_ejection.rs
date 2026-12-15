@@ -18,7 +18,7 @@ use super::ci_watch::{AwaitingMergeDelivery, CiTransport, CiWatchError, MergeQue
 /// cas-c24e: a recorded merge is final, and in batch QA a merged delivery
 /// stays AwaitingMerge until the release verdict; polling its PR every tick
 /// was the factory's largest GitHub GraphQL cost.
-pub(crate) fn awaiting_merge_deliveries(cas_dir: &Path) -> Vec<AwaitingMergeDelivery> {
+pub fn awaiting_merge_deliveries(cas_dir: &Path) -> Vec<AwaitingMergeDelivery> {
     crate::store::open_task_store_cached(cas_dir)
         .ok()
         .and_then(|store| store.list(Some(cas_types::TaskStatus::AwaitingMerge)).ok())
@@ -49,7 +49,7 @@ pub(crate) fn awaiting_merge_deliveries(cas_dir: &Path) -> Vec<AwaitingMergeDeli
 }
 
 /// Open epics whose `epic/` branch the supervisor queues as a PR.
-pub(crate) fn supervisor_prs(cas_dir: &Path) -> Vec<SupervisorPr> {
+pub fn supervisor_prs(cas_dir: &Path) -> Vec<SupervisorPr> {
     use cas_types::TaskStatus;
     let Ok(store) = crate::store::open_task_store_cached(cas_dir) else {
         return Vec::new();
@@ -77,7 +77,7 @@ pub(crate) fn supervisor_prs(cas_dir: &Path) -> Vec<SupervisorPr> {
 /// repeat ejection reuses its job and log instead of downloading them every
 /// poll. Only successful lookups are kept; an error retries next poll.
 #[derive(Clone, Default)]
-pub(crate) struct FailedRunLookups {
+pub struct FailedRunLookups {
     jobs: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, super::ci_watch::FailedJob>>>,
     named: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, String>>>,
     logs: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, FailedLogEvidence>>>,
@@ -162,7 +162,7 @@ impl FailedRunLookups {
     /// the failing tests its log names (cas-25ce: they become the worker's
     /// change request). Lookup errors degrade to `None`; the wake is sent
     /// either way.
-    pub(crate) fn failing_job(&self, transport: &dyn CiTransport, run_id: Option<u64>) -> Option<String> {
+    pub fn failing_job(&self, transport: &dyn CiTransport, run_id: Option<u64>) -> Option<String> {
         let run_id = run_id?;
         Self::remember(&self.named, run_id, || {
             let job = self.job(transport, run_id)?;
@@ -180,7 +180,7 @@ impl FailedRunLookups {
     }
 
     /// cas-bc25: the structured names behind [`Self::failing_job`], once it ran.
-    pub(crate) fn failing_test_names(&self, run_id: Option<u64>) -> Vec<String> {
+    pub fn failing_test_names(&self, run_id: Option<u64>) -> Vec<String> {
         run_id.and_then(|id| Some(self.logs.lock().ok()?.get(&id)?.tests.clone())).unwrap_or_default()
     }
 
@@ -189,7 +189,7 @@ impl FailedRunLookups {
     /// one must be a known flake (cas-e722). With none, GitHub removed it for
     /// `checks_timed_out`, the failed log shows a transport-level download
     /// exit, or its run carries a runner-infrastructure or job timeout annotation.
-    pub(crate) fn infra_cause(&self, transport: &dyn CiTransport, ejection: &MergeQueueEjection) -> Option<String> {
+    pub fn infra_cause(&self, transport: &dyn CiTransport, ejection: &MergeQueueEjection) -> Option<String> {
         /// Runner loss or cancellation, in GitHub's annotation wording.
         const INFRA: [&str; 4] = [
             "lost communication with the server",
@@ -225,7 +225,7 @@ impl FailedRunLookups {
     /// cas-503b: tests that passed only on their retry in completed `CI`
     /// merge_group runs, each run read once, newest first and a few a poll;
     /// a failed read is retried next poll.
-    pub(crate) fn retry_flakes(&self, transport: &dyn CiTransport) -> Vec<RetryFlake> {
+    pub fn retry_flakes(&self, transport: &dyn CiTransport) -> Vec<RetryFlake> {
         const RUNS_PER_POLL: usize = 5;
         let Ok(runs) = transport.completed_runs() else { return Vec::new() };
         let Ok(read) = self.retries_read.lock().map(|read| read.clone()) else { return Vec::new() };
@@ -246,7 +246,7 @@ impl FailedRunLookups {
     /// this failure, so it must not spend the task's repair cycle: it failed
     /// the same job, or it is still running or unreadable. Only an entry
     /// ahead that is clear, or that failed a different job, lets it count.
-    pub(crate) fn ahead_may_be_cause(
+    pub fn ahead_may_be_cause(
         &self,
         transport: &dyn CiTransport,
         run_id: Option<u64>,
@@ -267,7 +267,7 @@ impl FailedRunLookups {
 /// return the ejections still owed a wake. The task note records the exit
 /// it requeued, so a repeat poll of that exit stays quiet and a second exit
 /// on the same head is relayed. A failed requeue is relayed.
-pub(crate) fn requeue_infra_exits(
+pub fn requeue_infra_exits(
     cas_dir: &Path,
     ejections: Vec<(MergeQueueEjection, Option<String>, bool)>,
     mut requeue: impl FnMut(u64, &str) -> Result<(), CiWatchError>,
@@ -304,7 +304,7 @@ pub(crate) fn requeue_infra_exits(
 /// on its merge-queue retry; the Nov 17 rule deletes a flaky test, never
 /// quarantines it. An open task for the test, or one filed after the run,
 /// covers it already.
-pub(crate) fn file_retry_flakes(cas_dir: &Path, flakes: &[RetryFlake]) {
+pub fn file_retry_flakes(cas_dir: &Path, flakes: &[RetryFlake]) {
     use cas_types::{Priority, Task, TaskStatus, TaskType};
     if flakes.is_empty() {
         return;

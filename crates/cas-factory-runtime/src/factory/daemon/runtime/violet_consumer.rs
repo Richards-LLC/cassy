@@ -19,11 +19,11 @@ use crate::factory::protocol::SessionMetadata;
 
 const RECEIPT_VERSION: u32 = 1;
 /// Managed bindings are read through the v2 reader with legacy claims off.
-pub(crate) const MANAGED_READER_V2: &str = "managed_reader_v2";
-pub(crate) const AUTHORITY: &str = "local_evidence_not_cloud_attestation";
+pub const MANAGED_READER_V2: &str = "managed_reader_v2";
+pub const AUTHORITY: &str = "local_evidence_not_cloud_attestation";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct ConsumerReceipt {
+pub struct ConsumerReceipt {
     pub format_version: u32,
     pub factory_session: String,
     pub pid: u32,
@@ -87,7 +87,7 @@ fn failure_path(path: &Path, pid: u32) -> PathBuf {
 }
 
 /// Write this process's receipt for `factory_session`, replacing any older one.
-pub(crate) fn record(
+pub fn record(
     cas_dir: &Path,
     factory_session: &str,
     wake_enabled_at_start: bool,
@@ -136,7 +136,7 @@ pub(crate) fn record(
 
 /// Remove this process's receipt at clean shutdown. Another process's
 /// receipt for the same session name is left alone.
-pub(crate) fn retire(cas_dir: &Path, factory_session: &str) {
+pub fn retire(cas_dir: &Path, factory_session: &str) {
     retire_after_read(cas_dir, factory_session, || {});
 }
 
@@ -161,7 +161,7 @@ fn read(path: &Path) -> Option<ConsumerReceipt> {
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ConsumerState {
+pub enum ConsumerState {
     /// The live daemon's receipt: push-wake claims with `consumer_id`.
     Running,
     /// The live daemon's receipt: push-wake did not start.
@@ -174,7 +174,7 @@ pub(crate) enum ConsumerState {
 
 /// What `cas factory status` and `cas doctor` report for one session.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct ConsumerStatus {
+pub struct ConsumerStatus {
     pub factory_session: String,
     pub state: ConsumerState,
     pub consumer_id: Option<String>,
@@ -189,7 +189,7 @@ pub(crate) struct ConsumerStatus {
 
 /// Classify `session`'s consumer from its receipt and the live daemon identity.
 /// `None` when the daemon is not running and left no receipt.
-pub(crate) fn observe(
+pub fn observe(
     cas_dir: &Path,
     session: &SessionMetadata,
     daemon_running: bool,
@@ -280,7 +280,7 @@ pub(crate) fn observe(
 
 impl ConsumerStatus {
     /// Status-screen rows: state first, then evidence.
-    pub(crate) fn rows(&self) -> Vec<String> {
+    pub fn rows(&self) -> Vec<String> {
         let state = match self.state {
             ConsumerState::Running => "running",
             ConsumerState::PushWakeOff => "push-wake off",
@@ -306,7 +306,7 @@ impl ConsumerStatus {
 }
 
 /// Running factory sessions whose daemon uses `cas_dir`, for `cas doctor`.
-pub(crate) fn project_statuses(cas_dir: &Path) -> Vec<ConsumerStatus> {
+pub fn project_statuses(cas_dir: &Path) -> Vec<ConsumerStatus> {
     let Ok(sessions) = crate::factory::session::SessionManager::new().list_sessions_read_only()
     else {
         return Vec::new();

@@ -30,13 +30,13 @@ use std::time::{Duration, Instant};
 
 /// How long a receipt is remembered: well past a client's receipt timeout
 /// (15 s), reconnect ceiling (10 s) and held-send expiry (2 min).
-pub(crate) const SEND_DEDUPE_WINDOW: Duration = Duration::from_secs(10 * 60);
+pub const SEND_DEDUPE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Receipts kept at most; the oldest go first.
-pub(crate) const SEND_DEDUPE_CAPACITY: usize = 1024;
+pub const SEND_DEDUPE_CAPACITY: usize = 1024;
 
 /// One send's identity: which device sent it, under which `client_ref`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct SendKey {
+pub struct SendKey {
     device_id: String,
     client_ref: String,
 }
@@ -44,7 +44,7 @@ pub(crate) struct SendKey {
 impl SendKey {
     /// A key only for a send that carries a non-empty `client_ref`; without
     /// one there is nothing a retry could be matched on.
-    pub(crate) fn new(device_id: Option<&str>, client_ref: Option<&str>) -> Option<Self> {
+    pub fn new(device_id: Option<&str>, client_ref: Option<&str>) -> Option<Self> {
         let client_ref = client_ref
             .map(str::trim)
             .filter(|value| !value.is_empty())?;
@@ -56,7 +56,7 @@ impl SendKey {
 }
 
 /// What makes two sends under one key the same message.
-pub(crate) fn send_fingerprint(
+pub fn send_fingerprint(
     target: &str,
     text: &str,
     in_reply_to: Option<i64>,
@@ -72,9 +72,9 @@ pub(crate) fn send_fingerprint(
 
 /// The receipt a send was answered with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SendReceipt {
-    pub(crate) notification_id: i64,
-    pub(crate) stamped: bool,
+pub struct SendReceipt {
+    pub notification_id: i64,
+    pub stamped: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -86,7 +86,7 @@ struct Remembered {
 
 /// Bounded memory of recent send receipts.
 #[derive(Debug)]
-pub(crate) struct SendReceipts {
+pub struct SendReceipts {
     entries: HashMap<SendKey, Remembered>,
     order: VecDeque<(SendKey, Instant)>,
     window: Duration,
@@ -100,7 +100,7 @@ impl Default for SendReceipts {
 }
 
 impl SendReceipts {
-    pub(crate) fn new(window: Duration, capacity: usize) -> Self {
+    pub fn new(window: Duration, capacity: usize) -> Self {
         Self {
             entries: HashMap::new(),
             order: VecDeque::new(),
@@ -110,7 +110,7 @@ impl SendReceipts {
     }
 
     #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
@@ -129,7 +129,7 @@ impl SendReceipts {
     }
 
     /// The receipt already given for this same send, if it is still remembered.
-    pub(crate) fn lookup(
+    pub fn lookup(
         &mut self,
         key: &SendKey,
         fingerprint: u64,
@@ -143,7 +143,7 @@ impl SendReceipts {
     }
 
     /// Remember the receipt a send was just answered with.
-    pub(crate) fn remember(
+    pub fn remember(
         &mut self,
         key: SendKey,
         fingerprint: u64,
@@ -183,13 +183,13 @@ impl SendReceipts {
 
 /// Whether a send was enqueued now or answered from memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SendOutcome {
+pub enum SendOutcome {
     Enqueued(SendReceipt),
     Duplicate(SendReceipt),
 }
 
 impl SendOutcome {
-    pub(crate) fn receipt(self) -> SendReceipt {
+    pub fn receipt(self) -> SendReceipt {
         match self {
             Self::Enqueued(receipt) | Self::Duplicate(receipt) => receipt,
         }
@@ -200,7 +200,7 @@ impl SendOutcome {
 ///
 /// `enqueue` runs only for a send not already answered. Its receipt is
 /// remembered only when it succeeds.
-pub(crate) fn dedupe_send(
+pub fn dedupe_send(
     receipts: &mut SendReceipts,
     key: Option<SendKey>,
     fingerprint: u64,

@@ -18,15 +18,15 @@ const WAKE_STARVED_DEDUPE_PREFIX: &str = "wake-starved:";
 
 /// cas-d511: the delivery watchdog's pane nudge has no queue row of its own;
 /// the turn ledger matches this exact text to attribute the turn to the daemon.
-pub(crate) const DELIVERY_WATCHDOG_NUDGE: &str =
+pub const DELIVERY_WATCHDOG_NUDGE: &str =
     "Cassy delivery watchdog: a message may be waiting.";
 
-pub(crate) const LEGACY_DELIVERY_WATCHDOG_NUDGE: &str =
+pub const LEGACY_DELIVERY_WATCHDOG_NUDGE: &str =
     "Cassy delivery watchdog: a normal supervisor message may be waiting; please surface and act on it.";
 
 /// What a delivery probe learned about recipient activity or a satisfied message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RecipientActivity {
+pub enum RecipientActivity {
     /// The message was read/resolved, or a reply/attributed task note followed delivery.
     Found,
     /// The store answered: none yet.
@@ -71,27 +71,27 @@ pub(super) const NORMAL_DELIVERY_BUSY_RECHECK: std::time::Duration = std::time::
 
 /// A normal write that has not yet produced evidence of a harness turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NormalDeliveryProbe {
-    pub(crate) source: String,
-    pub(crate) pane: String,
-    pub(crate) target: String,
-    pub(crate) bytes_at_delivery: u64,
-    pub(crate) delivered_at: std::time::Instant,
+pub struct NormalDeliveryProbe {
+    pub source: String,
+    pub pane: String,
+    pub target: String,
+    pub bytes_at_delivery: u64,
+    pub delivered_at: std::time::Instant,
     /// cas-ac97: wall-clock floor for transcript turn evidence. Harness
     /// records are timestamped, so the delivery instant above cannot order
     /// them.
-    pub(crate) delivered_at_utc: chrono::DateTime<chrono::Utc>,
+    pub delivered_at_utc: chrono::DateTime<chrono::Utc>,
     /// cas-ac97: the queued body, for the per-message transcript match.
-    pub(crate) prompt: String,
-    pub(crate) nudge_sent_at: Option<std::time::Instant>,
+    pub prompt: String,
+    pub nudge_sent_at: Option<std::time::Instant>,
     /// cas-badb (GH #1302): watchdog nudges typed so far for this row.
-    pub(crate) nudges: u32,
+    pub nudges: u32,
     /// cas-ac97: when the probe is next due for an evidence read. `None`
     /// means one observe window after delivery.
-    pub(crate) next_check_at: Option<std::time::Instant>,
+    pub next_check_at: Option<std::time::Instant>,
     /// Claude's launch brief needs native turn evidence, even before a
     /// transcript exists. Fence its single submit retry to this pane lifetime.
-    pub(crate) startup_pane: Option<std::time::Instant>,
+    pub startup_pane: Option<std::time::Instant>,
 }
 
 /// Recognize our unsent startup input inside Claude's ruled composer. A modal,
@@ -127,7 +127,7 @@ pub(super) fn startup_composer_unsent(rows: &[String], row_id: i64) -> bool {
 /// retired itself and the supervisor read `stage=delivered` while the worker
 /// sat idle. A transcript turn record is the evidence that a turn started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NormalDeliveryTurnEvidence {
+pub enum NormalDeliveryTurnEvidence {
     /// The transcript records this message, or any turn start, at or after
     /// delivery.
     TurnStarted,
@@ -275,20 +275,20 @@ pub(super) fn normal_delivery_probe_targets_worker(pane: &str, target: &str, sup
 /// cas-ac7e (GH #130): an urgent row whose payload has been typed into a pane
 /// and whose wake is still unproven.
 #[derive(Debug, Clone)]
-pub(crate) struct UrgentWakeProbe {
+pub struct UrgentWakeProbe {
     /// Pane the interrupt was aimed at (already name-normalised).
-    pub(crate) pane: String,
+    pub pane: String,
     /// cas-1a54: the ROW's `target`, which is not always [`Self::pane`] — a row
     /// aimed at `supervisor` is injected into the generated supervisor pane
     /// name. The receipt table is keyed by the name the recipient polls under
     /// (`prompt_queue_recipient_seen.recipient`, matched against `q.target` in
     /// `unseen_for_recipient_predicate`), so the consume arm must stamp the
     /// target — a receipt written for the pane name would satisfy no reader.
-    pub(crate) target: String,
+    pub target: String,
     /// The pane's cumulative PTY output byte count at inject time.
-    pub(crate) bytes_at_inject: u64,
+    pub bytes_at_inject: u64,
     /// When the inject completed.
-    pub(crate) injected_at: std::time::Instant,
+    pub injected_at: std::time::Instant,
 }
 
 /// cas-ac7e (GH #130): verdict on an urgent wake probe.
@@ -500,16 +500,16 @@ pub(super) const INBOX_DRAIN_TURN_WINDOW: std::time::Duration = std::time::Durat
 /// the only question that distinguishes "the recipient read it" from "the
 /// harness filed it": did the pane say anything afterwards?
 #[derive(Debug, Clone)]
-pub(crate) struct InboxDeferredWrite {
+pub struct InboxDeferredWrite {
     /// Pane the copy was written for (already name-normalised).
-    pub(crate) pane: String,
+    pub pane: String,
     /// `Mux::pane_bytes_received` at the moment the copy was written.
-    pub(crate) bytes_at_write: u64,
+    pub bytes_at_write: u64,
     /// When the copy was written, for the observation window.
-    pub(crate) written_at: std::time::Instant,
+    pub written_at: std::time::Instant,
     /// Wall-clock timestamp used to correlate the queued prompt with a
     /// Claude transcript after a daemon restart.
-    pub(crate) delivered_at: chrono::DateTime<chrono::Utc>,
+    pub delivered_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl FactoryDaemon {

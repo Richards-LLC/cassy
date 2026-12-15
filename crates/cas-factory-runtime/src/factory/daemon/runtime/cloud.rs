@@ -10,7 +10,7 @@ use std::path::Path;
 ///
 /// Extracted from [`FactoryDaemon::try_start_cloud_client`] so it can be unit
 /// tested without touching the filesystem.
-pub(crate) fn should_spawn_cloud_client(cfg: &CloudConfig) -> bool {
+pub fn should_spawn_cloud_client(cfg: &CloudConfig) -> bool {
     if !cfg.is_logged_in() {
         return false;
     }
@@ -24,7 +24,7 @@ impl FactoryDaemon {
     /// Returns None if not authenticated, if the factory cloud client is
     /// disabled in `.cas/cloud.json` (the default — see cas-4244), or on any
     /// error (phone-home is best-effort).
-    pub(crate) fn try_start_cloud_client(session_name: &str) -> Option<CloudClientHandle> {
+    pub fn try_start_cloud_client(session_name: &str) -> Option<CloudClientHandle> {
         use crate::cloud::DeviceConfig;
         use crate::factory::daemon::cloud_client::{self, CloudClientConfig};
 

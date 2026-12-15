@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 
 /// Which thread runs a job (spec §4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Lane {
+pub enum Lane {
     /// SQLite reads on the dedicated reader connection.
     Read,
     /// SQLite writes: the daemon's single writer.
@@ -60,7 +60,7 @@ pub(crate) enum Lane {
 }
 
 impl Lane {
-    pub(crate) const ALL: [Lane; 5] =
+    pub const ALL: [Lane; 5] =
         [Lane::Read, Lane::Write, Lane::Blocking, Lane::External, Lane::Select];
 
     fn thread_name(self) -> &'static str {
@@ -76,7 +76,7 @@ impl Lane {
 
 /// Whether a full queue may drop a job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Criticality {
+pub enum Criticality {
     /// Never dropped: receipts, stage stamps, lifecycle relays.
     Critical,
     /// Replaceable by a later run: snapshots, probes, polls.
@@ -97,54 +97,54 @@ impl Criticality {
     /// Safe to abandon at reexec: the run only reads, and its request lives
     /// in daemon memory that reexec does not hand off, so the new daemon
     /// reruns it (cas-55e9).
-    pub(crate) fn replaceable(self) -> bool {
+    pub fn replaceable(self) -> bool {
         matches!(self, Criticality::Refresh | Criticality::Latest)
     }
 }
 
 /// What to run and how it may be coalesced or dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct JobSpec {
+pub struct JobSpec {
     /// Job kind, e.g. `"DirectorSnapshot"`; also the watchdog's step name.
-    pub(crate) kind: &'static str,
+    pub kind: &'static str,
     /// Single-flight key: at most one job per key is queued or running.
-    pub(crate) key: String,
-    pub(crate) lane: Lane,
-    pub(crate) criticality: Criticality,
+    pub key: String,
+    pub lane: Lane,
+    pub criticality: Criticality,
     /// The generation of caller state this job serves (see [`GenerationGate`]).
-    pub(crate) generation: u64,
+    pub generation: u64,
     /// Watchdog budget for one run (spec §4.4).
-    pub(crate) budget: Duration,
+    pub budget: Duration,
 }
 
 /// A job that panicked instead of returning (review round 1, item 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct JobPanicked {
-    pub(crate) message: String,
+pub struct JobPanicked {
+    pub message: String,
 }
 
 /// A finished job, as posted to the completion queue. Every job that runs
 /// posts exactly one result, including one that panicked.
 #[derive(Debug)]
-pub(crate) struct JobResult<T> {
-    pub(crate) kind: &'static str,
-    pub(crate) key: String,
-    pub(crate) generation: u64,
-    pub(crate) outcome: Result<T, JobPanicked>,
+pub struct JobResult<T> {
+    pub kind: &'static str,
+    pub key: String,
+    pub generation: u64,
+    pub outcome: Result<T, JobPanicked>,
     /// How long the job itself ran. For a write-lane job this excludes
     /// `writer_wait`.
-    pub(crate) elapsed: Duration,
+    pub elapsed: Duration,
     /// Write lane only: how long the job waited for the StoreWorker (its
     /// backlog or a deferred-write retry) before it started. Not counted in
     /// `elapsed` or against the budget (review round 2, M3).
-    pub(crate) writer_wait: Duration,
+    pub writer_wait: Duration,
     /// True when the run took longer than its budget.
-    pub(crate) over_budget: bool,
+    pub over_budget: bool,
 }
 
 /// What [`JobRuntime::submit`] did. It never blocks.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Submitted {
+pub enum Submitted {
     /// Queued to run.
     Queued,
     /// A refresh job whose key was already queued or running. The newest such
@@ -179,72 +179,72 @@ pub(crate) enum Submitted {
 
 /// The job a lane is running right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RunningJob {
-    pub(crate) lane: Lane,
-    pub(crate) kind: &'static str,
-    pub(crate) key: String,
+pub struct RunningJob {
+    pub lane: Lane,
+    pub kind: &'static str,
+    pub key: String,
     /// How long the job itself has run; zero while it waits for the writer.
-    pub(crate) age: Duration,
-    pub(crate) budget: Duration,
+    pub age: Duration,
+    pub budget: Duration,
     /// Write lane: the job has not started on the StoreWorker yet.
-    pub(crate) waiting_for_writer: bool,
+    pub waiting_for_writer: bool,
     /// Write lane: time spent waiting for the StoreWorker, so far or in total.
-    pub(crate) writer_wait: Duration,
-    pub(crate) criticality: Criticality,
+    pub writer_wait: Duration,
+    pub criticality: Criticality,
 }
 
 impl RunningJob {
     /// The job itself has run past its budget. Writer wait does not count.
-    pub(crate) fn over_budget(&self) -> bool {
+    pub fn over_budget(&self) -> bool {
         self.age > self.budget
     }
 
     /// A write job has waited for the StoreWorker longer than its own budget:
     /// the writer, not this job, is slow or wedged.
-    pub(crate) fn writer_stalled(&self) -> bool {
+    pub fn writer_stalled(&self) -> bool {
         self.waiting_for_writer && self.writer_wait > self.budget
     }
 }
 
 /// A job waiting to run, on its lane queue or behind its busy key.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WaitingJob {
-    pub(crate) lane: Lane,
-    pub(crate) kind: &'static str,
-    pub(crate) key: String,
+pub struct WaitingJob {
+    pub lane: Lane,
+    pub kind: &'static str,
+    pub key: String,
     /// How long since it was queued.
-    pub(crate) age: Duration,
+    pub age: Duration,
 }
 
 /// Lane occupancy, for the watchdog and `loop.json`. `running` makes a job
 /// that is wedged mid-run visible (review round 1, item 6). Work waiting
 /// behind a busy key counts as queued (review round 2, M2).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct LaneStats {
+pub struct LaneStats {
     /// Jobs waiting to run, on the lane queue or behind a busy key; not the
     /// running one.
-    pub(crate) queued: usize,
-    pub(crate) oldest_queued_age: Option<Duration>,
+    pub queued: usize,
+    pub oldest_queued_age: Option<Duration>,
     /// Critical jobs waiting, on the lane queue or behind a busy key.
-    pub(crate) critical_backlog: usize,
+    pub critical_backlog: usize,
     /// Age of the oldest waiting critical job (spec §4.2 watchdog metric).
-    pub(crate) oldest_critical_age: Option<Duration>,
+    pub oldest_critical_age: Option<Duration>,
     /// Waiting jobs a reexec must not abandon (not [`Criticality::replaceable`]).
-    pub(crate) durable_backlog: usize,
-    pub(crate) dropped_refresh: u64,
-    pub(crate) running: Option<RunningJob>,
+    pub durable_backlog: usize,
+    pub dropped_refresh: u64,
+    pub running: Option<RunningJob>,
 }
 
 /// Drops results computed for state the caller has already moved past.
 #[derive(Debug, Default)]
-pub(crate) struct GenerationGate {
+pub struct GenerationGate {
     applied: HashMap<String, u64>,
 }
 
 impl GenerationGate {
     /// Accept `result` if its generation is at least the newest applied for
     /// its key, and record it as applied. Returns false for a stale result.
-    pub(crate) fn accept<T>(&mut self, result: &JobResult<T>) -> bool {
+    pub fn accept<T>(&mut self, result: &JobResult<T>) -> bool {
         let applied = self.applied.entry(result.key.clone()).or_insert(0);
         if result.generation < *applied {
             return false;
@@ -255,23 +255,23 @@ impl GenerationGate {
 
     /// Record that the caller applied `generation` for `key` itself, without
     /// a job, so older in-flight results are dropped when they arrive.
-    pub(crate) fn advance(&mut self, key: &str, generation: u64) {
+    pub fn advance(&mut self, key: &str, generation: u64) {
         let applied = self.applied.entry(key.to_string()).or_insert(0);
         *applied = (*applied).max(generation);
     }
 
     /// Forget a key whose subject is gone (a delivered row, a retired
     /// worker), so per-row keys stay bounded (review round 1, item 8).
-    pub(crate) fn forget(&mut self, key: &str) {
+    pub fn forget(&mut self, key: &str) {
         self.applied.remove(key);
     }
 
     /// Keep only the keys `keep` accepts.
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.applied.retain(|key, _| keep(key));
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.applied.len()
     }
 }
@@ -281,7 +281,7 @@ impl GenerationGate {
 /// [`Backoff::ready`] before submitting and reports each outcome. Time is
 /// passed in, so tests use a fake clock.
 #[derive(Debug)]
-pub(crate) struct Backoff {
+pub struct Backoff {
     base: Duration,
     max: Duration,
     /// key -> (consecutive failures, not before)
@@ -289,7 +289,7 @@ pub(crate) struct Backoff {
 }
 
 impl Backoff {
-    pub(crate) fn new(base: Duration, max: Duration) -> Self {
+    pub fn new(base: Duration, max: Duration) -> Self {
         Self {
             base,
             max,
@@ -298,14 +298,14 @@ impl Backoff {
     }
 
     /// Whether `key` may run at `now`.
-    pub(crate) fn ready(&self, key: &str, now: Instant) -> bool {
+    pub fn ready(&self, key: &str, now: Instant) -> bool {
         self.failures
             .get(key)
             .is_none_or(|(_, not_before)| now >= *not_before)
     }
 
     /// Record a failure at `now`; returns the delay before the next attempt.
-    pub(crate) fn record_failure(&mut self, key: &str, now: Instant) -> Duration {
+    pub fn record_failure(&mut self, key: &str, now: Instant) -> Duration {
         let entry = self.failures.entry(key.to_string()).or_insert((0, now));
         entry.0 = entry.0.saturating_add(1);
         let delay = self
@@ -317,7 +317,7 @@ impl Backoff {
     }
 
     /// A success clears the key's backoff.
-    pub(crate) fn record_success(&mut self, key: &str) {
+    pub fn record_success(&mut self, key: &str) {
         self.failures.remove(key);
     }
 }
@@ -325,7 +325,7 @@ impl Backoff {
 /// The single writer write-lane jobs run on (review round 1, item 3). In the
 /// daemon this is the existing [`super::store_worker::StoreWorker`], so the
 /// job framework adds no second writer.
-pub(crate) trait WriteExecutor: Send + Sync + 'static {
+pub trait WriteExecutor: Send + Sync + 'static {
     /// Run `job` on the writer thread; false when the writer is gone.
     fn execute(&self, label: &'static str, job: Box<dyn FnOnce() + Send + 'static>) -> bool;
 
@@ -339,18 +339,18 @@ pub(crate) trait WriteExecutor: Send + Sync + 'static {
 /// Opens the read lane's dedicated context (in the daemon, its own SQLite
 /// connection) once, on the read thread, on first use. The context never
 /// leaves that thread, so it need not be `Send`.
-pub(crate) type ReadContextFactory =
+pub type ReadContextFactory =
     Box<dyn FnOnce() -> Option<Box<dyn std::any::Any>> + Send + 'static>;
 
 /// How the lanes reach the stores.
-pub(crate) struct LaneWiring {
-    pub(crate) reader: Option<ReadContextFactory>,
-    pub(crate) writer: Arc<dyn WriteExecutor>,
+pub struct LaneWiring {
+    pub reader: Option<ReadContextFactory>,
+    pub writer: Arc<dyn WriteExecutor>,
 }
 
 impl LaneWiring {
     /// Writes go through the daemon's StoreWorker; no read context.
-    pub(crate) fn daemon_writer() -> Self {
+    pub fn daemon_writer() -> Self {
         Self {
             reader: None,
             writer: Arc::new(GlobalStoreWorker),
@@ -362,7 +362,7 @@ impl LaneWiring {
     /// connection, as the refresh reader does, so reads hold no in-process
     /// connection mutex the loop or the writer needs. Read jobs take
     /// `Option<&DirectorStores>`; `None` when the connection could not open.
-    pub(crate) fn daemon(cas_dir: std::path::PathBuf, project_id: Option<String>) -> Self {
+    pub fn daemon(cas_dir: std::path::PathBuf, project_id: Option<String>) -> Self {
         Self {
             reader: Some(Box::new(move || {
                 match crate::factory::director::DirectorStores::open_dedicated(&cas_dir) {
@@ -421,7 +421,7 @@ impl WriterHop {
 /// non-write lane does its reads on its own thread and holds the writer only
 /// for these calls. Anywhere else (the writer itself, inline execution) it
 /// runs `work` here.
-pub(crate) fn on_writer<R: Send + 'static>(
+pub fn on_writer<R: Send + 'static>(
     label: &'static str,
     work: impl FnOnce() -> R + Send + 'static,
 ) -> anyhow::Result<R> {
@@ -549,7 +549,7 @@ fn lock<M>(mutex: &Mutex<M>) -> std::sync::MutexGuard<'_, M> {
 }
 
 /// Runs [`JobSpec`]s on per-lane threads and collects their results.
-pub(crate) struct JobRuntime<T: Send + 'static> {
+pub struct JobRuntime<T: Send + 'static> {
     shared: Arc<Shared<T>>,
     completions: Mutex<mpsc::Receiver<JobResult<T>>>,
     threads: Vec<JoinHandle<()>>,
@@ -559,13 +559,13 @@ impl<T: Send + 'static> JobRuntime<T> {
     /// Start one thread per [`Lane`]. `lane_capacity` bounds each lane's
     /// queue: past it, refresh work replaces older refresh work, and critical
     /// work is still queued.
-    pub(crate) fn start(lane_capacity: usize) -> Self {
+    pub fn start(lane_capacity: usize) -> Self {
         Self::start_with(lane_capacity, LaneWiring::daemon_writer())
     }
 
     /// [`JobRuntime::start`] with explicit wiring: the read lane's context
     /// factory and the single writer that write-lane jobs run on.
-    pub(crate) fn start_with(lane_capacity: usize, wiring: LaneWiring) -> Self {
+    pub fn start_with(lane_capacity: usize, wiring: LaneWiring) -> Self {
         let LaneWiring { reader, writer } = wiring;
         let mut reader = reader;
         let lanes = Lane::ALL
@@ -631,7 +631,7 @@ impl<T: Send + 'static> JobRuntime<T> {
     /// in-process mutexes. All jobs for one key must use the same lane; a
     /// submit for a key busy on another lane is refused with
     /// [`Submitted::LaneMismatch`].
-    pub(crate) fn submit(
+    pub fn submit(
         &self,
         spec: JobSpec,
         work: impl FnOnce() -> T + Send + 'static,
@@ -641,7 +641,7 @@ impl<T: Send + 'static> JobRuntime<T> {
 
     /// Queue a read on [`Lane::Read`], which passes it the lane's dedicated
     /// context (`None` when the factory gave none or it is not a `C`).
-    pub(crate) fn submit_read<C: 'static>(
+    pub fn submit_read<C: 'static>(
         &self,
         mut spec: JobSpec,
         work: impl FnOnce(Option<&C>) -> T + Send + 'static,
@@ -748,7 +748,7 @@ impl<T: Send + 'static> JobRuntime<T> {
     }
 
     /// Every finished result, without waiting.
-    pub(crate) fn drain_completions(&self) -> Vec<JobResult<T>> {
+    pub fn drain_completions(&self) -> Vec<JobResult<T>> {
         let receiver = lock(&self.completions);
         std::iter::from_fn(|| receiver.try_recv().ok()).collect()
     }
@@ -756,7 +756,7 @@ impl<T: Send + 'static> JobRuntime<T> {
     /// Occupancy of one lane: waiting jobs (on the queue or behind a busy
     /// key, not the running one), the critical backlog, their oldest ages,
     /// refresh jobs dropped so far, and the running job.
-    pub(crate) fn lane_stats(&self, lane: Lane) -> LaneStats {
+    pub fn lane_stats(&self, lane: Lane) -> LaneStats {
         let Some(slot) = self.shared.lanes.get(&lane) else {
             return LaneStats::default();
         };
@@ -800,7 +800,7 @@ impl<T: Send + 'static> JobRuntime<T> {
 
     /// Every job waiting on `lane`, on its queue or behind a busy key, oldest
     /// first; a refused reexec names them (GH #2227).
-    pub(crate) fn waiting_jobs(&self, lane: Lane) -> Vec<WaitingJob> {
+    pub fn waiting_jobs(&self, lane: Lane) -> Vec<WaitingJob> {
         let Some(slot) = self.shared.lanes.get(&lane) else {
             return Vec::new();
         };
@@ -826,7 +826,7 @@ impl<T: Send + 'static> JobRuntime<T> {
     /// so a wedged job is reported while it is stuck, not only when it ends.
     /// The two cases are logged apart, so a slow writer is not blamed on the
     /// job waiting for it.
-    pub(crate) fn over_budget_running(&self) -> Vec<RunningJob> {
+    pub fn over_budget_running(&self) -> Vec<RunningJob> {
         let stuck: Vec<RunningJob> = Lane::ALL
             .into_iter()
             .filter_map(|lane| self.lane_stats(lane).running)
@@ -865,7 +865,7 @@ impl<T: Send + 'static> JobRuntime<T> {
     /// refresh work. Daemon shutdown calls this when the loop stops, then
     /// [`JobRuntime::drain`] (see there for the order against the
     /// StoreWorker).
-    pub(crate) fn close(&self) {
+    pub fn close(&self) {
         for slot in self.shared.lanes.values() {
             lock(&slot.state).closed = true;
             slot.ready.notify_all();
@@ -882,7 +882,7 @@ impl<T: Send + 'static> JobRuntime<T> {
     /// 2976) or drains it. Waiting on the StoreWorker first can report it idle
     /// while critical write jobs still sit on the write lane, and draining it
     /// first fails those writes ("the store writer is unavailable").
-    pub(crate) fn drain(mut self, timeout: Duration) -> bool {
+    pub fn drain(mut self, timeout: Duration) -> bool {
         self.close();
         let deadline = Instant::now() + timeout;
         while self.threads.iter().any(|handle| !handle.is_finished()) {

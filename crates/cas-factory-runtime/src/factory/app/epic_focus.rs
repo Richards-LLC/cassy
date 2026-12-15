@@ -6,7 +6,7 @@ use super::*;
 /// or rename an epic branch after creation (stacked epics are one example).
 /// Title-derived naming remains only as a compatibility fallback for legacy
 /// epic summaries that predate persisted `branch` metadata.
-pub(crate) fn epic_branch_for_state(data: &DirectorData, state: &EpicState) -> Option<String> {
+pub fn epic_branch_for_state(data: &DirectorData, state: &EpicState) -> Option<String> {
     let EpicState::Active {
         epic_id,
         epic_title,
@@ -48,7 +48,7 @@ pub(crate) fn epic_branch_for_state(data: &DirectorData, state: &EpicState) -> O
 /// `filter_director_agents_to_current_session` — extracted so the
 /// invariant that ultimately gates the "has closed task" broadcast has
 /// unit coverage without constructing a full `FactoryApp`.
-pub(crate) fn task_belongs_to_current_session(
+pub fn task_belongs_to_current_session(
     task: &cas_factory::TaskSummary,
     epic_id: &str,
     allowed_names: &std::collections::HashSet<String>,
@@ -136,7 +136,7 @@ impl FactoryApp {
 
     /// Set the epic focus the latest snapshot read (tests).
     #[cfg(test)]
-    pub(crate) fn set_session_focus_for_test(&mut self, epic_id: &str, source: EpicFocusSource) {
+    pub fn set_session_focus_for_test(&mut self, epic_id: &str, source: EpicFocusSource) {
         self.session_focus = Some(SessionEpicFocus {
             epic_id: Some(epic_id.to_string()),
             source: Some(source),
@@ -145,7 +145,7 @@ impl FactoryApp {
 
     /// The latest deferred epic-focus write, for [`persist_epic_focus_at`]
     /// off the loop.
-    pub(crate) fn take_epic_focus_write(&mut self) -> Option<(PathBuf, Option<String>)> {
+    pub fn take_epic_focus_write(&mut self) -> Option<(PathBuf, Option<String>)> {
         self.pending_epic_focus_write.take()
     }
 
@@ -207,16 +207,16 @@ pub enum EpicStateChange {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EpicFocusSource {
+pub enum EpicFocusSource {
     Pinned,
     SessionDefault,
     Inference,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct SessionEpicFocus {
-    pub(crate) epic_id: Option<String>,
-    pub(crate) source: Option<EpicFocusSource>,
+pub struct SessionEpicFocus {
+    pub epic_id: Option<String>,
+    pub source: Option<EpicFocusSource>,
 }
 
 /// Detect the initial epic state from loaded data.
@@ -224,7 +224,7 @@ pub(crate) struct SessionEpicFocus {
 /// If `preferred_epic_id` is set (from session metadata or explicit tracking),
 /// look it up directly instead of scanning all epics. Falls back to scanning
 /// if the preferred epic is not found or is closed.
-pub(crate) fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&str>) -> EpicState {
+pub fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&str>) -> EpicState {
     use cas_types::TaskStatus;
 
     // If we have an explicit epic ID, try to use it directly (skip scanning)
@@ -271,7 +271,7 @@ pub(crate) fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&
     EpicState::Idle
 }
 
-pub(crate) fn resolve_epic_state_for_focus(
+pub fn resolve_epic_state_for_focus(
     data: &DirectorData,
     focus: &SessionEpicFocus,
 ) -> EpicState {
@@ -290,7 +290,7 @@ pub(crate) fn resolve_epic_state_for_focus(
     }
 }
 
-pub(crate) fn inferred_epic_is_displayable(data: &DirectorData, epic_id: &str) -> bool {
+pub fn inferred_epic_is_displayable(data: &DirectorData, epic_id: &str) -> bool {
     data.in_progress_tasks
         .iter()
         .chain(data.ready_tasks.iter())
@@ -301,18 +301,18 @@ pub(crate) fn inferred_epic_is_displayable(data: &DirectorData, epic_id: &str) -
 }
 
 #[cfg(test)]
-pub(crate) fn preferred_epic_id_from_session_metadata_named(session_name: &str) -> Option<String> {
+pub fn preferred_epic_id_from_session_metadata_named(session_name: &str) -> Option<String> {
     preferred_epic_focus_from_session_metadata_named(session_name).epic_id
 }
 
-pub(crate) fn preferred_epic_focus_from_session_metadata() -> SessionEpicFocus {
+pub fn preferred_epic_focus_from_session_metadata() -> SessionEpicFocus {
     let Some(session_name) = std::env::var("CAS_FACTORY_SESSION").ok() else {
         return SessionEpicFocus::default();
     };
     preferred_epic_focus_from_session_metadata_named(&session_name)
 }
 
-pub(crate) fn preferred_epic_focus_from_session_metadata_named(
+pub fn preferred_epic_focus_from_session_metadata_named(
     session_name: &str,
 ) -> SessionEpicFocus {
     let Some(metadata) = session_metadata_named(session_name) else {
@@ -322,11 +322,11 @@ pub(crate) fn preferred_epic_focus_from_session_metadata_named(
 }
 
 #[cfg(test)]
-pub(crate) fn preferred_epic_id_from_metadata(metadata: &SessionMetadata) -> Option<String> {
+pub fn preferred_epic_id_from_metadata(metadata: &SessionMetadata) -> Option<String> {
     preferred_epic_focus_from_metadata(metadata).epic_id
 }
 
-pub(crate) fn preferred_epic_focus_from_metadata(metadata: &SessionMetadata) -> SessionEpicFocus {
+pub fn preferred_epic_focus_from_metadata(metadata: &SessionMetadata) -> SessionEpicFocus {
     if let Some(epic_id) = metadata
         .pinned_epic_id
         .as_ref()
@@ -348,7 +348,7 @@ pub(crate) fn preferred_epic_focus_from_metadata(metadata: &SessionMetadata) -> 
     SessionEpicFocus::default()
 }
 
-pub(crate) fn persist_session_metadata_epic_id_at(
+pub fn persist_session_metadata_epic_id_at(
     path: &std::path::Path,
     epic_id: &str,
 ) -> std::io::Result<()> {
@@ -360,7 +360,7 @@ pub(crate) fn persist_session_metadata_epic_id_at(
 /// Write (or with `None`, clear) the session's epic focus. Blocks on the
 /// metadata file and its lock, so the daemon runs it on its store worker
 /// (cas-5e72).
-pub(crate) fn persist_epic_focus_at(path: &std::path::Path, epic_id: Option<&str>) {
+pub fn persist_epic_focus_at(path: &std::path::Path, epic_id: Option<&str>) {
     let result = match epic_id {
         Some(epic_id) => persist_session_metadata_epic_id_at(path, epic_id),
         None => clear_session_metadata_epic_id_at(path),
@@ -375,13 +375,13 @@ pub(crate) fn persist_epic_focus_at(path: &std::path::Path, epic_id: Option<&str
     }
 }
 
-pub(crate) fn clear_session_metadata_epic_id_at(path: &std::path::Path) -> std::io::Result<()> {
+pub fn clear_session_metadata_epic_id_at(path: &std::path::Path) -> std::io::Result<()> {
     update_session_metadata_at(path, |metadata| {
         metadata.epic_id = None;
     })
 }
 
-pub(crate) fn persist_session_metadata_pinned_epic_id_at(
+pub fn persist_session_metadata_pinned_epic_id_at(
     path: &std::path::Path,
     pinned_epic_id: Option<&str>,
 ) -> std::io::Result<()> {

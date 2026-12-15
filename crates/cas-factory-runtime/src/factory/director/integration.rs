@@ -14,7 +14,7 @@ pub(super) use cas_runtime::worker_process::BackgroundProcessState;
 
 static HOST: OnceLock<&'static dyn DirectorHost> = OnceLock::new();
 
-pub(crate) fn install(host: &'static dyn DirectorHost) {
+pub fn install(host: &'static dyn DirectorHost) {
     let _ = HOST.set(host);
 }
 
@@ -23,7 +23,7 @@ pub(super) fn host() -> &'static dyn DirectorHost {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Liveness {
+pub enum Liveness {
     AwaitingFirstPrompt,
     Executing,
     WaitingForInput,
@@ -33,13 +33,13 @@ pub(crate) enum Liveness {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Observation {
+pub struct Observation {
     pub state: Liveness,
     pub evidence: String,
 }
 
 impl Observation {
-    pub(crate) fn detail(&self) -> String {
+    pub fn detail(&self) -> String {
         let state = match self.state {
             Liveness::AwaitingFirstPrompt => "awaiting_first_prompt",
             Liveness::Executing => "executing",
@@ -52,17 +52,17 @@ impl Observation {
     }
 }
 
-pub(crate) struct WorkerTranscript {
+pub struct WorkerTranscript {
     pub transcript_path: Option<PathBuf>,
     pub cli: SupervisorCli,
 }
 
-pub(crate) struct StallEvidence {
+pub struct StallEvidence {
     pub executing: bool,
     pub worktree_activity_age: Option<Duration>,
 }
 
-pub(crate) trait DirectorHost: Send + Sync {
+pub trait DirectorHost: Send + Sync {
     fn resolve_worker_transcript(&self, cas_root: &Path, worker: &str) -> Option<WorkerTranscript>;
     fn transcript_fresh_window(&self) -> Duration;
     fn activity_fresh_window(&self, cli: SupervisorCli) -> Duration;

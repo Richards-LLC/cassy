@@ -46,20 +46,20 @@ use serde::{Deserialize, Serialize};
 use crate::factory::daemon::{hooks, services::VioletFailure};
 
 /// The only envelope schema this consumer understands.
-pub(crate) const ACTIVITY_SCHEMA: &str = "violet.slack_activity/v1";
+pub const ACTIVITY_SCHEMA: &str = "violet.slack_activity/v1";
 /// Claim cadence. Worst-case mention-to-wake latency is about this plus one
 /// daemon refresh.
-pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(15);
+pub const POLL_INTERVAL: Duration = Duration::from_secs(15);
 /// How often an active channel watch is swept with `violet_read`.
-pub(crate) const SWEEP_INTERVAL_SECS: i64 = 300;
+pub const SWEEP_INTERVAL_SECS: i64 = 300;
 /// A watch stops this long after its last human message.
-pub(crate) const IDLE_STOP_SECS: i64 = 3600;
+pub const IDLE_STOP_SECS: i64 = 3600;
 /// At most one push wake per channel in this window. Later events wait, still
 /// leased, and are listed in the next wake.
-pub(crate) const CHANNEL_WAKE_GAP_SECS: i64 = 60;
+pub const CHANNEL_WAKE_GAP_SECS: i64 = 60;
 /// How long a claimed event waits for a live supervisor before it is
 /// acknowledged `no_supervisor`.
-pub(crate) const NO_SUPERVISOR_HOLD_SECS: i64 = 600;
+pub const NO_SUPERVISOR_HOLD_SECS: i64 = 600;
 /// Sweeps re-read this much before the cursor so a late-indexed message is not
 /// missed; `seen_keys` suppresses the overlap.
 const SWEEP_OVERLAP_SECS: i64 = 60;
@@ -84,15 +84,15 @@ const READ_ERROR_DETAIL_CHARS: usize = 240;
 const READ_ERROR_DOCTOR_SECS: i64 = 24 * 60 * 60;
 const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub(crate) const VIOLET_ACTIVITY_ENVELOPE_OPEN: &str = "<cas-violet-activity ";
-pub(crate) const VIOLET_ACTIVITY_ENVELOPE_CLOSE: &str = "</cas-violet-activity>";
+pub const VIOLET_ACTIVITY_ENVELOPE_OPEN: &str = "<cas-violet-activity ";
+pub const VIOLET_ACTIVITY_ENVELOPE_CLOSE: &str = "</cas-violet-activity>";
 
 // ---------------------------------------------------------------------------
 // Cloud wire contract
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct ClaimRequest {
+pub struct ClaimRequest {
     pub project_ids: Vec<String>,
     pub consumer_id: String,
     pub max: u32,
@@ -100,7 +100,7 @@ pub(crate) struct ClaimRequest {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-pub(crate) struct ClaimResponse {
+pub struct ClaimResponse {
     #[serde(default)]
     pub events: Vec<ClaimedEvent>,
     #[serde(default)]
@@ -108,7 +108,7 @@ pub(crate) struct ClaimResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct ClaimedEvent {
+pub struct ClaimedEvent {
     /// Cloud event UUID; the acknowledgement key.
     pub id: String,
     pub envelope: serde_json::Value,
@@ -118,20 +118,20 @@ pub(crate) struct ClaimedEvent {
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum AckOutcome {
+pub enum AckOutcome {
     Admitted,
     NoSupervisor,
     Rejected,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct Ack {
+pub struct Ack {
     pub id: String,
     pub outcome: AckOutcome,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub(crate) struct AckResult {
+pub struct AckResult {
     pub id: String,
     pub status: u16,
 }
@@ -143,7 +143,7 @@ struct AckResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RelayError(pub String);
+pub struct RelayError(pub String);
 
 impl std::fmt::Display for RelayError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -153,19 +153,19 @@ impl std::fmt::Display for RelayError {
 
 /// The Cloud relay's consumer half. The production implementation is
 /// [`CloudActivityRelay`]; tests use a contract-faithful double.
-pub(crate) trait ActivityRelay {
+pub trait ActivityRelay {
     fn claim(&self, request: &ClaimRequest) -> Result<ClaimResponse, RelayError>;
     fn ack(&self, consumer_id: &str, acks: &[Ack]) -> Result<Vec<AckResult>, RelayError>;
 }
 
 /// `POST /api/violet/activity/{claim,ack}` with the user's Cloud bearer.
-pub(crate) struct CloudActivityRelay {
+pub struct CloudActivityRelay {
     endpoint: String,
     token: String,
 }
 
 impl CloudActivityRelay {
-    pub(crate) fn from_cloud_config(config: &crate::cloud::CloudConfig) -> Option<Self> {
+    pub fn from_cloud_config(config: &crate::cloud::CloudConfig) -> Option<Self> {
         let token = config.token.as_deref().map(str::trim).filter(|t| !t.is_empty())?;
         Some(Self {
             endpoint: config.endpoint.trim_end_matches('/').to_string(),
@@ -216,7 +216,7 @@ impl ActivityRelay for CloudActivityRelay {
 
 /// The text-free activity envelope the hub queues (`violet.slack_activity/v1`).
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub(crate) struct ActivityEnvelope {
+pub struct ActivityEnvelope {
     pub schema: String,
     pub dedupe_key: String,
     pub event_id: String,
@@ -229,13 +229,13 @@ pub(crate) struct ActivityEnvelope {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub(crate) struct EnvelopeChannel {
+pub struct EnvelopeChannel {
     pub id: String,
     pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub(crate) struct EnvelopeMessage {
+pub struct EnvelopeMessage {
     pub ts: String,
     pub thread_ts: String,
     pub user_id: String,
@@ -247,7 +247,7 @@ pub(crate) struct EnvelopeMessage {
 
 /// Who a Slack message mentions, as Slack ids only (violet_ps#39).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-pub(crate) struct EnvelopeMentions {
+pub struct EnvelopeMentions {
     #[serde(default)]
     pub user_ids: Vec<String>,
     #[serde(default)]
@@ -290,7 +290,7 @@ impl ActivityEnvelope {
 /// One channel's five-minute watch. Keyed by channel: a second mention
 /// refreshes the hour and never starts a second loop.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct ChannelWatch {
+pub struct ChannelWatch {
     pub project_id: String,
     pub channel_id: String,
     pub channel_name: String,
@@ -331,7 +331,7 @@ pub(crate) struct ChannelWatch {
 }
 
 impl ChannelWatch {
-    pub(crate) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.stopped_at.is_none()
     }
 
@@ -416,7 +416,7 @@ impl ChannelWatch {
 
 /// Persistent watch state, one JSON file per project checkout.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct WatchBook {
+pub struct WatchBook {
     #[serde(default = "watch_book_version")]
     pub format_version: u32,
     #[serde(default)]
@@ -455,7 +455,7 @@ enum BookDecodeError {
 
 /// How the claim loop against the Cloud relay is doing.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct RelayHealth {
+pub struct RelayHealth {
     #[serde(default)]
     pub last_claim_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -475,12 +475,12 @@ pub(crate) struct RelayHealth {
 const RELAY_ERROR_CAP: usize = 240;
 
 impl WatchBook {
-    pub(crate) fn path(cas_dir: &Path) -> PathBuf {
+    pub fn path(cas_dir: &Path) -> PathBuf {
         cas_dir.join("violet").join("watches.v2.json")
     }
 
     /// Read peer state without treating another session as an ended session.
-    pub(crate) fn load(path: &Path, factory_session: &str, now: DateTime<Utc>) -> Self {
+    pub fn load(path: &Path, factory_session: &str, now: DateTime<Utc>) -> Self {
         let mut book: Self = std::fs::read(path)
             .ok()
             .and_then(|bytes| Self::decode(&bytes).ok())
@@ -633,7 +633,7 @@ impl WatchBook {
 
     /// Read the book as stored, without ending other sessions' watches. For
     /// status readers; `None` when no daemon has written one.
-    pub(crate) fn read(path: &Path) -> Option<Self> {
+    pub fn read(path: &Path) -> Option<Self> {
         Self::decode(&std::fs::read(path).ok()?).ok()
     }
 
@@ -678,7 +678,7 @@ impl WatchBook {
             .map(|watch| watch.factory_session.as_str())
     }
 
-    pub(crate) fn active(&self) -> impl Iterator<Item = &ChannelWatch> {
+    pub fn active(&self) -> impl Iterator<Item = &ChannelWatch> {
         self.watches.iter().filter(|w| w.is_active())
     }
 }
@@ -702,7 +702,7 @@ struct HeldEvent {
 
 /// What one claim tick did, for the daemon log.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct PollReport {
+pub struct PollReport {
     pub claimed: usize,
     pub denied: Vec<String>,
     pub wakes: usize,
@@ -716,7 +716,7 @@ pub(crate) struct PollReport {
 
 /// One `violet_read` the daemon owes a watched channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SweepRequest {
+pub struct SweepRequest {
     pub channel_id: String,
     pub channel_name: String,
     pub since: DateTime<Utc>,
@@ -724,7 +724,7 @@ pub(crate) struct SweepRequest {
 
 /// A message from a sweep's `violet_read` receipt.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SweptMessage {
+pub struct SweptMessage {
     pub ts: String,
     pub thread_ts: String,
     /// `None` for a message with no Slack user (a bot or app post).
@@ -733,7 +733,7 @@ pub(crate) struct SweptMessage {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SweepRead {
+pub struct SweepRead {
     pub messages: Vec<SweptMessage>,
     /// `(root ts, author)` pairs from `thread_roots` context.
     pub thread_roots: Vec<(String, Option<String>)>,
@@ -742,7 +742,7 @@ pub(crate) struct SweepRead {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SweepOutcome {
+pub enum SweepOutcome {
     Woke { messages: usize },
     Quiet,
     ReadFailed { stopped: bool },
@@ -750,7 +750,7 @@ pub(crate) enum SweepOutcome {
 }
 
 /// The daemon's Violet consumer for one factory session.
-pub(crate) struct VioletWake {
+pub struct VioletWake {
     project_id: String,
     /// The project's registered alias spellings (`[project] aliases`).
     alias_class: Vec<String>,
@@ -764,7 +764,7 @@ pub(crate) struct VioletWake {
 }
 
 impl VioletWake {
-    pub(crate) fn new(
+    pub fn new(
         project_id: String,
         alias_class: Vec<String>,
         consumer_id: String,
@@ -788,7 +788,7 @@ impl VioletWake {
     }
 
     #[cfg(test)]
-    pub(crate) fn book(&self) -> &WatchBook {
+    pub fn book(&self) -> &WatchBook {
         &self.book
     }
 
@@ -819,7 +819,7 @@ impl VioletWake {
 
     /// Claim this project's events, admit them, and acknowledge them.
     #[cfg(test)]
-    pub(crate) fn poll_once(
+    pub fn poll_once(
         &mut self,
         relay: &dyn ActivityRelay,
         queue: &dyn PromptQueueStore,
@@ -833,7 +833,7 @@ impl VioletWake {
     /// closes the whole claim (`claim_allowed`). A channel that may be managed
     /// is never admitted or acknowledged on this legacy path, even from a
     /// stale fence or a previously held entry: its lease is left to Cloud.
-    pub(crate) fn poll_with_policy(
+    pub fn poll_with_policy(
         &mut self,
         relay: &dyn ActivityRelay,
         queue: &dyn PromptQueueStore,
@@ -1208,7 +1208,7 @@ impl VioletWake {
 
     /// Stop every watch idle for [`IDLE_STOP_SECS`], with one inbox-only line
     /// each for the supervisor. Returns the stopped channel names.
-    pub(crate) fn stop_idle(&mut self, queue: &dyn PromptQueueStore, now: DateTime<Utc>) -> Vec<String> {
+    pub fn stop_idle(&mut self, queue: &dyn PromptQueueStore, now: DateTime<Utc>) -> Vec<String> {
         let _lock = match self.reload_locked(now) {
             Ok(lock) => lock,
             Err(error) => {
@@ -1276,7 +1276,7 @@ impl VioletWake {
     }
 
     /// Active watches whose sweep is due.
-    pub(crate) fn due_sweeps(&self, now: DateTime<Utc>) -> Vec<SweepRequest> {
+    pub fn due_sweeps(&self, now: DateTime<Utc>) -> Vec<SweepRequest> {
         self.book
             .active()
             .filter(|watch| watch.factory_session == self.factory_session)
@@ -1300,7 +1300,7 @@ impl VioletWake {
     }
 
     /// Apply one sweep's `violet_read` result.
-    pub(crate) fn apply_sweep(
+    pub fn apply_sweep(
         &mut self,
         queue: &dyn PromptQueueStore,
         channel_id: &str,
@@ -1487,7 +1487,7 @@ const FAILING_CLAIMS: u32 = 3;
 
 /// One active channel watch, in seconds relative to "now".
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct WatchLine {
+pub struct WatchLine {
     pub channel_id: String,
     pub channel_name: String,
     pub age_secs: i64,
@@ -1497,7 +1497,7 @@ pub(crate) struct WatchLine {
 
 /// One recently stopped watch.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct StoppedLine {
+pub struct StoppedLine {
     pub channel_name: String,
     pub reason: String,
     pub stopped_secs_ago: i64,
@@ -1508,7 +1508,7 @@ pub(crate) struct StoppedLine {
 
 /// The watch book as `cas factory status` and `cas doctor` show it.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
-pub(crate) struct VioletWatchStatus {
+pub struct VioletWatchStatus {
     pub active: Vec<WatchLine>,
     pub stopped_recent: Vec<StoppedLine>,
     pub relay: RelayHealth,
@@ -1516,14 +1516,14 @@ pub(crate) struct VioletWatchStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WatchHealth {
+pub enum WatchHealth {
     Ok,
     Warning,
 }
 
 /// Prefer native v2 state; before migration, read legacy health without writing.
 /// A present but unreadable/unsupported native book never revives legacy state.
-pub(crate) fn watch_status(cas_dir: &Path, now: DateTime<Utc>) -> Option<VioletWatchStatus> {
+pub fn watch_status(cas_dir: &Path, now: DateTime<Utc>) -> Option<VioletWatchStatus> {
     let path = WatchBook::path(cas_dir);
     let book = match std::fs::read(&path) {
         Ok(bytes) => WatchBook::decode(&bytes).ok()?,
@@ -1594,7 +1594,7 @@ impl VioletWatchStatus {
     }
 
     /// One line: watch count, last stop, relay health.
-    pub(crate) fn summary(&self, now: DateTime<Utc>) -> String {
+    pub fn summary(&self, now: DateTime<Utc>) -> String {
         let count = self.active.len();
         let mut parts = vec![format!(
             "{count} watch{} active",
@@ -1613,7 +1613,7 @@ impl VioletWatchStatus {
     }
 
     /// One row per active watch.
-    pub(crate) fn watch_rows(&self) -> Vec<String> {
+    pub fn watch_rows(&self) -> Vec<String> {
         self.active
             .iter()
             .map(|watch| {
@@ -1631,7 +1631,7 @@ impl VioletWatchStatus {
 
     /// Doctor's verdict on the claim loop and its watches.
     // gate[W-57 watchdog]: Violet watch health
-    pub(crate) fn doctor(&self, now: DateTime<Utc>) -> (WatchHealth, String) {
+    pub fn doctor(&self, now: DateTime<Utc>) -> (WatchHealth, String) {
         if let Some(path) = self.quarantined_book.as_ref().filter(|path| path.exists()) {
             return (
                 WatchHealth::Warning,
@@ -1698,7 +1698,7 @@ impl VioletWatchStatus {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WakeItem {
+pub struct WakeItem {
     pub message_ts: String,
     pub thread_ts: String,
     pub user: String,
@@ -1711,7 +1711,7 @@ pub(crate) struct WakeItem {
 /// The `<cas-violet-activity>` wake prompt. Attribute and list values are
 /// Slack ids written by CAS, still sanitized as data. No Slack text is
 /// carried: the supervisor reads the thread through `violet_read`.
-pub(crate) fn violet_activity_envelope(
+pub fn violet_activity_envelope(
     channel_id: &str,
     channel_name: &str,
     kind: &str,
@@ -1725,7 +1725,7 @@ pub(crate) fn violet_activity_envelope(
 /// Managed wakes can lack a trustworthy source age. Keep that uncertainty out
 /// of the legacy numeric WakeItem contract, and render it explicitly instead
 /// of claiming an invalid/future source is freshly observed.
-pub(crate) fn managed_violet_activity_envelope(
+pub fn managed_violet_activity_envelope(
     channel_id: &str,
     channel_name: &str,
     kind: &str,
@@ -1815,14 +1815,14 @@ fn violet_activity_envelope_with_age(
 
 /// The parsed head of a `<cas-violet-activity>` wake.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct VioletActivityEnvelope {
+pub struct VioletActivityEnvelope {
     pub channel: String,
     pub channel_name: String,
     pub kind: String,
 }
 
 /// Parse a `<cas-violet-activity>` wake, if the whole prompt is one.
-pub(crate) fn parse_violet_activity_envelope(prompt: &str) -> Option<VioletActivityEnvelope> {
+pub fn parse_violet_activity_envelope(prompt: &str) -> Option<VioletActivityEnvelope> {
     if !prompt.starts_with(VIOLET_ACTIVITY_ENVELOPE_OPEN)
         || !prompt.trim_end().ends_with(VIOLET_ACTIVITY_ENVELOPE_CLOSE)
     {
@@ -1902,7 +1902,7 @@ fn enqueue_note(
 // ---------------------------------------------------------------------------
 
 /// `1791540000.000100` → its instant.
-pub(crate) fn slack_ts_instant(ts: &str) -> Option<DateTime<Utc>> {
+pub fn slack_ts_instant(ts: &str) -> Option<DateTime<Utc>> {
     let (secs, frac) = ts.split_once('.').unwrap_or((ts, "0"));
     let secs: i64 = secs.parse().ok()?;
     let micros: u32 = format!("{frac:0<6}").get(..6)?.parse().ok()?;
@@ -1919,7 +1919,7 @@ fn slack_ts_after(candidate: &str, current: Option<&str>) -> bool {
 
 /// Parse one `violet_read` slice from the proxy's serialized tool result.
 /// Returns the slice and its continuation cursor.
-pub(crate) fn parse_read_slice(result: &serde_json::Value) -> Result<(SweepRead, Option<String>), String> {
+pub fn parse_read_slice(result: &serde_json::Value) -> Result<(SweepRead, Option<String>), String> {
     if result.get("isError").and_then(serde_json::Value::as_bool) == Some(true) {
         return Err(format!("violet_read failed: {}", result_text(result).unwrap_or_default()));
     }
@@ -1992,7 +1992,7 @@ fn result_text(result: &serde_json::Value) -> Option<String> {
 }
 
 /// Concatenate slices; the scan is complete only if every slice was.
-pub(crate) fn merge_slices(slices: Vec<SweepRead>) -> SweepRead {
+pub fn merge_slices(slices: Vec<SweepRead>) -> SweepRead {
     let mut merged = SweepRead { complete: !slices.is_empty(), ..SweepRead::default() };
     for slice in slices {
         merged.complete &= slice.complete;
@@ -2012,7 +2012,7 @@ const MAX_SWEEP_SLICES: usize = 10;
 
 /// `violet.violet_read` called from the daemon with the supervisor's identity.
 #[cfg(feature = "mcp-proxy")]
-pub(crate) struct ProxyChannelReader {
+pub struct ProxyChannelReader {
     engine: std::sync::Arc<cmcp_core::ProxyEngine>,
     caller: cmcp_core::ProxyCaller,
 }
@@ -2022,7 +2022,7 @@ impl ProxyChannelReader {
     /// Connect to the configured Violet upstream only. Credential references
     /// are resolved here from the process environment or the machine
     /// credentials file, so the daemon never rewrites its own environment.
-    pub(crate) async fn connect(cas_dir: &Path, caller: cmcp_core::ProxyCaller) -> Result<Self, String> {
+    pub async fn connect(cas_dir: &Path, caller: cmcp_core::ProxyCaller) -> Result<Self, String> {
         use cmcp_core::config::{ServerConfig, VIOLET_SERVER};
         let mut config = mcp().load_proxy_config_for_process(cas_dir)
             .map_err(|e| format!("proxy config: {e}"))?;
@@ -2061,13 +2061,13 @@ impl ProxyChannelReader {
 
     /// Original Violet receipt for one exact target. Body selection and
     /// identity validation belong to the managed reader's BodySource.
-    pub(crate) async fn read_target(&self, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    pub async fn read_target(&self, args: serde_json::Value) -> Result<serde_json::Value, String> {
         self.engine.call_tool(&self.caller, cmcp_core::config::VIOLET_SERVER, "violet_read", args.as_object().cloned())
             .await.map_err(|_| "Violet target read failed".to_string())
     }
 
     /// Fixed reaction-only port; source status never gains message/reply access.
-    pub(crate) async fn source_status(&self, tool: &str, args: serde_json::Value) -> Result<serde_json::Value, VioletFailure> {
+    pub async fn source_status(&self, tool: &str, args: serde_json::Value) -> Result<serde_json::Value, VioletFailure> {
         if tool != "violet_read" && (tool != "violet_post" || args["kind"] != "reaction") {
             return Err(VioletFailure { code: "invalid_status_call", message: "Source status permits only reads and reactions", retryable: false });
         }
@@ -2082,7 +2082,7 @@ impl ProxyChannelReader {
             })
     }
 
-    pub(crate) async fn read(&self, request: &SweepRequest) -> Result<SweepRead, String> {
+    pub async fn read(&self, request: &SweepRequest) -> Result<SweepRead, String> {
         let mut slices = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_SWEEP_SLICES {
@@ -2114,7 +2114,7 @@ impl ProxyChannelReader {
         Ok(merged)
     }
 
-    pub(crate) async fn shutdown(&self) {
+    pub async fn shutdown(&self) {
         self.engine.shutdown().await;
     }
 }
@@ -2125,13 +2125,13 @@ impl ProxyChannelReader {
 
 /// The live supervisor's identity, when one is registered and live.
 #[derive(Debug, Clone)]
-pub(crate) struct SupervisorPresence {
+pub struct SupervisorPresence {
     pub agent_id: String,
 }
 
 /// Find this factory's supervisor in the registry and judge its liveness with
 /// the authoritative supervision formula.
-pub(crate) fn supervisor_presence(cas_dir: &Path, supervisor_name: &str) -> Option<SupervisorPresence> {
+pub fn supervisor_presence(cas_dir: &Path, supervisor_name: &str) -> Option<SupervisorPresence> {
     let agents = crate::store::open_agent_store(cas_dir).ok()?.list(None).ok()?;
     agents
         .into_iter()
@@ -2145,7 +2145,7 @@ pub(crate) fn supervisor_presence(cas_dir: &Path, supervisor_name: &str) -> Opti
 }
 
 /// Session state exists before login; Cloud credentials resolve on each tick.
-pub(crate) struct VioletWakeRuntime {
+pub struct VioletWakeRuntime {
     pub state: std::sync::Arc<std::sync::Mutex<VioletWake>>,
     pub cas_dir: PathBuf,
     pub factory_session: String,
@@ -2168,7 +2168,7 @@ impl Drop for VioletWakeRuntime {
 impl VioletWakeRuntime {
     /// `None` when push-wake is disabled or the project has no canonical id.
     /// Login is a retry state, so a later `cas login` needs no daemon restart.
-    pub(crate) fn start(cas_dir: &Path, factory_session: &str, supervisor_name: &str) -> Option<Self> {
+    pub fn start(cas_dir: &Path, factory_session: &str, supervisor_name: &str) -> Option<Self> {
         let config = crate::config::Config::load(cas_dir).unwrap_or_default();
         let slack = config.slack.clone().unwrap_or_default();
         // cas-ef94: every start leaves this process's consumer receipt.
@@ -2224,7 +2224,7 @@ impl VioletWakeRuntime {
 
     /// One blocking tick: claim and admit, stop idle watches, and return the
     /// sweeps now due plus the live supervisor (for the sweep caller).
-    pub(crate) fn tick_blocking(
+    pub fn tick_blocking(
         &self,
     ) -> (PollReport, Vec<SweepRequest>, Option<SupervisorPresence>) {
         if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
@@ -2304,13 +2304,13 @@ impl VioletWakeRuntime {
 
     // Called from the owned sweep job after admission output has already
     // woken the supervisor and due channel sweeps have been applied.
-    pub(crate) fn reconcile_reactions(&self, registration: &str) {
+    pub fn reconcile_reactions(&self, registration: &str) {
         if !self.stopping.load(std::sync::atomic::Ordering::Acquire) {
             super::violet_reactions::reconcile(&self.cas_dir, registration, &self.factory_session);
         }
     }
 
-    pub(crate) fn stop_blocking(&self) -> Result<usize, String> {
+    pub fn stop_blocking(&self) -> Result<usize, String> {
         self.stopping
             .store(true, std::sync::atomic::Ordering::Release);
         let mut state = match self.state.try_lock() {
@@ -2326,7 +2326,7 @@ impl VioletWakeRuntime {
     /// Run the due sweeps: read through Violet, then apply the results.
     /// Returns how many sweeps queued a wake.
     #[cfg(feature = "mcp-proxy")]
-    pub(crate) async fn sweep(&self, sweeps: Vec<SweepRequest>, presence: SupervisorPresence) -> Result<usize, String> {
+    pub async fn sweep(&self, sweeps: Vec<SweepRequest>, presence: SupervisorPresence) -> Result<usize, String> {
         // A prepared list is not admission. Refuse paused/corrupt state before
         // connecting, reading, advancing watermarks or applying anything.
         let Ok(intake) = crate::coordination::binding_intake::IntakeJournal::new(&self.cas_dir).read() else {
@@ -2381,7 +2381,7 @@ impl VioletWakeRuntime {
     }
 
     #[cfg(not(feature = "mcp-proxy"))]
-    pub(crate) async fn sweep(&self, _sweeps: Vec<SweepRequest>, _presence: SupervisorPresence) -> Result<usize, String> {
+    pub async fn sweep(&self, _sweeps: Vec<SweepRequest>, _presence: SupervisorPresence) -> Result<usize, String> {
         Ok(0)
     }
 }

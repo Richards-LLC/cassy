@@ -2,13 +2,13 @@ use super::*;
 
 impl FactoryApp {
     /// Defer epic-focus writes to the caller (the daemon's store worker).
-    pub(crate) fn set_deferred_session_metadata_writes(&mut self, deferred: bool) {
+    pub fn set_deferred_session_metadata_writes(&mut self, deferred: bool) {
         self.deferred_session_metadata_writes = deferred;
     }
 
     /// Publish changed pane identities, including a same-name replacement's
     /// new PID. This never performs filesystem work on the daemon loop.
-    pub(crate) fn take_worker_roster_write(
+    pub fn take_worker_roster_write(
         &mut self,
     ) -> Option<(PathBuf, Vec<crate::factory::protocol::AgentInfo>)> {
         let session = self.factory_session.as_deref()?;
@@ -57,7 +57,7 @@ impl FactoryApp {
 
     /// A changed supervisor-stall tracker to write to the session metadata,
     /// off the loop (cas-3b16).
-    pub(crate) fn take_supervisor_stall_write(
+    pub fn take_supervisor_stall_write(
         &mut self,
     ) -> Option<(PathBuf, crate::factory::director::SupervisorStallTracker)> {
         self.pending_supervisor_stall_write.take()
@@ -75,7 +75,7 @@ impl FactoryApp {
     }
 }
 
-pub(crate) fn persist_session_metadata_delivery_mode_at(
+pub fn persist_session_metadata_delivery_mode_at(
     path: &std::path::Path,
     delivery_mode: cas_types::DeliveryMode,
 ) -> std::io::Result<()> {
@@ -86,7 +86,7 @@ pub(crate) fn persist_session_metadata_delivery_mode_at(
 
 /// End pending and suspended waits when workers leave this factory. Captured
 /// IDs keep cancellation possible after SessionEnd has deleted the agent row.
-pub(crate) fn cancel_worker_reminders(
+pub fn cancel_worker_reminders(
     cas_dir: &std::path::Path,
     session_name: &str,
     workers: &[String],
@@ -129,14 +129,14 @@ pub(crate) fn cancel_worker_reminders(
 /// `None` distinguishes unavailable/malformed metadata from an intentionally
 /// empty set, allowing the live detector to preserve holds across a transient
 /// read failure rather than releasing them accidentally.
-pub(crate) fn worker_holds_from_session_metadata_named(
+pub fn worker_holds_from_session_metadata_named(
     session_name: &str,
 ) -> Option<HashSet<String>> {
     let metadata = session_metadata_named(session_name)?;
     Some(metadata.held_workers.into_iter().collect())
 }
 
-pub(crate) fn persist_session_metadata_worker_hold_at(
+pub fn persist_session_metadata_worker_hold_at(
     path: &std::path::Path,
     worker_name: &str,
     held: bool,
@@ -154,7 +154,7 @@ pub(crate) fn persist_session_metadata_worker_hold_at(
 /// Record a supervisor MCP call in the named factory session. Factory worker
 /// MCP servers share the same environment shape, so identity is corroborated
 /// against the metadata supervisor name before the timestamp is changed.
-pub(crate) fn record_supervisor_mcp_call() {
+pub fn record_supervisor_mcp_call() {
     if std::env::var("CAS_AGENT_ROLE").ok().as_deref() != Some("supervisor") {
         return;
     }
@@ -178,7 +178,7 @@ pub(crate) fn record_supervisor_mcp_call() {
     });
 }
 
-pub(crate) fn supervisor_progress_from_session_metadata_named(
+pub fn supervisor_progress_from_session_metadata_named(
     session: &str,
 ) -> Option<(
     Option<chrono::DateTime<chrono::Utc>>,
@@ -195,28 +195,28 @@ pub(crate) fn supervisor_progress_from_session_metadata_named(
 /// worker-hold gate use (cas-3b16: taken by the snapshot and delivery jobs,
 /// never on the loop).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SessionProgressRead {
+pub struct SessionProgressRead {
     /// The supervisor's last MCP call and the persisted stall tracker;
     /// `None` when the metadata is unavailable or malformed.
-    pub(crate) progress: Option<(
+    pub progress: Option<(
         Option<chrono::DateTime<chrono::Utc>>,
         crate::factory::director::SupervisorStallTracker,
     )>,
     /// The worker hold set; `None` when the metadata is unavailable.
-    pub(crate) held_workers: Option<HashSet<String>>,
+    pub held_workers: Option<HashSet<String>>,
     /// The operator holds the next move: an open operator ask, or the
     /// session is on operator-requested standby (cas-bff7). No stall wakes.
-    pub(crate) awaiting_operator: bool,
+    pub awaiting_operator: bool,
     /// Another supervisor holds the live crown, so the idle staffing nudge waits.
-    pub(crate) peer_holds_crown: bool,
+    pub peer_holds_crown: bool,
     /// The idle-factory wake could not land right now: the project is held or
     /// no worker slot is free (cas-979c). Read with the delivery, never the
     /// snapshot, so it costs a machine census only when a wake is due.
-    pub(crate) idle_wake_blocked: bool,
+    pub idle_wake_blocked: bool,
     /// The focused epic, when its notes already carry a passing
     /// `ASSEMBLY_PROOF` (GH #2825): its integration gate has run, so "assemble
     /// the epic" is no next step however long its close stays held.
-    pub(crate) assembled_epic: Option<String>,
+    pub assembled_epic: Option<String>,
 }
 
 pub(super) fn session_metadata_named(session: &str) -> Option<SessionMetadata> {
@@ -225,7 +225,7 @@ pub(super) fn session_metadata_named(session: &str) -> Option<SessionMetadata> {
 }
 
 /// Read [`SessionProgressRead`] for one factory session. Blocks on the file.
-pub(crate) fn session_progress_named(session: &str) -> SessionProgressRead {
+pub fn session_progress_named(session: &str) -> SessionProgressRead {
     let Some(metadata) = session_metadata_named(session) else {
         return SessionProgressRead::default();
     };
@@ -274,7 +274,7 @@ pub(super) fn stall_session_progress_named(
     progress
 }
 
-pub(crate) fn persist_session_metadata_supervisor_stall_at(
+pub fn persist_session_metadata_supervisor_stall_at(
     path: &std::path::Path,
     tracker: &crate::factory::director::SupervisorStallTracker,
 ) -> std::io::Result<()> {
@@ -283,7 +283,7 @@ pub(crate) fn persist_session_metadata_supervisor_stall_at(
     })
 }
 
-pub(crate) fn update_session_metadata_at(
+pub fn update_session_metadata_at(
     path: &std::path::Path,
     mutator: impl FnOnce(&mut SessionMetadata),
 ) -> std::io::Result<()> {

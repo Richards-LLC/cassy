@@ -87,7 +87,7 @@ pub(super) fn worker_recipient_shut_down(
 
 /// A lifecycle envelope's task, as the selecting job read it (cas-786a6).
 #[derive(Debug, Clone)]
-pub(crate) enum LifecycleTaskRead {
+pub enum LifecycleTaskRead {
     Found(Box<cas_types::Task>),
     NotFound,
     Unavailable(String),
@@ -96,47 +96,47 @@ pub(crate) enum LifecycleTaskRead {
 /// A held worker-stall nudge's premise checks, read in the selecting job
 /// (cas-786a6). `Err` is an unavailable store.
 #[derive(Debug, Clone)]
-pub(crate) struct StallNudgeRead {
+pub struct StallNudgeRead {
     /// The worker no longer holds the stalled task.
-    pub(crate) stale_task: Result<bool, String>,
+    pub stale_task: Result<bool, String>,
     /// The worker showed activity after the nudge was queued.
-    pub(crate) resumed: Result<bool, String>,
+    pub resumed: Result<bool, String>,
 }
 
 /// The store reads one row's delivery decision needs, read by `QueueSelect`
 /// off the loop (cas-786a6, factory loop v2 H3). Control decides from these
 /// and never opens a store for them.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct RowFacts {
-    pub(crate) answered_blocker: bool,
+pub struct RowFacts {
+    pub answered_blocker: bool,
     /// Live measured prerequisite failure; read off the control lane.
-    pub(crate) outcome_hold: Option<String>,
+    pub outcome_hold: Option<String>,
     /// Daemon green readiness, refreshed off the loop. Ok(None) withdraws a
     /// positively stale signal; Err retains the action for a later retry.
-    pub(crate) director_ready: Option<Result<Option<crate::factory::director::Prompt>, String>>,
-    pub(crate) message_batch: Vec<cas_store::QueuedPrompt>,
-    pub(crate) message_senders: Vec<String>,
+    pub director_ready: Option<Result<Option<crate::factory::director::Prompt>, String>>,
+    pub message_batch: Vec<cas_store::QueuedPrompt>,
+    pub message_senders: Vec<String>,
     /// `wake_gate_state`: consecutive declines and the last wake attempt.
     /// `None` when the read failed.
-    pub(crate) wake_gate: Option<(u32, Option<chrono::DateTime<chrono::Utc>>)>,
+    pub wake_gate: Option<(u32, Option<chrono::DateTime<chrono::Utc>>)>,
     /// `deferred_inbox_state` (GH #751 durable handoff marker).
-    pub(crate) deferred_inbox: Option<(chrono::DateTime<chrono::Utc>, u64)>,
+    pub deferred_inbox: Option<(chrono::DateTime<chrono::Utc>, u64)>,
     /// cas-8aee: a queued assignment whose task moved on.
-    pub(crate) assignment_stale: Option<(String, cas_types::TaskStatus)>,
+    pub assignment_stale: Option<(String, cas_types::TaskStatus)>,
     /// cas-bc8c: the lifecycle envelope's task. `None`: no envelope, or the
     /// task store could not be opened (delivery proceeds, as before).
-    pub(crate) lifecycle_task: Option<LifecycleTaskRead>,
+    pub lifecycle_task: Option<LifecycleTaskRead>,
     /// cas-6eab/cas-b17c: a merge request's task and live git decision.
-    pub(crate) merge_request: Option<(
+    pub merge_request: Option<(
         Option<cas_types::Task>,
         crate::prompt_revalidation::MergeRequestDecision,
     )>,
     /// A daemon worker-stall nudge's premise checks.
-    pub(crate) stall_nudge: Option<StallNudgeRead>,
+    pub stall_nudge: Option<StallNudgeRead>,
 }
 
 /// Read one selected row's [`RowFacts`] on the selecting job's thread.
-pub(crate) fn read_row_facts(
+pub fn read_row_facts(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,
     tasks: Option<&dyn cas_store::TaskStore>,
@@ -275,9 +275,9 @@ pub(crate) fn read_row_facts(
 /// Writer labels of `QueueSelect`'s two hops (cas-1da2), so a writer-hold WARN
 /// names the hop: the row hop (QA retarget, shutdown cancels, death coalesce,
 /// `select_for_targets`) and the replies hop (operator replies, wake batching).
-pub(crate) const QUEUE_SELECT_ROWS_HOP: &str = "QueueSelect rows";
+pub const QUEUE_SELECT_ROWS_HOP: &str = "QueueSelect rows";
 
-pub(crate) const QUEUE_SELECT_REPLIES_HOP: &str = "QueueSelect replies";
+pub const QUEUE_SELECT_REPLIES_HOP: &str = "QueueSelect replies";
 
 /// Factory loop v2 `QueueSelect` (cas-d2a2, spec §4.3 and §4.5 rule 1). Runs
 /// on [`super::super::jobs::Lane::Select`], never on the loop: read the roster,
@@ -286,7 +286,7 @@ pub(crate) const QUEUE_SELECT_REPLIES_HOP: &str = "QueueSelect replies";
 /// each row's facts. cas-b355: only the writes take the store writer
 /// ([`super::super::jobs::on_writer`]); the roster, death scan, notice checks and the
 /// facts' git and director reads run on the select lane.
-pub(crate) fn run_queue_select(
+pub fn run_queue_select(
     request: &super::super::prompt_queue_jobs::QueueSelectRequest,
     generation: u64,
 ) -> anyhow::Result<super::super::prompt_queue_jobs::QueueSelection> {

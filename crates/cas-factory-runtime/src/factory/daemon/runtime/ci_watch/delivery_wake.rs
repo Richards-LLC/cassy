@@ -9,18 +9,18 @@ use super::{
 };
 
 /// cas-0f05: fires once every GitHub Actions run for a commit has completed.
-pub(crate) const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
-pub(crate) const DELIVERY_MERGE_CLOSE_GRACE: Duration = Duration::from_secs(5 * 60);
+pub const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
+pub const DELIVERY_MERGE_CLOSE_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// A `ci_completed` reminder filter: `{"sha":"<sha>","workflow":"CI"}`, the
 /// workflow being optional. GitHub's `head_sha` filter needs the full SHA.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CiCompleted {
+pub struct CiCompleted {
     pub sha: String,
     pub workflow: Option<String>,
 }
 
-pub(crate) fn parse_ci_completed(filter: &serde_json::Value) -> Result<CiCompleted, String> {
+pub fn parse_ci_completed(filter: &serde_json::Value) -> Result<CiCompleted, String> {
     let field = |name: &str| filter.get(name).and_then(serde_json::Value::as_str).map(str::trim);
     let sha = field("sha")
         .filter(|sha| sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()))
@@ -35,7 +35,7 @@ pub(crate) fn parse_ci_completed(filter: &serde_json::Value) -> Result<CiComplet
 /// selector names (display name, file path or file name), read from
 /// `.github/workflows` with no GitHub call. A numeric ID was bound against
 /// GitHub when the reminder was created, so it counts as defined.
-pub(crate) fn local_workflow_defined(project: &Path, selector: &str) -> bool {
+pub fn local_workflow_defined(project: &Path, selector: &str) -> bool {
     if selector.parse::<u64>().is_ok() {
         return true;
     }
@@ -58,7 +58,7 @@ pub(crate) fn local_workflow_defined(project: &Path, selector: &str) -> bool {
 /// Probe each pending `ci_completed` reminder once; a failed read leaves
 /// the row pending for the next poll.
 // gate[W-50 watchdog]: ci_completed reminder
-pub(crate) fn collect_ci_wakes(
+pub fn collect_ci_wakes(
     transport: &impl CiTransport,
     candidates: &[(cas_store::Reminder, CiCompleted)],
 ) -> Vec<CiWake> {
@@ -80,14 +80,14 @@ pub(crate) fn collect_ci_wakes(
 
 /// A `ci_completed` reminder whose runs have all completed.
 #[derive(Debug, Clone)]
-pub(crate) struct CiWake {
+pub struct CiWake {
     pub reminder: cas_store::Reminder,
     pub condition: CiCompleted,
     pub runs: Vec<CiRun>,
 }
 
 impl CiWake {
-    pub(crate) fn to_json(&self) -> serde_json::Value {
+    pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "sha": self.condition.sha,
             "workflow": self.condition.workflow,
@@ -102,7 +102,7 @@ impl CiWake {
     }
 
 
-    pub(crate) fn description(&self) -> String {
+    pub fn description(&self) -> String {
         let run = |run: &CiRun| {
             let conclusion = run.conclusion.as_deref().unwrap_or("unknown");
             format!("{} {conclusion} {}", run.name, run.html_url)
@@ -114,7 +114,7 @@ impl CiWake {
 
 /// Re-arm on a new GitHub run/attempt, including a rerun that completed
 /// between polls. Fired rows are durable observation receipts, not a SHA ban.
-pub(crate) fn delivery_ci_rearms(
+pub fn delivery_ci_rearms(
     root: &Path, session: &str, transport: &impl CiTransport,
 ) -> Result<Vec<(cas_types::Agent, String, serde_json::Value)>, CiWatchError> {
     let probe = || -> anyhow::Result<Vec<(cas_types::Agent, String, serde_json::Value)>> {
@@ -158,7 +158,7 @@ pub(crate) fn delivery_ci_rearms(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DeliveryPrObservation {
+pub struct DeliveryPrObservation {
     pub task_id: String,
     pub worker: String,
     pub branch: String,
@@ -171,7 +171,7 @@ pub(crate) struct DeliveryPrObservation {
 /// PR has landed. The task's recorded PR number wins after discovery; before
 /// discovery, the branch tip anchor prevents an older PR on a reused factory
 /// branch from being attributed to the current task.
-pub(crate) fn collect_delivery_pr_observations(
+pub fn collect_delivery_pr_observations(
     transport: &dyn CiTransport,
     deliveries: &[AwaitingMergeDelivery],
 ) -> Result<Vec<DeliveryPrObservation>, CiWatchError> {

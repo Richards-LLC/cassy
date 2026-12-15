@@ -12,9 +12,9 @@ use super::CiWatchError;
 /// GitHub watcher. Their state is the pending reminder row, so a daemon
 /// restart simply evaluates the row again rather than losing an in-memory
 /// edge detector.
-pub(crate) const EXTERNAL_WAKE_INTERVAL: Duration = Duration::from_secs(60);
-pub(crate) const EXTERNAL_BRANCH_CONTAINED_EVENT: &str = "branch_contained_in";
-pub(crate) const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
+pub const EXTERNAL_WAKE_INTERVAL: Duration = Duration::from_secs(60);
+pub const EXTERNAL_BRANCH_CONTAINED_EVENT: &str = "branch_contained_in";
+pub const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
 const EXTERNAL_GIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A durable condition encoded in an event reminder's JSON filter. The
@@ -22,7 +22,7 @@ const EXTERNAL_GIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// delete the source branch after landing; callers may still use a branch ref
 /// in `commit` when that ref is intentionally retained.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ExternalWakeCondition {
+pub enum ExternalWakeCondition {
     BranchContained {
         commit: String,
         target_branch: String,
@@ -34,16 +34,16 @@ pub(crate) enum ExternalWakeCondition {
 /// this separate from the user-supplied filter makes the fired reminder
 /// explain which remote state caused the wake.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExternalWakeObservation {
-    pub(crate) compared_ref: String,
-    pub(crate) compared_sha: String,
-    pub(crate) landed_sha: Option<String>,
+pub struct ExternalWakeObservation {
+    pub compared_ref: String,
+    pub compared_sha: String,
+    pub landed_sha: Option<String>,
 }
 
 impl ExternalWakeCondition {
     /// The remote read this condition depends on. Conditions sharing a key
     /// share one fetch or `ls-remote` per scan (GH #1208).
-    pub(crate) fn probe_key(&self) -> ExternalProbeKey {
+    pub fn probe_key(&self) -> ExternalProbeKey {
         match self {
             Self::BranchContained { target_branch, .. } => {
                 ExternalProbeKey::Branch(target_branch.clone())
@@ -52,14 +52,14 @@ impl ExternalWakeCondition {
         }
     }
 
-    pub(crate) fn event_type(&self) -> &'static str {
+    pub fn event_type(&self) -> &'static str {
         match self {
             Self::BranchContained { .. } => EXTERNAL_BRANCH_CONTAINED_EVENT,
             Self::TagExists { .. } => EXTERNAL_TAG_EXISTS_EVENT,
         }
     }
 
-    pub(crate) fn to_json(&self) -> serde_json::Value {
+    pub fn to_json(&self) -> serde_json::Value {
         match self {
             Self::BranchContained {
                 commit,
@@ -74,7 +74,7 @@ impl ExternalWakeCondition {
 
 
 
-    pub(crate) fn description_with_observation(
+    pub fn description_with_observation(
         &self,
         observation: &ExternalWakeObservation,
     ) -> String {
@@ -97,7 +97,7 @@ impl ExternalWakeCondition {
 /// fetched `+refs/heads/origin/staging`, which fails on every probe, so the
 /// reminder could never fire. One prefix is stripped; an empty result is the
 /// caller's to reject.
-pub(crate) fn normalize_external_target_branch(target: &str) -> &str {
+pub fn normalize_external_target_branch(target: &str) -> &str {
     let target = target.trim();
     ["refs/remotes/origin/", "refs/heads/", "origin/"]
         .iter()
@@ -107,7 +107,7 @@ pub(crate) fn normalize_external_target_branch(target: &str) -> &str {
 
 /// Select the first usable alias, shared by reminder creation and execution.
 /// A present but empty or malformed preferred key must not hide a valid alias.
-pub(crate) fn external_filter_string(
+pub fn external_filter_string(
     filter: &serde_json::Value,
     names: &[&str],
 ) -> Option<String> {
@@ -125,7 +125,7 @@ pub(crate) fn external_filter_string(
 /// Parse the stable JSON contract accepted by `coordination.remind` for an
 /// external condition. Keep this strict so a typo remains pending and visible
 /// rather than silently becoming an always-true wake.
-pub(crate) fn parse_external_wake_condition(
+pub fn parse_external_wake_condition(
     event_type: &str,
     filter: &serde_json::Value,
 ) -> Result<ExternalWakeCondition, String> {
@@ -181,7 +181,7 @@ pub(crate) fn parse_external_wake_condition(
 /// surfaced so the daemon can retain the pending row and retry on a later
 /// cadence.
 #[cfg(test)]
-pub(crate) fn external_wake_condition_satisfied(
+pub fn external_wake_condition_satisfied(
     project: &Path,
     condition: &ExternalWakeCondition,
 ) -> Result<bool, CiWatchError> {
@@ -193,7 +193,7 @@ pub(crate) fn external_wake_condition_satisfied(
 /// into `refs/remotes/origin/<target>`; for tags, the remote is queried without
 /// updating local refs. Failures return false without consulting local state.
 #[cfg(test)]
-pub(crate) fn external_wake_condition_observation(
+pub fn external_wake_condition_observation(
     project: &Path,
     condition: &ExternalWakeCondition,
 ) -> Result<Option<ExternalWakeObservation>, CiWatchError> {
@@ -204,7 +204,7 @@ pub(crate) fn external_wake_condition_observation(
 /// The remote read an external condition depends on: one origin branch or one
 /// origin tag.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum ExternalProbeKey {
+pub enum ExternalProbeKey {
     Branch(String),
     Tag(String),
 }
@@ -220,9 +220,9 @@ impl std::fmt::Display for ExternalProbeKey {
 
 /// The parts of one bounded git invocation an external probe reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExternalGitOutput {
-    pub(crate) success: bool,
-    pub(crate) stdout: String,
+pub struct ExternalGitOutput {
+    pub success: bool,
+    pub stdout: String,
 }
 
 /// What one scan learned about a remote ref.
@@ -250,7 +250,7 @@ impl RemoteRead {
 /// the per-reminder work after that is local (`rev-parse`, `merge-base`).
 /// `run` executes one bounded git command in the project, so tests can count
 /// and fail the network calls.
-pub(crate) struct ExternalWakeProbe<R> {
+pub struct ExternalWakeProbe<R> {
     run: R,
     reads: BTreeMap<ExternalProbeKey, RemoteRead>,
 }
@@ -259,7 +259,7 @@ impl<R> ExternalWakeProbe<R>
 where
     R: FnMut(&[String]) -> Result<ExternalGitOutput, CiWatchError>,
 {
-    pub(crate) fn new(run: R) -> Self {
+    pub fn new(run: R) -> Self {
         Self {
             run,
             reads: BTreeMap::new(),
@@ -335,7 +335,7 @@ where
     /// non-zero git status means the condition is false (for example the
     /// target branch or tag is not present yet); timeouts and spawn failures
     /// are returned so the caller retains the pending row.
-    pub(crate) fn observe(
+    pub fn observe(
         &mut self,
         condition: &ExternalWakeCondition,
     ) -> Result<Option<ExternalWakeObservation>, CiWatchError> {
@@ -371,7 +371,7 @@ where
 
     /// First appearance of a delivery on the target's first-parent history,
     /// rather than a later target tip observed by the completion scan.
-    pub(crate) fn delivery_landing(&mut self, commit: &str, target: &str) -> Result<String, CiWatchError> {
+    pub fn delivery_landing(&mut self, commit: &str, target: &str) -> Result<String, CiWatchError> {
         let source = self.resolve_commit(commit)?.ok_or_else(|| CiWatchError::Unavailable("delivery commit unavailable".into()))?;
         if source == target { return Ok(source); }
         let output = self.git(&["rev-list", "--first-parent", "--reverse",
@@ -385,7 +385,7 @@ where
 
     /// Each remote read this probe made, and whether it failed (a fetch or
     /// `ls-remote` that exited non-zero, timed out or could not run).
-    pub(crate) fn read_outcomes(&self) -> Vec<(ExternalProbeKey, bool)> {
+    pub fn read_outcomes(&self) -> Vec<(ExternalProbeKey, bool)> {
         self.reads
             .iter()
             .map(|(key, read)| (key.clone(), read.failed()))
@@ -394,7 +394,7 @@ where
 }
 
 /// Run one bounded git command for an external reminder probe.
-pub(crate) fn run_external_git_command(
+pub fn run_external_git_command(
     project: &Path,
     args: &[String],
 ) -> Result<ExternalGitOutput, CiWatchError> {

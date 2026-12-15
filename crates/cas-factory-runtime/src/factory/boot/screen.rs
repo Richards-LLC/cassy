@@ -228,16 +228,16 @@ const PROGRESS_CHARS: &[char] = &['▏', '▎', '▍', '▌', '▋', '▊', '▉
 const APP_VERSION: &str = cas_types::CAS_VERSION;
 
 /// Boot screen state for rendering
-pub(crate) struct BootScreen {
-    pub(crate) stdout: std::io::Stdout,
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-    pub(crate) box_left: u16,
-    pub(crate) box_width: u16,
-    pub(crate) steps_row: u16,
-    pub(crate) agent_row: u16,
-    pub(crate) skip_animation: bool,
-    pub(crate) minions_theme: bool,
+pub struct BootScreen {
+    pub stdout: std::io::Stdout,
+    pub cols: u16,
+    pub rows: u16,
+    pub box_left: u16,
+    pub box_width: u16,
+    pub steps_row: u16,
+    pub agent_row: u16,
+    pub skip_animation: bool,
+    pub minions_theme: bool,
     spinner_tick: usize,
 }
 
@@ -253,7 +253,7 @@ macro_rules! themed {
 }
 
 impl BootScreen {
-    pub(crate) fn new_themed(skip_animation: bool, minions_theme: bool) -> std::io::Result<Self> {
+    pub fn new_themed(skip_animation: bool, minions_theme: bool) -> std::io::Result<Self> {
         let mut stdout = stdout();
         let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
 
@@ -276,7 +276,7 @@ impl BootScreen {
         })
     }
     // gate-audit[skip_animation]: selector Controls display animation only; no admission or permission check.
-    pub(crate) fn draw_logo(&mut self) -> std::io::Result<u16> {
+    pub fn draw_logo(&mut self) -> std::io::Result<u16> {
         let logo_color = themed!(self, WORDMARK);
         let logo_glow = themed!(self, WORDMARK_GLOW);
         let header_color = themed!(self, HEADER);
@@ -415,7 +415,7 @@ impl BootScreen {
         // Return row for box start (with extra spacing)
         Ok(subtitle_row + 4)
     }
-    pub(crate) fn draw_box(
+    pub fn draw_box(
         &mut self,
         session_name: &str,
         cwd: &str,
@@ -496,7 +496,7 @@ impl BootScreen {
         self.stdout.flush()?;
         Ok(())
     }
-    pub(crate) fn draw_section_divider(&mut self, row: u16, label: &str) -> std::io::Result<()> {
+    pub fn draw_section_divider(&mut self, row: u16, label: &str) -> std::io::Result<()> {
         let label_with_padding = format!(" {label} ");
         let label_len = label_with_padding.chars().count();
         let side_len = ((self.box_width - 2) as usize - label_len) / 2;
@@ -514,7 +514,7 @@ impl BootScreen {
         )?;
         Ok(())
     }
-    pub(crate) fn print_labeled(
+    pub fn print_labeled(
         &mut self,
         row: u16,
         label: &str,
@@ -530,7 +530,7 @@ impl BootScreen {
         )?;
         Ok(())
     }
-    pub(crate) fn start_step(&mut self, row: u16, text: &str) -> std::io::Result<()> {
+    pub fn start_step(&mut self, row: u16, text: &str) -> std::io::Result<()> {
         execute!(
             self.stdout,
             MoveTo(self.box_left + 4, row),
@@ -546,7 +546,7 @@ impl BootScreen {
         Ok(())
     }
     // gate-audit[skip_animation]: selector Controls display animation only; no admission or permission check.
-    pub(crate) fn spin_step(&mut self, row: u16, iterations: u64) -> std::io::Result<()> {
+    pub fn spin_step(&mut self, row: u16, iterations: u64) -> std::io::Result<()> {
         if self.skip_animation {
             return Ok(());
         }
@@ -565,7 +565,7 @@ impl BootScreen {
         self.spinner_tick = (self.spinner_tick + iterations as usize) % SPINNER_FRAMES.len();
         Ok(())
     }
-    pub(crate) fn complete_step(&mut self, row: u16, text: &str) -> std::io::Result<()> {
+    pub fn complete_step(&mut self, row: u16, text: &str) -> std::io::Result<()> {
         execute!(
             self.stdout,
             MoveTo(self.box_left + 4, row),
@@ -579,7 +579,7 @@ impl BootScreen {
         self.stdout.flush()?;
         Ok(())
     }
-    pub(crate) fn fail_step(&mut self, row: u16, text: &str, error: &str) -> std::io::Result<()> {
+    pub fn fail_step(&mut self, row: u16, text: &str, error: &str) -> std::io::Result<()> {
         execute!(
             self.stdout,
             MoveTo(self.box_left + 4, row),
@@ -596,7 +596,7 @@ impl BootScreen {
         self.stdout.flush()?;
         Ok(())
     }
-    pub(crate) fn start_agent(
+    pub fn start_agent(
         &mut self,
         row: u16,
         name: &str,
@@ -637,7 +637,7 @@ impl BootScreen {
         self.stdout.flush()?;
         Ok(())
     }
-    pub(crate) fn update_agent_progress(&mut self, row: u16, progress: f32) -> std::io::Result<()> {
+    pub fn update_agent_progress(&mut self, row: u16, progress: f32) -> std::io::Result<()> {
         let bar_width = 24;
         let name_width = 14;
 
@@ -678,7 +678,7 @@ impl BootScreen {
         self.stdout.flush()?;
         Ok(())
     }
-    pub(crate) fn complete_agent(&mut self, row: u16) -> std::io::Result<()> {
+    pub fn complete_agent(&mut self, row: u16) -> std::io::Result<()> {
         let bar_width = 24;
         let name_width = 14;
 
@@ -699,7 +699,7 @@ impl BootScreen {
         Ok(())
     }
     // gate-audit[skip_animation]: selector Controls display animation only; no admission or permission check.
-    pub(crate) fn show_ready(&mut self, final_row: u16) -> std::io::Result<()> {
+    pub fn show_ready(&mut self, final_row: u16) -> std::io::Result<()> {
         let ready_color = themed!(self, READY);
         let glow_color = themed!(self, LOGO_GLOW);
         let label_color = themed!(self, LABEL);
@@ -775,7 +775,7 @@ impl BootScreen {
 
         Ok(())
     }
-    pub(crate) fn cleanup(&mut self) -> std::io::Result<()> {
+    pub fn cleanup(&mut self) -> std::io::Result<()> {
         execute!(self.stdout, Show, Clear(ClearType::All))?;
         Ok(())
     }

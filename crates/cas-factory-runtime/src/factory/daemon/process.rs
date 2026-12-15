@@ -82,7 +82,7 @@ pub(super) fn shutdown_on_signals(shutdown: Arc<AtomicBool>) -> std::io::Result<
 /// before exec can crash). Everything the parent resolved must survive the
 /// re-exec, because the child resolves its configuration again from these
 /// arguments.
-pub(crate) fn daemon_relaunch_args(config: &DaemonConfig) -> Vec<std::ffi::OsString> {
+pub fn daemon_relaunch_args(config: &DaemonConfig) -> Vec<std::ffi::OsString> {
     let factory = &config.factory_config;
     let mut args: Vec<std::ffi::OsString> = vec![
         "factory".into(),

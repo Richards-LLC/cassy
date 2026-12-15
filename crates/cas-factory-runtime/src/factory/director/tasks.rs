@@ -13,7 +13,7 @@ use crate::factory::director::data::{DirectorData, EpicGroup, TaskSummary};
 use crate::theme::{ActiveTheme, Icons, Palette, get_agent_color};
 
 #[derive(Debug, Clone)]
-pub(crate) struct ScopedTaskView {
+pub struct ScopedTaskView {
     pub epic_groups: Vec<EpicGroup>,
     pub standalone: Vec<TaskSummary>,
     /// cas-6945: when unfocused (`focused_epic_id` is `None`), the epics that
@@ -24,7 +24,7 @@ pub(crate) struct ScopedTaskView {
 }
 
 impl ScopedTaskView {
-    pub(crate) fn new(data: &DirectorData, focused_epic_id: Option<&str>) -> Self {
+    pub fn new(data: &DirectorData, focused_epic_id: Option<&str>) -> Self {
         let (epic_groups, standalone) = data.tasks_by_epic();
 
         // cas-6185c: apply the same session-visibility gate the FACTORY-panel
@@ -61,7 +61,7 @@ impl ScopedTaskView {
         }
     }
 
-    pub(crate) fn visible_row_count(
+    pub fn visible_row_count(
         &self,
         agent_filter: Option<&str>,
         collapsed_epics: &HashSet<String>,
@@ -88,7 +88,7 @@ impl ScopedTaskView {
     }
 }
 
-pub(crate) fn task_assigned_to_session_agent(task: &TaskSummary, data: &DirectorData) -> bool {
+pub fn task_assigned_to_session_agent(task: &TaskSummary, data: &DirectorData) -> bool {
     task.assignee.as_ref().is_some_and(|assignee| {
         data.agent_id_to_name.contains_key(assignee)
             || data.agent_id_to_name.values().any(|name| name == assignee)
@@ -108,7 +108,7 @@ pub(crate) fn task_assigned_to_session_agent(task: &TaskSummary, data: &Director
 /// shared so the TASKS-panel unfocused hint (cas-6945) applies the exact
 /// same check instead of a parallel, easier-to-forget copy — three review
 /// shards independently found the drift (cas-6185c).
-pub(crate) fn epic_is_renderable_source_blind(data: &DirectorData, epic_id: &str) -> bool {
+pub fn epic_is_renderable_source_blind(data: &DirectorData, epic_id: &str) -> bool {
     data.in_progress_tasks
         .iter()
         .chain(data.ready_tasks.iter())
@@ -116,7 +116,7 @@ pub(crate) fn epic_is_renderable_source_blind(data: &DirectorData, epic_id: &str
         .all(|task| task.assignee.is_none() || task_assigned_to_session_agent(task, data))
 }
 
-pub(crate) fn task_matches_agent_filter(task: &TaskSummary, agent_filter: Option<&str>) -> bool {
+pub fn task_matches_agent_filter(task: &TaskSummary, agent_filter: Option<&str>) -> bool {
     match agent_filter {
         None => true,
         Some(filter) => task.assignee.as_deref() == Some(filter),

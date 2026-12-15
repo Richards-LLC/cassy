@@ -1,13 +1,13 @@
 use super::*;
 
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TargetSeedStats {
-    pub(crate) snapshot: String,
-    pub(crate) source_commit: String,
-    pub(crate) age_secs: u64,
-    pub(crate) skipped_crates: Vec<String>,
-    pub(crate) files: u64,
-    pub(crate) bytes: u64,
+pub struct TargetSeedStats {
+    pub snapshot: String,
+    pub source_commit: String,
+    pub age_secs: u64,
+    pub skipped_crates: Vec<String>,
+    pub files: u64,
+    pub bytes: u64,
 }
 
 pub(super) const TARGET_SEED_METADATA_FILE: &str = ".cas-build-cache-metadata";
@@ -209,7 +209,7 @@ pub(super) fn target_seed_staleness_warning(stats: &TargetSeedStats) -> Option<S
 /// atomically publishing the pointer, so this never clones another worker's
 /// live target. A temporary sibling also keeps failed seeds from leaving a
 /// partial `target/` that Cargo could mistake as valid.
-pub(crate) fn seed_worker_target_from_baseline(
+pub fn seed_worker_target_from_baseline(
     cas_dir: &Path,
     worktree_path: &Path,
 ) -> anyhow::Result<Option<TargetSeedStats>> {
@@ -296,7 +296,7 @@ pub(crate) fn seed_worker_target_from_baseline(
 /// A review can reuse its assigned worker's completed target even when no
 /// immutable baseline has been published. Hold every writer/retirement lock
 /// until the private seed is published; never borrow a live Cargo target.
-pub(crate) fn seed_review_target_from_worker(
+pub fn seed_review_target_from_worker(
     cas_dir: &Path,
     worker: &Path,
     review: &Path,

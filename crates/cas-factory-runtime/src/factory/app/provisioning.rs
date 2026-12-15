@@ -12,17 +12,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct ProvisionedWorker {
-    pub(crate) result: WorkerSpawnResult,
-    pub(crate) warnings: Vec<String>,
-    pub(crate) base_provenance: Option<String>,
-    pub(crate) receipt: String,
+pub struct ProvisionedWorker {
+    pub result: WorkerSpawnResult,
+    pub warnings: Vec<String>,
+    pub base_provenance: Option<String>,
+    pub receipt: String,
     #[serde(skip)]
     retirement: Option<RetirementGuard>,
 }
 
 impl ProvisionedWorker {
-    pub(crate) fn retire(&self) {
+    pub fn retire(&self) {
         if let Some(guard) = &self.retirement {
             guard.cancellation.cancel();
         }
@@ -36,7 +36,7 @@ struct ProvisionerInput {
     context: serde_json::Value,
 }
 
-pub(crate) fn strip_deleted_suffix(path: PathBuf) -> PathBuf {
+pub fn strip_deleted_suffix(path: PathBuf) -> PathBuf {
     path.to_str()
         .and_then(|s| s.strip_suffix(" (deleted)"))
         .map(PathBuf::from)
@@ -46,7 +46,7 @@ pub(crate) fn strip_deleted_suffix(path: PathBuf) -> PathBuf {
 /// cas-cef2: this daemon's pinned copy of its own executable, set once at start.
 static PINNED_PROVISIONER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-pub(crate) fn provisioner_executable() -> anyhow::Result<PathBuf> {
+pub fn provisioner_executable() -> anyhow::Result<PathBuf> {
     #[cfg(test)]
     {
         Ok(crate::test_paths::cas_binary())
@@ -71,7 +71,7 @@ pub(crate) fn provisioner_executable() -> anyhow::Result<PathBuf> {
 /// impossible), staged beside it and renamed into place, so a concurrent
 /// probe never runs a partial file. `cas update` swaps the installed binary
 /// by rename, which leaves a linked inode untouched.
-pub(crate) fn pin_executable(source: &Path, pin: &Path) -> std::io::Result<()> {
+pub fn pin_executable(source: &Path, pin: &Path) -> std::io::Result<()> {
     let staged = staged_pin(pin)?;
     if std::fs::hard_link(source, &staged).is_err() {
         std::fs::copy(source, &staged)?;
@@ -83,7 +83,7 @@ pub(crate) fn pin_executable(source: &Path, pin: &Path) -> std::io::Result<()> {
 /// kernel resolves to the daemon's own image even after an update replaced
 /// its path. Nothing is copied; the pin dangles once the daemon exits.
 #[cfg(unix)]
-pub(crate) fn pin_running_image(image: &Path, pin: &Path) -> std::io::Result<()> {
+pub fn pin_running_image(image: &Path, pin: &Path) -> std::io::Result<()> {
     let staged = staged_pin(pin)?;
     std::os::unix::fs::symlink(image, &staged)?;
     std::fs::rename(&staged, pin)
@@ -104,7 +104,7 @@ fn staged_pin(pin: &Path) -> std::io::Result<PathBuf> {
 /// cas-cef2: pins the executable this daemon started from for `session_name`
 /// and provisions every worker from it. Called once at daemon start, before
 /// the session metadata names the daemon build.
-pub(crate) fn pin_daemon_provisioner(session_name: &str) -> anyhow::Result<PathBuf> {
+pub fn pin_daemon_provisioner(session_name: &str) -> anyhow::Result<PathBuf> {
     let pin = crate::factory::session::provisioner_pin_path(session_name);
     #[cfg(target_os = "linux")]
     {
@@ -126,7 +126,7 @@ pub(crate) fn pin_daemon_provisioner(session_name: &str) -> anyhow::Result<PathB
 
 /// cas-cef2: the build of `session_name`'s pinned provisioner, or `None` when
 /// the session has no pin (a daemon started before pinning).
-pub(crate) fn pinned_provisioner_build_hash(session_name: &str) -> Option<anyhow::Result<String>> {
+pub fn pinned_provisioner_build_hash(session_name: &str) -> Option<anyhow::Result<String>> {
     let pin = crate::factory::session::provisioner_pin_path(session_name);
     pin.is_file()
         .then(|| probe_build_hash_from_executable(&pin))
@@ -162,7 +162,7 @@ fn probe_build_hash_from_executable(executable: &Path) -> anyhow::Result<String>
     Ok(hash)
 }
 
-pub(crate) fn installed_provisioner_build_hash() -> anyhow::Result<String> {
+pub fn installed_provisioner_build_hash() -> anyhow::Result<String> {
     #[cfg(test)]
     {
         Ok(build_hash().to_string())
@@ -351,13 +351,13 @@ fn stderr_tail(path: &Path) -> String {
 /// Cancellation targets only the process group owned by this generation.
 /// Aborting a started spawn_blocking handle alone cannot stop its writes.
 #[derive(Default)]
-pub(crate) struct ProvisioningCancellation {
+pub struct ProvisioningCancellation {
     cancelled: AtomicBool,
     child_pid: Mutex<Option<u32>>,
 }
 
 impl ProvisioningCancellation {
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         let pid = self.child_pid.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pid) = *pid {
@@ -433,7 +433,7 @@ pub fn run_internal_provisioner(input: &Path, output: &Path) -> anyhow::Result<(
     Ok(())
 }
 
-pub(crate) fn launch(
+pub fn launch(
     context: WorkerSpawnContext,
     timeout: Duration,
 ) -> (
@@ -618,7 +618,7 @@ fn reap_bounded(mut child: Child) {
 }
 
 /// Shared production/test seam: the command may stall anywhere in preparation.
-pub(crate) fn run_command(
+pub fn run_command(
     mut command: Command,
     cancellation: &ProvisioningCancellation,
     started: Instant,
@@ -695,7 +695,7 @@ pub(crate) fn run_command(
 }
 
 #[cfg(test)]
-pub(crate) fn launch_stalled_for_test(
+pub fn launch_stalled_for_test(
     command: Command,
     timeout: Duration,
 ) -> (

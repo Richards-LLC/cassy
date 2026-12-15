@@ -41,15 +41,15 @@ use super::teams::{AlertIdentity, InboxPruner};
 use crate::factory::director::{DirectorData, DirectorStores};
 
 /// Watchdog budget for `QueueSelect` and `QueueStamp` (spec §4.4).
-pub(crate) const QUEUE_JOB_BUDGET: Duration = Duration::from_millis(100);
+pub const QUEUE_JOB_BUDGET: Duration = Duration::from_millis(100);
 /// Watchdog budget for a `RevalidateFresh` read (spec §4.4).
-pub(crate) const REVALIDATE_FRESH_BUDGET: Duration = Duration::from_millis(250);
+pub const REVALIDATE_FRESH_BUDGET: Duration = Duration::from_millis(250);
 /// `InboxPrune` runs merge-freshness checks (bounded git) before the flock.
-pub(crate) const INBOX_PRUNE_BUDGET: Duration = Duration::from_secs(5);
+pub const INBOX_PRUNE_BUDGET: Duration = Duration::from_secs(5);
 /// `MirrorWrite` budget (spec §4.4).
-pub(crate) const MIRROR_WRITE_BUDGET: Duration = Duration::from_secs(2);
+pub const MIRROR_WRITE_BUDGET: Duration = Duration::from_secs(2);
 /// No inject outcome within this window releases the claim (spec §4.5 rule 3).
-pub(crate) const INJECT_OUTCOME_TIMEOUT: Duration = Duration::from_secs(10);
+pub const INJECT_OUTCOME_TIMEOUT: Duration = Duration::from_secs(10);
 
 const QUEUE_SELECT_KEY: &str = "QueueSelect";
 const MIRROR_WRITE_KEY: &str = "MirrorWrite";
@@ -57,7 +57,7 @@ const LANE_CAPACITY: usize = 256;
 
 /// What one store write records about a delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum QueueStamp {
+pub enum QueueStamp {
     /// Release the transport claim `token` names, which was not handed off.
     /// A late release never drops a newer claim (review round 1, L10).
     ReleaseClaim { claim_token: cas_store::ClaimToken },
@@ -174,7 +174,7 @@ impl QueueStamp {
         }
     }
 
-    pub(crate) fn apply(&self, queue: &dyn cas_store::PromptQueueStore, row: i64, recipient: &str) -> cas_store::Result<()> {
+    pub fn apply(&self, queue: &dyn cas_store::PromptQueueStore, row: i64, recipient: &str) -> cas_store::Result<()> {
         match self {
             Self::DirectedWake { cas_dir, recipient, senders, created_at, injected_at } =>
                 crate::supervisor_message_wakes::record(cas_dir,row,recipient,senders,*created_at,*injected_at)
@@ -322,74 +322,74 @@ impl QueueStamp {
 /// (six attempts with backoff up to 5 s); the row may then be selected while
 /// its write is still retrying. That window is narrower than the pre-C3
 /// inline write, which failed in the pass itself, and is accepted.
-pub(crate) const SETTLING_DEFERRED_HOLD: Duration = Duration::from_secs(30);
+pub const SETTLING_DEFERRED_HOLD: Duration = Duration::from_secs(30);
 
 /// The finished store write for one stamp.
 #[derive(Debug)]
-pub(crate) struct StampDone {
-    pub(crate) row: i64,
-    pub(crate) recipient: String,
-    pub(crate) generation: u64,
-    pub(crate) stamp: &'static str,
-    pub(crate) operator_message: Option<crate::factory::ConversationHistoryMessage>,
-    pub(crate) error: Option<String>,
+pub struct StampDone {
+    pub row: i64,
+    pub recipient: String,
+    pub generation: u64,
+    pub stamp: &'static str,
+    pub operator_message: Option<crate::factory::ConversationHistoryMessage>,
+    pub error: Option<String>,
 }
 
 /// What control hands `QueueSelect`.
 #[derive(Debug, Clone)]
-pub(crate) struct QueueSelectRequest {
-    pub(crate) cas_dir: PathBuf,
-    pub(crate) session_name: String,
-    pub(crate) supervisor_name: String,
+pub struct QueueSelectRequest {
+    pub cas_dir: PathBuf,
+    pub session_name: String,
+    pub supervisor_name: String,
     /// cas-7aca: a Codex supervisor's wakes carry the state snapshot.
-    pub(crate) supervisor_cli: cas_mux::SupervisorCli,
-    pub(crate) worker_names: Vec<String>,
-    pub(crate) dead_workers: HashSet<String>,
+    pub supervisor_cli: cas_mux::SupervisorCli,
+    pub worker_names: Vec<String>,
+    pub dead_workers: HashSet<String>,
     /// Same-name replacements queued, provisioning or awaiting registration.
-    pub(crate) replacement_workers: HashSet<String>,
-    pub(crate) limit: usize,
+    pub replacement_workers: HashSet<String>,
+    pub limit: usize,
     /// Read the operator replies Commander clients are owed (cas-786a6).
-    pub(crate) operator_replies: bool,
+    pub operator_replies: bool,
     /// Pending replies still waiting for their monotonic retry deadlines.
-    pub(crate) deferred_operator_replies: HashSet<i64>,
+    pub deferred_operator_replies: HashSet<i64>,
     /// Adopt owner notices first (cas-5c2c): not while shutting down.
-    pub(crate) adopt_operator_notices: bool,
+    pub adopt_operator_notices: bool,
 }
 
 /// One delivery batch and the store state it was selected against.
 #[derive(Debug, Default)]
-pub(crate) struct QueueSelection {
-    pub(crate) generation: u64,
+pub struct QueueSelection {
+    pub generation: u64,
     /// When control submitted the selecting job (set when it is taken).
-    pub(crate) submitted_at: Option<Instant>,
+    pub submitted_at: Option<Instant>,
     /// Every registered agent, read in the selecting job.
-    pub(crate) registered_agents: Vec<cas_types::Agent>,
+    pub registered_agents: Vec<cas_types::Agent>,
     /// Rows whose QA-rejection target moved; control forgets their state.
-    pub(crate) retargeted_rows: Vec<i64>,
+    pub retargeted_rows: Vec<i64>,
     /// Recipients that shut down; their unread rows were withdrawn.
-    pub(crate) shut_down_recipients: Vec<String>,
+    pub shut_down_recipients: Vec<String>,
     /// Replacement intent read by selection, retained through control delivery.
-    pub(crate) replacement_workers: HashSet<String>,
+    pub replacement_workers: HashSet<String>,
     /// Session agents served by their native extension, not by the daemon.
-    pub(crate) native_agents: HashSet<String>,
+    pub native_agents: HashSet<String>,
     /// The batch, stamped `Selected`. No claims: control claims each row just
     /// before its transport handoff, so an undelivered selection leaves
     /// nothing behind (review round 1, H1).
-    pub(crate) rows: Vec<cas_store::QueuedPrompt>,
+    pub rows: Vec<cas_store::QueuedPrompt>,
     /// The store reads each row's delivery decision needs, read in the
     /// selecting job (cas-786a6, H3), so control decides without a store.
-    pub(crate) facts: HashMap<i64, super::queue_and_events::RowFacts>,
+    pub facts: HashMap<i64, super::queue_and_events::RowFacts>,
     /// Operator replies to forward to Commander clients, read and stamped
     /// `Selected` in the selecting job (cas-786a6).
-    pub(crate) operator_replies: Vec<super::queue_and_events::OperatorReplyRead>,
+    pub operator_replies: Vec<super::queue_and_events::OperatorReplyRead>,
     /// cas-7aca: the Codex supervisor's state snapshot, rendered once per
     /// selection holding supervisor rows.
-    pub(crate) supervisor_state: Option<String>,
+    pub supervisor_state: Option<String>,
 }
 
 /// What a `ClaimForInject` job found (cas-786a6, H3).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClaimOutcome {
+pub enum ClaimOutcome {
     /// The transport claim was taken: the row may be injected on its next pass.
     Claimed(cas_store::ClaimToken),
     /// The held claim's recipient state was re-read after control took it.
@@ -408,16 +408,16 @@ pub(crate) enum ClaimOutcome {
 
 /// A finished `ClaimForInject` job.
 #[derive(Debug)]
-pub(crate) struct ClaimDone {
-    pub(crate) row: i64,
-    pub(crate) recipient: String,
+pub struct ClaimDone {
+    pub row: i64,
+    pub recipient: String,
     /// The claim job's generation: only the job control waits for may
     /// deliver its claim; any other `Claimed` token is released (review M1).
-    pub(crate) generation: u64,
-    pub(crate) cas_dir: PathBuf,
-    pub(crate) outcome: ClaimOutcome,
+    pub generation: u64,
+    pub cas_dir: PathBuf,
+    pub outcome: ClaimOutcome,
     /// Rows the QA retarget moved; control forgets their state.
-    pub(crate) retargeted: Vec<i64>,
+    pub retargeted: Vec<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -432,7 +432,7 @@ enum ClaimState {
 
 /// What control may do with a row's transport claim this pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClaimStep {
+pub enum ClaimStep {
     /// Claimed: inject now under this token.
     Claimed(cas_store::ClaimToken),
     /// The claim job has not come back; the row waits for a later pass.
@@ -445,13 +445,13 @@ pub(crate) enum ClaimStep {
 
 /// A claim that came back but whose row was not delivered within this
 /// window is released, so hooks and polls can take the row (cas-786a6).
-pub(crate) const CLAIM_READY_TTL: Duration = Duration::from_secs(3);
+pub const CLAIM_READY_TTL: Duration = Duration::from_secs(3);
 
 /// The `ClaimForInject` job (cas-786a6, H3; review round 1, H2): on the
 /// writer, re-target a QA rejection, re-read the row and take its transport
 /// claim for `recipient`. `target` is the row's address as control saw it;
 /// a row that moved is stale, not claimed.
-pub(crate) fn run_claim_for_inject(
+pub fn run_claim_for_inject(
     cas_dir: &Path,
     session: &str,
     row: i64,
@@ -499,21 +499,21 @@ pub(crate) fn run_claim_for_inject(
 }
 
 /// A fresh read for one retraction decision.
-pub(crate) type FreshRead =
+pub type FreshRead =
     Box<dyn FnOnce(Option<&DirectorStores>) -> anyhow::Result<DirectorData> + Send + 'static>;
 
 /// What one inbox prune removed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct PruneReport {
-    pub(crate) recipient: String,
-    pub(crate) idle: usize,
-    pub(crate) merge: usize,
-    pub(crate) epic: usize,
-    pub(crate) error: Option<String>,
+pub struct PruneReport {
+    pub recipient: String,
+    pub idle: usize,
+    pub merge: usize,
+    pub epic: usize,
+    pub error: Option<String>,
 }
 
 /// Results posted by the prompt-queue jobs.
-pub(crate) enum QueueJobOutcome {
+pub enum QueueJobOutcome {
     Selected(anyhow::Result<QueueSelection>),
     Stamped(StampDone),
     Revalidated {
@@ -535,7 +535,7 @@ pub(crate) enum QueueJobOutcome {
 
 /// A finished job submitted by another child through
 /// [`QueueJobs::submit_external`]. A job that panicked has `outcome` Err.
-pub(crate) enum ExternalOutcome {
+pub enum ExternalOutcome {
     /// The job ran and returned this value.
     Done(Box<dyn std::any::Any + Send>),
     /// The lane dropped the job before it ran: clear its in-flight slot.
@@ -637,7 +637,7 @@ fn run_inline(
 
 /// A settling stamp that never completes (its job panicked or the lane
 /// refused it) must not hold its row forever (review round 1, M5).
-pub(crate) const SETTLE_TIMEOUT: Duration = Duration::from_secs(60);
+pub const SETTLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Where an in-flight inject stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -662,23 +662,23 @@ struct InFlight {
 
 /// An inject whose outcome never arrived: release `token`'s claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExpiredInject {
-    pub(crate) row: i64,
-    pub(crate) recipient: String,
-    pub(crate) generation: u64,
-    pub(crate) claim_token: Option<cas_store::ClaimToken>,
+pub struct ExpiredInject {
+    pub row: i64,
+    pub recipient: String,
+    pub generation: u64,
+    pub claim_token: Option<cas_store::ClaimToken>,
 }
 
 /// Rows control has injected whose stamps have not landed (spec §4.5 rule 2).
 /// Time is passed in, so tests drive it with a fake clock.
 #[derive(Debug, Default)]
-pub(crate) struct InFlightSet {
+pub struct InFlightSet {
     entries: HashMap<(i64, String), InFlight>,
 }
 
 impl InFlightSet {
     /// Record an inject about to be sent at `now`.
-    pub(crate) fn begin(
+    pub fn begin(
         &mut self,
         row: i64,
         recipient: &str,
@@ -698,25 +698,25 @@ impl InFlightSet {
     }
 
     /// The transport claim token an in-flight inject holds.
-    pub(crate) fn token_of(&self, row: i64, recipient: &str) -> Option<cas_store::ClaimToken> {
+    pub fn token_of(&self, row: i64, recipient: &str) -> Option<cas_store::ClaimToken> {
         self.entries
             .get(&(row, recipient.to_string()))
             .and_then(|entry| entry.claim_token)
     }
 
     /// Whether any recipient of `row` is in flight.
-    pub(crate) fn holds_row(&self, row: i64) -> bool {
+    pub fn holds_row(&self, row: i64) -> bool {
         self.entries.keys().any(|(id, _)| *id == row)
     }
 
-    pub(crate) fn generation_of(&self, row: i64, recipient: &str) -> Option<u64> {
+    pub fn generation_of(&self, row: i64, recipient: &str) -> Option<u64> {
         self.entries
             .get(&(row, recipient.to_string()))
             .map(|entry| entry.generation)
     }
 
     /// The inject's outcome arrived.
-    pub(crate) fn record_outcome(&mut self, row: i64, recipient: &str, generation: u64, now: Instant) {
+    pub fn record_outcome(&mut self, row: i64, recipient: &str, generation: u64, now: Instant) {
         if let Some(entry) = self.entries.get_mut(&(row, recipient.to_string()))
             && entry.generation == generation
             && entry.phase == InjectPhase::AwaitingOutcome
@@ -753,7 +753,7 @@ impl InFlightSet {
 
     /// The settling stamp for `generation` completed: clear the entry. A
     /// stamp from an older generation leaves a newer entry alone.
-    pub(crate) fn settle(&mut self, row: i64, recipient: &str, generation: u64) -> bool {
+    pub fn settle(&mut self, row: i64, recipient: &str, generation: u64) -> bool {
         let key = (row, recipient.to_string());
         if self
             .entries
@@ -767,7 +767,7 @@ impl InFlightSet {
     }
 
     /// Remove and return injects with no outcome after `timeout`.
-    pub(crate) fn expire(&mut self, now: Instant, timeout: Duration) -> Vec<ExpiredInject> {
+    pub fn expire(&mut self, now: Instant, timeout: Duration) -> Vec<ExpiredInject> {
         let expired: Vec<ExpiredInject> = self
             .entries
             .iter()
@@ -790,7 +790,7 @@ impl InFlightSet {
 
     /// Remove and return entries whose outcome is in but whose stamps have
     /// not settled after `timeout` (review round 1, M5).
-    pub(crate) fn expire_unsettled(&mut self, now: Instant, timeout: Duration) -> Vec<(i64, String, u64)> {
+    pub fn expire_unsettled(&mut self, now: Instant, timeout: Duration) -> Vec<(i64, String, u64)> {
         let stale: Vec<(i64, String, u64)> = self
             .entries
             .iter()
@@ -807,7 +807,7 @@ impl InFlightSet {
     }
 
     #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 }
@@ -815,7 +815,7 @@ impl InFlightSet {
 /// `Config` reloaded only when `config.toml` or `config.yaml` changes, so a
 /// queue pass never parses the file (spec §4.3).
 #[derive(Default)]
-pub(crate) struct ConfigCache {
+pub struct ConfigCache {
     cached: Option<(ConfigStamp, Arc<crate::config::Config>)>,
 }
 
@@ -830,7 +830,7 @@ fn config_stamp(cas_dir: &Path) -> ConfigStamp {
 }
 
 impl ConfigCache {
-    pub(crate) fn get(&mut self, cas_dir: &Path) -> Arc<crate::config::Config> {
+    pub fn get(&mut self, cas_dir: &Path) -> Arc<crate::config::Config> {
         let stamp = config_stamp(cas_dir);
         if let Some((cached_stamp, config)) = &self.cached
             && *cached_stamp == stamp
@@ -844,7 +844,7 @@ impl ConfigCache {
 }
 
 /// How long a worker's transcript resolution (an agent-store read) is reused.
-pub(crate) const PROBE_RESOLUTION_TTL: Duration = Duration::from_secs(2);
+pub const PROBE_RESOLUTION_TTL: Duration = Duration::from_secs(2);
 
 type FileStamp = (u64, Option<SystemTime>);
 
@@ -860,7 +860,7 @@ struct ProbeEntry<T> {
 /// file (same length and mtime) has unchanged evidence. The pane's
 /// transcript path, which costs an agent-store read, is reused for
 /// [`PROBE_RESOLUTION_TTL`].
-pub(crate) struct TranscriptProbeCache<T: Copy> {
+pub struct TranscriptProbeCache<T: Copy> {
     entries: std::sync::Mutex<HashMap<String, ProbeEntry<T>>>,
 }
 
@@ -875,7 +875,7 @@ impl<T: Copy> Default for TranscriptProbeCache<T> {
 impl<T: Copy> TranscriptProbeCache<T> {
     /// `resolve` finds the pane's transcript; `probe` reads it. `None` when
     /// the pane has no resolvable transcript.
-    pub(crate) fn probe(
+    pub fn probe(
         &self,
         pane: &str,
         now: Instant,
@@ -923,7 +923,7 @@ impl<T: Copy> TranscriptProbeCache<T> {
 
 /// Whether control may inject a selected row now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Admission {
+pub enum Admission {
     /// Send it; it is in flight under `generation`.
     Inject { generation: u64 },
     /// An earlier inject of this row has not settled.
@@ -934,16 +934,16 @@ pub(crate) enum Admission {
 }
 
 /// The prompt queue's jobs and the control-side state that orders them.
-pub(crate) struct QueueJobs {
+pub struct QueueJobs {
     /// Commander transport scheduling stays on the existing controller pass.
-    pub(crate) operator_reply_retries: HashMap<i64, super::queue_and_events::OperatorReplyRetry>,
+    pub operator_reply_retries: HashMap<i64, super::queue_and_events::OperatorReplyRetry>,
     /// Durable ParkBusy rows awaiting an input-ready/turn-end edge. The
     /// existing durable recheck remains the fallback after daemon restart.
-    pub(crate) inline_parked: HashMap<i64, (cas_store::QueuedPrompt, chrono::DateTime<chrono::Utc>)>,
-    pub(crate) spawn_ingress: super::queue_control_jobs::SpawnIngress,
-    pub(crate) prompt_preparation: super::queue_control_jobs::PromptPreparation,
-    pub(crate) normal_probe_jobs: super::delivery_probe_jobs::NormalProbeJobs,
-    pub(crate) poison_jobs: super::poison_sweep_jobs::PoisonJobs,
+    pub inline_parked: HashMap<i64, (cas_store::QueuedPrompt, chrono::DateTime<chrono::Utc>)>,
+    pub spawn_ingress: super::queue_control_jobs::SpawnIngress,
+    pub prompt_preparation: super::queue_control_jobs::PromptPreparation,
+    pub normal_probe_jobs: super::delivery_probe_jobs::NormalProbeJobs,
+    pub poison_jobs: super::poison_sweep_jobs::PoisonJobs,
     exec: Exec,
     next_generation: u64,
     select_in_flight: bool,
@@ -994,17 +994,17 @@ pub(crate) struct QueueJobs {
     #[cfg(test)]
     mirror_results_seen: usize,
     /// Inbox prunes completed (watchdog and tests).
-    pub(crate) prunes_done: u64,
+    pub prunes_done: u64,
 }
 
 /// A reexec refused because daemon jobs were still unfinished at the flush
 /// deadline (GH #2227). The session keeps running unchanged.
 #[derive(Debug)]
-pub(crate) struct UnflushedJobs {
-    pub(crate) waited: Duration,
-    pub(crate) running: Vec<RunningJob>,
+pub struct UnflushedJobs {
+    pub waited: Duration,
+    pub running: Vec<RunningJob>,
     /// Oldest first per lane.
-    pub(crate) waiting: Vec<WaitingJob>,
+    pub waiting: Vec<WaitingJob>,
 }
 
 impl std::fmt::Display for UnflushedJobs {
@@ -1029,7 +1029,7 @@ impl std::error::Error for UnflushedJobs {}
 impl QueueJobs {
     /// The daemon's queue jobs: lanes of their own, writes on the StoreWorker
     /// and reads on a dedicated connection.
-    pub(crate) fn start(cas_dir: PathBuf, project_id: Option<String>) -> Self {
+    pub fn start(cas_dir: PathBuf, project_id: Option<String>) -> Self {
         Self::with_exec(Exec::Lanes(Arc::new(JobRuntime::start_with(
             LANE_CAPACITY,
             LaneWiring::daemon(cas_dir, project_id),
@@ -1038,7 +1038,7 @@ impl QueueJobs {
 
     /// Jobs on explicit wiring (tests: a recording or gated writer).
     #[cfg(test)]
-    pub(crate) fn start_with(wiring: LaneWiring) -> Self {
+    pub fn start_with(wiring: LaneWiring) -> Self {
         Self::with_exec(Exec::Lanes(Arc::new(JobRuntime::start_with(LANE_CAPACITY, wiring))))
     }
 
@@ -1048,7 +1048,7 @@ impl QueueJobs {
     /// queue behind other tests' writes. Each deferred write against a test
     /// directory that has since been deleted retries for about 3.1 s.
     #[cfg(test)]
-    pub(crate) fn start_with_private_writer(cas_dir: PathBuf, project_id: Option<String>) -> Self {
+    pub fn start_with_private_writer(cas_dir: PathBuf, project_id: Option<String>) -> Self {
         let mut wiring = LaneWiring::daemon(cas_dir, project_id);
         wiring.writer = Arc::new(super::store_worker::StoreWorker::start());
         Self::start_with(wiring)
@@ -1056,13 +1056,13 @@ impl QueueJobs {
 
     /// Jobs on explicit wiring with a small lane capacity (tests: drops).
     #[cfg(test)]
-    pub(crate) fn start_with_capacity(wiring: LaneWiring, capacity: usize) -> Self {
+    pub fn start_with_capacity(wiring: LaneWiring, capacity: usize) -> Self {
         Self::with_exec(Exec::Lanes(Arc::new(JobRuntime::start_with(capacity, wiring))))
     }
 
     /// Every job runs on the submitting thread before `submit` returns.
     #[cfg(test)]
-    pub(crate) fn inline() -> Self {
+    pub fn inline() -> Self {
         Self::with_exec(Exec::Inline(VecDeque::new()))
     }
 
@@ -1105,13 +1105,13 @@ impl QueueJobs {
         }
     }
 
-    pub(crate) fn generation(&mut self) -> u64 {
+    pub fn generation(&mut self) -> u64 {
         self.next_generation += 1;
         self.next_generation
     }
 
     /// A finished job is waiting to be applied.
-    pub(crate) fn has_ready(&self) -> bool {
+    pub fn has_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
             || self.selection.is_some()
             || self
@@ -1120,12 +1120,12 @@ impl QueueJobs {
                 .any(|result| result.kind == super::queue_control_jobs::WAKE_GATE_READ)
     }
 
-    pub(crate) fn config(&mut self, cas_dir: &Path) -> Arc<crate::config::Config> {
+    pub fn config(&mut self, cas_dir: &Path) -> Arc<crate::config::Config> {
         self.config.get(cas_dir)
     }
 
     /// The loop's prompt-queue handle, opened once (schema init runs once).
-    pub(crate) fn store(&mut self, cas_dir: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>> {
+    pub fn store(&mut self, cas_dir: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>> {
         if let Some(store) = &self.store {
             return Ok(Arc::clone(store));
         }
@@ -1134,16 +1134,16 @@ impl QueueJobs {
         Ok(store)
     }
 
-    pub(crate) fn in_flight(&self) -> &InFlightSet {
+    pub fn in_flight(&self) -> &InFlightSet {
         &self.in_flight
     }
 
-    pub(crate) fn select_in_flight(&self) -> bool {
+    pub fn select_in_flight(&self) -> bool {
         self.select_in_flight
     }
 
     /// Submit `QueueSelect` unless one is already running.
-    pub(crate) fn submit_select(
+    pub fn submit_select(
         &mut self,
         request: QueueSelectRequest,
         select: impl FnOnce(&QueueSelectRequest, u64) -> anyhow::Result<QueueSelection> + Send + 'static,
@@ -1179,7 +1179,7 @@ impl QueueJobs {
     /// Queue `stamp` for `(row, recipient)`. A stamp for an in-flight inject
     /// carries its generation and is submitted once per generation; other
     /// stamps carry generation 0 and are always submitted.
-    pub(crate) fn stamp(&mut self, cas_dir: &Path, row: i64, recipient: &str, stamp: QueueStamp) {
+    pub fn stamp(&mut self, cas_dir: &Path, row: i64, recipient: &str, stamp: QueueStamp) {
         let generation = self.in_flight.generation_of(row, recipient).unwrap_or(0);
         if generation != 0
             && !self
@@ -1290,7 +1290,7 @@ impl QueueJobs {
     /// poll or earlier handoff already holds. On `Inject` the row is in
     /// flight from `now` and holds the claim's token.
     #[cfg(test)]
-    pub(crate) fn admit(
+    pub fn admit(
         &mut self,
         row: i64,
         recipient: &str,
@@ -1309,26 +1309,26 @@ impl QueueJobs {
     }
 
     /// The inject's outcome arrived (inline today; an io-lane event in C4a).
-    pub(crate) fn record_outcome(&mut self, row: i64, recipient: &str, generation: u64) {
+    pub fn record_outcome(&mut self, row: i64, recipient: &str, generation: u64) {
         self.in_flight
             .record_outcome(row, recipient, generation, Instant::now());
     }
 
     /// Release the transport claim the in-flight inject of `(row, recipient)`
     /// holds, by its token. No-op when there is none.
-    pub(crate) fn release_inject_claim(&mut self, cas_dir: &Path, row: i64, recipient: &str) {
+    pub fn release_inject_claim(&mut self, cas_dir: &Path, row: i64, recipient: &str) {
         if let Some(claim_token) = self.in_flight.token_of(row, recipient) {
             self.stamp(cas_dir, row, recipient, QueueStamp::ReleaseClaim { claim_token });
         }
     }
 
-    pub(crate) fn inject_claim_token(&self, row: i64, recipient: &str) -> Option<cas_store::ClaimToken> {
+    pub fn inject_claim_token(&self, row: i64, recipient: &str) -> Option<cas_store::ClaimToken> {
         self.in_flight.token_of(row, recipient)
     }
 
     /// Cancel a prepared batch member if its leader was consumed meanwhile.
     /// Late pending completions follow the existing stale-generation release path.
-    pub(crate) fn cancel_unadmitted_claim(&mut self, cas_dir: &Path, row: i64, recipient: &str) {
+    pub fn cancel_unadmitted_claim(&mut self, cas_dir: &Path, row: i64, recipient: &str) {
         if let Some(ClaimState::Ready(ClaimOutcome::Claimed(claim_token) | ClaimOutcome::Rechecked(claim_token),_)) = self.claims.remove(&(row,recipient.to_string())) {
             self.submit_stamp(cas_dir,row,recipient,0,QueueStamp::ReleaseClaim { claim_token });
         }
@@ -1337,7 +1337,7 @@ impl QueueJobs {
     /// Queue the settling stamp for every inject whose outcome is in. It runs
     /// after that row's earlier stamps (same key), and its completion clears
     /// the in-flight entry.
-    pub(crate) fn settle_injects(&mut self, cas_dir: &Path) {
+    pub fn settle_injects(&mut self, cas_dir: &Path) {
         for (row, recipient, generation) in self.in_flight.take_unsettled(Instant::now()) {
             let submitted =
                 self.submit_stamp(cas_dir, row, &recipient, generation, QueueStamp::Settled);
@@ -1357,7 +1357,7 @@ impl QueueJobs {
 
     /// A mux command with a live write receipt is not an orphan. Preserve its
     /// generation/claim while the writer is blocked, without re-typing bytes.
-    pub(crate) fn retain_owned_injects(&mut self, now: Instant, owns: impl Fn(i64) -> bool) {
+    pub fn retain_owned_injects(&mut self, now: Instant, owns: impl Fn(i64) -> bool) {
         for ((row, _), entry) in &mut self.in_flight.entries {
             if entry.phase == InjectPhase::AwaitingOutcome && owns(*row) {
                 entry.since = now;
@@ -1366,7 +1366,7 @@ impl QueueJobs {
     }
 
     /// Release the claim of every inject with no outcome after the timeout.
-    pub(crate) fn expire_injects(&mut self, cas_dir: &Path, now: Instant) -> usize {
+    pub fn expire_injects(&mut self, cas_dir: &Path, now: Instant) -> usize {
         let expired = self.in_flight.expire(now, INJECT_OUTCOME_TIMEOUT);
         for inject in &expired {
             tracing::warn!(
@@ -1404,7 +1404,7 @@ impl QueueJobs {
     /// Retract stale alerts from `recipient`'s inbox. `fresh` is a read
     /// issued for this decision; the cached director snapshot is never used
     /// (app/mod.rs:1541–1547).
-    pub(crate) fn submit_inbox_retraction(
+    pub fn submit_inbox_retraction(
         &mut self,
         recipient: &str,
         pruner: InboxPruner,
@@ -1456,12 +1456,12 @@ impl QueueJobs {
         });
     }
 
-    pub(crate) fn watch_operator_receipt(&mut self, id: i64) {
+    pub fn watch_operator_receipt(&mut self, id: i64) {
         self.operator_receipt_watches.insert(id);
     }
 
     /// Run the Commander mirror scan as a job unless one is running.
-    pub(crate) fn submit_mirror_scan(
+    pub fn submit_mirror_scan(
         &mut self,
         scan: impl FnOnce(&mut super::MirrorScanState) + Send + 'static,
     ) {
@@ -1499,7 +1499,7 @@ impl QueueJobs {
 
     /// Apply every finished job: stamps settle in-flight rows, a selection
     /// waits for [`Self::take_selection`], a fresh read starts its prune.
-    pub(crate) fn apply_completions(&mut self) {
+    pub fn apply_completions(&mut self) {
         self.ready.store(false, Ordering::Release);
         let mut finished = std::mem::take(&mut self.dropped);
         let ran = self.exec.drain();
@@ -1865,7 +1865,7 @@ impl QueueJobs {
     /// [`Self::take_external_completions`] after [`Self::apply_completions`].
     /// Use kinds and keys distinct from this module's (`Queue*`,
     /// `RevalidateFresh:inbox:*`, `InboxPrune:*`, `MirrorWrite`).
-    pub(crate) fn submit_external(
+    pub fn submit_external(
         &mut self,
         spec: JobSpec,
         work: impl FnOnce() -> Box<dyn std::any::Any + Send> + Send + 'static,
@@ -1875,7 +1875,7 @@ impl QueueJobs {
 
     /// [`Self::submit_external`] on the read lane, with its dedicated
     /// `DirectorStores` connection (`None` inline or when it could not open).
-    pub(crate) fn submit_external_read(
+    pub fn submit_external_read(
         &mut self,
         spec: JobSpec,
         work: impl FnOnce(Option<&DirectorStores>) -> Box<dyn std::any::Any + Send> + Send + 'static,
@@ -1884,27 +1884,27 @@ impl QueueJobs {
     }
 
     /// Completion owners must remain alive until their critical jobs settle.
-    pub(crate) fn external_kind_pending(&self, kind: &str) -> bool {
+    pub fn external_kind_pending(&self, kind: &str) -> bool {
         self.job_owners.values().any(|owner| {
             owner.external && owner.kind == kind && !owner.outstanding.is_empty()
         })
     }
 
     /// Accepted operator sends whose actual transport stamp just committed.
-    pub(crate) fn take_operator_messages(&mut self) -> Vec<crate::factory::ConversationHistoryMessage> {
+    pub fn take_operator_messages(&mut self) -> Vec<crate::factory::ConversationHistoryMessage> {
         std::mem::take(&mut self.operator_messages)
     }
 
     /// Finished external jobs, including ones that panicked (`outcome` Err).
     #[cfg(test)]
-    pub(crate) fn take_external_completions(&mut self) -> Vec<JobResult<ExternalOutcome>> {
+    pub fn take_external_completions(&mut self) -> Vec<JobResult<ExternalOutcome>> {
         std::mem::take(&mut self.external)
     }
 
     /// Finished external jobs applied but not yet taken (tests: wait for a
     /// whole batch to finish without taking it).
     #[cfg(test)]
-    pub(crate) fn external_completions_ready(&mut self) -> usize {
+    pub fn external_completions_ready(&mut self) -> usize {
         self.apply_completions();
         self.external.len()
     }
@@ -1912,7 +1912,7 @@ impl QueueJobs {
     /// The finished external jobs whose kind matches `owns`, leaving the
     /// rest for their own owner (cas-4491f: the relays and the director
     /// refresh share this runtime).
-    pub(crate) fn take_external_completions_where(
+    pub fn take_external_completions_where(
         &mut self,
         owns: impl Fn(&str) -> bool,
     ) -> Vec<JobResult<ExternalOutcome>> {
@@ -1932,7 +1932,7 @@ impl QueueJobs {
     /// retain the original runtime so a refused exec can resume it unchanged.
     /// The control loop is parked here, so nothing new is admitted. A refusal
     /// is an [`UnflushedJobs`] naming every job still unfinished (GH #2227).
-    pub(crate) async fn flush_for_reexec(&mut self, cas_dir: &Path, timeout: Duration) -> anyhow::Result<()> {
+    pub async fn flush_for_reexec(&mut self, cas_dir: &Path, timeout: Duration) -> anyhow::Result<()> {
         self.settle_injects(cas_dir);
         let started = Instant::now();
         let lanes = Lane::ALL;
@@ -1966,7 +1966,7 @@ impl QueueJobs {
 
     /// Close the lanes and wait up to `timeout` for queued critical work
     /// (stamps) to finish. Call before the StoreWorker drains (jobs.rs).
-    pub(crate) fn drain_for_shutdown(&mut self, cas_dir: &Path, timeout: Duration) -> bool {
+    pub fn drain_for_shutdown(&mut self, cas_dir: &Path, timeout: Duration) -> bool {
         self.settle_injects(cas_dir);
         let mut ingress = std::mem::take(&mut self.spawn_ingress);
         ingress.cancel(self, "Factory shutdown", true);
@@ -1998,7 +1998,7 @@ impl QueueJobs {
 
     /// Stop the lanes taking work, as at shutdown (tests).
     #[cfg(test)]
-    pub(crate) fn close_lanes_for_test(&self) {
+    pub fn close_lanes_for_test(&self) {
         if let Exec::Lanes(runtime) = &self.exec {
             runtime.close();
         }
@@ -2006,7 +2006,7 @@ impl QueueJobs {
 
     /// The lanes, for the loop watchdog (`loop.json` and wedge reports).
     /// `None` inline.
-    pub(crate) fn job_lanes(&self) -> Option<Arc<dyn super::loop_watchdog::JobLanes>> {
+    pub fn job_lanes(&self) -> Option<Arc<dyn super::loop_watchdog::JobLanes>> {
         match &self.exec {
             Exec::Lanes(runtime) => {
                 Some(Arc::clone(runtime) as Arc<dyn super::loop_watchdog::JobLanes>)
@@ -2041,7 +2041,7 @@ impl QueueJobs {
 
     /// Whether `row` has a settling stamp (a terminal mark or a delivered
     /// stamp) not yet landed, so delivery must skip it this pass.
-    pub(crate) fn row_settling(&mut self, row: i64, now: Instant) -> bool {
+    pub fn row_settling(&mut self, row: i64, now: Instant) -> bool {
         match self.settling_rows.get(&row) {
             None => false,
             Some((0, Some(until))) if now >= *until => {
@@ -2086,7 +2086,7 @@ impl QueueJobs {
     /// loop. The first call submits it and returns `Waiting`; a call on a
     /// later pass, once the job came back, returns its outcome. Inline
     /// (unit tests) the job lands at once and the same call returns it.
-    pub(crate) fn claim_for_inject(
+    pub fn claim_for_inject(
         &mut self,
         cas_dir: &Path,
         session: &str,
@@ -2121,7 +2121,7 @@ impl QueueJobs {
     /// Make sure a claim job for `(row, recipient)` is out or back, and say
     /// whether its recipient recheck is back. Batches and broadcasts resolve
     /// every member this way before consuming any token (cas-786a6).
-    pub(crate) fn claim_resolved(
+    pub fn claim_resolved(
         &mut self,
         cas_dir: &Path,
         session: &str,
@@ -2217,7 +2217,7 @@ impl QueueJobs {
     /// Admit a row whose claim came back (spec §4.5 rule 2): in flight from
     /// `now` under `claim_token`, unless an earlier inject of the row has not
     /// settled, in which case the new claim is released.
-    pub(crate) fn admit_claimed(
+    pub fn admit_claimed(
         &mut self,
         cas_dir: &Path,
         row: i64,
@@ -2236,7 +2236,7 @@ impl QueueJobs {
 
     /// Release claims that came back but were not taken within
     /// [`CLAIM_READY_TTL`]. A claim job still out stays awaited.
-    pub(crate) fn expire_claims(&mut self, cas_dir: &Path, now: Instant) {
+    pub fn expire_claims(&mut self, cas_dir: &Path, now: Instant) {
         let mut released = Vec::new();
         self.claims.retain(|(row, recipient), state| match state {
             ClaimState::Pending(_) => true,
@@ -2264,22 +2264,22 @@ impl QueueJobs {
     /// Whether a claim job for `(row, recipient)` is out or came back
     /// untaken (tests).
     #[cfg(test)]
-    pub(crate) fn has_claim(&self, row: i64, recipient: &str) -> bool {
+    pub fn has_claim(&self, row: i64, recipient: &str) -> bool {
         self.claims.contains_key(&(row, recipient.to_string()))
     }
 
     /// Observe the prepared result without advancing its recipient recheck.
     #[cfg(test)]
-    pub(crate) fn claim_ready(&self, row: i64, recipient: &str) -> bool {
+    pub fn claim_ready(&self, row: i64, recipient: &str) -> bool {
         matches!(self.claims.get(&(row, recipient.to_string())), Some(ClaimState::Ready(..)))
     }
 
     /// Rows claim jobs re-targeted since the last call.
-    pub(crate) fn take_claim_retargeted(&mut self) -> Vec<i64> {
+    pub fn take_claim_retargeted(&mut self) -> Vec<i64> {
         std::mem::take(&mut self.claim_retargeted)
     }
 
-    pub(crate) fn take_selection(&mut self) -> Option<QueueSelection> {
+    pub fn take_selection(&mut self) -> Option<QueueSelection> {
         let Some(mut selection) = self.selection.take() else {
             return self.take_claimed_batch();
         };
@@ -2314,7 +2314,7 @@ impl QueueJobs {
     /// Carry `row` until its claim job comes back: a claimed row is no
     /// longer selectable, so its second phase is delivered from here
     /// (cas-786a6, H3).
-    pub(crate) fn carry_claimed_row(
+    pub fn carry_claimed_row(
         &mut self,
         row: cas_store::QueuedPrompt,
         facts: super::queue_and_events::RowFacts,
@@ -2372,7 +2372,7 @@ impl QueueJobs {
     /// Whether a stamp for `row` landed after `since` (a selection's submit
     /// time): the selection may have read the row before it, so delivery
     /// skips the row this pass (review round 2, item 3).
-    pub(crate) fn stamped_since(&self, row: i64, since: Instant) -> bool {
+    pub fn stamped_since(&self, row: i64, since: Instant) -> bool {
         self.stamp_landed_at.get(&row).is_some_and(|landed| *landed > since)
     }
 }
@@ -2397,7 +2397,7 @@ thread_local! {
 /// reused by every later job on that thread (review round 1, M4). Write-lane
 /// jobs all run on the StoreWorker thread, so the daemon keeps one handle per
 /// store there.
-pub(crate) fn job_thread_store<T: ?Sized + 'static>(
+pub fn job_thread_store<T: ?Sized + 'static>(
     kind: &'static str,
     cas_dir: &Path,
     open: impl FnOnce(&Path) -> anyhow::Result<Arc<T>>,
@@ -2422,11 +2422,11 @@ pub(crate) fn job_thread_store<T: ?Sized + 'static>(
 }
 
 /// Drop this thread's handles for `cas_dir`, so the next job reopens them.
-pub(crate) fn forget_job_thread_stores(cas_dir: &Path) {
+pub fn forget_job_thread_stores(cas_dir: &Path) {
     JOB_THREAD_STORES.with(|stores| stores.borrow_mut().retain(|(_, dir), _| dir != cas_dir));
 }
 
-pub(crate) fn job_thread_prompt_queue(
+pub fn job_thread_prompt_queue(
     cas_dir: &Path,
 ) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>> {
     job_thread_store("prompt_queue", cas_dir, |dir| {
@@ -2436,7 +2436,7 @@ pub(crate) fn job_thread_prompt_queue(
 
 /// Hand a stamp that could not land to the StoreWorker, which retries it
 /// without a budget (GH #1165 `defer`). Never runs the write on the caller.
-pub(crate) fn defer_stamp(
+pub fn defer_stamp(
     cas_dir: &Path,
     row: i64,
     recipient: &str,
@@ -2469,12 +2469,12 @@ pub(crate) fn defer_stamp(
 /// Tests: fail the next N stamp attempts on the job lane, before the store
 /// is touched, to drive the exhausted-retries path for real.
 #[cfg(test)]
-pub(crate) static INJECTED_STAMP_FAILURES: std::sync::Mutex<Option<HashMap<PathBuf, usize>>> =
+pub static INJECTED_STAMP_FAILURES: std::sync::Mutex<Option<HashMap<PathBuf, usize>>> =
     std::sync::Mutex::new(None);
 
 /// Tests: fail the next `count` stamp attempts for stores in `cas_dir` only.
 #[cfg(test)]
-pub(crate) fn inject_stamp_failures(cas_dir: &Path, count: usize) {
+pub fn inject_stamp_failures(cas_dir: &Path, count: usize) {
     INJECTED_STAMP_FAILURES
         .lock()
         .unwrap()
@@ -2489,7 +2489,7 @@ static INJECTED_STAMP_PANICS: std::sync::Mutex<Option<HashMap<PathBuf, usize>>> 
 /// Tests: make the next `count` stamp jobs for `cas_dir` panic outside the
 /// write's own catch, as a broken job would.
 #[cfg(test)]
-pub(crate) fn inject_stamp_panics(cas_dir: &Path, count: usize) {
+pub fn inject_stamp_panics(cas_dir: &Path, count: usize) {
     INJECTED_STAMP_PANICS
         .lock()
         .unwrap()
@@ -2557,7 +2557,7 @@ fn apply_stamp_with_retry(cas_dir: &Path, row: i64, recipient: &str, stamp: &Que
 /// Decide which unread alerts in `recipient`'s inbox are stale from `fresh`,
 /// then remove them under the inbox lock. Freshness checks (git for merge
 /// alerts) run before the lock is taken.
-pub(crate) fn prune_inbox_from_fresh(
+pub fn prune_inbox_from_fresh(
     pruner: &InboxPruner,
     recipient: &str,
     fresh: &DirectorData,
@@ -2645,7 +2645,7 @@ fn log_prune(report: &PruneReport) {
 #[path = "prompt_queue_jobs_tests.rs"]
 pub(super) mod tests;
 
-pub(crate) fn job_thread_spawn_queue(
+pub fn job_thread_spawn_queue(
     cas_dir: &Path,
 ) -> anyhow::Result<Arc<dyn cas_store::SpawnQueueStore>> {
     job_thread_store("spawn", cas_dir, |root| {

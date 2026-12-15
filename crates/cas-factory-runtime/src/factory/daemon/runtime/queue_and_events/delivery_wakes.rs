@@ -4,7 +4,7 @@ use crate::factory::director::AgentSummary;
 
 /// cas-cd3f: the source CAS stamps on the startup brief it queues for a
 /// freshly launched supervisor. Read only on a Daemon-stamped row.
-pub(crate) const SUPERVISOR_STARTUP_SOURCE: &str = "cas-startup";
+pub const SUPERVISOR_STARTUP_SOURCE: &str = "cas-startup";
 
 /// The daemon's own reminder to its owner is not an inter-agent relay.
 /// Caller-written reminder text cannot use this exception.
@@ -284,7 +284,7 @@ impl WakeDecision {
     }
 
     #[cfg(test)]
-    pub(crate) fn deny_for_test(reason: &'static str) -> Self {
+    pub fn deny_for_test(reason: &'static str) -> Self {
         Self::deny(reason)
     }
 
@@ -660,9 +660,9 @@ pub(in super::super) const CLAUDE_FIRST_PROMPT_GRACE: std::time::Duration =
 /// has gone silent for [`CLAUDE_ACTIVE_TRANSCRIPT_WINDOW`].
 /// cas-062b: the hold recorded when an attached operator's draft protects
 /// the pane, and how Commander names it on the held message.
-pub(crate) const COMPOSER_HOLD_DETAIL: &str = "composer protected: operator draft is unsubmitted";
+pub const COMPOSER_HOLD_DETAIL: &str = "composer protected: operator draft is unsubmitted";
 
-pub(crate) const COMMANDER_PANE_HOLD: &str = "Held: your pane draft is unsent";
+pub const COMMANDER_PANE_HOLD: &str = "Held: your pane draft is unsent";
 
 pub(in super::super) const BUSY_RECIPIENT_RECHECK_INTERVAL: std::time::Duration =
     std::time::Duration::from_secs(2 * 60);
@@ -670,9 +670,9 @@ pub(in super::super) const BUSY_RECIPIENT_RECHECK_INTERVAL: std::time::Duration 
 /// cas-73f7: how long an urgent row waits for the recipient's in-flight tool
 /// call to end before it interrupts anyway, and what the hold and the late
 /// interrupt say.
-pub(crate) const URGENT_TOOL_CALL_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+pub const URGENT_TOOL_CALL_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
 
-pub(crate) const URGENT_TOOL_CALL_DETAIL: &str =
+pub const URGENT_TOOL_CALL_DETAIL: &str =
     "urgent held: recipient has a tool call in flight; surfaces when the call ends";
 
 pub(in super::super) const URGENT_TOOL_CALL_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
@@ -994,7 +994,7 @@ impl FactoryDaemon {
     /// Classification is based on the immutable authenticated origin, never
     /// a caller's source label. Sender-selected quiet metadata can only remove
     /// wake eligibility; it cannot create authority or a typed action class.
-    pub(crate) fn supervisor_wake_class(
+    pub fn supervisor_wake_class(
         sender: &WakeSender,
         supervisor_name: &str,
         source: &str,

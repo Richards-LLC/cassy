@@ -49,11 +49,11 @@ pub struct WorkerSpawnResult {
     /// Hardlink counts from the immutable Cargo baseline used by this spawn.
     /// `None` means the target was reused, seeding was disabled/unavailable,
     /// or the worker was non-isolated.
-    pub(crate) target_seed: Option<TargetSeedStats>,
+    pub target_seed: Option<TargetSeedStats>,
     /// Warning emitted when a usable seed is older than the configured age.
     /// This is carried out of background preparation so the daemon can put it
     /// in the normal spawn warning audit/inbox path.
-    pub(crate) target_seed_warning: Option<String>,
+    pub target_seed_warning: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -203,7 +203,7 @@ impl WorkerSpawnPrep {
         self.run_for_task(None)
     }
 
-    pub(crate) fn run_for_task(self, task_id: Option<&str>) -> anyhow::Result<WorkerSpawnResult> {
+    pub fn run_for_task(self, task_id: Option<&str>) -> anyhow::Result<WorkerSpawnResult> {
         if let Some(wt) = self.worktree_info {
             use crate::worktree::GitOperations;
 
@@ -486,7 +486,7 @@ fn prepare_worker_build_slot(wt: &WorktreePrep, task_id: Option<&str>) -> anyhow
 ///
 /// Called from `finish_worker_spawn` right after `mux.add_worker` succeeds so
 /// we detect the bad cwd while the spawn is still observable.
-pub(crate) fn verify_isolated_worker_branch(
+pub fn verify_isolated_worker_branch(
     worker_name: &str,
     cwd: &std::path::Path,
     expected_branch: &str,

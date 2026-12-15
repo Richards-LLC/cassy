@@ -4,42 +4,42 @@
 //! The panels are rendered directly without a containing block wrapper,
 //! each section has its own header via the compact widget functions.
 
-pub(crate) mod activity;
+pub mod activity;
 pub mod agent_helpers;
-pub(crate) mod changes;
+pub mod changes;
 mod data;
 mod events;
 mod factory_radar;
 mod integration;
-pub(crate) use integration::{DirectorHost, Liveness, Observation, StallEvidence, WorkerTranscript, install};
+pub use integration::{DirectorHost, Liveness, Observation, StallEvidence, WorkerTranscript, install};
 pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;
 mod prompts;
-pub(crate) use prompts::{refresh_ci_merge_signal, fresh_merge_alert_tip_evidence, resolve_merge_target_for_task, target_is_protected_default, pr_publication_guidance};
+pub use prompts::{refresh_ci_merge_signal, fresh_merge_alert_tip_evidence, resolve_merge_target_for_task, target_is_protected_default, pr_publication_guidance};
 mod reminders;
 #[cfg(test)]
 mod supervisor_stall_tests;
-pub(crate) mod tasks;
+pub mod tasks;
 
 pub use data::{AgentSummary, DirectorData, DirectorStores, TaskSummary};
-pub(crate) use events::pick_best_open_branch_epic;
-pub(crate) use events::worker_has_pending_reminder;
+pub use events::pick_best_open_branch_epic;
+pub use events::worker_has_pending_reminder;
 pub use events::{
     DirectorEvent, DirectorEventDetector, SupervisorActionableState, SupervisorStallTracker,
 };
 // cas-893c: shared idle-confidence gate, reused by the daemon's delivery-time
 // idle-nudge decision (queue_and_events.rs) so the "is this worker really
 // idle, not just between turns" heuristic has one definition.
-pub(crate) use events::{
+pub use events::{
     blocker_note_after_park, delivery_marked_ready, effective_stall_threshold_secs, hold_decision_after_park,
     notes_await_decision, merge_target_for_task,
     supervisor_actionable_state_with_classifiers, task_delivery_ref, DeliveryHold,
     FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS,
 };
-pub(crate) use events::{MergedCloseBlockedTask, SupervisorStallDetector};
-pub(crate) use events::{SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, SUPERVISOR_STALL_REFIRE_SECS};
-pub(crate) use events::{
+pub use events::{MergedCloseBlockedTask, SupervisorStallDetector};
+pub use events::{SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, SUPERVISOR_STALL_REFIRE_SECS};
+pub use events::{
     TranscriptFingerprint, WorkerHealthReport, WorkerHealthRequest, run_worker_health_probe,
     transcript_fingerprint,
 };
@@ -50,7 +50,7 @@ pub use prompts::{
     revalidate_event_for_delivery_with_focus, with_response_instructions,
     worker_now_has_real_assignment, MergeAlertEvidence, MergeAlertFreshness, Prompt,
 };
-pub(crate) use prompts::{
+pub use prompts::{
     enqueue_external_message, enqueue_external_message_for_session, external_response_hint,
     apply_idle_liveness, epic_completion_is_current, idle_worker_liveness,
     prompt_is_still_deliverable,

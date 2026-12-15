@@ -666,7 +666,7 @@ impl FactoryApp {
     /// the test constructor will fail to compile otherwise, which is the
     /// intended canary.
     #[cfg(test)]
-    pub(crate) fn for_test_at(cas_dir: PathBuf) -> Self {
+    pub fn for_test_at(cas_dir: PathBuf) -> Self {
         let mut app = Self::for_test();
         app.project_dir = cas_dir.parent().unwrap().to_path_buf();
         app.cas_dir = cas_dir;
@@ -678,23 +678,23 @@ impl FactoryApp {
     /// Name a roster worker without a pane, for daemon sweeps that read
     /// only the roster (cas-1f0c).
     #[cfg(test)]
-    pub(crate) fn add_worker_name_for_test(&mut self, name: &str) {
+    pub fn add_worker_name_for_test(&mut self, name: &str) {
         self.worker_names.push(name.to_string());
     }
 
     #[cfg(test)]
-    pub(crate) fn set_worktree_manager_for_test(&mut self, manager: WorktreeManager) {
+    pub fn set_worktree_manager_for_test(&mut self, manager: WorktreeManager) {
         self.worktree_manager = Some(manager);
     }
 
     #[cfg(test)]
-    pub(crate) fn adopt_worker_pane_for_test(&mut self, pane: cas_mux::Pane) {
+    pub fn adopt_worker_pane_for_test(&mut self, pane: cas_mux::Pane) {
         self.worker_names.push(pane.id().to_string());
         self.mux.add_pane(pane);
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test() -> Self {
+    pub fn for_test() -> Self {
         use cas_factory::EpicState;
         use cas_mux::SupervisorCli;
 
@@ -862,7 +862,7 @@ impl FactoryApp {
 /// without worktrees. Claude worker MCP isolation (`cas_only`) writes its
 /// strict config there; a `--no-worktrees` fleet used to get none and every
 /// Claude worker refused to launch.
-pub(crate) fn initial_mux_cas_root(_enable_worktrees: bool, cas_dir: &std::path::Path) -> Option<PathBuf> {
+pub fn initial_mux_cas_root(_enable_worktrees: bool, cas_dir: &std::path::Path) -> Option<PathBuf> {
     Some(cas_dir.to_path_buf())
 }
 

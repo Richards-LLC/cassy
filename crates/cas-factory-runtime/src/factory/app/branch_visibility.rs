@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 const DEFAULT_BRANCH_VISIBILITY_TTL: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BranchAheadBehind {
-    pub(crate) branch: String,
-    pub(crate) ahead: u32,
-    pub(crate) behind: u32,
+pub struct BranchAheadBehind {
+    pub branch: String,
+    pub ahead: u32,
+    pub behind: u32,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct BranchVisibilityCache {
+pub struct BranchVisibilityCache {
     ttl: Duration,
     snapshot: Arc<Mutex<BranchVisibilitySnapshot>>,
     refresh_in_flight: Arc<AtomicBool>,
@@ -39,7 +39,7 @@ impl Default for BranchVisibilityCache {
 }
 
 impl BranchVisibilityCache {
-    pub(crate) fn is_fresh(&self, now: Instant) -> bool {
+    pub fn is_fresh(&self, now: Instant) -> bool {
         self.snapshot
             .lock()
             .ok()
@@ -47,11 +47,11 @@ impl BranchVisibilityCache {
             .is_some_and(|refreshed| now.saturating_duration_since(refreshed) < self.ttl)
     }
 
-    pub(crate) fn branch_for_path(&self, path: &Path) -> Option<String> {
+    pub fn branch_for_path(&self, path: &Path) -> Option<String> {
         self.snapshot.lock().ok()?.path_branches.get(path).cloned()
     }
 
-    pub(crate) fn epic_ahead_behind(&self, epic_id: &str) -> Option<BranchAheadBehind> {
+    pub fn epic_ahead_behind(&self, epic_id: &str) -> Option<BranchAheadBehind> {
         self.snapshot
             .lock()
             .ok()?
@@ -60,7 +60,7 @@ impl BranchVisibilityCache {
             .cloned()
     }
 
-    pub(crate) fn refresh(
+    pub fn refresh(
         &self,
         supervisor_path: &Path,
         worker_paths: &[(String, PathBuf)],
@@ -111,12 +111,12 @@ impl BranchVisibilityCache {
         }
     }
 
-    // cas-eb7f: widened to `pub(crate)` (matching the sibling
+    // cas-eb7f: widened to `pub` (matching the sibling
     // `insert_epic_ahead_behind`) so cross-module render-level tests (e.g.
     // status_bar.rs) can seed a known branch without spawning a real git
     // subprocess + background thread via `refresh()`.
     #[cfg(test)]
-    pub(crate) fn insert_path_branch(&self, path: PathBuf, branch: &str) {
+    pub fn insert_path_branch(&self, path: PathBuf, branch: &str) {
         self.snapshot
             .lock()
             .unwrap()
@@ -125,7 +125,7 @@ impl BranchVisibilityCache {
     }
 
     #[cfg(test)]
-    pub(crate) fn insert_epic_ahead_behind(
+    pub fn insert_epic_ahead_behind(
         &self,
         epic_id: &str,
         branch: &str,
@@ -186,7 +186,7 @@ fn collect_snapshot(
     }
 }
 
-pub(crate) fn branch_for_worker_title(
+pub fn branch_for_worker_title(
     cache: &BranchVisibilityCache,
     worktree_path: Option<&Path>,
     project_dir: &Path,
@@ -197,7 +197,7 @@ pub(crate) fn branch_for_worker_title(
     }
 }
 
-pub(crate) fn truncate_branch_middle(branch: &str, max_chars: usize) -> String {
+pub fn truncate_branch_middle(branch: &str, max_chars: usize) -> String {
     let len = branch.chars().count();
     if len <= max_chars {
         return branch.to_string();
@@ -227,7 +227,7 @@ pub(crate) fn truncate_branch_middle(branch: &str, max_chars: usize) -> String {
     format!("{head}…{suffix}")
 }
 
-pub(crate) fn format_pane_title_with_branch(name: &str, branch: Option<&str>) -> String {
+pub fn format_pane_title_with_branch(name: &str, branch: Option<&str>) -> String {
     match branch {
         Some(branch) if !branch.is_empty() => {
             format!("{name} [{}]", truncate_branch_middle(branch, 28))

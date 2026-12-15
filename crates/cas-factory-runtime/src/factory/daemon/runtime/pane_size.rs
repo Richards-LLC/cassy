@@ -16,19 +16,19 @@
 //! so that a headless / remote-only session is still driven by its viewers, and
 //! so the smallest viewer takes over the moment the dashboard detaches.
 
-pub(crate) use crate::factory::protocol::PaneSizeAuthority;
+pub use crate::factory::protocol::PaneSizeAuthority;
 
 /// The size a pane's PTY should have, and who decided it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PaneSizeDecision {
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-    pub(crate) authority: PaneSizeAuthority,
+pub struct PaneSizeDecision {
+    pub cols: u16,
+    pub rows: u16,
+    pub authority: PaneSizeAuthority,
     /// True when at least one viewer asked for a smaller size than the one that
     /// was applied because the local dashboard owns the geometry. This is the
     /// event worth auditing: a remote viewer tried to shrink the operator's
     /// console and was refused.
-    pub(crate) refused_viewer_shrink: bool,
+    pub refused_viewer_shrink: bool,
 }
 
 fn usable(size: (u16, u16)) -> bool {
@@ -44,7 +44,7 @@ fn usable(size: (u16, u16)) -> bool {
 ///
 /// Returns `None` when nothing usable is attached, in which case the pane keeps
 /// whatever size it already has.
-pub(crate) fn decide_pane_size(
+pub fn decide_pane_size(
     local_dashboard: Option<(u16, u16)>,
     viewers: impl IntoIterator<Item = (u16, u16)>,
 ) -> Option<PaneSizeDecision> {

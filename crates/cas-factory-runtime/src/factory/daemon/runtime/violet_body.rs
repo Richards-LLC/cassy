@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::violet_reader::{BodySource, NamedRefusal};
 
 /// The read port returns Violet's original tool result, kept in memory only.
-pub(crate) struct VioletBodySource<F>(pub F);
+pub struct VioletBodySource<F>(pub F);
 
 impl<F: Fn(Value) -> Result<Value, NamedRefusal>> BodySource for VioletBodySource<F> {
     fn fetch_body(&self, target: &Value) -> Result<String, NamedRefusal> {
@@ -59,7 +59,7 @@ impl<F: Fn(Value) -> Result<Value, NamedRefusal>> BodySource for VioletBodySourc
 /// Called inside the daemon's blocking poll. Only the explicit supervisor
 /// identity may read Violet; no environment-inferred caller or body persistence.
 #[cfg(feature = "mcp-proxy")]
-pub(crate) fn read(cas_dir: &std::path::Path, registration: &str, session: &str, args: Value) -> Result<Value, NamedRefusal> {
+pub fn read(cas_dir: &std::path::Path, registration: &str, session: &str, args: Value) -> Result<Value, NamedRefusal> {
     use crate::coordination::external_work::CALL_REMOTE_BUDGET;
     use super::violet_activity::ProxyChannelReader;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()
@@ -80,6 +80,6 @@ pub(crate) fn read(cas_dir: &std::path::Path, registration: &str, session: &str,
 }
 
 #[cfg(not(feature = "mcp-proxy"))]
-pub(crate) fn read(_: &std::path::Path, _: &str, _: &str, _: Value) -> Result<Value, NamedRefusal> {
+pub fn read(_: &std::path::Path, _: &str, _: &str, _: Value) -> Result<Value, NamedRefusal> {
     Err(NamedRefusal::new("violet_unavailable", "This build does not include the Violet proxy"))
 }

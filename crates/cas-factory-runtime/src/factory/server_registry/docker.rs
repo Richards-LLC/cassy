@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct DockerRun {
+pub struct DockerRun {
     executable: PathBuf,
     cid_file: PathBuf,
 }

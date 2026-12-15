@@ -22,20 +22,20 @@ use super::ci_watch::{
 };
 
 /// Longest wait between reads of an origin ref that keeps failing.
-pub(crate) const EXTERNAL_WAKE_MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
+pub const EXTERNAL_WAKE_MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 
 /// How long both the owner and the target of a durable external reminder may
 /// go without a heartbeat (and without a live process) before the reminder is
 /// expired. A shorter gap is a restart or handoff, which the cross-session
 /// takeover in `fire_reminder` is designed to survive.
-pub(crate) const DEAD_SESSION_GRACE_SECS: i64 = 24 * 60 * 60;
+pub const DEAD_SESSION_GRACE_SECS: i64 = 24 * 60 * 60;
 
 /// A pending external reminder whose condition was observed true.
 #[derive(Debug, Clone)]
-pub(crate) struct ExternalWake {
-    pub(crate) reminder: cas_store::Reminder,
-    pub(crate) condition: ExternalWakeCondition,
-    pub(crate) observation: ExternalWakeObservation,
+pub struct ExternalWake {
+    pub reminder: cas_store::Reminder,
+    pub condition: ExternalWakeCondition,
+    pub observation: ExternalWakeObservation,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -48,7 +48,7 @@ struct BackoffEntry {
 /// deleted branch or an unreachable origin. Every reminder naming the ref
 /// waits with it. A successful read clears the entry.
 #[derive(Debug, Default)]
-pub(crate) struct ExternalWakeBackoff {
+pub struct ExternalWakeBackoff {
     entries: HashMap<ExternalProbeKey, BackoffEntry>,
     // Carried between scans with the probe state, independently per scanner.
     ttl_orphan_count: usize,
@@ -57,22 +57,22 @@ pub(crate) struct ExternalWakeBackoff {
 impl ExternalWakeBackoff {
     /// The wait after `failures` consecutive failed reads: two scan intervals
     /// after the first, doubling up to [`EXTERNAL_WAKE_MAX_BACKOFF`].
-    pub(crate) fn delay(failures: u32) -> Duration {
+    pub fn delay(failures: u32) -> Duration {
         let factor = 1u32 << failures.clamp(1, 10);
         EXTERNAL_WAKE_INTERVAL
             .saturating_mul(factor)
             .min(EXTERNAL_WAKE_MAX_BACKOFF)
     }
 
-    pub(crate) fn is_waiting(&self, key: &ExternalProbeKey, now: Instant) -> bool {
+    pub fn is_waiting(&self, key: &ExternalProbeKey, now: Instant) -> bool {
         self.entries.get(key).is_some_and(|entry| now < entry.retry_at)
     }
 
-    pub(crate) fn failures(&self, key: &ExternalProbeKey) -> u32 {
+    pub fn failures(&self, key: &ExternalProbeKey) -> u32 {
         self.entries.get(key).map_or(0, |entry| entry.failures)
     }
 
-    pub(crate) fn record(&mut self, key: &ExternalProbeKey, failed: bool, now: Instant) {
+    pub fn record(&mut self, key: &ExternalProbeKey, failed: bool, now: Instant) {
         if !failed {
             self.entries.remove(key);
             return;
@@ -93,7 +93,7 @@ impl ExternalWakeBackoff {
 /// Probe each candidate once against one view of origin, skipping refs still
 /// in backoff, then record this scan's read outcomes in `backoff`.
 // gate[W-51 watchdog]: External-wake scan (branch contained or tag exists)
-pub(crate) fn probe_external_wakes<R>(
+pub fn probe_external_wakes<R>(
     probe: &mut ExternalWakeProbe<R>,
     candidates: Vec<(cas_store::Reminder, ExternalWakeCondition)>,
     backoff: &mut ExternalWakeBackoff,
@@ -136,7 +136,7 @@ where
 
 /// Pending `branch_contained_in` and `tag_exists` reminders this factory
 /// session may fire, with their parsed conditions.
-pub(crate) fn external_wake_candidates(
+pub fn external_wake_candidates(
     cas_dir: &Path,
     session_name: &str,
 ) -> Vec<(cas_store::Reminder, ExternalWakeCondition)> {
@@ -260,7 +260,7 @@ fn orphaned_reminders(
 /// wait, which the TTL pass skips, and due time reminders without a TTL.
 /// Other orphans keep their TTL; log their count only when it changes.
 /// Returns the number expired.
-pub(crate) fn expire_dead_session_reminders(
+pub fn expire_dead_session_reminders(
     cas_dir: &Path,
     now: chrono::DateTime<chrono::Utc>,
     process_alive: &dyn Fn(&cas_types::Agent) -> bool,
@@ -309,7 +309,7 @@ pub(crate) fn expire_dead_session_reminders(
 
 /// cas-c634: pending reminders whose issuer and recipient are both gone
 /// (see [`session_gone`]). No live agent sees them otherwise.
-pub(crate) fn orphaned_reminder_count(
+pub fn orphaned_reminder_count(
     cas_dir: &Path,
     now: chrono::DateTime<chrono::Utc>,
     process_alive: &dyn Fn(&cas_types::Agent) -> bool,
@@ -348,7 +348,7 @@ struct ExternalWakeScan {
 /// The daemon loop's handle on the background external-wake scan. At most one
 /// scan runs at a time and one starts per [`EXTERNAL_WAKE_INTERVAL`]. The
 /// backoff state travels with the scan and comes back with its results.
-pub(crate) struct ExternalWakeScanner {
+pub struct ExternalWakeScanner {
     last_started: Option<Instant>,
     in_flight: Option<mpsc::Receiver<ExternalWakeScan>>,
     backoff: Option<ExternalWakeBackoff>,
@@ -367,7 +367,7 @@ impl Default for ExternalWakeScanner {
 impl ExternalWakeScanner {
     /// Called on the daemon loop. Never waits: it takes a finished scan's
     /// wakes, if any, and starts the next scan when one is due.
-    pub(crate) fn poll(
+    pub fn poll(
         &mut self,
         cas_dir: &Path,
         project: &Path,
@@ -439,14 +439,14 @@ impl ExternalWakeScanner {
 
     /// Test hook: wait up to `timeout` for the in-flight scan.
     #[cfg(test)]
-    pub(crate) fn wait_for_scan(&mut self, timeout: Duration) -> Option<Vec<ExternalWake>> {
+    pub fn wait_for_scan(&mut self, timeout: Duration) -> Option<Vec<ExternalWake>> {
         self.in_flight.as_ref()?;
         let ready = self.take_finished(Some(timeout));
         self.in_flight.is_none().then_some(ready)
     }
 
     #[cfg(test)]
-    pub(crate) fn backoff(&self) -> Option<&ExternalWakeBackoff> {
+    pub fn backoff(&self) -> Option<&ExternalWakeBackoff> {
         self.backoff.as_ref()
     }
 }

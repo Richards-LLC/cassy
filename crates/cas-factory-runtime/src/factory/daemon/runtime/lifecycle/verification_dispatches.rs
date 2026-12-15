@@ -5,14 +5,14 @@ use super::{
 
 /// A due-soon deadline of a progressing verifier is extended this close to it.
 /// The sweep runs every 60 s; extend before the deadline can lapse.
-pub(crate) const DISPATCH_EXTENSION_LEAD: chrono::Duration = chrono::Duration::minutes(2);
+pub const DISPATCH_EXTENSION_LEAD: chrono::Duration = chrono::Duration::minutes(2);
 /// How far one extension moves the deadline from now.
-pub(crate) const DISPATCH_EXTENSION: chrono::Duration = chrono::Duration::minutes(10);
+pub const DISPATCH_EXTENSION: chrono::Duration = chrono::Duration::minutes(10);
 /// The one hard ceiling after the request, shared with the daemon-owned
 /// harness wait (cas-aeda). It is the verifier credential's lifetime: the
 /// credential is issued at or after the request and refuses a verdict once it
 /// expires, so a deadline extended past it only wastes the review.
-pub(crate) const DISPATCH_CEILING: chrono::Duration =
+pub const DISPATCH_CEILING: chrono::Duration =
     chrono::Duration::minutes(cas_store::VERIFIER_CAPABILITY_TTL_MINUTES);
 
 /// cas-d4b7: a dispatch whose verifier is still alive and progressing keeps

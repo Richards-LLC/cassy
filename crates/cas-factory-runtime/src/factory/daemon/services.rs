@@ -10,23 +10,23 @@ use std::sync::OnceLock;
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
 
-pub(crate) fn install(host: &'static dyn Host) {
+pub fn install(host: &'static dyn Host) {
     let _ = HOST.set(host);
 }
 
-pub(crate) fn hooks() -> &'static dyn Host {
+pub fn hooks() -> &'static dyn Host {
     *HOST.get().expect("Cassy daemon runtime host is not installed")
 }
 
 /// A Violet source-status failure; the host converts it to its own error.
 #[cfg(feature = "mcp-proxy")]
-pub(crate) struct VioletFailure {
+pub struct VioletFailure {
     pub code: &'static str,
     pub message: &'static str,
     pub retryable: bool,
 }
 
-pub(crate) trait Host: Send + Sync {
+pub trait Host: Send + Sync {
     fn supervise_spawned_daemon(&self, session: &str, child: std::process::Child);
     fn hub_root(&self) -> anyhow::Result<PathBuf>;
     fn released_requests(&self, root: &Path, session: &str) -> HashSet<i64>;

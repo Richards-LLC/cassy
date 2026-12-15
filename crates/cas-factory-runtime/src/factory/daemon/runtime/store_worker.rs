@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 /// Most time one loop pass may spend waiting on store contention: SQLite
 /// busy waits, retries, the in-process connection mutex and the intents
 /// flock, all together. Past it, waits fail fast.
-pub(crate) const PASS_STORE_WAIT_BUDGET: Duration = Duration::from_millis(50);
+pub const PASS_STORE_WAIT_BUDGET: Duration = Duration::from_millis(50);
 
 /// Store-wait budget one worker shutdown gets on the loop thread, in place of
 /// whatever is left of the pass budget (cas-00d5). A shutdown is a rare,
@@ -41,7 +41,7 @@ pub(crate) const PASS_STORE_WAIT_BUDGET: Duration = Duration::from_millis(50);
 /// is reclaimable must not fail just because earlier work in the same pass
 /// spent [`PASS_STORE_WAIT_BUDGET`]. Bounded so contention still cannot
 /// freeze the terminal for long (GH #1165).
-pub(crate) const SHUTDOWN_STORE_WAIT_BUDGET: Duration = Duration::from_secs(2);
+pub const SHUTDOWN_STORE_WAIT_BUDGET: Duration = Duration::from_secs(2);
 
 /// Store-wait budget one Commander `SendMessage` enqueue gets on the loop
 /// thread, in place of whatever is left of the pass budget (cas-cd73). An
@@ -50,10 +50,10 @@ pub(crate) const SHUTDOWN_STORE_WAIT_BUDGET: Duration = Duration::from_secs(2);
 /// on the phone during ordinary SQLite contention. Bounded like a shutdown, so
 /// sustained contention stalls the loop for at most this long per send and
 /// then fails back to the sender.
-pub(crate) const COMMANDER_SEND_STORE_WAIT_BUDGET: Duration = Duration::from_secs(2);
+pub const COMMANDER_SEND_STORE_WAIT_BUDGET: Duration = Duration::from_secs(2);
 
 /// How often the background thread runs the pending task-sync repair.
-pub(crate) const TASK_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
+pub const TASK_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
@@ -64,7 +64,7 @@ const SLOW_JOB: Duration = Duration::from_secs(1);
 
 /// One ordered background thread for daemon store writes. Jobs queued with
 /// [`StoreWorker::execute_first`] run before the rest, in their own order.
-pub(crate) struct StoreWorker {
+pub struct StoreWorker {
     /// `None` jobs only wake the thread to run `first`.
     sender: Option<Sender<(Option<&'static str>, &'static str, Option<Job>)>>,
     first: Arc<Mutex<VecDeque<(&'static str, Job)>>>,
@@ -74,7 +74,7 @@ pub(crate) struct StoreWorker {
 }
 
 impl StoreWorker {
-    pub(crate) fn start() -> Self {
+    pub fn start() -> Self {
         let (sender, receiver) = channel::<(Option<&'static str>, &'static str, Option<Job>)>();
         let first = Arc::new(Mutex::new(VecDeque::<(&'static str, Job)>::new()));
         let pending = Arc::new(AtomicUsize::new(0));
@@ -149,12 +149,12 @@ impl StoreWorker {
 
     /// Queue `job`. Returns false when the worker is gone. The job never runs
     /// on the caller's thread.
-    pub(crate) fn submit(&self, label: &'static str, job: impl FnOnce() + Send + 'static) -> bool {
+    pub fn submit(&self, label: &'static str, job: impl FnOnce() + Send + 'static) -> bool {
         self.send(None, label, Box::new(job))
     }
 
     /// Queue `job` ahead of every job not queued this way (cas-9594c).
-    pub(crate) fn execute_first(&self, label: &'static str, job: Job) -> bool {
+    pub fn execute_first(&self, label: &'static str, job: Job) -> bool {
         let Some(sender) = self.sender.as_ref() else {
             tracing::warn!(label, "factory store worker unavailable; job dropped");
             return false;
@@ -173,7 +173,7 @@ impl StoreWorker {
 
     /// Queue `job` unless a job with the same key is queued or running, so a
     /// periodic job never piles up behind a slow store.
-    pub(crate) fn submit_unique(
+    pub fn submit_unique(
         &self,
         key: &'static str,
         job: impl FnOnce() + Send + 'static,
@@ -211,13 +211,13 @@ impl StoreWorker {
     }
 
     /// Jobs queued or running.
-    pub(crate) fn pending(&self) -> usize {
+    pub fn pending(&self) -> usize {
         self.pending.load(Ordering::Acquire)
     }
 
     /// Wait up to `timeout` for queued jobs to finish, still accepting new
     /// ones. Returns true when the queue emptied.
-    pub(crate) fn wait_idle(&self, timeout: Duration) -> bool {
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
         let started = Instant::now();
         while self.pending() > 0 && started.elapsed() < timeout {
             std::thread::sleep(Duration::from_millis(10));
@@ -227,7 +227,7 @@ impl StoreWorker {
 
     /// Stop accepting jobs and wait up to `timeout` for queued ones to finish.
     /// Used at shutdown, after the loop has stopped.
-    pub(crate) fn drain(mut self, timeout: Duration) {
+    pub fn drain(mut self, timeout: Duration) {
         drop(self.sender.take());
         let started = Instant::now();
         while self.pending() > 0 && started.elapsed() < timeout {
@@ -260,7 +260,7 @@ impl super::jobs::WriteExecutor for StoreWorker {
 
 /// The daemon's store worker. One per process: the factory daemon runs one
 /// loop per process, and its methods reach the worker without a struct field.
-pub(crate) fn global() -> &'static StoreWorker {
+pub fn global() -> &'static StoreWorker {
     static WORKER: std::sync::OnceLock<StoreWorker> = std::sync::OnceLock::new();
     WORKER.get_or_init(StoreWorker::start)
 }
@@ -270,7 +270,7 @@ const DEFERRED_WRITE_ATTEMPTS: u32 = 6;
 
 /// What [`persist_or_defer`] did with a write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Persisted {
+pub enum Persisted {
     /// The write landed on the caller's thread.
     Now,
     /// The write hit the caller's wait budget (or failed) and was queued on
@@ -288,14 +288,14 @@ pub(crate) enum Persisted {
 /// rather than dropped (GH #1165).
 ///
 /// `write` must be idempotent: it may run again after a partial failure.
-pub(crate) fn persist_or_defer<E: std::fmt::Display>(
+pub fn persist_or_defer<E: std::fmt::Display>(
     label: &'static str,
     write: impl Fn() -> Result<(), E> + Send + 'static,
 ) -> Persisted {
     persist_or_defer_on(global(), label, write)
 }
 
-pub(crate) fn persist_or_defer_on<E: std::fmt::Display>(
+pub fn persist_or_defer_on<E: std::fmt::Display>(
     worker: &StoreWorker,
     label: &'static str,
     write: impl Fn() -> Result<(), E> + Send + 'static,
@@ -309,7 +309,7 @@ pub(crate) fn persist_or_defer_on<E: std::fmt::Display>(
 /// Run a store write on the store worker from the start, never on the
 /// caller's thread (factory loop v2 C4a): for writes the loop must not make.
 /// Retried there like a deferred write; see [`persist_or_defer`].
-pub(crate) fn submit_write<E: std::fmt::Display>(
+pub fn submit_write<E: std::fmt::Display>(
     label: &'static str,
     write: impl Fn() -> Result<(), E> + Send + 'static,
 ) -> Persisted {
@@ -318,7 +318,7 @@ pub(crate) fn submit_write<E: std::fmt::Display>(
 
 /// Queue a write that already failed on the caller's thread, so the store
 /// worker retries it without a budget. See [`persist_or_defer`].
-pub(crate) fn defer<E: std::fmt::Display>(
+pub fn defer<E: std::fmt::Display>(
     label: &'static str,
     first_error: &str,
     write: impl Fn() -> Result<(), E> + Send + 'static,
@@ -360,7 +360,7 @@ fn defer_on<E: std::fmt::Display>(
 /// Run the pending task-sync repair every [`TASK_SYNC_RECONCILE_INTERVAL`]
 /// on its own thread until `shutdown` is set. The daemon's cached task store
 /// no longer runs it on open.
-pub(crate) fn spawn_task_sync_reconcile(
+pub fn spawn_task_sync_reconcile(
     cas_dir: PathBuf,
     shutdown: Arc<AtomicBool>,
 ) -> Option<JoinHandle<()>> {

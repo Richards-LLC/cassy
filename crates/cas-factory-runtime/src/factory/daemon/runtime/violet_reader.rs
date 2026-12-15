@@ -52,13 +52,13 @@ const LEASE_SECS: u32 = 120;
 /// A step that did not happen, by Cloud's or Cassy's stable code. Nothing was
 /// typed for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NamedRefusal {
+pub struct NamedRefusal {
     pub code: String,
     pub reason: String,
 }
 
 impl NamedRefusal {
-    pub(crate) fn new(code: impl Into<String>, reason: impl Into<String>) -> Self {
+    pub fn new(code: impl Into<String>, reason: impl Into<String>) -> Self {
         Self { code: code.into(), reason: reason.into() }
     }
 
@@ -80,7 +80,7 @@ impl std::fmt::Display for NamedRefusal {
 /// One leased delivery from a v2 claim. `target` is Cloud's reference
 /// (resource, project, `external_ref`, `message_ts`, permalink), never a body.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ClaimedDelivery {
+pub struct ClaimedDelivery {
     pub id: String,
     pub occurrence_id: Option<String>,
     pub event_kind: Option<String>,
@@ -93,12 +93,12 @@ pub(crate) struct ClaimedDelivery {
 
 /// Fetches the message text for a claimed target (cas-f82cb plugs Violet in).
 /// Returns only the text; the typer adds Cassy's trusted wake framing.
-pub(crate) trait BodySource {
+pub trait BodySource {
     fn fetch_body(&self, target: &Value) -> Result<String, NamedRefusal>;
 }
 
 /// Types a delivery into a local supervisor session.
-pub(crate) trait SessionTyper {
+pub trait SessionTyper {
     fn type_into(&self, session: &str, delivery: &ClaimedDelivery, body: &str) -> Result<(), NamedRefusal>;
     /// cas-51aa: shows Cloud's recovery notice for an admission whose typing
     /// is uncertain, instead of its ask.
@@ -107,13 +107,13 @@ pub(crate) trait SessionTyper {
 
 /// cas-b94d: durably records a withheld delivery's metadata, never its text
 /// and never as a supervisor prompt. Idempotent per `delivery.id`.
-pub(crate) trait Quarantine {
+pub trait Quarantine {
     fn hold(&self, delivery: &ClaimedDelivery, class: Withheld, now: DateTime<Utc>) -> Result<(), NamedRefusal>;
 }
 
 /// cas-b94d: why a delivery's text is not fetched or typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Withheld {
+pub enum Withheld {
     /// The source message predates its binding's activation.
     Historical,
     /// Its message time or its binding's activation could not be read.
@@ -169,7 +169,7 @@ fn parse_activations(payload: &Value) -> Activations {
 
 /// What one reader tick did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClaimOutcome {
+pub enum ClaimOutcome {
     /// Cloud leased and the reader walked the order for each delivery.
     Read(ReaderReport),
     /// `403 coordination_scope_required`: no managed binding, so v1 applies.
@@ -181,7 +181,7 @@ pub(crate) enum ClaimOutcome {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ReaderReport {
+pub struct ReaderReport {
     pub claimed: usize,
     pub typed: usize,
     /// cas-b94d: deliveries shown as withheld (historical or unknown time).
@@ -228,7 +228,7 @@ fn acks_for(actor: &Value, deliveries: &[(&ClaimedDelivery, &str)]) -> Value {
 }
 
 /// What a tick reads bodies from, types into, and quarantines into.
-pub(crate) struct ReaderIo<'a> {
+pub struct ReaderIo<'a> {
     pub body: &'a dyn BodySource,
     pub typer: &'a dyn SessionTyper,
     /// cas-b94d: withheld deliveries' metadata.
@@ -236,13 +236,13 @@ pub(crate) struct ReaderIo<'a> {
 }
 
 /// The reader's in-memory state for one daemon process.
-pub(crate) struct VioletReader {
+pub struct VioletReader {
     /// This reader claims for one registration in one local factory session.
     session: String,
     /// The don't-type-twice guard: every delivery typed by this process.
     typed: HashSet<String>,
     /// Set when Cloud says this registration is superseded; no more claims.
-    pub(crate) stopped: Option<NamedRefusal>,
+    pub stopped: Option<NamedRefusal>,
     registration_id: Option<String>,
     /// cas-51aa: the registration whose recovery listing was fully handled.
     recovered_for: Option<String>,
@@ -254,7 +254,7 @@ pub(crate) struct VioletReader {
 }
 
 impl VioletReader {
-    pub(crate) fn new(session: impl Into<String>) -> Self {
+    pub fn new(session: impl Into<String>) -> Self {
         Self {
             session: session.into(),
             typed: HashSet::new(),
@@ -269,13 +269,13 @@ impl VioletReader {
 
     /// True once Cloud has answered for a managed binding (a completed claim or
     /// `strict_activation_required`). The legacy v1 claim and sweep stay off.
-    pub(crate) fn managed(&self) -> bool {
+    pub fn managed(&self) -> bool {
         self.managed
     }
 
     /// cas-c186 hook: called at the top of every tick with that tick's
     /// registration, before the `stopped` check.
-    pub(crate) fn begin_registration(&mut self, registration_id: &str) {
+    pub fn begin_registration(&mut self, registration_id: &str) {
         if self.registration_id.as_deref() != Some(registration_id) {
             self.registration_id = Some(registration_id.to_string());
             self.stopped = None;
@@ -284,7 +284,7 @@ impl VioletReader {
     }
 
     /// cas-c186 hook: Cloud refused a claim, an ack item or a receipt.
-    pub(crate) fn note_refusal(&mut self, refusal: &NamedRefusal) {
+    pub fn note_refusal(&mut self, refusal: &NamedRefusal) {
         if refusal.code == "not_found" && refusal.reason == "unknown_registration" {
             self.stopped = Some(refusal.clone());
             self.managed = true;
@@ -292,7 +292,7 @@ impl VioletReader {
     }
 
     /// Claim, then walk Cloud's reader order for each leased delivery.
-    pub(crate) fn tick(
+    pub fn tick(
         &mut self,
         port: &dyn CloudCoordinationPort,
         registration_id: &str,
@@ -671,7 +671,7 @@ fn parse_delivery(item: &Value) -> Option<ClaimedDelivery> {
 /// Types by a Daemon-stamped `<cas-violet-activity>` row in the supervisor's
 /// prompt queue, idempotent on `delivery.id`. Slack text is data inside the
 /// trusted frame, with envelope openers neutralized.
-pub(crate) struct PromptQueueTyper<'a>(pub &'a dyn PromptQueueStore);
+pub struct PromptQueueTyper<'a>(pub &'a dyn PromptQueueStore);
 
 /// cas-51aa: what a successor shows instead of an ask whose typing is uncertain.
 const RECOVERY_NOTICE: &str = "Recovery notice: an earlier supervisor session may already have received \
@@ -794,7 +794,7 @@ impl SessionTyper for PromptQueueTyper<'_> {
 /// (delivery id, channel, thread, message ts, class), never Slack text and
 /// never a supervisor prompt. One JSON line per delivery; entries older than
 /// [`QUARANTINE_RETENTION_DAYS`] are pruned on the next write.
-pub(crate) struct FileQuarantine(pub std::path::PathBuf);
+pub struct FileQuarantine(pub std::path::PathBuf);
 
 /// cas-b94d retention: long enough for Cloud's activation-cutoff overlay to
 /// settle an admission, then gone; nothing here ever re-types a message.
@@ -843,7 +843,7 @@ impl Quarantine for FileQuarantine {
 
 /// One managed-binding tick for the daemon. Only an explicit unmanaged
 /// answer before any managed observation permits the legacy v1 claim and sweep.
-pub(crate) fn read_managed(
+pub fn read_managed(
     reader: &Mutex<VioletReader>,
     cloud: &crate::cloud::CloudConfig,
     registration_id: &str,
@@ -966,7 +966,7 @@ fn read_claim_receipts(path: &std::path::Path) -> Option<Vec<ClaimReceipt>> {
 /// cas-6ace: the doctor line for the last claim receipts, and whether the
 /// newest claim completed with every delivery typed. `None` before the
 /// managed reader has written one.
-pub(crate) fn claim_receipts_summary(cas_dir: &std::path::Path, now: DateTime<Utc>) -> Option<(bool, String)> {
+pub fn claim_receipts_summary(cas_dir: &std::path::Path, now: DateTime<Utc>) -> Option<(bool, String)> {
     let path = claim_receipts_path(cas_dir);
     let kept = read_claim_receipts(&path)?;
     let last = kept.last()?;

@@ -9,9 +9,9 @@ use std::path::Path;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-pub(crate) type TickResult = (PollReport, Vec<SweepRequest>, Option<SupervisorPresence>);
+pub type TickResult = (PollReport, Vec<SweepRequest>, Option<SupervisorPresence>);
 
-pub(crate) trait CurrentRuntimeIdentity: Sized {
+pub trait CurrentRuntimeIdentity: Sized {
     fn current(cas_dir: &Path, factory_session: &str) -> Result<Self, String>;
 }
 
@@ -39,7 +39,7 @@ struct PendingPause {
 }
 
 #[derive(Default)]
-pub(crate) struct IntakeController {
+pub struct IntakeController {
     pub tick: Option<JoinHandle<TickResult>>,
     /// Includes the nested blocking apply. Never replace/drop an unreaped task.
     pub sweep: Option<JoinHandle<Result<(), String>>>,

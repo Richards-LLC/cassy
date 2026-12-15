@@ -15,18 +15,18 @@ use std::sync::{
 use std::time::Instant;
 
 #[derive(Default)]
-pub(crate) struct PoisonJobs {
-    pub(crate) generation: u64,
-    pub(crate) stopping: bool,
+pub struct PoisonJobs {
+    pub generation: u64,
+    pub stopping: bool,
     epochs: HashMap<String, Arc<AtomicBool>>,
     // QueueSelect repeats these names until registration changes. Keep the
     // current set only, so observing the same stopped pane is idempotent.
     stopped_panes: HashSet<String>,
-    pub(crate) pointers: HashMap<String, PendingPointer>,
-    pub(crate) idle_relayed: HashSet<i64>,
+    pub pointers: HashMap<String, PendingPointer>,
+    pub idle_relayed: HashSet<i64>,
 }
 impl PoisonJobs {
-    pub(crate) fn stop(&mut self) {
+    pub fn stop(&mut self) {
         self.stopping = true;
         self.generation = self.generation.wrapping_add(1);
         for live in self.epochs.values() {
@@ -34,13 +34,13 @@ impl PoisonJobs {
         }
         self.epochs.clear();
     }
-    pub(crate) fn epoch(&mut self, pane: &str) -> Arc<AtomicBool> {
+    pub fn epoch(&mut self, pane: &str) -> Arc<AtomicBool> {
         self.epochs
             .entry(pane.to_string())
             .or_insert_with(|| Arc::new(AtomicBool::new(true)))
             .clone()
     }
-    pub(crate) fn prune_epochs(&mut self, names: &HashSet<String>) {
+    pub fn prune_epochs(&mut self, names: &HashSet<String>) {
         self.epochs.retain(|name, live| {
             let keep =
                 names.contains(name) || self.pointers.values().any(|p| p.work.recipient == *name);
@@ -50,7 +50,7 @@ impl PoisonJobs {
             keep
         });
     }
-    pub(crate) fn observe_stopped_panes(&mut self, panes: &[String]) {
+    pub fn observe_stopped_panes(&mut self, panes: &[String]) {
         let current: HashSet<_> = panes.iter().cloned().collect();
         let newly_stopped: Vec<_> = current.difference(&self.stopped_panes).cloned().collect();
         for pane in newly_stopped {
@@ -60,7 +60,7 @@ impl PoisonJobs {
         self.stopped_panes = current;
     }
 
-    pub(crate) fn forget_pane(&mut self, pane: &str) {
+    pub fn forget_pane(&mut self, pane: &str) {
         self.generation = self.generation.wrapping_add(1);
         if let Some(live) = self.epochs.remove(pane) {
             live.store(false, Ordering::Release);
@@ -68,29 +68,29 @@ impl PoisonJobs {
     }
 }
 #[derive(Clone)]
-pub(crate) struct PointerWork {
-    pub(crate) cas_dir: std::path::PathBuf,
-    pub(crate) row: cas_store::QueuedPrompt,
-    pub(crate) recipient: String,
-    pub(crate) inbox_target: String,
-    pub(crate) source: String,
-    pub(crate) primary: Arc<TeamsManager>,
-    pub(crate) config_dir: Option<String>,
-    pub(crate) live: Arc<AtomicBool>,
+pub struct PointerWork {
+    pub cas_dir: std::path::PathBuf,
+    pub row: cas_store::QueuedPrompt,
+    pub recipient: String,
+    pub inbox_target: String,
+    pub source: String,
+    pub primary: Arc<TeamsManager>,
+    pub config_dir: Option<String>,
+    pub live: Arc<AtomicBool>,
 }
 #[derive(Clone, Copy)]
-pub(crate) enum PointerPhase {
+pub enum PointerPhase {
     Claim,
     File,
     Release,
 }
-pub(crate) struct PendingPointer {
-    pub(crate) work: PointerWork,
-    pub(crate) phase: PointerPhase,
-    pub(crate) retry_at: Instant,
+pub struct PendingPointer {
+    pub work: PointerWork,
+    pub phase: PointerPhase,
+    pub retry_at: Instant,
 }
 /// Queue ID alone is not a message identity when a held job outlives a change.
-pub(crate) fn same_message(a: &cas_store::QueuedPrompt, b: &cas_store::QueuedPrompt) -> bool {
+pub fn same_message(a: &cas_store::QueuedPrompt, b: &cas_store::QueuedPrompt) -> bool {
     a.id == b.id
         && a.created_at == b.created_at
         && a.target == b.target
@@ -99,7 +99,7 @@ pub(crate) fn same_message(a: &cas_store::QueuedPrompt, b: &cas_store::QueuedPro
         && a.factory_session == b.factory_session
 }
 /// None means unreadability, not evidence that the subject was resolved.
-pub(crate) fn still_unread(
+pub fn still_unread(
     queue: &dyn cas_store::PromptQueueStore,
     old: &cas_store::QueuedPrompt,
 ) -> Option<bool> {
@@ -127,7 +127,7 @@ pub(crate) fn still_unread(
             ),
     )
 }
-pub(crate) fn read_pointers(
+pub fn read_pointers(
     cas_dir: &std::path::Path,
     session: &str,
     recipients: &[String],
@@ -149,7 +149,7 @@ pub(crate) fn read_pointers(
         })
 }
 // gate[W-30 watchdog]: Teams pointer body fallback
-pub(crate) fn claim_pointer(work: &PointerWork) -> Result<bool, String> {
+pub fn claim_pointer(work: &PointerWork) -> Result<bool, String> {
     if !work.live.load(Ordering::Acquire) {
         return Ok(false);
     }
@@ -169,7 +169,7 @@ pub(crate) fn claim_pointer(work: &PointerWork) -> Result<bool, String> {
 }
 /// File-only phase. On panic the loop still owns this phase and resubmits it;
 /// Teams' content dedupe makes a replay of the same body harmless.
-pub(crate) fn file_pointer(work: &PointerWork) -> bool {
+pub fn file_pointer(work: &PointerWork) -> bool {
     if !work.live.load(Ordering::Acquire) {
         return false;
     }
@@ -220,18 +220,18 @@ pub(crate) fn file_pointer(work: &PointerWork) -> bool {
         }
     }
 }
-pub(crate) fn release_pointer(work: &PointerWork) -> bool {
+pub fn release_pointer(work: &PointerWork) -> bool {
     crate::store::open_prompt_queue_store(&work.cas_dir)
         .and_then(|queue| Ok(queue.release_teams_body_fallback(work.row.id, &work.recipient)?))
         .map_err(|error| tracing::warn!(%error, "failed to release Teams fallback claim"))
         .is_ok()
 }
-pub(crate) struct BounceCandidate {
-    pub(crate) row: cas_store::QueuedPrompt,
-    pub(crate) notice: String,
-    pub(crate) consumed: bool,
+pub struct BounceCandidate {
+    pub row: cas_store::QueuedPrompt,
+    pub notice: String,
+    pub consumed: bool,
 }
-pub(crate) fn read_bounces(
+pub fn read_bounces(
     context: &AttentionInputs,
     harnesses: &HashMap<String, cas_mux::SupervisorCli>,
     default_harness: cas_mux::SupervisorCli,
@@ -267,7 +267,7 @@ pub(crate) fn read_bounces(
         }).collect()
 }
 // gate[W-31 watchdog]: Sender delivery-stalled bounce
-pub(crate) fn write_bounce(
+pub fn write_bounce(
     context: &AttentionInputs,
     candidate: BounceCandidate,
     live: Arc<AtomicBool>,
@@ -314,7 +314,7 @@ pub(crate) fn write_bounce(
 /// episode (until the recipient next reads), and the operator turn is keyed by
 /// that bounce, so each episode pages the operator exactly once.
 // gate[W-69 watchdog]: Unread-message operator alert
-pub(crate) fn page_operator_for_stalled_message(
+pub fn page_operator_for_stalled_message(
     queue: &dyn cas_store::PromptQueueStore,
     session: &str,
     candidate: &BounceCandidate,

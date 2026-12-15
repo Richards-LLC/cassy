@@ -1,7 +1,7 @@
 use crate::factory::app::imports::*;
 
 impl FactoryApp {
-    pub(crate) fn render_task_detail(&self, frame: &mut Frame, area: Rect, task_id: &str) {
+    pub fn render_task_detail(&self, frame: &mut Frame, area: Rect, task_id: &str) {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::{Line, Span};
         use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
@@ -121,7 +121,7 @@ impl FactoryApp {
     }
 
     /// Render activity log view
-    pub(crate) fn render_activity_log(&self, frame: &mut Frame, area: Rect) {
+    pub fn render_activity_log(&self, frame: &mut Frame, area: Rect) {
         use crate::widgets::format_activity_summary;
         use ratatui::style::{Modifier, Style};
         use ratatui::text::{Line, Span};
@@ -180,7 +180,7 @@ impl FactoryApp {
     }
 
     /// Render file diff view using cas-diffs DiffWidget with search highlighting.
-    pub(crate) fn render_file_diff(&mut self, frame: &mut Frame, area: Rect, file_path: &str) {
+    pub fn render_file_diff(&mut self, frame: &mut Frame, area: Rect, file_path: &str) {
         use cas_diffs::iter::DiffStyle;
         use cas_diffs::widget::DiffWidget;
         use ratatui::layout::{Constraint, Direction, Layout};

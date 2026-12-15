@@ -202,7 +202,7 @@ fn fresh_merge_alert_git_evidence(
     fresh_merge_alert_tip_evidence(repo_root, task_id, factory_branch, epic_branch, None)
 }
 
-pub(crate) fn fresh_merge_alert_tip_evidence(
+pub fn fresh_merge_alert_tip_evidence(
     repo_root: &Path,
     task_id: &str,
     factory_branch: &str,
@@ -263,7 +263,7 @@ fn merge_alert_action_line(factory_branch: &str, target: &str, push_required: bo
 
 /// Build the released signal from the original tip and live target/task state.
 /// Called only from delivery jobs: all store/Git reads stay off the control lane.
-pub(crate) fn refresh_ci_merge_signal(
+pub fn refresh_ci_merge_signal(
     prompt: &mut Prompt,
     data: &DirectorData,
     cas_dir: &Path,
@@ -490,7 +490,7 @@ pub fn check_merge_alert_freshness_for_task(
 /// Resolve the delivery target for a parked task from the current director
 /// snapshot. A task WorkTarget, projected into its summary branch, wins over
 /// the parent epic; the parent remains only as the legacy fallback.
-pub(crate) fn resolve_merge_target_for_task(
+pub fn resolve_merge_target_for_task(
     data: &DirectorData,
     task_id: &str,
 ) -> (Option<String>, Option<String>, bool) {
@@ -522,7 +522,7 @@ pub(crate) fn resolve_merge_target_for_task(
 
 /// Default branch names select the PR route rather than a local merge/push.
 /// This routing policy is not evidence of GitHub protection or a merge queue.
-pub(crate) fn target_is_protected_default(target: &str) -> bool {
+pub fn target_is_protected_default(target: &str) -> bool {
     matches!(
         target.trim().trim_start_matches("origin/"),
         "main" | "master"
@@ -531,7 +531,7 @@ pub(crate) fn target_is_protected_default(target: &str) -> bool {
 
 /// PR routing does not establish hosted protection or a queue. Both active
 /// readiness and parked relays require the repository's current-head policy.
-pub(crate) fn pr_publication_guidance(task: &str, source: &str, target: &str, head: &str) -> String {
+pub fn pr_publication_guidance(task: &str, source: &str, target: &str, head: &str) -> String {
     format!(
         "Generate the body: `cas worktree pr-body --task {task} --base origin/{target} --head {source} --output pr-body.md`. Add observed --before/--after results and --evidence for the QA bundle or base-vs-change run. \
          Open a pull request: `gh pr create --base {target} --head {source} --title \"Review {source}\" --body-file pr-body.md`. Do not merge into or push {target} locally.\n\

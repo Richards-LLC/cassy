@@ -76,7 +76,7 @@ pub enum DirectorEvent {
 
 impl DirectorEvent {
     /// cas-979c: the supervisor-stall wake for ready work nobody has staffed.
-    pub(crate) fn is_idle_factory_wake(&self) -> bool {
+    pub fn is_idle_factory_wake(&self) -> bool {
         matches!(
             self,
             Self::SupervisorStalled {

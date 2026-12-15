@@ -54,7 +54,7 @@ pub(in super::super) fn ci_completed_candidates(
 /// reminder to fire. Its context is included in the durable payload and
 /// delivered prompt so the recipient knows what happened.
 #[derive(Clone)]
-pub(crate) struct ReminderTriggerContext {
+pub struct ReminderTriggerContext {
     pub(super) event_type: String,
     pub(super) data: serde_json::Value,
     pub(super) description: String,
@@ -90,7 +90,7 @@ impl ReminderTriggerContext {
         })
     }
 
-    pub(crate) fn ci(wake: &super::super::ci_watch::CiWake) -> Self {
+    pub fn ci(wake: &super::super::ci_watch::CiWake) -> Self {
         Self {
             event_type: super::super::ci_watch::EXTERNAL_CI_COMPLETED_EVENT.to_string(),
             data: wake.to_json(),
@@ -98,7 +98,7 @@ impl ReminderTriggerContext {
         }
     }
 
-    pub(crate) fn external(
+    pub fn external(
         condition: &super::super::ci_watch::ExternalWakeCondition,
         observation: &super::super::ci_watch::ExternalWakeObservation,
     ) -> Self {
@@ -492,7 +492,7 @@ pub(super) fn run_reminder_scan(scan: ReminderScanInput) {
     }
 }
 
-pub(crate) fn fire_reminder(
+pub fn fire_reminder(
     reminder: &cas_store::Reminder,
     reminder_store: &std::sync::Arc<dyn cas_store::ReminderStore>,
     supervisor_queue: &Option<std::sync::Arc<dyn cas_store::SupervisorQueueStore>>,
@@ -680,7 +680,7 @@ fn reminder_owner_name(
 /// processing daemon's session name matches. Legacy / non-factory reminds
 /// (`session_id` unset) still fire in any session so single-session behavior
 /// is unchanged.
-pub(crate) fn reminder_matches_factory_session(
+pub fn reminder_matches_factory_session(
     reminder_session_id: Option<&str>,
     cross_session: bool,
     current_session: &str,

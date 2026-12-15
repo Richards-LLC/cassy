@@ -52,9 +52,9 @@ const KILLED_HELPERS_KEPT: usize = 10;
 
 /// Step budgets (factory loop v2 §6.2, cas-6931): an io step, a prompt-queue
 /// decision step and every other control step.
-pub(crate) const IO_STEP_BUDGET_MS: u64 = 5;
-pub(crate) const PROMPT_QUEUE_STEP_BUDGET_MS: u64 = 20;
-pub(crate) const CONTROL_STEP_BUDGET_MS: u64 = 10;
+pub const IO_STEP_BUDGET_MS: u64 = 5;
+pub const PROMPT_QUEUE_STEP_BUDGET_MS: u64 = 20;
+pub const CONTROL_STEP_BUDGET_MS: u64 = 10;
 /// An over-budget step is logged at most this often per step name; the ring
 /// still records every event.
 const SLOW_LOG_INTERVAL: Duration = Duration::from_secs(1);
@@ -66,14 +66,14 @@ const BADGE_MIN_INTERVAL: Duration = Duration::from_secs(1);
 /// A lane of the daemon (factory loop v2 §3). Today one loop thread runs the
 /// io and control steps in turn; jobs run on the store worker and pools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Lane {
+pub enum Lane {
     Io,
     Control,
     Jobs,
 }
 
 impl Lane {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Lane::Io => "io",
             Lane::Control => "control",
@@ -94,14 +94,14 @@ impl Lane {
 /// A named step of a lane and its budget. `None` is never timed (the idle
 /// sleep between passes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Step {
-    pub(crate) lane: Lane,
-    pub(crate) name: &'static str,
-    pub(crate) budget_ms: Option<u64>,
+pub struct Step {
+    pub lane: Lane,
+    pub name: &'static str,
+    pub budget_ms: Option<u64>,
 }
 
 impl Step {
-    pub(crate) const fn io(name: &'static str) -> Self {
+    pub const fn io(name: &'static str) -> Self {
         Self {
             lane: Lane::Io,
             name,
@@ -109,7 +109,7 @@ impl Step {
         }
     }
 
-    pub(crate) const fn control(name: &'static str) -> Self {
+    pub const fn control(name: &'static str) -> Self {
         Self {
             lane: Lane::Control,
             name,
@@ -118,7 +118,7 @@ impl Step {
     }
 
     /// A step of the prompt-queue pass.
-    pub(crate) const fn prompt_queue(name: &'static str) -> Self {
+    pub const fn prompt_queue(name: &'static str) -> Self {
         Self {
             lane: Lane::Control,
             name,
@@ -142,7 +142,7 @@ impl Step {
 /// The loop step running now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub(crate) enum LoopPhase {
+pub enum LoopPhase {
     Start = 0,
     ClientInput,
     PtyOutput,
@@ -163,7 +163,7 @@ pub(crate) enum LoopPhase {
 }
 
 impl LoopPhase {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             LoopPhase::Start => "start",
             LoopPhase::ClientInput => "client input",
@@ -186,7 +186,7 @@ impl LoopPhase {
 
     /// The phase as a watchdog step: input, PTY output and render are io
     /// steps; the prompt queue has the decision budget (cas-6931).
-    pub(crate) fn step(self) -> Step {
+    pub fn step(self) -> Step {
         match self {
             LoopPhase::Idle => Step::idle(),
             LoopPhase::Start => Step::untimed(self.name()),
@@ -201,7 +201,7 @@ impl LoopPhase {
 
 /// The watchdog's time source; tests drive a fake one.
 #[derive(Debug, Clone)]
-pub(crate) enum LoopClock {
+pub enum LoopClock {
     Real,
     #[cfg_attr(not(test), allow(dead_code))]
     Fake(Arc<FakeClock>),
@@ -218,21 +218,21 @@ impl LoopClock {
 
 /// A clock that moves only when told to.
 #[derive(Debug)]
-pub(crate) struct FakeClock {
+pub struct FakeClock {
     base: Instant,
     offset_ms: AtomicU64,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl FakeClock {
-    pub(crate) fn new() -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Arc::new(Self {
             base: Instant::now(),
             offset_ms: AtomicU64::new(0),
         })
     }
 
-    pub(crate) fn advance(&self, by: Duration) {
+    pub fn advance(&self, by: Duration) {
         self.offset_ms
             .fetch_add(by.as_millis() as u64, Ordering::Relaxed);
     }
@@ -244,12 +244,12 @@ impl FakeClock {
 
 /// The step name of a wedge where a write job waits for a stalled store
 /// writer: the writer, not the waiting job, is stuck (cas-1240 `writer_stalled`).
-pub(crate) const STORE_WRITER_STEP: &str = "store writer";
+pub const STORE_WRITER_STEP: &str = "store writer";
 
 /// The daemon's job lanes as the watchdog reads them (factory loop v2 §6.5).
 /// The job framework (cas-1240, [`super::jobs`]) owns job age and budget;
 /// the watchdog only reads its occupancy, so there is one registry.
-pub(crate) trait JobLanes: Send + Sync {
+pub trait JobLanes: Send + Sync {
     /// Occupancy of every lane.
     fn lane_stats(&self) -> Vec<super::jobs::LaneStats>;
     /// Jobs running past their budget, logged at WARN by the framework.
@@ -413,16 +413,16 @@ impl FrameWindow {
 
 /// One window of TUI frames, as `loop.json` records it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct FrameStats {
-    pub(crate) frames: std::collections::BTreeMap<String, u64>,
-    pub(crate) coalesced: u64,
-    pub(crate) bytes_p50: Option<u64>,
-    pub(crate) window_ms: u64,
+pub struct FrameStats {
+    pub frames: std::collections::BTreeMap<String, u64>,
+    pub coalesced: u64,
+    pub bytes_p50: Option<u64>,
+    pub window_ms: u64,
 }
 
 impl FrameStats {
     /// Frames per second over the window, to one decimal.
-    pub(crate) fn per_second(&self) -> Option<f64> {
+    pub fn per_second(&self) -> Option<f64> {
         (self.window_ms > 0).then(|| {
             let frames: u64 = self.frames.values().sum();
             (frames as f64 * 10_000.0 / self.window_ms as f64).round() / 10.0
@@ -441,17 +441,17 @@ struct WedgeState {
 
 /// A wedge found by [`LoopProgress::check_wedge`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WedgeCheck {
-    pub(crate) lane: Lane,
-    pub(crate) step: &'static str,
-    pub(crate) duration: Duration,
+pub struct WedgeCheck {
+    pub lane: Lane,
+    pub step: &'static str,
+    pub duration: Duration,
     /// True the first time this lane/step wedge is seen.
-    pub(crate) new: bool,
+    pub new: bool,
 }
 
 /// Progress the loop records and the watchdog publishes.
 #[derive(Debug)]
-pub(crate) struct LoopProgress {
+pub struct LoopProgress {
     clock: LoopClock,
     jobs: Mutex<JobSource>,
     last_pass_ms: AtomicI64,
@@ -484,7 +484,7 @@ const SLOW_PASS_MS: u64 = 100;
 
 /// Summary of one window of pass durations.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PassWindow {
+pub struct PassWindow {
     pub passes: u64,
     pub max_ms: Option<u64>,
     pub p99_ms: Option<u64>,
@@ -517,7 +517,7 @@ thread_local! {
 
 /// A lane thread attached to its progress; dropping it detaches.
 #[must_use = "the lane lasts only while the attachment is alive"]
-pub(crate) struct LaneAttachment {
+pub struct LaneAttachment {
     previous: Option<Arc<LoopProgress>>,
     _lane: Option<cas_store::lane_guard::LaneGuard>,
 }
@@ -538,7 +538,7 @@ fn attached() -> Option<Arc<LoopProgress>> {
 /// v2 C6). Tests of passes proven clean enter their lane this way; the
 /// daemon itself never calls it.
 #[cfg(test)]
-pub(crate) fn enforce_test_lane(
+pub fn enforce_test_lane(
     lane: cas_store::lane_guard::Lane,
 ) -> cas_store::lane_guard::LaneGuard {
     cas_store::lane_guard::panic_on_enforced_violations_for_tests();
@@ -550,7 +550,7 @@ pub(crate) fn enforce_test_lane(
 /// proven-clean step (`lane_guard::enforce_here`), with this test process's
 /// enforced violations set to panic. Hold both until the step ends.
 #[cfg(test)]
-pub(crate) fn enforced_daemon_step(
+pub fn enforced_daemon_step(
     progress: &Arc<LoopProgress>,
     phase: LoopPhase,
 ) -> (LaneAttachment, cas_store::lane_guard::ModeGuard) {
@@ -561,7 +561,7 @@ pub(crate) fn enforced_daemon_step(
 }
 
 /// Mark the attached lane as entering `step`. A no-op off a lane thread.
-pub(crate) fn mark(step: Step) {
+pub fn mark(step: Step) {
     if let Some(progress) = attached() {
         progress.enter_step(step);
     }
@@ -577,7 +577,7 @@ pub(crate) fn mark(step: Step) {
 /// nested step alone. A step split by nested scopes can spend more than its
 /// budget in total without being reported, as long as no single segment
 /// does.
-pub(crate) fn scoped(step: Step) -> Option<StepScope> {
+pub fn scoped(step: Step) -> Option<StepScope> {
     let progress = attached()?;
     let previous = progress.current_step();
     progress.enter_step(step);
@@ -585,7 +585,7 @@ pub(crate) fn scoped(step: Step) -> Option<StepScope> {
 }
 
 /// Returns its lane to the enclosing step when dropped.
-pub(crate) struct StepScope {
+pub struct StepScope {
     progress: Arc<LoopProgress>,
     previous: Step,
 }
@@ -597,11 +597,11 @@ impl Drop for StepScope {
 }
 
 impl LoopProgress {
-    pub(crate) fn new() -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Self::with_clock(LoopClock::Real)
     }
 
-    pub(crate) fn with_clock(clock: LoopClock) -> Arc<Self> {
+    pub fn with_clock(clock: LoopClock) -> Arc<Self> {
         let now = clock.now();
         Arc::new(Self {
             clock,
@@ -629,7 +629,7 @@ impl LoopProgress {
     /// wedge check. The daemon calls this when it starts its job runtime
     /// (factory loop v2 C2/C3).
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn watch_jobs(&self, lanes: Arc<dyn JobLanes>) {
+    pub fn watch_jobs(&self, lanes: Arc<dyn JobLanes>) {
         if let Ok(mut jobs) = self.jobs.lock() {
             jobs.0 = Some(lanes);
         }
@@ -652,7 +652,7 @@ impl LoopProgress {
     /// their step (factory loop v2 §6.6). The daemon loop stays in report
     /// mode until its residual loop I/O moves to the jobs lane (C2c,
     /// cas-4491f); tests enforce with `lane_guard::enforce_lane` (C6).
-    pub(crate) fn attach(self: &Arc<Self>, lane: Lane) -> LaneAttachment {
+    pub fn attach(self: &Arc<Self>, lane: Lane) -> LaneAttachment {
         let lane_guard = lane.guarded().map(cas_store::lane_guard::enter_lane);
         let previous = ATTACHED.with(|attached| attached.replace(Some(Arc::clone(self))));
         LaneAttachment {
@@ -662,7 +662,7 @@ impl LoopProgress {
     }
 
     /// Mark the top of a pass, so [`Self::complete_pass`] can time it.
-    pub(crate) fn begin_pass(&self) {
+    pub fn begin_pass(&self) {
         if let Ok(mut started) = self.pass_started.lock() {
             *started = Some(self.clock.now());
         }
@@ -671,7 +671,7 @@ impl LoopProgress {
 
     /// Take the pass durations recorded since the last call.
     #[cfg(test)]
-    pub(crate) fn take_pass_window(&self) -> PassWindow {
+    pub fn take_pass_window(&self) -> PassWindow {
         let durations = self
             .window
             .lock()
@@ -683,7 +683,7 @@ impl LoopProgress {
 
     /// Take the per-phase latency recorded since the last call (cas-ee9ab).
     #[cfg(test)]
-    pub(crate) fn take_phase_window(
+    pub fn take_phase_window(
         &self,
     ) -> std::collections::BTreeMap<String, crate::factory_daemon_health::PhaseLatency> {
         self.phase_window
@@ -767,12 +767,12 @@ impl LoopProgress {
     }
 
     /// Record the loop entering `phase`.
-    pub(crate) fn enter(&self, phase: LoopPhase) {
+    pub fn enter(&self, phase: LoopPhase) {
         self.enter_step(phase.step());
     }
 
     /// The step running now.
-    pub(crate) fn current_step(&self) -> Step {
+    pub fn current_step(&self) -> Step {
         self.current
             .lock()
             .map(|current| current.step)
@@ -783,7 +783,7 @@ impl LoopProgress {
     /// per-step window and, when over its budget, into the slow ring, the
     /// `cas::loop_watchdog` log and the status line. The idle sleep between
     /// passes is never timed.
-    pub(crate) fn enter_step(&self, step: Step) {
+    pub fn enter_step(&self, step: Step) {
         if let Some(lane) = step.lane.guarded() {
             cas_store::lane_guard::switch_lane(lane);
         }
@@ -864,7 +864,7 @@ impl LoopProgress {
 
     /// Count one TUI frame the loop sent: its cause, the other causes it
     /// carried, and its size.
-    pub(crate) fn record_frame(&self, cause: &'static str, coalesced: u32, bytes: usize) {
+    pub fn record_frame(&self, cause: &'static str, coalesced: u32, bytes: usize) {
         if let Ok(mut window) = self.frames.lock() {
             *window.counts.entry(cause).or_default() += 1;
             window.coalesced += u64::from(coalesced);
@@ -876,7 +876,7 @@ impl LoopProgress {
 
     /// Take the frames recorded since the last call.
     #[cfg(test)]
-    pub(crate) fn take_frame_window(&self) -> FrameStats {
+    pub fn take_frame_window(&self) -> FrameStats {
         let now = self.clock.now();
         let Ok(mut window) = self.frames.lock() else {
             return FrameStats::default();
@@ -887,7 +887,7 @@ impl LoopProgress {
     }
 
     /// The last [`SLOW_RING_CAP`] over-budget steps, oldest first.
-    pub(crate) fn slow_events(&self) -> Vec<SlowStepEvent> {
+    pub fn slow_events(&self) -> Vec<SlowStepEvent> {
         self.slow
             .lock()
             .map(|slow| slow.ring.iter().cloned().collect())
@@ -900,7 +900,7 @@ impl LoopProgress {
     /// write job waiting that long, wedges the jobs lane.
     /// The watchdog calls this every [`LANE_HEARTBEAT_MS`].
     // gate[W-58 watchdog]: Daemon loop wedge watchdog
-    pub(crate) fn check_wedge(&self) -> Option<WedgeCheck> {
+    pub fn check_wedge(&self) -> Option<WedgeCheck> {
         let now = self.clock.now();
         let wedge_after = Duration::from_millis(LANE_WEDGE_MS);
         let pass = self
@@ -971,7 +971,7 @@ impl LoopProgress {
     /// thread within a heartbeat) and `worker_status`; live TUI display waits
     /// for the io lane on its own thread (C4b) or a client-side "daemon
     /// silent" signal.
-    pub(crate) fn status_line(&self) -> Option<String> {
+    pub fn status_line(&self) -> Option<String> {
         let now = self.clock.now();
         let candidate = self.badge_candidate(now);
         let Ok(mut badge) = self.badge.lock() else {
@@ -1015,7 +1015,7 @@ impl LoopProgress {
     /// Mark a pass complete. The loop's future may move between runtime
     /// threads, so the thread id is refreshed here too. A loop wedge ends
     /// with the pass.
-    pub(crate) fn complete_pass(&self) {
+    pub fn complete_pass(&self) {
         let now = self.clock.now();
         let elapsed = self
             .pass_started
@@ -1047,7 +1047,7 @@ impl LoopProgress {
         self.loop_tid.store(current_tid(), Ordering::Relaxed);
     }
 
-    pub(crate) fn set_spawn_snapshot(
+    pub fn set_spawn_snapshot(
         &self,
         pending_spawns: usize,
         in_flight: Option<(String, DateTime<Utc>)>,
@@ -1059,18 +1059,18 @@ impl LoopProgress {
     }
 
     /// Record how many Commander clients are connected (GH #1196).
-    pub(crate) fn set_commander_clients(&self, clients: usize) {
+    pub fn set_commander_clients(&self, clients: usize) {
         self.commander_clients
             .store(i64::try_from(clients).unwrap_or(i64::MAX), Ordering::Relaxed);
     }
 
-    pub(crate) fn record_reset(&self, outcome: String) {
+    pub fn record_reset(&self, outcome: String) {
         if let Ok(mut snapshot) = self.spawn.lock() {
             snapshot.last_reset = Some(outcome);
         }
     }
 
-    pub(crate) fn status(&self, pid: u32, session: &str, now: DateTime<Utc>) -> DaemonLoopStatus {
+    pub fn status(&self, pid: u32, session: &str, now: DateTime<Utc>) -> DaemonLoopStatus {
         let last_pass_at =
             DateTime::from_timestamp_millis(self.last_pass_ms.load(Ordering::Relaxed))
                 .unwrap_or(now);
@@ -1244,11 +1244,11 @@ fn kill_hung_helpers(_parent: u32, _min_age_secs: u64) -> Vec<String> {
 /// A shutdown request reaches the loop at its next pass, which a wedged loop
 /// never starts (GH #1363). After the loop has stayed wedged this long past
 /// the request, the watchdog records why and ends the process itself.
-pub(crate) const WEDGED_SHUTDOWN_EXIT: Duration = Duration::from_secs(20);
+pub const WEDGED_SHUTDOWN_EXIT: Duration = Duration::from_secs(20);
 
 /// A loop wedge that persists is reported again this often (GH #1363); the
 /// first report alone left a wedged daemon silent for 37 minutes.
-pub(crate) const WEDGE_REPORT_INTERVAL: Duration = Duration::from_secs(30);
+pub const WEDGE_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Start the watchdog thread. It checks the lanes' heartbeats every
 /// [`LANE_HEARTBEAT_MS`] and writes the status file every
@@ -1257,7 +1257,7 @@ pub(crate) const WEDGE_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// status file on the way out so a closed session does not read as a silent
 /// daemon. A loop still wedged [`WEDGED_SHUTDOWN_EXIT`] after the request
 /// ends the process with a recorded reason.
-pub(crate) fn spawn_watchdog(
+pub fn spawn_watchdog(
     progress: Arc<LoopProgress>,
     cas_dir: PathBuf,
     session: String,

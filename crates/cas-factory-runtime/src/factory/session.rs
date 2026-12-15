@@ -8,7 +8,7 @@
 
 use crate::factory::protocol::{AgentInfo, SessionMetadata};
 use cas_delivery::factory_wire::session::{is_process_running, same_session_birth};
-pub(crate) use cas_delivery::factory_wire::session::{
+pub use cas_delivery::factory_wire::session::{
     EndedSession, daemon_identity_is_live, supervisor_end_is_current,
 };
 pub use cas_delivery::factory_wire::session::{SessionEndOutcome, SessionInfo};
@@ -103,7 +103,7 @@ pub fn daemon_trace_log_path(session_name: &str) -> PathBuf {
 /// as a launch that died. Every start, exit and forced exit writes one line
 /// here, synchronously, so it survives an immediate process exit. The write
 /// is best effort.
-pub(crate) fn record_daemon_lifecycle(session_name: &str, stage: &str, detail: &str) {
+pub fn record_daemon_lifecycle(session_name: &str, stage: &str, detail: &str) {
     let record = serde_json::json!({
         "timestamp": Utc::now().to_rfc3339(),
         "event": "daemon_lifecycle",
@@ -166,7 +166,7 @@ fn validate_socket_path(path: &Path, capacity: usize, label: &str) -> std::io::R
 
 /// An inherited override must belong to the declared launch project. Git and
 /// Cassy worktree aliases still resolve to their shared main-project store.
-pub(crate) fn validate_factory_project(cwd: &Path) -> anyhow::Result<()> {
+pub fn validate_factory_project(cwd: &Path) -> anyhow::Result<()> {
     let Some(selected) = cas_core::env_overlay::var("CAS_ROOT")
         .ok()
         .map(PathBuf::from)
@@ -185,7 +185,7 @@ pub(crate) fn validate_factory_project(cwd: &Path) -> anyhow::Result<()> {
 
 /// Read-only admission shared by CLI, fork-first and legacy startup paths.
 /// Run before logging, directory creation, process spawn or registration.
-pub(crate) fn validate_daemon_start(session: &str, cwd: &Path) -> anyhow::Result<()> {
+pub fn validate_daemon_start(session: &str, cwd: &Path) -> anyhow::Result<()> {
     let capacity = unix_socket_capacity();
     validate_socket_path(&gui_socket_path(session), capacity, "GUI")?;
     validate_socket_path(&socket_path(session), capacity, "TUI")?;
@@ -297,7 +297,7 @@ impl SessionManager {
         }
     }
 
-    pub(crate) fn for_home_read_only(home: &Path) -> Self {
+    pub fn for_home_read_only(home: &Path) -> Self {
         Self {
             sessions_dir: home.join(".cas").join(SESSIONS_DIR),
         }
@@ -316,7 +316,7 @@ impl SessionManager {
     }
 
     /// A status receipt must not create session state just to inspect it.
-    pub(crate) fn list_sessions_read_only(&self) -> std::io::Result<Vec<SessionInfo>> {
+    pub fn list_sessions_read_only(&self) -> std::io::Result<Vec<SessionInfo>> {
         let paths = match crate::fs_stamp::listed(&self.sessions_dir, |path| {
             path.extension().is_some_and(|ext| ext == "json")
         }) {
@@ -387,7 +387,7 @@ impl SessionManager {
     /// tracks its worker process groups in. Every daemon start path saves
     /// through here, so `cas kill` can reap a SIGKILLed daemon's workers
     /// even when it ran under CAS_ROOT (cas-4b42, cas-fcb0).
-    pub(crate) fn save_daemon_metadata(
+    pub fn save_daemon_metadata(
         &self,
         mut metadata: SessionMetadata,
         cas_dir: &Path,
@@ -398,14 +398,14 @@ impl SessionManager {
         Ok(metadata)
     }
 
-    pub(crate) fn live_metadata(&self, name: &str) -> Option<SessionMetadata> {
+    pub fn live_metadata(&self, name: &str) -> Option<SessionMetadata> {
         if !valid_session_name(name) { return None; }
         let metadata = self.load_metadata(&self.sessions_dir.join(format!("{name}.json"))).ok()?;
         (metadata.name == name && daemon_identity_is_live(&metadata)).then_some(metadata)
     }
 
     /// Separate from active discovery, so a receipt never becomes a daemon candidate.
-    pub(crate) fn record_ended(&self, name: &str, ended: SessionEndOutcome) -> std::io::Result<()> {
+    pub fn record_ended(&self, name: &str, ended: SessionEndOutcome) -> std::io::Result<()> {
         if !valid_session_name(name) {
             return Err(std::io::Error::other("invalid session name"));
         }
@@ -417,7 +417,7 @@ impl SessionManager {
     /// The one recorded birth that owns a name, without creating session
     /// state: its end receipt, or the active metadata a crashed daemon leaves.
     /// A newer active birth owns the name over an older end receipt.
-    pub(crate) fn recorded_birth(&self, name: &str) -> Option<SessionMetadata> {
+    pub fn recorded_birth(&self, name: &str) -> Option<SessionMetadata> {
         if !valid_session_name(name) { return None; }
         let active = self.load_metadata(&self.sessions_dir.join(format!("{name}.json"))).ok()
             .filter(|metadata| metadata.name == name);
@@ -437,7 +437,7 @@ impl SessionManager {
     /// Receipts land by rename, so the directory's stamp changes with each
     /// one; the hub lists them on every Commander poll, so they are reread
     /// only then. A receipt that fails to read leaves nothing cached.
-    pub(crate) fn ended_sessions(&self) -> std::io::Result<Vec<EndedSession>> {
+    pub fn ended_sessions(&self) -> std::io::Result<Vec<EndedSession>> {
         static CACHE: std::sync::Mutex<Option<HashMap<PathBuf, (crate::fs_stamp::Stamp, Vec<EndedSession>)>>> =
             std::sync::Mutex::new(None);
         let lock = || CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -477,7 +477,7 @@ impl SessionManager {
     /// entries change since `seen`; `Ok(None)` means unchanged. A record that
     /// fails to parse (one caught mid-write) leaves `seen` empty so the next
     /// call reads again.
-    pub(crate) fn names_if_changed(&self, seen: &mut Option<[crate::fs_stamp::Stamp; 2]>) -> std::io::Result<Option<Vec<String>>> {
+    pub fn names_if_changed(&self, seen: &mut Option<[crate::fs_stamp::Stamp; 2]>) -> std::io::Result<Option<Vec<String>>> {
         let ended = self.sessions_dir.join("ended");
         let stamp = crate::fs_stamp::settled(&self.sessions_dir).zip(crate::fs_stamp::settled(&ended))
             .map(|(sessions, ended)| [sessions, ended]);
@@ -524,11 +524,11 @@ impl SessionManager {
         fs::write(path, json)
     }
 
-    pub(crate) fn lock_inventory(&self, reap: bool) -> std::io::Result<Option<fs::File>> {
+    pub fn lock_inventory(&self, reap: bool) -> std::io::Result<Option<fs::File>> {
         socket_cleanup::inventory_lock(&self.sessions_dir, reap)
     }
 
-    pub(crate) fn reap_dead_record_locked(
+    pub fn reap_dead_record_locked(
         &self,
         path: &Path,
         expected: &[u8],
@@ -551,7 +551,7 @@ impl SessionManager {
 
     /// A lifecycle caller already inspected this birth. A replacement saved
     /// while it waited must keep both its metadata and its live status.
-    pub(crate) fn remove_metadata_if_current(&self, expected: &SessionMetadata) -> std::io::Result<bool> {
+    pub fn remove_metadata_if_current(&self, expected: &SessionMetadata) -> std::io::Result<bool> {
         self.remove_metadata_matching(&expected.name, Some(expected), false)
     }
 
@@ -632,7 +632,7 @@ impl Default for SessionManager {
 }
 
 /// One filename component, shared by the CLI registry and the hub's session operations.
-pub(crate) fn valid_session_name(name: &str) -> bool {
+pub fn valid_session_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
 }
 
@@ -740,15 +740,15 @@ pub fn create_metadata(
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-pub(crate) mod session_fixtures {
+pub mod session_fixtures {
     use super::*;
 
-    pub(crate) fn stale_socket(path: &Path) {
+    pub fn stale_socket(path: &Path) {
         drop(std::os::unix::net::UnixListener::bind(path).unwrap());
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn recorded_session(name: &str, pid: u32) -> SessionManager {
+    pub fn recorded_session(name: &str, pid: u32) -> SessionManager {
         let manager = SessionManager::new();
         manager
             .save_metadata(&create_metadata(

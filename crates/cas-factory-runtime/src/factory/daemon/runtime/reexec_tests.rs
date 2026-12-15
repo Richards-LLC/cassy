@@ -398,7 +398,7 @@ fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
     }
 }
 
-pub(crate) async fn finish_exec_probe(
+pub async fn finish_exec_probe(
     daemon: &mut super::super::FactoryDaemon,
     receipt: &super::super::reexec::ReexecReceipt,
 ) -> anyhow::Result<()> {

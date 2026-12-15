@@ -17,7 +17,7 @@ use std::time::Duration;
 const PROCESS_GROUP_DIR: &str = "factory-process-groups";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct TrackedProcessGroup {
+pub struct TrackedProcessGroup {
     pub worker_name: String,
     pub factory_session: String,
     pub pgid: u32,
@@ -34,7 +34,7 @@ pub(crate) struct TrackedProcessGroup {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReapOutcome {
+pub enum ReapOutcome {
     Reaped,
     AlreadyGone,
     FingerprintMismatch,
@@ -49,7 +49,7 @@ enum GroupIdentity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProcessGroupStatus {
+pub enum ProcessGroupStatus {
     Live,
     Gone,
     FingerprintMismatch,
@@ -77,7 +77,7 @@ fn record_path(cas_root: &Path, pgid: u32) -> PathBuf {
 /// record that describes it are established together; this uncontained form
 /// remains for tests that only exercise the registry.
 #[cfg(test)]
-pub(crate) fn track(
+pub fn track(
     cas_root: &Path,
     worker_name: &str,
     factory_session: &str,
@@ -95,7 +95,7 @@ pub(crate) fn track(
 ///
 /// Returns `None` when the host has no writable cgroup v2 delegation, which is
 /// a normal, logged outcome — process-group containment remains the floor.
-pub(crate) fn contain_worker(
+pub fn contain_worker(
     worker_name: &str,
     factory_session: &str,
     pgid: u32,
@@ -126,7 +126,7 @@ pub(crate) fn contain_worker(
     }
 }
 
-pub(crate) fn track_contained(
+pub fn track_contained(
     cas_root: &Path,
     worker_name: &str,
     factory_session: &str,
@@ -152,7 +152,7 @@ pub(crate) fn track_contained(
     Ok(record)
 }
 
-pub(crate) fn untrack(cas_root: &Path, pgid: u32) -> io::Result<()> {
+pub fn untrack(cas_root: &Path, pgid: u32) -> io::Result<()> {
     let path = record_path(cas_root, pgid);
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -161,7 +161,7 @@ pub(crate) fn untrack(cas_root: &Path, pgid: u32) -> io::Result<()> {
     }
 }
 
-pub(crate) fn list(cas_root: &Path) -> io::Result<Vec<TrackedProcessGroup>> {
+pub fn list(cas_root: &Path) -> io::Result<Vec<TrackedProcessGroup>> {
     let dir = registry_dir(cas_root);
     if !dir.exists() {
         return Ok(Vec::new());
@@ -194,11 +194,11 @@ pub(crate) fn list(cas_root: &Path) -> io::Result<Vec<TrackedProcessGroup>> {
 /// unrelated process after PID reuse. If the original leader has already been
 /// reaped but descendants remain, Linux keeps the PGID allocated to that
 /// leaderless group; a `/proc` pgrp scan recognizes that safe-to-reap state.
-pub(crate) fn is_live(record: &TrackedProcessGroup) -> bool {
+pub fn is_live(record: &TrackedProcessGroup) -> bool {
     group_identity(record) == GroupIdentity::Original
 }
 
-pub(crate) fn status(record: &TrackedProcessGroup) -> ProcessGroupStatus {
+pub fn status(record: &TrackedProcessGroup) -> ProcessGroupStatus {
     match group_identity(record) {
         GroupIdentity::Original => ProcessGroupStatus::Live,
         GroupIdentity::Gone => ProcessGroupStatus::Gone,
@@ -207,7 +207,7 @@ pub(crate) fn status(record: &TrackedProcessGroup) -> ProcessGroupStatus {
     }
 }
 
-pub(crate) fn may_be_live(record: &TrackedProcessGroup) -> bool {
+pub fn may_be_live(record: &TrackedProcessGroup) -> bool {
     match status(record) {
         ProcessGroupStatus::Live => true,
         ProcessGroupStatus::Gone | ProcessGroupStatus::FingerprintMismatch => false,
@@ -348,7 +348,7 @@ fn process_state_and_group_from_stat(stat: &str) -> Option<(char, u32)> {
     Some((state, pgid))
 }
 
-pub(crate) fn age(record: &TrackedProcessGroup) -> Duration {
+pub fn age(record: &TrackedProcessGroup) -> Duration {
     (Utc::now() - record.recorded_at)
         .to_std()
         .unwrap_or_default()
@@ -359,7 +359,7 @@ pub(crate) fn age(record: &TrackedProcessGroup) -> Duration {
 ///
 /// Safe to call on every teardown path and on records that predate cgroup
 /// containment — a record without a scope, or a scope already gone, is a no-op.
-pub(crate) fn reap_cgroup_scope(record: &TrackedProcessGroup) {
+pub fn reap_cgroup_scope(record: &TrackedProcessGroup) {
     let Some(ref dir) = record.cgroup else {
         return;
     };
@@ -388,7 +388,7 @@ pub(crate) fn reap_cgroup_scope(record: &TrackedProcessGroup) {
 }
 
 /// Reclaim one fingerprint-matched orphan process group.
-pub(crate) async fn reap(
+pub async fn reap(
     cas_root: &Path,
     record: &TrackedProcessGroup,
 ) -> io::Result<ReapOutcome> {
@@ -406,7 +406,7 @@ pub(crate) async fn reap(
 
 /// cas-58a3: [`reap`] for a thread with no async runtime (a daemon job
 /// lane). The same signal and the same bounded wait, with a thread sleep.
-pub(crate) fn reap_blocking(cas_root: &Path, record: &TrackedProcessGroup) -> io::Result<ReapOutcome> {
+pub fn reap_blocking(cas_root: &Path, record: &TrackedProcessGroup) -> io::Result<ReapOutcome> {
     if let Some(outcome) = reap_signal(cas_root, record)? {
         return Ok(outcome);
     }

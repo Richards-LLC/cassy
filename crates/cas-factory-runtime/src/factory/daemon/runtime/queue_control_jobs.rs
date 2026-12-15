@@ -9,11 +9,11 @@ use super::jobs::{Criticality, JobSpec, Lane, Submitted};
 use super::prompt_queue_jobs::{ExternalOutcome, QueueJobs};
 use super::queue_and_events::append_spawn_audit;
 
-pub(crate) const SPAWN_QUEUE_POLL: &str = "SpawnQueuePoll";
-pub(crate) const POLL_CADENCE: Duration = Duration::from_millis(100);
+pub const SPAWN_QUEUE_POLL: &str = "SpawnQueuePoll";
+pub const POLL_CADENCE: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone)]
-pub(crate) struct SpawnPollRequest {
+pub struct SpawnPollRequest {
     pub cas_dir: PathBuf,
     pub session: String,
     pub supervisor: String,
@@ -22,7 +22,7 @@ pub(crate) struct SpawnPollRequest {
 }
 
 #[derive(Debug)]
-pub(crate) struct SpawnBatch {
+pub struct SpawnBatch {
     pub requests: Vec<cas_store::SpawnRequest>,
     pub stalled: Vec<(i64, String)>,
 }
@@ -39,7 +39,7 @@ struct SpawnHandoff {
 /// Poll is a dequeue mutation, not a replaceable read. Keep one outstanding
 /// command and account for every successful result, even if it arrives late.
 #[derive(Default)]
-pub(crate) struct SpawnIngress {
+pub struct SpawnIngress {
     generation: u64,
     in_flight: Option<u64>,
     last_submitted: Option<Instant>,
@@ -50,7 +50,7 @@ pub(crate) struct SpawnIngress {
 }
 
 impl SpawnIngress {
-    pub(crate) fn cancel(&mut self, jobs: &mut QueueJobs, reason: &'static str, stop: bool) {
+    pub fn cancel(&mut self, jobs: &mut QueueJobs, reason: &'static str, stop: bool) {
         self.stopped = stop;
         self.last_submitted = None;
         let Some(context) = self.context.clone() else {
@@ -118,7 +118,7 @@ impl SpawnIngress {
         }
     }
 
-    pub(crate) fn advance(
+    pub fn advance(
         &mut self,
         jobs: &mut QueueJobs,
         request: impl FnOnce() -> SpawnPollRequest,
@@ -187,7 +187,7 @@ impl SpawnIngress {
         accepted
     }
 
-    pub(crate) fn take_ready(&mut self) -> Option<Result<SpawnBatch, String>> {
+    pub fn take_ready(&mut self) -> Option<Result<SpawnBatch, String>> {
         self.ready.pop_front()
     }
 }
@@ -373,7 +373,7 @@ fn drop_orphaned_spawn_request(request: &SpawnPollRequest, id: i64, action: &str
     detail
 }
 
-pub(crate) const WAKE_GATE_READ: &str = "WakeGateRead";
+pub const WAKE_GATE_READ: &str = "WakeGateRead";
 const WAKE_MAX_AGE: Duration = Duration::from_millis(250);
 const WAKE_READ_BUDGET: Duration = Duration::from_millis(100);
 
@@ -382,7 +382,7 @@ use super::queue_and_events::{RecipientWakeEvidence, ToolCallEvidence, WorkerWai
 use std::collections::HashMap;
 
 #[derive(Debug)]
-pub(crate) struct RecipientInputs {
+pub struct RecipientInputs {
     pub latest: HarnessObservations,
     pub tool_call: ToolCallEvidence,
     pub has_transcript: bool,
@@ -393,7 +393,7 @@ pub(crate) struct RecipientInputs {
 }
 
 impl RecipientInputs {
-    pub(crate) fn wake_evidence(
+    pub fn wake_evidence(
         &self,
         now: chrono::DateTime<chrono::Utc>,
     ) -> RecipientWakeEvidence {
@@ -419,7 +419,7 @@ impl RecipientInputs {
             }),
         }
     }
-    pub(crate) fn mid_turn(&self) -> Option<bool> {
+    pub fn mid_turn(&self) -> Option<bool> {
         if !self.has_transcript {
             return None;
         }
@@ -432,7 +432,7 @@ impl RecipientInputs {
     /// cas-e6d7: the transcript positively records a turn end after the last
     /// turn start. Unlike [`Self::mid_turn`], a read tail with no turn record
     /// (a turn longer than the read window) is not evidence of an ended turn.
-    pub(crate) fn turn_completed(&self) -> bool {
+    pub fn turn_completed(&self) -> bool {
         self.has_transcript
             && self.latest.completion.as_ref().is_some_and(|end| {
                 self.latest.wake.as_ref().is_none_or(|start| end.at > start.at)
@@ -489,7 +489,7 @@ fn unknown_wake_inputs(
 /// Owns the raw batch until its off-loop evidence is ready. All batches pass
 /// here, including claim-only batches reconstructed from carried RowFacts.
 #[derive(Default)]
-pub(crate) struct PromptPreparation {
+pub struct PromptPreparation {
     pending: Option<QueueSelection>,
     in_flight: Option<u64>,
     generation: u64,
@@ -501,16 +501,16 @@ pub(crate) struct PromptPreparation {
     // Retained across reads and batches: unavailable registration is not a new boot.
     unknown_first_seen: std::cell::RefCell<HashMap<String, chrono::DateTime<chrono::Utc>>>,
     #[cfg(test)]
-    pub(crate) read_delay: Duration,
+    pub read_delay: Duration,
     #[cfg(test)]
-    pub(crate) wake_clock: Option<chrono::DateTime<chrono::Utc>>,
+    pub wake_clock: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl PromptPreparation {
     /// A new process reusing this pane must not inherit its predecessor's
     /// grace, observations, or registration authority. Keep any owned batch
     /// pending, but reject old in-flight observations and read it again.
-    pub(crate) fn forget_pane(&mut self, pane: &str) {
+    pub fn forget_pane(&mut self, pane: &str) {
         self.unknown_first_seen.get_mut().remove(pane);
         for inputs in [
             self.current.as_mut(),
@@ -530,7 +530,7 @@ impl PromptPreparation {
         self.unusable_reads = 0;
     }
 
-    pub(crate) fn wake_now(&self) -> chrono::DateTime<chrono::Utc> {
+    pub fn wake_now(&self) -> chrono::DateTime<chrono::Utc> {
         #[cfg(test)]
         if let Some(now) = self.wake_clock {
             return now;
@@ -545,7 +545,7 @@ impl PromptPreparation {
             }
         }
     }
-    pub(crate) fn wake_evidence(&self, pane: &str) -> RecipientWakeEvidence {
+    pub fn wake_evidence(&self, pane: &str) -> RecipientWakeEvidence {
         let now = self.wake_now();
         let (mut evidence, unknown_observed_at) = self
             .recipient(pane)
@@ -567,10 +567,10 @@ impl PromptPreparation {
         }
         evidence
     }
-    pub(crate) fn has_pending(&self) -> bool {
+    pub fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
-    pub(crate) fn allows_delivery(&self, now: Instant) -> bool {
+    pub fn allows_delivery(&self, now: Instant) -> bool {
         self.current.as_ref().is_some_and(|inputs| {
             inputs.unknown_fallback
                 || now.saturating_duration_since(inputs.captured_at) <= WAKE_MAX_AGE
@@ -614,16 +614,16 @@ impl PromptPreparation {
         );
         Some(selection)
     }
-    pub(crate) fn agents(&self) -> &[cas_types::Agent] {
+    pub fn agents(&self) -> &[cas_types::Agent] {
         self.current
             .as_ref()
             .map(|inputs| inputs.agents.as_slice())
             .unwrap_or(&[])
     }
-    pub(crate) fn recipient(&self, pane: &str) -> Option<&RecipientInputs> {
+    pub fn recipient(&self, pane: &str) -> Option<&RecipientInputs> {
         self.current.as_ref()?.recipients.get(pane)
     }
-    pub(crate) fn advance(
+    pub fn advance(
         &mut self,
         jobs: &mut QueueJobs,
         selection: Option<QueueSelection>,

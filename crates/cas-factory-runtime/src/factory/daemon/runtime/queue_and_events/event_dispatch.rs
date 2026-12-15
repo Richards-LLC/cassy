@@ -50,7 +50,7 @@ fn is_spinner_status(line: &str) -> bool {
 
 /// Strip TUI chrome from a pane tail before it is embedded in a death relay,
 /// then keep only the last few lines, capped (cas-b06f, spec-6194 P2.8).
-pub(crate) fn clean_death_tail(text: &str) -> String {
+pub fn clean_death_tail(text: &str) -> String {
     let mut kept: Vec<String> = Vec::new();
     for raw in text.lines() {
         let line: String = raw.chars().filter(|ch| !is_tui_glyph(*ch)).collect();
@@ -179,7 +179,7 @@ pub(in super::super) const DEATH_SWEEP_GIVE_UP_REPORT_WINDOW: chrono::Duration =
 /// outside this factory session) are not listed; their rows stay in their
 /// own queue.
 #[derive(Debug, Clone)]
-pub(crate) struct GivenUpDeath {
+pub struct GivenUpDeath {
     pub notification_id: i64,
     pub event_type: String,
     pub supervisor: String,
@@ -188,7 +188,7 @@ pub(crate) struct GivenUpDeath {
 
 /// cas-26c8: what to do with a death group after one folded-relay attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FoldedGroupStep {
+pub enum FoldedGroupStep {
     /// The fold's durable row is committed, which stamped the held
     /// per-worker rows in the same transaction, and either its prompt is
     /// queued or the death sweep re-drives it: the group is done.
@@ -210,7 +210,7 @@ pub(crate) enum FoldedGroupStep {
 /// a warning. The per-worker fallback only covers a fold whose row never
 /// committed, so it never sends twice. (cas-26c8 L2's guarantee stands: an
 /// enqueued prompt implies a committed row.)
-pub(crate) fn folded_group_step(
+pub fn folded_group_step(
     fold_recorded: bool,
     prompt_enqueued: bool,
     sweep_redrives: bool,
@@ -228,7 +228,7 @@ pub(crate) fn folded_group_step(
 /// cas-26c8 L1: every closed death group, in order. Each is relayed on its
 /// own, so a group whose folded relay must be retried never holds back the
 /// groups after it.
-pub(crate) fn closed_death_groups(
+pub fn closed_death_groups(
     exits: &[ObservedWorkerExit],
     now: chrono::DateTime<chrono::Utc>,
     window: std::time::Duration,
@@ -243,7 +243,7 @@ pub(crate) fn closed_death_groups(
 }
 
 /// cas-26c8: the write-lane key of one death group.
-pub(crate) fn death_group_key(group: &[ObservedWorkerExit]) -> String {
+pub fn death_group_key(group: &[ObservedWorkerExit]) -> String {
     let first = &group[0];
     format!(
         "correlated-deaths:{}:{}",
@@ -258,7 +258,7 @@ pub(crate) fn death_group_key(group: &[ObservedWorkerExit]) -> String {
 /// group is done and the death sweep owns its prompt (cas-ff42 L1); only a
 /// fold that never committed is retried, then falls back to per-worker
 /// relays after ten minutes. Returns false when the group must be retried.
-pub(crate) fn relay_death_group_io(
+pub fn relay_death_group_io(
     cas_dir: &std::path::Path,
     factory_session: &str,
     group: &[ObservedWorkerExit],
@@ -323,12 +323,12 @@ fn relay_held_worker_deaths_io(cas_dir: &std::path::Path, group: &[ObservedWorke
 pub(in super::super) const CRASH_CLEANUP_MAX_ATTEMPTS: u32 = 5;
 
 /// cas-58a3: the job key of one crashed worker's reap and worktree check.
-pub(crate) fn worker_crash_cleanup_key(worker: &str, at: chrono::DateTime<chrono::Utc>) -> String {
+pub fn worker_crash_cleanup_key(worker: &str, at: chrono::DateTime<chrono::Utc>) -> String {
     format!("worker-crash:{worker}:{}", at.timestamp_nanos_opt().unwrap_or_default())
 }
 
 /// cas-ff42 C6: the write-lane key of one exit's death record.
-pub(crate) fn worker_death_record_key(worker: &str, at: chrono::DateTime<chrono::Utc>) -> String {
+pub fn worker_death_record_key(worker: &str, at: chrono::DateTime<chrono::Utc>) -> String {
     format!("worker-death:{worker}:{}", at.timestamp_nanos_opt().unwrap_or_default())
 }
 
@@ -337,7 +337,7 @@ pub(crate) fn worker_death_record_key(worker: &str, at: chrono::DateTime<chrono:
 /// ([`DeathRelay::Deferred`](DeathRelay))
 /// comes back for the correlation window.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn record_worker_death_io(
+pub fn record_worker_death_io(
     cas_dir: &std::path::Path,
     factory_session: &str,
     worker_name: &str,
@@ -499,7 +499,7 @@ fn read_death_sweep(
 
 /// One observed harness exit, kept briefly to detect correlated deaths.
 #[derive(Debug, Clone)]
-pub(crate) struct ObservedWorkerExit {
+pub struct ObservedWorkerExit {
     pub at: chrono::DateTime<chrono::Utc>,
     pub worker: String,
     pub status: String,
@@ -514,7 +514,7 @@ pub(crate) struct ObservedWorkerExit {
 /// cas-26c8: everything the per-worker `worker_died` relay needs, held until
 /// the death-correlation window closes.
 #[derive(Debug, Clone)]
-pub(crate) struct DeferredWorkerDeath {
+pub struct DeferredWorkerDeath {
     pub agent: cas_types::Agent,
     pub summary: OrphanRecoverySummary,
     pub reason: String,
@@ -525,7 +525,7 @@ pub(crate) struct DeferredWorkerDeath {
 /// group's first exit, once that window has closed at `now`. Returns the
 /// group and how many leading entries it spans. A lone exit whose window has
 /// closed is reported as a group of one so the caller can drop it.
-pub(crate) fn closed_death_group(
+pub fn closed_death_group(
     exits: &[ObservedWorkerExit],
     now: chrono::DateTime<chrono::Utc>,
     window: std::time::Duration,

@@ -177,7 +177,7 @@ impl<'a> InboxFileLock<'a> {
 /// so a lock on the inbox would be left on a replaced file while the next
 /// writer locked the new one. A hidden `.cas-lock` name stays clear of
 /// `*.json` inbox scans and of a `<inbox>.lock` that other tools may use.
-pub(crate) fn inbox_lock_path(path: &std::path::Path) -> std::path::PathBuf {
+pub fn inbox_lock_path(path: &std::path::Path) -> std::path::PathBuf {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -189,7 +189,7 @@ pub(crate) fn inbox_lock_path(path: &std::path::Path) -> std::path::PathBuf {
 /// blocking until it is free. There is no retry or give-up path: the lock file
 /// is stable, so holding it always means holding the inbox. Callers unlock
 /// through [`InboxFileLock`].
-pub(crate) fn open_locked_inbox(path: &std::path::Path) -> anyhow::Result<std::fs::File> {
+pub fn open_locked_inbox(path: &std::path::Path) -> anyhow::Result<std::fs::File> {
     let lock_path = inbox_lock_path(path);
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -208,7 +208,7 @@ pub(crate) fn open_locked_inbox(path: &std::path::Path) -> anyhow::Result<std::f
 /// `unread_alerts`); truncating and then writing in place let one parse an
 /// empty file (CI run 38948837325). Hold the lock from
 /// [`open_locked_inbox`] across the read-modify-replace.
-pub(crate) fn replace_inbox_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+pub fn replace_inbox_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path
         .parent()
@@ -242,7 +242,7 @@ impl Drop for InboxFileLock<'_> {
 /// row's timestamp, sender and a hash of its text. A row written after the
 /// decision has a different identity, so it is never removed by it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct AlertIdentity {
+pub struct AlertIdentity {
     timestamp: String,
     from: String,
     text_hash: u64,
@@ -266,37 +266,37 @@ impl AlertIdentity {
 /// takes the lock, so a slow freshness check (git) never runs while the lock
 /// is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UnreadAlert {
-    pub(crate) identity: AlertIdentity,
-    pub(crate) retract_worker: Option<String>,
-    pub(crate) retract_task: Option<String>,
-    pub(crate) retract_epic: Option<String>,
+pub struct UnreadAlert {
+    pub identity: AlertIdentity,
+    pub retract_worker: Option<String>,
+    pub retract_task: Option<String>,
+    pub retract_epic: Option<String>,
 }
 
 /// Rows removed by one retraction, per alert kind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Retracted {
-    pub(crate) idle: usize,
-    pub(crate) merge: usize,
-    pub(crate) epic: usize,
+pub struct Retracted {
+    pub idle: usize,
+    pub merge: usize,
+    pub epic: usize,
 }
 
 /// Prunes one session's Teams inboxes from a job lane. Cheap to clone and
 /// `Send`; holds no lock between calls.
 #[derive(Debug, Clone)]
-pub(crate) struct InboxPruner {
+pub struct InboxPruner {
     inboxes_dir: PathBuf,
 }
 
 impl InboxPruner {
     #[cfg(test)]
-    pub(crate) fn for_dir(inboxes_dir: PathBuf) -> Self {
+    pub fn for_dir(inboxes_dir: PathBuf) -> Self {
         Self { inboxes_dir }
     }
 
     /// `target`'s unread rows that carry a retraction tag, read without the
     /// lock. A missing or unreadable inbox has none.
-    pub(crate) fn unread_alerts(&self, target: &str) -> Vec<UnreadAlert> {
+    pub fn unread_alerts(&self, target: &str) -> Vec<UnreadAlert> {
         let path = self.inboxes_dir.join(format!("{target}.json"));
         let messages: Vec<InboxMessage> = std::fs::read_to_string(&path)
             .ok()
@@ -322,7 +322,7 @@ impl InboxPruner {
     /// Remove exactly the judged rows `stale` names that are still unread,
     /// under the inbox lock (review round 1, M6). Rows written or read since
     /// the decision stay.
-    pub(crate) fn retract_exact(
+    pub fn retract_exact(
         &self,
         target: &str,
         stale: &std::collections::HashSet<AlertIdentity>,
@@ -451,7 +451,7 @@ pub struct TeamsManager {
 /// A `~`-prefixed or relative env value is expanded against `home`, matching
 /// the CLI hook configuration generator's semantics (cas-5b96). Empty/whitespace
 /// values fall back to the default `<home>/.claude`.
-pub(crate) fn claude_config_dir_from(home: &std::path::Path, env_config_dir: Option<&str>) -> PathBuf {
+pub fn claude_config_dir_from(home: &std::path::Path, env_config_dir: Option<&str>) -> PathBuf {
     match env_config_dir.map(str::trim) {
         Some(raw) if !raw.is_empty() => {
             if let Some(suffix) = raw.strip_prefix('~') {
@@ -475,7 +475,7 @@ pub(crate) fn claude_config_dir_from(home: &std::path::Path, env_config_dir: Opt
 }
 
 /// `<active claude config dir>/teams` for the current process.
-pub(crate) fn teams_root_dir() -> PathBuf {
+pub fn teams_root_dir() -> PathBuf {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     let env_config_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
     claude_config_dir_from(&home, env_config_dir.as_deref()).join("teams")
@@ -544,13 +544,13 @@ fn daemon_pid_alive(pid: u32) -> bool {
 ///
 /// Best-effort throughout — returns the number of rows made inert (0 on any
 /// I/O or parse failure). A hook must never fail a tool call over housekeeping.
-pub(crate) fn reap_stranded_native_inbox_copies(session: &str, own_inbox_names: &[String]) -> usize {
+pub fn reap_stranded_native_inbox_copies(session: &str, own_inbox_names: &[String]) -> usize {
     reap_stranded_native_inbox_copies_in(&teams_root_dir().join(session), own_inbox_names)
 }
 
 /// Testable core of [`reap_stranded_native_inbox_copies`], against an explicit
 /// `<teams root>/<session>` directory.
-pub(crate) fn reap_stranded_native_inbox_copies_in(
+pub fn reap_stranded_native_inbox_copies_in(
     team_dir: &std::path::Path,
     own_inbox_names: &[String],
 ) -> usize {
@@ -677,7 +677,7 @@ impl TeamsManager {
     }
 
     /// Owned in-memory routing/roster snapshot for off-loop inbox work.
-    pub(crate) fn snapshot(&self) -> Self {
+    pub fn snapshot(&self) -> Self {
         Self {
             team_name: self.team_name.clone(),
             teams_dir: self.teams_dir.clone(),
@@ -1024,7 +1024,7 @@ impl TeamsManager {
     /// intercept-only so supervisor worktree spawns can be denied without
     /// auto-approving the call. `TodoWrite` and `EnterPlanMode` are intercepted
     /// so H-52 can refuse them.
-    pub(crate) fn factory_pre_tool_intercept_list() -> &'static [&'static str] {
+    pub fn factory_pre_tool_intercept_list() -> &'static [&'static str] {
         &[
             "SendMessage",
             "Agent",
@@ -1715,7 +1715,7 @@ impl TeamsManager {
 
     /// A manager rooted at `teams_dir` (tests).
     #[cfg(test)]
-    pub(crate) fn rooted_at(teams_dir: PathBuf, name: &str) -> Self {
+    pub fn rooted_at(teams_dir: PathBuf, name: &str) -> Self {
         Self {
             team_name: name.to_string(),
             inboxes_dir: teams_dir.join("inboxes"),
@@ -1726,7 +1726,7 @@ impl TeamsManager {
 
     /// A handle that prunes this session's inboxes off the loop (factory loop
     /// v2 `InboxPrune`, cas-d2a2): it carries only the inbox directory.
-    pub(crate) fn inbox_pruner(&self) -> InboxPruner {
+    pub fn inbox_pruner(&self) -> InboxPruner {
         InboxPruner {
             inboxes_dir: self.inboxes_dir.clone(),
         }
@@ -1751,13 +1751,13 @@ impl TeamsManager {
         Ok(())
     }
 
-    pub(crate) fn team_tree_missing(&self) -> bool {
+    pub fn team_tree_missing(&self) -> bool {
         !self.teams_dir.join("config.json").is_file() || !self.inboxes_dir.is_dir()
     }
 
     /// Restore only missing files from the live spawn roster. Existing inbox
     /// contents and harness edits to config.json must survive a repair.
-    pub(crate) fn ensure_team_tree(&self) -> anyhow::Result<()> {
+    pub fn ensure_team_tree(&self) -> anyhow::Result<()> {
         let config = self.config.lock().unwrap();
         if config.is_none() {
             // A manager that never spawned a team has no authoritative roster.

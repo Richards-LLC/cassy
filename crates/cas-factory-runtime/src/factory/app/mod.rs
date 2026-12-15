@@ -1,6 +1,6 @@
 //! Factory application state and orchestration
 
-pub(crate) mod provisioning;
+pub mod provisioning;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -40,20 +40,20 @@ mod startup_prompts;
 mod target_seed;
 mod worker_spawn;
 
-pub(crate) use startup_prompts::{
+pub use startup_prompts::{
     enqueue_state_notice, queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt,
     queue_supervisor_restart_prompt, queue_worker_target_seed_notice,
 };
 pub use worker_spawn::{WorkerSpawnPrep, WorkerSpawnResult, WorktreePrep};
-pub(crate) use worker_spawn::verify_isolated_worker_branch;
+pub use worker_spawn::verify_isolated_worker_branch;
 #[cfg(test)]
 pub(super) use worker_spawn::with_spawn_available_bytes_for_test;
-pub(crate) use target_seed::{
+pub use target_seed::{
     TargetSeedStats, seed_review_target_from_worker, seed_worker_target_from_baseline,
 };
-pub(crate) use refresh::{PhantomWorkerTarget, queue_phantom_worker_teardowns};
+pub use refresh::{PhantomWorkerTarget, queue_phantom_worker_teardowns};
 pub use epic_focus::EpicStateChange;
-pub(crate) use epic_focus::{
+pub use epic_focus::{
     EpicFocusSource, SessionEpicFocus, clear_session_metadata_epic_id_at, detect_epic_state,
     epic_branch_for_state, inferred_epic_is_displayable, persist_epic_focus_at,
     persist_session_metadata_epic_id_at, persist_session_metadata_pinned_epic_id_at,
@@ -62,10 +62,10 @@ pub(crate) use epic_focus::{
     task_belongs_to_current_session,
 };
 #[cfg(test)]
-pub(crate) use epic_focus::{
+pub use epic_focus::{
     preferred_epic_id_from_metadata, preferred_epic_id_from_session_metadata_named,
 };
-pub(crate) use session_metadata::{
+pub use session_metadata::{
     SessionProgressRead, cancel_worker_reminders, persist_session_metadata_delivery_mode_at,
     persist_session_metadata_supervisor_stall_at, persist_session_metadata_worker_hold_at,
     record_supervisor_mcp_call, session_progress_named,
@@ -90,29 +90,29 @@ use target_seed::{
 use worker_spawn::admit_worker_spawn;
 
 mod branch_visibility;
-pub(crate) mod delivery_evidence;
+pub mod delivery_evidence;
 #[cfg(test)]
 mod pending_delivery_tests;
 mod director_refresh;
 mod imports;
-pub(super) mod services;
+pub mod services;
 #[cfg(unix)]
-pub(crate) mod handoff;
+pub mod handoff;
 mod init;
 mod merge_alert;
 #[cfg(test)]
-pub(crate) mod merge_alert_tests;
+pub mod merge_alert_tests;
 mod panels_and_modes;
-pub(crate) mod render_and_ops;
+pub mod render_and_ops;
 mod sidecar_and_selection;
-pub(crate) mod task_dialog_load;
-pub(crate) use director_refresh::{
+pub mod task_dialog_load;
+pub use director_refresh::{
     timed as timed_refresh_step, DeliverabilityRequest, DeliveryInputs, DeliveryRequest,
     AssignmentRead, UnreadAssignmentOutcome, resolve_unread_assignment, DirectorRefreshLoad, DirectorRefreshRequest, IdleLivenessMap,
     IdleLivenessRequest, prompt_needs_inject_read,
 };
-pub(crate) use branch_visibility::BranchAheadBehind;
-pub(crate) use branch_visibility::truncate_branch_middle;
+pub use branch_visibility::BranchAheadBehind;
+pub use branch_visibility::truncate_branch_middle;
 use branch_visibility::{
     BranchVisibilityCache, branch_for_worker_title, format_pane_title_with_branch,
 };
@@ -163,11 +163,11 @@ pub struct PendingWorkerState {
 /// In-memory input to the off-loop provisioner. No Git or store access is
 /// required to capture this snapshot.
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct WorkerSpawnContext {
-    pub(crate) worker_name: String,
-    pub(crate) spawn_type: String,
+pub struct WorkerSpawnContext {
+    pub worker_name: String,
+    pub spawn_type: String,
     isolate: bool,
-    pub(crate) task_id: Option<String>,
+    pub task_id: Option<String>,
     project_path: PathBuf,
     cas_dir: PathBuf,
     worktree_repo_root: Option<PathBuf>,
@@ -190,7 +190,7 @@ pub struct FactoryApp {
     lane_ci_pending: delivery_evidence::LaneCiCache,
     /// cas-8c4f: the supervisor's live Cassy MCP build and when it loaded,
     /// refreshed off the render path; the status bar shows it until a reload.
-    pub(crate) supervisor_cassy_badge: Option<String>,
+    pub supervisor_cassy_badge: Option<String>,
     merge_alert_retries: merge_alert::Retries,
     /// Cached full epic-status containment, keyed by delivery and target tips.
     delivery_containment: delivery_evidence::DeliveryContainmentCache,
@@ -317,7 +317,7 @@ pub struct FactoryApp {
     git_refresh_interval: Duration,
     /// Whether any client renders this factory. Git status and branch labels
     /// feed only rendered panels, so a headless daemon spawns no git for them.
-    pub(crate) viewers_attached: bool,
+    pub viewers_attached: bool,
     /// Cached branch labels and epic ahead/behind status for render paths.
     branch_visibility: BranchVisibilityCache,
     /// Theme for rendering
@@ -492,8 +492,8 @@ pub struct FactoryApp {
     /// cas-062b: a Commander message waits behind the operator's own
     /// unsubmitted supervisor-pane draft. The daemon clears it once the
     /// composer is clean.
-    pub(crate) operator_draft_hold: bool,
-    pub(crate) wake_draft_hold: bool,
+    pub operator_draft_hold: bool,
+    pub wake_draft_hold: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -518,13 +518,13 @@ fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
 
-pub(crate) fn epic_branch_name(title: &str, epic_id: &str) -> String {
+pub fn epic_branch_name(title: &str, epic_id: &str) -> String {
     services().epic_branch_name(title, epic_id)
 }
 
 impl FactoryApp {
     /// Set the watchdog badge; true when it changed and the frame is dirty.
-    pub(crate) fn set_loop_health(&mut self, badge: Option<String>) -> bool {
+    pub fn set_loop_health(&mut self, badge: Option<String>) -> bool {
         if self.loop_health == badge {
             return false;
         }
@@ -534,7 +534,7 @@ impl FactoryApp {
 
     /// cas-062b: the supervisor pane's one-line notice while a Commander
     /// message waits behind the operator's own unsubmitted draft.
-    pub(crate) fn supervisor_draft_hold_notice(&self) -> Option<&'static str> {
+    pub fn supervisor_draft_hold_notice(&self) -> Option<&'static str> {
         if !self.mux.pane_composer_dirty(&self.supervisor_name) {
             return None;
         }
@@ -549,7 +549,7 @@ impl FactoryApp {
     /// Name the factory session without its registration side effects
     /// (tests).
     #[cfg(test)]
-    pub(crate) fn set_factory_session_name_for_test(&mut self, session: &str) {
+    pub fn set_factory_session_name_for_test(&mut self, session: &str) {
         self.factory_session = Some(session.to_string());
     }
 
@@ -559,11 +559,11 @@ impl FactoryApp {
     /// cas-8563b: record that a pre-assigned spawn's task brief already told
     /// `worker` about `task_id`, so the director does not follow it with a
     /// duplicate `TaskAssigned` prompt.
-    pub(crate) fn note_assignment_briefed(&mut self, task_id: &str, worker: &str) {
+    pub fn note_assignment_briefed(&mut self, task_id: &str, worker: &str) {
         self.event_detector.note_assignment_briefed(task_id, worker);
     }
 
-    pub(crate) fn remove_worker_from_event_detector(&mut self, worker_name: &str) {
+    pub fn remove_worker_from_event_detector(&mut self, worker_name: &str) {
         let worker = worker_name.to_string();
         let known_ids = self
             .factory_session
@@ -577,7 +577,7 @@ impl FactoryApp {
     /// `known_ids` must be captured from the session-scoped registry before
     /// shutdown; a later name-only snapshot cannot distinguish same-name
     /// workers in another factory session.
-    pub(crate) fn remove_worker_from_event_detector_with_known_ids(
+    pub fn remove_worker_from_event_detector_with_known_ids(
         &mut self,
         worker_name: &str,
         known_ids: &[String],
@@ -632,7 +632,7 @@ impl FactoryApp {
     }
 
     /// A session shutdown ends every worker wait before agents are unregistered.
-    pub(crate) fn cancel_worker_reminders_at_shutdown(&self, session_name: &str) {
+    pub fn cancel_worker_reminders_at_shutdown(&self, session_name: &str) {
         let workers = self.worker_names.clone();
         cancel_worker_reminders(
             self.cas_dir(),
@@ -667,7 +667,7 @@ impl FactoryApp {
         )
     }
 
-    pub(crate) fn focused_pane_branch(&self) -> Option<String> {
+    pub fn focused_pane_branch(&self) -> Option<String> {
         let pane = self.mux.focused()?;
         match pane.kind() {
             PaneKind::Supervisor => self.branch_visibility.branch_for_path(&self.project_dir),
@@ -683,7 +683,7 @@ impl FactoryApp {
         }
     }
 
-    pub(crate) fn focused_epic_branch_status(&self) -> Option<BranchAheadBehind> {
+    pub fn focused_epic_branch_status(&self) -> Option<BranchAheadBehind> {
         let epic_id = self.current_epic_id.as_deref()?;
         self.branch_visibility.epic_ahead_behind(epic_id)
     }
@@ -734,7 +734,7 @@ impl FactoryApp {
             .collect()
     }
 
-    pub(crate) fn sync_worker_pane_branch_titles(&mut self) {
+    pub fn sync_worker_pane_branch_titles(&mut self) {
         let worker_branches: HashMap<String, Option<String>> = self
             .worker_names
             .iter()
@@ -846,14 +846,14 @@ impl FactoryApp {
     }
 
     /// Get supervisor name
-    pub(crate) fn is_worker_host(&self) -> bool { self.worker_host }
+    pub fn is_worker_host(&self) -> bool { self.worker_host }
 
     pub fn supervisor_name(&self) -> &str {
         &self.supervisor_name
     }
 
     /// The launch profile and cwd used to diagnose a Codex registration timeout.
-    pub(crate) fn worker_codex_trust_paths(&self, target: &str) -> Option<(PathBuf, PathBuf)> {
+    pub fn worker_codex_trust_paths(&self, target: &str) -> Option<(PathBuf, PathBuf)> {
         if self.harness_for(target) != cas_mux::SupervisorCli::Codex {
             return None;
         }
@@ -954,7 +954,7 @@ impl FactoryApp {
     }
 
     /// Persist the process-group boundary created by the worker pane spawn.
-    pub(crate) fn track_worker_process_group(&self, worker_name: &str) {
+    pub fn track_worker_process_group(&self, worker_name: &str) {
         let Some(factory_session) = self.factory_session.as_deref() else {
             return;
         };
@@ -990,7 +990,7 @@ impl FactoryApp {
     ///
     /// A survivor intentionally remains registered for `gc_report` rather
     /// than being silently forgotten.
-    pub(crate) async fn untrack_worker_process_group_if_gone(&self, pgid: u32) {
+    pub async fn untrack_worker_process_group_if_gone(&self, pgid: u32) {
         let record = crate::factory::process_groups::list(self.cas_dir())
             .unwrap_or_default()
             .into_iter()
@@ -1047,7 +1047,7 @@ impl FactoryApp {
 
     /// Launch the supervisor under `cli` (tests: a Codex supervisor).
     #[cfg(test)]
-    pub(crate) fn set_supervisor_cli_for_test(&mut self, cli: cas_mux::SupervisorCli) {
+    pub fn set_supervisor_cli_for_test(&mut self, cli: cas_mux::SupervisorCli) {
         self.supervisor_cli = cli;
     }
 
@@ -1139,7 +1139,7 @@ impl FactoryApp {
     /// soon as workers spawned, and the next viewer attach re-applied the
     /// zero-worker supervisor width, so Claude laid out for 177 columns in a
     /// 74-column pane (cas-06a2).
-    pub(crate) fn dashboard_pane_allocation(&self) -> Vec<(String, (u16, u16))> {
+    pub fn dashboard_pane_allocation(&self) -> Vec<(String, (u16, u16))> {
         // Include pending workers in layout so boot panes get space
         let all_names = self.layout_worker_names();
 
@@ -1182,7 +1182,7 @@ impl FactoryApp {
 
     /// The `(cols, rows)` the local dashboard layout allocates to `pane_id`
     /// right now, or `None` if the pane has no slot in the layout.
-    pub(crate) fn dashboard_pane_size(&self, pane_id: &str) -> Option<(u16, u16)> {
+    pub fn dashboard_pane_size(&self, pane_id: &str) -> Option<(u16, u16)> {
         self.dashboard_pane_allocation()
             .into_iter()
             .find(|(name, _)| name == pane_id)

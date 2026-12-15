@@ -1114,7 +1114,7 @@ fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
     let worker = "retargeted-worker";
     let retired = "epic/retired";
     let source = "factory/exited-worker-cas-b038";
-    let current_hooks = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../.codex/hooks.json"));
+    let current_hooks = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.codex/hooks.json"));
     let mut stale_hooks: serde_json::Value = serde_json::from_str(current_hooks).unwrap();
     stale_hooks["hooks"]["PostToolUse"][0]["matcher"] = serde_json::json!("^Bash$");
     std::fs::create_dir_all(project.join(".codex")).unwrap();

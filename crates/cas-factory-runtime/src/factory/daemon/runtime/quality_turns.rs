@@ -1316,7 +1316,7 @@ impl Scanner {
 /// An actor unregistered since its wake is gone from the agent store, but its
 /// retirement event keeps what a transcript replay needs: name, role, factory
 /// session and harness session.
-pub(crate) fn retired_agent(events: &dyn cas_store::EventStore, id: &str) -> Option<Agent> {
+pub fn retired_agent(events: &dyn cas_store::EventStore, id: &str) -> Option<Agent> {
     let retired = events.list_for_entity(cas_types::EventEntityType::Agent, id, 64).ok()?.into_iter()
         .find(|event| event.event_type == cas_types::EventType::AgentShutdown)?
         .metadata?.get("retired_agent")?.clone();
@@ -1372,7 +1372,7 @@ fn contains_recorded_codex_turn(
 
 /// Explicit historical replay uses the same readers, never auto-clear or a new
 /// observer. Only retained transcripts and authenticated queue rows can enrich a wake.
-pub(crate) fn backfill_quality_turns(root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize> {
+pub fn backfill_quality_turns(root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize> {
     let mut recorded = HashMap::<String, Vec<QualityEvent>>::new();
     for event in cas_store::quality_events_between(root, Some(since), None)? {
         if event.project_id.is_empty() && matches!(event.payload, QualityPayload::Turn { notice_kind: None, .. })

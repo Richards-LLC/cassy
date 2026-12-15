@@ -36,11 +36,11 @@ use crate::factory::director::{
 /// cas-207e: lane CI of parked deliveries by (branch, tip). A settled result
 /// is final for its tip; a pending one is re-read after a minute. Shared with
 /// the `CiStatus` jobs.
-pub(crate) type LaneCiCache = Arc<Mutex<HashMap<(String, String), (std::time::Instant, bool)>>>;
+pub type LaneCiCache = Arc<Mutex<HashMap<(String, String), (std::time::Instant, bool)>>>;
 
 /// The full epic-status verdict for a parked delivery is immutable while its
 /// delivery metadata and local/origin tips stay fixed. Unknowns are retried.
-pub(crate) type DeliveryContainmentCache = Arc<Mutex<HashMap<String, bool>>>;
+pub type DeliveryContainmentCache = Arc<Mutex<HashMap<String, bool>>>;
 
 fn cached_containment(
     cache: &DeliveryContainmentCache,
@@ -65,7 +65,7 @@ fn cached_containment(
 
 /// The store half of one parked delivery's evidence (read lane).
 #[derive(Debug, Clone)]
-pub(crate) struct ParkedFacts {
+pub struct ParkedFacts {
     task: TaskSummary,
     worker: String,
     target: Option<String>,
@@ -81,11 +81,11 @@ pub(crate) struct ParkedFacts {
 }
 
 /// Store facts by task id.
-pub(crate) type ParkedFactsMap = HashMap<String, ParkedFacts>;
+pub type ParkedFactsMap = HashMap<String, ParkedFacts>;
 
 /// The git half of one parked delivery's evidence (external lane).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GitEvidence {
+pub struct GitEvidence {
     /// The facts this was computed from; different facts make it stale.
     inputs: (String, Option<String>, Option<String>, Option<String>, Option<String>),
     /// The delivery branch and commit a merge-now alert names (cas-58d3).
@@ -97,23 +97,23 @@ pub(crate) struct GitEvidence {
 }
 
 /// Git evidence by task id.
-pub(crate) type GitEvidenceMap = HashMap<String, GitEvidence>;
+pub type GitEvidenceMap = HashMap<String, GitEvidence>;
 
 /// What the stall check needs to know about one parked delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DeliveryEvidence {
+pub struct DeliveryEvidence {
     /// The worker the evidence was computed for; a reassigned task has none.
-    pub(crate) worker: String,
+    pub worker: String,
     /// The delivery branch and commit a merge-now alert names (cas-58d3).
-    pub(crate) delivery: (String, Option<String>),
+    pub delivery: (String, Option<String>),
     /// Why the delivery is deliberately not "merge now" (GH #896).
-    pub(crate) hold: Option<DeliveryHold>,
+    pub hold: Option<DeliveryHold>,
     /// The delivery's anchor is already on its target (merged, close blocked).
-    pub(crate) merged_close_blocked: Option<MergedCloseBlockedTask>,
+    pub merged_close_blocked: Option<MergedCloseBlockedTask>,
 }
 
 /// Evidence by task id.
-pub(crate) type DeliveryEvidenceMap = HashMap<String, DeliveryEvidence>;
+pub type DeliveryEvidenceMap = HashMap<String, DeliveryEvidence>;
 
 impl ParkedFacts {
     fn inputs(&self) -> (String, Option<String>, Option<String>, Option<String>, Option<String>) {
@@ -170,7 +170,7 @@ fn parked_deliveries(data: &DirectorData, epic_id: &str) -> Vec<ParkedDelivery> 
 
 /// Everything the store facts need, captured on the loop.
 #[derive(Debug, Clone)]
-pub(crate) struct StallEvidenceRequest {
+pub struct StallEvidenceRequest {
     cas_dir: PathBuf,
     epic_id: Option<String>,
     session: String,
@@ -180,7 +180,7 @@ pub(crate) struct StallEvidenceRequest {
 }
 
 impl StallEvidenceRequest {
-    pub(crate) fn new(
+    pub fn new(
         cas_dir: PathBuf,
         epic_id: Option<String>,
         session: String,
@@ -194,14 +194,14 @@ impl StallEvidenceRequest {
     }
 
     /// The focused epic this request reads the stall evidence for.
-    pub(crate) fn epic_id(&self) -> Option<&str> {
+    pub fn epic_id(&self) -> Option<&str> {
         self.epic_id.as_deref()
     }
 
     /// Read the store facts for every parked delivery, from `fresh` when the
     /// job read a new snapshot, otherwise from the loop's. Store reads only
     /// (task records and QA passes); no git, no network.
-    pub(crate) fn facts(
+    pub fn facts(
         &self,
         fresh: Option<&DirectorData>,
         stores: Option<&DirectorStores>,
@@ -307,20 +307,20 @@ impl StallEvidenceRequest {
 /// External stall evidence: delivery Git/CI. Git and `gh` reads belong here,
 /// never on the shared read lane.
 #[derive(Debug, Clone)]
-pub(crate) struct CiStatusRequest {
+pub struct CiStatusRequest {
     repo_root: PathBuf,
     facts: Vec<ParkedFacts>,
     lane_ci_pending: LaneCiCache,
     containment: DeliveryContainmentCache,
 }
 
-pub(crate) struct StallExternalEvidence {
+pub struct StallExternalEvidence {
     pub(super) git: GitEvidenceMap,
 }
 
 impl CiStatusRequest {
     /// `None` when no parked delivery needs git evidence.
-    pub(crate) fn new(
+    pub fn new(
         repo_root: PathBuf,
         facts: &ParkedFactsMap,
         lane_ci_pending: LaneCiCache,
@@ -336,7 +336,7 @@ impl CiStatusRequest {
     }
 
     /// Resolve deliveries off the loop.
-    pub(crate) fn run(&self) -> StallExternalEvidence {
+    pub fn run(&self) -> StallExternalEvidence {
         StallExternalEvidence { git: self.run_git() }
     }
 
@@ -443,7 +443,7 @@ impl CiStatusRequest {
 /// Join the store facts with the git evidence, in memory. A delivery whose
 /// git evidence is missing or was computed for other facts is
 /// [`DeliveryHold::EvidencePending`].
-pub(crate) fn combine(facts: &ParkedFactsMap, git: &GitEvidenceMap) -> DeliveryEvidenceMap {
+pub fn combine(facts: &ParkedFactsMap, git: &GitEvidenceMap) -> DeliveryEvidenceMap {
     facts
         .iter()
         .map(|(task_id, facts)| {
@@ -477,7 +477,7 @@ pub(crate) fn combine(facts: &ParkedFactsMap, git: &GitEvidenceMap) -> DeliveryE
 }
 
 /// The stall classifiers over combined evidence: lookups only, no IO.
-pub(crate) fn evidence_hold(
+pub fn evidence_hold(
     evidence: &DeliveryEvidenceMap,
     task: &TaskSummary,
     worker: &str,
@@ -488,7 +488,7 @@ pub(crate) fn evidence_hold(
     }
 }
 
-pub(crate) fn evidence_delivery(
+pub fn evidence_delivery(
     evidence: &DeliveryEvidenceMap,
     task: &TaskSummary,
     worker: &str,
@@ -500,7 +500,7 @@ pub(crate) fn evidence_delivery(
         .unwrap_or_else(|| (format!("factory/{worker}"), None))
 }
 
-pub(crate) fn evidence_merged_close_blocked(
+pub fn evidence_merged_close_blocked(
     evidence: &DeliveryEvidenceMap,
     task: &TaskSummary,
     target_branch: &str,

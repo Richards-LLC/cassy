@@ -109,7 +109,7 @@ impl FactoryApp {
     /// [`Self::revalidate_and_prompt_for_delivery`] against a delivery read
     /// already taken after `events` were detected (cas-ee9ab: the daemon
     /// takes it on a background thread).
-    pub(crate) fn revalidate_and_prompt_for_delivery_from(
+    pub fn revalidate_and_prompt_for_delivery_from(
         &mut self,
         events: &[DirectorEvent],
         inputs: DeliveryInputs,
@@ -411,7 +411,7 @@ impl FactoryApp {
     /// cached data. The daemon runs the same check as a `RevalidateFresh` job
     /// ([`DeliverabilityRequest`], cas-223f); this synchronous form reads on
     /// the caller's thread.
-    pub(crate) fn refresh_prompt_for_delivery(&self, prompt: &mut Prompt) -> bool {
+    pub fn refresh_prompt_for_delivery(&self, prompt: &mut Prompt) -> bool {
         self.deliverability_request()
             .read(self.director_stores.as_ref(), std::slice::from_mut(prompt))
             .first()
@@ -472,24 +472,24 @@ impl FactoryApp {
     /// Factory loop v2 (cas-223f): stall confirmation asks for worker
     /// health probes instead of running them on the caller's thread. The
     /// daemon loop turns this on and runs the probes as jobs.
-    pub(crate) fn set_deferred_worker_health_probes(&mut self, deferred: bool) {
+    pub fn set_deferred_worker_health_probes(&mut self, deferred: bool) {
         self.event_detector.set_deferred_health_probes(deferred);
     }
 
     /// Worker health probes the detector asked for since the last call.
-    pub(crate) fn take_worker_health_requests(
+    pub fn take_worker_health_requests(
         &mut self,
     ) -> Vec<crate::factory::director::WorkerHealthRequest> {
         self.event_detector.take_worker_health_requests()
     }
 
     /// Apply a finished worker health probe.
-    pub(crate) fn apply_worker_health_report(&mut self, report: crate::factory::director::WorkerHealthReport) {
+    pub fn apply_worker_health_report(&mut self, report: crate::factory::director::WorkerHealthReport) {
         self.event_detector.apply_worker_health_report(report);
     }
 
     /// A worker health probe that will not report; ask again next tick.
-    pub(crate) fn clear_worker_health_probe(&mut self, worker: &str, task: &str) {
+    pub fn clear_worker_health_probe(&mut self, worker: &str, task: &str) {
         self.event_detector.clear_worker_health_probe(worker, task);
     }
 
@@ -562,7 +562,7 @@ impl FactoryApp {
 
     /// cas-979c: forget the ready-set key of an idle-factory wake that was
     /// dropped before delivery, and queue the tracker for the session file.
-    pub(crate) fn release_undelivered_idle_wake(&mut self) {
+    pub fn release_undelivered_idle_wake(&mut self) {
         let (Some(tracker), Some(session)) =
             (self.supervisor_stall_tracker.as_mut(), self.factory_session.as_deref())
         else {
@@ -680,7 +680,7 @@ impl FactoryApp {
         self.pending_phantom_teardowns = to_drop;
     }
 
-    pub(crate) fn phantom_worker_target(&self, name: &str) -> PhantomWorkerTarget {
+    pub fn phantom_worker_target(&self, name: &str) -> PhantomWorkerTarget {
         PhantomWorkerTarget {
             name: name.to_string(),
             process_group_id: self.mux.pane_process_group_id(name),
@@ -693,7 +693,7 @@ impl FactoryApp {
 
     /// Phantom worker panes waiting for their teardown requests:
     /// `(cas_dir, factory_session, workers)`.
-    pub(crate) fn take_phantom_teardowns(
+    pub fn take_phantom_teardowns(
         &mut self,
     ) -> Option<(PathBuf, String, Vec<PhantomWorkerTarget>)> {
         if self.pending_phantom_teardowns.is_empty() {
@@ -710,7 +710,7 @@ impl FactoryApp {
     /// Get the director data
     /// Replace the cached director snapshot (tests: a stale cache).
     #[cfg(test)]
-    pub(crate) fn set_director_data_for_test(&mut self, data: DirectorData) {
+    pub fn set_director_data_for_test(&mut self, data: DirectorData) {
         self.director_data = data.clone();
         self.unfiltered_director_data = data;
     }
@@ -720,11 +720,11 @@ impl FactoryApp {
     }
 
     /// The snapshot before epic-focus filtering (cas-0098b autostaff).
-    pub(crate) fn unfiltered_director_data(&self) -> &DirectorData {
+    pub fn unfiltered_director_data(&self) -> &DirectorData {
         &self.unfiltered_director_data
     }
 
-    pub(crate) fn worker_attention_episode_start(
+    pub fn worker_attention_episode_start(
         &self,
         event: &DirectorEvent,
     ) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -789,18 +789,18 @@ pub(super) fn unfiltered_snapshot_from(data: &DirectorData) -> DirectorData {
 /// The pane observed by a snapshot, never a name to resolve after a relaunch.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PhantomWorkerTarget {
-    pub(crate) name: String,
-    pub(crate) process_group_id: Option<u32>,
-    pub(crate) harness_session_id: Option<String>,
+pub struct PhantomWorkerTarget {
+    pub name: String,
+    pub process_group_id: Option<u32>,
+    pub harness_session_id: Option<String>,
 }
 
 impl PhantomWorkerTarget {
-    pub(crate) fn should_keep(&self, agents: &[cas_types::Agent]) -> bool {
+    pub fn should_keep(&self, agents: &[cas_types::Agent]) -> bool {
         self.should_keep_with_table(agents, &cas_runtime::agent_liveness::RealProcessTable)
     }
 
-    pub(crate) fn should_keep_with_table(
+    pub fn should_keep_with_table(
         &self,
         agents: &[cas_types::Agent],
         table: &dyn cas_runtime::agent_liveness::ProcessTable,
@@ -820,7 +820,7 @@ impl PhantomWorkerTarget {
 /// Queue a forced shutdown for each phantom worker pane (cas-e98e, cas-ca69)
 /// unless one is already queued. Spawn-queue reads and writes, so the daemon
 /// runs it on its store worker (cas-4491f).
-pub(crate) fn queue_phantom_worker_teardowns(
+pub fn queue_phantom_worker_teardowns(
     cas_dir: &std::path::Path,
     factory_session: &str,
     to_drop: &[PhantomWorkerTarget],

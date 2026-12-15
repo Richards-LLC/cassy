@@ -53,13 +53,6 @@ impl AccountWorkflowHooks for Host {
     }
 }
 
-/// The gateway's quota read, applied through the account registry.
-impl QuotaReading for crate::hub::SharedQuota {
-    fn apply(&self, accounts: &mut [Account]) {
-        crate::hub::SharedQuota::apply(self, accounts)
-    }
-}
-
 impl TaskWorkflowHooks for Host {
     fn message_references_task(&self, message: &str, task_id: &str) -> bool {
         close_ops::message_references_task(message, task_id)

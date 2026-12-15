@@ -4,7 +4,7 @@
 //! `[factory.gateway]` settings: readiness uses the worker probe, and the
 //! upstream accounts come from the hub's existing dashboard. Neither key nor
 //! address leaves this machine, and Codex Team accounts are never listed.
-use crate::account_registry::{Account, UsageSource, UsageWindow};
+use crate::account_registry::{Account, QuotaReading, UsageSource, UsageWindow};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -241,6 +241,12 @@ fn inspection_windows(run: &serde_json::Value) -> HashMap<String, (Vec<UsageWind
         }
     }
     out
+}
+
+impl QuotaReading for SharedQuota {
+    fn apply(&self, accounts: &mut [Account]) {
+        SharedQuota::apply(self, accounts)
+    }
 }
 
 impl SharedQuota {

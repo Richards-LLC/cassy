@@ -158,7 +158,7 @@ fn parse_fleet_operation(op: serde_json::Value) -> Result<FleetOperation, String
 }
 
 impl FleetOperation {
-    pub(crate) fn action(&self) -> &'static str {
+    pub fn action(&self) -> &'static str {
         match self {
             Self::RequestMerge { .. } => "operation:request_merge",
             Self::FocusEpic { .. } => "operation:focus_epic",

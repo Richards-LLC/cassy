@@ -205,28 +205,19 @@ impl CasService {
             req.in_reply_to = Some(prior.id);
         }
 
-        let kind = match req.kind.as_deref().unwrap_or("answer") {
-            "answer" => crate::ui::factory::OperatorTurnKind::Answer,
-            "status" => crate::ui::factory::OperatorTurnKind::Status,
-            "receipt" => crate::ui::factory::OperatorTurnKind::Receipt,
-            "ask" => crate::ui::factory::OperatorTurnKind::Ask,
-            "blocker" => crate::ui::factory::OperatorTurnKind::Blocker,
-            "secret" => crate::ui::factory::OperatorTurnKind::Secret,
-            other => {
-                return Err(Self::error(
-                    ErrorCode::INVALID_PARAMS,
-                    format!(
-                        "invalid operator kind '{other}'; expected answer, status, receipt, ask, blocker, or secret"
-                    ),
-                ));
-            }
-        };
+        let kind = req.kind.as_deref().unwrap_or("answer");
+        let wire_kind = (self.messages.operator_kind)(kind).ok_or_else(|| {
+            Self::error(
+                ErrorCode::INVALID_PARAMS,
+                format!(
+                    "invalid operator kind '{kind}'; expected answer, status, receipt, ask, blocker, or secret"
+                ),
+            )
+        })?;
         // cas-1996: a secret request names the credential in `summary`,
         // which becomes its file name. Commander saves the pasted value
         // on this machine and replies with the path only.
-        if kind == crate::ui::factory::OperatorTurnKind::Secret
-            && !crate::ui::factory::valid_secret_name(summary.trim())
-        {
+        if kind == "secret" && !(self.messages.valid_secret_name)(summary.trim()) {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
                 "kind=secret needs summary=<NAME>: 1-64 letters, digits, '_', '.' or '-', not starting with '.' (it becomes the file name); put what it is for and how to create it in message",
@@ -240,11 +231,7 @@ impl CasService {
             req.remind_message.as_deref().map(str::trim),
         ) {
             (None, None) => None,
-            (Some(secs), Some(default))
-                if kind == crate::ui::factory::OperatorTurnKind::Ask
-                    && secs > 0
-                    && !default.is_empty() =>
-            {
+            (Some(secs), Some(default)) if kind == "ask" && secs > 0 && !default.is_empty() => {
                 Some((secs, default.to_string()))
             }
             _ => {
@@ -254,7 +241,7 @@ impl CasService {
                 ));
             }
         };
-        let prior = if kind == crate::ui::factory::OperatorTurnKind::Answer {
+        let prior = if kind == "answer" {
             let notification_id = req.in_reply_to.ok_or_else(|| {
                 Self::error(
                     ErrorCode::INVALID_PARAMS,
@@ -416,14 +403,13 @@ impl CasService {
         };
         let reply_to = req.in_reply_to;
         let wire_device_id = device_id.clone().unwrap_or_else(|| "*".to_string());
-        let payload = serde_json::to_string(&crate::ui::factory::OperatorReplyPayload {
-            schema_version: 2,
+        let payload = (self.messages.encode_reply)(super::delivery::OperatorReply {
             reply_to,
             message: message.clone(),
             summary: summary.clone(),
             device_id: wire_device_id.clone(),
             operator_label,
-            kind,
+            kind: wire_kind,
             attachments: attachments.clone(),
             options,
             reply_to_session,
@@ -453,7 +439,7 @@ impl CasService {
                     priority: Some(cas_store::NotificationPriority::Normal),
                     origin: Some(&cas_store::QueueOrigin::Daemon),
                     recipient_device_id: device_id.as_deref(),
-                    kind: Some(kind.as_str()),
+                    kind: Some(kind),
                     attachments: &attachments,
                     acknowledge_prompt_id: req.in_reply_to,
                     ..Default::default()
@@ -498,7 +484,7 @@ impl CasService {
         };
         Ok(Self::success(format!(
             "Commander {} {verdict}\n{detail}\nID: {reply_id}\nAnswered notification_id: {}\nDevice: {wire_device_id}\nStatus: {status} {wire_device_id}{deadline}{used}",
-            kind.as_str(),
+            kind,
             req.in_reply_to
                 .map_or_else(|| "none".to_string(), |id| id.to_string())
         )))

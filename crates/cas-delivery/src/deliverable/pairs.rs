@@ -294,14 +294,14 @@ pub fn pairs(request: &PairsRequest) -> anyhow::Result<PairsReceipt> {
     Ok(receipt)
 }
 
-pub(crate) fn finding(code: &str, message: impl Into<String>) -> Finding {
+pub fn finding(code: &str, message: impl Into<String>) -> Finding {
     Finding {
         code: code.into(),
         message: message.into(),
     }
 }
 
-pub(crate) fn read_manifest(path: &Path) -> anyhow::Result<PairManifest> {
+pub fn read_manifest(path: &Path) -> anyhow::Result<PairManifest> {
     let mut file = fs::File::open(path)?;
     if file.metadata()?.len() > 8 * 1024 * 1024 {
         anyhow::bail!("pairs.json exceeds 8 MB");
@@ -322,7 +322,7 @@ pub(crate) fn write_manifest(dir: &Path, manifest: &PairManifest) -> anyhow::Res
     Ok(())
 }
 
-pub(crate) fn digest(path: &Path) -> std::io::Result<String> {
+pub fn digest(path: &Path) -> std::io::Result<String> {
     let mut file = fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut bytes = [0_u8; 16384];
@@ -384,7 +384,7 @@ fn verify_side(dir: &Path, side: &SideCapture) -> Result<(), Finding> {
     Ok(())
 }
 
-pub(crate) fn revision(root: &Path, value: &str) -> Result<String, UsageError> {
+pub fn revision(root: &Path, value: &str) -> Result<String, UsageError> {
     let output = super::asset::run(
         Command::new("git").current_dir(root).args([
             "rev-parse",

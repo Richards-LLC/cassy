@@ -144,7 +144,7 @@ pub fn message_is_model_refusal(message: &str) -> bool {
 
 /// The only text [`message_is_model_refusal`] reads, so a reader that cannot
 /// hold a whole message can report which of these it holds.
-pub(crate) const MODEL_REFUSAL_NEEDLES: [&str; 6] = [
+pub const MODEL_REFUSAL_NEEDLES: [&str; 6] = [
     "not supported when using codex with a chatgpt account",
     "model",
     "is not supported",
@@ -314,7 +314,7 @@ pub fn codex_account_model_support(
 /// `codex_home`: `preferred`, or the first registry fallback model when the
 /// account's catalogue affirmatively lacks it. `None` when it lacks them all.
 /// A catalogue that cannot say (stale, missing, older client) keeps `preferred`.
-pub(crate) fn codex_model_for_account(
+pub fn codex_model_for_account(
     codex_home: &std::path::Path,
     preferred: &str,
     now: chrono::DateTime<chrono::Utc>,
@@ -329,11 +329,11 @@ pub(crate) fn codex_model_for_account(
 /// `codex --version` of the codex on `PATH` (the binary a worker spawn runs),
 /// bounded by the preflight's own deadline (cas-c8de) so a hung binary
 /// cannot stall a spawn; `None` when it cannot be read in time.
-pub(crate) fn installed_codex_version(deadline: crate::bounded_process::Deadline) -> Option<String> {
+pub fn installed_codex_version(deadline: crate::bounded_process::Deadline) -> Option<String> {
     codex_version(crate::bounded_process::Command::new("codex"), deadline)
 }
 
-pub(crate) fn codex_version(
+pub fn codex_version(
     mut command: crate::bounded_process::Command,
     deadline: crate::bounded_process::Deadline,
 ) -> Option<String> {
@@ -349,7 +349,7 @@ pub(crate) fn codex_version(
 
 /// The `CODEX_HOME` a Codex worker runs against: its account directory with
 /// `~` expanded, or the default `~/.codex` (spawns clear `CODEX_HOME`).
-pub(crate) fn codex_home_path(account_dir: Option<&str>) -> Option<std::path::PathBuf> {
+pub fn codex_home_path(account_dir: Option<&str>) -> Option<std::path::PathBuf> {
     match account_dir {
         Some(dir) => match dir.strip_prefix('~') {
             Some(suffix) => dirs::home_dir().map(|home| home.join(suffix.trim_start_matches('/'))),
@@ -361,7 +361,7 @@ pub(crate) fn codex_home_path(account_dir: Option<&str>) -> Option<std::path::Pa
 
 /// Marks lane evidence that came from the hub's model listing rather than a
 /// local Codex account catalogue.
-pub(crate) const HUB_CATALOGUE_EVIDENCE: &str = "hub-catalogue";
+pub const HUB_CATALOGUE_EVIDENCE: &str = "hub-catalogue";
 
 /// Resolve a lane only after its account has been selected. General capability
 /// evidence can describe another Codex home; replace it with this account's
@@ -372,7 +372,7 @@ pub(crate) const HUB_CATALOGUE_EVIDENCE: &str = "hub-catalogue";
 /// `hub_models` is the hub's model listing when Codex workers route through
 /// the home gateway (GH #2415): those workers have no local `auth.json` or
 /// `models_cache.json`, so the hub's catalogue is the evidence instead.
-pub(crate) fn resolve_lane_account_models(
+pub fn resolve_lane_account_models(
     lane: &str,
     specs: &mut [cas_mux::WorkerSpec],
     snapshot: &cas_factory::CapabilitySnapshot,

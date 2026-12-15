@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 /// One language-server plugin and what it needs on the host.
-pub(crate) struct LspPlugin {
+pub struct LspPlugin {
     /// Key of the plugin in a settings file's `enabledPlugins`.
     pub plugin: &'static str,
     /// Server binary the plugin launches.
@@ -23,7 +23,7 @@ pub(crate) struct LspPlugin {
     markers: &'static [&'static str],
 }
 
-pub(crate) const TYPESCRIPT: LspPlugin = LspPlugin {
+pub const TYPESCRIPT: LspPlugin = LspPlugin {
     plugin: "typescript-lsp@claude-plugins-official",
     binary: "typescript-language-server",
     // `typescript@latest` is the native 7.x, which ships no `tsserver.js`; the
@@ -32,7 +32,7 @@ pub(crate) const TYPESCRIPT: LspPlugin = LspPlugin {
     markers: &["package.json", "tsconfig.json", "jsconfig.json"],
 };
 
-pub(crate) const PYTHON: LspPlugin = LspPlugin {
+pub const PYTHON: LspPlugin = LspPlugin {
     plugin: "pyright-lsp@claude-plugins-official",
     binary: "pyright-langserver",
     install: "npm install -g pyright",
@@ -49,7 +49,7 @@ const MAX_DEPTH: usize = 3;
 
 /// The plugins whose language the project holds: a marker file in the project
 /// root or in a directory up to `MAX_DEPTH` levels below it.
-pub(crate) fn plugins_for(project: &Path) -> Vec<&'static LspPlugin> {
+pub fn plugins_for(project: &Path) -> Vec<&'static LspPlugin> {
     let mut dirs = vec![project.to_path_buf()];
     let mut level = dirs.clone();
     for _ in 0..MAX_DEPTH {
@@ -76,7 +76,7 @@ pub(crate) fn plugins_for(project: &Path) -> Vec<&'static LspPlugin> {
 
 /// The `enabledPlugins` settings value for the project, or `None` when its
 /// language has no plugin.
-pub(crate) fn enabled_plugins(project: &Path) -> Option<serde_json::Value> {
+pub fn enabled_plugins(project: &Path) -> Option<serde_json::Value> {
     let plugins = plugins_for(project);
     if plugins.is_empty() {
         return None;
@@ -89,13 +89,13 @@ pub(crate) fn enabled_plugins(project: &Path) -> Option<serde_json::Value> {
 impl LspPlugin {
     /// Installs the plugin for the user and then disables it there, so only the
     /// worker settings that name it enable it.
-    pub(crate) fn plugin_install_command(&self) -> String {
+    pub fn plugin_install_command(&self) -> String {
         format!("claude plugin install {0} --scope user && claude plugin disable {0} --scope user", self.plugin)
     }
 }
 
 /// Whether Claude's plugin registry in `config_dir` records `plugin` as installed.
-pub(crate) fn plugin_installed_in(config_dir: &Path, plugin: &LspPlugin) -> bool {
+pub fn plugin_installed_in(config_dir: &Path, plugin: &LspPlugin) -> bool {
     let Ok(text) = std::fs::read_to_string(config_dir.join("plugins/installed_plugins.json")) else {
         return false;
     };
@@ -106,7 +106,7 @@ pub(crate) fn plugin_installed_in(config_dir: &Path, plugin: &LspPlugin) -> bool
 }
 
 /// The server binary on `PATH`, if any.
-pub(crate) fn binary_on_path(binary: &str) -> Option<PathBuf> {
+pub fn binary_on_path(binary: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|dir| dir.join(binary)).find(|candidate| candidate.is_file())
 }

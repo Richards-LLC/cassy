@@ -4,7 +4,7 @@ use cas_types::Task;
 use std::path::Path;
 use crate::bounded_process::Command;
 
-const TEMPLATE: &str = include_str!("../../docs/review/pr-body.md");
+const TEMPLATE: &str = include_str!("../../../docs/review/pr-body.md");
 
 pub(crate) struct ReviewBody<'a> {
     pub summary: &'a str,
@@ -43,7 +43,7 @@ impl ReviewBody<'_> {
     }
 }
 
-pub(crate) fn task_risk(task: &Task) -> String {
+pub fn task_risk(task: &Task) -> String {
     if task.risk.is_empty() {
         "not declared".into()
     } else {
@@ -111,7 +111,7 @@ pub(crate) fn contract_evidence(message: &str) -> Vec<String> {
 /// recorded on the task, and a field nobody supplied renders as `—`. The
 /// prompting wording ("not supplied", "not declared") belongs to the PR body
 /// generator ([`delivery_body`]) only, where it asks the author for it.
-pub(crate) fn merge_request_review(
+pub fn merge_request_review(
     repo: &Path,
     task: &Task,
     base: &str,
@@ -156,7 +156,7 @@ pub(crate) fn merge_request_review(
 /// Preserve copied proof once, with the same immutable file used by local reads
 /// and the published artifact. Publication errors leave the caller's full text
 /// in-band; a missing evidence store must never hide evidence.
-pub(crate) fn relay_evidence_manifest(
+pub fn relay_evidence_manifest(
     cas_root: &Path,
     task_id: &str,
     body: &str,
@@ -421,7 +421,7 @@ fn line_counts(repo: &Path, base: &str, head: &str) -> Result<[[usize; 2]; 3]> {
 /// GitHub issue the task cites gets a `Closes owner/repo#N` line, so GitHub
 /// closes it when the PR merges into the default branch (cas-1cfd).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn delivery_body(
+pub fn delivery_body(
     repo: &Path,
     task: Option<&Task>,
     default_repo: Option<&str>,
@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn shared_delivery_and_release_fixtures() {
         let fixtures: serde_json::Value =
-            serde_json::from_str(include_str!("../../docs/review/pr-body-fixtures.json")).unwrap();
+            serde_json::from_str(include_str!("../../../docs/review/pr-body-fixtures.json")).unwrap();
         for fixture in fixtures.as_array().unwrap() {
             let fields = &fixture["fields"];
             let field = |key: &str| fields[key].as_str().unwrap();

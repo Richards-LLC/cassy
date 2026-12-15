@@ -26,7 +26,7 @@ const AUTH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 // short-lived Claude process during the same token refresh (GH #1294).
 const CLAUDE_AUTH_PROBE_INTERVAL_MS: u64 = 60_000;
 
-pub(crate) use cas_factory_ops::factory_preflight::BinaryObservation;
+pub use cas_factory_ops::factory_preflight::BinaryObservation;
 #[cfg(test)]
 use cas_factory_ops::factory_preflight::{CLAUDE_ENDPOINT, CODEX_ENDPOINT};
 
@@ -45,7 +45,7 @@ pub use cas_factory_ops::factory_preflight::{harness_route_identity, route_ident
 /// checked with their own local CLI status commands; Grok's models command is
 /// the existing bounded auth/availability surface and is still restricted to
 /// doctor/preflight callers.
-pub(crate) fn probe_harness(
+pub fn probe_harness(
     harness: Harness,
     model: &str,
     account_dir: Option<&str>,
@@ -153,7 +153,7 @@ pub fn probe_key_presence(
 /// the operator can act on. Harnesses without account plumbing return
 /// `Unknown` rather than a verdict, because absence of a probe is not evidence
 /// of a bad account.
-pub(crate) fn probe_account_auth(
+pub fn probe_account_auth(
     cli: cas_mux::SupervisorCli,
     account_dir: Option<&str>,
     deadline: Deadline,
@@ -452,7 +452,7 @@ fn probe_codex_home_auth(home: &Path, now_ms: u64, deadline: Deadline) -> Capabi
 /// stdin. Only one that cannot within the bound is `Unavailable`; no host
 /// found or too little budget left gives no verdict. The probe reads
 /// no account, so its verdict never reads as a login failure.
-pub(crate) fn probe_codex_exec_host(deadline: Deadline) -> CapabilityEvidence {
+pub fn probe_codex_exec_host(deadline: Deadline) -> CapabilityEvidence {
     let now_ms = cas_factory::CapabilitySnapshot::now_ms();
     // Homebrew links only `codex` onto PATH; the host sits beside its target.
     let beside = |codex: &Path| {

@@ -21,14 +21,14 @@ use serde::{Deserialize, Serialize};
 const DIR: &str = "factory-tools-ready";
 const MAX_FRONTS: usize = 32;
 
-pub(crate) const LISTING_DEADLINE: Duration = Duration::from_secs(300);
+pub const LISTING_DEADLINE: Duration = Duration::from_secs(300);
 
 /// Request ids the stable front uses for its own catalog probe, which runs before
 /// it answers the client's `initialize`. The client holds no tools at that point.
-pub(crate) const FRONT_PROBE_PREFIX: &str = "cassy-front-";
+pub const FRONT_PROBE_PREFIX: &str = "cassy-front-";
 
 /// Set by the front on each backend it starts: the pid that outlives backend swaps.
-pub(crate) const FRONT_PID_ENV: &str = "CAS_FRONT_PID";
+pub const FRONT_PID_ENV: &str = "CAS_FRONT_PID";
 
 fn marker(cas_root: &Path, session: &str, worker: &str) -> Option<PathBuf> {
     let safe = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
@@ -130,14 +130,14 @@ fn record_listing(cas_root: &Path, session: &str, worker: &str, launch_id: Optio
     launch.write(&path)
 }
 
-#[cfg(test)]
-pub(crate) fn record_tools_listed(cas_root: &Path, session: &str, worker: &str, server_pid: u32) -> io::Result<()> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn record_tools_listed(cas_root: &Path, session: &str, worker: &str, server_pid: u32) -> io::Result<()> {
     record_listing(cas_root, session, worker, None, server_pid)
 }
 
 /// A `tools/list` was answered. Only the external client's listing counts: the
 /// front's private probe precedes the client's own tools (GH #2128).
-pub(crate) fn note_tools_listed(cas_root: &Path, request_id: &str) {
+pub fn note_tools_listed(cas_root: &Path, request_id: &str) {
     if !request_id.starts_with(FRONT_PROBE_PREFIX) {
         record_from_environment(cas_root);
         crate::timings::supervisor_launch_mark("mcp_ready");
@@ -164,7 +164,7 @@ fn record_from_environment_as(cas_root: &Path, session: &str, worker: &str, own_
     }
 }
 
-pub(crate) fn await_launch_listing(cas_root: &Path, session: &str, worker: &str, launch_id: &str) -> io::Result<()> {
+pub fn await_launch_listing(cas_root: &Path, session: &str, worker: &str, launch_id: &str) -> io::Result<()> {
     let path = marker(cas_root, session, worker).filter(|_| cas_root.is_dir())
         .ok_or_else(|| io::Error::other("invalid worker readiness path"))?;
     let _lock = lock_marker(&path)?;
@@ -174,7 +174,7 @@ pub(crate) fn await_launch_listing(cas_root: &Path, session: &str, worker: &str,
 
 /// A new or recycled worker starts awaiting its listing, so a record from its
 /// predecessor's still-live server cannot release its first wake early.
-pub(crate) fn await_listing(cas_root: &Path, session: &str, worker: &str) {
+pub fn await_listing(cas_root: &Path, session: &str, worker: &str) {
     let Some(path) = marker(cas_root, session, worker).filter(|_| cas_root.is_dir()) else { return };
     let written = lock_marker(&path).and_then(|_lock| {
         write_atomically(&path, AWAITING.as_bytes())?;
@@ -201,7 +201,7 @@ fn listing_overdue(path: &Path) -> bool {
 /// Whether the worker's current MCP server has listed its tools. An awaiting
 /// record, or one left by a server that has since exited, does not count; no
 /// record at all is a worker this daemon did not launch, whose tools are listed.
-pub(crate) fn tools_listed(cas_root: &Path, session: &str, worker: &str, pid_alive: impl Fn(u32) -> bool) -> bool {
+pub fn tools_listed(cas_root: &Path, session: &str, worker: &str, pid_alive: impl Fn(u32) -> bool) -> bool {
     let Some(path) = marker(cas_root, session, worker) else { return true };
     if listing_overdue(&path) {
         return true;
@@ -218,7 +218,7 @@ pub(crate) fn tools_listed(cas_root: &Path, session: &str, worker: &str, pid_ali
 
 /// A launch that actually listed tools and now has no surviving listed front.
 /// The last front's incarnation identifies this outage across daemon restarts.
-pub(crate) fn disconnected_front(
+pub fn disconnected_front(
     cas_root: &Path,
     session: &str,
     worker: &str,
@@ -235,8 +235,8 @@ pub(crate) fn disconnected_front(
 
 /// A backend that is not the front's own process lists tools: `backend_pid` is that
 /// backend's pid, which a hot update may retire before the client lists again.
-#[cfg(test)]
-pub(crate) fn note_listed_by_backend_for_test(cas_root: &Path, request_id: &str, backend_pid: u32) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn note_listed_by_backend_for_test(cas_root: &Path, request_id: &str, backend_pid: u32) {
     if !request_id.starts_with(FRONT_PROBE_PREFIX)
         && let (Ok(session), Ok(worker)) = (std::env::var("CAS_FACTORY_SESSION"), std::env::var("CAS_AGENT_NAME"))
     {
@@ -244,8 +244,8 @@ pub(crate) fn note_listed_by_backend_for_test(cas_root: &Path, request_id: &str,
     }
 }
 
-#[cfg(test)]
-pub(crate) fn path_for_test(cas_root: &Path, session: &str, worker: &str) -> PathBuf {
+#[cfg(any(test, feature = "test-support"))]
+pub fn path_for_test(cas_root: &Path, session: &str, worker: &str) -> PathBuf {
     marker(cas_root, session, worker).expect("fixture names are valid")
 }
 

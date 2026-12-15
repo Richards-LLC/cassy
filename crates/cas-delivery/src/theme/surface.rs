@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use super::{Radius, Refusal, RefusalCode};
 
-pub(super) const TABLE: &str = include_str!("../../../hub-web/surface-tokens.json");
+pub(super) const TABLE: &str = include_str!("../../../../hub-web/surface-tokens.json");
 
 /// A JSON object read in the order the table writes it, so the vocabulary
 /// lists knobs, values and parts as the table does.
@@ -302,7 +302,7 @@ fn refuse(message: String) -> Refusal {
 /// Refuses a surface or a part's knobs that are not in the table, are out of
 /// its bounds, or name a part or a knob a part may not set, and a part's skin
 /// that is not what [`super::skin`] allows.
-pub(crate) fn check(surface: &BTreeMap<String, Value>, parts: &BTreeMap<String, BTreeMap<String, Value>>) -> Result<(), Refusal> {
+pub fn check(surface: &BTreeMap<String, Value>, parts: &BTreeMap<String, BTreeMap<String, Value>>) -> Result<(), Refusal> {
     let table = &*SHIPPED;
     for (name, value) in surface {
         table.judge_named(name, value, false).map_err(refuse)?;
@@ -330,7 +330,7 @@ pub(crate) fn check_radius(radius: &Radius) -> Result<(), Refusal> {
 /// The surface vocabulary as plain text: every knob with its bounds, default
 /// and one-line purpose, the parts, and the fonts. Generated from the table,
 /// so it cannot disagree with what [`check`] refuses.
-pub(crate) fn vocabulary() -> String {
+pub fn vocabulary() -> String {
     let table = &*SHIPPED;
     let mut out = String::new();
     let _ = writeln!(

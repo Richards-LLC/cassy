@@ -5,17 +5,16 @@
 
 use sentry::ClientInitGuard;
 
-/// Get Sentry DSN from environment or use default
+/// The application's compiled-in Sentry DSN.
+pub trait SentryHooks {
+    /// `SENTRY_DSN` when set and non-empty, else `CAS_SENTRY_DSN`, as the
+    /// application was built. `None` disables Sentry.
+    fn sentry_dsn(&self) -> Option<&'static str>;
+}
+
+/// Get Sentry DSN from the application's build environment
 fn get_sentry_dsn() -> Option<&'static str> {
-    // Allow override via environment variable
-    if let Some(dsn) = option_env!("SENTRY_DSN") {
-        if !dsn.is_empty() {
-            return Some(dsn);
-        }
-    }
-    // Production DSN (set at compile time or via env)
-    // Returns None if not configured, which disables Sentry
-    option_env!("CAS_SENTRY_DSN")
+    crate::host::Application.sentry_dsn()
 }
 
 /// Initialize Sentry crash reporting if telemetry is enabled.
@@ -40,7 +39,7 @@ pub fn init(telemetry_enabled: bool) -> Option<ClientInitGuard> {
     let guard = sentry::init((
         dsn,
         sentry::ClientOptions {
-            release: Some(env!("CARGO_PKG_VERSION").into()),
+            release: Some(cas_types::CAS_VERSION.into()),
             environment: Some(
                 if cfg!(debug_assertions) {
                     "development"

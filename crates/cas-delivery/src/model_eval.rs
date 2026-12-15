@@ -245,7 +245,7 @@ fn read(task: &Task) -> Result<Option<Evaluation>> {
 
 /// Targets are supervisor-authenticated; receipts are assignee/supervisor proof.
 /// A below-bar result is saved as a miss and cannot authorize close.
-pub(crate) fn record_note(
+pub fn record_note(
     root: &Path,
     store: &dyn cas_store::TaskStore,
     id: &str,
@@ -303,7 +303,7 @@ pub(crate) fn record_note(
 }
 
 /// A phase exception never waives a failed model evaluation.
-pub(crate) fn refusal(root: &Path, task: &Task) -> Result<Option<String>> {
+pub fn refusal(root: &Path, task: &Task) -> Result<Option<String>> {
     let Some(state) = read(task)? else {
         return Ok(None);
     };
@@ -333,8 +333,8 @@ pub(crate) fn refusal(root: &Path, task: &Task) -> Result<Option<String>> {
     Ok(None)
 }
 
-#[cfg(test)]
-pub(crate) fn fixture_receipt(
+#[cfg(any(test, feature = "test-support"))]
+pub fn fixture_receipt(
     root: &Path,
     id: &str,
     thresholds: serde_json::Value,

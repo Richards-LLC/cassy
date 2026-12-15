@@ -49,13 +49,13 @@ fn recycle_boundary_path(root: &Path, session: &str, worker: &str) -> PathBuf {
 }
 
 /// Written after the predecessor stops and before the replacement launches.
-pub(crate) fn record_worker_recycle_boundary(root: &Path, session: &str, worker: &str) -> std::io::Result<()> {
+pub fn record_worker_recycle_boundary(root: &Path, session: &str, worker: &str) -> std::io::Result<()> {
     let path = recycle_boundary_path(root, session, worker);
     std::fs::create_dir_all(path.parent().expect("boundary directory"))?;
     std::fs::write(path, chrono::Utc::now().to_rfc3339())
 }
 
-pub(crate) fn worker_recycle_boundary(root: &Path, session: &str, worker: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+pub fn worker_recycle_boundary(root: &Path, session: &str, worker: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     let value = std::fs::read_to_string(recycle_boundary_path(root, session, worker)).ok()?;
     chrono::DateTime::parse_from_rfc3339(value.trim()).ok().map(|at| at.with_timezone(&chrono::Utc))
 }
@@ -199,9 +199,9 @@ pub fn transcript_records_clear(path: &Path) -> bool {
 /// failure loop reported by GH #751. The paired failure markers avoid treating
 /// an ordinary user sentence containing "prompt is too long" as a harness
 /// failure.
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait TranscriptReader {
+pub trait TranscriptReader {
     fn jsonl_tail(&self, path: &Path, window: u64) -> Option<(u64, String)>;
 }
 

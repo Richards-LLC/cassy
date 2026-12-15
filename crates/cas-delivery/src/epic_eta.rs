@@ -164,7 +164,7 @@ fn eta_text(steps: Steps, ci: &Median, review: &Median, now: DateTime<Utc>) -> S
 /// The `epic_status` ETA block: one line per child with a queued step or a
 /// parked wait (at most `max_children`), then the epic's. Empty when no child
 /// is open.
-pub(crate) fn render_epic_eta(
+pub fn render_epic_eta(
     root: &Path,
     subtasks: &[Task],
     now: DateTime<Utc>,

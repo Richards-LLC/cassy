@@ -23,9 +23,9 @@ use super::{
 };
 
 /// Application services used by themes and Fixy, bound at compile time by the CLI.
-pub(crate) struct Host;
+pub struct Host;
 
-pub(crate) trait ThemeFixyHost {
+pub trait ThemeFixyHost {
     fn find_saved_secret(cas_dir: &Path, project: &Path, name: &str) -> anyhow::Result<Option<PathBuf>>;
     fn save_secret(cas_dir: &Path, project: &Path, name: &str, value: &str) -> anyhow::Result<PathBuf>;
     fn default_hub_root() -> anyhow::Result<PathBuf>;
@@ -40,7 +40,7 @@ pub(crate) trait ThemeFixyHost {
 
 /// Keep integration tests on the real MCP and command paths.
 #[cfg(test)]
-pub(crate) trait ThemeFixyTestHost {
+pub trait ThemeFixyTestHost {
     type CasCore;
     type CasService;
     type IdRequest;
@@ -176,13 +176,13 @@ impl Themes {
         Ok(Self::new(&Host::default_hub_root().map_err(unwritable)?))
     }
 
-    pub(crate) fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
+    pub fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
         let mut themes = Self::for_user()?;
         themes.store = themes.store.in_project(cas_root);
         Ok(themes)
     }
 
-    pub(crate) fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
+    pub fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
         self.store.save_history(ids, team)
     }
 
@@ -246,7 +246,7 @@ impl Themes {
         self.preview_solved(spec, solved, image, now, shoot)
     }
 
-    pub(crate) fn preview_library(
+    pub fn preview_library(
         &self,
         library: &ThemeLibrary,
         theme: LibrarySpec,
@@ -327,7 +327,7 @@ impl Themes {
         Ok(Preview { preview_id, theme: solved.theme, report: solved.report, report_path, captures })
     }
 
-    pub(crate) fn library_spec(&self, preview_id: Option<&str>) -> Result<ThemeSpec, Refusal> {
+    pub fn library_spec(&self, preview_id: Option<&str>) -> Result<ThemeSpec, Refusal> {
         let (theme, spec) = if let Some(id) = preview_id {
             let saved = self.read_preview(id)?;
             (saved.theme, saved.spec)
@@ -393,7 +393,7 @@ impl Themes {
         })
     }
 
-    pub(crate) fn set_from_library(
+    pub fn set_from_library(
         &self,
         author: Author,
         theme: LibrarySpec,
@@ -415,11 +415,11 @@ impl Themes {
         self.set_with_library(author, SetRequest { preview_id: Some(preview_id), intent, ..SetRequest::default() }, library_id, now)
     }
 
-    pub(crate) fn rename_library(&self, library: &ThemeLibrary, name: &str, new_name: &str) -> Result<LibraryRename, Refusal> {
+    pub fn rename_library(&self, library: &ThemeLibrary, name: &str, new_name: &str) -> Result<LibraryRename, Refusal> {
         self.store.rename_library(library, name, new_name)
     }
 
-    pub(crate) fn delete_library(&self, library: &ThemeLibrary, name: &str) -> Result<LibraryDelete, Refusal> {
+    pub fn delete_library(&self, library: &ThemeLibrary, name: &str) -> Result<LibraryDelete, Refusal> {
         self.store.delete_library(library, name)
     }
 
@@ -569,7 +569,7 @@ impl Themes {
     }
 }
 
-pub(crate) fn require_role(author: &Author) -> Result<(), Refusal> {
+pub fn require_role(author: &Author) -> Result<(), Refusal> {
     if may_change(&author.role) {
         Ok(())
     } else {
@@ -620,12 +620,12 @@ const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::af
 /// small person chasing it, all CSS transform animation. It is the example a
 /// preview can start from, and the file Commander's scene rails are written
 /// against (hub-web/src/scene-layer.ts).
-const BLUSTERY_DAY_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-web/scenes/claw-clip.html"));
+const BLUSTERY_DAY_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hub-web/scenes/claw-clip.html"));
 
 /// The second scene: a person with a red umbrella walking into slanted rain and
 /// hopping puddles, drawn on a canvas, so it is the example that reports honest
 /// `work` in its pong.
-const RAIN_WALK_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-web/scenes/rain-walk.html"));
+const RAIN_WALK_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hub-web/scenes/rain-walk.html"));
 
 /// Panels a scene can show through: the theme's own css makes them translucent,
 /// since Commander paints nothing over a scene that the theme did not open.

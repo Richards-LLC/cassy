@@ -55,7 +55,7 @@ pub fn init_process_accounting() {
 
 // Core modules
 pub use cas_workflow::account_lifecycle;
-pub(crate) mod account_links;
+pub(crate) use cas_delivery::account_links;
 pub use cas_workflow::account_registry;
 pub use cas_workflow::account_selection;
 /// Account policy from `cas_workflow`, with the static launch-environment
@@ -67,7 +67,7 @@ pub mod accounts {
 pub use cas_workflow::agent_id;
 pub use cas_factory_ops::agent_model;
 pub use cas_factory_ops::artifacts;
-pub mod async_runtime;
+pub use cas_delivery::async_runtime;
 use cas_runtime::bounded_process;
 use cas_runtime::git_memo;
 pub mod bridge;
@@ -78,60 +78,60 @@ pub mod cloud {
     pub use cas_workflow::cloud::*;
     pub use crate::cli::cloud::pull_hooks::CloudSyncer;
 }
-pub mod capability;
+pub use cas_delivery::capability;
 pub use cas_workflow::claude_credentials;
 pub use cas_runtime::config;
 pub use cas_factory_ops::consolidation;
 pub mod coordination;
 pub use cas_factory_ops::daemon;
 pub use cas_workflow::delivery_identity;
-pub(crate) mod rule_refs;
+pub(crate) use cas_delivery::rule_refs;
 pub use cas_runtime::error;
-pub(crate) mod epic_design_review;
-pub(crate) mod epic_eta;
+pub(crate) use cas_delivery::epic_design_review;
+pub(crate) use cas_delivery::epic_eta;
 pub use cas_factory_ops::extraction;
-pub mod fast_lane;
-pub mod fixy;
-pub(crate) mod fast_lane_walk;
+pub use cas_delivery::fast_lane;
+pub use cas_delivery::fixy;
+pub(crate) use cas_delivery::fast_lane_walk;
 use cas_runtime::light_lane;
 #[doc(hidden)]
 pub use light_lane::run_detached_worker;
-pub mod factory_auth_health;
-pub mod factory_hook_canary;
+pub use cas_delivery::factory_auth_health;
+pub use cas_delivery::factory_hook_canary;
 pub use cas_workflow::factory_build_guard;
 pub use cas_workflow::factory_build_routing;
 pub(crate) use cas_factory_ops::factory_build_memory;
-pub(crate) mod factory_candidate_queue;
+pub(crate) use cas_delivery::factory_candidate_queue;
 #[doc(hidden)]
 pub use cas_workflow::factory_ci_retry;
 pub use cas_workflow::factory_delivery_wake;
-pub(crate) mod pinned_lane;
-pub(crate) mod decision_wait;
+pub(crate) use cas_delivery::pinned_lane;
+pub(crate) use cas_delivery::decision_wait;
 pub use cas_workflow::deterministic_red;
 pub use cas_workflow::factory_worker_check;
 pub use cas_workflow::worker_sandbox_profile;
-pub(crate) mod claude_lsp;
+pub(crate) use cas_delivery::claude_lsp;
 pub use cas_workflow::factory_capacity_wait;
 pub use cas_workflow::factory_worker_runs;
 pub(crate) use cas_runtime::fs_stamp;
-pub mod factory_context_reset;
+pub use cas_delivery::factory_context_reset;
 pub use cas_workflow::factory_isolation;
-pub mod factory_permission_relay;
+pub use cas_delivery::factory_permission_relay;
 pub use cas_factory_ops::factory_preflight;
 pub use cas_workflow::factory_daemon_health;
-pub(crate) mod factory_autostaff;
-pub mod factory_standby;
+pub(crate) use cas_delivery::factory_autostaff;
+pub use cas_delivery::factory_standby;
 pub use cas_workflow::factory_binary_skew;
-pub(crate) mod factory_tools_ready;
+pub(crate) use cas_delivery::factory_tools_ready;
 pub use cas_workflow::factory_session_scope;
 pub use cas_workflow::factory_supervisor_overlap;
 pub use cas_workflow::supervisor_notices;
 pub use cas_workflow::supervisor_auto_clear;
 pub use cas_workflow::supervisor_continuity;
-pub(crate) mod supervisor_branch_recovery;
+pub(crate) use cas_delivery::supervisor_branch_recovery;
 pub(crate) use cas_runtime::gh_budget;
 #[cfg(unix)]
-mod gh_shim;
+use cas_delivery::gh_shim;
 #[cfg(unix)]
 #[doc(hidden)]
 pub use gh_shim::run as run_gh_shim;
@@ -158,16 +158,16 @@ pub(crate) use cas_runtime::git_evidence;
 pub use cas_runtime::git_log;
 pub use cas_runtime::harness_policy;
 pub use cas_workflow::task_ownership;
-pub mod task_simulators;
-pub mod db_branch;
-pub mod deliverable;
+pub use cas_delivery::task_simulators;
+pub use cas_delivery::db_branch;
+pub use cas_delivery::deliverable;
 pub mod hooks;
-pub(crate) mod issue_intake;
+pub(crate) use cas_delivery::issue_intake;
 pub use cas_workflow::issue_reconcile;
 pub mod hub;
 pub(crate) use cas_runtime::internal_llm;
 pub use cas_runtime::logging;
-pub mod maintenance_jobs;
+pub use cas_delivery::maintenance_jobs;
 pub use cas_factory_ops::orchestration;
 pub use cas_runtime::otel;
 pub(crate) mod ops;
@@ -175,28 +175,28 @@ pub use cas_factory_ops::qa_evidence;
 pub use cas_workflow::qa_ledger;
 pub use cas_workflow::qa_walk_progress;
 pub use cas_workflow::quality_ledger;
-pub(crate) mod peer_ask_gate;
-pub(crate) mod ci_waste;
-pub mod opencode_preflight;
+pub(crate) use cas_delivery::peer_ask_gate;
+pub(crate) use cas_delivery::ci_waste;
+pub use cas_delivery::opencode_preflight;
 pub(crate) use cas_factory_ops::prompt_revalidation;
 pub use cas_workflow::task_assignment;
-pub(crate) mod pending_delivery;
+pub(crate) use cas_delivery::pending_delivery;
 pub use cas_workflow::worker_task_queue;
 pub use cas_workflow::worker_lifecycle;
 pub use cas_factory_ops::qa_pass;
 pub use cas_factory_ops::qa_registry;
 pub use cas_workflow::qa_impact;
-pub mod qa_upkeep;
-pub mod qa_seed;
+pub use cas_delivery::qa_upkeep;
+pub use cas_delivery::qa_seed;
 pub use cas_workflow::qa_post_release;
 pub use cas_workflow::rapid_response;
-pub mod qa_traffic;
+pub use cas_delivery::qa_traffic;
 /// cas-e8d1 (GH #1233): open work the record says is done.
 pub use cas_workflow::backlog_hygiene;
 pub use cas_workflow::qa_author_override;
-pub mod recovery_decision;
-pub(crate) mod phase_outcome;
-pub(crate) mod model_eval;
+pub use cas_delivery::recovery_decision;
+pub(crate) use cas_delivery::phase_outcome;
+pub(crate) use cas_delivery::model_eval;
 /// The QA batch from `cas_workflow`, with the deferred-close check that takes
 /// this crate's typed commit-receipt window.
 pub mod qa_batch {
@@ -207,22 +207,28 @@ pub mod release_reconcile {
     pub use cas_workflow::release_reconcile::*;
     pub use crate::cli::root_workflow_hooks::preview_release;
 }
-pub(crate) mod review_body;
-pub mod retrieval_eval;
-pub mod retrieval_parity;
-pub mod sentry;
+pub(crate) use cas_delivery::review_body;
+pub use cas_delivery::retrieval_eval;
+pub use cas_delivery::retrieval_parity;
+pub use cas_delivery::sentry;
 pub(crate) use cas_runtime::server_signals;
 use cas_runtime::skill_validation;
 pub use cas_runtime::telemetry;
 pub use cas_runtime::test_paths;
-pub mod theme;
+pub use cas_delivery::theme;
 pub use cas_runtime::timings;
-pub mod tools_manifest;
+pub use cas_delivery::tools_manifest;
 pub use cas_runtime::tracing;
 pub mod ui;
 pub use cas_factory_ops::worktree;
 
-pub use ops::{install_factory_ops_host, install_workflow_host};
+pub use ops::{ensure_delivery_host_installed, install_factory_ops_host, install_workflow_host};
+
+/// Tests that drive `cas_delivery` through this application host.
+#[cfg(test)]
+mod delivery_app_tests {
+    pub(crate) mod project_hold;
+}
 
 /// Tests that drive `cas_workflow` through this application host.
 #[cfg(test)]
@@ -662,7 +668,5 @@ pub use types::{
     Session, SessionOutcome, Skill, Spec, Task, TaskStatus, Verification, Worktree, WorktreeStatus,
 };
 
-#[cfg(test)]
-mod project_hold_tests;
 
 pub use cas_workflow::finding_triage;

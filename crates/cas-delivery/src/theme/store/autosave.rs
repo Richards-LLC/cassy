@@ -113,7 +113,7 @@ impl ThemeStore {
     }
 
     /// Queues reviewed history for the selected user team without applying it.
-    pub(crate) fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
+    pub fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
         let (_, destination) = SaveJob::config(self, None)?;
         let destination = destination
             .filter(|target| target.team == team)
@@ -386,7 +386,7 @@ impl ThemeStore {
         })
     }
 
-    pub(crate) fn retry_library_saves(&self) -> Result<(), Refusal> {
+    pub fn retry_library_saves(&self) -> Result<(), Refusal> {
         if self
             .read_stored()
             .map_err(unwritable)?

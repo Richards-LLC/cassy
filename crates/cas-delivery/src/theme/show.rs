@@ -10,7 +10,7 @@
 
 mod saved;
 
-pub(crate) use saved::{delete_saved, list_saved, play_saved, rename_saved, save};
+pub use saved::{delete_saved, list_saved, play_saved, rename_saved, save};
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -24,7 +24,7 @@ use super::store::Author;
 use super::{Refusal, RefusalCode};
 
 static TABLE: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../hub-web/firework-show.json")).expect("hub-web/firework-show.json is valid JSON")
+    serde_json::from_str(include_str!("../../../../hub-web/firework-show.json")).expect("hub-web/firework-show.json is valid JSON")
 });
 
 /// The table the page reads too: limits, shape defaults, colour roles, presets.

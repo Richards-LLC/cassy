@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AutostaffConfig;
 
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait AutostaffHooks {
+pub trait AutostaffHooks {
     fn spawner(
         &self, root: &Path, session: &str,
     ) -> impl std::ops::AsyncFn(serde_json::Value) -> Result<(), String>;
@@ -44,7 +44,7 @@ const SAMPLE_RETENTION_HOURS: i64 = 48;
 const MORNING_HOUR: u32 = 7;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub(crate) struct State {
+pub struct State {
     /// Task id -> when this session auto-staffed it. A task is staffed once.
     #[serde(default)]
     pub staffed: BTreeMap<String, DateTime<Utc>>,
@@ -112,7 +112,7 @@ impl State {
 }
 
 /// Why a ready task is not auto-staffed, or `None` when it is eligible.
-pub(crate) fn ineligible(
+pub fn ineligible(
     task: &cas_types::Task,
     policy: &AutostaffConfig,
     default_repo: Option<&str>,
@@ -151,7 +151,7 @@ pub(crate) fn ineligible(
 
 /// One staffing decision, also traced with its reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Decision {
+pub enum Decision {
     Spawned { task_id: String },
     Refused { task_id: String, reason: String },
     Full { live: usize, booting: usize, cap: usize },
@@ -411,14 +411,14 @@ pub(crate) fn morning_report(
 /// The daemon's change detector: a pass runs only when the director snapshot
 /// that decides staffing changed since the last pass.
 #[derive(Debug, Default)]
-pub(crate) struct Trigger {
+pub struct Trigger {
     fingerprint: Option<u64>,
     report_checked: Option<NaiveDate>,
 }
 
 impl Trigger {
     /// Whether this snapshot differs from the last one seen.
-    pub(crate) fn changed(&mut self, data: &cas_factory::DirectorData) -> bool {
+    pub fn changed(&mut self, data: &cas_factory::DirectorData) -> bool {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for task in data.ready_tasks.iter().chain(&data.in_progress_tasks) {
@@ -434,7 +434,7 @@ impl Trigger {
     }
 
     /// Whether the morning report is due for a check today (local time).
-    pub(crate) fn report_due(&mut self, now: DateTime<Utc>) -> bool {
+    pub fn report_due(&mut self, now: DateTime<Utc>) -> bool {
         let local = now.with_timezone(&Local);
         if local.hour() < MORNING_HOUR || self.report_checked == Some(local.date_naive()) {
             return false;
@@ -445,7 +445,7 @@ impl Trigger {
 }
 
 /// The daemon job: an autostaff pass and/or the morning report, off the loop.
-pub(crate) fn run_job(cas_root: &Path, session: &str, staff: bool, report: bool) {
+pub fn run_job(cas_root: &Path, session: &str, staff: bool, report: bool) {
     let now = Utc::now();
     if staff {
         match tokio::runtime::Builder::new_current_thread().enable_all().build() {

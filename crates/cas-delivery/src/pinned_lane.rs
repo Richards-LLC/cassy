@@ -6,15 +6,15 @@ use cas_runtime::git_evidence::normalize_external_target_branch;
 use cas_store::TaskStore;
 use cas_types::{Task, TaskType};
 
-use crate::factory_build_routing::Application;
+use crate::host::Application;
 
-pub(crate) trait LaneRepository {
+pub trait LaneRepository {
     fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool;
     fn default_branch(&self, repo: &Path) -> Option<String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PinnedTarget {
+pub enum PinnedTarget {
     Live,
     Retarget { lane: String, reason: String },
     Refuse { lane: String, reason: String },
@@ -107,7 +107,7 @@ fn verdict(
     }
 }
 
-pub(crate) fn classify(
+pub fn classify(
     store: &dyn TaskStore,
     repo: &Path,
     task: &Task,
@@ -136,7 +136,7 @@ fn retarget_blocker(task: &Task) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn retarget(
+pub fn retarget(
     store: &dyn TaskStore,
     current: &Task,
     lane: &str,
@@ -169,7 +169,7 @@ pub(crate) fn retarget(
     Ok(Some(note))
 }
 
-pub(crate) fn unstaffable<'a>(
+pub fn unstaffable<'a>(
     cas_root: &Path,
     store: &dyn TaskStore,
     tasks: impl IntoIterator<Item = &'a Task>,
@@ -218,7 +218,7 @@ pub(crate) fn unstaffable<'a>(
         .collect()
 }
 
-pub(crate) fn gate_unstaffable(cas_root: &Path, data: &mut cas_factory::DirectorData) {
+pub fn gate_unstaffable(cas_root: &Path, data: &mut cas_factory::DirectorData) {
     let Ok(store) = crate::store::open_task_store_cached(cas_root) else { return };
     let mut lanes: HashMap<String, bool> = HashMap::new();
     let tasks: Vec<Task> = data

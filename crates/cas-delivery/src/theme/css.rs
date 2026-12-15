@@ -143,7 +143,7 @@ pub(super) fn data_image(address: &str, whom: &str) -> Result<usize, Refusal> {
     }
 }
 
-pub(crate) fn still_image(bytes: &[u8]) -> Result<&'static str, &'static str> {
+pub fn still_image(bytes: &[u8]) -> Result<&'static str, &'static str> {
     if let Some(mut chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
         // Each chunk is a length, a four-letter type, the data and a CRC. An
         // animated PNG declares itself in `acTL`, before the first image data.

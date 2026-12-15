@@ -9,7 +9,7 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Bar {
+pub struct Bar {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -22,9 +22,9 @@ pub(crate) struct Bar {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Receipt {
-    pub(crate) measurements: BTreeMap<String, f64>,
-    pub(crate) receipt: String,
+pub struct Receipt {
+    pub measurements: BTreeMap<String, f64>,
+    pub receipt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) artifact_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,14 +33,14 @@ pub(crate) struct Receipt {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Outcome {
-    pub(crate) target: BTreeMap<String, Bar>,
+pub struct Outcome {
+    pub target: BTreeMap<String, Bar>,
     #[serde(default)]
-    pub(crate) evidence: Option<Receipt>,
+    pub evidence: Option<Receipt>,
 }
 
 impl Outcome {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.target.is_empty(),
             "outcome target needs at least one metric"
@@ -89,7 +89,7 @@ impl Outcome {
         Ok(())
     }
 
-    pub(crate) fn misses(&self) -> Vec<String> {
+    pub fn misses(&self) -> Vec<String> {
         self.target
             .iter()
             .filter_map(|(metric, bar)| {
@@ -140,7 +140,7 @@ fn read(task: &Task) -> Result<Option<Outcome>> {
 
 /// Called only after the MCP boundary authenticates a live supervisor.
 /// Targets are immutable: receipt updates cannot quietly lower the agreed bar.
-pub(crate) fn record_note(
+pub fn record_note(
     root: &Path,
     store: &dyn cas_store::TaskStore,
     id: &str,
@@ -231,7 +231,7 @@ fn overridden(root: &Path, task: &Task) -> bool {
 }
 
 /// Internal operator writer; the CLI and shell guard authenticate the caller.
-pub(crate) fn record_override(
+pub fn record_override(
     root: &Path,
     store: &dyn cas_store::TaskStore,
     id: &str,
@@ -285,7 +285,7 @@ pub(crate) fn record_override(
 /// Walk a task's ancestors to inherit their prerequisites. Once a prerequisite
 /// edge is crossed, evaluate its outcome and its ancestors' outcomes too. An
 /// epic's own implementation children remain free to work toward its target.
-pub(crate) fn refusal(
+pub fn refusal(
     root: &Path,
     store: &dyn cas_store::TaskStore,
     id: &str,
@@ -358,7 +358,7 @@ pub(crate) fn refusal(
 /// Fail closed for gate/read errors, including a missing prerequisite record.
 // gate[G-20 park as-of]: Outcome unmet (phase outcome)
 // gate-audit[include_self]: selector Start checks prerequisites; close also checks the current outcome. Neither scope waives a failing selected outcome.
-pub(crate) fn check(
+pub fn check(
     root: &Path,
     store: &dyn cas_store::TaskStore,
     id: &str,
@@ -546,7 +546,7 @@ mod tests {
 /// Read on a delivery job before either cached READY evidence or a queued
 /// prompt can request a merge. Fixtures/legacy prompts without a local task
 /// store retain their pre-existing readiness policy.
-pub(crate) fn merge_hold(root: &Path, id: &str) -> Option<String> {
+pub fn merge_hold(root: &Path, id: &str) -> Option<String> {
     if !root.join("cas.db").is_file() {
         return None;
     }

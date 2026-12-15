@@ -64,7 +64,7 @@ fn replay_input(mut show: Value) -> Value {
     show
 }
 
-pub(crate) fn list_saved(cas_root: Option<&Path>) -> Value {
+pub fn list_saved(cas_root: Option<&Path>) -> Value {
     let mut shows = vec![SavedShow {
         name: RELEASE.to_owned(),
         description: "The built-in release celebration.".to_owned(),
@@ -87,7 +87,7 @@ pub(crate) fn list_saved(cas_root: Option<&Path>) -> Value {
     }
 }
 
-pub(crate) fn play_saved(
+pub fn play_saved(
     themes: &Themes,
     cas_root: Option<&Path>,
     author: Author,
@@ -110,7 +110,7 @@ pub(crate) fn play_saved(
     themes.celebrate(author, show, Utc::now())
 }
 
-pub(crate) fn save(
+pub fn save(
     themes: &Themes,
     cas_root: &Path,
     name: &str,
@@ -139,7 +139,7 @@ pub(crate) fn save(
     Ok(json!({"show": response.show}))
 }
 
-pub(crate) fn rename_saved(cas_root: &Path, name: &str, new_name: &str) -> Result<Value, Refusal> {
+pub fn rename_saved(cas_root: &Path, name: &str, new_name: &str) -> Result<Value, Refusal> {
     let (name, new_name) = (mutable_name(name)?, mutable_name(new_name)?);
     let library = ThemeLibrary::for_shows(Some(cas_root))?;
     let response: ShowResponse<SavedShow> = decode_for(
@@ -151,7 +151,7 @@ pub(crate) fn rename_saved(cas_root: &Path, name: &str, new_name: &str) -> Resul
     Ok(json!({"show": response.show}))
 }
 
-pub(crate) fn delete_saved(cas_root: &Path, name: &str) -> Result<Value, Refusal> {
+pub fn delete_saved(cas_root: &Path, name: &str) -> Result<Value, Refusal> {
     let name = mutable_name(name)?;
     let library = ThemeLibrary::for_shows(Some(cas_root))?;
     decode_for(

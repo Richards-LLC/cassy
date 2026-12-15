@@ -16,42 +16,42 @@ use std::path::Path;
 
 use crate::cloud::peer_mailbox::OpenPeerAsk;
 
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait PeerAskHooks {
+pub trait PeerAskHooks {
     fn is_local_agent(&self, store: &dyn cas_store::AgentStore, token: &str) -> bool;
 }
 
 #[cfg(test)]
-pub(crate) struct OperatorNotice {
+pub struct OperatorNotice {
     pub kind: &'static str,
     pub summary: String,
     pub message: String,
 }
 
 #[cfg(test)]
-pub(crate) trait PeerAskTestHooks {
+pub trait PeerAskTestHooks {
     fn operator_notice(&self, prompt: &str) -> serde_json::Result<OperatorNotice>;
     fn merge_core(&self, root: &Path, supervisor: String) -> impl TestMerge;
 }
 
 #[cfg(test)]
-pub(crate) trait TestMerge {
+pub trait TestMerge {
     async fn merge(&self, branch: &str, task: &str) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
 }
 
 /// Asks older than this no longer hold a merge.
 const ASK_WINDOW_SECS: i64 = 3 * 24 * 60 * 60;
-pub(crate) const OVERRIDE_MARKER: &str = "PEER ASK OVERRIDE";
+pub const OVERRIDE_MARKER: &str = "PEER ASK OVERRIDE";
 
 /// What is being merged.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct MergeSubject {
-    pub(crate) task_id: Option<String>,
-    pub(crate) pr: Option<u64>,
-    pub(crate) branch: Option<String>,
+pub struct MergeSubject {
+    pub task_id: Option<String>,
+    pub pr: Option<u64>,
+    pub branch: Option<String>,
     /// `owner/repo` the PR merges in, when known.
-    pub(crate) repo: Option<String>,
+    pub repo: Option<String>,
     /// A PR merge whose number could not be resolved: every explicitly scoped
     /// hold applies (fail closed).
     pub(crate) any_pr: bool,
@@ -118,7 +118,7 @@ fn summary(body: &str) -> String {
 /// The refusal for merging `subject` while `supervisor_agent_id` waits on a
 /// peer. An overridden ask lets the merge through and tells the operator.
 #[cfg(test)]
-pub(crate) fn merge_refusal(
+pub fn merge_refusal(
     cas_root: &Path,
     supervisor_agent_id: &str,
     supervisor_name: &str,
@@ -128,7 +128,7 @@ pub(crate) fn merge_refusal(
     merge_refusal_with_overrides(cas_root, supervisor_agent_id, supervisor_name, operator_session, subject, &mut Vec::new())
 }
 
-pub(crate) fn merge_refusal_with_overrides(
+pub fn merge_refusal_with_overrides(
     cas_root: &Path,
     supervisor_agent_id: &str,
     supervisor_name: &str,
@@ -187,7 +187,7 @@ fn merge_refusal_with_owner(
     None
 }
 
-pub(crate) fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::Task> {
+pub fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::Task> {
     let Ok(store) = crate::store::open_task_store(cas_root) else { return Vec::new(); };
     if let Some(id) = subject.task_id.as_deref() {
         return store.get(id).into_iter().collect();
@@ -214,7 +214,7 @@ pub(crate) fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<
 /// The account behind `assignee` when it is another member of the team: an
 /// agent this machine never registered, which Cassy Cloud lists under a
 /// different user than `self_id`'s. Unknown means not foreign (cas-bb45).
-pub(crate) fn foreign_owner(
+pub fn foreign_owner(
     agents: &[crate::cloud::AgentInfo],
     assignee: &str,
     self_id: &str,
@@ -247,7 +247,7 @@ fn live_foreign_owner(cas_root: &Path, self_id: &str, assignee: &str) -> Option<
 /// operator's decision, however a peer's ask framed it (cas-bb45). The
 /// decision is the operator's recovery decision for the task's epic, which
 /// now names this waiver; the supervisor cannot write one.
-pub(crate) fn foreign_delivery_refusal(cas_root: &Path, self_id: &str, task: &cas_types::Task) -> Option<String> {
+pub fn foreign_delivery_refusal(cas_root: &Path, self_id: &str, task: &cas_types::Task) -> Option<String> {
     foreign_delivery_refusal_with(cas_root, task, |assignee| live_foreign_owner(cas_root, self_id, assignee))
 }
 
@@ -277,7 +277,7 @@ fn foreign_delivery_refusal_with(
 /// its PR the way the QA merge guard does; an unresolvable merge is held by
 /// every explicitly scoped hold.
 #[cfg(test)]
-pub(crate) fn github_merge_refusal(
+pub fn github_merge_refusal(
     cas_root: &Path,
     cwd: &Path,
     command: &str,
@@ -288,7 +288,7 @@ pub(crate) fn github_merge_refusal(
     github_merge_refusal_with_overrides(cas_root, cwd, command, supervisor_agent_id, supervisor_name, operator_session, &mut Vec::new())
 }
 
-pub(crate) fn github_merge_refusal_with_overrides(
+pub fn github_merge_refusal_with_overrides(
     cas_root: &Path,
     cwd: &Path,
     command: &str,

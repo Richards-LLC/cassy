@@ -105,9 +105,9 @@ use cas_core::hooks::{ContextScorer, ContextStores, HookInput};
 use cas_store::{SqliteStore, Store};
 use cas_types::{Entry, EntryType, MemoryTier, Scope};
 
-use crate::factory_build_routing::Application;
+use crate::host::Application;
 
-pub(crate) trait RetrievalHooks {
+pub trait RetrievalHooks {
     fn build_context(&self, input: &HookInput, limit: usize, root: &Path) -> crate::Result<String>;
     fn open_scorer(&self, root: &Path) -> crate::Result<impl ContextScorer + 'static>;
     fn session_stores<'a>(&self, root: &Path, input: &HookInput) -> ContextStores<'a>;

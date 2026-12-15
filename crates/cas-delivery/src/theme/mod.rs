@@ -12,8 +12,8 @@
 pub mod capture;
 mod color;
 mod contrast;
-pub(crate) mod css;
-pub(crate) mod library;
+pub mod css;
+pub mod library;
 pub mod ops;
 mod render;
 pub mod show;
@@ -383,7 +383,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    pub(crate) fn new(code: RefusalCode, message: impl Into<String>) -> Self {
+    pub fn new(code: RefusalCode, message: impl Into<String>) -> Self {
         Self { code, message: message.into(), pairs: Vec::new(), retry_at: None }
     }
 }

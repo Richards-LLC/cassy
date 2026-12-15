@@ -5,10 +5,10 @@ use cas_store::TaskStore;
 use cas_types::Task;
 
 use crate::bounded_process::{Command, Deadline, run_command};
-use crate::factory_build_routing::Application;
+use crate::host::Application;
 use crate::git_evidence::{git_commit_is_ancestor, git_merge_base, is_safe_git_refname};
 
-pub(crate) trait DeliveryHooks {
+pub trait DeliveryHooks {
     fn delivery_target(
         &self,
         root: &Path,
@@ -23,7 +23,7 @@ pub(crate) trait DeliveryHooks {
     ) -> bool;
 }
 
-pub(crate) fn pending_branch<'task>(
+pub fn pending_branch<'task>(
     cas_root: &Path,
     tasks: &dyn TaskStore,
     task: &'task Task,

@@ -10,8 +10,8 @@ const FINGERPRINT_MARKER: &str = "**Fingerprint**: `";
 const REPORT_LEDGER: &str = "bug-reports.jsonl";
 
 /// An agent's report reaches GitHub once its key has this many rows in the window.
-pub(crate) const AGENT_FILING_THRESHOLD: usize = 5;
-pub(crate) const AGENT_FILING_WINDOW_DAYS: i64 = 7;
+pub const AGENT_FILING_THRESHOLD: usize = 5;
+pub const AGENT_FILING_WINDOW_DAYS: i64 = 7;
 
 /// Lowercased words with paths, ids, numbers and hashes collapsed to `#` and gate
 /// tags removed, so one refusal reads the same in every report.
@@ -41,7 +41,7 @@ fn normalize_refusal(text: &str) -> String {
 /// The find-or-file key: the refusal's registry gate codes plus its
 /// normalized headline. Too little text is no key, so nothing matches it.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct RefusalFingerprint {
+pub struct RefusalFingerprint {
     codes: Vec<&'static str>,
     headline: String,
 }
@@ -56,12 +56,12 @@ fn contains_phrase(haystack: &str, needle: &str) -> bool {
 
 impl RefusalFingerprint {
     /// A report leads `actual` with the verbatim refusal: key on its first line.
-    pub(crate) fn of(refusal: &str) -> Option<Self> {
+    pub fn of(refusal: &str) -> Option<Self> {
         Self::keyed(refusal, refusal.lines())
     }
 
     /// A finding's repro ends with the wrong output: key on its last line.
-    pub(crate) fn of_last(repro: &str) -> Option<Self> {
+    pub fn of_last(repro: &str) -> Option<Self> {
         Self::keyed(repro, repro.lines().rev())
     }
 
@@ -75,7 +75,7 @@ impl RefusalFingerprint {
 
     /// Same codes, and one headline contains the other: the earlier report's
     /// text, or the fingerprint it recorded, names this refusal.
-    pub(crate) fn matches(&self, candidate: &str) -> bool {
+    pub fn matches(&self, candidate: &str) -> bool {
         if !self.codes.iter().all(|code| candidate.contains(code)) {
             return false;
         }
@@ -88,7 +88,7 @@ impl RefusalFingerprint {
             })
     }
 
-    pub(crate) fn marker(&self) -> String {
+    pub fn marker(&self) -> String {
         format!("- {FINGERPRINT_MARKER}{}`", self.headline)
     }
 
@@ -106,7 +106,7 @@ struct LedgerRow {
 
 /// Append one row to the local report ledger and return how many rows share
 /// its key inside the window, this one included.
-pub(crate) fn record_report(
+pub fn record_report(
     cas_root: &Path,
     fingerprint: &RefusalFingerprint,
     actor: &str,
@@ -133,7 +133,7 @@ pub(crate) fn record_report(
 }
 
 /// The first eligible open task whose title, description or notes name this refusal.
-pub(crate) fn open_task_match(
+pub fn open_task_match(
     store: &dyn cas_store::TaskStore,
     fingerprint: &RefusalFingerprint,
     eligible: impl Fn(&crate::types::Task) -> bool,

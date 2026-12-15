@@ -29,19 +29,19 @@ pub struct MaintenanceJob {
 pub const MAINTENANCE_JOBS: &[MaintenanceJob] = &[
     MaintenanceJob {
         name: "learning-reviewer",
-        body: include_str!("builtins/jobs/learning-reviewer.md"),
+        body: include_str!("../../../cas-cli/src/builtins/jobs/learning-reviewer.md"),
     },
     MaintenanceJob {
         name: "rule-reviewer",
-        body: include_str!("builtins/jobs/rule-reviewer.md"),
+        body: include_str!("../../../cas-cli/src/builtins/jobs/rule-reviewer.md"),
     },
     MaintenanceJob {
         name: "duplicate-detector",
-        body: include_str!("builtins/jobs/duplicate-detector.md"),
+        body: include_str!("../../../cas-cli/src/builtins/jobs/duplicate-detector.md"),
     },
     MaintenanceJob {
         name: "session-summarizer",
-        body: include_str!("builtins/jobs/session-summarizer.md"),
+        body: include_str!("../../../cas-cli/src/builtins/jobs/session-summarizer.md"),
     },
 ];
 

@@ -73,8 +73,8 @@ pub fn heap_future<F: Future>(build: impl FnOnce() -> F) -> std::pin::Pin<Box<F>
 /// Test-only stack depth probes (cas-5dc9e). `mark(label)` records the
 /// deepest stack address reached at `label`; a test subtracts two labels
 /// marked on the same thread to measure the frames between them.
-#[cfg(test)]
-pub(crate) mod stack_probe {
+#[cfg(any(test, feature = "test-support"))]
+pub mod stack_probe {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
@@ -82,19 +82,19 @@ pub(crate) mod stack_probe {
 
     /// The address of a local in a frame below the caller's whole frame.
     #[inline(never)]
-    pub(crate) fn address() -> usize {
+    pub fn address() -> usize {
         let marker = 0u8;
         std::hint::black_box(&marker) as *const u8 as usize
     }
 
-    pub(crate) fn mark(label: &'static str) {
+    pub fn mark(label: &'static str) {
         let address = address();
         let mut deepest = DEEPEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let entry = deepest.entry(label).or_insert(address);
         *entry = (*entry).min(address);
     }
 
-    pub(crate) fn take(label: &'static str) -> Option<usize> {
+    pub fn take(label: &'static str) -> Option<usize> {
         DEEPEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(label)
     }
 }

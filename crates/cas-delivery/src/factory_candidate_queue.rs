@@ -81,7 +81,7 @@ const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FAILURE_TAIL_BYTES: usize = 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct CandidateRequest {
+pub struct CandidateRequest {
     pub task: String,
     pub revision: String,
     pub worker: String,
@@ -92,7 +92,7 @@ pub(crate) struct CandidateRequest {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Enqueued {
+pub enum Enqueued {
     Queued { superseded: Option<String> },
     AlreadyBuilding,
 }
@@ -121,7 +121,7 @@ fn write_request(path: &Path, request: &CandidateRequest) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn enqueue(cas_root: &Path, request: &CandidateRequest) -> Result<Enqueued> {
+pub fn enqueue(cas_root: &Path, request: &CandidateRequest) -> Result<Enqueued> {
     let _queue = hold_queue_lock(cas_root)?;
     let building = read_request(&building_path(cas_root, &request.task)).ok();
     let path = queued_path(cas_root, &request.task);
@@ -140,7 +140,7 @@ pub(crate) fn enqueue(cas_root: &Path, request: &CandidateRequest) -> Result<Enq
 
 /// The notice kind of one of the runner's fixed result texts, for a durable
 /// queue row that predates its daemon stamp.
-pub(crate) fn notice_kind(text: &str) -> Option<&'static str> {
+pub fn notice_kind(text: &str) -> Option<&'static str> {
     let text = text.trim_start();
     if text.starts_with(READY_PREFIX) {
         Some("candidate_ready")
@@ -155,7 +155,7 @@ pub(crate) fn notice_kind(text: &str) -> Option<&'static str> {
 
 /// True when a daemon's runner has shown life recently. Without this a request
 /// to a daemon that predates the queue would wait forever in silence.
-pub(crate) fn runner_is_live(cas_root: &Path) -> bool {
+pub fn runner_is_live(cas_root: &Path) -> bool {
     std::fs::metadata(queue_dir(cas_root).join(RUNNER_HEARTBEAT))
         .and_then(|metadata| metadata.modified())
         .ok()
@@ -165,7 +165,7 @@ pub(crate) fn runner_is_live(cas_root: &Path) -> bool {
 
 /// Pending work belongs to the exact worker registration's factory session.
 /// A stale request without a live runner cannot mute an idle alert forever.
-pub(crate) fn worker_build_pending(cas_root: &Path, worker: &str, session: Option<&str>) -> bool {
+pub fn worker_build_pending(cas_root: &Path, worker: &str, session: Option<&str>) -> bool {
     if !runner_is_live(cas_root) { return false; }
     std::fs::read_dir(queue_dir(cas_root)).ok().into_iter().flatten()
         .filter_map(|entry| entry.ok())
@@ -230,7 +230,7 @@ fn mark_admission_notice(cas_root: &Path, observed: &CandidateRequest) -> Result
 
 /// Held by `cas qa candidate build` itself, so a supervisor's direct build and
 /// a queued one still run one at a time. Waits rather than refuses.
-pub(crate) fn hold_machine_build_lock() -> Result<std::fs::File> {
+pub fn hold_machine_build_lock() -> Result<std::fs::File> {
     let lock = open_lock(&machine_lock_path()?)?;
     if lock.try_lock_exclusive().is_err() {
         eprintln!("Waiting for another candidate build on this machine to finish");
@@ -626,7 +626,7 @@ fn record_sandbox_state(cas_root: &Path, problem: Option<&str>) -> Result<()> {
 }
 
 /// What the running daemon recorded about its own sandbox, if it cannot build.
-pub(crate) fn sandbox_refusal(cas_root: &Path) -> Option<String> {
+pub fn sandbox_refusal(cas_root: &Path) -> Option<String> {
     std::fs::read_to_string(queue_dir(cas_root).join(RUNNER_UNAVAILABLE)).ok()
 }
 
@@ -721,7 +721,7 @@ fn refresh_builder_checkout(cas_root: &Path, program: &Path) -> Result<PathBuf> 
 /// What took the machine's builder slot; dropped when the build ends.
 pub(crate) type BuilderAdmission = Result<std::fs::File, String>;
 
-pub(crate) struct Runner {
+pub struct Runner {
     pub cas_root: PathBuf,
     pub program: PathBuf,
     pub shutdown: Arc<AtomicBool>,
@@ -1010,7 +1010,7 @@ fn log_tail(log: &Path) -> String {
 
 /// Starts the queue's thread in a factory daemon. The handle is not joined: an
 /// interrupted build's claim is requeued by the next daemon.
-pub(crate) fn spawn_runner(
+pub fn spawn_runner(
     cas_root: PathBuf,
     shutdown: Arc<AtomicBool>,
 ) -> Option<std::thread::JoinHandle<()>> {
@@ -1066,9 +1066,9 @@ pub(crate) fn spawn_runner(
         .ok()
 }
 
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait CandidateQueueHooks {
+pub trait CandidateQueueHooks {
     fn strip_deleted_suffix(&self, path: PathBuf) -> PathBuf;
     fn candidate_task_dir(&self, root: &Path, task: &str) -> anyhow::Result<PathBuf>;
     fn provisioner_executable(&self) -> anyhow::Result<PathBuf>;
@@ -1082,7 +1082,7 @@ pub(crate) trait CandidateQueueHooks {
 }
 
 #[cfg(test)]
-pub(crate) trait CandidateRequestClient {
+pub trait CandidateRequestClient {
     async fn call_factory(
         &self, request: rmcp::handler::server::wrapper::Parameters<cas_mcp::types::CoordinationRequest>,
     ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>;

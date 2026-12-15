@@ -17,9 +17,9 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait StandbyResumer {
+pub trait StandbyResumer {
     async fn resume_as_operator(&self, root: &Path, session: &str) -> Result<String, rmcp::ErrorData>;
     async fn resume_from_env(&self, root: PathBuf, session: &str) -> Result<String, rmcp::ErrorData>;
 }
@@ -91,7 +91,7 @@ pub fn clear(cas_root: &Path, session: &str) -> std::io::Result<()> {
 
 /// Serialize resume across the daemon, MCP and terminal hook. Keep the lock
 /// file in place when the marker is replaced or removed.
-pub(crate) fn try_resume_lock(cas_root: &Path, session: &str) -> io::Result<Option<File>> {
+pub fn try_resume_lock(cas_root: &Path, session: &str) -> io::Result<Option<File>> {
     let file = OpenOptions::new().write(true).create(true).truncate(false)
         .open(path(cas_root, session).with_extension("lock"))?;
     match FileExt::try_lock_exclusive(&file) {
@@ -102,7 +102,7 @@ pub(crate) fn try_resume_lock(cas_root: &Path, session: &str) -> io::Result<Opti
 }
 
 /// Resume the session owned by the daemon that accepted the verified send.
-pub(crate) async fn resume_for_commander(cas_root: &Path, session: &str) -> Result<String, rmcp::ErrorData> {
+pub async fn resume_for_commander(cas_root: &Path, session: &str) -> Result<String, rmcp::ErrorData> {
     Application.resume_as_operator(cas_root, session).await
 }
 

@@ -65,7 +65,7 @@ pub fn status(root: &Path, qa: &QaConfig) -> Result<Status> {
 }
 
 /// Shared coverage calculation for checkout and immutable integration snapshots.
-pub(crate) fn status_with_registry(
+pub fn status_with_registry(
     qa: &QaConfig,
     registry: Option<Result<Registry>>,
     files: &[String],

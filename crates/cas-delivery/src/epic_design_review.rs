@@ -285,12 +285,12 @@ fn notify_supervisor(root: &Path, epic: &Task, pause: &Pause) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn observe(root: &Path, task_id: &str) -> Result<()> {
+pub fn observe(root: &Path, task_id: &str) -> Result<()> {
     refresh_at(root, task_id, Utc::now()).map(|_| ())
 }
 
 // gate[G-06 start]: Epic design-review staffing pause
-pub(crate) fn ensure_staffing_allowed(root: &Path, task_id: &str) -> Result<()> {
+pub fn ensure_staffing_allowed(root: &Path, task_id: &str) -> Result<()> {
     if let Some((epic, pause)) = refresh_at(root, task_id, Utc::now())? {
         anyhow::bail!(crate::gates::tag("G-06", pause.message(&epic)));
     }
@@ -339,7 +339,7 @@ fn record_lift(root: &Path, epic_id: &str, reason: &str, now: DateTime<Utc>) -> 
 
 /// The operator CLI is the sole lift writer. The lift lives under operator/
 /// so neither generic task patches nor agent shell writes can clear a pause.
-pub(crate) fn lift(root: &Path, epic_id: &str, reason: &str) -> Result<()> {
+pub fn lift(root: &Path, epic_id: &str, reason: &str) -> Result<()> {
     use crate::config::operator_policy::{InvocationContext, operator_action_refusal};
     if let Some(refusal) = operator_action_refusal(
         "Lifting an epic design review pause",
@@ -352,16 +352,16 @@ pub(crate) fn lift(root: &Path, epic_id: &str, reason: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-pub(crate) struct Application;
+pub struct Application;
 
 #[cfg(test)]
-pub(crate) trait DesignReviewTestHooks {
+pub trait DesignReviewTestHooks {
     fn core(&self, root: &Path) -> impl TestCore;
     fn staffing_service(&self, root: &Path) -> impl TestStaffingService;
 }
 
 #[cfg(test)]
-pub(crate) trait TestCore {
+pub trait TestCore {
     fn open_task_store(&self) -> Result<std::sync::Arc<dyn cas_store::TaskStore>, rmcp::ErrorData>;
     fn open_agent_store(&self) -> Result<std::sync::Arc<dyn cas_store::AgentStore>, rmcp::ErrorData>;
     fn set_agent_id_for_testing(&self, agent: String);
@@ -371,7 +371,7 @@ pub(crate) trait TestCore {
 }
 
 #[cfg(test)]
-pub(crate) trait TestStaffingService {
+pub trait TestStaffingService {
     async fn spawn_workers(&self, session: &str, request: serde_json::Value) -> Result<(), rmcp::ErrorData>;
 }
 

@@ -32,9 +32,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait PermissionRelayHooks {
+pub trait PermissionRelayHooks {
     fn redact_credentials(&self, text: &str) -> String;
     fn lock_inbox(&self, path: &Path) -> anyhow::Result<std::fs::File>;
     fn replace_inbox(&self, path: &Path, contents: &[u8]) -> std::io::Result<()>;

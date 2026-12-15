@@ -311,7 +311,7 @@ fn a_skin_is_kept_as_sent_and_held_to_the_table() {
 /// vocabulary tells an agent every knob and part the table holds.
 #[test]
 fn the_table_agrees_with_its_checker_and_its_vocabulary() {
-    let table: Value = serde_json::from_str(include_str!("../../../hub-web/surface-tokens.json")).unwrap();
+    let table: Value = serde_json::from_str(include_str!("../../../../hub-web/surface-tokens.json")).unwrap();
     let vocabulary = surface::vocabulary();
     let check = |knob: &str, value: &Value, part: Option<&str>| {
         let knobs = BTreeMap::from([(knob.to_owned(), value.clone())]);
@@ -371,8 +371,8 @@ fn the_table_agrees_with_its_checker_and_its_vocabulary() {
 /// The demo theme the docs and captures show solves to the fixture the specimen page serves, so the two cannot drift.
 #[test]
 fn the_demo_skin_theme_solves_to_the_fixture_the_captures_serve() {
-    let spec: ThemeSpec = serde_json::from_str(include_str!("../../../hub-web/fixtures/skin-demo-spec.json")).unwrap();
-    let fixture: Value = serde_json::from_str(include_str!("../../../hub-web/fixtures/solved-skin-demo.json")).unwrap();
+    let spec: ThemeSpec = serde_json::from_str(include_str!("../../../../hub-web/fixtures/skin-demo-spec.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("../../../../hub-web/fixtures/solved-skin-demo.json")).unwrap();
     let solved = solve(&spec).unwrap_or_else(|refusal| panic!("{refusal}")).theme;
     assert_eq!(json!(solved), fixture);
 }

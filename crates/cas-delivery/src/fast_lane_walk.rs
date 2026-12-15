@@ -8,9 +8,9 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait FastLaneWalkHooks {
+pub trait FastLaneWalkHooks {
     fn operator_ask_payload(
         &self,
         message: String,
@@ -98,7 +98,7 @@ fn waiting(decision: &Decision) -> String {
 
 /// Even if the ledger is edited after asking, the delivery still owes the
 /// decision already requested. A repeated close never resets its deadline.
-pub(crate) fn pending(root: &Path, task: &Task) -> Result<Option<String>> {
+pub fn pending(root: &Path, task: &Task) -> Result<Option<String>> {
     let Some(path) = record_path(root, task).filter(|path| path.exists()) else {
         return Ok(None);
     };
@@ -109,7 +109,7 @@ pub(crate) fn pending(root: &Path, task: &Task) -> Result<Option<String>> {
 /// Called only from the trusted, merged fast-lane receipt gate. Reuses the
 /// existing Commander operator-turn outbox; no second channel or model hop.
 // gate[N-30 notice]: Fast-lane QA walk ask
-pub(crate) fn ask(
+pub fn ask(
     root: &Path,
     task: &Task,
     repo: &Path,
@@ -339,7 +339,7 @@ fn advance(root: &Path, path: &Path, now: DateTime<Utc>) -> Result<()> {
 }
 
 /// Same deterministic step in production and tests; the clock is injected.
-pub(crate) fn tick(root: &Path, now: DateTime<Utc>) -> Result<()> {
+pub fn tick(root: &Path, now: DateTime<Utc>) -> Result<()> {
     let directory = directory(root);
     if !directory.exists() {
         return Ok(());
@@ -366,7 +366,7 @@ pub(crate) fn tick(root: &Path, now: DateTime<Utc>) -> Result<()> {
 /// Project-locked, off-loop steps resume pending decisions after restart.
 /// Contenders retry each step: if the lease owner exits, another live serve
 /// process takes over without waiting for a new process to be launched.
-pub(crate) fn spawn_runner(root: PathBuf) {
+pub fn spawn_runner(root: PathBuf) {
     if crate::fast_lane::configured(&root).is_none() && !directory(&root).exists() {
         return;
     }

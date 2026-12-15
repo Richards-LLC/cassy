@@ -1,12 +1,12 @@
 //! Rule attribution and legacy tracked source markers.
 use crate::bounded_process::Command;
-use crate::factory_build_routing::Application;
+use crate::host::Application;
 use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, bail};
 use serde::Serialize;
 
-pub(crate) const RULE_DRIVEN_SITES_EXAMPLE: &str = r#"Rule-driven sites: [{"rule_id":"<id>","path":"src/file.rs","anchor":"<exact source line>","scope":"<verbatim scope>"}]"#;
+pub const RULE_DRIVEN_SITES_EXAMPLE: &str = r#"Rule-driven sites: [{"rule_id":"<id>","path":"src/file.rs","anchor":"<exact source line>","scope":"<verbatim scope>"}]"#;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct RuleReference {
@@ -16,7 +16,7 @@ pub(crate) struct RuleReference {
     pub scope: String,
 }
 
-pub(crate) fn comment_body(line: &str) -> Option<&str> {
+pub fn comment_body(line: &str) -> Option<&str> {
     let line = line.trim();
     for (start, end) in [
         ("//", ""),
@@ -39,7 +39,7 @@ pub(crate) fn comment_body(line: &str) -> Option<&str> {
     None
 }
 
-pub(crate) fn marker(line: &str) -> Option<(&str, anyhow::Result<String>)> {
+pub fn marker(line: &str) -> Option<(&str, anyhow::Result<String>)> {
     let body = comment_body(line)?.strip_prefix("cas-rule:")?.trim_start();
     let id = body.split_whitespace().next()?;
     let scope = body[id.len()..].trim_start().strip_prefix("scope:");
@@ -56,7 +56,7 @@ pub(crate) fn marker(line: &str) -> Option<(&str, anyhow::Result<String>)> {
 
 /// `revision=None` scans tracked working-tree files, including unstaged edits.
 /// A revision scans Git blobs; neither mode follows symlinks out of the repo.
-pub(crate) fn scan(
+pub fn scan(
     repo: &Path,
     revision: Option<&str>,
     ids: &BTreeSet<String>,
@@ -144,17 +144,17 @@ pub(crate) fn scan(
 
 /// Provenance enrichment seam: reuse cas-adeb's optional attribution directly,
 /// without duplicating its type, fields or migration.
-pub(crate) fn stakeholder_scope(rule: &cas_types::Rule) -> Option<&str> {
+pub fn stakeholder_scope(rule: &cas_types::Rule) -> Option<&str> {
     rule.stakeholder
         .as_ref()
         .map(|stakeholder| stakeholder.scope.as_str())
 }
 
-pub(crate) fn scope_matches(rule: &cas_types::Rule, scope: &str) -> bool {
+pub fn scope_matches(rule: &cas_types::Rule, scope: &str) -> bool {
     stakeholder_scope(rule).is_none_or(|expected| expected == scope)
 }
 
-pub(crate) fn task_context(task: &cas_types::Task) -> String {
+pub fn task_context(task: &cas_types::Task) -> String {
     format!(
         "{}\n{}\n{}\n{}\n{}",
         task.title,
@@ -165,16 +165,16 @@ pub(crate) fn task_context(task: &cas_types::Task) -> String {
     )
 }
 
-pub(crate) trait SpawnBrief {
+pub trait SpawnBrief {
     fn latest_spawn_brief<'a>(&self, notes: &'a str) -> Option<&'a str>;
 }
 
 /// The newest supervisor brief, where supervisors declare causal sites.
-pub(crate) fn task_brief(task: &cas_types::Task) -> &str {
+pub fn task_brief(task: &cas_types::Task) -> &str {
     Application.latest_spawn_brief(&task.notes).unwrap_or_default()
 }
 
-pub(crate) fn task_rule_ids(task: &cas_types::Task, rules: &[cas_types::Rule]) -> BTreeSet<String> {
+pub fn task_rule_ids(task: &cas_types::Task, rules: &[cas_types::Rule]) -> BTreeSet<String> {
     let text = task_context(task);
     let words: BTreeSet<_> = text
         .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
@@ -193,7 +193,7 @@ pub(crate) fn task_rule_ids(task: &cas_types::Task, rules: &[cas_types::Rule]) -
 /// A rule change after which its cited code and tests need review. Listing a
 /// site never edits or deletes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RuleChange {
+pub enum RuleChange {
     Retired,
     Superseded,
     StakeholderCleared,
@@ -228,7 +228,7 @@ fn superseded(rule: &cas_types::Rule) -> bool {
 }
 
 /// The cleanup obligations one stored rule update created.
-pub(crate) fn update_changes(old: &cas_types::Rule, new: &cas_types::Rule) -> Vec<RuleChange> {
+pub fn update_changes(old: &cas_types::Rule, new: &cas_types::Rule) -> Vec<RuleChange> {
     let mut changes = Vec::new();
     if new.status == cas_types::RuleStatus::Retired && old.status != new.status {
         changes.push(RuleChange::Retired);
@@ -250,7 +250,7 @@ pub(crate) fn update_changes(old: &cas_types::Rule, new: &cas_types::Rule) -> Ve
 /// the change affects. `change_key` identifies the rule change, so a retry or
 /// a repeated sweep returns the existing task. Returns `None` when the project
 /// is not a Git checkout or no site needs review.
-pub(crate) fn file_cleanup(
+pub fn file_cleanup(
     cas_root: &Path,
     tasks: &dyn cas_store::TaskStore,
     rule: &cas_types::Rule,
@@ -337,7 +337,7 @@ pub(crate) fn file_cleanup(
 
 /// Daemon sweep: a stakeholder rule whose review_after has passed gets one
 /// cleanup task per expiry. Unattributed rules carry only a default review hint.
-pub(crate) fn file_expired_review_cleanups(cas_root: &Path) -> anyhow::Result<usize> {
+pub fn file_expired_review_cleanups(cas_root: &Path) -> anyhow::Result<usize> {
     let mut expired = crate::store::open_rule_store(cas_root)?.list()?;
     expired.retain(|rule| rule.is_active() && rule.stakeholder.is_some() && rule.needs_review());
     if expired.is_empty() {

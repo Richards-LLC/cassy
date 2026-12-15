@@ -16,9 +16,9 @@ use chrono::{DateTime, Utc};
 use crate::bounded_process::Command;
 pub use crate::config::FastLaneConfig;
 
-pub(crate) struct Application;
+pub use crate::host::Application;
 
-pub(crate) trait FastLaneHooks {
+pub trait FastLaneHooks {
     const FINDING_LABEL: &'static str;
 
     fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String>;

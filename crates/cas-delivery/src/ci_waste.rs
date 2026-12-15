@@ -22,7 +22,7 @@ pub(crate) const BATCH_WINDOW_MINUTES: u32 = 30;
 
 /// The refusal for `gh pr create` from an `epic/*` head without `--draft`.
 /// The head is `--head`/`-H`, else the checked-out branch.
-pub(crate) fn epic_pr_draft_refusal(
+pub fn epic_pr_draft_refusal(
     command: &str,
     current_branch: impl Fn() -> Option<String>,
 ) -> Option<String> {
@@ -69,7 +69,7 @@ pub(crate) fn epic_pr_draft_refusal(
 
 /// A batching notice when `target` has received [`BATCH_MERGE_THRESHOLD`]
 /// or more merges in the last [`BATCH_WINDOW_MINUTES`] minutes.
-pub(crate) fn merge_batching_notice(
+pub fn merge_batching_notice(
     repo: &Path,
     target: &str,
     github_repo: Option<&str>,

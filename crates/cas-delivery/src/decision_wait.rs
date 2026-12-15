@@ -24,7 +24,7 @@ fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
 }
 
 /// Add the ready tasks that await a decision to `data.start_gated_task_ids`.
-pub(crate) fn gate_awaiting_decision(cas_root: &Path, data: &mut DirectorData) {
+pub fn gate_awaiting_decision(cas_root: &Path, data: &mut DirectorData) {
     // Only the idle-factory wake reads this, and it needs the supervisor alone.
     if data.agents.len() > 1 {
         return;

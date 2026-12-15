@@ -26,8 +26,8 @@ pub(super) const MAX_LIBRARY_SCENE_BYTES: usize = 32 * 1024;
 pub(super) const MAX_LIBRARY_SPEC_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct LibraryTheme {
-    pub(crate) id: String,
+pub struct LibraryTheme {
+    pub id: String,
     pub name: String,
     pub description: String,
     author: LibraryAuthor,
@@ -188,7 +188,7 @@ struct ListResponse {
     themes: Vec<LibraryTheme>,
 }
 
-pub(crate) struct ThemeLibrary {
+pub struct ThemeLibrary {
     url: Url,
     token: String,
     team_id: String,
@@ -196,14 +196,14 @@ pub(crate) struct ThemeLibrary {
 }
 
 impl ThemeLibrary {
-    pub(crate) fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
+    pub fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
         let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)
             .map_err(|error| unavailable(format!("could not read Cloud configuration: {error}")))?;
         let team = config.active_team_id();
         Self::from_config(config, team)
     }
 
-    pub(crate) fn for_user() -> Result<Self, Refusal> {
+    pub fn for_user() -> Result<Self, Refusal> {
         let config = CloudConfig::load_user()
             .map_err(|error| unavailable(format!("could not read Cloud configuration: {error}")))?;
         let team = user_team(&config);
@@ -265,7 +265,7 @@ impl ThemeLibrary {
         url
     }
 
-    pub(crate) fn save(
+    pub fn save(
         &self,
         mut spec: ThemeSpec,
         name: Option<&str>,
@@ -297,7 +297,7 @@ impl ThemeLibrary {
         Ok(response.theme)
     }
 
-    pub(crate) fn list(&self) -> Result<Vec<LibraryTheme>, Refusal> {
+    pub fn list(&self) -> Result<Vec<LibraryTheme>, Refusal> {
         self.list_entries(false)
     }
 
@@ -322,7 +322,7 @@ impl ThemeLibrary {
         }
     }
 
-    pub(crate) fn get(&self, name: &str) -> Result<LibraryThemeSpec, Refusal> {
+    pub fn get(&self, name: &str) -> Result<LibraryThemeSpec, Refusal> {
         let response: ThemeResponse<LibraryThemeSpec> =
             self.read(&self.entry_url(library_name(name)?))?;
         let spec = &response.theme.content.spec;
@@ -582,7 +582,7 @@ mod tests {
     async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
         let first = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../hub-web/scenes/claw-clip.html"
+            "/../../hub-web/scenes/claw-clip.html"
         ));
         let scene = first.replace(
             "</svg>",

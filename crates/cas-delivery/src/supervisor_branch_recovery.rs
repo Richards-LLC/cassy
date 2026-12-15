@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use cas_runtime::{agent_liveness, process_liveness::PPID_STARTTIME_KEY};
 use crate::bounded_process::{Command, Deadline, run_command};
-use crate::worker_lifecycle::Application;
+use crate::host::Application;
 use crate::worker_task_queue::WorkflowContext;
 
 type Core = crate::mcp::CasCore;
 
-pub(crate) trait RecoveryHooks {
+pub trait RecoveryHooks {
     fn repo_root(&self, root: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;
     fn install_worker_pre_commit_hook(&self, path: &Path) -> Result<()>;
 }
@@ -28,7 +28,7 @@ struct Request {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Receipt {
+pub struct Receipt {
     pub status: &'static str,
     pub task_id: String,
     pub actor: String,
@@ -39,7 +39,7 @@ pub(crate) struct Receipt {
 }
 
 impl Receipt {
-    pub(crate) fn render(&self) -> String {
+    pub fn render(&self) -> String {
         let brief = |value: &str| -> String {
             if value.chars().count() <= 64 {
                 value.into()
@@ -177,7 +177,7 @@ impl Drop for RecoveryLease {
     }
 }
 
-pub(crate) fn recover(core: &Core, task_id: &str, payload: &str) -> Result<Receipt> {
+pub fn recover(core: &Core, task_id: &str, payload: &str) -> Result<Receipt> {
     let actor = core.supervisor()
         .ok_or_else(|| anyhow::anyhow!("recover_branch requires a live registered supervisor"))?;
     if payload.len() > 16 * 1024 {

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use super::color::Hex;
 use super::{Role, Scheme};
 
-const TOKENS: &str = include_str!("../../../hub-web/design-tokens.json");
+const TOKENS: &str = include_str!("../../../../hub-web/design-tokens.json");
 
 /// A pair side: a role the solver sets, or a status colour it cannot move.
 #[derive(Debug, Clone, PartialEq)]

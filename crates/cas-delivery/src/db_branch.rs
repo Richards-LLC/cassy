@@ -1173,7 +1173,7 @@ pub fn gc_flags(
 // ---------------------------------------------------------------------------
 
 /// Whether a task has ended (closed, cancelled, or no longer exists).
-pub(crate) fn task_ended(
+pub fn task_ended(
     tasks: Option<&std::sync::Arc<dyn cas_store::TaskStore>>,
     task_id: &str,
 ) -> bool {
@@ -1187,13 +1187,13 @@ pub(crate) fn task_ended(
     }
 }
 
-pub(crate) fn note_line(text: &str) -> String {
+pub fn note_line(text: &str) -> String {
     format!("[{}] 🗄️ DB BRANCH {text}", Utc::now().format("%Y-%m-%d %H:%M"))
 }
 
 /// A worker's checkout: its agent record's `clone_path`, else
 /// `<cas_root>/worktrees/<name>`. `worker` is an agent id or name.
-pub(crate) fn worker_worktree(cas_root: &Path, worker: &str) -> Result<PathBuf, String> {
+pub fn worker_worktree(cas_root: &Path, worker: &str) -> Result<PathBuf, String> {
     let agent = crate::store::open_agent_store(cas_root).ok().and_then(|store| {
         store
             .get(worker)

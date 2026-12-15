@@ -12,10 +12,10 @@ use anyhow::{Context, Result, ensure};
 use chrono::NaiveDate;
 use serde::Serialize;
 
-use crate::qa_ledger::Application;
+use crate::host::Application;
 use crate::qa_registry::Registry;
 
-pub(crate) trait TrafficHooks {
+pub trait TrafficHooks {
     type Ledger: Default;
     fn journey_totals(
         &self,

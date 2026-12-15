@@ -94,7 +94,7 @@ impl Workspace {
 }
 
 /// Run a command under a deadline; a missing program or a timeout is a usage error.
-pub(crate) fn run(
+pub fn run(
     command: &mut Command,
     timeout: Duration,
     program: &str,
@@ -108,7 +108,7 @@ pub(crate) fn run(
 }
 
 /// The last nonempty stderr line, else stdout's, without a `name: ` echo.
-pub(crate) fn last_line(output: &Output) -> String {
+pub fn last_line(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     stderr

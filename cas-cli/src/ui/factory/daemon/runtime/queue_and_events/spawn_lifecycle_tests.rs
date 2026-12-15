@@ -1377,7 +1377,8 @@ fn registration_preassignment_brief_names_node_modules_setup_command() {
         .pop()
         .unwrap()
         .prompt;
-    let setup = crate::worktree::node_modules_setup_instruction(&worktree).expect("isolated Node fixture needs setup");
+    let setup = crate::worktree::node_modules_setup_instruction(&worktree, &cas_dir, cas_mux::SupervisorCli::Claude)
+        .expect("isolated Node fixture needs setup");
     assert!(prompt.contains(&setup));
 }
 

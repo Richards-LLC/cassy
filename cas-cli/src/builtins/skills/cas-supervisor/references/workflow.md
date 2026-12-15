@@ -33,20 +33,20 @@ A worker's close reason starts `PASS`, or `ISSUES` with the known defects, then 
 Copy-paste commands generated from the registry; every recipe pins `cli`, `model`, and `effort`:
 
 ```text
-# light — recipe codex_sol_6_2_low (fallback: codex_luna_6, claude_opus_5_5_low)
-factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.2-sol effort=low
+# light — recipe codex_sol_6_2_medium (fallback: claude_fable_5_2_low)
+factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.2-sol effort=medium
 
-# standard — recipe codex_sol_6_2 (fallback: codex_sol_6_2_high, claude_sonnet_5_5_high)
-factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.2-sol effort=xhigh
-
-# taste — recipe claude_fable_5_2_high (fallback: claude_opus_5_5, claude_opus)
-factory action=spawn_workers count=1 isolate=true cli=claude model=claude-fable-5-2 effort=high
-
-# heavy — recipe claude_opus_5_5_xhigh (fallback: claude_opus_5_5, codex_astra_high)
+# standard — recipe claude_opus_5_5_xhigh (fallback: codex_astra_6_3_high, codex_sol_6_2)
 factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-5 effort=xhigh
 
-# supervisor — recipe claude_opus_5_5 (fallback: claude_fable_high)
-factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-5 effort=high
+# taste — recipe claude_fable_5_2_high (fallback: claude_opus_5_5_xhigh)
+factory action=spawn_workers count=1 isolate=true cli=claude model=claude-fable-5-2 effort=high
+
+# heavy — recipe claude_fable_5_2_high (fallback: claude_opus_5_5_max, codex_astra_6_3_max)
+factory action=spawn_workers count=1 isolate=true cli=claude model=claude-fable-5-2 effort=high
+
+# supervisor — recipe claude_opus_5_5_xhigh (fallback: claude_fable_5_2_medium)
+factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-5 effort=xhigh
 
 ```
 <!-- END GENERATED SPAWN RECIPES -->

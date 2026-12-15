@@ -1068,7 +1068,7 @@ impl CloudSyncer {
         }
         let team_id = crate::store::share_policy::resolve_team_id(&self.cloud_config);
         self.settle_pulled_revision(
-            EntityType::Task, &remote.id, revision, outcome, can_reconcile,
+            EntityType::Task, &remote.id, revision, outcome, can_reconcile, false,
             |previous_payload| {
                 // Scope is stored in the intent/queued wire body, not in the
                 // task table. Preserve that authority when loading canonical state.
@@ -1093,7 +1093,7 @@ impl CloudSyncer {
         project_id: &str,
         result: &mut SyncResult,
     ) -> Result<(), CasError> {
-        for (id, _) in self.queue.task_revision_conflicts(team_id, project_id, self.config.max_retries)? {
+        for (id, _) in self.queue.revision_conflicts(EntityType::Task, team_id, project_id, self.config.max_retries)? {
             self.queue.park_revision_conflicts(EntityType::Task, &id, self.config.max_retries)?;
             let diagnostic = revision_reconciliation_required(EntityType::Task.as_str(), &id);
             if !result.errors.contains(&diagnostic) { result.errors.push(diagnostic); }

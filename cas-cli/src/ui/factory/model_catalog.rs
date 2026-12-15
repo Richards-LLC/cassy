@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(ids(&grok_list), [("grok-4.5", owned(&["low", "high"]).as_slice())]);
         let claude_list = model_list(SupervisorCli::Claude, None).unwrap();
         let claude_ids: Vec<_> = claude_list.models.iter().map(|model| model.id.as_str()).collect();
-        assert!(claude_ids.contains(&"claude-sonnet-5-5") && claude_ids.contains(&"claude-fable-5-2[1m]"), "{claude_ids:?}");
+        assert!(claude_ids.contains(&"claude-fable-5-2") && claude_ids.contains(&"claude-fable-5-2[1m]"), "{claude_ids:?}");
         assert!(!claude_ids.iter().any(|id| id.contains("haiku")));
         assert_eq!(claude_list.models.iter().find(|model| model.id == "claude-opus-5-5").unwrap().label, "Opus 5.5");
 

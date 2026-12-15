@@ -58,11 +58,13 @@ pub fn wire_revision(raw: &serde_json::Value) -> Option<i64> {
 }
 
 impl SyncQueue {
-    /// Rejected task writes in this pull's scope, including exhausted rows.
-    /// The bool requests one full inventory for a rejected park or manual retry;
-    /// other task writes retain their ordinary incremental-pull contract.
-    pub fn task_revision_conflicts(
+    /// Rejected writes of one entity type in this pull's scope, including
+    /// exhausted rows. The bool requests one full inventory for a fresh
+    /// rejection or manual retry (for tasks, only a rejected park); other
+    /// writes retain their ordinary incremental-pull contract.
+    pub fn revision_conflicts(
         &self,
+        entity_type: EntityType,
         team_id: Option<&str>,
         project_id: &str,
         max_retries: i32,
@@ -71,10 +73,10 @@ impl SyncQueue {
         let mut stmt = conn.prepare(
             "SELECT entity_id, project_id, payload,
                     COALESCE(last_outcome, '') != 'reconciliation_required' OR retry_count < ?2
-             FROM sync_queue WHERE entity_type='task' AND operation='upsert'
+             FROM sync_queue WHERE entity_type=?3 AND operation='upsert'
                AND team_id=?1 AND last_reason='revision_conflict'",
         )?;
-        let rows = stmt.query_map(params![team_id.unwrap_or(""), max_retries], |row| {
+        let rows = stmt.query_map(params![team_id.unwrap_or(""), max_retries, entity_type.as_str()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?, row.get::<_, bool>(3)?))
         })?;
@@ -84,7 +86,7 @@ impl SyncQueue {
             let body = payload.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
             let origin = route.as_deref().or_else(|| body.as_ref()?.get("origin_project")?.as_str());
             if origin.is_none_or(|origin| crate::cloud::project_ids_match(origin, project_id)) {
-                let parked = body.as_ref().is_some_and(|body|
+                let parked = entity_type != EntityType::Task || body.as_ref().is_some_and(|body|
                     body.get("status").and_then(serde_json::Value::as_str) == Some("awaiting_merge"));
                 conflicts.push((id, replay && parked));
             }
@@ -125,12 +127,18 @@ impl SyncQueue {
     /// Rebuild pending upserts and advance their base in one write transaction.
     /// The reader must only read the local store: the SQLite write lock keeps
     /// a concurrent mutation from enqueueing between that read and this update.
+    ///
+    /// `rebase` is a fresh scoped read of a row whose queued base Cloud
+    /// refuted with `revision_conflict`. That base may be higher than Cloud's
+    /// current revision (the ledger is shared with the retired personal
+    /// scope), so the read's revision replaces it even when lower.
     pub fn reconcile_pulled_revision(
         &self,
         entity_type: EntityType,
         entity_id: &str,
         revision: i64,
         max_retries: i32,
+        rebase: bool,
         mut read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
     ) -> Result<(), CasError> {
         let mut conn = self.conn.lock().unwrap();
@@ -140,7 +148,7 @@ impl SyncQueue {
             params![entity_type.as_str(), entity_id], |row| row.get(0),
         ).optional()?;
         // An older replay cannot authorize a payload built on a newer base.
-        if previous.is_some_and(|previous| previous > revision) {
+        if !rebase && previous.is_some_and(|previous| previous > revision) {
             return Ok(());
         }
         let pending = {

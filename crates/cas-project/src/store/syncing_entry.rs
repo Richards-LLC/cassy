@@ -4,7 +4,9 @@
 //! When a team is configured and the entry passes the T1 filter policy
 //! (see `share_policy::eligible_for_team_entry`), the write is dual-enqueued
 //! to both the personal queue and the team queue so the next
-//! `cas cloud sync` drains both.
+//! `cas cloud sync` drains both. Under `cloud.team_only` nothing is queued
+//! for the personal push: eligible writes go to the team only, and the rest
+//! stay local.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -73,8 +75,10 @@ impl SyncingEntryStore {
             Err(_) => return, // Best-effort: skip on serialisation failure.
         };
 
-        // Personal enqueue is best-effort (historical behaviour).
-        if !(self.team_only && eligible_for_team_entry(entry)) {
+        // Personal enqueue is best-effort (historical behaviour). A team-only
+        // project never runs the personal push, so a personal row there would
+        // wait forever (GH #2920): entries the team may not see stay local.
+        if !self.team_only {
             let _ = self.queue.enqueue(
                 EntityType::Entry,
                 &entry.id,
@@ -102,7 +106,7 @@ impl SyncingEntryStore {
     }
 
     fn queue_delete(&self, id: &str, team_eligible: bool) {
-        if !(self.team_only && team_eligible) {
+        if !self.team_only {
             let _ = self
                 .queue
                 .enqueue(EntityType::Entry, id, SyncOperation::Delete, None);
@@ -555,7 +559,9 @@ mod tests {
     }
 
     #[test]
-    fn team_only_entry_routes_project_to_team_and_private_to_personal() {
+    fn team_only_entry_routes_project_to_team_and_keeps_private_local() {
+        // GH #2920: a team-only project never runs the personal push, so every
+        // personal row it queued (Preference memories) waited forever.
         let (temp, mut store) = create_team_store(None);
         store.team_only = true;
         let queue = SyncQueue::open(temp.path()).unwrap();
@@ -563,10 +569,20 @@ mod tests {
         store.add(&project).unwrap();
         assert_eq!(queue_counts(&queue), (0, 1));
 
+        let mut preference = Entry::new("pref-entry".to_string(), "I use vim".to_string());
+        preference.entry_type = EntryType::Preference;
         let mut private = Entry::new("private-entry".to_string(), "private".to_string());
         private.share = Some(ShareScope::Private);
-        store.add(&private).unwrap();
-        assert_eq!(queue_counts(&queue), (1, 1));
+        for mut entry in [preference, private] {
+            store.add(&entry).unwrap();
+            entry.content.push_str(" (edited)");
+            store.update(&entry).unwrap();
+            assert_eq!(store.get(&entry.id).unwrap().content, entry.content);
+            store.delete(&entry.id).unwrap();
+        }
+        let team = queue.pending_for_team(TEST_TEAM, 100, 5).unwrap();
+        assert_eq!(queue_counts(&queue), (0, 1), "private writes stay local");
+        assert_eq!(team[0].entity_id, project.id, "the team sees only its entry, once");
     }
 
     #[test]
@@ -584,6 +600,10 @@ mod tests {
         assert_eq!(queue_counts(&queue), (1, 1));
         assert_eq!(queue.pending(10, 5).unwrap().remove(0).payload, original_personal,
             "routing changes must preserve the original mutation payload");
+        // An unproven personal row stays recoverable through a delete too.
+        store.delete(&entry.id).unwrap();
+        let personal = queue.pending(10, 5).unwrap();
+        assert_eq!((personal.len(), personal[0].payload.clone()), (1, original_personal));
     }
 
     #[test]

@@ -3792,6 +3792,24 @@ bug_families:
     title: Revoked team projections stay hidden and unchanged when a matching personal memory is saved
     tasks: [cas-8dcc6]
     journeys: []
+  epic-progress-descendant-lookup:
+    title: Commander epic progress follows nested task links without repeatedly scanning unrelated parent-child links
+    tasks: [cas-0651f]
+    journeys: [HUB-J26]
+    invariants: [HUB-J26-ACTIVE-EPIC-BUDGET]
+  peer-mailbox-wait:
+    title: Cloud peer mail waits for the next daemon poll
+    statement: A held claim admits new mail promptly while local work and mailbox maintenance continue. Older endpoints retain the normal polling cadence.
+    tasks: [cas-62de]
+    journeys: [FACTORY-SUPERVISE]
+  remote-park-owner-adoption:
+    title: Remote parks sealed for a train owner reach the authenticated slot successor once, while unrelated takeover, changed evidence and active claims stay refused
+    tasks: [cas-435a]
+    journeys: [FACTORY-SUPERVISE]
+  team-only-entry-queue-and-stale-revisions:
+    title: Team-only memory writes stay out of the personal push queue, and a team memory revision conflict behind the pull cursor reconciles from one scoped read while omitted rows stay parked
+    tasks: [cas-be3b]
+    journeys: [FACTORY-SUPERVISE]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

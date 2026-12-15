@@ -51,7 +51,7 @@ async fn owner_and_worker_host_send_directly_and_lifecycle_notices_survive_park_
         Some(&train.id), Some(host_machine._dir.path().to_str().unwrap()));
     metadata.worker_host = Some(crate::factory_session_scope::WorkerHost {
         train:train.id.clone(), owner:"owner".into(), generation:generation.clone(), name:"owner".into(),
-        session:"owner-session".into(), machine:"soundwave".into(),
+        session:"owner-session".into(), machine:"soundwave".into(), predecessor:None,
     });
     let metadata_file = cas_runtime::factory_session::metadata_path("owner-session");
     std::fs::create_dir_all(metadata_file.parent().unwrap()).unwrap();
@@ -245,7 +245,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     host_agents.update(&worker).unwrap();
     let mut metadata = FactoryTestHost::create_metadata("owner-session",0,"owner",&["w".into()],Some(&train.id),Some(source.to_str().unwrap()));
     metadata.worker_host = Some(crate::factory_session_scope::WorkerHost { train:train.id.clone(), owner:"owner".into(),
-        generation:park.generation.clone(), name:"owner".into(), session:"owner-session".into(), machine:"soundwave".into() });
+        generation:park.generation.clone(), name:"owner".into(), session:"owner-session".into(), machine:"soundwave".into(), predecessor:None });
     let metadata_file = cas_runtime::factory_session::metadata_path("owner-session");
     std::fs::create_dir_all(metadata_file.parent().unwrap()).unwrap();
     std::fs::write(metadata_file,serde_json::to_vec(&metadata).unwrap()).unwrap();

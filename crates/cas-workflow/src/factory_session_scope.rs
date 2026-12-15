@@ -32,10 +32,43 @@ use crate::types::{Agent, AgentRole, Task};
 
 // gate[G-113 merge-admission integrity]: Registered delivery owner and host preconditions
 pub fn train_owner_generation(epic: &Task) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
     let owner = epic.epic_verification_owner.as_deref().filter(|id| !id.trim().is_empty())
         .ok_or_else(|| crate::gates::tag("G-113", format!("Train {} has no owner; assign epic_verification_owner before merging", epic.id)))?;
-    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&(&epic.id, owner)).unwrap())))
+    Ok(owner_generation(&epic.id, owner))
+}
+
+/// The generation `owner` seals for `train`; any other owner has another.
+pub fn owner_generation(train: &str, owner: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(serde_json::to_vec(&(train, owner)).unwrap()))
+}
+
+/// G-113: `successor` holds the Cloud factory slot `predecessor` registered.
+/// Both are supervisor rows of one account, machine, repository, factory
+/// session and name; the predecessor ended or went stale, and `successor` is
+/// the only live holder. This is the supervisor-restart slot that mailbox
+/// routing already continues. Adopting a train onto any other supervisor
+/// keeps invalidating parks sealed for the previous owner.
+pub fn continues_owner(agents: &[crate::cloud::AgentInfo], predecessor: &str, successor: &str, now: DateTime<Utc>) -> bool {
+    use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_HARNESS_AUTH_FAILED, META_ROLE, PEER_LIVE_SECS};
+    let meta = |agent: &crate::cloud::AgentInfo, key: &str| agent.metadata.get(key).map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let live = |agent: &crate::cloud::AgentInfo| !matches!(agent.status.as_str(), "shutdown" | "stale")
+        && meta(agent, META_HARNESS_AUTH_FAILED).is_none()
+        && DateTime::parse_from_rfc3339(&agent.last_heartbeat)
+            .is_ok_and(|seen| (now - seen.with_timezone(&Utc)).num_seconds() <= PEER_LIVE_SECS);
+    let slot = |agent: &crate::cloud::AgentInfo| Some((
+        (meta(agent, META_ROLE)? == "supervisor").then_some(())?,
+        agent.user_id.as_deref().map(str::trim).filter(|user| !user.is_empty())?.to_string(),
+        agent.machine_id.as_deref().map(str::trim).filter(|machine| !machine.is_empty())?.to_string(),
+        meta(agent, META_FACTORY_SESSION)?,
+        crate::cloud::normalize_project_canonical_id(&meta(agent, META_CANONICAL_ID)?)?,
+        agent.name.trim().to_ascii_lowercase(),
+    ));
+    let Some(old) = agents.iter().find(|agent| agent.id == predecessor).filter(|&old| !live(old)) else { return false };
+    let Some(held) = slot(old) else { return false };
+    let holders = agents.iter().filter(|&agent| live(agent) && slot(agent).as_ref() == Some(&held)).collect::<Vec<_>>();
+    matches!(holders.as_slice(), [holder] if holder.id == successor)
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -46,6 +79,10 @@ pub struct WorkerHost {
     pub name: String,
     pub session: String,
     pub machine: String,
+    /// The recorded owner when [`WorkerHost::current`] verified that the
+    /// train's owner continues its slot. Never persisted.
+    #[serde(skip)]
+    pub predecessor: Option<String>,
 }
 
 pub use crate::host::Application;
@@ -84,6 +121,7 @@ impl WorkerHost {
             train: train.into(), owner: owner.into(), generation, name: peer.name.clone(),
             session: peer.session.clone().ok_or("Train owner has no factory session")?,
             machine: peer.machine_id.clone().ok_or("Train owner has no machine identity")?,
+            predecessor: None,
         })
     }
 
@@ -104,11 +142,28 @@ impl WorkerHost {
         }
         let epic = crate::store::open_task_store_local(root).map_err(|e| e.to_string())?
             .get(&host.train).map_err(|e| e.to_string())?;
-        if host.session != session || epic.epic_verification_owner.as_deref() != Some(host.owner.as_str())
-            || train_owner_generation(&epic)? != host.generation {
-            return Err("Worker host owner generation changed; restart it for the current train owner".into());
+        let generation = train_owner_generation(&epic)?;
+        let owner = epic.epic_verification_owner.as_deref().unwrap();
+        if host.session == session && owner == host.owner && generation == host.generation {
+            return Ok(Some(host.clone()));
         }
-        Ok(Some(host.clone()))
+        if host.session == session && host.generation == owner_generation(&host.train, &host.owner)
+            && Self::slot_successor(root, host, owner)? {
+            return Ok(Some(Self { owner: owner.into(), generation, predecessor: Some(host.owner.clone()), ..host.clone() }));
+        }
+        Err("Worker host owner generation changed; restart it for the current train owner".into())
+    }
+
+    /// The recorded owner's own restart, as Cassy Cloud registered it.
+    fn slot_successor(root: &Path, host: &Self, owner: &str) -> Result<bool, String> {
+        use crate::cloud::{CloudConfig, CloudCoordinator, peers};
+        let repo = crate::cloud::resolve_canonical_id(root).ok_or("Project has no canonical identity")?;
+        let agents = CloudCoordinator::new(CloudConfig::load_from_cas_dir(root).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?.with_timeout(peers::DISCOVERY_TIMEOUT)
+            .with_canonical_id(Some(repo)).list_agent_infos().map_err(|e| e.to_string())?;
+        Ok(continues_owner(&agents, &host.owner, owner, Utc::now()) && agents.iter().any(|agent| agent.id == owner
+            && agent.name.eq_ignore_ascii_case(&host.name) && agent.machine_id.as_deref() == Some(host.machine.as_str())
+            && agent.metadata.get(peers::META_FACTORY_SESSION) == Some(&host.session)))
     }
 }
 

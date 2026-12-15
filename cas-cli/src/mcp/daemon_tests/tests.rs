@@ -766,6 +766,7 @@ fn repeated_factory_worker_session_start_reuses_live_pid_identity() {
         train: epic.id.clone(), owner: "remote-owner-id".into(),
         generation: crate::factory_session_scope::train_owner_generation(&epic).unwrap(),
         name: "remote-owner".into(), session: "remote-owner-session".into(), machine: "remote-machine".into(),
+        predecessor: None,
     };
     let mut metadata = FactoryTestHost::create_metadata(&host.session, 0, &host.name,
         &["host-worker".into()], Some(&epic.id), project.path().to_str());

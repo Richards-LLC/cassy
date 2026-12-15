@@ -249,7 +249,7 @@ impl RenderScheduler {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// One simulated second of passes every `pass` with `output` noted on

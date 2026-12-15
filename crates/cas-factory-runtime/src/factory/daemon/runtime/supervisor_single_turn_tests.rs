@@ -231,7 +231,7 @@ pub(super) fn fixture_child(test: &str) -> bool {
     let name = if test.starts_with("ui::") {
         test.to_string()
     } else {
-        format!("{}::{test}", module_path!().split_once("::").unwrap().1)
+        format!("ui::{}::{test}", module_path!().split_once("::").unwrap().1)
     };
     let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &name, "--nocapture"])

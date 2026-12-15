@@ -336,4 +336,4 @@ pub fn project_statuses(cas_dir: &Path) -> Vec<ConsumerStatus> {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "violet_consumer_tests.rs"]
-mod tests;
+pub mod tests;

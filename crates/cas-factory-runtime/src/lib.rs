@@ -6,8 +6,8 @@
 //! belong to the `cas` application (MCP handlers, hooks, the hub and the CLI)
 //! go through the hosts the application installs at load time.
 
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(not(any(test, feature = "test-support")), deny(clippy::disallowed_methods))]
+#![cfg_attr(any(test, feature = "test-support"), allow(clippy::disallowed_methods))]
 
 use cas_delivery::{
     claude_lsp, decision_wait, epic_design_review, factory_auth_health, factory_autostaff,
@@ -41,7 +41,7 @@ pub use error::{CasError, Result};
 #[cfg(any(test, feature = "test-support"))]
 use cas_runtime::test_env_guard;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../cas-core/src/test_child.rs"]
 mod test_child;
 

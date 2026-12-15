@@ -640,4 +640,4 @@ fn mirror_supervisor_replies(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;

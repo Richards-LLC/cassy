@@ -244,7 +244,7 @@ mod director_delivery;
 mod verification_dispatches;
 
 #[cfg(any(test, feature = "test-support"))]
-mod stall_nudge_routing_rework_tests;
+pub mod stall_nudge_routing_rework_tests;
 
 use attention_relays::{
     delivery_relay_factory_session, enqueue_worker_attention_relay_detail, relay_delivery_events,
@@ -278,7 +278,7 @@ pub(super) use verification_dispatches::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-pub(super) mod worker_attention_tests {
+pub mod worker_attention_tests {
     use super::*;
     use cas_types::{Agent, AgentRole, AgentStatus};
 
@@ -2698,7 +2698,7 @@ pub(super) mod worker_attention_tests {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod communication_summary_tests {
+pub mod communication_summary_tests {
     use super::lifecycle_test_hooks;
 
     // app-test #[tokio::test]

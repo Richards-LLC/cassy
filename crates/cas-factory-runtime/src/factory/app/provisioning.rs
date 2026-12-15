@@ -706,7 +706,7 @@ pub fn launch_stalled_for_test(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[cfg(unix)]

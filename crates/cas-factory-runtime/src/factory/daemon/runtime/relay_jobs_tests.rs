@@ -1947,7 +1947,7 @@ esac
             let _ = self.0.wait();
         }
     }
-    let exact = format!("{}::verifier_launch_survives_its_requester_exiting_cas_5f88",
+    let exact = format!("ui::{}::verifier_launch_survives_its_requester_exiting_cas_5f88",
         module_path!().split_once("::").unwrap().1);
     let mut requester = Requester(crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &exact, "--nocapture", "--test-threads=1"])

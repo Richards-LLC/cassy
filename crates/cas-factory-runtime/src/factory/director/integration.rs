@@ -85,16 +85,26 @@ pub trait DirectorHost: Send + Sync {
     ) -> Option<StallEvidence>;
 
     #[cfg(any(test, feature = "test-support"))]
-    fn codex_transcript_fresh_window(&self) -> Duration;
+    fn codex_transcript_fresh_window(&self) -> Duration {
+        unreachable!("installed by the cas test build")
+    }
     #[cfg(any(test, feature = "test-support"))]
-    fn grok_transcript_fresh_window(&self) -> Duration;
+    fn grok_transcript_fresh_window(&self) -> Duration {
+        unreachable!("installed by the cas test build")
+    }
     #[cfg(any(test, feature = "test-support"))]
-    fn assert_codex_rollout(&self, root: &tempfile::TempDir, worker: &Agent, rollout: &Path);
+    fn assert_codex_rollout(&self, _root: &tempfile::TempDir, _worker: &Agent, _rollout: &Path) {
+        unreachable!("installed by the cas test build")
+    }
     #[cfg(any(test, feature = "test-support"))]
-    fn route_qa_rejection(&self, root: &Path, rejected: &cas_types::QaPass, reviewer: &str)
-    -> String;
+    fn route_qa_rejection(&self, _root: &Path, _rejected: &cas_types::QaPass, _reviewer: &str)
+    -> String {
+        unreachable!("installed by the cas test build")
+    }
     #[cfg(any(test, feature = "test-support"))]
-    fn for_each_terminal_notice(&self, check: &dyn Fn(super::DirectorData, Task, &str, bool));
+    fn for_each_terminal_notice(&self, _check: &dyn Fn(super::DirectorData, Task, &str, bool)) {
+        unreachable!("installed by the cas test build")
+    }
 }
 
 /// Before park, a CI signal must prove both publication and task ownership.

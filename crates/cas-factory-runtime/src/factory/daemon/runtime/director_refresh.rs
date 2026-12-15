@@ -1063,7 +1063,7 @@ impl DirectorRefresh {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod slot_tests {
+pub mod slot_tests {
     use super::*;
 
     /// Review round 1, M2: a job given up after its timeout frees the slot,
@@ -1088,4 +1088,4 @@ mod slot_tests {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "director_refresh_tests.rs"]
-mod tests;
+pub mod tests;

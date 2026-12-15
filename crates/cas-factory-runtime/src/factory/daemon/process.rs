@@ -610,7 +610,7 @@ pub(super) fn install_panic_hook(path: std::path::PathBuf) {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
 
     fn relaunch_config() -> DaemonConfig {
         let mut factory = FactoryConfig::default();

@@ -295,7 +295,7 @@ fn ahead_behind(path: &Path, branch: &str, base: &str) -> Option<(u32, u32)> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use std::fs;
 

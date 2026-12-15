@@ -177,7 +177,7 @@ impl FeedbackCategory {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use crate::factory::input::*;
 
     // app-test #[test]

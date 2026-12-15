@@ -1,4 +1,4 @@
 pub mod epic_workers;
 mod recording;
-mod rendering;
+pub mod rendering;
 mod worktree;

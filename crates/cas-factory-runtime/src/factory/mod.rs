@@ -68,9 +68,9 @@ pub use app::render_and_ops::epic_workers::{enqueue_context_resume_brief, prefli
 pub use app::render_and_ops::epic_workers::{
     WorkerRetirement, assign_task_to_new_worker_with_review, settle_retired_worker_bindings,
 };
-mod boot;
-mod buffer_backend;
-mod client;
+pub mod boot;
+pub mod buffer_backend;
+pub mod client;
 pub mod daemon;
 pub mod director;
 #[cfg(any(test, feature = "test-support"))]
@@ -81,10 +81,10 @@ pub use director::DirectorData;
 pub use director::delivery_marked_ready;
 pub use director::{enqueue_external_message, enqueue_external_message_for_session, external_response_hint};
 pub mod cgroup;
-mod input;
-mod layout;
+pub mod input;
+pub mod layout;
 pub mod model_catalog;
-mod notification;
+pub mod notification;
 pub mod orphan_gc;
 pub mod phoenix;
 pub mod process_groups;
@@ -94,8 +94,8 @@ pub mod relay_token;
 pub mod renderer;
 /// cas-7c93 (GH #87): sanctioned lifecycle for servers that outlive a task.
 pub mod server_registry;
-mod session;
-mod status_bar;
+pub mod session;
+pub mod status_bar;
 pub use app::{
     persist_session_metadata_delivery_mode_at, persist_session_metadata_pinned_epic_id_at,
     persist_session_metadata_worker_hold_at, record_supervisor_mcp_call,

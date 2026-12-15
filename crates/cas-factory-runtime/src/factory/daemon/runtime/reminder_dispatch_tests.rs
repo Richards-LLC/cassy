@@ -6,7 +6,7 @@ use super::*;
 
 fn child(test: &str) -> bool {
     fixture_child(&format!(
-        "{}::{test}",
+        "ui::{}::{test}",
         module_path!().split_once("::").unwrap().1
     ))
 }

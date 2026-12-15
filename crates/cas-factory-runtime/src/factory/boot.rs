@@ -21,7 +21,7 @@ pub struct BootConfig {
     pub minions_theme: bool,
 }
 
-mod screen;
+pub mod screen;
 
 use crate::factory::boot::screen::BootScreen;
 

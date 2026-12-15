@@ -139,7 +139,7 @@ pub(super) fn next(cli: SupervisorCli, stage: Stage, screen: &str, output: &str,
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     macro_rules! capture { ($file:literal) => { include_str!(concat!("../fixtures/native-models/", $file, ".txt")) }; }
     const NOW: Duration = Duration::ZERO;

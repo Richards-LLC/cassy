@@ -164,7 +164,7 @@ pub fn render_status_strip(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use std::collections::HashMap;
 
     use cas_factory::{DirectorData, TaskSummary};

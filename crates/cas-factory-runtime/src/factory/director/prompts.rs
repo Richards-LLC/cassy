@@ -13,7 +13,7 @@ use super::integration::{self, Liveness, Observation};
 use crate::factory::director::data::{DirectorData, TaskSummary};
 use crate::factory::director::events::DirectorEvent;
 
-mod merge_alerts;
+pub mod merge_alerts;
 mod templates;
 
 use merge_alerts::is_merge_required_idle;
@@ -903,4 +903,4 @@ pub fn recipient_worker_cli(
 
 /// cas-5597: the built supervisor merge relay, read by the instruction parity test.
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;

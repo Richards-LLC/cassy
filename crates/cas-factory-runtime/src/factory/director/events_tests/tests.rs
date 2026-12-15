@@ -7,11 +7,11 @@ use cas_types::{
 };
 
 #[path = "task_and_epic.rs"]
-mod task_and_epic;
+pub mod task_and_epic;
 #[path = "worker_idle.rs"]
-mod worker_idle;
+pub mod worker_idle;
 #[path = "worker_stall.rs"]
-mod worker_stall;
+pub mod worker_stall;
 
 fn make_task(id: &str, title: &str, status: TaskStatus, assignee: Option<&str>) -> TaskSummary {
     TaskSummary {

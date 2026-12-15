@@ -10,7 +10,7 @@ use crate::factory::model_catalog::{ModelOption, model_list};
 use crate::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed, ShellInput, SupervisorCommandEntry, SupervisorCommandRequest as Request};
 use crate::factory::daemon::{FactoryDaemon, hooks};
 use crate::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
-mod reload_menu;
+pub mod reload_menu;
 use reload_menu::{End, Menu, Move, Seen, Stage};
 
 type Owner = (String, String);
@@ -1405,7 +1405,7 @@ impl FactoryDaemon {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::super::lifecycle::lifecycle_test_hooks;
     use super::super::supervisor_single_turn_tests::known_build_hash;
     use super::*;

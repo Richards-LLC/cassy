@@ -2388,4 +2388,4 @@ impl VioletWakeRuntime {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "violet_activity_tests.rs"]
-mod tests;
+pub mod tests;

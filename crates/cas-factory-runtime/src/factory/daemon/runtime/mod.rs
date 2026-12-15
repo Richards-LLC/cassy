@@ -3,10 +3,10 @@ mod violet_reactions;
 pub mod external_wake;
 pub mod merge_queue_ejection;
 #[cfg(any(test, feature = "test-support"))]
-mod busy_claude_delivery_tests;
+pub mod busy_claude_delivery_tests;
 mod client_input;
-mod cloud;
-mod commander_mirror;
+pub mod cloud;
+pub mod commander_mirror;
 mod quality_turns;
 pub use quality_turns::{backfill_quality_turns, retired_agent};
 pub use commander_mirror::MirrorScanState;
@@ -16,42 +16,42 @@ pub mod external_work_reconcile_jobs;
 pub mod factory_jobs;
 pub mod relay_jobs;
 #[cfg(any(test, feature = "test-support"))]
-mod relay_jobs_tests;
+pub mod relay_jobs_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod delivery_matrix_tests;
-mod gui_client;
+pub mod delivery_matrix_tests;
+pub mod gui_client;
 pub mod inject_commands;
 #[cfg(any(test, feature = "test-support"))]
-mod inject_command_tests;
-mod injection_events;
+pub mod inject_command_tests;
+pub mod injection_events;
 pub mod lifecycle;
 #[cfg(any(test, feature = "test-support"))]
-mod loop_latency_tests;
+pub mod loop_latency_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod peer_mailbox_wake_tests;
+pub mod peer_mailbox_wake_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod worker_reply_wake_tests;
+pub mod worker_reply_wake_tests;
 pub mod loop_watchdog;
 mod output;
-pub(super) mod pane_size;
+pub mod pane_size;
 #[cfg(any(test, feature = "test-support"))]
-mod provisioning_tests;
+pub mod provisioning_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod reminder_wake_tests;
+pub mod reminder_wake_tests;
 pub mod queue_and_events;
-pub(super) mod relay;
+pub mod relay;
 pub mod render_scheduler;
 pub mod send_dedupe;
 #[cfg(any(test, feature = "test-support"))]
-mod shutdown_tests;
+pub mod shutdown_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod supervisor_auto_clear_tests;
-pub(super) mod session_summarizer;
+pub mod supervisor_auto_clear_tests;
+pub mod session_summarizer;
 pub mod store_worker;
 pub mod jobs;
 pub mod prompt_queue_jobs;
 pub mod teams;
-pub(super) mod terminal_exchange;
+pub mod terminal_exchange;
 pub mod violet_activity;
 pub mod violet_consumer;
 pub mod violet_intake;
@@ -67,7 +67,7 @@ pub use queue_and_events::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-mod supervisor_notice_tests;
+pub mod supervisor_notice_tests;
 
 pub mod queue_control_jobs;
 
@@ -77,12 +77,12 @@ pub mod poison_sweep_jobs;
 pub mod progress_watchdog;
 
 #[cfg(any(test, feature = "test-support"))]
-mod supervisor_single_turn_tests;
+pub mod supervisor_single_turn_tests;
 
 pub mod supervisor_commands;
 
 #[cfg(any(test, feature = "test-support"))]
-pub(super) mod reexec_tests;
+pub mod reexec_tests;
 
 /// Application fixtures shared by the daemon's integration-style unit tests.
 #[cfg(any(test, feature = "test-support"))]

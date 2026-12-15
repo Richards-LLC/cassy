@@ -742,7 +742,7 @@ fn remove_empty_descendant_scopes(dir: &Path) {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     // app-test #[test]

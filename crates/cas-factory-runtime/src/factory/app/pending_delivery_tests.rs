@@ -13,7 +13,7 @@ fn active_ready_epic(stores: &DirectorStores, task_id: &str) {
     )).unwrap();
 }
 
-include!("../../../../tests/factory_app/pending_delivery.rs");
+include!("../../../tests/factory_app/pending_delivery.rs");
 
 #[cfg(unix)]
 fn pending_delivery_fixture(env: &mut crate::test_env_guard::TestEnvGuard) -> tempfile::TempDir {

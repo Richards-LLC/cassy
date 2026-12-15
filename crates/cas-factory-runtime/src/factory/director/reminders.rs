@@ -153,7 +153,7 @@ fn truncate_message(message: &str, max_msg_len: usize) -> String {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::truncate_message;
 
     // app-test #[test]

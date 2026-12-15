@@ -1386,7 +1386,7 @@ fn spawn_watchdog_with_exit(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     // app-test #[test]

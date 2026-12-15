@@ -139,7 +139,7 @@ def walk(path, modpath, mod_rs, nodes, errors):
     # Inline frames: (kind, name, open line).
     frames_at_line = {}
     stack = []
-    tokens = re.finditer(r"\bmod\s+(\w+)\s*;|[{}]", masked)
+    tokens = re.finditer(r"\bmod\s+(\w+)\s*;|\binclude!\s*\(|[{}]", masked)
     line_no = 0
     for tok in tokens:
         while line_no < len(lines) and line_starts[line_no] <= tok.start():
@@ -163,6 +163,16 @@ def walk(path, modpath, mod_rs, nodes, errors):
         elif tok.group(0) == "}":
             if stack:
                 stack.pop()
+        elif tok.group(0).startswith("include!"):
+            # `include!("file.rs")` splices the file's tests into this module.
+            if any(f[0] != "mod" for f in stack):
+                continue
+            included = re.match(r'\s*"([^"]+)"', text[tok.end() :])
+            if not included:
+                continue
+            child_path = pathlib.Path(*_normalize((path.parent / included.group(1)).parts))
+            inner = modpath + tuple(f[1] for f in stack)
+            walk(child_path, inner, False, nodes, errors)
         else:
             if any(f[0] != "mod" for f in stack):
                 continue

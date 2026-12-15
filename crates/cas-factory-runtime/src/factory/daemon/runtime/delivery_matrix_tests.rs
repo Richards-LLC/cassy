@@ -511,7 +511,7 @@ pub fn unknown_harness_cannot_silently_inherit_channel() {
 /// of the historical single-lane query (starves), so a regression back to
 /// single-lane selection trips this test.
 #[cfg(any(test, feature = "test-support"))]
-mod supervisor_claude_delivery {
+pub mod supervisor_claude_delivery {
     use super::super::super::mcp_hooks::mcp;
     use std::path::Path;
 

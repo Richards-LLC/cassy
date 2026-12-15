@@ -227,7 +227,7 @@ fn agy_rows(rows: impl Iterator<Item = (String, String)>) -> Vec<ModelOption> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn ids(list: &ModelList) -> Vec<(&str, &[String])> {

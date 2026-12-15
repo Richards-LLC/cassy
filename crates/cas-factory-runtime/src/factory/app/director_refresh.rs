@@ -334,7 +334,7 @@ impl DeliveryInputs {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod qa_walk_tests {
+pub mod qa_walk_tests {
     use super::*;
 
     // app-test #[test]

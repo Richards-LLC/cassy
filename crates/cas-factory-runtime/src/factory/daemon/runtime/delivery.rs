@@ -941,17 +941,21 @@ pub trait DeliveryHost: Send + Sync {
     #[cfg(any(test, feature = "test-support"))]
     fn with_reply_queued_marker(
         &self,
-        marked: anyhow::Error,
-        cause: anyhow::Error,
-    ) -> Option<anyhow::Error>;
+        _marked: anyhow::Error,
+        _cause: anyhow::Error,
+    ) -> Option<anyhow::Error> {
+        unreachable!("installed by the cas test build")
+    }
 
     #[cfg(any(test, feature = "test-support"))]
     fn build_bridge_status(
         &self,
-        session: &crate::factory::SessionInfo,
-        cas_dir: &Path,
-        activity_limit: usize,
-    ) -> anyhow::Result<serde_json::Value>;
+        _session: &crate::factory::SessionInfo,
+        _cas_dir: &Path,
+        _activity_limit: usize,
+    ) -> anyhow::Result<serde_json::Value> {
+        unreachable!("installed by the cas test build")
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -2175,7 +2179,7 @@ fn log_director_delivery_metrics(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
 // app-test #[test]

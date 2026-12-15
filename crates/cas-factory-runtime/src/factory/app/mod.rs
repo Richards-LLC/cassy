@@ -89,22 +89,22 @@ use target_seed::{
 #[cfg(any(test, feature = "test-support"))]
 use worker_spawn::admit_worker_spawn;
 
-mod branch_visibility;
+pub mod branch_visibility;
 pub mod delivery_evidence;
 #[cfg(any(test, feature = "test-support"))]
-mod pending_delivery_tests;
-mod director_refresh;
+pub mod pending_delivery_tests;
+pub mod director_refresh;
 mod imports;
 pub mod services;
 #[cfg(unix)]
 pub mod handoff;
-mod init;
-mod merge_alert;
+pub mod init;
+pub mod merge_alert;
 #[cfg(any(test, feature = "test-support"))]
 pub mod merge_alert_tests;
-mod panels_and_modes;
+pub mod panels_and_modes;
 pub mod render_and_ops;
-mod sidecar_and_selection;
+pub mod sidecar_and_selection;
 pub mod task_dialog_load;
 pub use director_refresh::{
     timed as timed_refresh_step, DeliverabilityRequest, DeliveryInputs, DeliveryRequest,
@@ -1218,7 +1218,7 @@ impl FactoryApp {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use std::collections::HashMap;
 
     use crate::test_env_guard::TestEnvGuard;
@@ -1577,10 +1577,10 @@ mod tests {
 ///   - `post_spawn_assertion_fails_for_main_checkout`
 /// Both failed until the corresponding implementation was added.
 #[cfg(any(test, feature = "test-support"))]
-mod pane_geometry_tests;
+pub mod pane_geometry_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod spawn_isolation_tests {
+pub mod spawn_isolation_tests {
     include!("spawn_isolation_tests.rs");
 
     // app-test #[test]

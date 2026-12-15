@@ -107,7 +107,7 @@ pub fn should_record_injection(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     // app-test #[test]

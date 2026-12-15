@@ -299,7 +299,7 @@ pub(super) fn pin_startup_image(session: &str) -> Result<()> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod startup_pin_tests {
+pub mod startup_pin_tests {
     use super::*;
 
     // app-test #[test]

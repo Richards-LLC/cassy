@@ -2963,4 +2963,4 @@ pub fn worker_has_pending_reminder(
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "events_tests/tests.rs"]
-mod tests;
+pub mod tests;

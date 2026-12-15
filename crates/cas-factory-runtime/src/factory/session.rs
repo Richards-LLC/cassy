@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-mod socket_cleanup;
+pub mod socket_cleanup;
 
 fn write_end_receipt(sessions: &Path, receipt: &EndedSession) -> std::io::Result<()> {
     if !valid_session_name(&receipt.metadata.name) {
@@ -766,7 +766,7 @@ pub mod session_fixtures {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     use super::session_fixtures::*;
     use crate::factory::session::*;

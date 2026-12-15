@@ -396,7 +396,7 @@ fn report_unwatched(cas_dir: &Path, unwatched: &[(String, String, cas_types::Age
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::super::lifecycle::lifecycle_test_hooks;
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 

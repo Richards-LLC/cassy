@@ -619,7 +619,7 @@ fn ctrl_char_to_byte(c: char) -> Option<u8> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use crossterm::event::KeyEventKind;
     use crossterm::event::KeyEventState;

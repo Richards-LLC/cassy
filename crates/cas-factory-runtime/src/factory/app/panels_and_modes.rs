@@ -1060,7 +1060,7 @@ impl FactoryApp {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};

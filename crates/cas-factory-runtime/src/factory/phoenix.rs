@@ -34,7 +34,7 @@ pub fn ws_url(endpoint: &str, token: &str) -> String {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     // app-test #[test]

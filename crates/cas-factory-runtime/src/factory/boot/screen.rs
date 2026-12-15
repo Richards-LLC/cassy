@@ -796,7 +796,7 @@ fn truncate_path(path: &str, max_len: usize) -> String {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::{LOGO, LOGO_SMALL, MINION_LOGO, MINION_LOGO_SMALL};
 
     // app-test #[test]

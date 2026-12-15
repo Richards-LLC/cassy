@@ -72,7 +72,7 @@ pub(super) fn with_fixture(check: impl FnOnce(&mut Fixture)) {
     with_fixture_env(&[], check)
 }
 
-include!("../../../../../tests/factory_app/epic_spawn_readiness.rs");
+include!("../../../../tests/factory_app/epic_spawn_readiness.rs");
 
 // app-test #[test]
 pub fn cas_5dc9_unpublished_peer_epic_reports_creator_host_and_publish_remedy() {

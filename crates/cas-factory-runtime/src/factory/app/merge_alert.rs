@@ -772,7 +772,7 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// cas-43d2: a staged delivery is cached as "merged" until its read

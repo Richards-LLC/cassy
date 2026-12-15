@@ -1,5 +1,5 @@
-#[test]
-fn cas_f439_contained_deliveries_await_worker_close() {
+// app-test #[test]
+pub fn cas_f439_contained_deliveries_await_worker_close() {
     use crate::ui::factory::director::{
         SupervisorActionableState, SupervisorStallTracker, supervisor_actionable_state_with_classifiers,
     };

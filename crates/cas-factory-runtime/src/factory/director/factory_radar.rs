@@ -675,7 +675,7 @@ fn render_summary_bar(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use std::collections::HashMap;
 
     use cas_factory::{AgentSummary, DirectorData, TaskSummary};

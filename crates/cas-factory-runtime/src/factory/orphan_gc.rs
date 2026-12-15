@@ -735,7 +735,7 @@ fn kill_process_group_fingerprinted(pgid: u32, expected_starttime: Option<u64>) 
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use chrono::Utc;
     use crate::bounded_process::Command;

@@ -164,7 +164,7 @@ pub fn task_status_icon(status: TaskStatus) -> &'static str {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use std::collections::HashMap;
 
     use cas_types::{Priority, TaskType};

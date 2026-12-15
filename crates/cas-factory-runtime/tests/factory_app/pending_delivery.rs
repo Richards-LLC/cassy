@@ -1,5 +1,5 @@
-#[test]
-fn task_ready_omits_contained_delivery_cas_cc6b() {
+// app-test #[test]
+pub fn task_ready_omits_contained_delivery_cas_cc6b() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
@@ -55,8 +55,8 @@ fn task_ready_omits_contained_delivery_cas_cc6b() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn pending_delivery_is_listed_for_merge_not_staffing() {
+// app-test #[tokio::test]
+pub async fn pending_delivery_is_listed_for_merge_not_staffing() {
     use rmcp::handler::server::wrapper::Parameters;
     use crate::mcp::CasCore;
     use crate::mcp::tools::{TaskAvailableRequest, TaskListRequest, TaskReadyBlockedRequest};
@@ -92,8 +92,8 @@ async fn pending_delivery_is_listed_for_merge_not_staffing() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn pending_delivery_refuses_spawn_before_provisioning() {
+// app-test #[tokio::test]
+pub async fn pending_delivery_refuses_spawn_before_provisioning() {
     use crate::mcp::{CasCore, CasService};
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

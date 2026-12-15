@@ -376,7 +376,7 @@ pub(super) fn remove_if_unheld(_path: &Path, _sessions: &Path) -> io::Result<()>
 
 #[cfg(target_os = "macos")]
 #[path = "socket_cleanup_macos.rs"]
-mod macos;
+pub mod macos;
 
 #[cfg(target_os = "macos")]
 fn kernel_proves_unheld(path: &Path, candidate: &fs::Metadata) -> bool {

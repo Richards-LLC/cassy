@@ -512,7 +512,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - **Entry:** `/commander/` on a desktop paired with `factory:manage`, one machine running three live sessions of one project
 - **Goal:** each session opens onto its own conversation, or an honest empty state with its live activity, never another session's old thread; stopped sessions disappear automatically
-- **Touches:** `hub-web/src/conversation-history.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/conversation-list.ts`, `hub-web/src/project-navigation.ts`, `hub-web/src/connection.ts`, `hub-web/src/worker-visibility.ts`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `cas-cli/src/ui/factory/session.rs`, `cas-cli/src/cli/factory/lifecycle.rs`
+- **Touches:** `hub-web/src/conversation-history.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/conversation-list.ts`, `hub-web/src/project-navigation.ts`, `hub-web/src/connection.ts`, `hub-web/src/worker-visibility.ts`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `crates/cas-factory-runtime/src/factory/session.rs`, `cas-cli/src/cli/factory/lifecycle.rs`
 - **Suite:** `hub-web/e2e/journeys/session-identity.journey.ts`
 - **Gaps:** the daemon's session-bound history page, the catalog's last activity and the hub's End session are doubled; that ending a session stops its daemon is proven on a real machine at epic assembly
 
@@ -882,7 +882,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - **Entry:** `/commander/`, paired Claude or Codex conversation, desktop and 390 px
 - **Goal:** choose a curated command from `/` or the header, confirm destructive actions, and distinguish requested input from observed harness execution
-- **Touches:** `hub-web/src/supervisor-commands.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/connection.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `cas-cli/src/ui/factory/supervisor_commands.rs`, `cas-cli/src/ui/factory/daemon/runtime/supervisor_commands.rs`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `cas-cli/src/hub/auth.rs`, `cas-cli/src/ui/factory/relay_token.rs`, `cas-cli/src/hub/factory_hooks.rs`, `cas-cli/src/hub/factory_wire.rs`
+- **Touches:** `hub-web/src/supervisor-commands.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/connection.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `crates/cas-factory-runtime/src/factory/supervisor_commands.rs`, `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands.rs`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `cas-cli/src/hub/auth.rs`, `cas-cli/src/ui/factory/relay_token.rs`, `cas-cli/src/hub/factory_hooks.rs`, `cas-cli/src/hub/factory_wire.rs`
 - **Suite:** `hub-web/e2e/journeys/supervisor-commands.journey.ts`
 - **Gaps:** browser outcomes use protocol doubles. Rust tests enforce the allowlist, lease, confirmation and private receipts; disposable real Claude and Codex probes verify native mappings.
 

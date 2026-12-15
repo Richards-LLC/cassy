@@ -17,7 +17,7 @@ use crate::bounded_process::{Command, Deadline, run_command};
 mod delivery_wake;
 mod git_wake;
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;
 
 pub use delivery_wake::{
     CiCompleted, CiWake, DELIVERY_MERGE_CLOSE_GRACE, DeliveryPrObservation,

@@ -8,7 +8,7 @@ use crate::test_env_guard::TestEnvGuard;
 use crate::bounded_process::Command;
 use tempfile::TempDir;
 
-include!("../../../../../../tests/factory_app/spawn_base.rs");
+include!("../../../../../tests/factory_app/spawn_base.rs");
 
 // app-test #[test]
 pub fn cas_bfa1_spawn_batch_advances_local_base_once() {

@@ -1007,4 +1007,4 @@ pub fn claim_receipts_summary(cas_dir: &std::path::Path, now: DateTime<Utc>) -> 
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "violet_reader_tests.rs"]
-mod tests;
+pub mod tests;

@@ -145,7 +145,7 @@ fn task_summary(
 // from the director's visible set (and thus mistaken for a completion)
 // just because its `assignee` uses a different representation
 // (session ID vs display name) than the one being checked.
-mod task_belongs_to_current_session_tests {
+pub mod task_belongs_to_current_session_tests {
     use std::collections::HashSet;
 
     use cas_factory::TaskSummary;

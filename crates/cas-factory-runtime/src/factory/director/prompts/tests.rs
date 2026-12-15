@@ -7,9 +7,9 @@ use super::merge_alerts::merge_required_idle_prompt_text;
 use super::*;
 use crate::config::AutoPromptConfig;
 
-mod delivery;
-mod epic_completion;
-mod rendering;
+pub mod delivery;
+pub mod epic_completion;
+pub mod rendering;
 
 /// Repo root for prompts that carry no `retract_task` tag: the merge
 /// re-check is never reached, so no real checkout is needed. Merge-alert

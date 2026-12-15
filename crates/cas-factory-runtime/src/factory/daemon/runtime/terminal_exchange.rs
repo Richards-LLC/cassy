@@ -140,7 +140,7 @@ impl FactoryDaemon {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use cas_mux::Mux;
     use futures_util::StreamExt;

@@ -444,7 +444,7 @@ fn truncate(text: &str, max_len: usize) -> String {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use std::collections::{HashMap, HashSet};
 
     use cas_factory::DirectorData;

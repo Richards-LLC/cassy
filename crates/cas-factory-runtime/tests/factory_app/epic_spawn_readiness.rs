@@ -114,8 +114,8 @@ fn peer_epic_creator(f: &Fixture) -> impl Fn(&str, Option<&str>) -> cas_types::T
     }
 }
 
-#[test]
-fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
+// app-test #[test]
+pub fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
     with_fixture(|fixture| {
         let tasks = open_task_store_cached(&fixture.root).unwrap();
         let pin = |id: &str| {

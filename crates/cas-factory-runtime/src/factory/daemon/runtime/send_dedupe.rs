@@ -220,7 +220,7 @@ pub fn dedupe_send(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn key(device: &str, client_ref: &str) -> SendKey {

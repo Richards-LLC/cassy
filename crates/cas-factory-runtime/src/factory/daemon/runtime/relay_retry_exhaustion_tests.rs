@@ -6,7 +6,7 @@ use crate::prompt_revalidation::{
 
 fn child(test: &str) -> bool {
     super::super::supervisor_single_turn_tests::fixture_child(&format!(
-        "{}::{test}",
+        "ui::{}::{test}",
         module_path!().split_once("::").unwrap().1
     ))
 }

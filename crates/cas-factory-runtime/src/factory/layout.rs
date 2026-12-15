@@ -587,7 +587,7 @@ impl MissionControlLayout {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use crate::factory::layout::*;
 
     /// Create a mock FactoryLayout for testing

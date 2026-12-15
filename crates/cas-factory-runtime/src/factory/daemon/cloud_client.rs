@@ -1094,7 +1094,7 @@ impl fmt::Debug for CloudClientConfig {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod credential_redaction_tests {
+pub mod credential_redaction_tests {
     use super::*;
 
     // app-test #[test]

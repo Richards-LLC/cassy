@@ -283,7 +283,7 @@ impl Backend for BufferBackend {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::{BufferBackend, new_hyperlink_map};
     use ghostty_vt::{CursorShape, CursorState};
     use ratatui::backend::Backend;

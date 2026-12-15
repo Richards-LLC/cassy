@@ -867,7 +867,7 @@ pub fn initial_mux_cas_root(_enable_worktrees: bool, cas_dir: &std::path::Path) 
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use cas_mux::SupervisorCli;
 

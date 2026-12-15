@@ -19,7 +19,7 @@ use super::super::events::{self, DirectorEvent};
 /// `count_unmerged_factory_commits` helper the close-time gate and
 /// `epic_status` use.
 #[cfg(any(test, feature = "test-support"))]
-mod merge_alert_freshness_tests;
+pub mod merge_alert_freshness_tests;
 
 /// True when a WorkerIdle active-task payload is the merge-gate park path
 /// (cas-c145): the task's CURRENT status is `AwaitingMerge`.

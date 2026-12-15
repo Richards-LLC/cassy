@@ -1776,4 +1776,4 @@ pub fn cas_d49a_merged_delivery_with_exited_job_wakes_once_across_lost_reads_and
     assert!(!next[0].text.contains("Detached job"), "the same exit is reported once: {}", next[0].text);
 }
 
-include!("../../../../tests/factory_app/merge_alert.rs");
+include!("../../../tests/factory_app/merge_alert.rs");

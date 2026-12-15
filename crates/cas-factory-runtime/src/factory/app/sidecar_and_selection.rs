@@ -1122,7 +1122,7 @@ impl FactoryApp {
 // Unit tests for scroll dispatch guard logic (cas-d5fa / cas-5cfd)
 // =============================================================================
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use cas_factory::TaskSummary;
     use cas_mux::Pane;

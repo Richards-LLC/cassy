@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::process::Stdio;
 
-mod docker;
+pub mod docker;
 use docker::DockerRun;
 
 const SERVER_DIR: &str = "factory-servers";
@@ -1362,4 +1362,4 @@ pub fn forget(cas_root: &Path, id: &str) -> io::Result<()> {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "server_registry_tests.rs"]
-mod tests;
+pub mod tests;

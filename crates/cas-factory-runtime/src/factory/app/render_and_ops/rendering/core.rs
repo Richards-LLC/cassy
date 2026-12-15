@@ -1260,7 +1260,7 @@ impl FactoryApp {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod hyperlink_tests {
+pub mod hyperlink_tests {
     use super::FactoryApp;
     use crate::factory::buffer_backend::BufferBackend;
     use cas_mux::Pane;
@@ -1498,7 +1498,7 @@ fn format_elapsed(created_at: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use cas_factory::TaskSummary;
     use cas_types::{Priority, TaskStatus, TaskType};

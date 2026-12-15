@@ -1,8 +1,8 @@
 /// GH #2260: --auto can publish immediately on an unprotected target.
 /// The actual pre-tool boundary must judge this PR head's check evidence,
 /// including when no required checks exist.
-#[test]
-fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
+// app-test #[test]
+pub fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -15,7 +15,7 @@ fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
     // Captured verbatim from gh pr view 1920 --repo Richards-LLC/cassy
     // --json headRefOid,statusCheckRollup on 2026-11-21. Variant rows alter
     // only check outcomes; the response envelope and CheckRun shape are real.
-    let captured: serde_json::Value = serde_json::from_str(include_str!("../../src/ui/factory/app/fixtures/gh-pr-view-1920.json")).unwrap();
+    let captured: serde_json::Value = serde_json::from_str(include_str!("../../src/factory/app/fixtures/gh-pr-view-1920.json")).unwrap();
     let check_run = |status: &str, conclusion: serde_json::Value| {
         let mut check = captured["statusCheckRollup"][0].clone();
         check["status"] = status.into();

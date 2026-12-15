@@ -319,52 +319,52 @@ pub mod subdir_test_hooks {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "message_attention_tests.rs"]
-mod message_attention_tests;
+pub mod message_attention_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod commander_tests;
+pub mod commander_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod spawn_startup_tests;
+pub mod spawn_startup_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod usage_limit_relay_tests;
+pub mod usage_limit_relay_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod delivery_attention_tests;
+pub mod delivery_attention_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod delivery_receipt_tests;
+pub mod delivery_receipt_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod delivery_retry_tests;
+pub mod delivery_retry_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod prompt_queue_tests;
+pub mod prompt_queue_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod recipient_wake_tests;
+pub mod recipient_wake_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod reminder_lifecycle_tests;
+pub mod reminder_lifecycle_tests;
 
 // The spawn canary re-executes the test binary with its original exact test name.
 #[cfg(any(test, feature = "test-support"))]
 #[path = "queue_and_events/spawn_lifecycle_tests.rs"]
-mod tests;
+pub mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod worker_exit_tests;
+pub mod worker_exit_tests;
 
 /// cas-ac7e (GH #130): urgent interrupts must record their wake outcome
 /// truthfully, and a wake that did not grant a turn must not consume the row.
 #[cfg(any(test, feature = "test-support"))]
-mod urgent_wake_probe_tests;
+pub mod urgent_wake_probe_tests;
 
 /// cas-f84d (GH #1023 finding 8): supervisor decisions to workers parked on
 /// them. In the field, decisions to blocked or waiting workers (cas-f056,
 /// cas-65d7, cas-e983) were recorded `wake_declined_by_policy: pane has not
 /// been silent long enough`, and each needed an urgent interrupt.
 #[cfg(any(test, feature = "test-support"))]
-mod supervisor_decision_wake_tests;
+pub mod supervisor_decision_wake_tests;
 
 /// cas-913c: notification 3539008. The supervisor's message reached
 /// zen-condor-99 while its pane was still rendering a turn; the wake was
@@ -372,18 +372,18 @@ mod supervisor_decision_wake_tests;
 /// kept printing, and the row was consumed 0.86s after the write. The worker
 /// then finished its turn and idled for 22 minutes without the message.
 #[cfg(any(test, feature = "test-support"))]
-mod declined_wake_retry_tests_cas_913c;
+pub mod declined_wake_retry_tests_cas_913c;
 
 #[cfg(any(test, feature = "test-support"))]
-mod wake_recipient_regressions_gh1101;
+pub mod wake_recipient_regressions_gh1101;
 
 #[cfg(any(test, feature = "test-support"))]
-mod stalled_recipient_episode_tests_gh1119;
+pub mod stalled_recipient_episode_tests_gh1119;
 
 /// cas-ac97 (GH #1153): the delivered-unsurfaced watchdog end to end, over a
 /// real PTY recipient that never takes a turn and a real Codex rollout.
 #[cfg(any(test, feature = "test-support"))]
-mod gh_1153_idle_pty_delivery_tests;
+pub mod gh_1153_idle_pty_delivery_tests;
 
 /// cas-366b: the `supervisor_injected` storms, replayed against today's
 /// delivery decisions.
@@ -398,21 +398,21 @@ mod gh_1153_idle_pty_delivery_tests;
 /// granted a re-offer every 30 s, each re-offer was an inbox-dedup no-op, and
 /// it was still recorded as `ok`.
 #[cfg(any(test, feature = "test-support"))]
-mod injection_storm_regressions_cas_366b;
+pub mod injection_storm_regressions_cas_366b;
 
 #[cfg(any(test, feature = "test-support"))]
-mod stall_nudge_rework_tests;
+pub mod stall_nudge_rework_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod supervisor_notice_wake_tests;
+pub mod supervisor_notice_wake_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "queue_control_tests.rs"]
-mod queue_control_tests;
+pub mod queue_control_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "delivery_probe_tests.rs"]
-mod delivery_probe_tests;
+pub mod delivery_probe_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "reminder_dispatch_tests.rs"]
@@ -420,4 +420,4 @@ pub mod reminder_dispatch_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "relay_retry_exhaustion_tests.rs"]
-mod relay_retry_exhaustion_tests;
+pub mod relay_retry_exhaustion_tests;

@@ -162,10 +162,10 @@ impl FactoryApp {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "epic_spawn_readiness_tests.rs"]
-mod spawn_readiness_tests;
+pub mod spawn_readiness_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod spawn_base_tests;
+pub mod spawn_base_tests;
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;

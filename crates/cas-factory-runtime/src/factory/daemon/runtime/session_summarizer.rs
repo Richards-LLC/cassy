@@ -254,7 +254,7 @@ fn parse_summary(value: &Value) -> anyhow::Result<SessionCardSummary> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

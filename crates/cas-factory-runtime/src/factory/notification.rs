@@ -259,7 +259,7 @@ impl Notifier {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use crate::factory::notification::*;
 
     // app-test #[test]

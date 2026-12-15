@@ -238,7 +238,7 @@ fn upload_single_recording(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn logged_in_config() -> CloudConfig {

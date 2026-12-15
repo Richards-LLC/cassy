@@ -2092,4 +2092,4 @@ fn probe(
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "work_events_tests.rs"]
-mod tests;
+pub mod tests;

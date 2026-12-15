@@ -22,7 +22,7 @@ mod snapshot_tests;
 pub mod spinner;
 pub mod status_line;
 pub mod table;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_helpers;
 pub mod traits;
 pub mod tree;

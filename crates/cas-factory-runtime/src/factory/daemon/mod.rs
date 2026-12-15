@@ -455,7 +455,7 @@ pub mod cloud_client;
 mod fork_first;
 mod imports;
 pub mod mcp_hooks;
-mod process;
+pub mod process;
 pub mod reexec;
 pub mod runtime;
 pub mod services;
@@ -487,7 +487,7 @@ impl Drop for FactoryDaemon {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::PendingSpawn;
     use cas_mux::{Effort, SupervisorCli, WorkerSpec};
 

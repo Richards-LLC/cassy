@@ -137,7 +137,7 @@ impl IntakeController {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::super::lifecycle::lifecycle_test_hooks;
     use super::*;
     use crate::coordination::binding_intake::IntakeScope;

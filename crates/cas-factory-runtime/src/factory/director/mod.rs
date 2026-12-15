@@ -8,18 +8,18 @@ pub mod activity;
 pub mod agent_helpers;
 pub mod changes;
 mod data;
-mod events;
-mod factory_radar;
+pub mod events;
+pub mod factory_radar;
 mod integration;
 pub use integration::{DirectorHost, Liveness, Observation, StallEvidence, WorkerTranscript, install};
 pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;
-mod prompts;
+pub mod prompts;
 pub use prompts::{refresh_ci_merge_signal, fresh_merge_alert_tip_evidence, resolve_merge_target_for_task, target_is_protected_default, pr_publication_guidance};
-mod reminders;
+pub mod reminders;
 #[cfg(any(test, feature = "test-support"))]
-mod supervisor_stall_tests;
+pub mod supervisor_stall_tests;
 pub mod tasks;
 
 pub use data::{AgentSummary, DirectorData, DirectorStores, TaskSummary};
@@ -396,7 +396,7 @@ pub fn render_with_state(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use std::collections::{HashMap, HashSet};
 
     use cas_factory::{DirectorData, TaskSummary};

@@ -1938,7 +1938,7 @@ impl TeamsManager {
     }
 }
 
-mod worker_hooks;
+pub mod worker_hooks;
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;

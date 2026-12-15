@@ -69,7 +69,7 @@ const FIXTURE_PARENT_SOURCE_PATHS: &[&str] = &[
     "cas-cli/src/mcp/tools/core/task/repo_context.rs",
     "crates/cas-project/src/store/known_repos.rs",
     "crates/cas-factory-ops/src/worktree/discovery.rs",
-    "cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs",
+    "crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers.rs",
 ];
 
 // Archive-mode has no producer checkout to enumerate at runtime. The build

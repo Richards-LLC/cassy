@@ -4,7 +4,7 @@ use crate::factory::daemon::imports::*;
 // app-test #[tokio::test]
 pub async fn director_supervisor_wakes_are_queued_attributed_and_draft_gated() {
     use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for, typed_once};
-    if !fixture_child(concat!(module_path!(), "::director_supervisor_wakes_are_queued_attributed_and_draft_gated").split_once("::").unwrap().1) {
+    if !fixture_child(&format!("ui::{}", concat!(module_path!(), "::director_supervisor_wakes_are_queued_attributed_and_draft_gated").split_once("::").unwrap().1)) {
         return;
     }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

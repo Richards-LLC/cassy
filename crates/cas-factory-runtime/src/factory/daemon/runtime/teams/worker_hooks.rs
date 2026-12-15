@@ -519,4 +519,4 @@ exit 0
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;

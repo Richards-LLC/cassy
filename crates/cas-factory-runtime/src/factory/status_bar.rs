@@ -1061,7 +1061,7 @@ impl StatusBar {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::StatusBar;
     use cas_mux::{Pane, PaneKind, Pty, PtyConfig, SupervisorCli, WorkerSpec};
     use ratatui::Terminal;

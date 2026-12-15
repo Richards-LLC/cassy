@@ -881,7 +881,7 @@ impl FactoryDaemon {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod verifier_tests {
+pub mod verifier_tests {
     use super::*;
 
     // app-test #[tokio::test]

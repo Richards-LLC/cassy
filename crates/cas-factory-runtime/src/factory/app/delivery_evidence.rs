@@ -512,7 +512,7 @@ pub fn evidence_merged_close_blocked(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::factory::director::SupervisorStallDetector;
 
@@ -538,7 +538,7 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
-    include!("../../../../tests/factory_app/delivery_evidence.rs");
+    include!("../../../tests/factory_app/delivery_evidence.rs");
 
 
     fn parked(task_id: &str, worker: &str, store_hold: Option<DeliveryHold>) -> ParkedFacts {

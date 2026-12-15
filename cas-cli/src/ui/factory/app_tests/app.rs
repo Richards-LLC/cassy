@@ -27,6 +27,9 @@ pub mod pane_geometry_tests;
 #[path = "app/panels_and_modes.rs"]
 pub mod panels_and_modes;
 
+#[path = "app/pending_delivery_tests.rs"]
+pub mod pending_delivery_tests;
+
 #[path = "app/provisioning.rs"]
 pub mod provisioning;
 

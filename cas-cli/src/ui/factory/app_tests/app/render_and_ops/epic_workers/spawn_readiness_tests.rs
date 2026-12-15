@@ -92,6 +92,11 @@ fn cas_bfa1_spawn_preserves_unique_epic_work() {
 }
 
 #[test]
+fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
+    real::dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798();
+}
+
+#[test]
 fn design_review_rechecks_queued_spawn_before_provisioning() {
     real::design_review_rechecks_queued_spawn_before_provisioning();
 }

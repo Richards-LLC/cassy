@@ -2643,7 +2643,7 @@ fn log_prune(report: &PruneReport) {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "prompt_queue_jobs_tests.rs"]
-pub(super) mod tests;
+pub mod tests;
 
 pub fn job_thread_spawn_queue(
     cas_dir: &Path,

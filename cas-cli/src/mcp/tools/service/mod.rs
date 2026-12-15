@@ -189,6 +189,11 @@ impl ToolWork {
 }
 
 impl CasService {
+    async fn factory_remind(&self, req: FactoryRequest) -> Result<CallToolResult, McpError> {
+        self.factory_remind_with(req, &crate::mcp::host::REMINDER_HOOKS)
+            .await
+    }
+
     pub fn new(
         inner: CasCore,
         #[cfg(feature = "mcp-proxy")] proxy: Option<std::sync::Arc<cmcp_core::ProxyEngine>>,
@@ -1862,7 +1867,7 @@ mod epic_split_ops;
 #[cfg(feature = "mcp-proxy")]
 mod external_verification;
 pub(crate) mod factory_ops;
-mod factory_remind;
+pub(in crate::mcp) mod factory_remind;
 mod fixy_ops;
 pub(crate) mod harness_observation;
 pub(crate) mod mutation_receipt;

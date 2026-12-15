@@ -1,5 +1,8 @@
 //! Hook-driven native model observation (moved from `cas_factory_ops::agent_model`).
 
+use crate::factory_build_routing::Application;
+use crate::project_hold_tests::ProjectHoldHooks;
+
 #[test]
 fn session_start_records_native_model_over_launch_default() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -17,7 +20,7 @@ fn session_start_records_native_model_over_launch_default() {
         "model":"claude-opus-5-5", "effort":{"level":"high"}
     }))
     .unwrap();
-    crate::hooks::handle_session_start(&input, Some(&root)).unwrap();
+    Application.session_start(&input, &root).unwrap();
     let agent = crate::store::open_agent_store(&root)
         .unwrap()
         .get("native-start")

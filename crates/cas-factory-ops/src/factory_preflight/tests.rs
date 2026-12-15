@@ -1,4 +1,4 @@
-use super::test_support::{healthy_facts, receipt};
+use super::test_support::healthy_facts;
 use super::*;
 
 /// Bounded `git` under one shared deadline, as the application's repository

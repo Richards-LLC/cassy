@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::qa_ledger::{Application, QaTestHooks};
 
+// Both crates' tests share this fixture; these tests use only part of it.
+#[allow(dead_code)]
 #[path = "../../../crates/cas-factory-ops/src/qa_evidence/test_fixture.rs"]
 mod fixture;
 use fixture::*;

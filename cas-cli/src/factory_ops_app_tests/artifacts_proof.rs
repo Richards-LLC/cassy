@@ -2,14 +2,13 @@
 //! `cas_factory_ops::artifacts::proof`: they resolve evidence directories,
 //! build routes and premerge verification through the application host.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cas_store::{PublishedArtifact, SqliteArtifactStore};
-use cas_types::ArtifactRef;
 
+use crate::artifacts::digest_file;
 use crate::artifacts::proof::manifest::*;
 use crate::artifacts::proof::*;
-use crate::artifacts::{Application, ArtifactPolicy, digest_file};
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{method, path}};
 
 /// GH #2292: file-count growth belongs in an artifact, never a task row.

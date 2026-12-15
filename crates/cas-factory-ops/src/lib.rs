@@ -12,13 +12,13 @@
 
 use cas_project::{hybrid_search, migration, store, sync};
 use cas_runtime::{
-    bounded_process, builtins, config, error, fs_stamp, git_evidence, git_memo, github_repo,
-    harness_policy, light_lane, server_signals, tracing,
+    bounded_process, config, error, fs_stamp, git_evidence, git_memo, github_repo, harness_policy,
+    light_lane, tracing,
 };
 use cas_types as types;
 
 #[cfg(test)]
-use cas_runtime::{test_env_guard, test_paths};
+use cas_runtime::{builtins, server_signals, test_env_guard, test_paths};
 
 /// The cloud layer at its old `crate::cloud` path.
 mod cloud {

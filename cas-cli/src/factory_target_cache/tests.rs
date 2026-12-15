@@ -169,7 +169,7 @@ fn scratch_root_gc_inventories_and_reclaims_dead_targets_cas_9725() {
     drop(_live_lease);
     let mut registered = cas_types::Agent::new("live-id".into(), "live".into());
     registered.pid = Some(std::process::id());
-    registered.pid_starttime = crate::mcp::daemon::read_pid_starttime(std::process::id());
+    registered.pid_starttime = cas_runtime::process_liveness::read_pid_starttime(std::process::id());
     registered.metadata.insert("clone_path".into(), targets[2].0.display().to_string());
     registered.metadata.insert("factory_session".into(), "previous-session".into());
     crate::store::open_agent_store(&cas).unwrap().register(&registered).unwrap();

@@ -1,6 +1,7 @@
 //! Provenance for newly created private targets. Legacy output is never adopted.
 //! The external lease survives target quarantine and is inherited by builders.
 use super::*;
+use cas_runtime::process_liveness::read_pid_starttime;
 use cas_types::factory_scratch::{is_target_slot, target_slot_records, target_slots_dir, WORKER_TARGET_OWNERS};
 use sha2::{Digest, Sha256};
 use std::os::fd::AsRawFd;
@@ -118,7 +119,7 @@ fn owner_live(record: &Record) -> io::Result<bool> {
     if !record.active || record.boot != boot()? {
         return Ok(false);
     }
-    if let Some(start) = crate::mcp::daemon::read_pid_starttime(record.pid) {
+    if let Some(start) = read_pid_starttime(record.pid) {
         #[cfg(target_os = "linux")]
         if fs::read_to_string(format!("/proc/{}/stat", record.pid))?
             .rsplit_once(')')
@@ -434,7 +435,7 @@ pub(crate) fn acquire(cas_root: &Path, worktree: &Path) -> io::Result<Option<Lea
     let mut lease = open(cas_root, worktree, true)?;
     if let Some(lease) = lease.as_mut() {
         lease.record.pid = std::process::id();
-        lease.record.start = crate::mcp::daemon::read_pid_starttime(lease.record.pid)
+        lease.record.start = read_pid_starttime(lease.record.pid)
             .ok_or_else(|| io::Error::other("builder start identity unavailable"))?;
         lease.record.boot = boot()?;
         lease.record.active = true;
@@ -567,7 +568,7 @@ pub(super) fn open_target(
             lease_dev: lock_meta.dev(),
             lease_ino: lock_meta.ino(),
             pid: std::process::id(),
-            start: crate::mcp::daemon::read_pid_starttime(std::process::id())
+            start: read_pid_starttime(std::process::id())
                 .ok_or_else(|| io::Error::other("creator start identity unavailable"))?,
             boot: boot()?,
             active: true,
@@ -863,7 +864,7 @@ mod tests {
         assert!(lease.revalidate(&worker.join("target")).unwrap());
         assert_eq!(
             lease.record.start,
-            crate::mcp::daemon::read_pid_starttime(std::process::id()).unwrap()
+            read_pid_starttime(std::process::id()).unwrap()
         );
         assert!(for_retirement(&root, &worker).is_err());
         drop(lease);

@@ -19,6 +19,7 @@ use walkdir::WalkDir;
 
 use crate::config::FactoryConfig;
 
+mod integration;
 mod lane;
 mod named;
 mod unknown;
@@ -579,7 +580,7 @@ pub(crate) fn deep_reclaim_target(cas_root: &Path, target: &Path) -> io::Result<
     let config = crate::config::Config::load(cas_root).map_err(io::Error::other)?;
     let policy = TargetCachePolicy::from(config.factory());
     let agents = crate::store::open_agent_store(cas_root).map_err(io::Error::other)?;
-    let live = crate::mcp::tools::service::factory_ops::live_target_cache_worktrees(agents.as_ref(), cas_root);
+    let live = integration::live_target_cache_worktrees(agents.as_ref(), cas_root);
     let mut report = inspect_named(cas_root, policy, target, &live, false)?;
     cleanup_selected_with_opt_in(cas_root, &mut report, policy, &live, Some(target))?;
     Ok(report)

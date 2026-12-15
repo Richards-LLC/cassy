@@ -39,7 +39,7 @@ impl RuntimeIdentity {
             pid,
             pid_starttime: cas_runtime::process_liveness::read_pid_starttime(pid)
                 .ok_or("runtime process start identity unavailable")?,
-            build: option_env!("CAS_GIT_HASH").unwrap_or("unknown").into(),
+            build: crate::ui::factory::session::build_hash().into(),
         };
         identity.validate()?;
         Ok(identity)

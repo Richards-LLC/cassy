@@ -2,6 +2,7 @@
 //! runs in a separate process group, including base resolution before checkout.
 
 use super::{WorkerSpawnContext, WorkerSpawnResult, WorktreePrep};
+use crate::ui::factory::session::build_hash;
 use anyhow::Context;
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
@@ -33,10 +34,6 @@ struct ProvisionerInput {
     build_hash: String,
     // Decode this only after checking the build, including after a macOS update.
     context: serde_json::Value,
-}
-
-fn build_hash() -> &'static str {
-    option_env!("CAS_GIT_HASH").unwrap_or("unknown")
 }
 
 pub(crate) fn strip_deleted_suffix(path: PathBuf) -> PathBuf {

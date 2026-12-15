@@ -52,7 +52,7 @@ fn running_version() -> String {
     if let Ok(version) = std::env::var("CAS_REEXEC_TEST_VERSION") {
         return version;
     }
-    env!("CARGO_PKG_VERSION").to_owned()
+    cas_types::CAS_VERSION.to_owned()
 }
 
 pub fn handoff_check(schema: u32) -> Result<serde_json::Value> {
@@ -617,7 +617,7 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
         } else {
             running_version()
         },
-        build: option_env!("CAS_GIT_HASH").unwrap_or("unknown").into(),
+        build: crate::ui::factory::session::build_hash().into(),
         panes_adopted: manifest.app.mux.panes.len(),
         fallback,
         error: fallback.then(|| "Candidate failed before adoption; restored previous image".into()),

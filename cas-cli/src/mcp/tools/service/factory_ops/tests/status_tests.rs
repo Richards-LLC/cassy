@@ -1405,6 +1405,21 @@ fn read_context_usage_from_grok_updates_pairs_running_total_with_signals_window(
     assert_eq!((usage.input_tokens, usage.model_context_window), (46_693, Some(256_000)));
 }
 
+/// GH #2922: agy rows name the model but no window; only Gemini 4 models
+/// have a declared one (Antigravity's 512K auto-compaction ceiling).
+#[test]
+fn read_context_usage_from_agy_transcript_declares_gemini_4_model_context_window() {
+    let tmp = tempfile::NamedTempFile::new().expect("tempfile");
+    for (model, window) in [("gemini-4-neon-xhigh", Some(512_000)), ("gemini-3-flash", None)] {
+        // Shape copied from a live agy 1.5.31 transcript step.
+        let row = serde_json::json!({"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE",
+            "created_at":"2026-12-14T17:02:46Z","model":model,"input_tokens":5938,"cache_read_tokens":16768,"output_tokens":465});
+        std::fs::write(tmp.path(), format!("{row}\n")).unwrap();
+        let usage = read_context_usage_from_tail_for_cli(tmp.path(), cas_mux::SupervisorCli::Agy).unwrap();
+        assert_eq!((usage.input_tokens, usage.model_context_window), (22_706, window), "{model}");
+    }
+}
+
 #[test]
 fn codex_context_after_compaction_uses_the_new_live_window_occupancy() {
     use std::io::Write;

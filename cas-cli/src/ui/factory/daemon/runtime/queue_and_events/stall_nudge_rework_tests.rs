@@ -1,4 +1,4 @@
-use super::subdir_test_hooks::TEST;
+use super::subdir_test_hooks::subdir_hooks;
 use super::*;
 
 fn fixture(id_assignee: bool) -> (tempfile::TempDir, std::path::PathBuf, cas_types::Agent, i64) {
@@ -154,7 +154,7 @@ async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
         user_prompt: Some(turn.trim_start_matches("\x1b[200~").trim_end_matches("\x1b[201~").to_string()),
         ..Default::default()
     };
-    (TEST.handle_user_prompt_submit)(&hook, Some(&cas_dir)).unwrap();
+    subdir_hooks().handle_user_prompt_submit(&hook, Some(&cas_dir)).unwrap();
     let report = queue.message_delivery_report(adopted).unwrap().unwrap();
     assert_eq!(
         (report.wake_attempt, report.wake, report.recipient_receipt),

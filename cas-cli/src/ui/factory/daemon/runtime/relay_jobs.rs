@@ -19,7 +19,7 @@
 //! before reads (review M2/M3).
 
 use crate::ui::factory::daemon::mcp_hooks::{
-    DeathRelay, UnstampedWorkerDeath, UsageLimitEvidence, VERIFIER_FACTORY_STORE_BUDGET,
+    DeathRelay, UnstampedWorkerDeath, UsageLimitEvidence, mcp,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -390,7 +390,7 @@ impl RelayJobs {
             jobs,
             "verifier-launch-retry",
             Lane::Blocking,
-            VERIFIER_FACTORY_STORE_BUDGET,
+            mcp().verifier_factory_store_budget(),
             work,
         )
     }

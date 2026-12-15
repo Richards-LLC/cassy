@@ -1,5 +1,5 @@
 //! Merge idle prompts require worker completion, settled CI and live target evidence.
-use super::{DirectorData, DirectorEvent, SERVICES};
+use super::{DirectorData, DirectorEvent, services};
 use crate::ui::factory::director::{
     MergeAlertEvidence, MergeAlertFreshness, check_merge_alert_freshness,
 };
@@ -125,7 +125,7 @@ fn fingerprint(event: &DirectorEvent, data: &DirectorData, repo: &Path) -> Optio
     let marked_ready = tip.as_deref().is_some_and(|tip| {
         crate::ui::factory::director::delivery_marked_ready(&task, tip)
             && (task.status == cas_types::TaskStatus::AwaitingMerge
-                || (SERVICES.delivery_belongs)(repo, &task, &branch, tip))
+                || services().delivery_belongs(repo, &task, &branch, tip))
     });
     let refs = format!("{:?}", (task.status, &branch, resolve(&branch), resolve(&format!("origin/{branch}")), lease, staged, declined, marked_ready));
     Some((task.id, tip.unwrap_or_default(), refs, marked_ready, branch))
@@ -617,7 +617,7 @@ fn worker_build_pending(data: &DirectorData, cas_dir: &Path, worker: &str) -> bo
             )
         }));
     // An unavailable tree is not positive evidence of background work.
-    pid.is_some_and(SERVICES.background_active)
+    pid.is_some_and(|pid| services().background_active(pid))
 }
 
 /// Read the current delivery, not the remembered event's task. Local build
@@ -665,7 +665,7 @@ pub(super) fn read_worker_wait(
         read.ci = "unpushed";
         return Some((worker.clone(), read));
     }
-    read.ci = (SERVICES.tip_ci)(tip, repo).0;
+    read.ci = services().tip_ci(tip, repo).0;
     // Do not borrow a running old tip if the worker committed during the probe.
     if resolve(&branch).as_deref() != Some(tip) { return None; }
     read.waiting = read.ci == "pending";
@@ -688,7 +688,7 @@ fn read(event: &DirectorEvent, data: &DirectorData, repo: &Path, known: Option<&
         _ => return None,
     };
     let tip = evidence.factory_tip.clone();
-    let (ci, ci_source) = (SERVICES.tip_ci)(&tip, repo);
+    let (ci, ci_source) = services().tip_ci(&tip, repo);
     // cas-e48d: the target can gain this delivery while GitHub answers the
     // CI probe. Refresh containment too, so a completed-CI relay cannot quote
     // the pre-CI target. This remains one bounded exact-target check on the
@@ -749,14 +749,14 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
     // cas-16e1: a refusal can also rest on state the fingerprint does not
     // watch (assignee, task type), so "not-ready" settles only for the
     // ordinary slow-retry interval, like a failed CI read.
-    if (SERVICES.pushed_delivery)(repo, &task, &branch, &tip).is_err()
-        || !(SERVICES.delivery_belongs)(repo, &task, &branch, &tip)
+    if services().pushed_delivery(repo, &task, &branch, &tip).is_err()
+        || !services().delivery_belongs(repo, &task, &branch, &tip)
     {
         *observed_ci = "not-ready";
         return None;
     }
     let ci = known.map(|known| known.ci)
-        .unwrap_or_else(|| (SERVICES.tip_ci)(&tip, repo).0);
+        .unwrap_or_else(|| services().tip_ci(&tip, repo).0);
     // Re-fetch the target after CI, just as the parked delivery path does.
     let evidence = match fresh_merge_alert_tip_evidence(
         repo, task_id, &branch, &target, Some(&tip),

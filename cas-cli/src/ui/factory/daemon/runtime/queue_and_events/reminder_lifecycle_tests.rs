@@ -1,4 +1,4 @@
-use super::subdir_test_hooks::{SubdirTestApp, SubdirTestMcpHooks};
+use super::subdir_test_hooks::subdir_hooks;
 use super::{matches_event_filter, reminder_matches_factory_session};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::director::DirectorEvent;
@@ -262,7 +262,7 @@ async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1()
     let mut owner = cas_types::Agent::new_with_role(
         "reminder-owner".into(), "owner".into(), cas_types::AgentRole::Supervisor);
     owner.factory_session = Some("owner-session".into());
-    let service = SubdirTestApp::service_for_owner(cas, &owner);
+    let service = subdir_hooks().service_for_owner(cas, &owner);
     let tasks = crate::store::open_task_store(cas).unwrap();
     tasks.add(&Task::new("cas-remote".into(), "remote task".into())).unwrap();
     for ttl in [None, Some(60)] {
@@ -270,7 +270,7 @@ async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1()
             "remind_filter": "{\"task_id\":\"cas-remote\"}", "cross_session": true,
             "remind_message": "release after remote completion"});
         if let Some(ttl) = ttl { req["remind_ttl_secs"] = serde_json::json!(ttl); }
-        SubdirTestApp::coordination(&service, req).await;
+        service.coordination(req).await;
     }
     let reminders = crate::store::open_reminder_store(cas).unwrap();
     let pending = reminders.list_pending(&owner.id).unwrap();

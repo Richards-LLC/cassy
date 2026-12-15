@@ -9,7 +9,7 @@ use std::path::Path;
 use cas_mux::SupervisorCli;
 use cas_types::TaskStatus;
 
-use super::integration::{Liveness, Observation, worker_liveness_for_agent};
+use super::integration::{self, Liveness, Observation};
 use crate::ui::factory::director::data::{DirectorData, TaskSummary};
 use crate::ui::factory::director::events::DirectorEvent;
 
@@ -753,7 +753,7 @@ pub(crate) fn idle_worker_liveness(
         .unwrap_or_default()
         .factory()
         .stall_threshold_secs as i64;
-    Some(worker_liveness_for_agent(cas_root, agent, chrono::Utc::now(), threshold))
+    Some(integration::host().worker_liveness_for_agent(cas_root, agent, chrono::Utc::now(), threshold))
 }
 
 pub(crate) fn apply_idle_liveness(

@@ -2,7 +2,7 @@
 
 use cas_mux::SupervisorCli;
 
-use crate::ui::factory::daemon::HOOKS;
+use crate::ui::factory::daemon::hooks;
 use super::frame_pty_payload;
 
 /// Prepare the exact machine turn for PTY injection.
@@ -43,7 +43,7 @@ pub(crate) fn register_pty_machine_payload(
             source.to_string(),
         );
         move || {
-            if let Err(error) = (HOOKS.register_provenance)(
+            if let Err(error) = hooks().register_provenance(
                 &cas_dir,
                 &recipient,
                 &payload,

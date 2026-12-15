@@ -7,7 +7,8 @@ use super::*;
 // ============================================================================
 
 /// A transcript's latest prompt occupancy and, where the harness reports it,
-/// its model's actual context window. Never infer the latter from a model name.
+/// its model's actual context window. Never infer the latter from a model
+/// name; agy's declared Gemini 4 window (`agy_declared_window`) is the one exception.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextUsage {
     pub(crate) input_tokens: u64,
@@ -246,6 +247,15 @@ pub(crate) fn grok_context_window(updates: &std::path::Path) -> Option<u64> {
     serde_json::from_str::<serde_json::Value>(&signals).ok()?["contextWindowTokens"].as_u64()
 }
 
+/// GH #2922: agy rows name the model (`PLANNER_RESPONSE.model`) but carry no
+/// window. Antigravity's default auto-compaction ceiling for Gemini 4 models
+/// is 512,000 input tokens (CLI 1.5.30 statusline `used_percentage` is input
+/// over 512,000; its `context_window_size` 1,048,576 is raw capacity), so that
+/// is their declared window. Other models stay unknown.
+fn agy_declared_window(model: &str) -> Option<u64> {
+    model.starts_with("gemini-4-").then_some(512_000)
+}
+
 pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorCli) -> Option<ContextUsage> {
     if cli == cas_mux::SupervisorCli::Codex {
         if value.pointer("/payload/type").and_then(|v| v.as_str()) != Some("token_count") {
@@ -274,7 +284,7 @@ pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorC
         return Some(ContextUsage {
             input_tokens: value["input_tokens"].as_u64()?
                 .saturating_add(value["cache_read_tokens"].as_u64().unwrap_or(0)),
-            model_context_window: None,
+            model_context_window: value["model"].as_str().and_then(agy_declared_window),
         });
     }
     if value["type"] != "assistant" || value["isApiErrorMessage"] == true {

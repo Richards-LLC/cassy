@@ -1001,7 +1001,7 @@ mod tests {
         manager.ensure_dir().unwrap();
         let path = socket_path("lease");
         stale_socket(&path);
-        let inventory = crate::coordination::binding_repair::RuntimeSnapshot::capture(false);
+        let inventory = cas_factory_ops::host::host().capture_runtime_inventory(false);
         let live = bind_factory_socket(&path).unwrap();
         assert!(
             inventory.validate().is_err(),

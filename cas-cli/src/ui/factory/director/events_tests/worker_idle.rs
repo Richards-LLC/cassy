@@ -766,7 +766,7 @@ fn cas_521d_failed_qa_reviewer_is_not_paged_between_rounds() {
     )
     .unwrap();
 
-    let routed = integration::route_qa_rejection(temp_dir.path(), &rejected, &reviewer.name);
+    let routed = integration::host().route_qa_rejection(temp_dir.path(), &rejected, &reviewer.name);
     let reopened = stores.task_store.get(&delivery.id).unwrap();
     assert_eq!(reopened.status, TaskStatus::Open, "{routed}");
     assert_eq!(reopened.assignee, delivery.assignee);

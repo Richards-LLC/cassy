@@ -1,6 +1,6 @@
 //! cas-4491f (factory loop v2 C2c): the relays and the director-prompt
 //! inject read and write nothing on the loop.
-use super::test_mcp_hooks::TEST_HOOKS;
+use super::test_mcp_hooks::test_hooks;
 use super::super::mcp_hooks::{DeathRelay, UsageLimitEvidence};
 use super::super::imports::*;
 use super::director_refresh::DirectorRefresh;
@@ -836,7 +836,7 @@ fn cas_b2da7_recovered_assignment_surfaces_at_turn_start() {
         agent_role: Some("worker".into()),
         ..Default::default()
     };
-    let rendered = (TEST_HOOKS.surface_factory_inbox)(Some(&cas_dir), &hook).unwrap_or_default();
+    let rendered = test_hooks().surface_factory_inbox(Some(&cas_dir), &hook).unwrap_or_default();
     assert!(
         rendered.contains(&recovered.prompt),
         "whole recovered body must reach the turn: {rendered}"
@@ -1846,11 +1846,11 @@ async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     // production retry owner, with no injected retry closure or readiness flag.
     if let Some(root) = std::env::var_os("CAS_5F88_REQUESTER_ROOT") {
         let root = std::path::PathBuf::from(root);
-        let core = (TEST_HOOKS.core)(root.clone());
-        let task = (TEST_HOOKS.open_task_store)(&core).unwrap().get("cas-5f88-close").unwrap();
+        let core = test_hooks().core(root.clone());
+        let task = core.open_task_store().unwrap().get("cas-5f88-close").unwrap();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
-        (TEST_HOOKS.launch_automatic_verifier)(
-            &core, &task, &dispatch,
+        core.launch_automatic_verifier(
+            &task, &dispatch,
         ).unwrap().expect("factory launch retry owner").join().unwrap();
         panic!("the requester must be killed during its retry");
     }

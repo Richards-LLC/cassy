@@ -18,7 +18,8 @@ import policy
 ROOT = policy.ROOT
 BUILD = "cas-cli/build.rs"
 FACTORY_OPS_BUILD = "crates/cas-factory-ops/build.rs"
-HUB = "cas-cli/src/hub/server.rs"
+HUB_BUILD = "crates/cas-hub/build.rs"
+HUB = "crates/cas-hub/src/server.rs"
 TARGET = "aarch64-apple-darwin"
 ARTIFACT = f"cas-{TARGET}"
 ARCHIVE = f"{ARTIFACT}.tar.gz"
@@ -69,9 +70,11 @@ class ReleaseBreakupContracts(unittest.TestCase):
         return self.match(rf"^fn {function}\s*\(\s*\)\s*\{{(.*?)^\}}", source,
                           f"missing build function {function}").group(1)
 
-    CAS_BUILD_OUTPUTS = (
+    HUB_BUILD_OUTPUTS = (
         ("generate_commander_chunks", "commander_chunks.rs", HUB),
         ("generate_commander_chunks", "commander_theme_specimen.rs", HUB),
+    )
+    CAS_BUILD_OUTPUTS = (
         ("generate_archive_fixture_sources", "archive_fixture_sources.rs",
          "cas-cli/tests/builtin_archive_portability_test.rs"),
     )
@@ -96,9 +99,10 @@ class ReleaseBreakupContracts(unittest.TestCase):
                              f"{consumer} must include {name} from OUT_DIR")
 
     def test_build_outputs(self):
-        self.check_copies(BUILD, self.check_build_outputs,
+        self.check_copies(HUB_BUILD, lambda path: self.check_build_outputs(path, self.HUB_BUILD_OUTPUTS),
                           ('fs::write(out.join("commander_chunks.rs")',
-                           '// fs::write(out.join("commander_chunks.rs")', "missing OUT_DIR write"),
+                           '// fs::write(out.join("commander_chunks.rs")', "missing OUT_DIR write"))
+        self.check_copies(BUILD, self.check_build_outputs,
                           ("    generate_archive_fixture_sources();", "",
                            "main must generate archive_fixture_sources"))
         self.check_copies(FACTORY_OPS_BUILD,
@@ -118,10 +122,10 @@ class ReleaseBreakupContracts(unittest.TestCase):
 
     def check_dist_generator(self, path):
         generator = self.body(rust(path), "generate_commander_chunks")
-        self.assertRegex(generator, r'\("\.\./hub-web/dist",\s*false\)', "release chunks must scan hub-web/dist")
+        self.assertRegex(generator, r'\("\.\./\.\./hub-web/dist",\s*false\)', "release chunks must scan hub-web/dist")
         self.assertIn(r'include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {path:?}))', generator)
         self.assertRegex(generator, r'path\s*=\s*format!\("/\{directory\}/\{name\}"\)')
-        self.assertIn('include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-web/dist/theme-specimen.html"))',
+        self.assertIn('include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hub-web/dist/theme-specimen.html"))',
                       generator)
         self.assertRegex(generator, r'if specimen\.is_file\(\)\s*\{[\s\S]*?\}\s*else\s*\{\s*"None"',
                          "the theme specimen must be optional on older committed dist trees")
@@ -129,8 +133,8 @@ class ReleaseBreakupContracts(unittest.TestCase):
     def test_embedded_dist_assets(self):
         self.check_copies(HUB, self.check_dist_embedding,
                           ("../../../hub-web/dist/app.js", "../../hub-web/dist/app.js", "must resolve in hub-web/dist"))
-        self.check_copies(BUILD, self.check_dist_generator,
-                          ('("../hub-web/dist", false)', '("../hub-web/src", false)', "release chunks must scan"))
+        self.check_copies(HUB_BUILD, self.check_dist_generator,
+                          ('("../../hub-web/dist", false)', '("../../hub-web/src", false)', "release chunks must scan"))
 
     def check_unwind_profile(self, path):
         profile = cargo(path).get("profile", {}).get("release-fast", {})

@@ -1714,6 +1714,7 @@ static HUB_APPLICATION_HOST: HubApplicationHost = HubApplicationHost;
 /// Loading the library already did on Linux and macOS.
 pub(crate) fn install_hub_application_host() {
     use crate::hub::factory_hooks;
+    crate::hub::install_runtime_host(runtime_hooks::application_hooks());
     factory_hooks::install_ops_host(&HUB_APPLICATION_HOST);
     factory_hooks::install_bridge_host(&HUB_APPLICATION_HOST);
 }
@@ -1773,22 +1774,6 @@ impl HubOpsHooks for HubApplicationHost {
             in_reply_to,
             attribution,
         )
-    }
-
-    #[cfg(test)]
-    fn request_merge_text(
-        &self,
-        task_id: &str,
-        title: &str,
-        branch: Option<&str>,
-        tip: Option<&str>,
-    ) -> String {
-        fleet::request_merge_text(task_id, title, branch, tip)
-    }
-
-    #[cfg(test)]
-    fn pinned_epic(&self, session: &str) -> Option<String> {
-        fleet::pinned_epic(session)
     }
 }
 

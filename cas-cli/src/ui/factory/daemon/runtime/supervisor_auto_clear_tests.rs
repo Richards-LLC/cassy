@@ -1,6 +1,6 @@
 //! cas-5f67: the automatic supervisor handoff and clear, through the daemon's
 //! real turn scanner.
-use super::test_mcp_hooks::TEST_HOOKS;
+use super::test_mcp_hooks::test_hooks;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -109,11 +109,11 @@ fn merge_lock(root: &Path) -> crate::worktree::target_lock::DeliveryTargetLock {
 
 #[test]
 fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
-    assert_eq!(crate::supervisor_auto_clear::context_budget(500_000, None), 500_000);
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (window, cap, threshold, hard_limit) in [
         (200_000, Some(300_000), 160_000, false),
-        (475_000, None, 300_000, false),
+        // GH #2922: without an explicit cap the 300,000 default no longer truncates.
+        (475_000, None, 380_000, false),
         (200_000, None, 160_000, true),
     ] {
         let mut lane = Lane::new();
@@ -170,24 +170,30 @@ fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
     assert!(!lane.restart_path().exists());
 }
 
+/// GH #2922: a real agy row names gemini-4-neon-xhigh but no window. Its
+/// declared 512K window at the default 80% is a 409,600 budget, so with no
+/// explicit cap 368,639 does not clear. A switch to an undeclared model drops
+/// that window and clears at the unknown-window 300,000 budget's floor.
 #[test]
-fn agy_over_budget_turn_hands_off_and_clears_once() {
+fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
+    std::fs::write(lane.root.join("config.toml"), "[factory]\ncommander_mirror_enabled=false\n").unwrap();
     lane.agents[0].metadata.insert("supervisor_cli".into(), "agy".into());
     lane.agents[0].metadata.remove("supervisor_account_dir");
     crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
     let logs = cas_pty::agy_state_dir().unwrap().join("brain/native-5f67/.system_generated/logs");
     std::fs::create_dir_all(&logs).unwrap();
-    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let steps = [
-        json!({"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":at,"content":"status?"}),
-        json!({"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":at,
-            "input_tokens":900_000,"cache_read_tokens":400_000,"output_tokens":5,"content":"Done."}),
-    ];
-    std::fs::write(logs.join("transcript.jsonl"), steps.iter().map(|step| format!("{step}\n")).collect::<String>()).unwrap();
-    lane.scan();
-    assert_eq!(lane.handoffs().len(), 1);
+    for (n, model, input) in [(0u64, "gemini-4-neon-xhigh", 368_639u64), (1, "gemini-3-flash", 300_000)] {
+        let at = (chrono::Utc::now() + chrono::Duration::seconds(n as i64)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(logs.join("transcript.jsonl")).unwrap();
+        writeln!(file, "{}", json!({"step_index":2 * n,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":at,"content":"status?"})).unwrap();
+        writeln!(file, "{}", json!({"step_index":2 * n + 1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":at,
+            "model":model,"input_tokens":input - 16_768,"cache_read_tokens":16_768,"output_tokens":465,"content":"Done."})).unwrap();
+        drop(file);
+        lane.scan();
+        assert_eq!(lane.handoffs().len(), n as usize, "{model} at {input} input tokens");
+    }
     let request = crate::factory_daemon_health::take_supervisor_restart(&lane.root, SESSION, chrono::Utc::now()).unwrap();
     assert_eq!(request.requester, SOURCE);
     lane.scan();
@@ -312,7 +318,7 @@ fn claude_statusline_window_starts_handoff_near_budget_before_compaction() {
     for (window, below, above) in [(200_000, 143_999, 144_000), (1_000_000, 719_999, 720_000)] {
         let mut lane = Lane::new();
         let input = json!({"session_id":"native-5f67","context_window":{"context_window_size":window}});
-        let info = (TEST_HOOKS.parse_claude_code_input)(&input.to_string()).unwrap();
+        let info = test_hooks().parse_claude_code_input(&input.to_string()).unwrap();
         crate::supervisor_auto_clear::record_harness_window(
             &lane.root, info.session_id.as_deref().unwrap(), info.context_window_size.unwrap(),
         );

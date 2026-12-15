@@ -1,5 +1,5 @@
 use crate::factory_isolation::{DeferredWorkerCleanup, worker_cleanup_staging_lock};
-use crate::ui::factory::app::SERVICES;
+use crate::ui::factory::app::services;
 use crate::store::{open_agent_store, open_task_store_cached};
 use crate::ui::factory::app::imports::*;
 use crate::worktree::{RemoveOutcome, RescuedWork};

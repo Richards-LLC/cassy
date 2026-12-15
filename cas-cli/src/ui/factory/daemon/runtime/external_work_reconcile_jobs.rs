@@ -1,7 +1,7 @@
 //! Bounded off-loop reconciliation for journaled external thread work.
 
 #[cfg(feature = "mcp-proxy")]
-use crate::ui::factory::daemon::mcp_hooks::{Application, DaemonMcpHooks};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,7 +154,7 @@ fn build_violet(
     agent: &crate::types::Agent,
 ) -> Result<Arc<dyn VioletThreadResolver>, String> {
     let config =
-        Application::load_proxy_config_for_process(cas_dir).map_err(|error| error.to_string())?;
+        mcp().load_proxy_config_for_process(cas_dir).map_err(|error| error.to_string())?;
     let mut active_task_ids = agents
         .list_agent_leases(&agent.id)
         .map_err(|error| error.to_string())?
@@ -178,7 +178,7 @@ fn build_violet(
             .block_on(cmcp_core::ProxyEngine::from_configs(config.servers.clone()))
             .map_err(|error| error.to_string())?,
     );
-    runtime.block_on(Application::install_proxy_policy(&proxy, &config));
+    runtime.block_on(mcp().install_proxy_policy(&proxy, &config));
     Ok(Arc::new(DaemonVioletResolver {
         runtime: std::sync::Mutex::new(runtime),
         proxy,

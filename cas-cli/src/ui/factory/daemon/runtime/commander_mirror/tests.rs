@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::TEST;
+use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use super::*;
 use super::transcript::TRANSCRIPT_TAIL_BYTES;
 
@@ -82,7 +82,7 @@ fn completed_factory_turns_write_quality_events_without_commander_mirroring() {
                     Some(cas_mux::WorkerSpec { cli, lane: Some("heavy".into()), ..Default::default() }));
                 let lane = launch.env.iter().find(|(key, _)| key == "CAS_FACTORY_WORKER_LANE").map(|(_, lane)| lane.clone());
                 env.set("CAS_FACTORY_WORKER_LANE", lane.expect("a lane spawn exports its lane"));
-                (TEST.apply_factory_worker_metadata)(&mut agent, None);
+                subdir_hooks().apply_factory_worker_metadata(&mut agent, None);
                 env.remove("CAS_FACTORY_WORKER_LANE");
                 let tasks = crate::store::open_task_store_local(&root).unwrap();
                 let mut task = cas_types::Task::new("cas-held".into(), "held".into());
@@ -335,7 +335,7 @@ fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
         socket_exists: true,
     };
     let recorded = || {
-        let shown = (TEST.session_agent_models)(&session);
+        let shown = subdir_hooks().session_agent_models(&session);
         assert_eq!(shown.iter().map(|agent| agent.id.as_str()).collect::<Vec<_>>(), ["turn-agent-earlier"]);
         (shown[0].model.clone(), shown[0].effort.clone())
     };
@@ -1274,7 +1274,7 @@ fn reconnect_after_clear_mirrors_the_answer(old_mcp_ended: bool) {
         }
         agents.unregister("supervisor-id").unwrap();
     }
-    (TEST.register_agent)(&root, "supervisor-id", "supervisor");
+    subdir_hooks().register_agent(&root, "supervisor-id", "supervisor");
     // A later registration of the same pane under its new session id
     // shares the transcript; it must not post every answer a second time.
     let mut duplicate = agents.get("supervisor-id").unwrap();

@@ -200,6 +200,13 @@ pub(crate) fn set_config_value(
     )
 }
 
+/// A config parsed from the project file alone lacks the `~/.cas/config.toml`
+/// layer that `Config::load` applied to `user`.
+fn inherit_user_layer(config: &mut Config, user: &Config) {
+    config.user_max_workers = user.user_max_workers;
+    config.user_supervisor_context_budget_percent = user.user_supervisor_context_budget_percent;
+}
+
 fn explicit_empty_item(key: &str) -> Option<toml_edit::Item> {
     (key == "qa.asset_root").then(|| toml_edit::value(""))
 }
@@ -224,11 +231,13 @@ pub(crate) fn update_config_in_place<T>(
         stored_path,
         alternate_path,
     } = load_config_key_document(key, cas_root)?;
-    let before: Config = if raw.is_empty() {
+    let mut before: Config = if raw.is_empty() {
         config.clone()
     } else {
         toml::from_str(&raw)?
     };
+    // GH #2922: report and keep the inherited value, as reset does.
+    inherit_user_layer(&mut before, config);
     let mut after = before.clone();
     let result = update(&before, &mut after)?;
 
@@ -245,7 +254,8 @@ pub(crate) fn update_config_in_place<T>(
         set_config_document_item(&mut document, marker, None)?;
     }
     let contents = document.to_string();
-    let saved: Config = toml::from_str(&contents)?;
+    let mut saved: Config = toml::from_str(&contents)?;
+    inherit_user_layer(&mut saved, config);
     guard(&before, &saved)?;
     if contents != raw {
         crate::config::atomic_replace_project_config(&path, &contents)?;
@@ -568,14 +578,15 @@ pub(in crate::cli) fn reset_config_value(
         alternate_path,
         ..
     } = load_config_key_document(key, cas_root)?;
-    let user_max_workers = Config::load(&config_root)?.user_max_workers;
+    let user = Config::load(&config_root)?;
     let mut before: Config = toml::from_str(&raw)?;
     let removed = remove_config_document_key(&mut document, stored_path, alternate_path)?;
     let contents = document.to_string();
     let mut after: Config = toml::from_str(&contents)?;
     // Report the value the project resolves after reset, including inheritance.
-    before.user_max_workers = user_max_workers;
-    after.user_max_workers = user_max_workers;
+    for config in [&mut before, &mut after] {
+        inherit_user_layer(config, &user);
+    }
     guard_operator_config(&before, &after, InvocationContext::from_process)?;
     if removed {
         crate::config::atomic_replace_project_config(&path, &contents)?;
@@ -1238,6 +1249,30 @@ mod tests {
         set_config_value(&mut config, "factory.nice_cargo", "false", &project, InvocationContext::from_process).unwrap();
         config.save(&project).unwrap();
         assert_eq!(resolved(&project), ("20".into(), "user"));
+    }
+
+    /// GH #2922: a nonempty project file reports the inherited percentage as
+    /// the old value, and the editor saves an explicit 300000 ceiling over an unset one.
+    #[test]
+    fn supervisor_budget_set_reports_inherited_percent_and_editor_keeps_explicit_ceiling() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let user = env.home().join(".cas");
+        let project = env.home().join("project/.cas");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(user.join("config.toml"), "[factory]\nsupervisor_context_budget_percent = 70\n").unwrap();
+        std::fs::write(project.join("config.toml"), "[factory]\ncommander_mirror_enabled = false\n").unwrap();
+        let mut config = Config::load(&project).unwrap();
+        let key = "factory.supervisor_context_budget_percent";
+        assert_eq!(set_config_value(&mut config, key, "90", &project, InvocationContext::from_process).unwrap(), "70");
+
+        let cap = "factory.supervisor_wake_input_budget";
+        let original = load_editor_config(&project).unwrap();
+        assert_eq!(original.get(cap).as_deref(), Some("(default)"));
+        let mut edited = original.clone();
+        edited.set(cap, "300000").unwrap();
+        save_editor_changes(&original, &edited, &HashSet::new(), &project).unwrap();
+        assert_eq!(Config::load(&project).unwrap().factory().supervisor_wake_input_budget, Some(300_000));
     }
 
     #[test]

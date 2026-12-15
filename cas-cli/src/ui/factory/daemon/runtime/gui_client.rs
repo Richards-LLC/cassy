@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::{MCP, VERIFIER_FACTORY_STORE_BUDGET};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use crate::ui::factory::daemon::imports::*;
 use crate::ui::factory::daemon::runtime::pane_size::{PaneSizeDecision, decide_pane_size};
 use crate::ui::factory::protocol::{
@@ -365,10 +365,10 @@ impl FactoryDaemon {
                     lane: Lane::External,
                     criticality: Criticality::Critical,
                     generation: 0,
-                    budget: VERIFIER_FACTORY_STORE_BUDGET,
+                    budget: mcp().verifier_factory_store_budget(),
                 }, move || {
-                    let _budget = cas_store::wait_budget::bound_waits_for(VERIFIER_FACTORY_STORE_BUDGET);
-                    Box::new((MCP.launch_factory_verifier)(
+                    let _budget = cas_store::wait_budget::bound_waits_for(mcp().verifier_factory_store_budget());
+                    Box::new(mcp().launch_factory_verifier(
                         &root, &session, &dispatch,
                     ).map(|_| ()))
                 });
@@ -886,9 +886,9 @@ mod verifier_tests {
 
     #[tokio::test]
     async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
-        use super::super::lifecycle::{DaemonLifecycleHost, DaemonLifecycleTestHooks};
-        use crate::ui::factory::daemon::mcp_hooks::VERIFIER_FACTORY_STORE_BUDGET;
-        assert!(VERIFIER_FACTORY_STORE_BUDGET < DaemonLifecycleHost::VERIFIER_FACTORY_REQUEST_TIMEOUT);
+        use super::super::lifecycle::lifecycle_test_hooks;
+        use crate::ui::factory::daemon::mcp_hooks::mcp;
+        assert!(mcp().verifier_factory_store_budget() < lifecycle_test_hooks().verifier_factory_request_timeout());
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();

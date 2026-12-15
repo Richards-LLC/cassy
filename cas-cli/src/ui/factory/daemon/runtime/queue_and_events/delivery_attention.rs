@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::{MCP, VERIFIER_FACTORY_STORE_BUDGET};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::{COMPOSER_HOLD_DETAIL, SILENCE_FOR_ACTIVE_RECIPIENT_WAKE, message_attention};
 use super::delivery_receipts::SUPERVISOR_DRAFT_HOLD_AFTER_SECS;
 use crate::ui::factory::daemon::FactoryDaemon;
@@ -34,8 +34,8 @@ pub(crate) fn teams_body_fallback_text(queued: &cas_store::QueuedPrompt) -> Stri
     }
     format!(
         "{}\n{}\n{}",
-        (MCP.first_message_provenance)(queued),
-        (MCP.commander_reply_framing)(queued).unwrap_or_default().trim_end(),
+        mcp().first_message_provenance(queued),
+        mcp().commander_reply_framing(queued).unwrap_or_default().trim_end(),
         queued.prompt,
     )
 }
@@ -450,7 +450,7 @@ impl FactoryDaemon {
         let (launch_dir, launch_session) = (self.app.cas_dir().to_path_buf(), self.session_name.clone());
         self.relay_jobs.submit_verifier_launch_retry(&mut self.queue_jobs, move || {
             let _budget = cas_store::wait_budget::bound_waits_for(
-                VERIFIER_FACTORY_STORE_BUDGET,
+                mcp().verifier_factory_store_budget(),
             );
             super::super::lifecycle::launch_unlaunched_verification_dispatches(&launch_dir, &launch_session, chrono::Utc::now());
             super::super::relay_jobs::RelayOutput::ProbeWritten
@@ -673,7 +673,7 @@ impl FactoryDaemon {
         self.queue_jobs.poison_jobs.prune_epochs(&names);
         let supervisor = self.app.supervisor_name().to_string();
         let unread: Vec<_> = rows.iter().filter(|candidate| !candidate.consumed && candidate.row.target.eq_ignore_ascii_case(&supervisor)
-            && !(MCP.is_lifecycle_wake_source)(&candidate.row.source))
+            && !mcp().is_lifecycle_wake_source(&candidate.row.source))
             .map(|candidate| candidate.row.clone()).collect();
         // gate[W-32 watchdog]: Supervisor unread backlog (supervisor_unread)
         if !unread.is_empty() {

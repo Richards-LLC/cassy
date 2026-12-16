@@ -90,9 +90,18 @@ impl SearchIndex {
         prepare_versioned_index_dir(index_dir)?;
         let schema = Self::build_schema();
 
-        let index = if index_dir.exists() && index_dir.join("meta.json").exists() {
+        let has_index = index_dir.join("meta.json").exists();
+        if !has_index {
+            std::fs::create_dir_all(index_dir)?;
+        }
+        // Resolve symlinks once. Tantivy binds this handle to the resolved
+        // directory, and every later writer must reopen that same directory
+        // even if a link on the way to it is redirected meanwhile.
+        let resolved_dir = std::fs::canonicalize(index_dir)?;
+
+        let index = if has_index {
             // Open existing index and check for schema mismatch
-            let existing_index = Index::open_in_dir(index_dir)?;
+            let existing_index = Index::open_in_dir(&resolved_dir)?;
             let existing_field_count = existing_index.schema().fields().count();
 
             if existing_field_count != EXPECTED_FIELD_COUNT {
@@ -109,8 +118,7 @@ impl SearchIndex {
                 existing_index
             }
         } else {
-            std::fs::create_dir_all(index_dir)?;
-            Index::create_in_dir(index_dir, schema.clone())?
+            Index::create_in_dir(&resolved_dir, schema.clone())?
         };
 
         // Get field handles from the index's schema (whether existing or new)
@@ -147,7 +155,7 @@ impl SearchIndex {
 
         Ok(Self {
             index,
-            index_dir: Some(std::path::absolute(index_dir)?),
+            index_dir: Some(resolved_dir),
             schema: schema.clone(),
             id_field,
             content_field,

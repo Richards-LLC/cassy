@@ -11,8 +11,9 @@
 //!   next writer's, and the merge itself was discarded, so segments were
 //!   never merged either.
 //!
-//! [`open`] takes every writer from a handle that read the list under the
-//! writer lock, and [`SettledWriter`] keeps that lock until its merges end.
+//! [`open`] takes every writer from a handle whose list matches the one on
+//! disk under the writer lock, and [`SettledWriter`] keeps that lock until its
+//! merges end.
 //! [`reclaim_abandoned_segment_files`] removes what older binaries stranded.
 
 use std::collections::HashSet;
@@ -20,15 +21,27 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use tantivy::directory::error::LockError;
 use tantivy::directory::{Directory, Lock, META_LOCK};
-use tantivy::{Index, IndexWriter};
+use tantivy::{Index, IndexWriter, TantivyError};
 
 const MANAGED_FILE: &str = ".managed.json";
 
-/// Bounds the reopen loop in [`open`]. Writers that hold the lock to the end
-/// of their merges cannot change the list in the gap, so only a binary that
-/// predates [`SettledWriter`] can force a retry.
+/// Bounds the reopen loop in [`open`]. A retry needs another writer to finish
+/// between this handle's open and its lock, so repeats mean real contention.
 const MAX_OPEN_ATTEMPTS: usize = 3;
+
+/// Suffixes Tantivy 0.25 gives a segment's files (`SegmentMeta::relative_path`),
+/// besides the `<opstamp>.del` tombstone.
+const SEGMENT_COMPONENTS: [&str; 7] = [
+    "idx",
+    "pos",
+    "term",
+    "store",
+    "store.temp",
+    "fast",
+    "fieldnorm",
+];
 
 /// An unlisted segment file younger than this may still be a merge in flight
 /// from a binary that predates [`SettledWriter`], so it is left alone.
@@ -69,29 +82,59 @@ impl Drop for SettledWriter {
 }
 
 /// Open a writer on `index_dir` whose handle lists every file on disk.
+///
+/// Reports the writer lock as busy when other writers kept changing the list
+/// first, so the caller retries the write instead of writing from a stale copy.
 pub(super) fn open(index_dir: &Path, memory: usize) -> tantivy::Result<SettledWriter> {
-    let managed = index_dir.join(MANAGED_FILE);
-    let mut attempt = 1;
-    loop {
-        let before = std::fs::read(&managed).ok();
+    for _ in 0..MAX_OPEN_ATTEMPTS {
         let index = Index::open_in_dir(index_dir)?;
         let writer = SettledWriter::from(index.writer(memory)?);
-        // The handle read the list before the lock was held. A writer that
-        // finished inside that gap makes the copy stale, so read it again.
-        if std::fs::read(&managed).ok() == before || attempt == MAX_OPEN_ATTEMPTS {
+        if lists_every_managed_file(&index, index_dir) {
             reclaim_abandoned_segment_files(&index, index_dir, ABANDONED_AFTER);
             return Ok(writer);
         }
-        attempt += 1;
     }
+    Err(TantivyError::LockFailure(
+        LockError::LockBusy,
+        Some("the index file list changed on every attempt to open a writer".to_string()),
+    ))
+}
+
+/// Whether `index` holds the list that is on disk. Call it with the writer
+/// lock held: the handle read its copy before the lock, and a writer that
+/// finished inside that gap left it stale.
+fn lists_every_managed_file(index: &Index, index_dir: &Path) -> bool {
+    let on_disk: Option<HashSet<PathBuf>> = match std::fs::read(index_dir.join(MANAGED_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+        // Tantivy opens an index without the file as one that lists nothing.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(HashSet::new()),
+        Err(_) => None,
+    };
+    on_disk.is_some_and(|on_disk| on_disk == index.directory().list_managed_files())
+}
+
+/// The segment id of a file Tantivy itself names: `<32 hex digits>.<component>`.
+/// Anything else in the directory is not ours to judge.
+fn segment_of_component_file(name: &str) -> Option<&str> {
+    let (segment, component) = name.split_once('.')?;
+    let is_tombstone = component.strip_suffix(".del").is_some_and(|opstamp| {
+        !opstamp.is_empty() && opstamp.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    (segment.len() == 32
+        && segment
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && (is_tombstone || SEGMENT_COMPONENTS.contains(&component)))
+    .then_some(segment)
 }
 
 /// Delete segment files that no handle will ever collect: named by neither
 /// `meta.json` nor `.managed.json` and unmodified for `abandoned_after`.
 ///
-/// The caller holds the writer lock on `index` and has not written through it,
-/// so no cooperating writer has a segment in flight. Listed files stay with
-/// Tantivy's own collector. Returns the number of files removed.
+/// The caller holds the writer lock on `index`, whose list matches the disk,
+/// and has not written through it, so no cooperating writer has a segment in
+/// flight. Listed files stay with Tantivy's own collector. Returns the number
+/// of files removed.
 fn reclaim_abandoned_segment_files(
     index: &Index,
     index_dir: &Path,
@@ -136,8 +179,7 @@ fn abandoned_segment_files(
         .iter()
         .map(|segment| segment.id().uuid_string())
         .collect();
-    let managed: HashSet<PathBuf> =
-        serde_json::from_slice(&std::fs::read(index_dir.join(MANAGED_FILE)).ok()?).ok()?;
+    let managed = index.directory().list_managed_files();
     let now = SystemTime::now();
 
     let mut abandoned = Vec::new();
@@ -145,16 +187,12 @@ fn abandoned_segment_files(
         let entry = entry.ok()?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        // Segment files are `<32 hex digits>.<component>`; a live segment keeps
-        // every file that carries its id, whatever the component.
-        let Some((segment, _)) = name.split_once('.') else {
+        // A live segment keeps every file that carries its id, whatever the
+        // component.
+        let Some(segment) = segment_of_component_file(name) else {
             continue;
         };
-        if segment.len() != 32
-            || !segment.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || live.contains(segment)
-            || managed.contains(Path::new(name))
-        {
+        if live.contains(segment) || managed.contains(Path::new(name)) {
             continue;
         }
         let metadata = entry.metadata().ok()?;
@@ -270,6 +308,61 @@ mod tests {
     }
 
     #[test]
+    fn a_handle_opened_before_another_writers_commit_is_refused() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let index_dir = temp.path();
+        let search = SearchIndex::open(index_dir).expect("create index");
+        let stale = Index::open_in_dir(index_dir).expect("handle opened early");
+        search
+            .index_entry(&Entry::new(
+                "other".to_string(),
+                "committed by another writer".to_string(),
+            ))
+            .expect("index entry");
+
+        {
+            let _writer_lock: IndexWriter = stale.writer(15_000_000).expect("writer lock");
+            assert!(!lists_every_managed_file(&stale, index_dir));
+        }
+        let fresh = Index::open_in_dir(index_dir).expect("handle opened after");
+        let _writer_lock: IndexWriter = fresh.writer(15_000_000).expect("writer lock");
+        assert!(lists_every_managed_file(&fresh, index_dir));
+    }
+
+    /// The reader's handle resolves symlinks when it opens; a writer that
+    /// followed the link again later would write into whatever it names now.
+    #[cfg(unix)]
+    #[test]
+    fn a_redirected_symlink_does_not_move_writes_to_another_index() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let [first, second] = ["first", "second"].map(|name| temp.path().join(name));
+        for index_dir in [&first, &second] {
+            SearchIndex::open(index_dir).expect("create index");
+        }
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&first, &link).expect("link to the first index");
+        let linked = SearchIndex::open(&link).expect("open through the link");
+        std::fs::remove_file(&link).expect("remove link");
+        std::os::unix::fs::symlink(&second, &link).expect("redirect the link");
+
+        linked
+            .index_entry(&Entry::new(
+                "doc".to_string(),
+                "written through the first handle".to_string(),
+            ))
+            .expect("index entry");
+
+        let count = |index_dir: &Path| {
+            SearchIndex::open(index_dir)
+                .expect("reopen index")
+                .count_documents(DocType::Entry)
+                .expect("count")
+        };
+        assert_eq!((count(&first), count(&second)), (1, 0));
+        assert_eq!(linked.count_documents(DocType::Entry).expect("count"), 1);
+    }
+
+    #[test]
     fn reclaim_removes_only_unlisted_segment_files_past_the_grace_period() {
         let temp = tempfile::tempdir().expect("tempdir");
         let index_dir = temp.path();
@@ -295,7 +388,12 @@ mod tests {
             plant(index_dir, &format!("{STRANDED_SEGMENT}.store")),
             plant(index_dir, &format!("{STRANDED_SEGMENT}.7.del")),
         ];
-        let unrelated = plant(index_dir, "notes.txt");
+        // Not Tantivy's, even with a segment-shaped stem.
+        let unrelated = [
+            plant(index_dir, "notes.txt"),
+            plant(index_dir, &format!("{STRANDED_SEGMENT}.backup")),
+            plant(index_dir, &format!("{STRANDED_SEGMENT}.x.del")),
+        ];
         let fresh = Index::open_in_dir(index_dir).expect("fresh handle");
         let _writer_lock: IndexWriter = fresh.writer(15_000_000).expect("writer lock");
 
@@ -308,8 +406,12 @@ mod tests {
         // With no grace at all, live and pending segments still survive.
         let reclaimed = reclaim_abandoned_segment_files(&fresh, index_dir, Duration::ZERO);
         assert_eq!(reclaimed, stranded.len());
-        assert!(unrelated.exists());
-        assert_eq!(segment_files(index_dir), live_and_pending);
+        assert!(unrelated.iter().all(|path| path.exists()));
+        assert!(
+            live_and_pending
+                .iter()
+                .all(|name| index_dir.join(name).exists())
+        );
 
         let query = tantivy::query::TermQuery::new(
             tantivy::Term::from_field_text(body, "needle"),

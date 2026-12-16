@@ -85,13 +85,9 @@ pub fn ensure_assignment(
     Ok(())
 }
 
-/// Whether `task` is this worker's assignment. A start binds the worker to its
-/// task, so a bound worker owns that task alone. Assignees are display names a
-/// later worker can reuse: a name match on a task that had already ended when
-/// this worker registered belongs to an earlier worker with that name (cas-fe39).
-/// A terminal row without `closed_at` could have ended any time after it was
-/// created, and a note moves `updated_at`, so only creation after registration
-/// proves it ended in this worker's lifetime.
+/// A bound worker owns only its bound task. A display-name match on a task that
+/// ended before this worker registered belongs to an earlier worker (cas-fe39).
+/// Local closes record `closed_at`; an undated terminal row dates from creation.
 fn owns(worker: &Agent, task: &Task) -> bool {
     if let Some(bound) = worker.metadata.get(TASK_BINDING) {
         return bound == &task.id;

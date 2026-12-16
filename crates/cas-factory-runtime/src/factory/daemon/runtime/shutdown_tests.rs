@@ -682,7 +682,7 @@ fn shutdown_row_state(cas_dir: &std::path::Path, id: i64) -> (Option<String>, Op
 // app-test #[tokio::test(flavor = "current_thread")]
 pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_bb34() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for fail in [false, true] {
+    for (fail, bound) in [(false, true), (true, false)] {
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let mut daemon = daemon(&root);
@@ -697,9 +697,8 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         daemon.app.adopt_worker_pane_for_test(pane);
         let tasks = crate::store::open_task_store(&root).unwrap();
         let queue = open_spawn_queue_store(&root).unwrap();
-        // cas-fe39: earlier workers with this display name closed tasks months
-        // ago; one row has no closed_at and gets a note after this fresh worker
-        // registers. The fresh worker is preassigned new work and starts it.
+        // cas-fe39: earlier workers with this name closed tasks months ago; one
+        // is undated. This worker's task predates it and closes through update.
         let mut earlier = cas_types::Task::new("cas-earlier".into(), "Earlier delivery".into());
         earlier.assignee = Some(name.into());
         earlier.status = cas_types::TaskStatus::Closed;
@@ -712,6 +711,7 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         tasks.add(&legacy).unwrap();
         let mut task = cas_types::Task::new("cas-retiring".into(), "Merged delivery".into());
         task.assignee = Some(name.into());
+        task.created_at = worker.registered_at - chrono::Duration::days(1);
         tasks.add(&task).unwrap();
         tasks.append_note(&legacy.id, "A later note on the earlier delivery").unwrap();
         for id in [&earlier.id, &legacy.id] {
@@ -721,7 +721,9 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         crate::worker_lifecycle::ensure_assignment(tasks.as_ref(), &worker, &task).unwrap();
         task.status = cas_types::TaskStatus::InProgress;
         tasks.update(&task).unwrap();
-        crate::worker_lifecycle::bind_task(&root, &worker.id, &task.id).unwrap();
+        if bound {
+            crate::worker_lifecycle::bind_task(&root, &worker.id, &task.id).unwrap();
+        }
         crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
         assert!(queue.peek(10).unwrap().is_empty(), "an earlier worker's task retired this one");
 
@@ -792,7 +794,9 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
             daemon.app.shutdown_worker(name, false).await.unwrap();
         }
         assert!(wait_until(Duration::from_secs(5), || !alive(pid)));
-        assert_eq!(tasks.get(&task.id).unwrap().status, cas_types::TaskStatus::Closed);
+        let closed = tasks.get(&task.id).unwrap();
+        assert_eq!(closed.status, cas_types::TaskStatus::Closed);
+        assert!(closed.closed_at.is_some_and(|at| at >= worker.registered_at));
     }
 }
 

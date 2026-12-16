@@ -447,6 +447,9 @@ impl SqliteTaskStore {
             let mut persisted_terminal_outcome = task.terminal_outcome.clone();
             let reopening_terminal = matches!(prev_status.as_deref(), Some("closed" | "cancelled"))
                 && !task.is_terminal();
+            let closing = !from_sync && task.is_terminal() && task.closed_at.is_none()
+                && prev_status.as_deref().is_some_and(|previous| !matches!(previous, "closed" | "cancelled"));
+            let persisted_closed_at = if closing { Some(now) } else { task.closed_at };
             let resuming_merge_conflict = prev_status.as_deref() == Some("awaiting_merge")
                 && task.status == TaskStatus::InProgress;
             // A park synced from a machine that went on past this close
@@ -560,7 +563,7 @@ impl SqliteTaskStore {
                 task.assignee,
                 Self::labels_to_string(&task.labels),
                 now.to_rfc3339(),
-                task.closed_at.map(|t| t.to_rfc3339()),
+                persisted_closed_at.map(|t| t.to_rfc3339()),
                 task.close_reason,
                 task.external_ref,
                 task.content_hash,

@@ -46,6 +46,12 @@ Everything else is a warning (`severity=warning`, `impact=signal`, `user_experie
 - missing or ambiguous proof, deferred evidence, and the wording of a criterion or close reason;
 - the shape of a test.
 
+## One pass, then repairs
+
+- First review: trace the changed behavior together with its related failure paths (callers, sibling branches and error paths of the same flow) and record every concrete blocker in this one verdict. Never hold one back for a later round.
+- Repair review (`review.mode=delta`, or an earlier verdict on this task rejected): reject only for a prior blocker still unresolved, a regression the repair introduced, a caller the repair affects, or a material defect the first review missed that you show with direct evidence.
+- Coverage is advice: reuse existing proof and consolidate related checks. Never ask for a new test per finding or a repeat matrix; suggest minimal new coverage only for uncovered task-required behavior or a real risk.
+
 Do not look for style, design, simplicity, plan-fit or ruling-fit findings; the release batch quality review owns them. A supervisor decision (`supervisor_decisions`) is binding: judge the delivery against it and never reject for what it rules.
 
 ## Recording the verdict

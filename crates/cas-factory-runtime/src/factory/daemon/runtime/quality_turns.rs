@@ -318,7 +318,8 @@ fn wake(
         .and_then(|kind| kind.split(':').next()).map(str::to_string);
     let notice = stamped.filter(|kind| !matches!(kind.as_str(), "worker-attention" | "task_lifecycle" | "unknown"))
         .or(durable)
-        .or_else(|| (row.origin == Some(QueueOrigin::Daemon)).then(|| crate::factory_candidate_queue::notice_kind(&row.prompt)).flatten().map(str::to_string))
+        // cas-f030: a stamped daemon row names its fixed text the same way an unstamped one does.
+        .or_else(|| (row.origin == Some(QueueOrigin::Daemon)).then(|| daemon_text(&row.prompt)).flatten().map(str::to_string))
         .or_else(|| match &row.origin {
             Some(QueueOrigin::PairedDevice { .. }) => Some("operator_message".into()),
             Some(QueueOrigin::RegisteredAgent { .. }) => Some("agent_message".into()),

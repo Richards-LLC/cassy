@@ -73,7 +73,7 @@ use cloud::{
 use paths::PublishRoots;
 use storage::{HASH_CHUNK, PublishSource};
 
-pub use proof::{MetadataUnavailable, lookup_metadata};
+pub use proof::{IdentityConflict, MetadataUnavailable, lookup_metadata};
 pub use storage::is_preview_image;
 pub use storage::{ArtifactRevoked, PublishError, digest_file, mime_for, require_available};
 

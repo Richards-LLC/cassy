@@ -272,22 +272,26 @@ pub fn get_harness_pid_for_cli() -> u32 {
     std::process::id()
 }
 
-/// Get the interactive harness PID from hook context (Claude / Codex / Grok).
+/// Get the interactive harness PID from hook context (Claude / Codex / Grok / agy).
 ///
 /// Hooks can run in two modes:
 /// 1. Direct: harness → cas hook (PPID = harness)
 /// 2. Via shell: harness → shell → cas hook (grandparent = harness)
 ///
 /// We detect which mode by checking whether the parent is a known harness
-/// process (`claude`, `codex`, or `grok`). Pre-cas-3e56 this only matched
+/// process (`claude`, `codex`, `grok` or `agy`). Pre-cas-3e56 this only matched
 /// `"claude"`, so Grok SessionStart hooks walked up to the *grandparent*
 /// (often a short-lived factory wrapper) and stored the wrong PID. The
 /// daemon liveness gate then declared the agent dead while the real Grok
 /// process was mid-turn — worker_status showed "None active".
 #[cfg(unix)]
 pub fn get_cc_pid_for_hook() -> u32 {
-    let ppid = std::os::unix::process::parent_id();
+    harness_pid_for_hook_parent(std::os::unix::process::parent_id())
+}
 
+/// The harness that owns a hook whose parent process is `ppid`.
+#[cfg(unix)]
+pub fn harness_pid_for_hook_parent(ppid: u32) -> u32 {
     // Parent is the harness itself (direct hook spawn).
     if is_harness_process(ppid) {
         return ppid;
@@ -308,9 +312,9 @@ pub fn get_cc_pid_for_hook() -> u32 {
 
 /// Whether `pid` looks like a supported interactive harness process.
 ///
-/// Matches command names containing `claude`, `codex`, or `grok` (case-
-/// insensitive). Public for tests and for callers that need the same
-/// recognition as SessionStart PID stamping (cas-3e56).
+/// Matches command names containing `claude`, `codex`, or `grok`, or named
+/// exactly `agy` (case-insensitive). Public for tests and for callers that
+/// need the same recognition as SessionStart PID stamping (cas-3e56).
 #[cfg(target_os = "macos")]
 pub fn is_harness_process(pid: u32) -> bool {
     use crate::bounded_process::Command;
@@ -360,7 +364,10 @@ pub fn comm_looks_like_harness(comm: &str) -> bool {
     let c = comm.to_ascii_lowercase();
     // Substring match: covers `claude`, `claude-code`, `grok`, full paths
     // already basenamed by callers, and `codex` / `codex-cli`.
-    c.contains("claude") || c.contains("codex") || c.contains("grok")
+    c.contains("claude")
+        || c.contains("codex")
+        || c.contains("grok")
+        || c.rsplit('/').next() == Some("agy")
 }
 
 /// Back-compat alias used by older call sites / tests.
@@ -398,6 +405,9 @@ mod tests {
         assert!(comm_looks_like_harness("codex-cli"));
         assert!(comm_looks_like_harness("grok"));
         assert!(comm_looks_like_harness("Grok"));
+        assert!(comm_looks_like_harness("agy"));
+        assert!(comm_looks_like_harness("/home/u/.local/bin/agy"));
+        assert!(!comm_looks_like_harness("stagy"));
         assert!(!comm_looks_like_harness("bash"));
         assert!(!comm_looks_like_harness("cargo"));
         assert!(!comm_looks_like_harness("node"));

@@ -144,7 +144,15 @@ impl FactoryDaemon {
             // The dashboard that owned pane geometry is gone (cas-37f8), so the
             // attached viewers now decide. Without this the last dashboard
             // layout would keep a remote-only session pinned to a size no
-            // viewer asked for.
+            // viewer asked for. Its terminal goes with it: one that left at
+            // 80x24 kept every later layout at 80x24, and the next spawn put
+            // the supervisor beside one worker in 22 columns (cas-47995).
+            let (cols, rows) = crate::factory::app::HEADLESS_TERMINAL;
+            if (self.cols, self.rows) != (cols, rows) {
+                self.cols = cols;
+                self.rows = rows;
+                let _ = self.app.handle_resize(cols, rows);
+            }
             let pane_ids: Vec<String> = self.dashboard_pane_ids();
             for pane_id in pane_ids {
                 self.apply_effective_pane_size(&pane_id);
@@ -180,5 +188,47 @@ impl FactoryDaemon {
                 }
             }
         }
+    }
+
+    /// Applies the latest resize once 100ms pass without another. Only an attached dashboard
+    /// sizes the dashboard: a departed one's last resize would undo the headless terminal
+    /// (cas-47995).
+    pub(super) fn apply_debounced_resize(&mut self) -> anyhow::Result<bool> {
+        let Some((cols, rows)) = self.pending_resize else { return Ok(false) };
+        if self.pending_resize_at.elapsed() < Duration::from_millis(100) {
+            return Ok(false);
+        }
+        tracing::info!("Applying debounced resize: {}x{}", cols, rows);
+        let has_full_clients = self.clients.values().any(|c| c.view_mode == ClientViewMode::Full);
+        if has_full_clients {
+            let (full_cols, full_rows) = self.dims_for_mode(ClientViewMode::Full);
+            if full_cols > 0 && full_rows > 0 {
+                self.cols = full_cols;
+                self.rows = full_rows;
+                let _ = self.app.handle_resize(full_cols, full_rows);
+            }
+        }
+
+        let has_compact_clients = self.clients.values().any(|c| c.view_mode == ClientViewMode::Compact);
+        if has_compact_clients {
+            let (cc, cr) = self.dims_for_mode(ClientViewMode::Compact);
+            if cc > 0 && cr > 0 && (cc != self.compact_cols || cr != self.compact_rows) {
+                self.compact_cols = cc;
+                self.compact_rows = cr;
+                if !has_full_clients {
+                    let sup_name = self.app.supervisor_name().to_string();
+                    if let Some(pane) = self.app.mux.get_mut(&sup_name) {
+                        let _ = pane.resize(cr.saturating_sub(1), cc);
+                    }
+                }
+                let backend = BufferBackend::with_hyperlinks(cc, cr, self.app.compact_pane_hyperlink_map());
+                self.compact_terminal = Some(Terminal::new(backend)?);
+            }
+        }
+
+        self.reconcile_viewer_constrained_panes();
+        self.rebuild_pane_buffers_from_snapshots();
+        self.pending_resize = None;
+        Ok(true)
     }
 }

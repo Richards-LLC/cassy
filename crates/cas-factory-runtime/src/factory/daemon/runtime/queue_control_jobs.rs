@@ -862,7 +862,7 @@ fn read_wake_inputs(
         } else {
             mcp().worker_cli_from_agent(agent)
         };
-        let path = if is_supervisor && cli == cas_mux::SupervisorCli::Codex {
+        let path = if is_supervisor && cli != cas_mux::SupervisorCli::Claude {
             agent.factory_session.as_deref().and_then(|session|
                 super::supervisor_commands::supervisor_transcript(cas_dir, session, name, cli))
         } else {

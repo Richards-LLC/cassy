@@ -94,7 +94,7 @@ impl FactoryApp {
             config.worker_names,
         )?;
 
-        let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
+        let (cols, rows) = super::boot_terminal_size();
 
         // cas-0c98 (GH #995): the director only ever reasons about this
         // project's tasks; a foreign-origin row must never be suggested.

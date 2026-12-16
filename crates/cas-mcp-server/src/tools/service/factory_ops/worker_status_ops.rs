@@ -146,7 +146,7 @@ impl CasService {
 
         // cas-e477: supervisors of this repo on other machines or sessions,
         // from Cassy Cloud. Not on the summary fast path, which stays local.
-        let peers_section = {
+        let (idle_peer_hint, peers_section) = {
             let cas_root = self.inner.cas_root.clone();
             // Read-only: never auto-register or revive the caller for a lookup.
             let self_id = self.inner.get_registered_agent_id_read_only().ok();
@@ -210,8 +210,7 @@ impl CasService {
             Config::load(&self.inner.cas_root)
                 .unwrap_or_default()
                 .factory()
-                .context_recycle_threshold_percent
-                .min(100)
+                .worker_context_checkpoint_percent()
         };
 
         // cas-86c5: wider activity window (10 min) for the per-worker "last
@@ -492,7 +491,7 @@ impl CasService {
 
         if agents.is_empty() {
             let mut msg = format!(
-                "{}\nNo active agents registered in this scope.\n\nNote: Factory TUI must be running for agents to be registered.",
+                "{}\n{idle_peer_hint}No active agents registered in this scope.\n\nNote: Factory TUI must be running for agents to be registered.",
                 render_worker_status_scope(
                     factory_session.as_deref(),
                     scoped_worker_count,
@@ -550,6 +549,7 @@ impl CasService {
         }
         output.push_str(&daemon_health_section);
         output.push_str(&undelivered_section);
+        output.push_str(&idle_peer_hint);
         // cas-cce1: everything above the cut is urgent and stays first; the
         // compact view puts the live roster here and bounds only what follows.
         let urgent_len = output.len();

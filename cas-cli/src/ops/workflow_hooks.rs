@@ -35,8 +35,18 @@ impl WorkerHooks for Host {
         factory_ops::worker_cli_from_agent(worker)
     }
 
-    fn input_tokens(&self, root: &Path, worker: &Agent, path: &Path) -> Option<u64> {
-        factory_ops::worker_context_usage(root, worker, path).map(|usage| usage.input_tokens)
+    fn context_usage(
+        &self,
+        root: &Path,
+        worker: &Agent,
+        path: &Path,
+    ) -> Option<crate::supervisor_auto_clear::ContextOccupancy> {
+        factory_ops::worker_context_usage(root, worker, path).map(|usage| {
+            crate::supervisor_auto_clear::ContextOccupancy {
+                input_tokens: usage.input_tokens,
+                model_context_window: usage.model_context_window,
+            }
+        })
     }
 
     fn relaunch_spec(

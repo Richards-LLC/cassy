@@ -156,7 +156,7 @@ fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Optio
     McpError {
         code: ErrorCode::INVALID_PARAMS,
         message: crate::gates::tag("G-172", format!(
-            "WARNING: {task_id} has {count} verifier rejections. Use an independent review of the affected flow; a published whole-flow table is optional."
+            "WARNING: {task_id} has {count} verifier rejections. Get one independent review of the whole affected flow, fix every finding in one repair, prepare other eligible work meanwhile and recheck only the affected evidence; a published whole-flow table is optional. Do not wait for another identical cycle. Required CI, verdict and QA still apply."
         )).into(),
         data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id})),
     }
@@ -317,7 +317,11 @@ fn enqueue_hold(
         owner,
         None,
     );
-    let detail = format!("{task_id} held after repeated verifier rejections. {}", repeat_review_refusal(task_id, Some(verdict), Some(count)).message);
+    let detail = format!(
+        "{task_id} held after repeated verifier rejections.{} {}",
+        common_failure(root, task_id)?,
+        repeat_review_refusal(task_id, Some(verdict), Some(count)).message
+    );
     crate::supervisor_notices::enqueue_keyed(
         root,
         &recipient,
@@ -327,4 +331,41 @@ fn enqueue_hold(
         Some(serde_json::json!({"task_id":task_id,"verification_id":verdict,"rejection_action":"hold_escalate"})),
     )?;
     Ok(detail)
+}
+
+/// Name what the rejections share (cas-1dbd): files whose blocking findings
+/// recur across rejected verdicts, or else the latest verdict's blockers.
+fn common_failure(root: &Path, task_id: &str) -> anyhow::Result<String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let rejected: Vec<_> = SqliteVerificationStore::open(root)?
+        .get_for_task(task_id)?
+        .into_iter()
+        .filter(|verdict| verdict.is_rejected())
+        .collect();
+    let mut files = BTreeMap::<String, (usize, BTreeSet<String>)>::new();
+    for verdict in &rejected {
+        let mut seen = BTreeSet::new();
+        for issue in verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)) {
+            let (count, categories) = files.entry(issue.file_label().to_owned()).or_default();
+            categories.insert(issue.category.clone());
+            if seen.insert(issue.file_label()) {
+                *count += 1;
+            }
+        }
+    }
+    let mut recurring: Vec<_> = files.into_iter().filter(|(_, (count, _))| *count >= 2).collect();
+    recurring.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
+    let named: Vec<_> = recurring.iter().take(3).map(|(file, (count, categories))| {
+        let categories: Vec<_> = categories.iter().map(String::as_str).collect();
+        format!("{file} ({count} of {}: {})", rejected.len(), categories.join(", "))
+    }).collect();
+    if !named.is_empty() {
+        return Ok(format!(" Common failure: blocking findings recur in {}.", named.join("; ")));
+    }
+    // `get_for_task` lists newest first.
+    let latest: Vec<_> = rejected.first().map(|verdict| {
+        verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue))
+            .take(3).map(|issue| format!("{} ({})", issue.location(), issue.category)).collect()
+    }).unwrap_or_default();
+    Ok(if latest.is_empty() { String::new() } else { format!(" Latest blockers: {}.", latest.join("; ")) })
 }

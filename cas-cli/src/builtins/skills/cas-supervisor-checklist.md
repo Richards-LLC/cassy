@@ -10,7 +10,7 @@ metadata:
 ## Session Start
 
 1. `search action=search query="<keywords>" doc_type=entry limit=5`.
-2. `factory action=worker_status`.
+2. `factory action=worker_status`. An `Idle peer capacity` line names an own-account peer with free slots and no workers: split ready work with it ([peers](../cas-supervisor/references/reference.md#peer-supervisors-on-the-same-repo)) before staffing alone or waiting at your cap.
 3. Before human-facing work, confirm the target has a `DESIGN.md` ([DESIGN.md first](../design-spec/references/design-md-first.md)).
 
 ## Every request

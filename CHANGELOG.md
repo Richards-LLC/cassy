@@ -7,6 +7,151 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.0.2] - 2026-12-16
+
+### Fixed — Factory
+
+- **A held wake to a stale supervisor says why** — Was: when a supervisor's
+  registration went stale, fired reminders and directed messages stayed
+  undelivered under "supervisor heartbeat and activity both look live", the
+  opposite of its state. Now: they are held under a reason that names the
+  missing registration, and still deliver once its transcript records the end
+  of its turn.
+- **An Antigravity supervisor is no longer re-nudged for a message it answered** — Was:
+  Antigravity records turn starts to the whole second, so the turn a delivery
+  started looked older than the delivery, and the delivery watchdog typed a
+  second "a message may be waiting" wake until the message was acknowledged by
+  hand. Now: an input recorded in the delivery's own second counts as the turn
+  that carried the message only when it opens with that message's own
+  `[cas #N` header, so a different message in the same second, even one
+  quoted further down that input, is still nudged.
+- **A watchdog nudge held back by a draft is no longer reported as sent** — Was:
+  when a draft in the composer (or a failed write) stopped the delivery
+  watchdog's nudge, the daemon log still said a nudge was sent, and the
+  message's give-up record said the recipient ignored a nudge it never got.
+  Now: the log carries the same outcome the message records, the give-up
+  record says no nudge could be typed, nothing is typed over the draft, and the
+  message stays owed a nudge.
+- **Reviewers report every blocker in one pass** — Was: each verifier round
+  could surface a new blocker in the same flow, so one task cycled through
+  five rejections and repairs kept adding tests. Now: the first review checks
+  related failure paths together and records every concrete blocker at once.
+  A repair review rejects only an unresolved blocker, a regression from the
+  repair, an affected caller or a directly evidenced missed defect. Coverage
+  requests are advice and reuse existing proof. Claude, Codex, Grok and the
+  daemon-owned verifier share this text.
+- **Repeated rejections name the common failure** — Was: after two or more
+  rejections the supervisor notice gave only a count and generic advice. Now:
+  it names the files whose blocking findings recur (or the latest blockers)
+  and the next step: one independent whole-flow review, one repair, other
+  work prepared meanwhile and only affected evidence rechecked.
+- **Ship-now stays now** — Was: a supervisor could turn "ship now" into
+  "before the meeting" when a meeting was mentioned alongside it. Now: every
+  supervisor harness treats a passing mention as context, an explicit time as
+  binding, and the newest direction, correction or hold as the one to follow.
+  It never waits silently for another identical review cycle, calls a branch
+  live or sends the operator to finish a draft.
+- **A successor supervisor sees the latest operator directions** — Was: a
+  handoff carried only unread messages, so a direction, correction or hold the
+  ending supervisor had already read, or one typed in the supervisor pane, was
+  missing and an older "go" could look current. Now: the handoff lists every
+  verified phone or pane direction from that session, newest first by when it
+  happened, and tells the successor to reconcile them before acting. Their
+  text stays in the local handoff receipt.
+- **Idle peers get work** — Was: with two supervisors on one repository, the
+  crown holder filled every worker slot while its peer on another machine sat
+  at zero workers beside ready work, and nothing prompted either side; the
+  peer list showed only "live". Now: the peer list shows each live peer's
+  workers, free slots and idle time, and worker status names an idle peer
+  above its length cut. The crown holder at its worker limit, or holding ready
+  work a worker could start (delivered work, another project's work and work
+  waiting on a decision do not count), is told once per idle episode which
+  peer can take a share, and so is a refused worker spawn; the idle non-crown
+  peer is woken once per idle episode to ask the holder for a share.
+- **Antigravity supervisors and workers own their own hooks and tools** — Was:
+  every Antigravity turn-start, tool and stop hook was refused as a nested
+  harness, so mail waited for a later turn and delivery was never confirmed.
+  After a restart, the supervisor's own tools such as merge were refused for
+  the rest of the session. Now: Cassy recognises Antigravity as the harness
+  behind its hooks and tools, while another harness that inherits the identity
+  is still refused.
+- **Wakes to Antigravity and Grok supervisors read their transcripts** — Was:
+  Cassy looked for a Claude transcript, found none and held reminders and
+  messages until the pane had been quiet long enough. Now: it reads the
+  supervisor's own transcript, waking at the end of a turn and holding during
+  a tool call. Only the supervisor's own Antigravity can point Cassy at that
+  transcript. A nested Antigravity that inherited the identity cannot, and
+  neither can a hook that runs while Cassy cannot read its agent records.
+- **Cleanup releases build slots left by deleted worker checkouts** — Was: a build slot stayed assigned after its worker checkout was deleted and its task closed, so cleanup refused it as "build slot is assigned" and its output filled the disk; a new checkout at the same path failed to start once that output had been deleted by hand. Now: cleanup copies the slot's evidence to the task's artifacts and releases the slot when the checkout is gone, the task is closed or cancelled, and no owner, process or lease still uses it, after which, while the recorded task stays closed or cancelled (a released slot whose task is reopened, unknown or unrecorded keeps its output), ordinary idle and disk-pressure cleanup reclaims the output on Linux, and on macOS `cas factory gc deep-reclaim --target <slot path>` reclaims it after the quiet window; a new checkout at a path whose old output is gone takes a fresh slot.
+- **A reused worker name no longer retires the new worker** — Was: a fresh worker that drew the display name of an earlier worker was shut down seconds after spawn, because that earlier worker's closed task still named it. Its new task went back to unassigned before it could start. Now: a started worker is judged only by the task it started, and a task that closed before the worker registered belongs to the earlier worker. An old closed task with no recorded close time stays with the earlier worker even after a later note updates it. The new worker can start and keep its task. A worker that finishes its own task still retires once.
+- **Closing a task through `task update` records its close time** — Was: `task update status=closed` left the task's close time empty. Now: every close made on this machine records when it happened, so a worker whose earlier-created task is closed that way still retires once.
+- **A retirement stops only the worker it was meant for** — Was: a retirement queued a shutdown by display name, so a predecessor still marked active, or a worker that reused the name before the daemon read the request, could be stopped in its place. Writing the same closed task twice also erased its close time, so the worker that finished it never retired. Now: a retirement names the launch it is for, and the daemon skips it unless that launch's pane is still running. It never cancels a queued or starting worker that reuses the name, or releases that worker's preassigned task. Each launch gets one retirement request, even if recording it was interrupted. A repeated close keeps the recorded close time.
+
+### Fixed — Search
+
+- **Search index disk use stays bounded** — Was: the unified search index kept
+  segment files that neither of its metadata files listed, so nothing ever
+  deleted them (17.78 GiB in one project), and it gained one searchable segment
+  per write because finished merges were thrown away. A long-running server or
+  daemon rewrote the index's file list from the copy it read at start-up, which
+  dropped files another process had registered, and every writer released its
+  lock while its merges were still writing. Now: each write reads the file list
+  under the writer lock and keeps that lock until its merges finish, so retired
+  files are deleted and segments merge. The next write also removes segment
+  files that neither metadata file names once they have been untouched for an
+  hour; live, pending and newer files are left alone.
+
+### Fixed — Commander
+
+- **Finish and Exit no longer wait forever on a headless Codex supervisor** — Was:
+  a factory daemon started without a terminal laid its panes out at
+  80x24, so a Codex supervisor beside one worker was 22 columns wide, its
+  empty prompt was cut short and never recognised, and `/finish` sat in
+  "queued" until the supervisor was restarted; a dashboard that detached at
+  80x24 left the same layout behind; `/exit` was refused behind it and
+  Interrupt said "Interrupted" whether or not a turn was running. Now: a
+  headless daemon, and one whose last dashboard has detached, lays out a
+  200x50 terminal, even when that dashboard's final resize arrives with its
+  detach; Codex's faint placeholder, cut short (also at a space) or split in a
+  narrow pane, reads as an empty prompt, while typed or recalled text that
+  looks like it stays a draft, a recalled `│` included; only the prompt line
+  being typed into counts, not an older prompt line above it; a queued
+  command's status says what still holds it; Interrupt says it was sent and
+  repeats the last reported hold; and Exit takes a queued command's place once
+  its own receipt is recorded, cancelling it with nothing typed.
+- **Bringing a reply into view keeps it there** — Was: in a conversation
+  scrolled away from its newest message, scrolling a reply into view could be
+  undone when the conversation redrew before the browser reported that scroll,
+  so the reply and its image preview stayed out of sight. Now: Commander keeps
+  the position you scrolled to, and still puts you back at your place when the
+  conversation is rebuilt after a reconnect.
+- **Codex subagent answers stay out of Commander** — Was: when a Codex
+  supervisor started a native subagent, Commander could read the subagent's
+  transcript as the supervisor's own and show the subagent's final answer as a
+  supervisor reply, while the supervisor's real replies stopped arriving. Now:
+  Cassy recognises Codex subagent transcripts and never reads them as a
+  supervisor's or worker's own, so Commander shows only the supervisor's replies.
+
+### Fixed — Verification
+
+- **Re-reviews keep the findings they answer and stop chasing unrelated callers** — Was:
+  when a correction added a module or changed scope, the automatic re-review
+  fell back to a full review without the previous verdict or its blocking
+  findings, and a focused re-review listed every export of each touched file,
+  so generic names matched hundreds of unrelated files. Now: a full re-review
+  of a correction carries the previous verdict and blocking findings as
+  context, with the reason for the full scope, while the current acceptance
+  criteria and supervisor decisions stay authoritative. The focused re-review
+  names only the exported declarations the repair actually changed, read from
+  the parsed source so a multi-line signature or `where` clause keeps its body
+  and declarations quoted in strings or comments are ignored, plus renamed,
+  added and removed modules, so its caller hints point at affected code. The
+  reviewer is told those hints are not the full set: it checks both sides of
+  renamed and removed declarations, and the callers of changed declarations
+  the hints omit (such as Rust type aliases and plain TypeScript constants),
+  from the diff itself, and the search-complete flag covers only the named
+  hints.
+
 ## [5.0.1] - 2026-12-16
 
 ### Fixed — Factory

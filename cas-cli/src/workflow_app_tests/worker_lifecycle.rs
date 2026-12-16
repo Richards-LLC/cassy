@@ -226,12 +226,31 @@ async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
     let mut env = TestEnvGuard::temp_home();
     let (root, worker, task) = fixture(&mut env, "claude");
     let agents = crate::store::open_agent_store(&root).unwrap();
-    let transcript = root.join("usage.jsonl");
-    std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
-        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":INPUT_LIMIT - 200}}}))).unwrap();
+    // The daemon's pass reads the worker's own transcript, found only once
+    // Claude has written it under HOME's projects folder.
+    let slug = crate::factory_context_reset::claude_project_slug(&worker.metadata["clone_path"]);
+    let session = worker.cc_session_id.as_deref().unwrap_or(&worker.id);
+    let written = env.home().join(".claude/projects").join(slug).join(format!("{session}.jsonl"));
+    std::fs::create_dir_all(written.parent().unwrap()).unwrap();
+    std::fs::write(&written, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
+        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
+    let transcript = crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(&root, &worker).unwrap();
+    assert_eq!(transcript, written);
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
-    reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
+    // cas-f030: unrecorded, the next agent on the task would be asked at once,
+    // so a checkpoint record that cannot be written asks nothing, and the
+    // failure stays with this worker instead of ending the daemon's pass.
+    let asked = || crate::store::open_prompt_queue_store(&root).unwrap()
+        .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 100).unwrap();
+    std::fs::write(root.join("worker-checkpoints"), "not a directory").unwrap();
+    assert!(reconcile_context(&root, &worker, &task, Some(&transcript)).is_err());
+    reconcile(&root, "lifecycle-factory").unwrap();
+    assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
+    assert!(asked().is_empty());
+    std::fs::remove_file(root.join("worker-checkpoints")).unwrap();
+    reconcile(&root, "lifecycle-factory").unwrap();
     assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
+    assert_eq!(asked().len(), 1);
 
     // The worker follows its checkpoint with a close.
     let core = Application.test_core(&root, &worker.id);
@@ -462,6 +481,69 @@ fn latest_call_requests_checkpoint_then_recycles_same_task_cas_8d7a() {
     }
 }
 
+/// cas-f030: a fixed 200,000-token limit checkpointed 1M-window workers at
+/// 20%, and each restart crossed it again within the hour (23 nudges on one task).
+#[test]
+fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_cas_f030() {
+    let mut env = TestEnvGuard::temp_home();
+    let (root, mut worker, task) = fixture(&mut env, "claude");
+    // 0% would checkpoint every restart on its first measurement; it reads as the default 80%.
+    let config = root.join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap()
+        .replacen("[factory]\n", "[factory]\ncontext_recycle_threshold_percent = 0\n", 1);
+    std::fs::write(&config, text).unwrap();
+    let transcript = root.join("usage.jsonl");
+    let name = worker.name.clone();
+    let usage = |input: u64| std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
+        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":input - 200}}}))).unwrap();
+    let measure = |agent: &Agent, input: u64| {
+        usage(input);
+        reconcile_context(&root, agent, &task, Some(&transcript)).unwrap();
+        crate::store::open_prompt_queue_store(&root).unwrap()
+            .peek_for_targets(&[&name], Some("lifecycle-factory"), 100).unwrap()
+    };
+    // A confirmed clear keeps the agent ID and moves the Claude session, whose
+    // statusline reports the window; the limit is 80% of it.
+    worker.cc_session_id = Some("claude-session-cleared".into());
+    crate::store::open_agent_store(&root).unwrap().update(&worker).unwrap();
+    crate::supervisor_auto_clear::record_harness_window(&root, "claude-session-cleared", 1_000_000);
+    assert!(measure(&worker, 799_999).is_empty());
+    let rows = measure(&worker, 800_000);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
+    assert!(rows[0].prompt.contains("(worker limit 800000; 80% of the 1000000-token model window)"), "{}", rows[0].prompt);
+    // The worker's MCP notice reads the same decision.
+    let notice = |agent: &Agent| crate::mcp::tools::service::factory_ops::worker_context_notice(
+        &root, agent, Some(&transcript));
+    let told = notice(&worker).unwrap();
+    assert!(told.contains("Checkpoint limit 800000 input tokens"), "{told}");
+
+    // The restart on the same task starts with 600,000 tokens of context,
+    // before its harness has reported a window.
+    let mut restarted = Agent::new_with_role("claude-session-2".into(), worker.name.clone(), AgentRole::Worker);
+    restarted.factory_session = worker.factory_session.clone();
+    restarted.metadata = worker.metadata.clone();
+    crate::store::open_agent_store(&root).unwrap().register(&restarted).unwrap();
+    let told = |agent: &Agent| notice(agent).is_some_and(|text| text.contains("Checkpoint limit"));
+    // Until the daemon measures the restart, its notice never says checkpoint,
+    // even over a record that cannot be read.
+    usage(600_000);
+    assert!(!told(&restarted));
+    std::fs::write(root.join("worker-checkpoints/lifecycle-factory").join(format!("{}.json", task.id)), "").unwrap();
+    assert!(!told(&restarted));
+    assert_eq!(measure(&restarted, 600_000).len(), 1, "the restart's baseline is recorded, not nudged");
+    // The window arrives after the baseline: the threshold is 600,000 plus half
+    // of 80% of 1M, not the 700,000 the 200,000 fallback gave.
+    crate::supervisor_auto_clear::record_harness_window(&root, &restarted.id, 1_000_000);
+    for input in [800_000, 999_999] {
+        assert_eq!(measure(&restarted, input).len(), 1, "{input}: within the margin over its restart");
+        assert!(!told(&restarted), "{input}");
+    }
+    assert_eq!(measure(&restarted, 1_000_000).len(), 2, "grown by half the limit: checkpoint again");
+    let told = notice(&restarted).unwrap();
+    assert!(told.contains("Checkpoint limit 1000000 input tokens"), "{told}");
+}
+
 #[test]
 fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() {
     let mut env = TestEnvGuard::temp_home();
@@ -481,7 +563,7 @@ fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() 
     agents.update(&owner).unwrap();
     let transcript = root.join("usage.jsonl");
     std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
-        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":INPUT_LIMIT - 200}}}))).unwrap();
+        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
     reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
     let config = crate::config::Config::load(&root).unwrap();
     let artifacts = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
@@ -509,8 +591,11 @@ fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() 
         assert!(spawns.peek(100).unwrap().is_empty(), "no recycle while the run owns the build");
     }
     crate::factory_worker_runs::finish(&root, &run, 0, chrono::Utc::now()).unwrap();
+    // cas-f030: a window reported after the request raises the limit past this
+    // context; the requested checkpoint still ends in its restart.
+    crate::supervisor_auto_clear::record_harness_window(&root, &worker.id, 1_000_000);
     for _ in 0..3 {
-        reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
+        reconcile_context(&root, &agents.get(&worker.id).unwrap(), &task, Some(&transcript)).unwrap();
     }
     let requests = spawns.peek(100).unwrap();
     assert_eq!(requests.len(), 1, "one recycle once the run has exited");

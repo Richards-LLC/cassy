@@ -597,6 +597,10 @@ pub struct HubSession {
     /// The supervisor's account as `GET /v1/accounts` keys it, e.g. `claude:main`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// `gateway` when the supervisor's model traffic goes through the home
+    /// gateway, as its own registration recorded; absent when it runs direct.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor_route: Option<String>,
     /// That account's usage from the sources `cas limits` reads (the home
     /// gateway's quota when this machine has one), reused for seconds. Absent when the account is unknown or the session is stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -953,6 +957,7 @@ impl LocalSessionReadModel {
                 agents: identity.agents,
                 account_email: identity.account_email,
                 account: None,
+                supervisor_route: None,
                 usage: None,
                 project,
                 project_name,
@@ -1128,6 +1133,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
         agents,
         account_email,
         account: account_key,
+        supervisor_route: account.as_ref().is_some_and(|account| account.gateway).then(|| "gateway".to_owned()),
         usage,
         project: None,
         project_name: None,
@@ -1187,6 +1193,8 @@ pub fn session_agent_models(session: &SessionInfo, hooks: &HubRuntimeHooks) -> V
 struct SupervisorAccount {
     cli: cas_mux::SupervisorCli,
     selector: Option<std::path::PathBuf>,
+    /// The supervisor's recorded transport is the home gateway.
+    gateway: bool,
 }
 
 fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
@@ -1217,7 +1225,8 @@ fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
         let selector = std::path::Path::new(agent.metadata.get("supervisor_account_dir")?);
         selector.is_absolute().then(|| selector.to_path_buf())
     });
-    Some(SupervisorAccount { cli, selector })
+    let gateway = agent.metadata.get("supervisor_transport").is_some_and(|route| route == "gateway");
+    Some(SupervisorAccount { cli, selector, gateway })
 }
 
 /// A session's metadata names the supervisor, but does not prove that the
@@ -1454,6 +1463,7 @@ pub fn fixture_session(name: &str) -> HubSession {
         agents: Vec::new(),
         account_email: None,
         account: None,
+        supervisor_route: None,
         usage: None,
         project: None,
         project_name: None,

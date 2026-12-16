@@ -847,8 +847,10 @@ pub fn launch_with_runner(
         })();
         // The existing daemon expiry sweep owns timeout escalation and its
         // durable dedupe key; do not emit a second timeout wake here. The
-        // deadline is the live one: a progressing review may have extended it.
-        let deadline = cas_store::get_verification_dispatch(&worker.cas_root, &live.id)
+        // deadline is the live one while this attempt holds the claim: a
+        // progressing review may have extended it, a replacement's is not ours.
+        let deadline = cas_store::get_verification_dispatch(&worker.cas_root, &live.id).ok()
+            .filter(|current| holds_claim(current, &live))
             .map_or(live.deadline_at, |dispatch| dispatch.deadline_at);
         let mut told = false;
         let error = result.err().map(|error| {
@@ -1111,11 +1113,7 @@ pub fn run_harness_with_timing(
         .stdout(file(&stdout)?)
         .stderr(file(&stderr)?);
     crate::bounded_process::configure_process_group(command);
-    // GH #2930: an attempt runs only on its own live claim. Once recovery
-    // released it, a replacement claimed it or proof drift retired it (which
-    // keeps the capability ID), stop instead of adopting another deadline.
-    let revoked = |live: &VerificationDispatch| (live.state != cas_types::VerificationDispatchState::Claimed
-        || live.capability_id != dispatch.capability_id).then(|| format!(
+    let revoked = |live: &VerificationDispatch| (!holds_claim(live, dispatch)).then(|| format!(
         "verifier_attempt_revoked: dispatch {} no longer holds this attempt's claim", dispatch.id));
     if let Some(error) = cas_store::get_verification_dispatch(root, &dispatch.id).ok().as_ref().and_then(revoked) {
         return Err(error);
@@ -1152,6 +1150,10 @@ pub fn run_harness_with_timing(
                 root, &dispatch.id, now, now + timing.extension, timing.ceiling,
             )
         {
+            if let Some(error) = revoked(&extended) {
+                crate::bounded_process::terminate_process_group(&mut child);
+                return Err(error);
+            }
             deadline = extended.deadline_at;
         }
         if now >= deadline {
@@ -1162,6 +1164,15 @@ pub fn run_harness_with_timing(
     };
     let read = |path: &Path| std::fs::read(path).map_err(|e| e.to_string());
     Ok(std::process::Output { status, stdout: read(&stdout)?, stderr: read(&stderr)? })
+}
+
+/// GH #2930: an attempt runs only on its own live claim. Recovery releasing
+/// it, a replacement claiming it, or proof drift retiring it (which keeps the
+/// capability ID) ends the attempt instead of lending it another deadline.
+fn holds_claim(live: &VerificationDispatch, attempt: &VerificationDispatch) -> bool {
+    live.state == cas_types::VerificationDispatchState::Claimed
+        && live.capability_id == attempt.capability_id
+        && live.verifier_agent_id == attempt.verifier_agent_id
 }
 
 fn review(

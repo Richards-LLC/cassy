@@ -1,6 +1,6 @@
-import visualPageCsp from "../../cas-cli/src/hub/visual_page_csp.txt?raw";
-import sceneWrapperScript from "../../cas-cli/src/hub/scene_wrapper.js?raw";
-import sceneWrapperTemplate from "../../cas-cli/src/hub/scene_wrapper.html?raw";
+import visualPageCsp from "../../crates/cas-hub/src/visual_page_csp.txt?raw";
+import sceneWrapperScript from "../../crates/cas-hub/src/scene_wrapper.js?raw";
+import sceneWrapperTemplate from "../../crates/cas-hub/src/scene_wrapper.html?raw";
 import { createHash } from "./crypto-shim";
 
 // Same protocol, browser primitives. No Node globals or test runner at runtime.

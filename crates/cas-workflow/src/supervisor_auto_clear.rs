@@ -11,8 +11,8 @@
 //! and nothing is in flight (see [`idle_blockers`]). It is never mid-release.
 //!
 //! Cassy saves a handoff memory from the session-end lane snapshot
-//! (cas-790e): owned epics and tasks, operator approvals from task decision
-//! notes, pending asks, and workers. It writes the full JSON receipt before restarting the pane.
+//! (cas-790e): owned epics and tasks, task decision notes (operator approvals
+//! first), pending asks, and workers. It writes the full JSON receipt before restarting the pane.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -236,6 +236,10 @@ fn clip(text: &str, limit: usize) -> String {
     out
 }
 
+fn is_approval(line: &str) -> bool {
+    line.contains("DECISION") && line.to_ascii_lowercase().contains("operator")
+}
+
 fn section(out: &mut String, label: &str, lines: &[String]) {
     out.push_str(&format!("{label} ({}):\n", lines.len()));
     let mut used = 0;
@@ -256,21 +260,28 @@ fn section(out: &mut String, label: &str, lines: &[String]) {
 /// Returns how many stale idle/lifecycle notices were pending; they sort after
 /// live rows so truncation drops them first.
 fn compact_snapshot(snapshot: &mut cas_store::SupervisorLaneSnapshot, now: DateTime<Utc>) -> usize {
-    let dead_owners: BTreeSet<String> = snapshot.workers.iter()
-        .filter(|worker| !matches!(worker["status"].as_str(), Some("active" | "idle")))
-        .flat_map(|worker| ["id", "name"].into_iter().filter_map(|key| worker[key].as_str().map(str::to_owned)))
-        .collect();
-    snapshot.workers.retain(|worker| matches!(worker["status"].as_str(), Some("active" | "idle")));
+    let (live, dead): (Vec<Value>, Vec<Value>) = std::mem::take(&mut snapshot.workers).into_iter()
+        .partition(|worker| matches!(worker["status"].as_str(), Some("active" | "idle")));
+    let owners = |workers: &[Value]| workers.iter()
+        .flat_map(|worker| ["id", "name"].map(|key| worker[key].as_str().map(str::to_owned)))
+        .flatten().collect::<BTreeSet<_>>();
+    // cas-7d06: a worker respawned under its old name owns its task, whatever its shutdown rows say.
+    let dead_owners = &owners(&dead) - &owners(&live);
+    snapshot.workers = live;
     snapshot.tasks.retain(|task| match task["status"].as_str() {
         Some("awaiting_merge") => true, // A parked delivery survives its worker.
         Some("in_progress") => !task["assignee"].as_str().is_some_and(|owner| dead_owners.contains(owner)),
         _ => false,
     });
     for task in &mut snapshot.tasks {
-        let notes = task["notes"].as_str().unwrap_or_default().lines()
-            .filter(|line| line.contains("DECISION") && line.to_ascii_lowercase().contains("operator"))
-            .map(|line| clip(line, 320)).collect::<Vec<_>>();
-        let notes = notes.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join("\n");
+        let decisions: Vec<&str> = task["notes"].as_str().unwrap_or_default().lines()
+            .filter(|line| line.contains("DECISION")).collect();
+        // The last three decisions, and the last three operator approvals even behind newer decisions.
+        let approvals: Vec<usize> = (0..decisions.len()).rev()
+            .filter(|index| is_approval(decisions[*index])).take(3).collect();
+        let notes = decisions.iter().enumerate()
+            .filter(|(index, _)| index + 3 >= decisions.len() || approvals.contains(index))
+            .map(|(_, line)| clip(line, 320)).collect::<Vec<_>>().join("\n");
         task["notes"] = Value::String(notes);
         for (key, limit) in [("title", 90), ("external_ref", 180)] {
             if let Some(text) = task[key].as_str() { task[key] = Value::String(clip(text, limit)); }
@@ -337,14 +348,14 @@ fn annotate_liveness(root: &Path, agent: &Agent, snapshot: &mut cas_store::Super
 /// keeps them.
 fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: &Path, stale_notices: usize) -> String {
     let field = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
-    let mut approvals = Vec::new();
-    for task in &snapshot.tasks {
-        for line in field(task, "notes").lines() {
-            if line.contains("DECISION") && line.to_ascii_lowercase().contains("operator") {
-                approvals.push(format!("- {}: {}\n", field(task, "id"), clip(line, 320)));
-            }
-        }
-    }
+    // Compacted notes hold only decisions; the stable sort puts operator approvals first.
+    let mut decisions: Vec<(bool, String)> = snapshot.tasks.iter()
+        .flat_map(|task| field(task, "notes").lines()
+            .map(|line| (!is_approval(line), format!("- {}: {}\n", field(task, "id"), clip(line, 320))))
+            .collect::<Vec<_>>())
+        .collect();
+    decisions.sort_by_key(|(other, _)| *other);
+    let decisions: Vec<String> = decisions.into_iter().map(|(_, line)| line).collect();
     let collapsed = (stale_notices > 0).then(|| format!(
         "- {stale_notices} {} notices older than {STALE_NOTICE_MINUTES}m collapsed; rows in the receipt\n",
         STALE_NOTICE_KINDS.join("/"),
@@ -392,7 +403,7 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: 
         snapshot.reason,
         receipt.display(),
     );
-    section(&mut out, "Operator approvals (task decision notes)", &approvals);
+    section(&mut out, "Task decisions, operator approvals first", &decisions);
     section(&mut out, "Pending operator decisions, peer asks and reminders", &pending);
     section(&mut out, "Owned epics and tasks", &tasks);
     section(&mut out, "Workers (liveness as worker_status reports it)", &workers);
@@ -520,7 +531,53 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
 
 #[cfg(test)]
 mod tests {
-    use super::context_budget;
+    use super::{Phase, State, compact_snapshot, context_budget, render};
+    use chrono::Utc;
+    use serde_json::json;
+    use std::path::Path;
+
+    /// cas-7d06: a worker respawned under the name of an older shutdown row
+    /// keeps its task while a worker with no live row loses it; decisions
+    /// without "operator" survive beside an older operator approval, which
+    /// the handoff lists first.
+    #[test]
+    fn compaction_keeps_respawned_workers_tasks_and_recent_decisions() {
+        let notes = [
+            "[2026-12-15 09:00] ✅ DECISION Operator approved: ship once green",
+            "[2026-12-15 10:00] ✅ DECISION oldest worker decision",
+            "[2026-12-15 10:05] 📝 PROGRESS preview build running",
+            "[2026-12-15 11:00] ✅ DECISION no changelog: tests only",
+            "[2026-12-15 12:00] ✅ DECISION Daniel approved the preview",
+            "[2026-12-15 13:00] ✅ DECISION operator approved the preview deploy",
+        ];
+        let mut snapshot: cas_store::SupervisorLaneSnapshot = serde_json::from_value(json!({
+            "id": "h", "agent_id": "sup", "name": "heron", "reason": "automatic context clear",
+            "registered_at": "2026-12-15T00:00:00Z", "pending": [],
+            "tasks": [
+                {"id": "cas-respawned", "status": "in_progress", "assignee": "owl", "title": "t", "notes": notes.join("\n")},
+                {"id": "cas-orphaned", "status": "in_progress", "assignee": "otter", "title": "t"},
+            ],
+            "workers": [
+                {"id": "w-old", "name": "owl", "status": "shutdown"},
+                {"id": "w-new", "name": "owl", "status": "active"},
+                {"id": "w-gone", "name": "otter", "status": "shutdown"},
+            ],
+        })).unwrap();
+        compact_snapshot(&mut snapshot, Utc::now());
+        let tasks: Vec<_> = snapshot.tasks.iter().map(|task| task["id"].clone()).collect();
+        assert_eq!(tasks, [json!("cas-respawned")], "the dead worker's task is pruned, the respawned one's kept");
+        assert_eq!(snapshot.workers.len(), 1);
+        let kept = [notes[0], notes[3], notes[4], notes[5]];
+        assert_eq!(snapshot.tasks[0]["notes"].as_str(), Some(kept.join("\n").as_str()));
+
+        let state = State {
+            agent_id: "sup".into(), harness_session: "s".into(), trigger_tokens: 1, latest_call: true,
+            budget: 1, triggered_at: Utc::now(), hard_limit: false, blockers: Vec::new(), phase: Phase::Deferred,
+        };
+        let content = render(&snapshot, &state, Path::new("receipt.json"), 0);
+        let listed: Vec<&str> = content.lines().filter_map(|line| line.strip_prefix("- cas-respawned: ")).collect();
+        assert_eq!(listed, [notes[0], notes[5], notes[3], notes[4]], "{content}");
+    }
 
     /// GH #2922: one percentage scales across 512K and 1M windows; an explicit
     /// cap (even 300,000) stays a ceiling and is the unknown-window budget.

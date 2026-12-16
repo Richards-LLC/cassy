@@ -508,13 +508,7 @@ fn e335_catalog_passes_keep_listed_registries_open() {
     let db_path = cas_root.join("cas.db");
     let model = LocalSessionReadModel::default();
 
-    let pinned = |model: &LocalSessionReadModel| {
-        model
-            .registries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .len()
-    };
+    let pinned = LocalSessionReadModel::pinned_registry_count;
 
     let projected = model.project(std::slice::from_ref(&session));
     assert_eq!(projected.len(), 1);
@@ -851,7 +845,7 @@ fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
         }
         // Inject the already independently tested Factory MCP snapshot boundary;
         // exercise the real registry/session projection and wire omission below.
-        model.versions.lock().unwrap().insert(root.clone(), CachedVersions {
+        model.cached_versions().insert(root.clone(), CachedVersions {
             read_at: std::time::Instant::now(),
             snapshot: Some((Snapshot { installed: "9.99.2".into(), servers }, Some("d140f3f".into()))),
             fronts: crate::hub::mcp_fronts_stamp(&root),
@@ -866,7 +860,7 @@ fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
             assert_eq!(wire["installed_at"], "2027-01-15T08:00:00Z");
             for (build, reload_needed) in [("c140f3f", true), ("d140f3f", false)] {
                 {
-                    let mut versions = model.versions.lock().unwrap();
+                    let mut versions = model.cached_versions();
                     let (snapshot, _) = versions.get_mut(&root).unwrap().snapshot.as_mut().unwrap();
                     snapshot.servers[0].version = Some(snapshot.installed.clone());
                     snapshot.servers[0].build = Some(build.into());

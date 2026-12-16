@@ -45,7 +45,7 @@ Do not drain another recipient's queue to measure delivery.
 ## Factory cloud client (disabled by default)
 
 The factory daemon ships with a live-stream WebSocket client
-(`cas-cli/src/ui/factory/daemon/cloud_client.rs`) that pushes factory state,
+(`crates/cas-factory-runtime/src/factory/daemon/cloud_client.rs`) that pushes factory state,
 events, and pane output to a Phoenix-framework endpoint
 (`/socket/websocket`). That endpoint is **not** implemented on the current
 cloud backend (petra-stella-cloud is Next.js on Vercel, which can't host
@@ -323,21 +323,21 @@ A section removed from this file is owned by the code and tests below.
 | Topic | Owner |
 | --- | --- |
 | Source status reactions | `cas-cli/src/coordination/source_reactions.rs`; `cas-cli/src/cli/violet_cmd/mod.rs` |
-| Memory update receipts | `cas-cli/src/mcp/tools/core/memory.rs` |
-| Commander message and terminal permissions | `cas-cli/src/hub/auth.rs`; `crates/cas-store/src/prompt_queue_store/operator_delivery.rs` |
+| Memory update receipts | `crates/cas-mcp-server/src/tools/core/memory.rs` |
+| Commander message and terminal permissions | `crates/cas-hub/src/auth.rs`; `crates/cas-store/src/prompt_queue_store/operator_delivery.rs` |
 | First child assignment publishes its epic lane | `cas-cli/src/ops/fleet.rs`; `crates/cas-factory-ops/src/worktree/git/epic_branch.rs` |
-| Staffing behind a published release | `cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs`; `cas-cli/tests/factory_mcp_ops_test.rs` |
-| Hand off host operations before staffing | `crates/cas-workflow/src/task_assignment.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
-| Explicit peer merge holds | `crates/cas-delivery/src/peer_ask_gate.rs`; `cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs` |
+| Staffing behind a published release | `crates/cas-mcp-server/src/tools/core/task/lifecycle/epic_lane.rs`; `cas-cli/tests/factory_mcp_ops_test.rs` |
+| Hand off host operations before staffing | `crates/cas-workflow/src/task_assignment.rs`; `crates/cas-mcp-server/src/tools/service/factory_ops.rs` |
+| Explicit peer merge holds | `crates/cas-delivery/src/peer_ask_gate.rs`; `crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs` |
 | Worker contracts across machines | `crates/cas-workflow/src/cloud/peer_mailbox/workers.rs`; `crates/cas-workflow/src/cloud/peer_mailbox.rs` |
 | Repaired peer approvals | `crates/cas-store/src/verification_store.rs` |
-| Automatic supervisor replies | `cas-cli/src/ui/factory/daemon/runtime/commander_mirror.rs`; `cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs` |
-| Commander questions with quick replies | `cas-cli/src/mcp/tools/service/agent_search_system/message.rs`; `cas-cli/src/cli/factory/mod.rs` |
+| Automatic supervisor replies | `crates/cas-factory-runtime/src/factory/daemon/runtime/commander_mirror.rs`; `crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events.rs` |
+| Commander questions with quick replies | `crates/cas-mcp-server/src/tools/service/agent_search_system/message.rs`; `cas-cli/src/cli/factory/mod.rs` |
 | Supervisor succession and committed-work recovery | `crates/cas-delivery/src/supervisor_branch_recovery.rs`; `crates/cas-workflow/src/agent_id.rs` |
-| Peer transcript queries | `crates/cas-workflow/src/cloud/peer_mailbox/transcript.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
+| Peer transcript queries | `crates/cas-workflow/src/cloud/peer_mailbox/transcript.rs`; `crates/cas-mcp-server/src/tools/service/factory_ops.rs` |
 | Claude factory launch options | `crates/cas-types/src/factory_claude.rs`; `crates/cas-workflow/src/worker_sandbox_profile.rs` |
 | Factory launch diagnostics | `cas-cli/src/cli/factory/mod.rs` |
-| Epic lanes shared across hosts | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `crates/cas-factory-ops/src/worktree/git/epic_branch.rs` |
+| Epic lanes shared across hosts | `crates/cas-mcp-server/src/tools/core/task/lifecycle.rs`; `crates/cas-factory-ops/src/worktree/git/epic_branch.rs` |
 | Cloud cleanup and rate limits | `crates/cas-workflow/src/cloud/shutdown.rs`; `crates/cas-cloud/src/rate_limit.rs` |
 | Project issue repository reads | `crates/cas-runtime/src/config/mod.rs`; `crates/cas-runtime/src/config/mod_tests.rs` |
 | Peer work awareness | `crates/cas-workflow/src/cloud/epic_split.rs`; `crates/cas-workflow/src/cloud/peers_detail.rs` |
@@ -345,15 +345,15 @@ A section removed from this file is owned by the code and tests below.
 | QA ledger preflight | `cas-cli/src/cli/release_precheck.rs`; `crates/cas-workflow/src/factory_ci_retry.rs` |
 | Measured phase outcomes | `crates/cas-delivery/src/phase_outcome.rs`; `crates/cas-types/src/task.rs` |
 | Model evaluation close proof | `crates/cas-delivery/src/model_eval.rs` |
-| Verification timing | `cas-cli/src/mcp/tools/core/workflow/verification_tools.rs`; `crates/cas-types/src/verification.rs` |
+| Verification timing | `crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs`; `crates/cas-types/src/verification.rs` |
 | Attach socket input diagnostics | `crates/cas-factory-protocol/src/messages/model.rs` |
 | Explicit hub stops during updates | `cas-cli/src/cli/hub.rs` |
-| Bounded MCP status reads | `cas-cli/src/mcp/tools/service/factory_ops.rs`; `cas-cli/src/mcp/tools/core/task/query.rs` |
-| Default Codex worker account | `crates/cas-runtime/src/config/meta/seed/coordination.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
+| Bounded MCP status reads | `crates/cas-mcp-server/src/tools/service/factory_ops.rs`; `crates/cas-mcp-server/src/tools/core/task/query.rs` |
+| Default Codex worker account | `crates/cas-runtime/src/config/meta/seed/coordination.rs`; `crates/cas-mcp-server/src/tools/service/factory_ops.rs` |
 | Cloud reader slots | `crates/cas-cloud/src/coordinator.rs`; `crates/cas-runtime/src/config/meta/seed/coordination.rs` |
-| Divergent unparked task migrations | `cas-cli/src/mcp/tools/core/task/update.rs` |
-| Bounded MCP task reads | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `cas-cli/src/mcp/tools/core/task/query.rs` |
-| Policy hygiene and stakeholder evidence | `cas-cli/src/mcp/tools/core/rule_drift.rs`; `cas-cli/src/mcp/tools/core/rules.rs` |
+| Divergent unparked task migrations | `crates/cas-mcp-server/src/tools/core/task/update.rs` |
+| Bounded MCP task reads | `crates/cas-mcp-server/src/tools/core/task/lifecycle.rs`; `crates/cas-mcp-server/src/tools/core/task/query.rs` |
+| Policy hygiene and stakeholder evidence | `crates/cas-mcp-server/src/tools/core/rule_drift.rs`; `crates/cas-mcp-server/src/tools/core/rules.rs` |
 | Release preparation from main | `scripts/release.sh`; `cas-cli/src/cli/mod.rs` |
 | Operator project holds | `cas-cli/src/cli/ledger.rs`; `cas-cli/src/cli/ledger_time_sinks_detail.rs` |
-| Compacting oversized task notes | `cas-cli/src/mcp/tools/core/task/notes.rs`; `crates/cas-store/src/task_note_markers.rs` |
+| Compacting oversized task notes | `crates/cas-mcp-server/src/tools/core/task/notes.rs`; `crates/cas-store/src/task_note_markers.rs` |

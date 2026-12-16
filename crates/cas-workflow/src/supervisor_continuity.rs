@@ -218,6 +218,15 @@ pub fn record_end(root: &Path, id: &str, reason: Option<&str>) -> anyhow::Result
     Ok(())
 }
 
+/// SessionEnd records the current incarnation before it queues Cloud cleanup.
+/// If cleanup fails, the supervisor can still have an active registry row.
+pub fn supervisor_session_ended(root: &Path, agent: &Agent) -> cas_store::Result<bool> {
+    Ok(agent.role == AgentRole::Supervisor
+        && (agent.status == cas_types::AgentStatus::Shutdown
+            || SqliteAgentStore::open(root)?.session_end_recorded(&agent.id)?
+            || crate::cloud::shutdown::is_ended(root, agent).map_err(cas_store::StoreError::Other)?))
+}
+
 /// Both reconnect and late SessionEnd must identify the original live harness.
 pub fn owns_retired_session(end: &cas_store::SupervisorLaneSnapshot, harness: u32) -> bool {
     let (owner, stamp) = match end.ppid {

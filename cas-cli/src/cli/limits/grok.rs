@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn grok_usage_panel_capture_is_recorded_and_read_back() {
-        let panel = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui/factory/daemon/runtime/fixtures/native-models/grok-083037-usage-full.txt"));
+        let panel = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/cas-factory-runtime/src/factory/daemon/runtime/fixtures/native-models/grok-083037-usage-full.txt"));
         let home = tempfile::tempdir().unwrap();
         let now = Local.with_ymd_and_hms(2026, 12, 3, 8, 30, 37).unwrap();
         let reset = Local.with_ymd_and_hms(2026, 12, 17, 8, 25, 0).unwrap().with_timezone(&Utc);

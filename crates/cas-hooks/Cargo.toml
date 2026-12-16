@@ -1,0 +1,68 @@
+[package]
+name = "cas-hooks"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Hooks for Cassy: harness hook events, tool guards, prompt capture, session context and factory inbox surfacing"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# The upstream MCP proxy (Violet and platform integrations); `cas` enables it
+# by default.
+mcp-proxy = ["dep:cmcp_core", "cas-runtime/mcp-proxy", "cas-factory-ops/mcp-proxy", "cas-workflow/mcp-proxy"]
+# Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
+# dependent crates' tests; enabled only through their dev-dependencies, never
+# in a release build.
+test-support = []
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-core = { path = "../cas-core" }
+cas-code = { path = "../cas-code" }
+cas-mux = { path = "../cas-mux" }
+cas-pty = { path = "../cas-pty" }
+cas-claude = { path = "../cas-claude" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-workflow = { path = "../cas-workflow" }
+cas-delivery = { path = "../cas-delivery" }
+cmcp_core = { package = "code-mode-mcp", path = "../cas-mcp-proxy", optional = true }
+
+anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+fs2 = "0.4"
+glob = "0.3"
+hostname = "0.4"
+rand = "0.9.2"
+regex = "1.11"
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10.9"
+similar = "2.7"
+tempfile = "3.14"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal", "sync", "time"] }
+toml = "0.9"
+tracing = "0.1.44"
+tree-sitter = "0.26"
+tree-sitter-python = "0.25"
+ureq = { version = "2.12", features = ["json", "tls"] }
+url = "2.5"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+cas-project = { path = "../cas-project", features = ["test-support"] }
+cas-cloud = { path = "../cas-cloud", features = ["test-support"] }
+cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
+cas-workflow = { path = "../cas-workflow", features = ["test-support"] }
+cas-delivery = { path = "../cas-delivery", features = ["test-support"] }
+tiny_http = "0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

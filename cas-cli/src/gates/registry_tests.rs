@@ -194,6 +194,18 @@ fn every_registered_refusal_site_emits_its_code() {
     write_baseline(&seed);
     std::fs::write(&probe, legacy.replace("old diagnostic", "reworded diagnostic").replace("old label", "new label")).unwrap();
     assert!(gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
+    // A crate extraction moves the site unchanged: it keeps the allowance
+    // landed under its old path, and growing it there is still refused.
+    let moved = fixture.path().join("crates/cas-mcp-server/src/tools/core/workflow/gates_cmd.rs");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&probe, &moved).unwrap();
+    write_baseline(&seed.iter().map(|(key, count)|
+        (key.replacen("cas-cli/src/cli/", "cas-cli/src/mcp/tools/core/workflow/", 1), *count)).collect());
+    assert!(gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
+    std::fs::write(&moved, format!("{} if role == Worker && diagnostic_label(\"moved\") {{ anyhow::bail!(\"moved\"); }} }}", legacy.trim_end_matches('}'))).unwrap();
+    assert!(!gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
+    std::fs::remove_file(&moved).unwrap();
+    write_baseline(&seed);
     let duplicate = format!("{} if role == Worker && diagnostic_label(\"another label\") {{ anyhow::bail!(\"another diagnostic\"); }} }}", legacy.trim_end_matches('}'));
     std::fs::write(&probe, duplicate).unwrap();
     assert!(!gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
@@ -350,6 +362,7 @@ fn delivery_selection_follows_the_scan_inventory_cas_19792() {
         .status().unwrap().success(), "{args:?}");
     let src = repo.join("cas-cli/src");
     std::fs::create_dir_all(src.join("factory")).unwrap();
+    std::fs::create_dir_all(src.join("mcp_app_tests")).unwrap();
     std::fs::write(src.join("guard.rs"), "pub fn guard() {\n    tag(\"G-01\", \"denied\");\n}\n").unwrap();
     // An unchanged authority helper resolves across files, as in the full scan.
     std::fs::write(src.join("role.rs"), "pub fn is_boss() -> bool { std::env::var(\"CAS_AGENT_ROLE\") == Ok(\"supervisor\".into()) }\n").unwrap();
@@ -368,6 +381,8 @@ fn delivery_selection_follows_the_scan_inventory_cas_19792() {
         ("declared.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", true),
         // The scan excludes *_tests.rs, so its declarations cannot move the verdict.
         ("probe_tests.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", false),
+        // So does a relocated `*_app_tests` tree.
+        ("mcp_app_tests/probe.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", false),
     ] {
         std::fs::write(src.join(file), source).unwrap();
         git(&["add", "."]);

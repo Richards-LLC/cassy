@@ -475,7 +475,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - **Entry:** `/commander/` on a 390 px phone paired with full control access but without `session:launch`
 - **Goal:** I start a supervisor on a project from my phone, without SSH, and land in its conversation
-- **Touches:** `hub-web/src/launch-session.ts`, `hub-web/src/pairing-scopes.ts`, `hub-web/src/connection.ts`, `hub-web/src/conversation-shell.ts`, `cas-cli/src/hub/launch_env.rs`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `crates/cas-workflow/src/account_selection.rs`, `hub-web/e2e/journeys/real-hub-server.mjs`
+- **Touches:** `hub-web/src/launch-session.ts`, `hub-web/src/pairing-scopes.ts`, `hub-web/src/connection.ts`, `hub-web/src/conversation-shell.ts`, `crates/cas-hub/src/launch_env.rs`, `crates/cas-hub/src/server.rs`, `crates/cas-hub/src/server/**`, `crates/cas-workflow/src/account_selection.rs`, `hub-web/e2e/journeys/real-hub-server.mjs`
 - **Suite:** `hub-web/e2e/journeys/launch-session.journey.ts`
 - **Gaps:** the catalog suite doubles the hub protocol. The separate HUB-J13 part in `real-hub.journey.ts` crosses the real project browse, session start, reaper, daemon, PTY startup, first message and operator reply with the production-shaped absence of CAS_ROOT. Provider and service placement alone are inert. The Rust startup regression separately proves that a Teams write before pane readiness retries into the PTY once ready, without a provider generating replies. Official-login model action and surviving a hub restart remain real-machine assembly checks. The original new-session/account-selection/persistence and reconnecting-sheet cases were deleted under the operator flake policy (cas-6af4), as was the shell Accounts removal journey (issue 2767); the remaining grant, attach, refused-launch, browse and account-usage parts remain automated.
 
@@ -512,7 +512,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - **Entry:** `/commander/` on a desktop paired with `factory:manage`, one machine running three live sessions of one project
 - **Goal:** each session opens onto its own conversation, or an honest empty state with its live activity, never another session's old thread; stopped sessions disappear automatically
-- **Touches:** `hub-web/src/conversation-history.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/conversation-list.ts`, `hub-web/src/project-navigation.ts`, `hub-web/src/connection.ts`, `hub-web/src/worker-visibility.ts`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `cas-cli/src/ui/factory/session.rs`, `cas-cli/src/cli/factory/lifecycle.rs`
+- **Touches:** `hub-web/src/conversation-history.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/conversation-list.ts`, `hub-web/src/project-navigation.ts`, `hub-web/src/connection.ts`, `hub-web/src/worker-visibility.ts`, `crates/cas-hub/src/server.rs`, `crates/cas-hub/src/server/**`, `crates/cas-factory-runtime/src/factory/session.rs`, `cas-cli/src/cli/factory/lifecycle.rs`
 - **Suite:** `hub-web/e2e/journeys/session-identity.journey.ts`
 - **Gaps:** the daemon's session-bound history page, the catalog's last activity and the hub's End session are doubled; that ending a session stops its daemon is proven on a real machine at epic assembly
 
@@ -854,7 +854,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - **Entry:** `/commander/` at desktop 1280 and phone 390, a supervisor conversation with three live worker registrations
 - **Goal:** see the selected supervisor's workers, tasks, authoritative state and receipt trail alongside epic merge progress without opening raw output
-- **Touches:** `hub-web/src/team-view.ts`, `hub-web/src/progress-model.ts`, `hub-web/src/progress-view.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `crates/cas-runtime/src/worker_process.rs`, `cas-cli/src/mcp/tools/service/factory_ops/worker_git.rs`, `cas-cli/src/ops/bridge.rs`, `cas-cli/src/bridge/server/session.rs`, `cas-cli/src/bridge/server/types.rs`, `crates/cas-pty/src/pty.rs`, `crates/cas-factory-ops/src/agent_model.rs`, `cas-cli/src/ops/factory_ops_host.rs`, `cas-cli/src/ops/hooks_adapter.rs`, `cas-cli/src/mcp/tools/service/factory_ops/ui_hooks.rs`, `cas-cli/src/hub/factory_hooks.rs`, `cas-cli/src/hub/factory_wire.rs`
+- **Touches:** `hub-web/src/team-view.ts`, `hub-web/src/progress-model.ts`, `hub-web/src/progress-view.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `crates/cas-runtime/src/worker_process.rs`, `crates/cas-mcp-server/src/tools/service/factory_ops/worker_git.rs`, `cas-cli/src/ops/bridge.rs`, `cas-cli/src/bridge/server/session.rs`, `cas-cli/src/bridge/server/types.rs`, `crates/cas-pty/src/pty.rs`, `crates/cas-factory-ops/src/agent_model.rs`, `cas-cli/src/ops/factory_ops_host.rs`, `cas-cli/src/ops/hooks_adapter.rs`, `crates/cas-hooks/src/integration.rs`, `crates/cas-mcp-server/src/tools/service/factory_ops/ui_hooks.rs`, `crates/cas-hub/src/factory_hooks.rs`, `crates/cas-hub/src/factory_wire.rs`
 - **Suite:** `hub-web/e2e/journeys/team.journey.ts`
 - **Gaps:** the protocol double supplies lifecycle events; acceptance additionally compares a read-only real hub with simultaneous factory worker and epic readbacks
 
@@ -882,7 +882,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - **Entry:** `/commander/`, paired Claude or Codex conversation, desktop and 390 px
 - **Goal:** choose a curated command from `/` or the header, confirm destructive actions, and distinguish requested input from observed harness execution
-- **Touches:** `hub-web/src/supervisor-commands.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/connection.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `cas-cli/src/ui/factory/supervisor_commands.rs`, `cas-cli/src/ui/factory/daemon/runtime/supervisor_commands.rs`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`, `cas-cli/src/hub/auth.rs`, `cas-cli/src/ui/factory/relay_token.rs`, `cas-cli/src/hub/factory_hooks.rs`, `cas-cli/src/hub/factory_wire.rs`
+- **Touches:** `hub-web/src/supervisor-commands.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/connection.ts`, `hub-web/src/main.ts`, `hub-web/src/styles.css`, `crates/cas-factory-runtime/src/factory/supervisor_commands.rs`, `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands.rs`, `crates/cas-hub/src/server.rs`, `crates/cas-hub/src/server/**`, `crates/cas-hub/src/auth.rs`, `cas-cli/src/ui/factory/relay_token.rs`, `crates/cas-hub/src/factory_hooks.rs`, `crates/cas-hub/src/factory_wire.rs`
 - **Suite:** `hub-web/e2e/journeys/supervisor-commands.journey.ts`
 - **Gaps:** browser outcomes use protocol doubles. Rust tests enforce the allowlist, lease, confirmation and private receipts; disposable real Claude and Codex probes verify native mappings.
 
@@ -918,7 +918,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - **Entry:** `/commander/`, one project led by supervisors on two paired machines, desktop and 390 px
 - **Goal:** see which supervisor holds the project crown, see when a silent holder is about to lose it, and pass it to another supervisor with one confirmation
-- **Touches:** `hub-web/src/project-crown.ts`, `hub-web/src/conversation-list.ts`, `hub-web/src/project-navigation.ts`, `hub-web/src/team-view.ts`, `hub-web/src/main.ts`, `hub-web/src/fleet-permissions.ts`, `hub-web/src/styles.css`, `cas-cli/src/hub/mod.rs`
+- **Touches:** `hub-web/src/project-crown.ts`, `hub-web/src/conversation-list.ts`, `hub-web/src/project-navigation.ts`, `hub-web/src/team-view.ts`, `hub-web/src/main.ts`, `hub-web/src/fleet-permissions.ts`, `hub-web/src/styles.css`, `crates/cas-hub/src/hub.rs`
 - **Suite:** `hub-web/e2e/journeys/project-crown.journey.ts`
 - **Gaps:** the hub is a protocol double: it moves the crown at once, where a real holder on another account keeps its name until its next heartbeat. Rust tests own the crown rule and the `bestow_crown` operation.
 
@@ -948,7 +948,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - **Entry:** `/commander/` at 1280 and 390, light and dark, an open conversation on a machine whose pairing holds `pane:input`
 - **Goal:** make a read-only pairing link for another device without a terminal: ask from Commands, confirm a dialog that names where the link opens and exactly what it grants, and read the link and its QR in the conversation
-- **Touches:** `hub-web/src/operator-pairing.ts`, `hub-web/src/operator-pairing-view.ts`, `hub-web/src/thread-model.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/main.ts`, `hub-web/src/connection.ts`, `hub-web/src/styles.css`, `cas-cli/src/hub/server.rs`, `cas-cli/src/hub/server/**`
+- **Touches:** `hub-web/src/operator-pairing.ts`, `hub-web/src/operator-pairing-view.ts`, `hub-web/src/thread-model.ts`, `hub-web/src/conversation-view.ts`, `hub-web/src/main.ts`, `hub-web/src/connection.ts`, `hub-web/src/styles.css`, `crates/cas-hub/src/server.rs`, `crates/cas-hub/src/server/**`
 - **Suite:** `hub-web/e2e/journeys/operator-pairing.journey.ts`
 - **Gaps:** the hub double answers `POST /v1/operator/pairings` like the hub, with a stand-in QR of the real shape. That only a verified operator device (DPoP, non-preview, `pane:input`) can mint, that nothing wider than read-only is minted, that every request leaves audit rows, and the QR encoding are proven by the Rust hub tests (cas-b5c8); that `cas hub pair` still refuses an agent's context is `cas_3c26_hub_pair_refuses_agents_and_requires_operator_confirmation`.
 

@@ -753,7 +753,7 @@ impl SqliteAgentStore {
             // MCP tool call*; the actual high-frequency (~5-30s observed)
             // production heartbeat is a separate, purely internal loop —
             // the daemon's per-agent PID-liveness monitor
-            // (`cas-cli/src/mcp/daemon.rs`) — which calls this very
+            // (`crates/cas-mcp-server/src/daemon.rs`) — which calls this very
             // `store.heartbeat()` method DIRECTLY and never goes anywhere
             // near the MCP handler layer. So worktree leases had the exact
             // same hole as task leases in practice: whether they ever got

@@ -24,6 +24,10 @@ members = [
     "crates/cas-factory-ops",
     "crates/cas-workflow",
     "crates/cas-delivery",
+    "crates/cas-factory-runtime",
+    "crates/cas-hooks",
+    "crates/cas-mcp-server",
+    "crates/cas-hub",
     "crates/ghostty_vt_sys",
     "crates/ghostty_vt",
 ]

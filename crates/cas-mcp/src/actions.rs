@@ -1,7 +1,7 @@
 //! Accepted `action` values for each multi-action MCP tool.
 //!
 //! Each list is the tool's dispatch table in cas-cli
-//! (`cas-cli/src/mcp/tools/service/mod.rs`), in dispatch order, plus the
+//! (`crates/cas-mcp-server/src/tools/service/mod.rs`), in dispatch order, plus the
 //! aliases that dispatch canonicalizes before matching. The request structs
 //! publish these lists as a JSON Schema `enum` on their `action` field, so a
 //! model sees one validated list instead of a prose list that drifts from the

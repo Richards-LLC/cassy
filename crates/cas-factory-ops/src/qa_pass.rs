@@ -1879,12 +1879,12 @@ mod tests {
             "cas-cli/src/deterministic_red.rs",
             "cas-cli/src/deterministic_red_tests.rs",
             "cas-cli/src/factory_delivery_wake.rs",
-            "cas-cli/src/hooks/handlers/handlers_events/mod.rs",
-            "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
             "cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs",
             "cas-cli/src/ui/factory/daemon/runtime/ci_watch.rs",
             "cas-cli/src/ui/factory/daemon/runtime/lifecycle.rs",
             "changelog.d/cas-5d47.md",
+            "crates/cas-hooks/src/handlers/handlers_events/mod.rs",
+            "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs",
         ];
         let wake_routing = [
             "cas-cli/src/factory_delivery_wake.rs",

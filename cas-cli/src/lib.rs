@@ -17,7 +17,7 @@
 #[cfg(all(not(test), panic = "abort"))]
 compile_error!(
     "cas requires `panic = \"unwind\"` (see EPIC cas-c351). The MCP dispatch \
-     panic catcher at cas-cli/src/mcp/tools/service/panic_catch.rs depends \
+     panic catcher at crates/cas-mcp-server/src/tools/service/panic_catch.rs depends \
      on stack unwinding; `panic = \"abort\"` disables it and makes `cas serve` \
      crash on the first handler panic with no server-side trace. Remove \
      `panic = \"abort\"` from the build profile."
@@ -76,7 +76,7 @@ pub mod cli;
 /// Cloud sync from `cas_cloud` and peer coordination from `cas_workflow`.
 pub mod cloud {
     pub use cas_workflow::cloud::*;
-    pub use crate::cli::cloud::pull_hooks::CloudSyncer;
+    pub use cas_mcp_server::cloud_syncer::CloudSyncer;
 }
 pub use cas_delivery::capability;
 pub use cas_workflow::claude_credentials;
@@ -161,7 +161,20 @@ pub use cas_workflow::task_ownership;
 pub use cas_delivery::task_simulators;
 pub use cas_delivery::db_branch;
 pub use cas_delivery::deliverable;
-pub mod hooks;
+/// `cas_hooks` without its host seam, plus the provenance writer only this
+/// application's PTY delivery may call.
+pub mod hooks {
+    pub use cas_hooks::*;
+
+    pub mod delivery_provenance {
+        pub use cas_hooks::delivery_provenance::{consume, origin_for_source};
+        pub(crate) use crate::ops::delivery_provenance::register;
+    }
+
+    /// Shadows `cas_hooks::integration`, so `cas::hooks::integration` does not
+    /// resolve; only `ops/hooks_adapter.rs` names the host seam.
+    mod integration {}
+}
 pub(crate) use cas_delivery::issue_intake;
 pub use cas_workflow::issue_reconcile;
 pub mod hub;
@@ -242,6 +255,128 @@ mod delivery_app_tests {
     mod qa_seed;
     mod qa_traffic;
     mod theme;
+}
+
+/// Tests that drive `cas_hooks` through this application host.
+#[cfg(test)]
+mod hooks_app_tests {
+    mod attribution;
+    mod codemap;
+    mod context;
+    mod demoted_guards;
+    mod docs_freshness;
+    mod factory_auto_approve;
+    mod factory_inbox;
+    mod factory_inbox_surfacing;
+    mod fixtures;
+    mod handlers_session;
+    mod handlers_state;
+    mod lib_internal_llm;
+    mod neon_sql_guard;
+    mod notifications;
+    mod operation_lessons;
+    mod post_tool;
+    mod process_signal_guard;
+    mod publication_gate;
+    mod session_hygiene;
+    mod session_stop;
+    mod supervisor_foreground_guard;
+    mod turn_context;
+    mod unscoped_test_guard;
+    mod worker_commit_guard;
+    mod worker_denied_tools;
+    mod workspace_contract;
+}
+
+/// Tests that drive `cas_mcp_server` through this application host.
+#[cfg(test)]
+mod mcp_app_tests {
+    mod agent_session_shared_child;
+    mod amendment_reassignment;
+    mod artifact_revoke;
+    mod awaiting_merge_anchor_content;
+    mod backend_switchable;
+    mod blast_radius_park;
+    mod bug_report_routing;
+    mod codex_spawn_accounts;
+    mod coordination_external_work;
+    mod daemon_cloud_sync;
+    mod daemon_session_identity;
+    mod delivery_evolution_release_preview;
+    mod epic_close_lane_evidence;
+    mod epic_move_work_target;
+    mod factory_ops_lifecycle;
+    mod factory_preflight_proxy_health;
+    mod factory_remind;
+    mod fast_lane_receipt_close;
+    mod g61_family_close;
+    mod gate_preflight_start_checks;
+    mod identical_delivery;
+    mod memory_lifecycle;
+    mod memory_lifecycle_regressions;
+    mod memory_secret_refusal;
+    mod merge_close_recovery;
+    mod merge_conflict_detection;
+    mod merge_gate_attribution;
+    mod merge_gate_delivery_content;
+    mod merge_gate_epic_retarget;
+    mod merge_gate_handler_close;
+    mod merge_heavy_delivery_budget;
+    mod merge_response_hold;
+    mod message_provenance;
+    mod message_status_verdict;
+    mod no_code_close;
+    mod no_code_close_watchdog;
+    mod operator_delivery;
+    mod panic_catch_guidance;
+    mod park_added_comments;
+    mod park_added_sleeps;
+    mod park_anchor_and_rule_gates;
+    mod park_completion_wakes;
+    mod park_dead_code;
+    mod post_merge_message_inbox;
+    mod preassigned_start_message_order;
+    mod premerge_automatic;
+    mod premerge_automatic_verifier;
+    mod premerge_candidate_regeneration;
+    mod premerge_factory_handoff;
+    mod premerge_factory_launch;
+    mod premerge_verification;
+    mod presence_tests;
+    mod proxy_snapshot_runtime;
+    mod qa_evidence_close_gate;
+    mod qa_evidence_ledger_preflight;
+    mod qa_impact_checkout;
+    mod qa_pass_follow_ups;
+    mod rebind_ledger;
+    mod rebound_delivery_push_guard;
+    mod recovery_delivery;
+    mod recovery_delivery_close;
+    mod recovery_guidance;
+    mod related_recall_response;
+    mod review_tier_delivery;
+    mod rule_encode_authority;
+    mod server_handler;
+    mod server_list_caps;
+    mod spawn_account_selection;
+    mod spawn_workers_admission;
+    mod status_transition;
+    mod supervisor_close_handler;
+    mod supervisor_push_approved_close;
+    mod system_dispatch_panic;
+    mod system_preflight_mcp_evidence;
+    mod task_attribution_line_ownership;
+    mod task_dependencies;
+    mod task_proposals;
+    mod tool_output_size_receipt;
+    mod verification_tools;
+    mod verified_delivery_batch_receipt;
+    mod worker_liveness;
+    mod worker_status_binary_skew;
+    mod worker_status_usage_reset;
+    mod worktree_epic_child_target;
+    mod worktree_peer_delivery;
+    mod zero_change_close_dispatch;
 }
 
 /// Tests that drive `cas_workflow` through this application host.

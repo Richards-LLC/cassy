@@ -650,8 +650,8 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 #### Steps
 
 1. Open a conversation; only the thread shows — the header carries Raw output and "Interrupt the cas-src supervisor" (visible "Interrupt"), both available; no pane host, terminal or canvas stands beside the thread (cas-f285); no control, palette command or text names a terminal view
-2. Interrupt the supervisor from the keyboard — Tab from the list search reaches Interrupt without stopping in a terminal; Enter sends one InterruptPane for the supervisor pane, the toast says "Interrupted the cas-src supervisor.", and focus stays on Interrupt
-3. Take control from another device to interrupt — with Studio iPad in control, Interrupt forces the take and says so: "Took control from Studio iPad. Interrupted the cas-src supervisor."
+2. Interrupt the supervisor from the keyboard — Tab from the list search reaches Interrupt without stopping in a terminal; Enter sends one InterruptPane for the supervisor pane, the toast says "Interrupt sent to the cas-src supervisor.", and focus stays on Interrupt
+3. Take control from another device to interrupt — with Studio iPad in control, Interrupt forces the take and says so: "Took control from Studio iPad. Interrupt sent to the cas-src supervisor."
 4. Read the raw output from the keyboard — Enter on Raw output opens the "Raw output" drawer, described as read-only, with the supervisor's text ("The supervisor is ready.") read from the daemon's rendered rows; it takes no text and typing in it sends nothing; Escape closes it and returns focus to Raw output
 5. Leaving a conversation releases its input control — switching conversations releases this browser's input lease; going back to the phone list does too (cas-5ca4).
 6. A take that finishes after leaving cannot keep the old conversation — the late take is released in order and never interrupts the abandoned supervisor (cas-5ca4).
@@ -912,7 +912,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - An unsupported harness offers no choices, and a pairing without input rights sees its permission reason.
 - Busy panes and operator drafts refuse injection; uncertain outcomes never automatically replay mutations.
-- A queued command's receipt names what still holds it (an open turn, a draft, or an empty prompt not on screen) and Interrupt repeats that reason; Exit takes a queued command's place and cancels it with nothing typed; a Codex prompt cut short or wrapped in a narrow pane still reads as empty (cas-47995).
+- A queued command's receipt names what still holds it (an open turn, a draft, or an empty prompt not on screen); Interrupt says only that it was sent and repeats the last reported hold; Exit takes a queued command's place once its own receipt is reserved and cancels it with nothing typed; Codex's faint placeholder cut short or split in a narrow pane still reads as empty, typed lookalike text does not (cas-47995).
 - A destructive confirmation can be cancelled without a command frame, and Raw output keeps its existing keyboard route.
 
 ### HUB-J28 · See who holds the project crown and pass it on

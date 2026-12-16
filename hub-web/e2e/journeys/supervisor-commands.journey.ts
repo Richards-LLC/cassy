@@ -316,9 +316,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const receipt = commandReceipts(page).filter({ hasText: "/finish" });
         hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "finish", phase: "queued", detail: "Waiting for an empty prompt", output: "", interactive: false } } });
         await expect(receipt).toHaveAttribute("data-phase", "queued");
-        // Esc does not release it, and Interrupt says what still holds it (cas-47995).
+        // Esc does not release it. Interrupt claims only that it was sent and repeats the last
+        // reported hold (cas-47995).
         await page.getByRole("button", { name: "Interrupt the cas-src supervisor", exact: true }).click();
-        await expect(toast(page, "Interrupted").filter({ hasText: "Waiting for an empty prompt" })).toBeVisible();
+        await expect(toast(page, "Interrupt sent to the cas-src supervisor. Last reported before it: Waiting for an empty prompt")).toBeVisible();
+        await expect(toast(page, "Interrupted")).toHaveCount(0);
         await receipt.getByRole("button", { name: "Dismiss command status", exact: true }).click();
         await expect.poll(() => hub.frames.filter(frame => frame.kind === "SupervisorCommandCancel").length).toBe(1);
         expect(hub.frames.find(frame => frame.kind === "SupervisorCommandCancel")!.body).toEqual({ client_ref: request.client_ref });

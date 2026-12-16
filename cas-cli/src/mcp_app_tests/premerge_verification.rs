@@ -1694,7 +1694,9 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
 /// with main's files in its delta. The delta now covers only the delivery's
 /// own paths, both sides of a rename and non-ASCII names, and its consumer
 /// search reads only source code; a new worker module still needs a full
-/// review.
+/// review. cas-db7e: that full correction keeps the prior findings, and the
+/// delta names only the declarations the repair touched, spanning where
+/// clauses and ignoring declarations quoted in strings.
 #[test]
 fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
     for new_module in [false, true] {
@@ -1719,7 +1721,8 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         commit_file(repo, "src/consumer.rs", "fn run() { apply_policy(); }\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/worker"]);
         std::fs::create_dir_all(repo.join("src/review")).unwrap();
-        std::fs::write(repo.join("src/review/café.rs"), "pub fn cafe_menu() -> u8 {\n    1\n}\n").unwrap();
+        std::fs::write(repo.join("src/review/café.rs"),
+            "pub fn cafe_menu<T>() -> u8\nwhere\n    T: Copy,\n{\n    1\n}\npub fn data() {}\nfn helper() -> &'static str { \"pub fn listed() {}\" }\n").unwrap();
         commit_file(repo, "src/review/policy.rs", "pub fn apply_policy() -> u8 {\n    1\n}\n", "delivery");
         run(repo, &["checkout", "-q", "main"]);
         env.set("CAS_ROOT", &root);
@@ -1744,10 +1747,11 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
             verdict.agent_id = Some(owner.id.clone());
             verdict.issuer_agent_id = Some(owner.id.clone());
             verdict.dispatch_id = Some(dispatch.id.clone());
+            verdict.issues.push(cas_types::VerificationIssue::new("src/review/café.rs".into(), "correctness".into(), "Wrong menu".into()));
             record_supervisor_rejection(&root, &verdict, &dispatch);
             review
         };
-        round(&task, "first");
+        assert_eq!(round(&task, "first"), serde_json::json!({"mode":"full", "reason":"first_review"}));
         commit_file(repo, "other/module.rs", "pub fn unrelated() {}\n", "another delivery lands");
         run(repo, &["checkout", "-q", "factory/worker"]);
         run(repo, &["merge", "-q", "--no-edit", "main"]);
@@ -1755,12 +1759,20 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
             commit_file(repo, "src/extra/new.rs", "pub fn added() {}\n", "new module");
         }
         run(repo, &["mv", "src/review/policy.rs", "src/review/rules.rs"]);
-        commit_file(repo, "src/review/café.rs", "pub fn cafe_menu() -> u8 {\n    7 // repaired\n}\n", "requested change");
+        commit_file(repo, "src/review/café.rs",
+            "pub fn cafe_menu<T>() -> u8\nwhere\n    T: Copy,\n{\n    7 // repaired\n}\npub fn data() {}\nfn helper() -> &'static str { \"pub fn listed() -> u8 {}\" }\n",
+            "requested change");
         run(repo, &["checkout", "-q", "main"]);
         task.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
         let review = round(&task, "second");
         if new_module {
             assert_eq!(review["reason"], "modules_changed", "{review}");
+            assert_eq!(review["prior_blocking_findings"][0]["problem"], "Wrong menu", "{review}");
+            let unbound = cas_store::create_verification_dispatch_bound(&root, &task.id, &owner.id, &owner.id,
+                &cas_types::VerificationProofBoundary::task(), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+            let review = review_scope::inputs(&core, &task, None, &unbound).unwrap();
+            assert_eq!((&review["reason"], &review["prior_blocking_findings"][0]["problem"]),
+                (&serde_json::json!("no_source_boundary"), &serde_json::json!("Wrong menu")), "{review}");
             continue;
         }
         assert_eq!(review["mode"], "delta", "{review}");
@@ -1768,6 +1780,7 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         assert!(diff.contains("rename from src/review/policy.rs") && diff.contains("repaired")
             && !diff.contains("other/module.rs"), "{diff}");
         assert_eq!(review["consumer_candidates"], serde_json::json!(["src/consumer.rs"]));
+        assert_eq!(review["consumer_symbols"], serde_json::json!(["apply_policy", "cafe_menu", "policy", "rules"]));
     }
 }
 

@@ -616,10 +616,24 @@ fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
     worker_env(&mut env);
     env.set("CAS_HOOK_HARNESS", "agy");
     let temp = TempDir::new().unwrap();
+    env.set("CAS_ROOT", temp.path());
     let store = store_at(&temp);
-    store
+    let queued = store
         .enqueue_with_session("supervisor", WORKER, "mail for the next turn", SESSION)
         .unwrap();
+    let typed_body = "typed into the agy pane mid-turn";
+    let typed = store.enqueue_with_session("supervisor", WORKER, typed_body, SESSION).unwrap();
+    assert!(store.claim_recipient_transport(typed, WORKER).unwrap());
+    let payload = crate::ui::factory::daemon::runtime::delivery::prepare_pty_machine_delivery(
+        temp.path(),
+        WORKER,
+        SupervisorCli::Agy,
+        "supervisor",
+        &format!("[cas #{typed} supervisor-authored 0s first]\n\n{typed_body}"),
+        Some(typed),
+    );
+    store.record_recipient_transport_delivered(typed, WORKER).unwrap();
+    store.mark_transport_delivered(typed).unwrap();
     let mut hook = input("worker");
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Read".into());
@@ -632,13 +646,40 @@ fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
     hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
     let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     assert!(output.hook_specific_output.is_none(), "{output:?}");
-    let at_turn_start = crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(
-        Some(temp.path()),
-        &input("worker"),
-    );
+
+    let agy_model_call = |invocation: u64| {
+        let wire = serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "conversationId": "conv-92f3",
+            "invocationNum": invocation,
+            "lastUserInput": payload,
+        });
+        crate::cli::hook::process_hook_input("UserPromptSubmit", Ok(wire.to_string()), false)
+            .unwrap()
+    };
+    let report = |id| store.message_delivery_report(id).unwrap().unwrap();
+    let mid_turn = agy_model_call(1);
+    assert!(mid_turn.hook_specific_output.is_none(), "{mid_turn:?}");
+    assert_eq!(report(typed).stage, cas_store::DeliveryStage::Delivered);
+    for id in [queued, typed] {
+        assert_eq!(
+            report(id).confirmation_source,
+            cas_store::ConfirmationSource::Unconfirmed,
+            "#{id}: a PTY write, tool boundary or later model call is not surfacing"
+        );
+    }
+
+    let turn_start = context_of(&agy_model_call(0));
+    assert!(turn_start.contains("mail for the next turn"), "{turn_start}");
+    assert!(!turn_start.contains(typed_body), "the turn's prompt already carries it: {turn_start}");
+    for id in [queued, typed] {
+        let report = report(id);
+        assert_eq!(report.recipient_receipt, Some(cas_store::SurfacingSource::HookSurfaced), "#{id}");
+        assert_eq!(report.confirmation_source, cas_store::ConfirmationSource::HookSurfaced, "#{id}");
+    }
     assert!(
-        at_turn_start.is_some_and(|text| text.contains("mail for the next turn")),
-        "the turn-start hook must still find the mail"
+        crate::hooks::delivery_provenance::consume(temp.path(), WORKER, &payload).is_none(),
+        "the turn-start hook consumed the PTY delivery's provenance"
     );
 }
 

@@ -680,6 +680,9 @@ pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> Me
     if queued || approving { MergeClaim::Won(claim) } else { MergeClaim::Idle }
 }
 
+/// The retirement cause whose recovery is a target merge into the delivery.
+const RETIRED_BY_CONFLICT: &str = "now conflicts with the delivery";
+
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
     if let MergeClaim::Won(claim) = claim_queued_merge(&core.cas_root, &dispatch.id, false) {
         automatic::notify_retired(core, dispatch);
@@ -1135,6 +1138,46 @@ impl Candidate {
             );
         }
         Ok(())
+    }
+
+    /// cas-e4d3: why this candidate's review stopped covering the delivery,
+    /// measured now. A target move that leaves the delivered patch unchanged
+    /// carries the review (cas-4045), so a retirement names what did change.
+    pub fn retirement_cause(&self) -> String {
+        let short = |sha: &str| sha.get(..12).unwrap_or(sha).to_string();
+        let repo = &self.repository;
+        match git(repo, &["rev-parse", &self.source_branch]) {
+            Ok(tip) if tip == self.source_sha => {}
+            Ok(tip) => return format!("the delivery changed ({} moved from {} to {})",
+                self.source_branch, short(&self.source_sha), short(&tip)),
+            Err(_) => return format!("the delivery changed ({} no longer resolves)", self.source_branch),
+        }
+        if let Ok(target) = review_target(repo, &self.target_branch)
+            && target != self.target_sha
+            && git(repo, &["merge-base", "--is-ancestor", &self.source_sha, &target]).is_err()
+        {
+            let moved = format!("{} moved to {}", self.target_branch, short(&target));
+            if git(repo, &["merge-tree", "--write-tree", &target, &self.source_sha]).is_err() {
+                return format!("{moved} and {RETIRED_BY_CONFLICT}");
+            }
+            // The same per-hunk check that carries an approval (cas-9888).
+            if self.tree_on_with_policy(&target, TargetAdvancePolicy::ExistingProof).is_err() {
+                return format!("{moved} and changed the delivered patch");
+            }
+        }
+        let task = crate::store::open_task_store(&self.cas_root).ok()
+            .and_then(|tasks| tasks.get(&self.task_id).ok());
+        if task.as_ref().and_then(|task| context_digest(&self.cas_root, task).ok())
+            .is_some_and(|digest| digest != self.context_digest)
+        {
+            return "the review's plan, policy or evidence changed".into();
+        }
+        if task.is_some_and(|task| matches!(task.status,
+            cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress))
+        {
+            return "the delivery was returned to its worker".into();
+        }
+        "its proof or delivery cycle changed (the delivery, its patch and its review context did not)".into()
     }
 
     /// Independently reviewed siblings cannot widen this delivery's approval.

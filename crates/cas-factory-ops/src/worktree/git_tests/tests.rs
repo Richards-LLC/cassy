@@ -1656,10 +1656,96 @@ fn publish_branch_to_origin_pushes_a_locally_merged_target() {
             .args(["update-ref", "refs/heads/epic/proven", &integration_base])
             .current_dir(&origin_path).output().unwrap();
         assert!(created.status.success());
-        assert_eq!(git.publish_merge_candidate("epic/proven", &merge_sha, false),
+        assert_eq!(git.publish_merge_candidate("epic/proven", &merge_sha, false, None),
                    TargetPushOutcome::Pushed { sha: merge_sha.clone() });
         assert_eq!(std::fs::read_to_string(marker).unwrap(),
                    format!("{merge_sha}\n{integration_base}\n"));
+    }
+}
+
+/// cas-8a0b: a repository pre-push hook runs installed workspace tools in the
+/// pinned push checkout. The node_modules family comes from one donor, the
+/// delivery's checkout first; tracked, existing and unignored paths are never
+/// shadowed, an invalid pinned tree is still refused (GH #1386), and donors
+/// survive checkout cleanup.
+#[cfg(unix)]
+#[test]
+fn merge_publication_hook_runs_donor_dependencies_against_the_pinned_tree_cas_8a0b() {
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    }
+    // Shaped like pnpm: the workspace shim resolves into the same donor's root store.
+    fn install(root: &Path, works: bool) {
+        let store = root.join("node_modules/.pnpm/eslint@1/node_modules/eslint/bin");
+        std::fs::create_dir_all(&store).unwrap();
+        crate::test_paths::warm_stub(
+            &store.join("eslint.sh"),
+            if works { "#!/bin/sh\necho eslint-ran\n" } else { "#!/bin/sh\nexit 1\n" },
+        );
+        let bin = root.join("apps/backend/node_modules/.bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(
+            "../../../../node_modules/.pnpm/eslint@1/node_modules/eslint/bin/eslint.sh",
+            bin.join("eslint"),
+        )
+        .unwrap();
+        std::fs::write(root.join("vendor/node_modules/donor-only.txt"), "donor\n").unwrap();
+        std::fs::create_dir_all(root.join("venv/bin")).unwrap();
+    }
+    for (worker_installs, valid) in [(true, true), (false, true), (true, false)] {
+        let (temp, origin, local) = create_repo_with_origin();
+        let git = GitOperations::new(local.clone());
+        for dir in ["apps/backend", "vendor/node_modules"] {
+            std::fs::create_dir_all(local.join(dir)).unwrap();
+        }
+        std::fs::write(local.join(".gitignore"), "node_modules/\n").unwrap();
+        std::fs::write(local.join("apps/backend/package.json"), "{}\n").unwrap();
+        std::fs::write(local.join("vendor/node_modules/tracked.txt"), "tracked\n").unwrap();
+        std::fs::write(local.join("push-input.txt"), "valid\n").unwrap();
+        git_in(&local, &["add", "-f", "."]);
+        git_in(&local, &["commit", "-q", "-m", "monorepo"]);
+        let worker = temp.path().join("worker");
+        git_in(&local, &["worktree", "add", "-q", "-b", "factory/worker", worker.to_str().unwrap()]);
+        if !valid {
+            commit_file(&local, "push-input.txt", "invalid\n");
+        }
+        // The fallback root's install is broken whenever the worker has one.
+        if worker_installs {
+            install(&worker, true);
+        }
+        install(&local, !worker_installs);
+        let log = temp.path().join("eslint.log");
+        crate::test_paths::warm_stub(&local.join(".git/hooks/pre-push"), &format!(
+            "#!/bin/sh\ntest \"$(cat push-input.txt)\" = valid || exit 1\n\
+             test -f vendor/node_modules/tracked.txt || exit 2\n\
+             test ! -e vendor/node_modules/donor-only.txt || exit 3\n\
+             test ! -e venv || exit 4\napps/backend/node_modules/.bin/eslint > '{}' || exit 5\n",
+            log.display(),
+        ));
+        let before = git_in(&origin, &["rev-parse", "main"]);
+        let head = git.resolve_commit("main").unwrap();
+
+        let outcome = git.publish_merge_candidate("main", &head, false, Some(worker.as_path()));
+
+        let case = format!("worker_installs={worker_installs} valid={valid}: {outcome:?}");
+        if valid {
+            assert_eq!(outcome, TargetPushOutcome::Pushed { sha: head.clone() }, "{case}");
+            assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "eslint-ran", "{case}");
+            assert_eq!(git_in(&origin, &["rev-parse", "main"]), head, "{case}");
+        } else {
+            assert!(!outcome.is_published(), "{case}");
+            assert!(!log.exists(), "{case}");
+            assert_eq!(git_in(&origin, &["rev-parse", "main"]), before, "{case}");
+        }
+        let donors = if worker_installs { vec![&worker, &local] } else { vec![&local] };
+        for donor in donors {
+            assert!(donor.join("apps/backend/node_modules/.bin/eslint").is_file(), "{case}");
+            assert!(donor.join("vendor/node_modules/donor-only.txt").is_file(), "{case}");
+        }
+        let checkouts = std::fs::read_dir(local.join(".git/cas-merge")).unwrap().count();
+        assert_eq!(checkouts, 0, "{case}");
     }
 }
 

@@ -775,6 +775,9 @@ pub(super) struct CodexRolloutMetadata {
 pub(super) enum CodexRolloutKind {
     InteractiveCli,
     Exec,
+    /// A native `spawn_agent` child: same cwd and originator as its parent,
+    /// with the parent's history (and its envelopes) forked in (cas-cf2a).
+    Subagent,
     Other,
 }
 
@@ -785,6 +788,7 @@ impl CodexRolloutMetadata {
         // was absent and independently confirms today's cli/exec values.
         match self.source.as_deref() {
             Some(source) if source.eq_ignore_ascii_case("exec") => CodexRolloutKind::Exec,
+            Some(source) if source.eq_ignore_ascii_case("subagent") => CodexRolloutKind::Subagent,
             Some(source) if source.eq_ignore_ascii_case("cli") => CodexRolloutKind::InteractiveCli,
             _ => match self.originator.as_deref() {
                 Some(originator)
@@ -841,9 +845,11 @@ pub(super) fn codex_rollout_metadata(path: &std::path::Path) -> CodexRolloutMeta
             .and_then(|p| p.get("originator"))
             .and_then(|value| value.as_str())
             .map(str::to_owned),
+        // Unit variants serialize as a string, data variants as a one-key
+        // object such as `{"subagent": {"thread_spawn": …}}`.
         source: payload
             .and_then(|p| p.get("source"))
-            .and_then(|value| value.as_str())
+            .and_then(|value| value.as_str().or_else(|| value.as_object()?.keys().next().map(String::as_str)))
             .map(str::to_owned),
     };
     if line.ends_with('\n') && let Ok(mut known) = KNOWN.lock() {
@@ -1027,7 +1033,7 @@ pub(super) fn resolve_codex_transcript(
         }
         let destination = match metadata.kind() {
             CodexRolloutKind::InteractiveCli => &mut cli_matches,
-            CodexRolloutKind::Exec => continue,
+            CodexRolloutKind::Exec | CodexRolloutKind::Subagent => continue,
             CodexRolloutKind::Other => &mut fallback_matches,
         };
         if destination.len() >= MAX_TRANSCRIPT_CANDIDATES {
@@ -1125,9 +1131,10 @@ pub fn resolve_worker_transcript_path_for_account(
     ))
 }
 
-/// Find a non-exec rollout in this Codex account that passes the caller's
-/// identity check. A recorded turn ID is enough to resolve historical replay
-/// even when the original checkout is gone or the store has been copied.
+/// Find a pane's own rollout (never exec or a native subagent child) in this
+/// Codex account that passes the caller's identity check. A recorded turn ID
+/// is enough to resolve historical replay even when the original checkout is
+/// gone or the store has been copied.
 pub fn resolve_codex_mirror_transcript(
     clone_path: Option<&str>,
     account_dir: Option<&str>,
@@ -1137,7 +1144,7 @@ pub fn resolve_codex_mirror_transcript(
     collect_codex_rollouts(roots.first()?).into_iter().find(|path| {
         let metadata = codex_rollout_metadata(path);
         clone_path.is_none_or(|cwd| metadata.cwd.as_deref() == Some(cwd))
-            && metadata.kind() != CodexRolloutKind::Exec
+            && !matches!(metadata.kind(), CodexRolloutKind::Exec | CodexRolloutKind::Subagent)
             && accepts(path)
     })
 }

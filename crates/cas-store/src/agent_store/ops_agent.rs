@@ -225,7 +225,17 @@ fn upsert_agent(conn: &Connection, agent: &Agent, reconcile: bool) -> Result<()>
                 (agents.status = 'shutdown' OR (agents.role = 'supervisor' AND EXISTS
                     (SELECT 1 FROM agent_session_ends e WHERE e.agent_id=agents.id
                      AND e.registered_at=agents.registered_at)))
-                THEN excluded.registered_at ELSE agents.registered_at END,
+                THEN excluded.registered_at
+                -- An explicit start drops the marker a transport recovery
+                -- carried. Its epoch ends in this same write, strictly later
+                -- even on a clock tie, so a SessionEnd still in flight for
+                -- the recovered epoch finds nothing to retire.
+                WHEN excluded.cc_session_id IS NOT NULL
+                    AND json_extract(agents.metadata, '$.recovered_session_end') IS NOT NULL
+                    AND json_extract(excluded.metadata, '$.recovered_session_end') IS NULL
+                THEN MAX(excluded.registered_at,
+                    strftime('%Y-%m-%dT%H:%M:%f', agents.registered_at, '+0.001 seconds') || '+00:00')
+                ELSE agents.registered_at END,
             last_heartbeat = excluded.last_heartbeat,
             active_tasks = excluded.active_tasks,
             metadata = excluded.metadata,

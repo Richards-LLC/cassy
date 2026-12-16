@@ -140,6 +140,30 @@ fn later_writers_land_only_on_the_registration_they_read_cas_7a27() {
     assert_eq!(store.get("writer").unwrap().status, AgentStatus::Shutdown);
 }
 
+/// An explicit start that drops a transport recovery's marker takes a new
+/// epoch in that write, even on a clock tie. A reconnect that carries the
+/// marker keeps the epoch.
+#[test]
+fn dropping_a_recovery_marker_advances_the_epoch_in_the_same_write_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    let mut recovered = Agent::new("resumed".to_string(), "resumed".to_string());
+    recovered.role = AgentRole::Supervisor;
+    recovered.cc_session_id = Some("transcript".to_string());
+    recovered.metadata.insert("recovered_session_end".into(), "end-1".into());
+    store.register(&recovered).unwrap();
+    let epoch = store.get("resumed").unwrap().registered_at;
+    store.register(&recovered).unwrap();
+    assert_eq!(store.get("resumed").unwrap().registered_at, epoch);
+
+    let mut explicit = store.get("resumed").unwrap();
+    explicit.metadata.remove("recovered_session_end");
+    store.register(&explicit).unwrap();
+    let resumed = store.get("resumed").unwrap();
+    assert!(resumed.registered_at > epoch, "the recovered epoch survived an explicit start");
+    assert!(!resumed.metadata.contains_key("recovered_session_end"));
+}
+
 /// A reaper lists rows and acts later: a heartbeat or a resume in between
 /// must leave the row alone.
 #[test]

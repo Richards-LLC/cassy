@@ -559,17 +559,20 @@ pub(super) fn register_session_start_identity(
 
     // A failed delete/shutdown, revive, or automatic upsert can leave an
     // active row for an ended incarnation. Its status is not a resume receipt.
-    let ended = if let Ok(prior) = store.get(&agent.id) {
-        recovered || prior.metadata.contains_key("recovered_session_end")
+    let ended = match store.get(&agent.id) {
+        Ok(prior) => (recovered || prior.metadata.contains_key("recovered_session_end")
             || supervisor_session_ended(cas_root, &prior)?
             || (prior.role != AgentRole::Supervisor
                 && prior.cc_session_id.as_deref().is_none_or(|id| id == session_id)
-                && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false))
-    } else {
-        false
+                && crate::cloud::shutdown::is_ended(cas_root, &prior).unwrap_or(false)))
+            .then_some(prior.registered_at),
+        Err(_) => None,
     };
     let mut persisted = register_with_role_reconciliation(store, &agent, configured_role)?;
-    if ended && persisted.registered_at < agent.registered_at {
+    // The registering write already took a new epoch where it dropped a
+    // recovery marker or replaced a recorded end. This covers an end only the
+    // Cloud queue knows: the epoch must move even when the clock did not.
+    if ended.is_some_and(|epoch| persisted.registered_at <= epoch) {
         let read = persisted.clone();
         persisted.registered_at = Utc::now();
         store.update_if_current(&read, &persisted)?;

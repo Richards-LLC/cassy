@@ -371,10 +371,13 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
         let mut f = TurnFixture::new(cli);
         let startup = f.queue.enqueue_urgent_with_outcome("cas-startup", "turn-worker", "You are a worker.", None,
             None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
-        // cas-08a5: the context checkpoint's urgent row carries no origin.
+        // cas-08a5: a context checkpoint's urgent row written before cas-f030 carries no origin.
         let checkpoint_text = "Cassy measured 202838 latest-call input tokens (worker limit 200000). Checkpoint task cas-27dc now: commit your work, push unless local_merge, write the current state and next steps to /artifacts/cas-27dc/HANDOFF.md, then send mcp__cas__coordination action=message target=supervisor kind=respawn task_id=cas-27dc summary=Checkpoint message=<return-contract>. End the turn.";
         let checkpoint = f.queue.enqueue_urgent("director", "turn-worker", checkpoint_text, Some("factory-1"),
             Some("Worker context checkpoint"), Some(cas_store::NotificationPriority::High), true).unwrap();
+        let checkpoint_stamped = f.queue.enqueue_urgent_with_outcome("director", "turn-worker", checkpoint_text,
+            Some("factory-1"), Some("Worker context checkpoint"), Some(cas_store::NotificationPriority::High), true,
+            Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
         // The candidate runner's result: stamped now, unstamped on rows written before.
         let ready = |task: &str| format!("Candidate ready for {task}.\nPath: /cache/cas\nVersion: 9.99.0\nRevision: abc123\nBuilt in 90s; 95s from your request.");
         let (ready, ready_old) = (ready("cas-1234"), ready("cas-5678"));
@@ -390,6 +393,7 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
                 super::super::queue_and_events::DELIVERY_WATCHDOG_NUDGE), "daemon"),
             ("startup", format!("[cas #{startup} agent-authored 0s first]\nYou are a worker."), "daemon"),
             ("checkpoint", format!("[cas #{checkpoint} director-generated 0s first] [11:03 PM ET]\n\n{checkpoint_text}"), "daemon"),
+            ("checkpoint-stamped", format!("[cas #{checkpoint_stamped} director-generated 0s first] [11:03 PM ET]\n\n{checkpoint_text}"), "director"),
             ("candidate", format!("[cas #{candidate} director-generated 0s first] [11:03 PM ET]\n\n{ready}"), "director"),
             ("candidate-old", format!("[cas #{candidate_old} director-generated 0s first] [11:03 PM ET]\n\n{ready_old}"), "daemon"),
         ];
@@ -413,7 +417,7 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
                 "startup" => Some("cas_startup"),
                 "notification" => Some("harness_notification"),
                 "watchdog" => Some("delivery_watchdog"),
-                "checkpoint" => Some("context_checkpoint"),
+                "checkpoint" | "checkpoint-stamped" => Some("context_checkpoint"),
                 "candidate" | "candidate-old" => Some("candidate_ready"),
                 _ => None,
             };

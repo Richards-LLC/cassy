@@ -64,7 +64,7 @@ pub(crate) fn worker_context_notice(
                 context_notice_buckets().lock().ok()?.remove(&context_notice_key(root, agent));
                 return None;
             }
-            (percent / 5, format!("context used: {percent}% ({input_tokens}/{window} input tokens, harness accounting). Checkpoint at 80%; do not estimate context from cumulative tokens or tool output."))
+            (percent / 5, format!("context used: {percent}% ({input_tokens}/{window} input tokens, harness accounting). Checkpoint at {threshold}%; do not estimate context from cumulative tokens or tool output."))
         }
         Some(usage) => (u64::MAX, format!("context used: unknown ({} input tokens; harness window unavailable). Do not guess a percentage.", usage.input_tokens)),
         None => (u64::MAX, "context used: unknown (harness usage unavailable). Do not guess a percentage.".into()),
@@ -100,7 +100,14 @@ pub fn worker_context_usage(
             return None;
         }
     }
-    read_context_usage_from_tail_for_cli(path, cli)
+    let mut usage = read_context_usage_from_tail_for_cli(path, cli)?;
+    // cas-f030: Claude transcripts carry no window; its statusline input
+    // reports one per session, which the checkpoint limit is a percent of.
+    if usage.model_context_window.is_none() {
+        usage.model_context_window =
+            cas_workflow::supervisor_auto_clear::harness_window(root, &agent.id);
+    }
+    Some(usage)
 }
 
 pub(super) fn context_notice_buckets() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {

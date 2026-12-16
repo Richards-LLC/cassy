@@ -228,7 +228,7 @@ async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
     let agents = crate::store::open_agent_store(&root).unwrap();
     let transcript = root.join("usage.jsonl");
     std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
-        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":INPUT_LIMIT - 200}}}))).unwrap();
+        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
     reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
     assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
@@ -462,6 +462,40 @@ fn latest_call_requests_checkpoint_then_recycles_same_task_cas_8d7a() {
     }
 }
 
+/// cas-f030: a fixed 200,000-token limit checkpointed 1M-window workers at
+/// 20%, and each restart crossed it again within the hour (23 nudges on one task).
+#[test]
+fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_cas_f030() {
+    let mut env = TestEnvGuard::temp_home();
+    let (root, worker, task) = fixture(&mut env, "claude");
+    let transcript = root.join("usage.jsonl");
+    let measure = |agent: &Agent, input: u64| {
+        std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
+            "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":input - 200}}}))).unwrap();
+        reconcile_context(&root, agent, &task, Some(&transcript)).unwrap();
+        crate::store::open_prompt_queue_store(&root).unwrap()
+            .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 100).unwrap()
+    };
+    // Claude's statusline reports the window; the limit is 80% (the default) of it.
+    crate::supervisor_auto_clear::record_harness_window(&root, &worker.id, 1_000_000);
+    assert!(measure(&worker, 799_999).is_empty());
+    let rows = measure(&worker, 800_000);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
+    assert!(rows[0].prompt.contains("(worker limit 800000; 80% of the 1000000-token model window)"), "{}", rows[0].prompt);
+
+    // The restart on the same task starts with 600,000 tokens of context.
+    let mut restarted = Agent::new_with_role("claude-session-2".into(), worker.name.clone(), AgentRole::Worker);
+    restarted.factory_session = worker.factory_session.clone();
+    restarted.metadata = worker.metadata.clone();
+    crate::store::open_agent_store(&root).unwrap().register(&restarted).unwrap();
+    crate::supervisor_auto_clear::record_harness_window(&root, &restarted.id, 1_000_000);
+    for input in [600_000, 800_000, 999_999] {
+        assert_eq!(measure(&restarted, input).len(), 1, "{input}: within the margin over its restart");
+    }
+    assert_eq!(measure(&restarted, 1_000_000).len(), 2, "grown by half the limit: checkpoint again");
+}
+
 #[test]
 fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() {
     let mut env = TestEnvGuard::temp_home();
@@ -481,7 +515,7 @@ fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() 
     agents.update(&owner).unwrap();
     let transcript = root.join("usage.jsonl");
     std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
-        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":INPUT_LIMIT - 200}}}))).unwrap();
+        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
     reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
     let config = crate::config::Config::load(&root).unwrap();
     let artifacts = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());

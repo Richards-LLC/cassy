@@ -149,6 +149,26 @@ fn registered_checkout(root: &Path, worker: &cas_types::Agent) -> PathBuf {
         .unwrap_or_else(|| root.join("worktrees").join(&worker.name))
 }
 
+fn live_workers(agents: &dyn crate::store::AgentStore) -> Result<Vec<cas_types::Agent>> {
+    Ok(agents.list(None)?.into_iter().filter(|agent| {
+        agent.role == cas_types::AgentRole::Worker
+            && agent.is_alive()
+            && agent.machine_id == Some(cas_types::Agent::get_or_generate_machine_id())
+    }).collect())
+}
+
+/// cas-23114: whether a live worker on this machine owns the checkout `repo`
+/// is in, whatever role the calling process inherited.
+pub fn worker_owned(root: &Path, repo: &Path) -> bool {
+    let owned = || -> Result<bool> {
+        let repo = repo.canonicalize()?;
+        let workers = live_workers(crate::store::open_agent_store(root)?.as_ref())?;
+        Ok(workers.iter().any(|agent| registered_checkout(root, agent).canonicalize()
+            .is_ok_and(|checkout| repo.starts_with(checkout))))
+    };
+    owned().unwrap_or(false)
+}
+
 fn record(
     root: &Path,
     repo: &Path,
@@ -158,15 +178,7 @@ fn record(
 ) -> Result<Option<String>> {
     let repo = repo.canonicalize()?;
     let agents = crate::store::open_agent_store(root)?;
-    let workers: Vec<_> = agents
-        .list(None)?
-        .into_iter()
-        .filter(|agent| {
-            agent.role == cas_types::AgentRole::Worker
-                && agent.is_alive()
-                && agent.machine_id == Some(cas_types::Agent::get_or_generate_machine_id())
-        })
-        .collect();
+    let workers = live_workers(agents.as_ref())?;
     // cas-c152: a run anywhere inside a worker's checkout (e.g. its hub-web
     // package) is that worker's; the deepest checkout wins over an enclosing one.
     let clone = |agent: &cas_types::Agent| registered_checkout(root, agent).canonicalize().ok();

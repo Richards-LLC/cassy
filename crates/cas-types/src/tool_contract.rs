@@ -25,14 +25,17 @@ pub fn always_loaded_tools(role: &str) -> &'static [&'static str] {
 }
 
 /// The worker test rule as a literal, defining [`WORKER_TEST_RULE`]. The H-03
-/// pre-tool hook enforces it by refusing every worker cargo build or test.
+/// pre-tool hook enforces it by refusing every raw worker cargo build or test;
+/// the capped `cas factory worker-check` runner it names enforces the builder
+/// cap, host-pressure admission and one run per checkout (cas-23114).
 #[macro_export]
 macro_rules! worker_test_rule {
     () => {
-        "Workers never build or run tests locally. Commit and push: branch CI builds once and runs the suite before merge; red CI comes back to you."
+        "Workers compile and test Rust only through the capped runner, at a clean commit: `cas factory worker-check --cas-root \"$CAS_ROOT\" -- -p <crate> --lib` (`--tests` when tests changed) compiles one crate; `cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p <crate> [--lib|--test <harness>] -E 'test(<module::name>)'` runs named tests. Each run waits for the builder cap and host-pressure admission, runs one at a time per checkout and records a receipt (commit, crate, filter, pass count). Raw cargo builds and tests are refused; branch CI runs the full suite before merge."
     };
 }
 
-/// The worker test rule, worded once for the H-03 refusal and the
-/// `cas integrate doctor` check of project instruction files.
+/// The worker test rule, worded once for the H-03 refusal, the cas-worker
+/// discipline reference and the `cas integrate doctor` check of project
+/// instruction files.
 pub const WORKER_TEST_RULE: &str = worker_test_rule!();

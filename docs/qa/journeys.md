@@ -912,6 +912,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 - An unsupported harness offers no choices, and a pairing without input rights sees its permission reason.
 - Busy panes and operator drafts refuse injection; uncertain outcomes never automatically replay mutations.
+- A queued command's receipt names what still holds it (an open turn, a draft, or an empty prompt not on screen) and Interrupt repeats that reason; Exit takes a queued command's place and cancels it with nothing typed; a Codex prompt cut short or wrapped in a narrow pane still reads as empty (cas-47995).
 - A destructive confirmation can be cancelled without a command frame, and Raw output keeps its existing keyboard route.
 
 ### HUB-J28 · See who holds the project crown and pass it on

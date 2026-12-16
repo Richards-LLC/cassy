@@ -2990,7 +2990,9 @@ async function interruptSupervisor(): Promise<void> {
       return;
     }
     countUsage("supervisor.control");
-    toast(`${took}Interrupted ${supervisorPhrase(machine.id, session)}.`, { thread: key });
+    // Esc does not release a queued command; say what still holds it (cas-47995).
+    const queued = supervisorCommands.get(key)?.visibleReceipts.find((receipt) => receipt.phase === "queued");
+    toast(`${took}Interrupted ${supervisorPhrase(machine.id, session)}.${queued ? ` ${queued.detail}` : ""}`, { thread: key });
   } finally {
     interruptsInFlight.delete(key);
   }

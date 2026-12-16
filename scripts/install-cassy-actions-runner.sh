@@ -2,12 +2,17 @@
 # Linux-only runner provisioning: the pinned Linux archive and GNU coreutils are required.
 # Install the pinned GitHub runner and register it in the pre-created,
 # selected-repository/selected-workflow group. Run from a trusted checkout:
-#   RUNNER_SLOT=2 SCCACHE_SOURCE="$(command -v sccache)" \
-#     sudo --preserve-env=RUNNER_TOKEN,RUNNER_SLOT,SCCACHE_SOURCE \
+#   HEAVY_SLOTS=3 RUNNER_SLOT=3 SCCACHE_SOURCE="$(command -v sccache)" \
+#     sudo --preserve-env=RUNNER_TOKEN,RUNNER_SLOT,HEAVY_SLOTS,SCCACHE_SOURCE \
 #       scripts/install-cassy-actions-runner.sh
-# Slots 3 through 8 are light lane slots: label cas-lane-light only,
-# no Rust/sccache, CPU-capped units. RUNNER_REGISTRATION=repo uses a repository
-# token and omits the organization runner group.
+# Slots 1 through HEAVY_SLOTS (default 2) are heavy cas-ci-32core slots, each
+# with its own Cargo target, sccache server and port, rendered from
+# ops/systemd/cassy-actions-runner-heavy.service.in with floor(32 / HEAVY_SLOTS)
+# Cargo jobs. The remaining slots up to 8 are light lane slots: label
+# cas-lane-light only, no Rust/sccache, CPU-capped static units.
+# RUNNER_REGISTRATION=repo uses a repository token and omits the organization
+# runner group. A slot already registered under its expected name is not
+# re-registered: the unit is re-rendered and restarted without a token.
 set -euo pipefail
 
 # Every failed script exit emits its registered check codes, including early
@@ -49,38 +54,40 @@ job_lock_state="$runner_root/job-locks"
 prune_service_source="$repo_root/ops/systemd/cassy-actions-cache-prune.service"
 prune_timer_source="$repo_root/ops/systemd/cassy-actions-cache-prune.timer"
 
-case "$runner_slot" in
-    1)
-        runner_name=soundwave-cas-ci
-        runner_dir="$runner_root/runner"
-        cargo_target_dir="$runner_root/cache/cargo-target"
-        sccache_dir="$runner_root/cache/sccache"
-        service_name=cassy-actions-runner.service
-        wrapper_source="$repo_root/ops/systemd/run-cassy-actions-runner.sh"
-        wrapper_dest="$runner_root/run-service.sh"
-        ;;
-    2)
-        runner_name=soundwave-cas-ci-2
-        runner_dir="$runner_root/runner-2"
-        cargo_target_dir="$runner_root/cache/cargo-target-2"
-        sccache_dir="$runner_root/cache/sccache-2"
-        service_name=cassy-actions-runner-2.service
-        wrapper_source="$repo_root/ops/systemd/run-cassy-actions-runner-2.sh"
-        wrapper_dest="$runner_root/run-service-2.sh"
-        ;;
-    [3-8])
-        # Never cas-ci-32core: merge-queue and release Rust jobs stay off.
-        runner_name="soundwave-cas-lane-$runner_slot"
-        runner_dir="$runner_root/runner-$runner_slot"
-        service_name="cassy-actions-runner-$runner_slot.service"
-        runner_labels=cas-lane-light,trusted-branches
-        light=true
-        ;;
-    *)
-        echo "RUNNER_SLOT must be 1 through 8; got $runner_slot" >&2
-        exit 1
-        ;;
-esac
+heavy_slots="${HEAVY_SLOTS:-2}"
+if [[ ! "$heavy_slots" =~ ^[1-8]$ ]]; then
+    echo "HEAVY_SLOTS must be 1 through 8; got $heavy_slots" >&2
+    exit 1
+fi
+if [[ ! "$runner_slot" =~ ^[1-8]$ ]]; then
+    echo "RUNNER_SLOT must be 1 through 8; got $runner_slot" >&2
+    exit 1
+fi
+if (( runner_slot <= heavy_slots )); then
+    # Slot 1 keeps its original unsuffixed names; slot N >= 2 uses -N and
+    # sccache port 4226+N. scripts/check-cassy-actions-runner-isolation.sh
+    # accepts exactly these tuples.
+    suffix="-$runner_slot"
+    [[ "$runner_slot" != 1 ]] || suffix=''
+    runner_name="soundwave-cas-ci$suffix"
+    runner_dir="$runner_root/runner$suffix"
+    cargo_target_dir="$runner_root/cache/cargo-target$suffix"
+    sccache_dir="$runner_root/cache/sccache$suffix"
+    sccache_port=$((4226 + runner_slot))
+    cargo_build_jobs=$((32 / heavy_slots))
+    service_name="cassy-actions-runner$suffix.service"
+    unit_source="$repo_root/ops/systemd/cassy-actions-runner-heavy.service.in"
+    wrapper_source="$repo_root/ops/systemd/run-cassy-actions-runner-heavy.sh"
+    wrapper_dest="$runner_root/run-service-heavy.sh"
+else
+    # Never cas-ci-32core: merge-queue and release Rust jobs stay off.
+    runner_name="soundwave-cas-lane-$runner_slot"
+    runner_dir="$runner_root/runner-$runner_slot"
+    service_name="cassy-actions-runner-$runner_slot.service"
+    unit_source="$repo_root/ops/systemd/$service_name"
+    runner_labels=cas-lane-light,trusted-branches
+    light=true
+fi
 case "$registration" in
     org) runner_url=https://github.com/Richards-LLC ;;
     repo) runner_url=https://github.com/Richards-LLC/cassy ;;
@@ -88,15 +95,38 @@ case "$registration" in
 esac
 group_args=()
 set_runner_group_args "$registration" "$runner_group" group_args
-unit_source="$repo_root/ops/systemd/$service_name"
 
 if [[ "$(id -u)" -ne 0 ]]; then
     echo "run as root (sudo --preserve-env=RUNNER_TOKEN $0)" >&2
     exit 1
 fi
-if [[ -z "${RUNNER_TOKEN:-}" ]]; then
+# A slot whose directory is already registered under its expected name is
+# re-rendered without a token. A directory registered under another name (a
+# light lane slot becoming heavy, or the reverse) is retired before config.sh,
+# which refuses an already-configured directory even with --replace.
+registered_name=''
+if [[ -f "$runner_dir/.runner" ]]; then
+    registered_name="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig"))["agentName"])' \
+        "$runner_dir/.runner")" || { echo "cannot read the registration in $runner_dir/.runner" >&2; exit 1; }
+fi
+register=true
+[[ "$registered_name" != "$runner_name" ]] || register=false
+if "$register" && [[ -z "${RUNNER_TOKEN:-}" ]]; then
     echo "RUNNER_TOKEN must contain a short-lived Richards-LLC organization or repository runner registration token" >&2
     exit 1
+fi
+if "$register" && [[ -n "$registered_name" ]]; then
+    if [[ -z "${HEAVY_SLOTS:-}" ]]; then
+        echo "$runner_dir is registered as $registered_name, not $runner_name; set HEAVY_SLOTS explicitly to convert the slot" >&2
+        exit 1
+    fi
+    if systemctl is-active --quiet "$service_name"; then
+        systemctl stop "$service_name"
+    fi
+    retired_dir="$runner_dir.retired-$(date -u +%Y%m%dT%H%M%SZ)"
+    mv -T -- "$runner_dir" "$retired_dir"
+    printf 'moved %s (registered as %s) to %s; delete that offline runner on GitHub\n' \
+        "$runner_dir" "$registered_name" "$retired_dir" >&2
 fi
 if "$light"; then
     if [[ ! -f "$unit_source" ]]; then
@@ -108,24 +138,26 @@ if "$light"; then
         exit 1
     fi
     install -d -o "$runner_user" -g "$runner_user" -m 0750 "$runner_dir"
-    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/install-cassy-actions-runner.XXXXXX")"
-    chmod 0755 "$tmp_dir"
-    trap 'gate_exit "$?" "[W-66]"; rm -rf "$tmp_dir"' EXIT
-    curl --fail --location --proto '=https' --tlsv1.2 "$runner_url_archive" -o "$tmp_dir/$runner_archive"
-    printf '%s  %s\n' "$runner_sha256" "$tmp_dir/$runner_archive" | sha256sum --check --strict
-    tar -xzf "$tmp_dir/$runner_archive" -C "$runner_dir"
-    chown -R "$runner_user:$runner_user" "$runner_dir"
-    (
-        cd "$runner_dir"
-        # Keep the token out of sudo's command/audit log; expand it only in the child.
-        sudo -u "$runner_user" --preserve-env=RUNNER_TOKEN env HOME="$runner_root" \
-            bash -c 'exec ./config.sh --unattended --replace --token "$RUNNER_TOKEN" "$@"' runner-config \
-            --url "$runner_url" \
-            --name "$runner_name" \
-            "${group_args[@]}" \
-            --labels "$runner_labels" \
-            --work _work
-    )
+    if "$register"; then
+        tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/install-cassy-actions-runner.XXXXXX")"
+        chmod 0755 "$tmp_dir"
+        trap 'gate_exit "$?" "[W-66]"; rm -rf "$tmp_dir"' EXIT
+        curl --fail --location --proto '=https' --tlsv1.2 "$runner_url_archive" -o "$tmp_dir/$runner_archive"
+        printf '%s  %s\n' "$runner_sha256" "$tmp_dir/$runner_archive" | sha256sum --check --strict
+        tar -xzf "$tmp_dir/$runner_archive" -C "$runner_dir"
+        chown -R "$runner_user:$runner_user" "$runner_dir"
+        (
+            cd "$runner_dir"
+            # Keep the token out of sudo's command/audit log; expand it only in the child.
+            sudo -u "$runner_user" --preserve-env=RUNNER_TOKEN env HOME="$runner_root" \
+                bash -c 'exec ./config.sh --unattended --replace --token "$RUNNER_TOKEN" "$@"' runner-config \
+                --url "$runner_url" \
+                --name "$runner_name" \
+                "${group_args[@]}" \
+                --labels "$runner_labels" \
+                --work _work
+        )
+    fi
     install -o root -g root -m 0644 "$unit_source" "/etc/systemd/system/$service_name"
     systemctl daemon-reload
     systemctl enable --now "$service_name"
@@ -159,10 +191,12 @@ fi
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/install-cassy-actions-runner.XXXXXX")"
 chmod 0755 "$tmp_dir"
 trap 'gate_exit "$?" "[W-66]"; rm -rf "$tmp_dir"' EXIT
-curl --fail --location --proto '=https' --tlsv1.2 "$runner_url_archive" -o "$tmp_dir/$runner_archive"
-printf '%s  %s\n' "$runner_sha256" "$tmp_dir/$runner_archive" | sha256sum --check --strict
-tar -xzf "$tmp_dir/$runner_archive" -C "$runner_dir"
-chown -R "$runner_user:$runner_user" "$runner_dir"
+if "$register"; then
+    curl --fail --location --proto '=https' --tlsv1.2 "$runner_url_archive" -o "$tmp_dir/$runner_archive"
+    printf '%s  %s\n' "$runner_sha256" "$tmp_dir/$runner_archive" | sha256sum --check --strict
+    tar -xzf "$tmp_dir/$runner_archive" -C "$runner_dir"
+    chown -R "$runner_user:$runner_user" "$runner_dir"
+fi
 
 # The host already carries the distro dependencies used by CI. Install Rust in
 # the isolated service account rather than exposing the operator's home.
@@ -188,18 +222,28 @@ else
     exit 1
 fi
 
-(
-    cd "$runner_dir"
-    sudo -u "$runner_user" env HOME="$runner_root" \
-        PATH="$runner_root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-        ./config.sh --unattended --replace \
-        --url "$runner_url" \
-        --token "$RUNNER_TOKEN" \
-        --name "$runner_name" \
-        "${group_args[@]}" \
-        --labels "$runner_labels" \
-        --work _work
-)
+if "$register"; then
+    (
+        cd "$runner_dir"
+        # Keep the token out of sudo's command/audit log; expand it only in the child.
+        sudo -u "$runner_user" --preserve-env=RUNNER_TOKEN env HOME="$runner_root" \
+            PATH="$runner_root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            bash -c 'exec ./config.sh --unattended --replace --token "$RUNNER_TOKEN" "$@"' runner-config \
+            --url "$runner_url" \
+            --name "$runner_name" \
+            "${group_args[@]}" \
+            --labels "$runner_labels" \
+            --work _work
+    )
+fi
+sed -e "s|@SLOT@|$runner_slot|g" -e "s|@HEAVY_SLOTS@|$heavy_slots|g" \
+    -e "s|@RUNNER_DIR@|$runner_dir|g" -e "s|@CARGO_TARGET_DIR@|$cargo_target_dir|g" \
+    -e "s|@SCCACHE_DIR@|$sccache_dir|g" -e "s|@SCCACHE_PORT@|$sccache_port|g" \
+    -e "s|@CARGO_BUILD_JOBS@|$cargo_build_jobs|g" "$unit_source" >"$tmp_dir/$service_name"
+if grep -q '@[A-Z_]*@' "$tmp_dir/$service_name"; then
+    echo "heavy unit template left a placeholder unrendered" >&2
+    exit 1
+fi
 
 install -o "$runner_user" -g "$runner_user" -m 0755 \
     "$wrapper_source" "$wrapper_dest"
@@ -215,8 +259,10 @@ install -o root -g root -m 0644 "$prune_service_source" \
 install -o root -g root -m 0644 "$prune_timer_source" \
     /etc/systemd/system/cassy-actions-cache-prune.timer
 # gate[W-66 watchdog]: systemd Actions runner restart (Restart=always unit)
-install -o root -g root -m 0644 "$unit_source" "/etc/systemd/system/$service_name"
+install -o root -g root -m 0644 "$tmp_dir/$service_name" "/etc/systemd/system/$service_name"
 systemctl daemon-reload
 systemctl enable --now cassy-actions-cache-prune.timer
-systemctl enable --now "$service_name"
+systemctl enable "$service_name"
+# Restart so a re-rendered unit (a new HEAVY_SLOTS job cap) takes effect.
+systemctl restart "$service_name"
 systemctl --no-pager --full status "$service_name"

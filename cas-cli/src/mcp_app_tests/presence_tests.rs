@@ -2068,7 +2068,7 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
 
     // Publication asks the same of the process. A recycled PID is not
     // published, a live harness returns through the 404 retry, and one that
-    // dies during the heartbeat is not registered again.
+    // exits during the heartbeat is not registered again, reaped or not.
     let coordinator = presence::project_coordinator(&fx.cas_root).unwrap();
     assert_eq!(
         presence::register_now(&coordinator, &fx.cas_root, &recycled, Utc::now()).state,
@@ -2083,12 +2083,21 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
     );
     assert!(fx.cloud.state().agents.contains_key(&hook.id));
     let published = fx.cloud.state().registrations.len();
-    let harness = Mutex::new(harness);
+    let harness = Arc::new(Mutex::new(harness));
+    let exiting = harness.clone();
     Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path(format!("/api/agents/{}/heartbeat", hook.id)))
         .respond_with(move |_: &Request| {
-            let mut harness = harness.lock().unwrap();
+            let mut harness = exiting.lock().unwrap();
             let _ = harness.0.kill();
+            #[cfg(target_os = "linux")]
+            for _ in 0..200 {
+                if crate::mcp::daemon::pid_is_zombie(harness.0.id()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            #[cfg(not(target_os = "linux"))]
             let _ = harness.0.wait();
             ResponseTemplate::new(404).set_body_string("agent not found")
         })
@@ -2099,7 +2108,14 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
         presence::tick(&coordinator, &fx.cas_root, &live, Utc::now()),
         presence::TickAction::Waiting
     );
+    assert_eq!(
+        presence::register_now(&coordinator, &fx.cas_root, &live, Utc::now()).state,
+        PresenceState::Failing
+    );
     assert_eq!(fx.cloud.state().registrations.len(), published);
+    #[cfg(target_os = "linux")]
+    assert!(crate::mcp::daemon::pid_is_zombie(pid));
+    let _ = harness.lock().unwrap().0.wait();
 }
 
 /// A SessionEnd for an earlier transcript can arrive after a replacement

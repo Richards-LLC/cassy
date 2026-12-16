@@ -30,7 +30,7 @@ pub(crate) use cas_runtime::process_liveness::read_pid_stat;
 pub(crate) use cas_runtime::process_liveness::read_pid_taskallinfo;
 pub use cas_runtime::process_liveness::{
     LivenessOutcome, PID_STARTTIME_KEY, PPID_STARTTIME_KEY, evaluate_liveness, pid_alive,
-    pid_matches_fingerprint, read_pid_starttime, stamp_pid_fingerprint,
+    pid_is_zombie, pid_matches_fingerprint, read_pid_starttime, stamp_pid_fingerprint,
 };
 
 use crate::cloud::{
@@ -1895,7 +1895,10 @@ impl EmbeddedDaemon {
             row.metadata
                 .get(PPID_STARTTIME_KEY)
                 .and_then(|start| start.parse::<u64>().ok())
-                .map_or_else(|| pid_alive(pid), |start| pid_matches_fingerprint(pid, start))
+                .map_or_else(
+                    || pid_alive(pid) && !pid_is_zombie(pid),
+                    |start| pid_matches_fingerprint(pid, start),
+                )
         };
         row.role == AgentRole::Supervisor
             && row.is_alive()

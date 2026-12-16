@@ -579,6 +579,101 @@ impl FactoryDaemon {
         }
     }
 
+    /// cas-c7bf: a provisioner of another build fails every spawn the same
+    /// way. Drop the queued spawns instead of failing each in turn and tell
+    /// the supervisor once. With no live worker, move this daemon onto the
+    /// installed build at once; otherwise name the reexec to run.
+    async fn recover_from_provision_build_skew(&mut self, detail: &str) {
+        let mut dropped = Vec::new();
+        for pending in std::mem::take(&mut self.pending_spawns) {
+            if !matches!(pending, PendingSpawn::Anonymous { .. } | PendingSpawn::Named { .. }) {
+                self.pending_spawns.push_back(pending);
+                continue;
+            }
+            let (description, request_id, holds_spawn_slot) = describe_pending_spawn(&pending);
+            if holds_spawn_slot {
+                self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
+            }
+            let worker = match &pending {
+                PendingSpawn::Named { name, .. } => Some(name.as_str()),
+                _ => None,
+            };
+            append_spawn_audit(
+                self.app.cas_dir(),
+                &self.session_name,
+                request_id,
+                worker,
+                "dequeue",
+                "cancelled",
+                &format!("{description}: dropped, this daemon's build differs from its provisioner"),
+            );
+            dropped.push(match request_id {
+                Some(id) => format!("{description} (request {id})"),
+                None => description,
+            });
+        }
+        let dropped = if dropped.is_empty() {
+            String::new()
+        } else {
+            format!(" Dropped {} queued spawn(s); re-issue them after the reexec: {}.", dropped.len(), dropped.join("; "))
+        };
+        let session = &self.session_name;
+        let session = if session.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+            session.clone()
+        } else {
+            format!("'{}'", session.replace('\'', r"'\''"))
+        };
+        let command = format!("cas factory reexec --session={session}");
+        let target = if self.app.worker_names().is_empty() {
+            super::super::super::reexec::installed_reexec_target()
+        } else {
+            Err(anyhow::anyhow!("{} worker(s) are live", self.app.worker_names().len()))
+        };
+        let (binary, build) = match target {
+            Ok(target) => target,
+            Err(error) => {
+                self.notify_provision_build_skew(format!(
+                    "Worker provisioning refused: {detail}. The daemon did not reexec itself ({error:#}). \
+                     Run `{command}` to move it onto the installed build.{dropped}"
+                ));
+                return;
+            }
+        };
+        self.notify_provision_build_skew(format!(
+            "Worker provisioning refused: {detail}. No worker is live, so the daemon is re-executing onto the \
+             installed build {build} at {} now; the session and its panes stay up, and a refusal follows as \
+             its own notice.{dropped}",
+            binary.display()
+        ));
+        // Returns only when the reexec refused; success replaces this image.
+        if let Err(error) = self.reexec_onto_installed_build(&binary, &build).await {
+            self.app.set_error(format!("Automatic reexec onto {build} refused: {error:#}"));
+            self.notify_provision_build_skew(format!(
+                "The automatic reexec onto build {build} refused: {error:#}. Run `{command}` once that clears."
+            ));
+        }
+    }
+
+    fn notify_provision_build_skew(&self, message: String) {
+        let cas_dir = self.app.cas_dir().to_path_buf();
+        let supervisor = self.app.supervisor_name().to_owned();
+        let session = self.session_name.clone();
+        super::super::store_worker::persist_or_defer("notify supervisor of provision build skew", move || {
+            open_prompt_queue_store(&cas_dir)?.enqueue_urgent_with_outcome(
+                "director",
+                &supervisor,
+                &message,
+                Some(session.as_str()),
+                Some("Factory build differs from its provisioner"),
+                Some(cas_store::NotificationPriority::Critical),
+                false,
+                Some(&cas_store::QueueOrigin::Daemon),
+            )?;
+            super::super::delivery::wake_daemon_after_enqueue(&cas_dir);
+            anyhow::Ok(())
+        });
+    }
+
     pub(in super::super) async fn process_pending_spawns(&mut self) {
         self.poll_worker_cleanup_jobs_at(Instant::now());
         // Step 1: Check if in-flight background spawn completed
@@ -1005,6 +1100,13 @@ impl FactoryDaemon {
                         None,
                         &e.to_string(),
                     );
+                    let detail = format!("{e:#}");
+                    if detail.contains("provision_build_mismatch") {
+                        self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
+                        let _ = self.app.sync_pane_sizes();
+                        self.recover_from_provision_build_skew(&detail).await;
+                        return;
+                    }
                 }
                 Err(e) => {
                     crate::telemetry::track(

@@ -204,6 +204,14 @@ impl FactoryDaemon {
         result
     }
 
+    /// cas-c7bf: moves this daemon onto `binary`, the installed build its
+    /// provisioner already runs. Returns only when the reexec refused or
+    /// failed; the session then keeps running unchanged.
+    pub(super) async fn reexec_onto_installed_build(&mut self, binary: &Path, build: &str) -> Result<()> {
+        let nonce = format!("provision-build-skew-{}", uuid::Uuid::new_v4());
+        self.reexec(binary, build, None, &nonce).await
+    }
+
     async fn resume_after_failed_reexec(&mut self) {
         for pane in self.app.mux.panes_mut() {
             if let Err(error) = pane.resume_recording_after_handoff().await {
@@ -214,6 +222,34 @@ impl FactoryDaemon {
             }
         }
     }
+}
+
+/// cas-c7bf: the installed `cas` and its build, when that build differs from
+/// this daemon's. After `cas update` this daemon's own path names the new
+/// install (a Linux path loses its " (deleted)" suffix). A session pin is
+/// never a reexec target. A unit test names its stand-in in
+/// `CAS_SELF_REEXEC_TEST_BINARY` and never execs the test binary itself.
+pub(super) fn installed_reexec_target() -> Result<(PathBuf, String)> {
+    let binary = if cas_runtime::in_unit_test_process() {
+        std::env::var_os("CAS_SELF_REEXEC_TEST_BINARY")
+            .map(PathBuf::from)
+            .context("no installed cas executable in this test")?
+    } else {
+        crate::factory::app::provisioning::strip_deleted_suffix(std::env::current_exe()?)
+    };
+    ensure!(
+        !binary.parent().and_then(Path::extension).is_some_and(|ext| ext == "provisioner"),
+        "this daemon runs from its session pin {}, not an installed cas",
+        binary.display()
+    );
+    ensure!(binary.is_file(), "no installed cas executable at {}", binary.display());
+    let build = crate::factory::app::provisioning::probe_build_hash_from_executable(&binary)?;
+    ensure!(
+        build != crate::factory::session::build_hash(),
+        "the installed cas at {} is this daemon's own build {build}",
+        binary.display()
+    );
+    Ok((binary, build))
 }
 
 impl Handoff {

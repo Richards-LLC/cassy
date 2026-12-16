@@ -48,8 +48,8 @@ pub fn reexec_job_blocker(
 }
 
 impl FactoryApp {
-    /// Returns the cleanup jobs this check marked failed past their deadline
-    /// (cas-c7bf): they no longer block, and the reexec reports them.
+    /// Returns the cleanup jobs marked failed past their deadline (cas-c7bf):
+    /// they no longer block, and the reexec reports them as cleared.
     pub fn ensure_reexec_jobs_idle<'a>(
         &mut self,
         mut blockers: Vec<String>,
@@ -68,15 +68,19 @@ impl FactoryApp {
             )
         }));
         let ordinary = self.worktree_cleanup_jobs.iter().map(|job| {
-            ("worktree_cleanup", job.worker.as_str(), job.occurrence.as_str(), Some(job.started))
+            ("worktree_cleanup", job.worker.as_str(), job.occurrence.as_str(), Some(job.started), !job.expired)
         });
         let crashes = crash_occurrences.into_iter().map(|(worker, occurrence)| {
-            ("crash_cleanup", worker, occurrence, None)
+            ("crash_cleanup", worker, occurrence, None, true)
         });
         let mut tracked = HashMap::new();
-        for (kind, worker, occurrence, started) in ordinary.chain(crashes) {
+        for (kind, worker, occurrence, started, blocks) in ordinary.chain(crashes) {
+            // A failed (expired) job still carries its reservation; it just
+            // no longer blocks (cas-c7bf).
             *tracked.entry(worker).or_insert(0) += 1;
-            blockers.push(reexec_job_blocker(kind, worker, occurrence, started, now));
+            if blocks {
+                blockers.push(reexec_job_blocker(kind, worker, occurrence, started, now));
+            }
         }
         // A reservation no job carries has nothing left to finish and cannot
         // be waited out. The handoff rebuilds reservations empty, so abandon
@@ -108,8 +112,7 @@ impl FactoryApp {
     }
 
     pub async fn prepare_handoff(&mut self) -> anyhow::Result<AppHandoff> {
-        // A job expired in the last moments before exec is logged; reexec
-        // already reported those it cleared.
+        // Reexec already reported the jobs it cleared.
         self.ensure_reexec_jobs_idle(Vec::new(), [])?;
         Ok(AppHandoff {
             cas_dir: self.cas_dir.clone(),

@@ -65,7 +65,8 @@ pub async fn refused_reexec_preflight_leaves_live_session_untouched() {
 // app-test #[tokio::test(flavor = "current_thread")]
 pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     use crate::factory::app::render_and_ops::epic_workers::{
-        CrashCleanupOutcome, WorkerCleanupJob, WORKER_CLEANUP_WARN_AFTER, crash_cleanup_io,
+        CrashCleanupOutcome, WorkerCleanupJob, WORKER_CLEANUP_DEADLINE, WORKER_CLEANUP_WARN_AFTER,
+        crash_cleanup_io,
     };
     use super::super::PendingSpawn;
     use super::relay_jobs::{PendingCrashCleanup, RelayOutput};
@@ -193,6 +194,31 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     daemon.app.mark_worker_crashed_in_memory("leaked-worker");
     daemon.app.prepare_handoff().await.unwrap();
     assert!(!daemon.app.crash_cleanup_pending("leaked-worker"));
+
+    // cas-c7bf: four cleanups wedged for 13 h refused every reexec. Past its
+    // deadline a job is marked failed and reported, not listed as a blocker.
+    // Its thread may still touch the worktree, so the name stays fenced.
+    let (_release_wedged, wedged) = std::sync::mpsc::channel::<()>();
+    let mut job = WorkerCleanupJob::new("wedged-worker".into(), std::thread::spawn(move || {
+        let _ = wedged.recv();
+        CrashCleanupOutcome { worktree: None }
+    }));
+    let wedged_occurrence = job.occurrence.clone();
+    job.started = Instant::now() - WORKER_CLEANUP_DEADLINE;
+    daemon.app.register_worker_cleanup(job);
+    daemon.pending_spawns.push_back(PendingSpawn::Named {
+        request_id: Some(4444), name: "queued-worker".into(), isolate: true,
+        spec: None, task_id: None,
+    });
+    let error = daemon.reexec(&candidate, "next", None, "wedged").await.unwrap_err().to_string();
+    let (blocking, cleared) = error.split_once("Marked failed:").expect(&error);
+    assert!(blocking.contains("4444") && !blocking.contains(&wedged_occurrence), "{error}");
+    assert!(cleared.contains(&wedged_occurrence), "{error}");
+    daemon.pending_spawns.clear();
+    let cleared = daemon.app.ensure_reexec_jobs_idle(Vec::new(), []).unwrap();
+    assert!(cleared.len() == 1 && cleared[0].contains(&wedged_occurrence), "{cleared:?}");
+    assert!(daemon.app.crash_cleanup_pending("wedged-worker"));
+    daemon.app.prepare_handoff().await.unwrap();
 }
 
 const EXEC_TEST: &str = "ui::factory::daemon::runtime::reexec_tests::reexec_adopts_two_panes_and_rolls_back_failed_candidate";

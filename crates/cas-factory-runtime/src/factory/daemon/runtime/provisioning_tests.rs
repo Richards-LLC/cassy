@@ -511,6 +511,52 @@ pub fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d
     ), Some(super::queue_and_events::SupervisorWakeClass::Blocker));
 }
 
+/// cas-c7bf: after `cas update` the daemon stayed on its old build, and each
+/// of 8 queued spawns failed at provision with provision_build_mismatch, one
+/// late notice apiece. The first failure now drops the rest of the queue and,
+/// with no live worker, runs the reexec onto the installed build.
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn provision_build_mismatch_with_no_live_worker_reexecs_onto_installed_build_cas_c7bf() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (dir, mut daemon) = setup();
+    // The installed build answers its build probe and refuses the handoff
+    // preflight, so the reexec stops before it could touch this process.
+    let installed = dir.path().join("cas");
+    std::fs::write(&installed, "#!/bin/sh\n\
+        [ \"$1\" = --internal-factory-build-id ] && { echo installed-build; exit 0; }\n\
+        echo \"refused $*\" >&2; exit 3\n").unwrap();
+    std::fs::set_permissions(&installed, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    env.set("CAS_SELF_REEXEC_TEST_BINARY", &installed);
+    daemon.spawn_task = Some(("first-worker".into(), None, None, None, tokio::spawn(async {
+        Err(anyhow::anyhow!("provision_build_mismatch: daemon build old-build differs from provisioner build installed-build"))
+    })));
+    for name in ["second-worker", "third-worker"] {
+        daemon.pending_spawns.push_back(PendingSpawn::Named {
+            request_id: None, name: name.into(), isolate: false, spec: None, task_id: None,
+        });
+    }
+    daemon.app.spawning_count = 3;
+    while !daemon.spawn_task.as_ref().unwrap().4.is_finished() {
+        tokio::task::yield_now().await;
+    }
+
+    daemon.process_pending_spawns().await;
+
+    assert!(daemon.pending_spawns.is_empty(), "queued spawns would fail the same way");
+    assert_eq!(daemon.app.spawning_count, 0);
+    let skew: Vec<String> = crate::store::open_prompt_queue_store(daemon.app.cas_dir()).unwrap()
+        .peek_all(20).unwrap().into_iter()
+        .filter(|row| row.summary.as_deref() == Some("Factory build differs from its provisioner"))
+        .map(|row| row.prompt)
+        .collect();
+    assert_eq!(skew.len(), 2, "the reexec announcement and its refusal: {skew:#?}");
+    assert!(skew[0].contains("installed-build") && skew[0].contains("second-worker")
+        && skew[0].contains("third-worker"), "{}", skew[0]);
+    // The reexec ran its preflight against the installed binary.
+    assert!(skew[1].contains("refused factory handoff-check"), "{}", skew[1]);
+    assert!(skew[1].contains("cas factory reexec --session=provision-test"), "{}", skew[1]);
+}
+
 /// cas-3766: a request accepted from the queue whose task-queue binding fails
 /// used to be dropped by the consumer with no terminal state and no notice
 /// (request 3368 vanished among five concurrent requests). It must end FAILED,

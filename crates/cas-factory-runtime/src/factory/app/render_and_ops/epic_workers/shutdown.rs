@@ -47,8 +47,8 @@ pub struct CrashCleanupOutcome {
 
 pub const WORKER_CLEANUP_WARN_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// cas-c7bf: longest an unfinished cleanup may hold its worker name and block
-/// reexec. Its intent stays on disk, and the next daemon image adopts it.
+/// cas-c7bf: longest an unfinished cleanup may block reexec. Its intent stays
+/// on disk, and the next daemon image adopts and retries it.
 pub const WORKER_CLEANUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 pub struct WorkerCleanupJob {
@@ -56,13 +56,16 @@ pub struct WorkerCleanupJob {
     pub occurrence: String,
     pub started: Instant,
     pub warned: bool,
+    /// cas-c7bf: unfinished past [`WORKER_CLEANUP_DEADLINE`]; marked failed
+    /// and no longer a reexec blocker.
+    pub expired: bool,
     pub handle: std::thread::JoinHandle<CrashCleanupOutcome>,
     pub recovery_path: Option<PathBuf>,
 }
 
 impl WorkerCleanupJob {
     pub fn new(worker: String, handle: std::thread::JoinHandle<CrashCleanupOutcome>) -> Self {
-        Self { worker, occurrence: uuid::Uuid::new_v4().to_string(), started: Instant::now(), warned: false, handle, recovery_path: None }
+        Self { worker, occurrence: uuid::Uuid::new_v4().to_string(), started: Instant::now(), warned: false, expired: false, handle, recovery_path: None }
     }
 }
 
@@ -747,34 +750,39 @@ impl FactoryApp {
     }
 
     /// cas-c7bf: an unfinished cleanup past [`WORKER_CLEANUP_DEADLINE`] is
-    /// marked failed. It leaves the job list and releases its worker name;
-    /// its recovery intent stays on disk for the next daemon image, and exec
-    /// or exit ends its thread. Returns one reexec blocker line per job.
+    /// marked failed once and stops blocking reexec. It keeps its worker name
+    /// while its thread may still touch the worktree (cas-58a3 H1); a late
+    /// finish is applied as usual. Reexec ends the thread and hands over no
+    /// reservations, and the next image retries the persisted intent.
+    /// Returns one line per failed job still held.
     pub fn expire_worker_cleanups_at(&mut self, now: Instant) -> Vec<String> {
-        let mut expired = Vec::new();
-        for job in std::mem::take(&mut self.worktree_cleanup_jobs) {
+        let mut failed = Vec::new();
+        let mut lines = Vec::new();
+        for job in &mut self.worktree_cleanup_jobs {
             if job.handle.is_finished()
-                || now.saturating_duration_since(job.started) < WORKER_CLEANUP_DEADLINE
+                || (!job.expired && now.saturating_duration_since(job.started) < WORKER_CLEANUP_DEADLINE)
             {
-                self.worktree_cleanup_jobs.push(job);
                 continue;
             }
             let line = crate::factory::app::handoff::reexec_job_blocker(
                 "worktree_cleanup", &job.worker, &job.occurrence, Some(job.started), now,
             );
-            tracing::warn!(blocker = %line, recovery = ?job.recovery_path,
-                "worker cleanup missed its deadline; marked failed and its name released");
-            self.release_crash_cleanup(&job.worker);
+            if !job.expired {
+                job.expired = true;
+                tracing::warn!(blocker = %line, recovery = ?job.recovery_path,
+                    "worker cleanup missed its deadline; marked failed and no longer blocks reexec");
+                failed.push(job.worker.clone());
+            }
+            lines.push(line);
+        }
+        for worker in failed {
             self.set_error(format!(
-                "Worker '{}' worktree cleanup did not finish within {} minutes and was marked failed; \
-                 the next daemon start retries it.",
-                job.worker,
+                "Worker '{worker}' worktree cleanup did not finish within {} minutes and was marked failed; \
+                 it no longer blocks reexec, and the next daemon start retries it.",
                 WORKER_CLEANUP_DEADLINE.as_secs() / 60,
             ));
-            expired.push(line);
-            // Dropping the JoinHandle detaches the thread.
         }
-        expired
+        lines
     }
 
     #[cfg(any(test, feature = "test-support"))]

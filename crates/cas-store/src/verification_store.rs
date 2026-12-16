@@ -1556,9 +1556,9 @@ pub fn retry_verification_dispatch_after_error_with_conn(
 pub fn end_held_verification_dispatch_with_conn(
     conn: &Connection, dispatch_id: &str, verifier_agent_id: &str,
     capability_id: Option<&str>, supervisor_direct: bool,
-) -> Result<Option<VerificationDispatch>> {
+) -> Result<VerificationDispatch> {
     retry_verification_dispatch_after_error_with_conn(conn, dispatch_id, verifier_agent_id, capability_id, supervisor_direct)?;
-    invalidate_drifted_dispatch(conn, &get_verification_dispatch_with_conn(conn, dispatch_id)?).map(Some)
+    invalidate_drifted_dispatch(conn, &get_verification_dispatch_with_conn(conn, dispatch_id)?)
 }
 
 fn finish_verification_dispatch_with_conn(

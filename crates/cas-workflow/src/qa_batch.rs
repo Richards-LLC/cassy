@@ -714,25 +714,46 @@ fn task_context_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, ta
     Ok((repo, target))
 }
 
+/// Why a published ledger was refused. `unavailable` means this machine lacks
+/// its metadata, owner task or bytes; any other refusal is a local copy that
+/// is revoked, changed or otherwise invalid.
+#[derive(Debug)]
+pub struct LedgerRefusal {
+    pub unavailable: bool,
+    pub problem: String,
+}
+
+impl From<LedgerRefusal> for String {
+    fn from(refusal: LedgerRefusal) -> Self {
+        refusal.problem
+    }
+}
+
 pub fn validate_ledger(
     root: &Path,
     artifact_id: &str,
     path: &Path,
-) -> Result<(cas_store::PublishedArtifact, PathBuf), String> {
-    let artifact = crate::artifacts::lookup_metadata(root, None, artifact_id)
-        .map_err(|e| e.to_string())?;
-    crate::artifacts::require_available(&artifact).map_err(|e| e.to_string())?;
+) -> Result<(cas_store::PublishedArtifact, PathBuf), LedgerRefusal> {
+    let invalid = |problem: String| LedgerRefusal { unavailable: false, problem };
+    let artifact = crate::artifacts::lookup_metadata(root, None, artifact_id).map_err(|e| LedgerRefusal {
+        unavailable: e.downcast_ref::<crate::artifacts::MetadataUnavailable>().is_some(),
+        problem: e.to_string(),
+    })?;
+    crate::artifacts::require_available(&artifact).map_err(|e| invalid(e.to_string()))?;
     if !matches!(artifact.mime.as_str(), "text/markdown" | "text/plain") {
-        return Err("published ledger must be Markdown or plain text".into());
+        return Err(invalid("published ledger must be Markdown or plain text".into()));
     }
-    let config = crate::config::Config::load(root).map_err(|e| e.to_string())?;
+    let config = crate::config::Config::load(root).map_err(|e| invalid(e.to_string()))?;
     let owner = crate::store::open_task_store(root)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| invalid(e.to_string()))?
         .get(&artifact.task_id)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| LedgerRefusal {
+            unavailable: matches!(e, cas_store::StoreError::TaskNotFound(_)),
+            problem: e.to_string(),
+        })?;
     let project = crate::cloud::resolve_canonical_id(root);
     if !Application.owns_task(&owner, root, project.as_deref()) {
-        return Err("ledger artifact owner belongs to another project".into());
+        return Err(invalid("ledger artifact owner belongs to another project".into()));
     }
     let paths = crate::config::resolved_factory_artifact_paths(
         root,
@@ -744,52 +765,60 @@ pub fn validate_ledger(
         Err(crate::artifacts::paths::PathRefusal::Missing(_)) => {
             let (resolved, path) = crate::artifacts::proof::fetch_task(
                 root, &artifact.task_id, artifact_id,
-            ).map_err(|e| e.to_string())?;
+            ).map_err(|e| LedgerRefusal { unavailable: true, problem: e.to_string() })?;
             if !crate::artifacts::proof::same_artifact(&artifact, &resolved) {
-                return Err("ledger metadata changed while resolving its bytes".into());
+                return Err(invalid("ledger metadata changed while resolving its bytes".into()));
             }
             crate::artifacts::paths::resolve_publishable_path(&path, &roots)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| invalid(e.to_string()))?
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(invalid(error.to_string())),
     };
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| invalid(e.to_string()))?
         .take(cas_types::ARTIFACT_MAX_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| invalid(e.to_string()))?;
     if bytes.len() as u64 != artifact.size_bytes
         || bytes.len() as u64 > cas_types::ARTIFACT_MAX_BYTES
         || format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256
     {
-        return Err("ledger bytes differ from the published artifact (size or SHA-256)".into());
+        return Err(invalid("ledger bytes differ from the published artifact (size or SHA-256)".into()));
     }
     if std::str::from_utf8(&bytes)
-        .map_err(|_| "ledger must be UTF-8 text")?
+        .map_err(|_| invalid("ledger must be UTF-8 text".into()))?
         .trim()
         .is_empty()
     {
-        return Err("ledger must contain nonempty text".into());
+        return Err(invalid("ledger must contain nonempty text".into()));
     }
     Ok((artifact, path))
 }
 
-/// Whether `receipt`'s published ledger still has the bytes it attested and,
-/// given `owner`, is that task's own `LEDGER.md`. A peer's receipt names a
-/// ledger validated on the machine that recorded it, so without a local copy,
-/// its recorded path, SHA-256 and size stand.
-pub fn ledger_intact(root: &Path, receipt: &QaBatchReceipt, owner: Option<&str>) -> bool {
-    let path = Path::new(&receipt.ledger_path);
-    owner.is_none_or(|task| path.ends_with(Path::new(task).join("LEDGER.md")))
-        && match validate_ledger(root, &receipt.ledger_artifact_id, path) {
-            Ok((artifact, _)) => {
-                owner.is_none_or(|task| artifact.task_id == task)
-                    && artifact.sha256 == receipt.ledger_sha256
-                    && artifact.size_bytes == receipt.ledger_size_bytes
-            }
-            Err(_) => receipt.imported,
+/// What this machine holds for a receipt's published ledger.
+pub enum ReceiptLedger {
+    /// The published ledger still has the bytes the receipt attested.
+    Intact { artifact: cas_store::PublishedArtifact, path: PathBuf },
+    /// Its metadata, owner task or bytes have not reached this machine. A
+    /// peer's receipt was validated where it was recorded, so its recorded
+    /// SHA-256 and size can stand (cas-6048).
+    Unavailable,
+    /// The local copy is revoked, changed or otherwise invalid.
+    Invalid,
+}
+
+pub fn receipt_ledger(root: &Path, receipt: &QaBatchReceipt) -> ReceiptLedger {
+    match validate_ledger(root, &receipt.ledger_artifact_id, Path::new(&receipt.ledger_path)) {
+        Ok((artifact, path))
+            if artifact.sha256 == receipt.ledger_sha256
+                && artifact.size_bytes == receipt.ledger_size_bytes =>
+        {
+            ReceiptLedger::Intact { artifact, path }
         }
+        Err(refusal) if refusal.unavailable => ReceiptLedger::Unavailable,
+        _ => ReceiptLedger::Invalid,
+    }
 }
 
 /// The operator's recorded override for this task, if any (cas-26ac). Only
@@ -1472,7 +1501,12 @@ fn walk_receipts(
             }
             // A post-review integration receipt may be later than staging. The
             // immutable task anchor, rather than that umbrella merge, binds QA.
-            (!ledger_intact(root, &receipt, None)).then_some("LEDGER_CHANGED")
+            let ledger_ok = match receipt_ledger(root, &receipt) {
+                ReceiptLedger::Intact { .. } => true,
+                ReceiptLedger::Unavailable => receipt.imported,
+                ReceiptLedger::Invalid => false,
+            };
+            (!ledger_ok).then_some("LEDGER_CHANGED")
         };
         if visit(&receipt, gap) {
             break;

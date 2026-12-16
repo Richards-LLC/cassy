@@ -237,7 +237,7 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
 const OWED_EPIC_EVIDENCE: &str = "Review incomplete: epic QA evidence is owed";
 
 fn owed_epic_evidence(
-    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, verdicts: &dyn cas_store::VerificationStore, task: &Task,
+    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task,
     dispatch: &cas_types::VerificationDispatch, review_started: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<String>, String> {
     let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str())
@@ -253,26 +253,34 @@ fn owed_epic_evidence(
     if demos.is_empty() {
         return Ok(None);
     }
-    let stopped = verdicts.get_for_task(&task.id).map_err(|e| e.to_string())?.iter().any(|prior| {
-        prior.dispatch_id.as_deref() == Some(dispatch.id.as_str())
-            && prior.status == VerificationStatus::Error
-            && prior.summary.starts_with(OWED_EPIC_EVIDENCE)
-            && prior.created_at >= review_started
-    });
-    let receipts = match crate::cloud::resolve_canonical_id(root).filter(|_| !stopped) {
+    let receipts = match crate::cloud::resolve_canonical_id(root) {
         Some(project) => cas_store::list_qa_batch_receipts(root, &project).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let covered = receipts.iter().any(|receipt| receipt.schema_version == cas_store::QA_BATCH_RECEIPT_SCHEMA
-        && receipt.staging_sha.eq_ignore_ascii_case(head)
-        && demos.iter().all(|id| receipt.task_heads.contains_key(id))
-        && chrono::DateTime::parse_from_rfc3339(receipt.imported_at.as_deref().unwrap_or(&receipt.recorded_at))
-            .is_ok_and(|at| at <= review_started)
-        && crate::qa_batch::ledger_intact(root, receipt, Some(task.id.as_str())));
+    let own_ledger = std::path::Path::new(&task.id).join("LEDGER.md");
+    let mut peer_copy_missing = false;
+    let covered = receipts.iter()
+        .filter(|receipt| receipt.schema_version == cas_store::QA_BATCH_RECEIPT_SCHEMA
+            && receipt.staging_sha.eq_ignore_ascii_case(head)
+            && demos.iter().all(|id| receipt.task_heads.contains_key(id))
+            && chrono::DateTime::parse_from_rfc3339(receipt.imported_at.as_deref().unwrap_or(&receipt.recorded_at))
+                .is_ok_and(|at| at <= review_started))
+        .any(|receipt| match crate::qa_batch::receipt_ledger(root, receipt) {
+            crate::qa_batch::ReceiptLedger::Intact { artifact, path } => artifact.task_id == task.id
+                && std::path::Path::new(&receipt.ledger_path).ends_with(&own_ledger)
+                && std::fs::metadata(&path).and_then(|meta| meta.modified())
+                    .is_ok_and(|at| chrono::DateTime::<chrono::Utc>::from(at) <= review_started),
+            crate::qa_batch::ReceiptLedger::Unavailable => {
+                peer_copy_missing = true;
+                false
+            }
+            crate::qa_batch::ReceiptLedger::Invalid => false,
+        });
     Ok((!covered).then(|| format!(
-        "{OWED_EPIC_EVIDENCE}: a fresh review must start after one batch receipt at {head} covering {} attests this epic's own unchanged {}/LEDGER.md.",
+        "{OWED_EPIC_EVIDENCE}: a fresh review must start after one batch receipt at {head} covering {} attests this epic's own unchanged {}/LEDGER.md.{}",
         demos.join(", "),
         task.id,
+        if peer_copy_missing { " A covering peer receipt's ledger is not on this machine yet; sync it before the fresh review." } else { "" },
     )))
 }
 
@@ -885,6 +893,17 @@ impl CasCore {
             ).map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))? {
                 return Ok(Self::success(receipt));
             }
+            if cas_store::get_verification_for_dispatch(&self.cas_root, &requested_dispatch_id)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+                .is_some_and(|prior| prior.status == VerificationStatus::Error && prior.summary.starts_with(OWED_EPIC_EVIDENCE))
+            {
+                let ended = cas_store::get_verification_dispatch(&self.cas_root, &requested_dispatch_id)
+                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+                return Err(Self::error(ErrorCode::INVALID_PARAMS, format!(
+                    "Supervisor-direct verification refused: dispatch {requested_dispatch_id} stopped at owed epic QA evidence and ended; its review cannot be replayed. Start a fresh review: {}",
+                    super::premerge_verification::automatic::retry_call(&self.cas_root, &ended),
+                )));
+            }
             requested_dispatch_id = cas_store::resolve_verification_dispatch_for_add(
                 &self.cas_root, &requested_dispatch_id,
             ).map_err(|_| Self::error(ErrorCode::INVALID_PARAMS,
@@ -984,7 +1003,7 @@ impl CasCore {
                 .and_then(|token| cas_store::inspect_verifier_capability(&self.cas_root, token).ok())
                 .or_else(|| bound_server_handoff.clone())
                 .map_or(proof_dispatch.requested_at, |capability| capability.bound_at.unwrap_or(capability.issued_at));
-            owed_epic_evidence(&self.cas_root, task_store.as_ref(), verification_store.as_ref(), &task, &proof_dispatch, review_started)
+            owed_epic_evidence(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch, review_started)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
         } else {
             None
@@ -1362,7 +1381,12 @@ impl CasCore {
             // A question transfers the decision to the supervisor. The child
             // authority is spent, but the dispatch, delivery and pending task
             // remain unchanged until the supervisor records the answer/verdict.
-            if verification.status == VerificationStatus::Error {
+            if verification.status == VerificationStatus::Error && evidence_hold.is_some() && is_current_dispatch {
+                cas_store::end_held_verification_dispatch_with_conn(
+                    &tx, &dispatch.id, &caller_id, verification.capability_id.as_deref(), supervisor_direct,
+                ).map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
+                task_row_changed = true;
+            } else if verification.status == VerificationStatus::Error {
                 cas_store::retry_verification_dispatch_after_error_with_conn(
                     &tx, &dispatch.id, &caller_id, verification.capability_id.as_deref(), supervisor_direct,
                 ).map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
@@ -1528,7 +1552,7 @@ impl CasCore {
             self.emit_premerge_review_handoff(&task, &current)?;
             "\nSupervisor answer recorded; verifier continuation scheduled on the same dispatch.".to_string()
         } else if let Some(owed) = evidence_hold.as_deref() {
-            format!("\n{owed} Dispatch {requested_dispatch_id} remains pending at this head; start that fresh review: retry {}.",
+            format!("\n{owed} Dispatch {requested_dispatch_id} ended at this head; once that receipt and ledger exist, start a fresh review: retry {}.",
                 super::premerge_verification::automatic::retry_call(&self.cas_root, &proof_dispatch))
         } else if verification.status == VerificationStatus::Error {
             format!("\nReview infrastructure failed; dispatch {} remains pending. Retry the original review request, or its supervisor can record a verdict on this exact dispatch.", requested_dispatch_id)

@@ -8,7 +8,8 @@
   themselves while the operator waits, propose the next useful move, look up a
   named meeting and work back from its start, and get one independent
   whole-flow review before the first close of a money or data-integrity
-  change. The ship-now rule is unchanged.
+  change. The ship-now rule is unchanged. The envelope stays about its
+  earlier size, so a hook still shows it whole; a test pins that.
 - **Open operator asks survive a supervisor restart** — Was: the successor
   saw the predecessor's operator directions only as message IDs, so an ask
   could be lost among dozens. Now: the handoff receipt and the successor's

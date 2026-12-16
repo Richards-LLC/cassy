@@ -393,8 +393,15 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         assert_eq!(cas_store::get_verification_for_dispatch(&cas_dir, &held.id).unwrap().unwrap().id, verdict.id);
         assert_ne!(store.get(&epic.id).unwrap().status, TaskStatus::Closed);
 
-        // A review minted from the intact receipt still stops when the
-        // verifier reports that it stopped at the prerequisite.
+        // As on a peer, the publisher's path is absent and this machine holds
+        // the fetched copy; it is read in place rather than fetched again.
+        let receiver_copy = format!("{}-LEDGER.md", covering.ledger_artifact_id);
+        std::fs::rename(&epic_ledger, epic_ledger.with_file_name(&receiver_copy)).unwrap();
+        assert!(matches!(crate::qa_batch::receipt_ledger(&cas_dir, &covering),
+            crate::qa_batch::ReceiptLedger::Intact { path, .. } if path.ends_with(&receiver_copy)));
+
+        // A review minted from that receipt still stops when the verifier
+        // reports that it stopped at the prerequisite.
         response = service.task(Parameters(request.clone())).await.unwrap();
         let fresh = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
             .unwrap()

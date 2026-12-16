@@ -2990,8 +2990,7 @@ async function interruptSupervisor(): Promise<void> {
       return;
     }
     countUsage("supervisor.control");
-    // The daemon reports no outcome for Esc, so this says it was sent; a queued command's
-    // hold is the last one reported before it (cas-47995).
+    // No outcome comes back for Esc: say it was sent, with the last reported hold (cas-47995).
     const queued = supervisorCommands.get(key)?.visibleReceipts.find((receipt) => receipt.phase === "queued");
     toast(`${took}Interrupt sent to ${supervisorPhrase(machine.id, session)}.${queued ? ` Last reported before it: ${queued.detail}` : ""}`, { thread: key });
   } finally {

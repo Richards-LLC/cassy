@@ -624,6 +624,7 @@ pub fn inspect_build(cas_root: &Path, config: &FactoryConfig, worker: bool) -> B
 }
 
 // gate-audit[build_guard_disabled_override]: bypass G-135 The operator disables soft capacity admission; successful spawn/build producer emits the tag after admission.
+// gate-audit[honor_override]: selector Narrows the operator bypass: a worker's capped build passes false, so it never skips host-pressure admission (cas-23114).
 // gate-audit[reclaim]: selector Controls capacity measurement cleanup, never authorizes an over-capacity build.
 // gate-audit[accepted_by]: factory_spawn_workers_in_with_name_source
 fn inspect_task(

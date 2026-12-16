@@ -3836,6 +3836,20 @@ bug_families:
     tasks: [cas-7a27]
     journeys: [FACTORY-SUPERVISE, HUB-J28]
     invariants: [HUB-J28-GOAL]
+  queued-command-narrow-prompt-hold:
+    title: A queued Finish or Exit must not wait forever behind a narrow headless Codex prompt
+    statement: A headless daemon, and one whose last dashboard has detached, lays its panes out in a 200x50 terminal instead of an 80x24 one, even when that dashboard's final resize arrives with its detach, and Codex's faint placeholder cut short (also at a space) or split in a narrow pane still reads as an empty prompt while typed or recalled lookalike text, including a recalled `│` that is not a Grok box, does not. Only the composer, the last prompt line on screen, is judged; an older prompt line above a draft does not admit a command. A queued command's receipt names what still holds it, Interrupt says only that it was sent and repeats the last reported hold, and Exit takes the place of a queued command once its own receipt is reserved, cancelling it with nothing typed.
+    found: 2026-12-14
+    tasks: [cas-47995]
+    invariants: [HUB-J27-GOAL, HUB-J18-GOAL]
+    journeys: [HUB-J27, HUB-J18]
+  queued-scroll-place-restore:
+    title: A render before a reader's queued scroll event must not put back their earlier reading place
+    statement: In a thread that is not following its tail, a scroll the view has not seen yet (scrollIntoView, find in page) is the reader's, so a render or resize that lands before its event keeps it. Only a reset to the thread's top, a re-mount, restores the remembered reading place.
+    found: 2026-12-16
+    tasks: [cas-682f]
+    invariants: [HUB-J22-GOAL, HUB-J4-GOAL]
+    journeys: [HUB-J22, HUB-J4]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

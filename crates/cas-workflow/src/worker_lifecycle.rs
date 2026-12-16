@@ -66,10 +66,7 @@ pub fn ensure_assignment(
             .find(|task| {
                 task.id != task_id
                     && !matches!(task.task_type, TaskType::Epic | TaskType::Gate)
-                    && task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|a| a == worker.name || a == worker.id)
+                    && owns(worker, task)
             })
             .map(|task| task.id),
     };
@@ -86,6 +83,20 @@ pub fn ensure_assignment(
         ));
     }
     Ok(())
+}
+
+/// Whether `task` is this worker's assignment. A start binds the worker to its
+/// task, so a bound worker owns that task alone. Assignees are display names a
+/// later worker can reuse: a name match on a task that had already ended when
+/// this worker registered belongs to an earlier worker with that name (cas-fe39).
+fn owns(worker: &Agent, task: &Task) -> bool {
+    if let Some(bound) = worker.metadata.get(TASK_BINDING) {
+        return bound == &task.id;
+    }
+    task.assignee
+        .as_deref()
+        .is_some_and(|a| a == worker.name || a == worker.id)
+        && !(task.is_terminal() && task.closed_at.unwrap_or(task.updated_at) < worker.registered_at)
 }
 
 pub fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::Result<()> {
@@ -106,14 +117,11 @@ pub fn retire_after_delivery(root: &Path, task_id: &str) -> crate::Result<()> {
         return Ok(());
     }
     let agents = crate::store::open_agent_store(root)?;
-    for worker in agents.list(None)?.into_iter().filter(|agent| {
-        agent.role == AgentRole::Worker
-            && agent.is_alive()
-            && task
-                .assignee
-                .as_deref()
-                .is_some_and(|a| a == agent.name || a == agent.id)
-    }) {
+    for worker in agents
+        .list(None)?
+        .into_iter()
+        .filter(|agent| agent.role == AgentRole::Worker && agent.is_alive() && owns(agent, &task))
+    {
         retire(root, &worker, &task)?;
     }
     Ok(())
@@ -211,12 +219,7 @@ pub fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
         let assigned: Vec<_> = tasks
             .iter()
             .filter(|task| {
-                !matches!(task.task_type, TaskType::Epic | TaskType::Gate)
-                    && (task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|a| a == worker.name || a == worker.id)
-                        || worker.metadata.get(TASK_BINDING) == Some(&task.id))
+                !matches!(task.task_type, TaskType::Epic | TaskType::Gate) && owns(&worker, task)
             })
             .collect();
         if let Some(task) = assigned.iter().find(|task| task.is_terminal()) {

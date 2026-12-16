@@ -639,12 +639,22 @@ impl FactoryApp {
         .filter(|state| {
             use crate::factory::director::SupervisorActionableState;
             match state {
-                SupervisorActionableState::IdleFactoryReadyWork { .. } => !session_progress.peer_holds_crown,
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
                 }
                 _ => true,
             }
+        })
+        // cas-2f10: beside a crown holder, idle ready work still wakes this
+        // supervisor, sent to the holder for a share.
+        .map(|state| match state {
+            crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork { tasks, .. } => {
+                crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork {
+                    tasks,
+                    crown_holder: session_progress.crown_peer.clone(),
+                }
+            }
+            other => other,
         })
     }
 

@@ -15,8 +15,9 @@ use cas_types::{Task, TaskStatus, TaskType};
 
 use crate::account_registry::RootAccountHost;
 
-/// `container` is the task's parent epic, when it has one.
-fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
+/// `container` is the task's parent epic, when it has one. The crown holder's
+/// idle-peer notice shares this test (cas-2f10).
+pub fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
     RootAccountHost.notes_await_decision(&task.notes)
         || container.is_some_and(|epic| {
             epic.status == TaskStatus::Blocked || epic.labels.iter().any(|label| label == "backlog")

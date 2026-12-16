@@ -207,8 +207,9 @@ pub struct SessionProgressRead {
     /// The operator holds the next move: an open operator ask, or the
     /// session is on operator-requested standby (cas-bff7). No stall wakes.
     pub awaiting_operator: bool,
-    /// Another supervisor holds the live crown, so the idle staffing nudge waits.
-    pub peer_holds_crown: bool,
+    /// cas-2f10: the other supervisor (`name@machine`) holding the live crown,
+    /// whom the idle staffing nudge sends this one to for a share of the work.
+    pub crown_peer: Option<String>,
     /// The idle-factory wake could not land right now: the project is held or
     /// no worker slot is free (cas-979c). Read with the delivery, never the
     /// snapshot, so it costs a machine census only when a wake is due.
@@ -233,7 +234,7 @@ pub fn session_progress_named(session: &str) -> SessionProgressRead {
         progress: Some((metadata.last_supervisor_mcp_call_at, metadata.supervisor_stall)),
         held_workers: Some(metadata.held_workers.into_iter().collect()),
         awaiting_operator: false,
-        peer_holds_crown: false,
+        crown_peer: None,
         idle_wake_blocked: false,
         assembled_epic: None,
     }
@@ -246,11 +247,13 @@ pub(super) fn stall_session_progress_named(
 ) -> SessionProgressRead {
     let mut progress = session_progress_named(session);
     if progress.progress.is_none() { return progress }
-    progress.peer_holds_crown = crate::cloud::crown::snapshot(cas_dir).is_some_and(|crown| {
-        crown.holder.expires_at > Utc::now()
-            && crate::cloud::crown::session_supervisor(cas_dir, session)
-                .is_some_and(|supervisor| crown.holder.agent_id != supervisor)
-    });
+    progress.crown_peer = crate::cloud::crown::snapshot(cas_dir)
+        .filter(|crown| {
+            crown.holder.expires_at > Utc::now()
+                && crate::cloud::crown::session_supervisor(cas_dir, session)
+                    .is_some_and(|supervisor| crown.holder.agent_id != supervisor)
+        })
+        .map(|crown| format!("{}@{}", crown.holder.name, crown.holder.machine));
     progress.assembled_epic = focused_epic
         .and_then(|epic| {
             use cas_store::TaskStore as _;

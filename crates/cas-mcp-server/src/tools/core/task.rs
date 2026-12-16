@@ -140,6 +140,25 @@ pub fn list_ready_tasks(
     Ok((staffable, pinned))
 }
 
+/// Unassigned work a worker of this project could start now (cas-2f10):
+/// [`list_ready_tasks`]'s staffable tasks that [`ProjectScope`] shows, less
+/// epics, gates and work awaiting a decision, as the idle-factory wake gates it.
+pub fn has_staffable_ready_work(cas_root: &std::path::Path) -> bool {
+    let Ok(store) = crate::store::open_task_store(cas_root) else { return false };
+    let scope = ProjectScope::current(cas_root);
+    list_ready_tasks(cas_root, store.as_ref()).is_ok_and(|(tasks, _)| {
+        tasks.iter().any(|task| {
+            task.assignee.is_none()
+                && !matches!(task.task_type, cas_types::TaskType::Epic | cas_types::TaskType::Gate)
+                && scope.shows(task)
+                && !cas_delivery::decision_wait::awaits_decision(
+                    task,
+                    store.get_parent_epic(&task.id).ok().flatten().as_ref(),
+                )
+        })
+    })
+}
+
 /// Resolve one task assignee/caller token to the registered agent it names.
 ///
 /// Task rows historically stored display names, while newer assignment paths

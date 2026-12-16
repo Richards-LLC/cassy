@@ -728,7 +728,12 @@ impl CasService {
         let live_workers = crate::factory_build_routing::live_workers(&self.inner.cas_root)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?;
         if !force_build_guard && let Some(refusal) = live_workers.refusal(&config, slots) {
-            return Err(Self::error(ErrorCode::INVALID_REQUEST, refusal));
+            // cas-2f10: name an idle own-account peer that can take the work.
+            let (root, me) = (self.inner.cas_root.clone(), self.inner.get_registered_agent_id_read_only().ok());
+            let hint = tokio::task::spawn_blocking(move || crate::cloud::peers::idle_peer_hint_for(&root, me.as_deref()))
+                .await
+                .unwrap_or_default();
+            return Err(Self::error(ErrorCode::INVALID_REQUEST, format!("{refusal}\n{hint}").trim_end().to_string()));
         }
         let mut build_guard_notice = build_guard.receipt_notice(force_build_guard);
         if build_guard.disabled || (force_build_guard && !build_guard.violations().is_empty()) {

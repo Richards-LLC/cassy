@@ -201,7 +201,7 @@ async fn cas_d58d_discovery_labels_peers_and_honours_the_project_scope() {
     assert_eq!(hidden, ["bold-bear-3"]);
     let section = tokio::task::spawn_blocking({
         let cas_root = cas_root.clone();
-        move || peers_discovery_section(&cas_root, Some("me-self"))
+        move || peers_discovery_section(&cas_root, Some("me-self")).1
     })
     .await
     .unwrap();

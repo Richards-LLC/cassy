@@ -457,7 +457,7 @@ pub mod worker_attention_tests {
             config.save(&cas_dir).unwrap();
         };
         let event = crate::factory::director::DirectorEvent::SupervisorStalled {
-            next_step: crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()] },
+            next_step: crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()], crown_holder: None },
             occurrence: chrono::Utc::now().to_rfc3339(),
             actionable_idle_secs: 600,
             operator_page_episode: None,
@@ -477,7 +477,7 @@ pub mod worker_attention_tests {
         let now = chrono::Utc::now();
         let silent = Some(now - chrono::Duration::seconds(3600));
         let wake = |tracker: &mut SupervisorStallTracker, at: i64| {
-            let idle = SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()] };
+            let idle = SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()], crown_holder: None };
             tracker.observe(Some(idle), silent, false, now + chrono::Duration::seconds(at), 600).wake.is_some()
         };
         let dropped = std::sync::atomic::AtomicBool::new(false);

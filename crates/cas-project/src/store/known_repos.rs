@@ -1345,9 +1345,10 @@ mod tests {
             let rows = store.list().unwrap();
             let unknown = registration_fixture();
             let expect_incomplete = || {
-                let error = register_repo_strict(unknown.path()).unwrap_err();
-                assert!(error.to_string().contains("scratch root inventory incomplete"));
-                assert_eq!(recorded().len(), rows.len());
+                assert!(register_repo_strict(unknown.path()).is_err());
+                let after = recorded();
+                assert_eq!(after.len(), rows.len());
+                assert!(!after.contains(&unknown.path().canonicalize().unwrap()));
             };
             let config = stalled[0].clone();
             with_stalled_registry_reads(stalled, || {

@@ -1,3 +1,17 @@
+// Included into the `cas` unit tests by the mirror of `factory::app::delivery_evidence::tests`
+// (scripts/gen-factory-app-tests.py): app tests that drive `cas` hosts.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::Utc;
+
+use crate::ui::factory::app::delivery_evidence::{
+    CiStatusRequest, DeliveryContainmentCache, LaneCiCache, ParkedFacts, combine, evidence_delivery,
+    evidence_hold, evidence_merged_close_blocked,
+};
+use crate::ui::factory::director::{DirectorData, SupervisorStallDetector};
+
 #[test]
 fn cas_f439_contained_deliveries_await_worker_close() {
     use crate::ui::factory::director::{

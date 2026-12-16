@@ -1545,7 +1545,7 @@ mod tests {
             ),
         ];
 
-        let v = Verification::rejected(
+        let mut v = Verification::rejected(
             "ver-a1b2".to_string(),
             "cas-1234".to_string(),
             "Found incomplete work".to_string(),
@@ -1555,6 +1555,17 @@ mod tests {
         assert!(v.is_rejected());
         assert_eq!(v.blocking_count(), 2);
         assert_eq!(v.warning_count(), 2);
+
+        // cas-a791: rejected rows like ver-a09b544c5a16 were stored with
+        // theoretical correctness findings still `blocking`.
+        let rated = |reach| VerificationIssue {
+            impact: Some(ReviewImpact::Correctness),
+            triage: FindingTriage { reach, repro: Some("cargo test view".into()), ..Default::default() },
+            ..VerificationIssue::new("src/view.rs".into(), "correctness".into(), "p".into())
+        };
+        v.issues.extend([FindingReach::Secondary, FindingReach::Theoretical, FindingReach::Theoretical].map(rated));
+        let blocking: Vec<_> = v.issues.iter().map(|issue| v.is_blocking_issue(issue)).collect();
+        assert_eq!(blocking, [true, false, true, false, true, false, false]);
     }
 
     #[test]

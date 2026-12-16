@@ -1,0 +1,108 @@
+[package]
+name = "cas-factory-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Factory runtime for Cassy: the factory daemon, director, supervisor commands, the factory TUI and its terminal UI components"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Upstream MCP proxy actions in the daemon and supervisor commands. `cas`
+# enables it through its own `mcp-proxy` feature.
+mcp-proxy = [
+    "dep:cmcp_core",
+    "cas-mcp/mcp-proxy",
+    "cas-runtime/mcp-proxy",
+    "cas-factory-ops/mcp-proxy",
+    "cas-workflow/mcp-proxy",
+]
+# Fixtures, test seams and the factory app tests
+# (`cfg(any(test, feature = "test-support"))`). `cas` enables it only through
+# its dev-dependency and runs the app tests through its own wrappers; never in
+# a release build.
+test-support = [
+    "dep:cas-tui-test",
+    "dep:filetime",
+    "dep:wiremock",
+    "tokio/test-util",
+    "cas-runtime/test-support",
+    "cas-project/test-support",
+    "cas-factory-ops/test-support",
+    "cas-workflow/test-support",
+    "cas-delivery/test-support",
+]
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-core = { path = "../cas-core" }
+cas-diffs = { path = "../cas-diffs" }
+cas-mcp = { path = "../cas-mcp" }
+cas-mux = { path = "../cas-mux" }
+cas-pty = { path = "../cas-pty" }
+cas-recording = { path = "../cas-recording" }
+cas-factory = { path = "../cas-factory" }
+cas-factory-protocol = { path = "../cas-factory-protocol" }
+ghostty_vt = { path = "../ghostty_vt" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-workflow = { path = "../cas-workflow" }
+cas-delivery = { path = "../cas-delivery" }
+
+anyhow.workspace = true
+thiserror.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+cmcp_core = { package = "code-mode-mcp", path = "../cas-mcp-proxy", optional = true }
+crossterm = "0.29"
+dirs = "6.0"
+flate2 = "1.0"
+fs2 = "0.4"
+futures-util = "0.3"
+hex = "0.4.3"
+libc = "0.2"
+nix = { version = "0.29", features = ["process", "signal", "user"] }
+notify-rust = "4.11"
+pulldown-cmark = "0.13"
+rand = "0.9.2"
+ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
+regex = "1.11"
+rmcp = { version = "3.10", features = ["server", "macros", "transport-io", "client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+sha2 = "0.10.9"
+subtle = "2.6"
+tempfile = "3.14"
+tiny_http = "0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+toml = "0.9"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
+ureq = { version = "2.12", features = ["json", "tls"] }
+uuid = { version = "1.11", features = ["v4"] }
+walkdir = "2.5"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+# Used only by the app tests and fixtures under `test-support`.
+cas-tui-test = { path = "../cas-tui-test", optional = true }
+filetime = { version = "0.2", optional = true }
+wiremock = { version = "0.6", optional = true }
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+cas-project = { path = "../cas-project", features = ["test-support"] }
+cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
+cas-workflow = { path = "../cas-workflow", features = ["test-support"] }
+cas-delivery = { path = "../cas-delivery", features = ["test-support"] }
+cas-tui-test = { path = "../cas-tui-test" }
+filetime = "0.2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+wiremock = "0.6"

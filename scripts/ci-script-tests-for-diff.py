@@ -102,8 +102,8 @@ PROVISIONED_INPUTS = {
         ".markdownlint-cli2.jsonc", "package.json", "package-lock.json"),
     "scripts/test-codex-cargo-admission.py": (".codex/hooks.json",),
     "scripts/test-factory-client-terminal.py": (
-        "cas-cli/src/ui/factory/client.rs", "cas-cli/src/ui/factory/session.rs",
-        "cas-cli/src/ui/factory/protocol.rs", "cas-cli/src/cli/factory/mod.rs",
+        "crates/cas-factory-runtime/src/factory/client.rs", "crates/cas-factory-runtime/src/factory/session.rs",
+        "crates/cas-delivery/src/factory_wire/*.rs", "cas-cli/src/cli/factory/mod.rs",
         "Cargo.lock", "Cargo.toml", "cas-cli/Cargo.toml"),
     "scripts/test-journey-bundles.py": ("scripts/journey-bundles.py",),
     "scripts/test-opencode-slack-policy.mjs": ("crates/cas-mux/src/opencode.rs",),
@@ -111,8 +111,8 @@ PROVISIONED_INPUTS = {
         "scripts/release.sh", "scripts/bootstrap-zig.sh", "scripts/ci_tiers/README.md",
         "scripts/ci_tiers/policy.py", "scripts/ci_tiers/requirements.txt",
         ".github/workflows/release.yml", ".github/workflows/release-prebuild.yml",
-        "Cargo.toml", "crates/*/Cargo.toml", "cas-cli/Cargo.toml", "cas-cli/build.rs", "crates/cas-factory-ops/build.rs",
-        "cas-cli/src/lib.rs", "cas-cli/src/hub/server.rs", "crates/cas-factory-ops/src/gates/mod.rs",
+        "Cargo.toml", "crates/*/Cargo.toml", "cas-cli/Cargo.toml", "cas-cli/build.rs", "crates/cas-hub/build.rs", "crates/cas-factory-ops/build.rs",
+        "cas-cli/src/lib.rs", "crates/cas-hub/src/server.rs", "crates/cas-hub/src/chunk_assets.rs", "crates/cas-factory-ops/src/gates/mod.rs",
         "cas-cli/tests/builtin_archive_portability_test.rs", "cas-cli/tests/integration/*.rs",
         "hub-web/dist/*"),
     "scripts/test-release-budget-breach.py": (

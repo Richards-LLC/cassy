@@ -449,7 +449,7 @@ fn every_post_error_code_is_documented_in_the_violet_contract() {
     // pin: the violet contract must document every PostError code the post path can return; reading the implementation is how a new code is caught undocumented.
     let sources = [
         include_str!("slack.rs"),
-        include_str!("../../../../cas-cli/src/mcp/tools/service/artifact_post.rs"),
+        include_str!("../../../cas-mcp-server/src/tools/service/artifact_post.rs"),
     ];
     let pattern = regex::Regex::new(r#"PostError::new\(\s*"([a-z_]+)""#).unwrap();
     let mut codes: Vec<&str> = sources

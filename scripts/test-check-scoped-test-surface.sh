@@ -357,6 +357,25 @@ git -C "$workspace_repo" init -q -b main
     bash "$checker" --base HEAD^ -- -p cas -p cas-runtime --lib >/dev/null
     printf 'ok   cross-crate rename requires proof for both packages\n'
 
+    # A cas-hooks handler change owes cas-cli's hook_schema contract too.
+    mkdir -p crates/cas-hooks/src cas-cli/tests
+    printf '[package]\nname = "cas-hooks"\nversion = "0.1.0"\n' >crates/cas-hooks/Cargo.toml
+    printf '#[test] fn handler_unit() {}\n' >crates/cas-hooks/src/lib.rs
+    printf '#[test] fn schema_contract() {}\n' >cas-cli/tests/hook_schema.rs
+    git add crates/cas-hooks cas-cli/tests
+    git commit -qm 'add hook crate and its schema contract'
+    printf '// handler changed\n' >>crates/cas-hooks/src/lib.rs
+    git commit -qam 'change a hook handler'
+    hook_targets="$(bash "$checker" --resolve-targets --base HEAD^ --)"
+    [[ "$hook_targets" == 'SCOPED_PROOF_TARGET_ARGS: -p cas-hooks -p cas --lib --test hook_schema' ]]
+    if hook_proof="$(bash "$checker" --base HEAD^ -- -p cas-hooks --lib 2>&1)"; then
+        echo 'FAIL hook crate proof omitted the hook_schema contract' >&2
+        exit 1
+    fi
+    grep -qF "missing package 'cas'" <<<"$hook_proof"
+    bash "$checker" --base HEAD^ -- -p cas-hooks -p cas --lib --test hook_schema >/dev/null
+    printf 'ok   a hook crate change requires the cas-cli hook schema contract\n'
+
     for package in cas-types cas-core; do
         mkdir -p "crates/$package/src"
         printf '[package]\nname = "%s"\nversion = "0.1.0"\n' "$package" >"crates/$package/Cargo.toml"

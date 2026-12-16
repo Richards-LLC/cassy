@@ -293,7 +293,7 @@ async fn wrapping_open_store_would_reenqueue_on_pull_apply() {
 // pin: Structural backstop enumerates pull opener call sites beyond the exercised database fixtures, preventing outbound sync echoes.
 fn pull_apply_sites_use_local_openers() {
     let cloud_rs = production_source_root().join("cli/cloud.rs");
-    let daemon_rs = production_source_root().join("mcp/daemon.rs");
+    let daemon_rs = cas::test_paths::workspace_root().join("crates/cas-mcp-server/src/daemon.rs");
     let cloud = fs::read_to_string(&cloud_rs).expect("read cloud.rs");
     let daemon = fs::read_to_string(&daemon_rs).expect("read daemon.rs");
 

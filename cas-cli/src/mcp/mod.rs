@@ -1,81 +1,42 @@
-//! MCP Server for Cassy
+//! The MCP server from `cas_mcp_server`, bound to this application.
 //!
-//! Comprehensive MCP (Model Context Protocol) server exposing all Cassy functionality.
-//!
-//! # Features
-//!
-//! - **55 Tools**: Memory, tasks, rules, skills, search, and system operations
-//! - **9 Prompts**: Reusable prompt templates for common workflows
-//! - **Resources**: Read-only access to all Cassy data via cas:// URIs
-//! - **Embedded Daemon**: Background maintenance during idle periods
-//!
-//! # Usage
-//!
-//! Run the MCP server:
-//! ```bash
-//! cas serve
-//! ```
-//!
-//! Configure in Claude Code settings.json:
-//! ```json
-//! {
-//!   "mcpServers": {
-//!     "cas": {
-//!       "command": "cas",
-//!       "args": ["serve"]
-//!     }
-//!   }
-//! }
-//! ```
-//!
-//! # Embedded Daemon
-//!
-//! The MCP server includes an embedded daemon that runs maintenance tasks
-//! during idle periods:
-//!
-//! - **Embedding Generation**: Runs every 2 minutes
-//! - **Full Maintenance**: Runs every 30 minutes when idle for 1+ minute
-//!   - Process pending observations
-//!   - Apply memory decay
-//!   - Generate embeddings for new entries
-//!
-//! Use `cas_maintenance_status` to check daemon state and
-//! `cas_maintenance_run` to trigger immediate maintenance.
+//! [`host`] installs the application host the server's hook, fleet and
+//! factory-daemon calls reach when this library loads. The reverse adapters
+//! that need the factory UI, hub or CLI stay here.
 
-pub(crate) mod daemon;
+pub use cas_mcp_server::*;
+
 mod daemon_hooks;
-mod host;
+// Shadows `cas_mcp_server::host`, so `cas::mcp::host` does not resolve
+// outside this crate.
+pub(crate) mod host;
+#[cfg(test)]
 mod peer_mailbox;
-mod preflight_hooks;
+#[cfg(test)]
 mod server;
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-pub(crate) use server::memory::configure_allocator as configure_serve_allocator;
-pub mod socket;
-pub mod tools;
 
-pub use server::CasCore;
-pub(crate) use server::AgentIdentitySource;
-pub(crate) use server::{QA_SANDBOX_ENV, enforce_qa_sandbox, qa_sandbox};
-pub(crate) use server::serving_state;
-#[cfg(feature = "mcp-proxy")]
-pub use server::{
-    ProxySnapshotCache, ProxySnapshotFailure, ProxySnapshotReadError, ProxySnapshotReadErrorKind,
-    ProxySnapshotState, proxy_config_fingerprint, read_proxy_catalog_cache,
-    read_proxy_health_cache, read_proxy_snapshot_cache, write_empty_proxy_snapshot_cache,
-    write_proxy_catalog_cache, write_proxy_health_cache, write_proxy_snapshot_cache,
-    write_proxy_snapshot_cache_for_config, write_unavailable_proxy_snapshot_cache,
-};
-/// cas-e753: the factory daemon connects its own Violet-only proxy engine.
-#[cfg(feature = "mcp-proxy")]
-pub(crate) use server::{install_proxy_policy, load_proxy_config_for_process, worker_proxy_policy};
-pub use tools::CasService;
+pub use host::ensure_mcp_host_installed;
+
+/// The server's tools, with the factory bindings this application provides.
+pub mod tools {
+    pub use cas_mcp_server::tools::*;
+
+    /// The core tools, with the native factory workflow bindings.
+    pub mod core {
+        pub use cas_mcp_server::tools::core::*;
+
+        pub(crate) mod workflow_bindings;
+    }
+}
 
 /// Run the MCP server using Cassy's host integrations.
 pub async fn run_server() -> anyhow::Result<()> {
-    server::run_server(host::SERVER_HOOKS).await
+    ensure_mcp_host_installed();
+    cas_mcp_server::run_server(host::SERVER_HOOKS).await
 }
 
 #[cfg(unix)]
 pub(crate) async fn run_backend(fd: i32, standby: bool) -> anyhow::Result<()> {
-    server::run_backend(fd, standby, host::SERVER_HOOKS).await
+    ensure_mcp_host_installed();
+    cas_mcp_server::run_backend(fd, standby, host::SERVER_HOOKS).await
 }

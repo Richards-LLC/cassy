@@ -82,7 +82,7 @@ class Selection(unittest.TestCase):
             'test-cas-image-generate.sh': 'cas-cli/src/builtins/skills/cas-image-generate/scripts/generate-image.sh',
             'test-check-changelog-lint.sh': '.markdownlint-cli2.jsonc',
             'test-codex-cargo-admission.py': '.codex/hooks.json',
-            'test-factory-client-terminal.py': 'cas-cli/src/ui/factory/client.rs',
+            'test-factory-client-terminal.py': 'crates/cas-factory-runtime/src/factory/client.rs',
             'test-journey-bundles.py': 'scripts/journey-bundles.py',
             'test-opencode-slack-policy.mjs': 'crates/cas-mux/src/opencode.rs',
             'test-release-budget-breach.py': 'scripts/release-metrics.py',

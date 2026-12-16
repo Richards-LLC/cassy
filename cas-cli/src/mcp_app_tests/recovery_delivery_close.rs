@@ -1,0 +1,405 @@
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/recovery_delivery_tests.rs` that need the `cas` application.
+
+use cas_types::TaskStatus;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::ErrorCode;
+
+use crate::mcp::CasCore;
+use crate::mcp_app_tests::recovery_delivery::{
+    BRANCH, TASK, WORKER, commit_file, fixture, git, parked_for,
+};
+use crate::store::open_task_store;
+use crate::test_env_guard::TestEnvGuard;
+
+/// cas-bc25, replaying cas-afd2 on Nov 12: CI named two failing tests, the
+/// first repair brief named only those, and a third test of their class failed
+/// next. With the failing tests recorded as data, a decline needs the class.
+#[tokio::test]
+async fn request_changes_accepts_missing_class_audit_cas_09b9() {
+    use std::io::Write;
+    use crate::mcp::host::task_tests::poll_ci_failure_count;
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env);
+    let repo = f.dir.path();
+    let root = repo.join(".cas");
+    let tasks = open_task_store(&root).unwrap();
+    let mut task = tasks.get(TASK).unwrap();
+    // Lane attribution applies to train deliveries too, not just PRs to main.
+    git(repo, &["branch", "epic/class-audit", "main"]);
+    task.deliverables.work_target.as_mut().unwrap().target_branch = "epic/class-audit".into();
+    task.deliverables.parked_branch = Some(BRANCH.into());
+    task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+        work_target: task.deliverables.work_target.clone().unwrap(),
+        assignee: WORKER.into(),
+        branch: BRANCH.into(),
+        base_sha: git(repo, &["rev-parse", "main"]),
+    });
+    task.deliverables.factory_branch_anchor = Some(f.final_tip.clone());
+    task.status = TaskStatus::AwaitingMerge;
+    tasks.update(&task).unwrap();
+    // Replay the real CI watcher against a disposable GitHub transport. Logs
+    // include test failures, but only structured, head-bound caused receipts
+    // may create the class-audit fact (cas-0eb4).
+    git(repo, &["remote", "add", "origin", "https://github.com/example/class-audit.git"]);
+    let gh = root.join("gh");
+    let runs = serde_json::json!({"workflow_runs":[{
+        "id":91,"name":"CI","event":"push","head_branch":BRANCH,
+        "head_sha":f.final_tip,"html_url":"https://example.invalid/run/91",
+        "status":"completed","conclusion":"failure"
+    }]});
+    for (name, value) in [
+        ("runs.json", runs),
+        ("branch.json", serde_json::json!({"commit":{"sha":f.final_tip}})),
+        ("artifacts.json", serde_json::json!({"artifacts":[{
+            "id":901,"name":"lane-impact-91-shard-1","size_in_bytes":4096,"expired":false
+        }]})),
+    ] { std::fs::write(root.join(name), serde_json::to_vec(&value).unwrap()).unwrap(); }
+    let script = format!(r#"#!/bin/sh
+case "$*" in
+  'repo view example/class-audit '*) printf '%s' '{{"nameWithOwner":"example/class-audit"}}' ;;
+  *'/actions/runs/91/artifacts'*) cat '{root}/artifacts.json' ;;
+  *'/actions/artifacts/'*'/zip'*) cat '{root}/receipt.zip' ;;
+  *'/actions/runs/91/jobs'*) printf '%s' '{{"jobs":[{{"name":"Scoped Validation — impact tests 1/1","conclusion":"failure"}}]}}' ;;
+  *'/branches/'*) cat '{root}/branch.json' ;;
+  *'/actions/runs'*) cat '{root}/runs.json' ;;
+  'api graphql '*'pr0: pullRequests'*) printf '%s' '{{"data":{{"repository":{{"pr0":{{"nodes":[]}}}}}}}}' ;;
+  'api graphql '*) printf '%s' '{{"data":{{"repository":{{"pullRequests":{{"nodes":[]}}}}}}}}' ;;
+  'run view 91 '*) printf 'test log_only::decoy ... FAILED\nLane impact: caused by this delivery: log_only::decoy\n' ;;
+  *) printf 'Unexpected gh request: %s\n' "$*" >&2; exit 97 ;;
+esac
+"#, root=root.display());
+    crate::test_paths::warm_stub(&gh, &script);
+    env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+    // Consume the producer's output so this seam cannot invent a lane schema.
+    let producer = root.join("ci-test-impact.py");
+    std::fs::write(&producer, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci-test-impact.py"))).unwrap();
+    std::fs::write(root.join("ci_download.py"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_download.py"))).unwrap();
+    std::fs::write(root.join("ci_rust_inputs.py"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_rust_inputs.py"))).unwrap();
+    let lane_path = root.join("lane.json");
+    let output = crate::bounded_process::Command::new("python3")
+        .arg(producer)
+        .args(["lane", "--phase", "plan", "--base-sha", &f.predecessor, "--out"])
+        .arg(&lane_path)
+        .current_dir(&f.worker_path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "lane plan: {}", String::from_utf8_lossy(&output.stderr));
+    let lane: serde_json::Value = serde_json::from_slice(&std::fs::read(lane_path).unwrap()).unwrap();
+    assert_eq!(lane["plan"]["head"], f.final_tip);
+    let write_receipt = |head: &str, caused: bool, artifact_id: u64| {
+        std::fs::write(root.join("artifacts.json"), serde_json::to_vec(&serde_json::json!({"artifacts":[{
+            "id":artifact_id,"name":"lane-impact-91-shard-1","size_in_bytes":4096,"expired":false
+        }]})).unwrap()).unwrap();
+        let file = std::fs::File::create(root.join("receipt.zip")).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let mut lane = lane.clone();
+        if head != f.final_tip {
+            lane["plan"]["head"] = head.into();
+        }
+        for (name, data) in [
+            ("lane.json", lane),
+            ("shard-attribution.json", serde_json::json!({
+                "base":"base","status":if caused {"caused"} else {"inherited"},
+                "caused":if caused {serde_json::json!([
+                    {"binary":"cas","test":"ui::list::sorts"},
+                    {"binary":"cas","test":"ui::list::filters"}
+                ])} else {serde_json::json!([])},
+                "inherited":[{"binary":"cas","test":"inherited::decoy"}]
+            })),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(&serde_json::to_vec(&data).unwrap()).unwrap();
+        }
+        zip.finish().unwrap();
+    };
+    let failure_count = || poll_ci_failure_count(&root, repo, "class-audit-session", BRANCH);
+    // Inherited-only receipts and stale-head receipts do not trigger, even
+    // when log text appears to attribute a named failure to this delivery.
+    for (head, caused, artifact_id) in [(f.final_tip.as_str(), false, 901), (f.predecessor.as_str(), true, 902)] {
+        write_receipt(head, caused, artifact_id);
+        assert_eq!(failure_count(), 1);
+        assert!(tasks.get_execution_state(TASK).unwrap().is_none_or(|state|
+            state.get("failing_tests").is_none()));
+    }
+    write_receipt(&f.final_tip, true, 903);
+    assert_eq!(failure_count(), 1);
+    assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap_or_default()["failing_tests"],
+        serde_json::json!(["ui::list::sorts", "ui::list::filters"]));
+    // The merge-queue producer uses this same sink. Its distinct name and a
+    // repeated lane name must survive another lane poll without duplicates.
+    crate::mcp::tools::core::task::repair_class::record_failing_tests(&root, TASK,
+        &["ui::grid::renders".into(), "ui::list::sorts".into()]);
+    let expected = serde_json::json!(["ui::list::sorts", "ui::list::filters", "ui::grid::renders"]);
+    assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], expected);
+    assert_eq!(failure_count(), 1);
+    assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], expected);
+    let supervisor = CasCore::with_daemon(root.clone(), None, None);
+    supervisor.set_agent_id_for_testing("supervisor-session".into());
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let request = |class: Option<&str>| {
+        Parameters(crate::mcp::tools::TaskRequestChangesRequest {
+            id: TASK.into(),
+            reason: "Keep the commits; fix the failing tests".into(),
+            class_audit: class.map(String::from),
+        })
+    };
+    for class in [
+        None,
+        Some("not a filter"),
+        Some("test(gates::)"),
+        Some("test(ui::list::)"),
+        Some("test(=ui::list::sorts) | test(=ui::list::filters)"),
+        Some("test(ui::list::) & test(sorts)"),
+    ] {
+        let mut parked = tasks.get(TASK).unwrap();
+        parked.status = TaskStatus::AwaitingMerge;
+        tasks.update(&parked).unwrap();
+        supervisor.cas_task_request_changes(request(class)).await.unwrap();
+        assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Open);
+        assert!(tasks.get_execution_state(TASK).unwrap().unwrap().get("class_audit").is_none());
+    }
+    // cas-adca: decode the structural field and enter the real spawn handler,
+    // rather than calling the class helper with an already-recorded answer.
+    // This store-level recovery fixture needs the peer outbox used by spawn routing.
+    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    for sql in crate::migration::MIGRATIONS.iter().find(|m| m.id == 268).unwrap().up {
+        conn.execute_batch(sql).unwrap();
+    }
+    env.remove("CAS_FACTORY_SESSION");
+    let mut repair = tasks.get(TASK).unwrap();
+    repair.status = TaskStatus::Open;
+    repair.assignee = None;
+    tasks.update(&repair).unwrap();
+    let service = crate::mcp::CasService::new(
+        supervisor.clone(),
+        #[cfg(feature = "mcp-proxy")]
+        None,
+    );
+    let spawn = |class: Option<&str>| serde_json::from_value(serde_json::json!({
+        "action": "spawn_workers", "count": 1, "cli": "claude", "force": true,
+        "task_id": TASK, "spawn_brief": "Repair the recorded failure class.",
+        "class_audit": class,
+    })).unwrap();
+    let queue = crate::store::open_spawn_queue_store(&root).unwrap();
+    let refused = service.factory(Parameters(spawn(None))).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::INVALID_PARAMS);
+    assert_eq!(queue.pending_count().unwrap(), 0);
+    assert!(tasks.get_execution_state(TASK).unwrap().unwrap().get("class_audit").is_none());
+    let accepted = service.factory(Parameters(spawn(Some("  test(ui::list::) | test(ui::grid::)  "))))
+        .await.unwrap();
+    assert_ne!(accepted.is_error, Some(true));
+    let queued = queue.peek(10).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].task_id.as_deref(), Some(TASK));
+    assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["class_audit"],
+        "test(ui::list::) | test(ui::grid::)");
+    repair.status = TaskStatus::AwaitingMerge;
+    tasks.update(&repair).unwrap();
+    supervisor.cas_task_request_changes(request(Some("test(ui::list::) | test(ui::grid::)"))).await.unwrap();
+    assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Open);
+    let state = tasks.get_execution_state(TASK).unwrap().unwrap();
+    assert_eq!(state["class_audit"], "test(ui::list::) | test(ui::grid::)");
+    // A repeat decline that omits the class keeps the stored one: the park obligation survives.
+    let mut parked = tasks.get(TASK).unwrap();
+    parked.status = TaskStatus::AwaitingMerge;
+    tasks.update(&parked).unwrap();
+    supervisor.cas_task_request_changes(request(None)).await.unwrap();
+    let state = tasks.get_execution_state(TASK).unwrap().unwrap();
+    assert_eq!(state["class_audit"], "test(ui::list::) | test(ui::grid::)");
+    // Cap the combined identities, after deduplication, preserving earlier
+    // producer names when more than twenty distinct failures are reported.
+    let mut overflow = vec!["ui::list::sorts".to_string()];
+    overflow.extend((0..21).map(|index| format!("ui::grid::case_{index}")));
+    crate::mcp::tools::core::task::repair_class::record_failing_tests(&root, TASK, &overflow);
+    let mut expected = vec!["ui::list::sorts".to_string(), "ui::list::filters".into(), "ui::grid::renders".into()];
+    expected.extend((0..17).map(|index| format!("ui::grid::case_{index}")));
+    assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], serde_json::json!(expected));
+}
+
+/// GH #2193: a real close owns its process until post-park publication and
+/// the late outcome writer finish. Shutdown/recycle must preserve that owner.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parked_close_survives_worker_shutdown_cas_d893() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::time::Duration;
+    use crate::mcp::CasService;
+    const NAME: &str = "mcp_app_tests::recovery_delivery_close::parked_close_survives_worker_shutdown_cas_d893";
+    if let Some(root) = std::env::var_os("CAS_D893_CHILD") {
+        let fail_sync = std::env::var_os("CAS_D893_FAIL_SYNC").is_some();
+        let inline = std::env::var_os("CAS_D893_INLINE").is_some();
+        let _env = TestEnvGuard::new();
+        let root = std::path::PathBuf::from(root);
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing("recovery-session".into());
+        let hook_root = root.clone();
+        crate::mcp::tools::core::task::lifecycle::close_ops::lifecycle_race_hook::after_park(TASK, move || {
+            let mut control = UnixStream::connect(hook_root.join("close.sock")).unwrap();
+            control.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            control.write_all(b"P").unwrap();
+            control.read_exact(&mut [0]).unwrap();
+            if fail_sync {
+                // The real peer publisher now sees a missing host binding.
+                // This occurs after the durable park, beyond close preflight.
+                let agents = crate::store::open_agent_store(&hook_root).unwrap();
+                let mut worker = agents.get("recovery-session").unwrap();
+                worker.metadata.insert("train_owner".into(), "missing-owner".into());
+                agents.register(&worker).unwrap();
+            }
+        });
+        let tip = git(root.parent().unwrap(), &["rev-parse", BRANCH]);
+        let handler = core.clone();
+        let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
+        let args = serde_json::json!({"action":"close", "id":TASK});
+        service.call_with_deadline_and_grace("task", args.as_object(), Duration::from_secs(45),
+            if inline { Duration::from_secs(45) } else { Duration::ZERO },
+            async move { handler.cas_task_close(Parameters(crate::mcp::tools::TaskCloseRequest {
+                no_delivery: None, id: TASK.into(), reason: Some("Recovered final pushed tip".into()),
+                commit_receipt: Some(tip), supervisor_override: None, stranded_branch_override: None,
+                search_manifest: None,
+            })).await }).await.unwrap();
+        let mut outcome = UnixStream::connect(root.join("close.sock")).unwrap();
+        outcome.write_all(b"A").unwrap();
+        service.tool_work.wait_idle().await;
+        outcome.write_all(b"D").unwrap();
+        // The supervisor kills the same process only after its outcome is safe.
+        std::future::pending::<()>().await;
+        return;
+    }
+    let mut env = TestEnvGuard::temp_home();
+    for (fail_sync, inline) in [(false, false), (true, false), (true, true)] {
+        let f = fixture(&mut env);
+        let root = f.dir.path().join(".cas");
+        let listener = UnixListener::bind(root.join("close.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        use crate::mcp::host::task_tests::{WorkerShutdown, close_worker};
+        let mut app = close_worker(root.clone());
+        let mut child_env = vec![("CAS_D893_CHILD".into(), root.to_string_lossy().into_owned()),
+            ("CAS_ROOT".into(), root.to_string_lossy().into_owned())];
+        if fail_sync { child_env.push(("CAS_D893_FAIL_SYNC".into(), "1".into())); }
+        if inline { child_env.push(("CAS_D893_INLINE".into(), "1".into())); }
+        let pty = cas_mux::Pty::spawn(WORKER, cas_mux::PtyConfig {
+            command: std::env::current_exe().unwrap().to_string_lossy().into_owned(),
+            args: vec![NAME.into(), "--exact".into(), "--nocapture".into()],
+            cwd: Some(f.worker_path.clone()), env: child_env, env_remove: vec![], rows: 24, cols: 80,
+        }).unwrap();
+        let pid = pty.process_group_id().unwrap();
+        app.adopt_worker_pane_for_test(cas_mux::Pane::with_pty(WORKER, cas_mux::PaneKind::Worker,
+            pty, 24, 80, cas_mux::SupervisorCli::Codex).unwrap());
+        let accept = || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        // macOS inherits the listener's O_NONBLOCK; the read
+                        // timeout only bounds a blocking stream.
+                        stream.set_nonblocking(false).unwrap();
+                        stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+                        return stream;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline, "child handshake timed out");
+                        std::thread::park_timeout(Duration::from_millis(10));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        };
+        let mut parked = accept();
+        parked.read_exact(&mut [0]).unwrap();
+        assert_eq!(open_task_store(&root).unwrap().get(TASK).unwrap().status, TaskStatus::AwaitingMerge);
+        let answered = || {
+            let mut stream = accept();
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            assert_eq!(&byte, b"A");
+            stream
+        };
+        // The inline row stops before a late journal exists, proving that
+        // shutdown admission cannot race the handler's first durable park.
+        let outcome = if inline { None } else { Some(answered()) };
+        let stop = app.shutdown_worker(WORKER, false).await;
+        if stop.is_ok() {
+            crate::mcp::tools::service::close_continuation::recover(&root);
+            panic!("shutdown discarded a live close: {}", open_task_store(&root).unwrap().get(TASK).unwrap().notes);
+        }
+        assert!(stop.unwrap_err().to_string().contains("code=worker_close_pending"));
+        assert!(app.shutdown_worker(WORKER, true).await.unwrap_err().to_string().contains("code=worker_close_pending"));
+        assert!(app.shutdown_worker_for_recycle(WORKER).await.unwrap_err().to_string().contains("code=worker_close_pending"));
+        assert_eq!(unsafe { libc::kill(pid as i32, 0) }, 0);
+        parked.write_all(b"R").unwrap();
+        let mut outcome = outcome.unwrap_or_else(answered);
+        let mut byte = [0];
+        outcome.read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"D");
+        app.shutdown_worker(WORKER, true).await.unwrap();
+        // Recovery can replay safely, without another close or duplicate notes.
+        for _ in 0..2 { crate::mcp::tools::service::close_continuation::recover(&root); }
+        let task = open_task_store(&root).unwrap().get(TASK).unwrap();
+        assert_eq!(task.status, TaskStatus::AwaitingMerge);
+        assert_eq!(task.notes.matches("CLOSE_OUTCOME:").count(), 1, "{}", task.notes);
+        assert!(!task.notes.contains("code=continuation_lost"), "{}", task.notes);
+        if fail_sync {
+            assert!(task.notes.contains("code=park_publication_failed"), "{}", task.notes);
+            let journals = std::fs::read_dir(root.join("close-continuations")).unwrap()
+                .map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|s| s == "json"))
+                .collect::<Vec<_>>();
+            assert_eq!(journals.len(), 1);
+            let journal: serde_json::Value = serde_json::from_slice(&std::fs::read(&journals[0]).unwrap()).unwrap();
+            assert_eq!(journal["retry_peer_park"], true);
+            assert_eq!(journal["failed"], true);
+            let queue = crate::store::open_supervisor_queue_store(&root).unwrap();
+            let notices = queue.list_pending("supervisor-session").unwrap();
+            assert_eq!(notices.iter().filter(|n| serde_json::from_str::<serde_json::Value>(&n.payload).unwrap()["context"]["code"] == "close_continuation_failed").count(), 1);
+            // A later delivery never inherits this old publication promise.
+            let mut next = task.clone();
+            next.status = TaskStatus::InProgress;
+            next.deliverables.delivery_cycle += 1;
+            open_task_store(&root).unwrap().update(&next).unwrap();
+            for _ in 0..2 { crate::mcp::tools::service::close_continuation::recover(&root); }
+            let next = open_task_store(&root).unwrap().get(TASK).unwrap();
+            assert_eq!(next.status, TaskStatus::InProgress);
+            assert_eq!(next.notes.matches("CLOSE_RECOVERY_OUTCOME:").count(), 1);
+            assert!(next.notes.contains("code=park_publication_superseded"));
+            assert!(!journals[0].exists());
+        } else {
+            let notices = crate::store::open_supervisor_queue_store(&root).unwrap()
+                .list_pending("supervisor-session").unwrap();
+            assert!(!notices.iter().any(|n| serde_json::from_str::<serde_json::Value>(&n.payload).unwrap()["context"]["code"] == "close_continuation_failed"));
+        }
+    }
+}
+
+/// cas-30c2 (pulse-card, Dec 8): a fix sat green for 37 minutes with no merge
+/// attempt. A parked tip whose lane CI has been green for over five minutes and
+/// has no merge attempt wakes the supervisor once. cas-30c2-improvements: the
+/// published tip counts even when the anchor never followed it, as when the
+/// follower refuses a push that names another task.
+#[tokio::test]
+async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30c2() {
+    let mut env = TestEnvGuard::temp_home();
+    let (f, _supervisor, tasks) = parked_for(&mut env, "main").await;
+    let repo = f.dir.path();
+    let root = repo.join(".cas");
+    let sweep = |tip: &str, green_for_minutes: i64| {
+        let run = serde_json::json!({
+            "id": 1, "name": "CI", "head_branch": BRANCH, "head_sha": tip,
+            "html_url": "https://github.test/runs/1", "status": "completed",
+            "conclusion": "success", "event": "push",
+            "updated_at": (chrono::Utc::now() - chrono::Duration::minutes(green_for_minutes)).to_rfc3339(),
+        });
+        crate::mcp::host::task_tests::wake_green_unmerged(&root, "reconcile-fixture", run);
+        crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap()
+            .into_iter().filter(|row| row.prompt.contains("kind=\"green_unmerged_delivery\"")).count()
+    };
+    assert_eq!(sweep(&f.final_tip, 1), 0, "green for a minute is not yet stale");
+    assert_eq!(sweep(&f.final_tip, 10), 1);
+    assert_eq!(sweep(&f.final_tip, 11), 1, "one wake per task and tip");
+
+    let refused = commit_file(&f.worker_path, "other.py", "fix(cas-other): unrelated work");
+    git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &refused]);
+    crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
+    assert_eq!(tasks.get(TASK).unwrap().deliverables.factory_branch_anchor.as_deref(), Some(f.final_tip.as_str()));
+    assert_eq!(sweep(&refused, 10), 2, "a published tip the anchor did not follow wakes too");
+}

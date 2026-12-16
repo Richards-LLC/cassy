@@ -298,7 +298,7 @@ expect fail - \
 # ---------------------------------------------------------------------------
 SURFACE_GUARD="${SCRIPT_DIR}/check-scoped-test-surface.sh"
 surface_repo="${tmpdir}/surface-repo"
-mkdir -p "${surface_repo}/cas-cli/src/hooks" "${surface_repo}/cas-cli/tests"
+mkdir -p "${surface_repo}/cas-cli/src/cli/hook" "${surface_repo}/cas-cli/tests"
 git -C "${surface_repo}" init -q -b main
 {
     printf 'mod worker_commit_guard_tests {\n'
@@ -308,7 +308,7 @@ git -C "${surface_repo}" init -q -b main
     printf '    #[test] fn cas_8fd4_added_one() {}\n'
     printf '    #[test] fn cas_8fd4_added_two() {}\n'
     printf '}\n'
-} >"${surface_repo}/cas-cli/src/hooks/pre_tool.rs"
+} >"${surface_repo}/cas-cli/src/cli/hook/pre_tool.rs"
 printf '// factory integration target\n' \
     >"${surface_repo}/cas-cli/tests/factory_mcp_ops_test.rs"
 # This file is a decoy: the path is test data, not a Rust module declaration.
@@ -328,7 +328,7 @@ git -C "${surface_repo}" add .
 git -C "${surface_repo}" -c user.name=scoped-test-fixture -c user.email=scoped-test-fixture@example.invalid \
     commit -qm base
 git -C "${surface_repo}" checkout -qb proof
-printf '\nfn fix_the_guard() {}\n' >>"${surface_repo}/cas-cli/src/hooks/pre_tool.rs"
+printf '\nfn fix_the_guard() {}\n' >>"${surface_repo}/cas-cli/src/cli/hook/pre_tool.rs"
 git -C "${surface_repo}" add .
 git -C "${surface_repo}" -c user.name=scoped-test-fixture -c user.email=scoped-test-fixture@example.invalid \
     commit -qm source-change

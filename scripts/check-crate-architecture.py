@@ -100,6 +100,7 @@ def dependency_violations(root, packages, policy):
     }
     transports = set(policy["transports"])
     same_layer = policy["same-layer"]
+    sole_dependents = policy.get("sole-dependents", {})
     member_names = {package for package, _ in packages.values()}
     for directory, (package, edges) in sorted(packages.items()):
         manifest = directory.relative_to(root) / "Cargo.toml"
@@ -110,7 +111,10 @@ def dependency_violations(root, packages, policy):
             )
         for edge in edges:
             target = edge.package
-            if target == "cas":
+            if target in sole_dependents and package not in sole_dependents[target]:
+                allowed = ", ".join(sole_dependents[target])
+                fix = f"Only {allowed} may depend on {target}; reach it through {allowed}."
+            elif target == "cas":
                 fix = "Move shared code into a lower-layer library and depend on that library."
             elif package in transports and target in transports:
                 fix = "Move shared code into a lower-layer library used by both transports."

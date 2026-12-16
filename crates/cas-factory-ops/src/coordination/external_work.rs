@@ -2133,8 +2133,8 @@ mod tests {
         // checked on their source; the behaviour is proven by the daemon test.
         for (path, source) in [
             ("cli/coordination.rs", include_str!("../../../../cas-cli/src/cli/coordination.rs")), // pin: CLI resolver
-            ("mcp/tools/service/coordination_external_work.rs", include_str!("../../../../cas-cli/src/mcp/tools/service/coordination_external_work.rs")), // pin: MCP resolver
-            ("ui/factory/daemon/runtime/external_work_reconcile_jobs.rs", include_str!("../../../../cas-cli/src/ui/factory/daemon/runtime/external_work_reconcile_jobs.rs")), // pin: daemon resolver
+            ("mcp/tools/service/coordination_external_work.rs", include_str!("../../../cas-mcp-server/src/tools/service/coordination_external_work.rs")), // pin: MCP resolver
+            ("ui/factory/daemon/runtime/external_work_reconcile_jobs.rs", include_str!("../../../cas-factory-runtime/src/factory/daemon/runtime/external_work_reconcile_jobs.rs")), // pin: daemon resolver
         ] {
             let production = source.split("#[cfg(test)]").next().unwrap();
             assert!(production.contains("violet_proxy_outcome(result)"), "{path} must use the shared mapping");

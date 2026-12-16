@@ -1,0 +1,3 @@
+### Changed — Build
+
+- **Hooks crate** — Was: the hook handlers (session start and stop, pre- and post-tool guards, prompt capture, the factory inbox, publication and workspace guards, transcripts, tool cards and scoring) compiled inside the `cas` crate. Now: they compile as the separate `cas-hooks` workspace crate, which `cas` re-exports at the same `cas::hooks` paths. Calls back into the CLI, MCP handlers and the factory UI go through the `HooksHost` that `cas` installs at startup. Tests that need that host now run from `cas`. Log events that use the default module target now report `cas_hooks::` targets. Only `cas` may depend on `cas-hooks`, `cas-hooks` refuses a second, different host, and the machine-prompt provenance writer stays private to `cas`.

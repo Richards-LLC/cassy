@@ -402,7 +402,7 @@ pub(super) fn reconcile_reused_factory_branch(
     })?;
 
     if target_tip == factory_tip {
-        if !has_prior_task_work() {
+        if recorded_start_branch != Some(expected_branch) || !has_prior_task_work() {
             require_clean_tracked_tree()?;
         }
         return Ok(ReusedFactoryBranchStart::Unchanged);
@@ -436,6 +436,7 @@ pub(super) fn reconcile_reused_factory_branch(
         .flat_map(|branch| [format!("refs/heads/{branch}"), format!("refs/remotes/origin/{branch}")])
         .filter_map(|reference| git.resolve_commit(&reference))
         .collect();
+    let recorded_base = task_identity.and_then(|identity| identity.start_base.as_deref());
     let spawn_import = parent_tip.as_deref().and_then(|parent| {
         let line = crate::git_evidence::git_text(
             worktree_path,
@@ -445,7 +446,11 @@ pub(super) fn reconcile_reused_factory_branch(
         let &[merge, first, second] = oldest.as_slice() else {
             return None;
         };
-        (first == target_tip && second == parent && git.is_clean_merge_commit(merge))
+        let current = first == target_tip && second == parent;
+        let recorded = recorded_base == Some(merge)
+            && git.is_ancestor(first, &target_tip)
+            && git.is_ancestor(second, parent);
+        ((current || recorded) && git.is_clean_merge_commit(merge))
             .then(|| (merge.to_string(), format!("^{second}")))
     });
     let carries_only_task_commits = task_identity
@@ -504,11 +509,11 @@ pub(super) fn reconcile_reused_factory_branch(
                 let merge = parents.len() > 1;
                 let spawn = spawn_import.as_ref().is_some_and(|(spawn, _)| spawn == sha);
                 let syncs_target = merge && parents[1..].iter().all(|&parent| upstream(parent));
-                let receives = |from: &std::collections::HashSet<&str>| syncs_target && from.contains(parents[0]);
+                let syncs_owned = syncs_target && owned.contains(parents[0]);
+                let syncs_import = syncs_target && imported.contains(parents[0]);
                 let target_merge = spawn
-                    || receives(&owned)
-                    || receives(&imported)
-                    || syncs_target && upstream(parents[0]) && git.is_clean_merge_commit(sha);
+                    || syncs_owned
+                    || (syncs_import || syncs_target && upstream(parents[0])) && git.is_clean_merge_commit(sha);
                 // Target-sync subjects often name the target epic. Parent
                 // provenance intentionally wins over that subject here; this
                 // also trusts manual merge resolutions as synchronization.
@@ -534,10 +539,10 @@ pub(super) fn reconcile_reused_factory_branch(
                     unattributed_commit = format!("{sha} ({subject})");
                     return Some(false);
                 }
-                if verified || receives(&owned) {
+                if verified || syncs_owned {
                     owned.insert(sha);
                 }
-                if !verified && (spawn || receives(&imported)) {
+                if !verified && (spawn || syncs_import) {
                     imported.insert(sha);
                 } else {
                     accepted.insert(sha);

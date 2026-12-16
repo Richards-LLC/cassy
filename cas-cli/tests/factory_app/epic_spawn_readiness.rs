@@ -419,7 +419,13 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         git(&checkout, &["commit", "-q", "-m", &format!("Merge 'staging' into 'epic/round2' ({})", task.id)]);
         let staged = git(&checkout, &["rev-parse", "HEAD"]);
         let stage = git(&f.repo, &["rev-parse", "staging"]);
-        for (parent, tip, named) in [("staging", &merge, &merge), ("staging", &staged, &stage), ("main", &staged, &stage)] {
+        git(&f.repo, &["branch", "unpublished", &f.base]);
+        for (parent, tip, named) in [
+            ("unpublished", &merge, &merge),
+            ("staging", &merge, &merge),
+            ("staging", &staged, &stage),
+            ("main", &staged, &stage),
+        ] {
             epic_parent(parent);
             git(&checkout, &["reset", "-q", "--hard", tip]);
             for tree in ["dirty", "initial"] {
@@ -434,6 +440,13 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         git(&checkout, &["commit", "-q", "--amend", "-m", &format!("fix(cas-abcd): follow up on {}", task.id)]);
         let foreign = git(&checkout, &["rev-parse", "HEAD"]);
         assert!(refused(&foreign).contains(&foreign));
+        git(&checkout, &["reset", "-q", "--hard", &merge]);
+        std::fs::write(checkout.join("smuggled"), "smuggled").unwrap();
+        git(&checkout, &["add", "smuggled"]);
+        let tree = git(&checkout, &["write-tree"]);
+        let altered = git(&checkout, &["commit-tree", &tree, "-p", &merge, "-p", &epic, "-m", "Sync the epic"]);
+        git(&checkout, &["reset", "-q", "--hard", &altered]);
+        assert!(refused(&altered).contains(&altered));
         let epic_base = git(&checkout, &["rev-parse", &format!("{epic}^")]);
         git(&checkout, &["reset", "-q", "--hard", &epic_base]);
         std::fs::write(checkout.join("side"), "side").unwrap();
@@ -452,6 +465,7 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         let synced = git(&checkout, &["rev-parse", "HEAD"]);
         for (tip, anchor, tree, refusal) in [
             (side.as_str(), Some(epic_base.as_str()), "dirty", "uncommitted changes"),
+            (epic.as_str(), Some(epic.as_str()), "dirty", "uncommitted changes"),
             (synced.as_str(), Some(epic.as_str()), "dirty", synced.as_str()),
             (synced.as_str(), None, "initial", synced.as_str()),
         ] {
@@ -469,6 +483,10 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         for (resume, local_only) in [(false, false), (true, false), (true, true)] {
             if resume {
                 reopen();
+            }
+            if resume && !local_only {
+                commit(&f.repo, "parent-moved");
+                git(&f.repo, &["push", "-q", "origin", "main"]);
             }
             if local_only {
                 git(&f.repo, &["remote", "remove", "origin"]);

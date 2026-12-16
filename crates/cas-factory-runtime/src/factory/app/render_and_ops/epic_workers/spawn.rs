@@ -360,7 +360,7 @@ impl WorkerSpawnContext {
                                 }
                             }
                         } else {
-                            notices.push(format!("EPIC BASE REFRESH SKIPPED: '{parent_branch}' recorded parent '{parent}' has no resolvable local or cached origin ref; using the existing epic tip unchanged."));
+                            notices.push(format!("EPIC BASE REFRESH SKIPPED: '{parent_branch}' recorded parent '{parent}' is not published on origin (or, without origin, has no local ref); using the existing epic tip unchanged."));
                         }
                     }
                     if !existing_remote {

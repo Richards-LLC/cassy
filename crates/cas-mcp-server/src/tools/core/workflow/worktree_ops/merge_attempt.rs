@@ -320,19 +320,19 @@ impl CasCore {
         worktree.parent_branch = crate::tools::core::task::repo_context::effective_epic_ref(
             &self.cas_root, &worktree.parent_branch,
         );
-        // cas-25ad: a crown taken from a holder that was not live says so in the receipt.
-        let crown_note = if worktree.parent_branch == manager.git().detect_default_branch() {
+        // cas-25ad: a crown taken from a holder that was not live says so in
+        // every receipt this merge returns or writes.
+        let crown_takeover = if worktree.parent_branch == manager.git().detect_default_branch() {
             crate::cloud::crown::lead_only(
                 &cas_root,
                 self.get_agent_id().ok().as_deref(),
                 "worktree_merge to the default branch",
             )
             .map_err(|refusal| Self::error(ErrorCode::INVALID_PARAMS, refusal))?
-            .map(|note| format!("\n{note}"))
-            .unwrap_or_default()
         } else {
-            String::new()
+            None
         };
+        let crown_note = crown_takeover.as_ref().map(|note| format!("\n{note}")).unwrap_or_default();
 
         // Bind this mutation to the task's declared work repository before
         // merge/reachability checks. A cleaned-up source is the sole
@@ -1179,11 +1179,12 @@ impl CasCore {
                     super::super::protected_pr::arm(self, &cwd, &pr, task_id, accepted_override_codes)
                         .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
                     let mut result = Self::success(format!(
-                        "{ci_prefix}PR queued: {} (source {} at {source}, target {}). Auto-merge enabled for this exact head; no local merge or default-branch push was attempted. Source worktree retained. The merge queue owns landing; Cassy reconciles the task after publication.",
+                        "{ci_prefix}PR queued: {} (source {} at {source}, target {}). Auto-merge enabled for this exact head; no local merge or default-branch push was attempted. Source worktree retained. The merge queue owns landing; Cassy reconciles the task after publication.{crown_note}",
                         pr.url, worktree.branch, worktree.parent_branch,
                     ));
                     result.structured_content = Some(serde_json::json!({
                         "reason": crate::factory_ci_retry::PR_MERGE_QUEUED,
+                        "crown_takeover": crown_takeover,
                     }));
                     return Ok(result);
                 }
@@ -1721,6 +1722,7 @@ impl CasCore {
         if promoted > 0 {
             detail.push_str(&format!("\nPromoted {promoted} entries from branch scope."));
         }
+        detail.push_str(&crown_note);
         let status = task_id.and_then(|id| {
             self.open_task_store()
                 .ok()?
@@ -1742,7 +1744,7 @@ impl CasCore {
             | BranchCiState::MissingCommit { sha, .. } => sha,
         };
         let summary = format!(
-            "Merged worktree {} to {}{}; commit {}; CI {}; push {}; next: {next}.\n{}\nCI SHA: {ci_sha}",
+            "Merged worktree {} to {}{}; commit {}; CI {}; push {}; next: {next}.\n{}\nCI SHA: {ci_sha}{crown_note}",
             worktree.id,
             worktree.parent_branch,
             target_suffix,
@@ -1781,7 +1783,10 @@ impl CasCore {
         if dirty_override { detail = crate::gates::override_tag("G-138", detail); }
         if trunk_fallback { detail = crate::gates::override_tag("G-140", detail); }
         detail.push_str(&focus_note);
-        detail.push_str(&crown_note);
-        Ok(Self::success(detail))
+        let mut result = Self::success(detail);
+        if let Some(takeover) = crown_takeover {
+            result.structured_content = Some(serde_json::json!({ "crown_takeover": takeover }));
+        }
+        Ok(result)
     }
 }

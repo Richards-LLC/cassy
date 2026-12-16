@@ -1724,6 +1724,23 @@ pub fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
     assert_eq!(message.sender_agent_id, sender.id);
     assert_eq!(message.project_id, project);
     assert_eq!(crate::cloud::peer_mailbox::split_message_intent(&message.body).0, Some(crate::cloud::peer_mailbox::PeerMessageKind::Ready));
+
+    // cas-25ad: while the holder is live this supervisor's crown tick leaves
+    // it the crown. Once its presence lapses, the tick takes the crown, and
+    // the green delivery wakes this supervisor to merge it, not the holder.
+    use crate::cloud::crown::{Standing, Supervisor, observe, test_cloud};
+    crate::cloud::CloudConfig { endpoint: "http://127.0.0.1:9".into(), token: Some("token".into()), ..Default::default() }
+        .save_to_cas_dir(&root)
+        .unwrap();
+    test_cloud::occupy(&root, Supervisor { agent_id: holder.agent_id.clone(), name: holder.name.clone(), machine: holder.machine.clone() });
+    assert!(matches!(observe(&root, &sender.id), Some(Standing::Other(held)) if held.agent_id == holder.agent_id));
+    assert!(f.relay().is_empty(), "a live holder still gets the merge");
+    test_cloud::depart(&root);
+    assert!(matches!(observe(&root, &sender.id), Some(Standing::Taken(taker, _)) if taker.agent_id == sender.id));
+    let prompts = f.relay();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].is_merge_ready());
+    assert_eq!(count(), 1, "nothing more goes to the departed holder");
 }
 
 /// cas-d49a: a merged delivery whose detached job exited woke the supervisor

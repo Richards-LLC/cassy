@@ -1444,9 +1444,15 @@ pub async fn approved(
     .await;
     let landed = matches!(&result, Ok(result) if result.is_error != Some(true));
     let detail = match result {
-        Ok(result) if result.is_error != Some(true) => {
-            "Approved; the merge continued automatically.".to_string()
-        }
+        // cas-25ad: a crown taken from a holder that was not live says so.
+        Ok(result) if result.is_error != Some(true) => match result
+            .structured_content
+            .as_ref()
+            .and_then(|content| content["crown_takeover"].as_str())
+        {
+            Some(takeover) => format!("Approved; the merge continued automatically.\n{takeover}"),
+            None => "Approved; the merge continued automatically.".to_string(),
+        },
         Err(error) if error.message.contains("TRAIN MERGE ACTIVE") => {
             "Approved; the train queue continues this merge.".to_string()
         }

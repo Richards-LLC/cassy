@@ -259,7 +259,7 @@ async fn list_agent_infos_follows_every_keyset_page() {
         .await;
 
     let endpoint = server.uri();
-    let agents = tokio::task::spawn_blocking(move || coordinator(&endpoint).list_agent_infos())
+    let agents = tokio::task::spawn_blocking(move || coordinator(&endpoint).list_all_agent_infos())
         .await
         .unwrap()
         .unwrap();
@@ -269,6 +269,34 @@ async fn list_agent_infos_follows_every_keyset_page() {
     let first = requests[0].headers.get("X-Cassy-Attempt-Id").unwrap();
     let second = requests[1].headers.get("X-Cassy-Attempt-Id").unwrap();
     assert_ne!(first, second, "each page is an explicit dispatch");
+}
+
+/// cas-25ad: the crown read a supervisor missing from a listing cut off at
+/// the page bound as not live. Only the lenient listing returns that part.
+#[tokio::test]
+async fn a_listing_cut_off_at_the_page_bound_is_not_the_whole_list() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/agents"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "success",
+            "agents": [agent_json("a1")],
+            "next_cursor": "2026-10-10T00:00:00.000Z",
+            "next_cursor_id": "a1",
+        })))
+        .mount(&server)
+        .await;
+
+    let endpoint = server.uri();
+    let (partial, all) = tokio::task::spawn_blocking(move || {
+        let coordinator = coordinator(&endpoint);
+        (coordinator.list_agent_infos(), coordinator.list_all_agent_infos())
+    })
+    .await
+    .unwrap();
+    assert_eq!(partial.unwrap().len(), MAX_AGENT_PAGES);
+    let refused = all.unwrap_err().to_string();
+    assert!(refused.contains("more to read"), "{refused}");
 }
 
 // cas-f707: every agent and claim call carries the project scope

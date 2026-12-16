@@ -1088,9 +1088,10 @@ pub fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() 
 /// cas-25ad: Dec 15-16 young-wolf-8 was told 18 times to merge deliveries
 /// into main, 9 for cas-7a27, while golden-gopher-64@prowl held the crown,
 /// and each merge was refused lead-only (G-177). Beside a live holder a trunk
-/// merge is the holder's to make; an epic merge stays this supervisor's. A
-/// holder that is not live loses the crown to this supervisor's next
-/// heartbeat (crown_tests), so none is named and the merge stays here.
+/// merge is the holder's to make and is named as such, beside any merge that
+/// is still this supervisor's. A holder that is not live loses the crown to
+/// this supervisor's next tick (crown_tests), so none is named (no
+/// `crown_peer`) and the merge stays here.
 // app-test #[test]
 pub fn trunk_merges_beside_a_crown_holder_name_the_holder_cas_25ad() {
     let mut snapshot = data();
@@ -1104,24 +1105,42 @@ pub fn trunk_merges_beside_a_crown_holder_name_the_holder_cas_25ad() {
     };
     let row = |task: &str, worker: &str| (task.to_string(), format!("factory/{worker}"), "abc123".to_string());
     let holder = "golden-gopher-64@prowl";
+    let crown_merges = HashMap::from([("cas-7a27".to_string(), "main".to_string())]);
+    let crowned = |local| SupervisorActionableState::CrownMerges {
+        holder: holder.into(),
+        trunk: "main".into(),
+        branches: vec![row("cas-7a27", "gold-fox")],
+        local,
+    };
 
-    assert_eq!(
-        beside_crown(state(&snapshot), &snapshot, "main", holder),
-        SupervisorActionableState::MergeBranches { branches: vec![row("cas-lane", "blue-owl")] },
-        "the epic merge is still this supervisor's"
-    );
+    let mixed = beside_crown(state(&snapshot), holder, &crown_merges);
+    let epic_merge = SupervisorActionableState::MergeBranches { branches: vec![row("cas-lane", "blue-owl")] };
+    assert_eq!(mixed, crowned(Some(Box::new(epic_merge))), "the epic merge stays this supervisor's");
+    let text = mixed.next_step_text();
+    assert!(text.contains("merge the ready") && text.contains(&format!("{holder} holds the project crown")), "{text}");
+
+    let merged = MergedCloseBlockedTask {
+        task_id: "cas-merged".into(),
+        factory_branch: "factory/teal-elk".into(),
+        anchor: "anchor-sha".into(),
+        target_branch: "cas-epic".into(),
+        target_tip: "target-tip".into(),
+        close_rejection: "ZERO-COMMIT after merged delivery".into(),
+    };
+    let queue = SupervisorActionableState::MergeQueue {
+        branches: vec![row("cas-7a27", "gold-fox")],
+        merged_close_blocked: vec![merged.clone()],
+    };
+    let queued = beside_crown(queue, holder, &crown_merges);
+    let close_blocked = SupervisorActionableState::MergeCloseBlocked { tasks: vec![merged] };
+    assert_eq!(queued, crowned(Some(Box::new(close_blocked.clone()))));
+    assert_eq!(queued.merged_close_blocked_relay_key(), close_blocked.merged_close_blocked_relay_key());
+    assert_eq!(queued.unmerged_merge_state(), Some(crowned(None)), "the merged-close relay keeps the notice");
 
     snapshot.in_progress_tasks.retain(|task| task.id == "cas-7a27");
-    assert_eq!(state(&snapshot), SupervisorActionableState::MergeBranches { branches: vec![row("cas-7a27", "gold-fox")] });
-    let crowned = beside_crown(state(&snapshot), &snapshot, "main", holder);
-    assert_eq!(
-        crowned,
-        SupervisorActionableState::CrownMerges {
-            holder: holder.into(),
-            trunk: "main".into(),
-            branches: vec![row("cas-7a27", "gold-fox")],
-        }
-    );
-    let text = crowned.next_step_text();
-    assert!(text.contains("golden-gopher-64@prowl holds the project crown") && !text.contains("merge the ready"), "{text}");
+    let only_trunk = beside_crown(state(&snapshot), holder, &crown_merges);
+    assert_eq!(only_trunk, crowned(None));
+    let text = only_trunk.next_step_text();
+    assert!(text.contains(&format!("{holder} holds the project crown")) && !text.contains("merge the ready"), "{text}");
+    assert_eq!(beside_crown(state(&snapshot), holder, &HashMap::new()), state(&snapshot), "no trunk-bound delivery");
 }

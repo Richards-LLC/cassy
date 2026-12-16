@@ -58,16 +58,9 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
             page_operator_for_idle_supervisor(cas_dir, next_step, *episode);
         }
         // gate[W-47 watchdog]: Merged-close-blocked relay (merged_close_blocked)
-        if next_step.merged_close_blocked_relay_key().is_some() {
+        if let Some(tasks) = next_step.merged_close_blocked_tasks().filter(|tasks| !tasks.is_empty()) {
             // Each delivery owns one durable notice, even when the mixed queue
             // gains another task or the supervisor/daemon starts a new turn.
-            let tasks = match next_step {
-                crate::factory::director::SupervisorActionableState::MergeCloseBlocked { tasks }
-                | crate::factory::director::SupervisorActionableState::MergeQueue {
-                    merged_close_blocked: tasks, ..
-                } => tasks,
-                _ => unreachable!("merged relay key requires merged tasks"),
-            };
             let mut merged = WorkerAttentionRelayOutcome::Pending;
             let mut pending = false;
             for task in tasks {

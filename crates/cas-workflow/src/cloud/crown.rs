@@ -291,15 +291,15 @@ pub fn record(cas_root: &Path, project: &str, holder: &Holder, now: DateTime<Utc
     write_snapshot(cas_root, project, holder, None, now)
 }
 
-/// Record `standing`. A takeover stays on record while its taker renews the
-/// crown at the epoch it took.
+/// Record `standing`. A takeover stays on record while its taker holds the
+/// crown at the epoch it took, whoever observes it: the taker renewing it, or
+/// another supervisor reading it held.
 pub(super) fn record_standing(cas_root: &Path, project: &str, standing: &Standing, now: DateTime<Utc>) -> std::io::Result<()> {
     let takeover = match standing {
         Standing::Taken(_, takeover) => Some(takeover.clone()),
-        Standing::Held(holder) => snapshot(cas_root)
+        Standing::Held(holder) | Standing::Other(holder) => snapshot(cas_root)
             .filter(|last| last.holder.agent_id == holder.agent_id && last.holder.epoch == holder.epoch)
             .and_then(|last| last.takeover),
-        Standing::Other(_) => None,
     };
     write_snapshot(cas_root, project, standing.holder(), takeover, now)
 }
@@ -466,7 +466,8 @@ mod transport {
         }
 
         fn live_supervisors(&self) -> Result<Vec<Supervisor>, CasError> {
-            let agents = self.coordinator("crown")?.list_agent_infos()?;
+            // cas-25ad: an agent missing from a partial listing is not gone.
+            let agents = self.coordinator("crown")?.list_all_agent_infos()?;
             Ok(repo_peers(&agents, &self.project, &self.aliases, None, Utc::now())
                 .into_iter()
                 .filter(|peer| peer.live)
@@ -496,8 +497,8 @@ fn crown_cloud(cas_root: &Path) -> Option<Box<dyn CrownCloud>> {
     #[cfg(any(test, feature = "test-support"))]
     {
         if cas_runtime::in_unit_test_process() {
-            if let Some(holder) = test_cloud::occupant(cas_root) {
-                return Some(Box::new(test_cloud::Occupied(holder)));
+            if test_cloud::occupant(cas_root).is_some() {
+                return Some(Box::new(test_cloud::Occupied(cas_root.to_path_buf())));
             }
             if !test_cloud::wire_asked_for(cas_root) {
                 return Some(Box::new(test_cloud::Granting));
@@ -588,16 +589,16 @@ pub fn refusal_from(outcome: Result<Standing, Unverified>, action: &str) -> Opti
 /// Move the crown to the local supervisor `target_id` on behalf of the operator.
 ///
 /// cas-25ad: the operator bestows from a Commander card, which offers it only
-/// while this machine's registry row heartbeats within 30 s (the hub's
-/// supervisor test). Bestow reads that same row with the supervisor liveness
-/// window ([`crate::supervisor_notices::is_live`], 300 s), never Cloud's
-/// presence listing, which can lag a live session: a card that offers Bestow
-/// is never refused as not online.
+/// while this machine's registry row passes the card's supervisor test
+/// ([`cas_runtime::agent_liveness::supervisor_card_live`]). Bestow applies
+/// that same test to that same row, never Cloud's presence listing, which can
+/// lag a live session: what the card offers, Bestow accepts, and what the
+/// card no longer offers, Bestow refuses as not online.
 pub fn bestow_local(cas_root: &Path, target_id: &str) -> Result<Bestowed, BestowError> {
     let registered = crate::store::open_agent_store(cas_root).ok().and_then(|agents| agents.get(target_id).ok());
     let name = registered.as_ref().map_or(target_id, |agent| agent.name.as_str()).to_string();
     let target = registered
-        .filter(crate::supervisor_notices::is_live)
+        .filter(cas_runtime::agent_liveness::supervisor_card_live)
         .and_then(|agent| local_supervisor(cas_root, &agent.id))
         .ok_or(BestowError::Offline { name })?;
     let cloud = crown_cloud(cas_root).ok_or_else(|| BestowError::Unavailable("not logged in to Cassy Cloud".into()))?;
@@ -619,7 +620,7 @@ pub mod test_cloud {
 
     use super::{CROWN_KEY, CROWN_SECS, CrownCloud, Reason, Supervisor};
     use crate::error::CasError;
-    use crate::types::{ClaimResult, LeaseStatus, TaskLease};
+    use crate::types::{AgentRole, ClaimResult, LeaseStatus, TaskLease};
 
     static WIRE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -643,8 +644,22 @@ pub mod test_cloud {
         OCCUPIED.lock().unwrap().iter().find(|(root, _)| root == cas_root).map(|(_, holder)| holder.clone())
     }
 
-    /// The Cloud of a project whose crown another supervisor holds.
-    pub(super) struct Occupied(pub(super) Supervisor);
+    static DEPARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    /// The occupant of the crown at `cas_root` stops heartbeating (cas-25ad):
+    /// Cloud lists this machine's registered supervisors live, never the
+    /// occupant, and lets a live claimant release the occupant's lock.
+    pub fn depart(cas_root: &Path) {
+        DEPARTED.lock().unwrap().push(cas_root.to_path_buf());
+    }
+
+    fn departed(cas_root: &Path) -> bool {
+        DEPARTED.lock().unwrap().iter().any(|root| root == cas_root)
+    }
+
+    /// The Cloud of the project at this root, whose crown another supervisor
+    /// holds until it departs and is released; a free crown is granted.
+    pub(super) struct Occupied(pub(super) PathBuf);
 
     /// The Cloud every Cloud-linked test project has by default: it grants the
     /// crown to whoever claims it, so a lead-only action is never refused for
@@ -685,14 +700,15 @@ pub mod test_cloud {
     }
 
     impl Occupied {
-        fn lease(&self) -> TaskLease {
-            lease(&self.0.agent_id, &Reason::json(&self.0.name, &self.0.machine, "fixture"))
+        fn lease(&self) -> Option<TaskLease> {
+            occupant(&self.0)
+                .map(|holder| lease(&holder.agent_id, &Reason::json(&holder.name, &holder.machine, "fixture")))
         }
     }
 
     impl CrownCloud for Occupied {
-        fn claim(&self, _agent: &str, _reason: &str) -> Result<ClaimResult, CasError> {
-            let lease = self.lease();
+        fn claim(&self, agent: &str, reason: &str) -> Result<ClaimResult, CasError> {
+            let Some(lease) = self.lease() else { return Granting.claim(agent, reason) };
             Ok(ClaimResult::AlreadyClaimed {
                 task_id: CROWN_KEY.to_string(),
                 held_by: lease.agent_id,
@@ -700,17 +716,35 @@ pub mod test_cloud {
                 expires_at: lease.expires_at,
             })
         }
-        fn renew(&self, _agent: &str) -> Result<TaskLease, CasError> {
-            Err(CasError::Other("only the holder renews the crown".to_string()))
+        fn renew(&self, agent: &str) -> Result<TaskLease, CasError> {
+            match self.lease() {
+                Some(_) => Err(CasError::Other("only the holder renews the crown".to_string())),
+                None => Granting.renew(agent),
+            }
         }
         fn lock(&self, _reader: &str) -> Result<Option<(TaskLease, bool)>, CasError> {
-            Ok(Some((self.lease(), false)))
+            Ok(self.lease().map(|lease| (lease, false)))
         }
-        fn release_expecting(&self, _agent: &str, _epoch: u64, _renewal_count: u32) -> Result<bool, CasError> {
-            Ok(false)
+        fn release_expecting(&self, agent: &str, _epoch: u64, _renewal_count: u32) -> Result<bool, CasError> {
+            if !departed(&self.0) || self.lease().is_none_or(|lease| lease.agent_id != agent) {
+                return Ok(false);
+            }
+            OCCUPIED.lock().unwrap().retain(|(root, _)| root != &self.0);
+            Ok(true)
         }
         fn live_supervisors(&self) -> Result<Vec<Supervisor>, CasError> {
-            Ok(Vec::new())
+            if !departed(&self.0) {
+                return Ok(Vec::new());
+            }
+            let agents = crate::store::open_agent_store(&self.0)
+                .map_err(|error| CasError::Other(error.to_string()))?
+                .list(None)
+                .map_err(|error| CasError::Other(error.to_string()))?;
+            Ok(agents
+                .into_iter()
+                .filter(|agent| agent.role == AgentRole::Supervisor)
+                .map(|agent| Supervisor { agent_id: agent.id, name: agent.name, machine: String::new() })
+                .collect())
         }
     }
 }

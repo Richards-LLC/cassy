@@ -126,6 +126,24 @@ pub fn crown_holder_for_delivery(root: &Path, task: &Task) -> Option<crate::clou
     (delivery_target(root, tasks.as_ref(), task).ok()?.0 == trunk).then_some(holder)
 }
 
+/// cas-25ad: the normalized branch `task` delivers into, when that branch is
+/// the default branch of the repository it lands in: merging there is
+/// lead-only (G-177). The session repository answers for itself without a
+/// repository scan; a target declared elsewhere is resolved there.
+pub fn lead_only_target(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Option<String> {
+    let session = root.parent().unwrap_or(root);
+    let (target, declared) = delivery_target(root, tasks, task).ok()?;
+    let (project, target) = match declared {
+        Some(declared) if !DeliveryWakeHooks::repo_answers_to(&*Application, session, &declared.repo_selector) => {
+            DeliveryWakeHooks::repo_context(&*Application, root, &declared).ok()?
+        }
+        _ => (session.to_path_buf(), target),
+    };
+    let trunk = DeliveryWakeHooks::default_branch(&*Application, &project).ok()?;
+    let target = Application.normalize_target(&target);
+    (target == Application.normalize_target(&trunk)).then_some(target)
+}
+
 /// Serialize competing park/message/CI observations before pending-row dedup.
 pub fn arm_event(
     root: &Path, supervisor: &Agent, task: &str, event: &str, filter: &Value, rearm: bool,

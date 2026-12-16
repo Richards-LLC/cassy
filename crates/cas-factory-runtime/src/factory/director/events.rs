@@ -3,8 +3,10 @@
 //! Detects state changes in Cassy data by comparing snapshots.
 //! Used to trigger auto-prompting and activity logging.
 
+mod crown;
 mod event;
 
+pub use crown::beside_crown;
 pub use event::DirectorEvent;
 
 use std::collections::{HashMap, HashSet};
@@ -69,9 +71,12 @@ pub enum SupervisorActionableState {
     /// crown. This supervisor is told whose merge it is, never to merge.
     CrownMerges {
         holder: String,
+        /// The lead-only branch(es) the deliveries target, comma-separated.
         trunk: String,
         /// `(task id, delivery branch, live tip)` in deterministic task order.
         branches: Vec<(String, String, String)>,
+        /// The merge step still this supervisor's, named before the notice.
+        local: Option<Box<SupervisorActionableState>>,
     },
 }
 
@@ -121,16 +126,8 @@ impl SupervisorActionableState {
             Self::IdleFactoryReadyWork { crown_holder: None, .. } => format!(
                 "Drive to the exit: no workers are running and ready work waits. Read `{tool_prefix}task action=ready` and spawn a worker per task, or ask the operator what should run."
             ),
-            Self::CrownMerges { holder, trunk, branches } => {
-                let rows = branches
-                    .iter()
-                    .map(|(task, branch, tip)| format!("- {task}: {branch} @ {tip}"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let tasks = branches.iter().map(|(task, ..)| task.as_str()).collect::<Vec<_>>().join(", ");
-                format!(
-                    "Delivery branch(es) wait to merge into {trunk}, which is lead-only (G-177), and {holder} holds the project crown. Do not run worktree_merge into {trunk}: it is refused. Ask the holder to merge: `{tool_prefix}coordination action=message target={holder} summary=\"merge ready\" message=\"{tasks} wait to merge into {trunk}\"`, or ask the operator to bestow the crown to you from Commander:\n{rows}"
-                )
+            Self::CrownMerges { holder, trunk, branches, local } => {
+                crown::text(holder, trunk, branches, local.as_deref(), tool_prefix)
             }
         }
     }
@@ -182,21 +179,6 @@ fn merged_close_blocked_key(tasks: &[MergedCloseBlockedTask]) -> String {
 }
 
 impl SupervisorActionableState {
-    /// Stable dedupe key for merged-but-close-blocked relay rows. The key
-    /// intentionally changes only when the task identity/anchor or target ref
-    /// changes; unrelated target commits must not
-    /// manufacture another close demand for the same merged delivery.
-    pub fn merged_close_blocked_relay_key(&self) -> Option<String> {
-        let tasks = match self {
-            Self::MergeCloseBlocked { tasks } | Self::MergeQueue {
-                merged_close_blocked: tasks,
-                ..
-            } if !tasks.is_empty() => tasks,
-            _ => return None,
-        };
-        Some(format!("merged-close-blocked:{}", merged_close_blocked_key(tasks)))
-    }
-
     /// The key of a state that wakes once until it changes, however long it stays.
     fn wake_once_key(&self) -> Option<String> {
         match self {
@@ -210,12 +192,9 @@ impl SupervisorActionableState {
             Self::IdleFactoryReadyWork { tasks, crown_holder: None } => {
                 Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(",")))
             }
-            // cas-25ad: a merge this supervisor cannot make is named once per
-            // holder and set of deliveries, not every ten minutes.
-            Self::CrownMerges { holder, branches, .. } => Some(format!(
-                "crown-merges:{holder}:{}",
-                branches.iter().map(|(task, ..)| task.as_str()).collect::<Vec<_>>().join(",")
-            )),
+            Self::CrownMerges { holder, branches, local, .. } => {
+                crown::wake_once_key(holder, branches, local.as_deref())
+            }
             _ => None,
         }
     }
@@ -232,18 +211,6 @@ impl SupervisorActionableState {
             _ => self == fresh,
         }
     }
-
-    /// Render only the genuinely unmerged portion of a mixed merge queue.
-    pub fn unmerged_merge_state(&self) -> Option<Self> {
-        match self {
-            Self::MergeQueue { branches, .. } if !branches.is_empty() => {
-                Some(Self::MergeBranches {
-                    branches: branches.clone(),
-                })
-            }
-            _ => None,
-        }
-    }
 }
 
 /// Resolve the branch a child task delivers into. A task-level WorkTarget
@@ -257,45 +224,6 @@ pub fn merge_target_for_task(data: &DirectorData, task: &TaskSummary) -> Option<
                 .and_then(|epic| epic.branch.clone())
         })
     })
-}
-
-/// cas-25ad: `state` for a supervisor beside `holder`, the peer holding the
-/// project crown. A merge into `trunk` is lead-only (G-177), so deliveries
-/// bound there are the holder's to merge: they leave the merge steps and,
-/// when nothing else is left to merge, become [`SupervisorActionableState::CrownMerges`].
-pub fn beside_crown(
-    state: SupervisorActionableState,
-    data: &DirectorData,
-    trunk: &str,
-    holder: &str,
-) -> SupervisorActionableState {
-    let normalize = crate::factory::daemon::runtime::ci_watch::normalize_external_target_branch;
-    let to_trunk = |(task_id, ..): &(String, String, String)| {
-        data.in_progress_tasks
-            .iter()
-            .find(|task| task.id == *task_id)
-            .and_then(|task| merge_target_for_task(data, task))
-            .is_some_and(|target| normalize(&target) == normalize(trunk))
-    };
-    match state {
-        SupervisorActionableState::MergeBranches { branches } => {
-            let (crowned, rest): (Vec<_>, Vec<_>) = branches.into_iter().partition(to_trunk);
-            if rest.is_empty() {
-                SupervisorActionableState::CrownMerges { holder: holder.to_string(), trunk: trunk.to_string(), branches: crowned }
-            } else {
-                SupervisorActionableState::MergeBranches { branches: rest }
-            }
-        }
-        SupervisorActionableState::MergeQueue { branches, merged_close_blocked } => {
-            let rest: Vec<_> = branches.into_iter().filter(|branch| !to_trunk(branch)).collect();
-            if rest.is_empty() {
-                SupervisorActionableState::MergeCloseBlocked { tasks: merged_close_blocked }
-            } else {
-                SupervisorActionableState::MergeQueue { branches: rest, merged_close_blocked }
-            }
-        }
-        other => other,
-    }
 }
 
 pub use cas_delivery::factory_wire::session::SupervisorStallTracker;

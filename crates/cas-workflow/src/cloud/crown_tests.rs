@@ -21,6 +21,8 @@ struct World {
     crown: Option<Lock>,
     epochs: u64,
     online: Vec<Supervisor>,
+    /// Cloud could not list every page of presence.
+    listing_incomplete: bool,
 }
 
 #[derive(Clone)]
@@ -37,6 +39,7 @@ impl FakeCloud {
                 crown: None,
                 epochs: 0,
                 online: Vec::new(),
+                listing_incomplete: false,
             })),
             account: "team".to_string(),
         }
@@ -156,7 +159,11 @@ impl CrownCloud for FakeCloud {
     }
 
     fn live_supervisors(&self) -> Result<Vec<Supervisor>, CasError> {
-        Ok(self.world.lock().unwrap().online.clone())
+        let world = self.world.lock().unwrap();
+        if world.listing_incomplete {
+            return Err(CasError::Other("agent listing exceeded its page bound".to_string()));
+        }
+        Ok(world.online.clone())
     }
 }
 
@@ -381,13 +388,19 @@ fn a_live_supervisor_takes_the_crown_from_a_holder_that_is_not_live() {
     assert!(matches!(tick(&cloud, &prowl).unwrap(), Standing::Other(_)));
 }
 
-/// A presence listing that does not show the claimant live, and a holder on
-/// another account, leave the crown where it is.
+/// A presence listing that does not show the claimant live, one Cloud could
+/// not list in full, and a holder on another account leave the crown where
+/// it is.
 #[test]
 fn the_crown_stays_put_unless_the_claimant_is_live_and_may_release_it() {
     let cloud = FakeCloud::new();
     tick(&cloud, &me("a1", "golden-gopher-64")).unwrap();
     assert!(matches!(tick(&cloud, &me("b1", "young-wolf-8")).unwrap(), Standing::Other(_)));
+    cloud.online("b1", "young-wolf-8");
+    cloud.world.lock().unwrap().listing_incomplete = true;
+    assert!(matches!(tick(&cloud, &me("b1", "young-wolf-8")).unwrap(), Standing::Other(_)));
+    cloud.world.lock().unwrap().listing_incomplete = false;
+    assert!(matches!(tick(&cloud, &me("b1", "young-wolf-8")).unwrap(), Standing::Taken(..)));
 
     let foreign = FakeCloud::new();
     tick(&foreign.account("alice"), &me("a1", "golden-gopher-64")).unwrap();
@@ -408,6 +421,10 @@ fn a_taken_crown_keeps_its_receipt_while_the_taker_renews_it() {
     let renewed = tick(&cloud, &me("b1", "young-wolf-8")).unwrap();
     record_standing(dir.path(), "github.com/o/r", &renewed, now).unwrap();
     assert!(snapshot(dir.path()).unwrap().takeover.is_some());
+    let observed = tick(&cloud, &me("c1", "kind-heron-37")).unwrap();
+    assert!(matches!(&observed, Standing::Other(holder) if holder.agent_id == "b1"), "{observed:?}");
+    record_standing(dir.path(), "github.com/o/r", &observed, now).unwrap();
+    assert!(snapshot(dir.path()).unwrap().takeover.is_some(), "a peer reading the taken crown keeps its receipt");
 
     let bestowed = Standing::Held(Holder { epoch: renewed.holder().epoch + 1, ..renewed.holder().clone() });
     record_standing(dir.path(), "github.com/o/r", &bestowed, now).unwrap();
@@ -416,7 +433,8 @@ fn a_taken_crown_keeps_its_receipt_while_the_taker_renews_it() {
 
 /// cas-25ad, Dec 15 12:14 PM: Bestow refused kind-heron-37 as "not online"
 /// while its Commander card showed it active now, because Cloud's presence
-/// listing lagged. Bestow asks this machine's registry, as the card does.
+/// listing lagged. Bestow asks this machine's registry the card's question:
+/// a heartbeat 10 s old is online, one 60 s old (no card offer) is not.
 #[test]
 fn bestow_asks_the_local_registry_whether_the_target_is_online() {
     let _home = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -427,7 +445,7 @@ fn bestow_asks_the_local_registry_whether_the_target_is_online() {
         .save_to_cas_dir(&root)
         .unwrap();
     let agents = crate::store::open_agent_store(&root).unwrap();
-    for (id, silent_secs) in [("kind-heron-37", 10), ("gone", 400)] {
+    for (id, silent_secs) in [("kind-heron-37", 10), ("gone", 60)] {
         let mut agent =
             crate::types::Agent::new_with_role(id.into(), id.into(), crate::types::AgentRole::Supervisor);
         agent.last_heartbeat = Utc::now() - Duration::seconds(silent_secs);

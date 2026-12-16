@@ -913,15 +913,10 @@ mod tests {
     #[test]
     fn retired_upstream_load_is_read_only_and_warns_once() {
         const CHILD: &str = "CAS_RETIRED_CONFIG_TEST_CHILD";
+        const TEST: &str = "config::tests::retired_upstream_load_is_read_only_and_warns_once";
         if std::env::var_os(CHILD).is_none() {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child
-                .args([
-                    "--exact",
-                    "config::tests::retired_upstream_load_is_read_only_and_warns_once",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1");
+            child.args(["--exact", TEST, "--nocapture"]).env(CHILD, "1");
             let output = child.output().unwrap();
             assert!(
                 output.status.success(),
@@ -939,7 +934,7 @@ mod tests {
                 drop(reader);
                 let result = child.stderr(writer).output().unwrap();
                 assert!(result.status.success(), "{result:?}");
-                assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"));
+                crate::test_child::assert_passed(&String::from_utf8_lossy(&result.stdout), TEST);
             }
             return;
         }

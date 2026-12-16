@@ -1,6 +1,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 pub mod config;
 
+#[cfg(all(test, unix))]
+#[path = "../../cas-core/src/test_child.rs"]
+mod test_child;
+
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

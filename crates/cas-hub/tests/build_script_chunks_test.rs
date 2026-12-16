@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -45,10 +45,13 @@ fn run_fixture(package: &Path) -> Output {
     output
 }
 
-fn build_script_ran(output: &Output) -> bool {
-    String::from_utf8_lossy(&output.stderr)
+fn out_dir(output: &Output) -> PathBuf {
+    let stdout = std::str::from_utf8(&output.stdout).expect("fixture output is UTF-8");
+    stdout
         .lines()
-        .any(|line| line.contains("Running `") && line.contains("build-script-build"))
+        .find_map(|line| line.strip_prefix("out_dir="))
+        .expect("fixture prints its OUT_DIR")
+        .into()
 }
 
 fn assert_chunks(output: &Output, expected: &[&str]) {
@@ -86,6 +89,7 @@ edition = "2024"
     fs::write(
         package.join("src/main.rs"),
         r#"fn main() {
+    println!("out_dir={}", env!("OUT_DIR"));
     const CHUNKS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/commander_chunks.rs"));
     for (name, bytes) in CHUNKS {
         println!("chunk={name}:{}", std::str::from_utf8(bytes).unwrap());
@@ -106,15 +110,24 @@ edition = "2024"
         }
     }
 
+    // Prove build.rs execution from its own OUT_DIR writes, not from Cargo's
+    // log lines or build-dir layout, which changed in Cargo 1.100.
     let initial = run_fixture(&package);
+    let out_dir = out_dir(&initial);
+    let specimen = out_dir.join("commander_theme_specimen.rs");
     assert!(
-        build_script_ran(&initial),
-        "initial build did not run build.rs"
+        out_dir.starts_with(package.canonicalize().expect("fixture package path"))
+            && specimen.is_file(),
+        "initial build did not run build.rs into the fresh fixture target: {}",
+        out_dir.display(),
     );
     assert_chunks(&initial, &[]);
+    // build.rs rewrites the specimen embed on every run and the fixture binary
+    // never includes it, so deleting it leaves every fingerprinted input as is.
+    fs::remove_file(&specimen).expect("remove generated specimen embed");
     let unchanged = run_fixture(&package);
     assert!(
-        !build_script_ran(&unchanged),
+        !specimen.exists(),
         "unchanged build reran build.rs:\n{}",
         String::from_utf8_lossy(&unchanged.stderr),
     );

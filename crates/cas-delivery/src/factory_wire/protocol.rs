@@ -729,6 +729,10 @@ pub struct ReexecReceipt {
     pub panes_adopted: usize,
     pub fallback: bool,
     pub error: Option<String>,
+    /// cas-c7bf: worktree cleanups this reexec marked failed past their
+    /// deadline instead of letting them block. Older daemons omit it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleared_stale_jobs: Vec<String>,
     pub at: chrono::DateTime<chrono::Utc>,
 }
 

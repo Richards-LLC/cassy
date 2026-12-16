@@ -54,7 +54,7 @@ esac"#, app = app.display()));
     let check = ["-p", "widget", "--tests"].map(str::to_owned);
     let test = ["nextest", "run", "-p", "widget", "--test", "smoke", "-E", "test(=smoke)"].map(str::to_owned);
     let workspace = Path::new("app");
-    let check_path = check_receipt_path(&root, &repo, &head, false, Some(workspace));
+    let check_path = check_receipt_path(&root, &repo, &head, false, Some(workspace), Some((&["widget".to_owned()], "--tests")));
     let test_path = scoped_test_receipt_path(&root, &repo, &head, &targeted_test(&test).unwrap(), Some(workspace));
     for (cwd, manifest) in [(&package, None), (&repo, Some("app/Cargo.toml"))] {
         for (selection, receipt_path) in [(&check[..], &check_path), (&test[..], &test_path)] {
@@ -1356,13 +1356,21 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
         agent_role: Some("worker".into()),
         ..Default::default()
     };
-    // cas-b538: the worker hook refuses cargo instead of rewriting it into
-    // this runner; the runner itself stays for supervisors and JS checks.
+    // cas-b538, cas-23114: the worker hook refuses raw cargo (H-03) and
+    // admits the capped runner the worker test rule names.
     let decision = |request: &HookInput| {
         let output = crate::hooks::handlers::handle_pre_tool_use(request, Some(&root)).unwrap();
         serde_json::to_value(output).unwrap().pointer("/hookSpecificOutput/permissionDecision").and_then(|value| value.as_str()).map(str::to_string)
     };
     assert_eq!(decision(&request).as_deref(), Some("deny"));
+    for command in [
+        "cas factory worker-check --cas-root \"$CAS_ROOT\" -- -p cas --tests",
+        "cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p cas --lib -E 'test(worker)'",
+    ] {
+        let mut runner = request.clone();
+        runner.tool_input = Some(serde_json::json!({"command": command}));
+        assert_ne!(decision(&runner).as_deref(), Some("deny"), "{command}");
+    }
     let head = fixture_head(&repo);
     assert_eq!(clean_head(&repo).unwrap(), head);
     let fake = dir.path().join("fake-cargo");
@@ -1372,7 +1380,12 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
     execute_at(&root, &args, &repo, &fake).unwrap();
     assert!(passing_receipt(&root, &repo, &head).is_some());
     let canonical = repo.canonicalize().unwrap();
-    let default_path = receipt_path(&root, &canonical, &head);
+    // cas-23114: a --lib compile keeps its own receipt and never stands for --tests.
+    execute_at(&root, &["-p", "cas", "--lib"].map(str::to_string), &repo, &fake).unwrap();
+    let checks = passing_receipt(&root, &repo, &head).unwrap();
+    assert!(checks.contains("packages=cas target=--tests") && checks.contains("packages=cas target=--lib"), "{checks}");
+    std::fs::remove_file(check_receipt_path(&root, &canonical, &head, false, None, Some((&["cas".to_owned()], "--lib")))).unwrap();
+    let default_path = check_receipt_path(&root, &canonical, &head, false, None, Some((&["cas".to_owned()], "--tests")));
     let default_bytes = std::fs::read(&default_path).unwrap();
     let mut legacy: serde_json::Value = serde_json::from_slice(&default_bytes).unwrap();
     legacy.as_object_mut().unwrap().remove("no_default_features");
@@ -1951,8 +1964,9 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
     for target in ["--lib", "--tests"] {
         let args = vec!["-p".into(), "cas".into(), target.into()];
         execute_at(&root, &args, &repo, &fake).unwrap();
-        assert!(passing_receipt(&root, &repo, &head).is_some());
     }
+    let both = passing_receipt(&root, &repo, &head).unwrap();
+    assert!(both.contains("target=--lib") && both.contains("target=--tests"), "{both}");
     std::fs::write(&fake, "#!/bin/sh\nexit 12\n").unwrap();
     assert!(
         execute_at(&root, &args, &repo, &fake)
@@ -1960,7 +1974,9 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
             .to_string()
             .contains("check: FAIL")
     );
-    assert!(passing_receipt(&root, &repo, &head).is_none());
+    // A failed --tests retry voids only its own compile proof.
+    let lib = passing_receipt(&root, &repo, &head).unwrap();
+    assert!(lib.contains("target=--lib") && !lib.contains("target=--tests"), "{lib}");
     std::fs::write(repo.join("dirty.rs"), "// dirty").unwrap();
     let _ = execute_at(&root, &args, &repo, &fake)
             .unwrap_err()

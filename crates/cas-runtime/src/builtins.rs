@@ -5603,6 +5603,12 @@ mod tests {
     use crate::builtins::*;
     use cas_factory::{embedded_registry, render_route_table, render_spawn_recipes};
 
+    /// cas-23114: the worker discipline states the rule H-03 enforces.
+    #[test]
+    fn worker_discipline_states_the_enforced_worker_test_rule() {
+        let discipline = include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md");
+        assert!(discipline.contains(cas_types::tool_contract::WORKER_TEST_RULE));
+    }
 
     /// cas-3199: personal dirs outrank project skills everywhere, so syncing
     /// them must not spread cas-src tooling; only the cas-src checkout keeps it.

@@ -7,8 +7,9 @@
   [G-113]" while the respawned supervisor was live, and the operator merged
   by hand. Now: the merge runs as the live supervisor of the same factory
   session on the same machine, whether the retired supervisor's registration
-  was kept or deleted at shutdown. With no live supervisor in that session it
-  is refused with G-113, before any crown holder is asked. The crown holder is
+  was kept or deleted at shutdown. With no live supervisor in that session,
+  including an owner that is still marked active but stopped heartbeating,
+  it is refused with G-113, before any crown holder is asked. The crown holder is
   asked once per approval, even when a respawned supervisor replays it. The
   approval receipts name the supervisor that requested the review, the one
   that handed it to the crown holder, and the one that ran the merge; a

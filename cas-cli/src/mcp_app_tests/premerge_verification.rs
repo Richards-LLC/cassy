@@ -1915,14 +1915,14 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
     }
 }
 
-/// The owner approves, then ends before the merge runs. A live supervisor of
-/// another factory session never speaks for this one, nor does the retired
-/// owner ask the crown holder in its place (FLOW.md rows 9, 10, 15).
+/// The owner approves, then ends or stops heartbeating (still Active) before
+/// the merge runs. A live supervisor of another factory session never speaks
+/// for this one, nor does the owner ask the crown holder (FLOW.md rows 9, 10, 15).
 #[test]
 fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
     for (target, asked_while_live) in [("epic/train", false), ("main", false), ("main", true)] {
-        for unregister in [true, false] {
-            let case = format!("target={target} asked_while_live={asked_while_live} unregister={unregister}");
+        for owner_end in ["deleted", "shut down", "heartbeat 301 s old"] {
+            let case = format!("target={target} asked_while_live={asked_while_live} owner={owner_end}");
             let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
                 approved_train_delivery_for(target, Some("train-factory"), |_| None);
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1932,7 +1932,14 @@ fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
             if asked_while_live {
                 runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
             }
-            respawn_train_owner(&root, "other-factory", unregister);
+            if owner_end == "heartbeat 301 s old" {
+                let agents = crate::store::open_agent_store(&root).unwrap();
+                let mut owner = agents.get("owner").unwrap();
+                owner.last_heartbeat = chrono::Utc::now() - chrono::Duration::seconds(301);
+                agents.update(&owner).unwrap();
+            } else {
+                respawn_train_owner(&root, "other-factory", owner_end == "deleted");
+            }
             let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
             assert!(crate::gates::codes_in(&detail).contains(&"G-113"), "{case}: {detail}");
             assert!(!landed(dir.path(), &source, target), "{case}: {detail}");

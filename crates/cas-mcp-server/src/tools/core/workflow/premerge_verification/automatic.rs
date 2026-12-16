@@ -1414,31 +1414,29 @@ fn hand_to_crown_holder(
 /// it. A retired owner is read from its row or, once shutdown deleted the row,
 /// from its retirement receipt; the newest live supervisor of its factory
 /// session on its machine runs the merge, preferring its name. `Err` is the
-/// G-113 refusal when the owner ended and that session has no live supervisor.
+/// G-113 refusal when the owner is not live (status and heartbeat, as G-113
+/// checks it) and that session has no live supervisor.
 fn merge_executor(root: &Path, owner_id: &str) -> Result<String, String> {
     use crate::supervisor_notices::is_live;
     let Some(agents) = crate::store::open_agent_store(root).ok().and_then(|agents| agents.list(None).ok()) else {
         return Ok(owner_id.to_string());
     };
     let session = |session: Option<&str>| session.map(str::trim).filter(|session| !session.is_empty()).map(str::to_owned);
-    let (name, machine, owned, ended) = match agents.iter().find(|agent| agent.id == owner_id) {
+    let (name, machine, owned) = match agents.iter().find(|agent| agent.id == owner_id) {
         Some(owner) if owner.role != cas_types::AgentRole::Supervisor || is_live(owner) => return Ok(owner_id.to_string()),
-        Some(owner) => (owner.name.clone(), owner.machine_id.clone(), session(owner.factory_session.as_deref()), !owner.is_alive()),
+        Some(owner) => (owner.name.clone(), owner.machine_id.clone(), session(owner.factory_session.as_deref())),
         None => match cas_store::SqliteAgentStore::open(root).and_then(|store| store.last_supervisor_end(owner_id)) {
-            Ok(Some((machine, end))) => (end.name, machine, session(end.factory_session.as_deref()), true),
+            Ok(Some((machine, end))) => (end.name, machine, session(end.factory_session.as_deref())),
             _ => return Ok(owner_id.to_string()),
         },
     };
     let Some(owned) = owned else { return Ok(owner_id.to_string()) };
-    match agents.iter()
+    agents.iter()
         .filter(|&agent| is_live(agent) && session(agent.factory_session.as_deref()).as_ref() == Some(&owned) && agent.machine_id == machine)
         .max_by_key(|agent| (agent.name == name, agent.registered_at))
-    {
-        Some(successor) => Ok(successor.id.clone()),
-        None if ended => Err(crate::gates::tag("G-113", format!(
-            "Approved merges run as a live registered supervisor; {name} ({owner_id}) ended and factory session {owned} has no live supervisor"))),
-        None => Ok(owner_id.to_string()),
-    }
+        .map(|successor| successor.id.clone())
+        .ok_or_else(|| crate::gates::tag("G-113", format!(
+            "Approved merges run as a live registered supervisor; {name} ({owner_id}) is not live and factory session {owned} has no live supervisor")))
 }
 
 pub async fn approved(

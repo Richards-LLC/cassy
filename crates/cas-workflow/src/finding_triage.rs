@@ -81,6 +81,7 @@ pub fn normalize_labels(main_journeys: &BTreeSet<String>, labels: &mut Vec<Strin
             .unwrap_or(if reproduced { FindingReach::Secondary } else { FindingReach::Theoretical }),
         journey: label_value(labels, "journey:"),
         repro,
+        ..FindingTriage::default()
     };
     let main = triage.journey.as_ref().is_some_and(|id| main_journeys.contains(id));
     triage.normalize(main);

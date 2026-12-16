@@ -1673,7 +1673,9 @@ pub mod tests {
         for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
             let (root, mut daemon) = fixture_for(cli).await;
             let name = daemon.app.supervisor_name().to_owned();
-            daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
+            // Each harness's own empty prompt: Codex draws `›`.
+            let prompt = if cli == cas_mux::SupervisorCli::Codex { "\x1bc\x1b[20;1H›" } else { "\x1bc\x1b[20;1H❯" };
+            daemon.app.mux.get_mut(&name).unwrap().feed(prompt.as_bytes()).unwrap();
             quiet_for(&mut daemon, &name, COMMAND_SETTLE);
             let run = Request::Run { command, confirmed: false };
             if cli != cas_mux::SupervisorCli::Claude {

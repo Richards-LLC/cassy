@@ -1,4 +1,0 @@
-### Fixed — Commander
-
-- **Task references in replies** — Was: a task named in a reply rendered as a 44px answer pill, so a sentence grew to double height, the tag outweighed headings and Warning callouts, and in a table cell several capsules stacked with brackets and commas stranded on lines of their own. Now: it is a quiet inline tag on the text's baseline (tag radius, subtle edge and tint, 0.9em text, regular-weight status), brackets and commas wrap with it, and a one-word identifier in a table's first column no longer splits at its hyphen.
-- **Copy Markdown and Copy CSV under Jump to latest** — Was: scrolling up a little from the end of a conversation made the Jump to latest row appear and take its height from the thread, sliding a table's Copy Markdown / Copy CSV row out of view beneath it. Now: the thread keeps its bottom edge in view when that row appears, so the Copy row stays visible.

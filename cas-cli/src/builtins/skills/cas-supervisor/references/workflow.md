@@ -27,6 +27,11 @@ A worker's close reason starts `PASS`, or `ISSUES` with the known defects, then 
 
 ## Phase 2: Coordinate
 
+For TCP test servers on a sandboxed macOS Claude worker, add the `local-server-test`
+label before assignment. Use a worker with no other tasks, including held work.
+Recycle if you add the label after launch. Specify a loopback host in the brief
+because the binding grant also allows wildcard listeners.
+
 1. Group tasks that touch the same files into one lane; the worker count is the number of parallel lanes. Spawn one isolated worker per lane, pre-assigned to its first task, with `lane=<light|standard|taste|heavy>` (the registry reports any fallback) or a complete recipe ([model-selection.md](model-selection.md)):
 
 <!-- BEGIN GENERATED SPAWN RECIPES: cas-factory lane registry -->

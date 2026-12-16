@@ -1,5 +1,5 @@
 use crate::mcp::tools::core::imports::*;
-use cas_types::{IssueSeverity, review_issue_blocks_today as blocks_today};
+use cas_types::{FindingReach, FindingSeverity, IssueSeverity, review_issue_blocks_today as blocks_today};
 
 /// Structured task label marking an Open task that was reopened by a rejected
 /// supervisor review and therefore needs a supervisor recovery decision.
@@ -142,13 +142,68 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
         .map_err(|_| invalid_verification_issues("could not decode issue objects"))
 }
 
-fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -> VerificationStatus {
+/// Balanced single-line `code` and "quoted" spans are mentions, not verdicts.
+/// An unmatched delimiter stays literal.
+fn strip_quoted_spans(line: &str) -> String {
+    let mut kept = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(|c: char| c == '`' || c == '"') {
+        let quote = &rest[at..at + 1];
+        kept.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        match rest.find(quote) {
+            Some(end) => { kept.push(' '); rest = &rest[end + 1..]; }
+            None => kept.push_str(quote),
+        }
+    }
+    kept + rest
+}
+
+/// task-verifier writes one acceptance criterion per summary line (G-172).
+/// Any standalone NOT VERIFIED fails a criterion. A concluding VERIFIED
+/// verdict ends the line, so later prose mentions do not count.
+fn marks_criterion_not_verified(summary: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    summary.lines().map(strip_quoted_spans).any(|line| {
+        for (at, token) in line.match_indices("VERIFIED") {
+            let (before, after) = (&line[..at], &line[at + token.len()..]);
+            if before.ends_with(ident) || after.starts_with(ident) {
+                continue;
+            }
+            let qualified = after.starts_with("::")
+                || after.strip_prefix('.').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()));
+            let negated = before.trim_end_matches(|c: char| c == '*' || c.is_whitespace())
+                .strip_suffix("NOT").is_some_and(|word| !word.ends_with(ident));
+            if negated && !qualified {
+                return true;
+            }
+            let before = before.trim_end_matches('*');
+            let after = after.trim_start_matches('*');
+            let spaced = after.trim_start();
+            let concludes = (before.is_empty() || before.ends_with(char::is_whitespace))
+                && (after.is_empty()
+                    || after.starts_with('—')
+                    || after.starts_with('–')
+                    || (after.starts_with(':') && !after.starts_with("::"))
+                    || after.strip_prefix('.').is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+                    || (spaced.len() < after.len() && ["—", "–", "- ", "--"].iter().any(|dash| spaced.starts_with(dash))));
+            if concludes {
+                return false;
+            }
+        }
+        false
+    })
+}
+
+/// `declared_main[i]` says whether issue `i` names a declared main journey.
+fn apply_review_policy(status: VerificationStatus, content: &mut Verification, declared_main: &[bool]) -> VerificationStatus {
     if !matches!(status, VerificationStatus::Approved | VerificationStatus::Rejected) {
         return status;
     }
+    let theoretical = |issue: &VerificationIssue| issue.triage.reach == FindingReach::Theoretical;
     for issue in &mut content.issues {
         if let Some(impact) = issue.impact {
-            issue.severity = if impact.blocks() {
+            issue.severity = if impact.blocks() && !theoretical(issue) {
                 IssueSeverity::Blocking
             } else {
                 IssueSeverity::Warning
@@ -156,20 +211,23 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
         }
     }
     let issues = &content.issues;
+    // A NOT VERIFIED criterion, or the P2 money/data-loss exception
+    // (docs/qa/triage.md), keeps the verifier's rejection.
+    let rejection_stands = marks_criterion_not_verified(&content.summary)
+        || issues.iter().zip(declared_main).any(|(issue, &main)| {
+            main && theoretical(issue) && matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss)
+        });
     let normalized = if issues.iter().any(blocks_today) {
         VerificationStatus::Rejected
-    } else if status == VerificationStatus::Rejected && !issues.is_empty() {
+    } else if status == VerificationStatus::Rejected && !issues.is_empty() && !rejection_stands {
         VerificationStatus::Approved
     } else {
         status
     };
-    if normalized == VerificationStatus::Approved {
-        for issue in content.issues.iter_mut().filter(|issue| issue.impact.is_some() && issue.is_blocking()) {
+    if normalized == VerificationStatus::Rejected {
+        for issue in content.issues.iter_mut().filter(|issue| theoretical(issue)) {
             issue.severity = IssueSeverity::Warning;
         }
-    }
-    if normalized != status {
-        content.summary = format!("{} (finding impact policy).\n{}", normalized, content.summary);
     }
     normalized
 }
@@ -191,18 +249,22 @@ pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Re
                 .collect()
         })
         .unwrap_or_default();
-    for issue in &mut issues {
-        crate::finding_triage::normalize_finding(&core.cas_root, &mut issue.triage);
-    }
+    let declared_main: Vec<bool> = issues.iter_mut()
+        .map(|issue| crate::finding_triage::normalize_finding(&core.cas_root, &mut issue.triage))
+        .collect();
     let mut authored_content = Verification::new(String::new(), req.task_id.clone());
     authored_content.summary = req.summary.clone();
     authored_content.issues = issues;
     authored_content.files_reviewed = files_reviewed;
+    // Judge the complete submission: sanitizing first can redact a NOT
+    // VERIFIED line or truncate away the finding that holds a rejection.
+    let submitted = VerificationStatus::from_storage(&req.status, None);
+    let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main);
     authored_content.sanitize_verifier_authored_content();
-    let review_status = apply_review_policy(
-        VerificationStatus::from_storage(&req.status, None), &mut authored_content,
-    );
-    authored_content.sanitize_verifier_authored_content();
+    if review_status != submitted {
+        authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
+        authored_content.sanitize_verifier_authored_content();
+    }
 
     authored_content.status = review_status;
     Ok(authored_content)
@@ -2024,20 +2086,61 @@ mod lifecycle_friction_tests {
         let unrated_blocking = serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":112,
             "category":"missing_validation", "severity":"blocking", "triage":reproduced,
             "problem":"A repository Git rejects now resolves as a launch target"});
-        for (issues, expected, blocking) in [
-            (vec![signal(564)], VerificationStatus::Approved, 0),
-            (vec![signal(563), wording.clone()], VerificationStatus::Approved, 0),
-            (vec![unrated_warning], VerificationStatus::Approved, 0),
-            (vec![unrated_blocking], VerificationStatus::Approved, 0),
-            (vec![correctness.clone(), signal(512), wording], VerificationStatus::Rejected, 1),
+        // cas-91713: rocketship-template ver-ff7ac598912f approved itself while
+        // AC2 (Stripe replay) was NOT VERIFIED and every finding was a code read.
+        let code_read = |impact: Option<&str>, severity: &str, journey: &str| serde_json::json!({
+            "file":"src/billing/stripe.rs", "category":"missing_validation", "severity":"blocking",
+            "impact":impact, "triage":{"severity":severity, "reach":"main", "journey":journey},
+            "problem":"Webhook replay is never reconciled against the ledger"});
+        let replayed = serde_json::json!({"file":"src/billing/stripe.rs", "category":"missing_validation",
+            "severity":"blocking", "impact":"correctness", "problem":"Webhook replay credits twice",
+            "triage":{"reach":"main", "journey":"stripe-replay", "repro":"replay evt_1 twice; the ledger credits twice"}});
+        let broken = code_read(Some("correctness"), "broken", "stripe-replay");
+        let verified = "Code VERIFIED; regression test shape differs";
+        // The ver-befd2314d4bf summary shape; CRLF used to redact it before the guard read it.
+        let not_verified = "1. VERIFIED — Credit debits are transactional.\r\n2. NOT VERIFIED — Reconciliation can falsely confirm cancellation.";
+        let quoted = "AC1: VERIFIED — the report displays `NOT VERIFIED` for incomplete work";
+        let money_on_main = code_read(Some("correctness"), "money", "checkout");
+        use cas_types::{IssueSeverity::{Blocking, Warning}, VerificationStatus::{Approved, Rejected}};
+        let mut rows = vec![
+            (verified, vec![signal(564)], Approved, 0, vec![Warning]),
+            (verified, vec![signal(563), wording.clone()], Approved, 0, vec![Warning, Warning]),
+            (verified, vec![unrated_warning.clone()], Approved, 0, vec![Warning]),
+            (verified, vec![unrated_blocking], Approved, 0, vec![Blocking]),
+            (verified, vec![correctness.clone(), signal(512), wording], Rejected, 1, vec![Blocking, Warning, Warning]),
+            (not_verified, vec![broken.clone()], Rejected, 0, vec![Warning]),
+            (verified, vec![money_on_main.clone()], Rejected, 0, vec![Warning]),
+            // Sanitizing keeps 128 issues; the 129th still holds the rejection.
+            (verified, [vec![unrated_warning; 128], vec![money_on_main]].concat(), Rejected, 0, vec![Warning; 128]),
+            (verified, vec![code_read(Some("correctness"), "data_loss", "refunds")], Approved, 0, vec![Warning]),
+            (verified, vec![replayed, broken.clone(), code_read(None, "broken", "stripe-replay")], Rejected, 1, vec![Blocking, Warning, Warning]),
+        ];
+        // G-172: identifiers, labels and chained criteria cannot hide a NOT VERIFIED verdict.
+        for summary in [
+            "AC2 EMAIL_VERIFIED gate: NOT VERIFIED — the flag is never set",
+            "AC2 EmailStatus.VERIFIED gate: NOT VERIFIED — the flag is never set",
+            "AC2 `EmailStatus.VERIFIED` gate: NOT VERIFIED — the flag is never set",
+            "AC2 Status::VERIFIED gate: NOT VERIFIED — the flag is never set",
+            "AC2 VERIFIED badge — NOT VERIFIED",
+            "AC1 VERIFIED; AC2 NOT VERIFIED",
+            "AC2: `NOT VERIFIED — the closing backtick is missing",
         ] {
-            let (_dir, core, task, dispatch) = fixture(&mut env);
+            rows.push((summary, vec![broken.clone()], Rejected, 0, vec![Warning]));
+        }
+        for summary in [quoted, "AC1: VERIFIED — the report displays NOT VERIFIED for incomplete work"] {
+            rows.push((summary, vec![broken.clone(), code_read(None, "broken", "stripe-replay")], Approved, 0, vec![Warning, Blocking]));
+        }
+        for (summary, issues, expected, blocking, severities) in rows {
+            let (dir, core, task, dispatch) = fixture(&mut env);
+            std::fs::create_dir_all(dir.path().join("docs/qa")).unwrap();
+            std::fs::write(dir.path().join("docs/qa/journeys.yaml"),
+                "main_journeys: [checkout]\njourneys:\n- id: checkout\n  status: live\n").unwrap();
             let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
-                "summary":"Code VERIFIED; regression test shape differs", "issues":serde_json::to_string(&issues).unwrap()});
+                "summary":summary, "issues":serde_json::to_string(&issues).unwrap()});
             core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
             let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
-            assert_eq!((verdict.status, verdict.blocking_count()), (expected, blocking));
-            assert_eq!(verdict.issues.len(), issues.len());
+            assert_eq!((verdict.status, verdict.blocking_count()), (expected, blocking), "{summary} {}", issues[0]);
+            assert_eq!(verdict.issues.iter().map(|issue| issue.severity).collect::<Vec<_>>(), severities, "{summary}");
         }
     }
 

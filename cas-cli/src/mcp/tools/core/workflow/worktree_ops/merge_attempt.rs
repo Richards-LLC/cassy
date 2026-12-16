@@ -1227,6 +1227,10 @@ impl CasCore {
             let merge_result = if publish_before_ref || production_batch.is_some() {
                 let branch = worktree.parent_branch.clone();
                 let publication_source = parked_source_tip.as_deref().unwrap_or(&worktree.branch).to_string();
+                // cas-8a0b: a live delivery checkout lends the installed
+                // dependencies its pre-push hook runs. A remote-only delivery
+                // has none, so a leftover directory there lends nothing.
+                let delivery_checkout = source_worktree_live.then(|| worktree.path.clone());
                 let mut publish = |head: &str, base: &str| {
                     if let Some((candidate, reviewed)) = &production_batch {
                         crate::qa_batch::production::validate_landing(&cwd, candidate, reviewed, head, base)
@@ -1248,6 +1252,7 @@ impl CasCore {
                     }
                     let outcome = manager.git().publish_merge_candidate(
                         &branch, head, premerge_approval.is_none() && production_batch.is_none(),
+                        delivery_checkout.as_deref(),
                     );
                     let published = match &outcome {
                         crate::worktree::git::TargetPushOutcome::Pushed { sha }

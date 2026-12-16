@@ -48,23 +48,31 @@ pub(super) fn format_context_usage(usage: ContextUsage) -> String {
 /// A worker's own measured occupancy, delivered through its authenticated MCP
 /// response. Reuse worker_status accounting; never classify lifetime billing.
 /// Bucket notices to avoid adding the same warning to every tool result.
-pub(crate) fn worker_context_notice(
+/// cas-f030: only the lifecycle's checkpoint decision tells a worker to
+/// checkpoint, so a restart held by its margin is never told to.
+pub fn worker_context_notice(
     root: &std::path::Path,
     agent: &cas_types::Agent,
     transcript: Option<&std::path::Path>,
 ) -> Option<String> {
     if agent.role != cas_types::AgentRole::Worker { return None; }
-    let threshold = crate::config::Config::load(root).ok()?.factory()
+    let percent = crate::config::Config::load(root).ok()?.factory()
         .worker_context_checkpoint_percent();
     let usage = transcript.and_then(|path| worker_context_usage(root, agent, path));
     let (bucket, text) = match usage {
         Some(ContextUsage { input_tokens, model_context_window: Some(window) }) if window > 0 => {
-            let percent = input_tokens.saturating_mul(100) / window;
-            if percent < u64::from(threshold) {
+            let occupancy = cas_workflow::supervisor_auto_clear::ContextOccupancy {
+                input_tokens,
+                model_context_window: Some(window),
+            };
+            let cas_workflow::worker_lifecycle::CheckpointDecision::Checkpoint { threshold } =
+                cas_workflow::worker_lifecycle::checkpoint_decision(root, agent, None, &occupancy, percent)
+            else {
                 context_notice_buckets().lock().ok()?.remove(&context_notice_key(root, agent));
                 return None;
-            }
-            (percent / 5, format!("context used: {percent}% ({input_tokens}/{window} input tokens, harness accounting). Checkpoint at {threshold}%; do not estimate context from cumulative tokens or tool output."))
+            };
+            let used = input_tokens.saturating_mul(100) / window;
+            (used / 5, format!("context used: {used}% ({input_tokens}/{window} input tokens, harness accounting). Checkpoint limit {threshold} input tokens; do not estimate context from cumulative tokens or tool output."))
         }
         Some(usage) => (u64::MAX, format!("context used: unknown ({} input tokens; harness window unavailable). Do not guess a percentage.", usage.input_tokens)),
         None => (u64::MAX, "context used: unknown (harness usage unavailable). Do not guess a percentage.".into()),

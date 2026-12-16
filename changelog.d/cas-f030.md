@@ -13,6 +13,7 @@
   window is known. After a checkpoint, the next worker on the same task is not
   asked again until its context grows by half the limit past the context it
   restarted with. The checkpoint row is stamped as daemon-originated so the
-  turn ledger attributes its wake, and the worker's context notice names the
-  configured percent instead of a fixed 80%. A stored 0 or a value above 100
+  turn ledger attributes its wake. The worker's context notice uses the same
+  decision, so a restart held by the margin is never told to checkpoint, and
+  no checkpoint is asked unless the task's checkpoint record was saved first. A stored 0 or a value above 100
   reads as the default 80, and `cas config set` accepts 1 to 100.

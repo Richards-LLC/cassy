@@ -265,28 +265,13 @@ pub fn reconcile_context(
     let config = crate::config::Config::load(root)?;
     let percent = config.factory().worker_context_checkpoint_percent();
     let window = usage.model_context_window.filter(|window| *window > 0);
-    let limit = checkpoint_limit(percent, window);
-    let record_path = checkpoint_record_path(root, session, &task.id);
-    let threshold = match read_checkpoint_record(&record_path) {
-        // Another agent took the checkpoint on this task: this one is its
-        // restart, and its first measurement is the context it restarted with.
-        Some(mut record) if record.nudged_agent != worker.id => {
-            if record.baseline_agent.as_deref() != Some(worker.id.as_str()) {
-                record.baseline_agent = Some(worker.id.clone());
-                record.baseline = input_tokens;
-                // Unsaved, the next tick measures the baseline again: later, so higher.
-                if let Err(error) = write_checkpoint_record(&record_path, &record) {
-                    tracing::warn!(%error, task = %task.id, "cannot record the restart's context baseline");
-                }
-            }
-            rearm_threshold(limit, record.baseline)
-        }
-        _ => limit,
+    let threshold = match checkpoint_decision(root, worker, Some(&task.id), &usage, percent) {
+        CheckpointDecision::Checkpoint { threshold } => Some(threshold),
+        CheckpointDecision::Hold { .. } => None,
     };
-    let over = input_tokens >= threshold;
     // A requested checkpoint runs to its handoff and restart whatever a later
     // window report does to the limit.
-    if !over && !worker.metadata.contains_key(CHECKPOINT_REQUEST) {
+    if threshold.is_none() && !worker.metadata.contains_key(CHECKPOINT_REQUEST) {
         return Ok(());
     }
     let _lock = crate::worker_task_queue::worker_lock(root, worker, "lifecycle")
@@ -344,9 +329,9 @@ pub fn reconcile_context(
         }
         return Ok(());
     }
-    if !over {
+    let Some(threshold) = threshold else {
         return Ok(());
-    }
+    };
     let prefix = cli.backend().capabilities().tool_prefix;
     let basis = match window {
         Some(window) => format!("; {percent}% of the {window}-token model window"),
@@ -359,8 +344,13 @@ pub fn reconcile_context(
         handoffs[0].display(),
         task.id,
     );
-    // cas-f030: the in-flight marker is saved before the urgent row, so a
-    // failure after it can never queue a second request for this agent.
+    // cas-f030: the task's record and the in-flight marker are durable before
+    // the urgent row. Unrecorded, the next agent on the task would be asked
+    // again at once, so nothing is asked.
+    write_checkpoint_record(
+        &checkpoint_record_path(root, session, &task.id),
+        &CheckpointRecord { nudged_agent: worker.id.clone(), ..CheckpointRecord::default() },
+    )?;
     current
         .metadata
         .insert(CHECKPOINT_REQUEST.into(), chrono::Utc::now().to_rfc3339());
@@ -384,13 +374,74 @@ pub fn reconcile_context(
         let _ = agents.update(&current);
         return Err(error);
     }
-    // Unsaved, the next agent on the task loses only the restart margin.
-    let record = CheckpointRecord { nudged_agent: worker.id.clone(), ..CheckpointRecord::default() };
-    if let Err(error) = write_checkpoint_record(&record_path, &record) {
-        tracing::warn!(%error, task = %task.id, "cannot record the context checkpoint");
-    }
     let _ = cas_factory::notify_daemon(root);
     Ok(())
+}
+
+/// cas-f030: may Cassy ask this worker to checkpoint now? The daemon's
+/// request and the worker's MCP notice both decide here, so a restart held by
+/// its margin is never told to checkpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckpointDecision {
+    /// At or past `threshold` input tokens: checkpoint now.
+    Checkpoint { threshold: u64 },
+    /// Below the threshold; checkpoint once input reaches `until`.
+    Hold { until: u64 },
+}
+
+/// The checkpoint decision for `worker` on `task_id` (its bound or active task
+/// when `None`) at `percent` of the measured model window.
+pub fn checkpoint_decision(
+    root: &Path,
+    worker: &Agent,
+    task_id: Option<&str>,
+    usage: &crate::supervisor_auto_clear::ContextOccupancy,
+    percent: u8,
+) -> CheckpointDecision {
+    let limit = checkpoint_limit(percent, usage.model_context_window);
+    let task = task_id.map(str::to_owned).or_else(|| active_task(root, worker));
+    let record_path = worker
+        .factory_session
+        .as_deref()
+        .zip(task.as_deref())
+        .map(|(session, task)| checkpoint_record_path(root, session, task));
+    let record = record_path.as_deref().and_then(read_checkpoint_record);
+    let threshold = match (record_path, record) {
+        // Another agent took the checkpoint on this task: this one is its
+        // restart, and its first measurement is the context it restarted with.
+        (Some(path), Some(mut record)) if record.nudged_agent != worker.id => {
+            if record.baseline_agent.as_deref() != Some(worker.id.as_str()) {
+                record.baseline_agent = Some(worker.id.clone());
+                record.baseline = usage.input_tokens;
+                // Unsaved, the next measurement records it again: later, so higher.
+                if let Err(error) = write_checkpoint_record(&path, &record) {
+                    tracing::warn!(%error, worker = %worker.name, "cannot record the restart's context baseline");
+                }
+            }
+            rearm_threshold(limit, record.baseline)
+        }
+        _ => limit,
+    };
+    if usage.input_tokens >= threshold {
+        CheckpointDecision::Checkpoint { threshold }
+    } else {
+        CheckpointDecision::Hold { until: threshold }
+    }
+}
+
+fn active_task(root: &Path, worker: &Agent) -> Option<String> {
+    if let Some(bound) = worker.metadata.get(TASK_BINDING) {
+        return Some(bound.clone());
+    }
+    crate::store::open_task_store_cached(root)
+        .ok()?
+        .ids_by_assignees_and_statuses(
+            &[worker.name.as_str(), worker.id.as_str()],
+            &[TaskStatus::InProgress, TaskStatus::Blocked],
+        )
+        .ok()?
+        .into_iter()
+        .next()
 }
 
 /// `percent` of a harness-reported model window; [`UNKNOWN_WINDOW_LIMIT`]

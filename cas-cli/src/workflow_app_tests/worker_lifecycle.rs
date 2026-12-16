@@ -230,15 +230,18 @@ async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
     std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
         "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
-    // cas-f030: an unwritable checkpoint record never repeats the urgent request.
-    std::fs::write(root.join("worker-checkpoints"), "not a directory").unwrap();
-    for _ in 0..2 {
-        reconcile_context(&root, &agents.get(&worker.id).unwrap(), &task, Some(&transcript)).unwrap();
-    }
-    assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
-    let asked = crate::store::open_prompt_queue_store(&root).unwrap()
+    // cas-f030: unrecorded, the next agent on the task would be asked at once,
+    // so a checkpoint record that cannot be written asks nothing.
+    let asked = || crate::store::open_prompt_queue_store(&root).unwrap()
         .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 100).unwrap();
-    assert_eq!(asked.len(), 1);
+    std::fs::write(root.join("worker-checkpoints"), "not a directory").unwrap();
+    assert!(reconcile_context(&root, &worker, &task, Some(&transcript)).is_err());
+    assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
+    assert!(asked().is_empty());
+    std::fs::remove_file(root.join("worker-checkpoints")).unwrap();
+    reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
+    assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
+    assert_eq!(asked().len(), 1);
 
     // The worker follows its checkpoint with a close.
     let core = Application.test_core(&root, &worker.id);
@@ -506,10 +509,16 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     restarted.metadata = worker.metadata.clone();
     crate::store::open_agent_store(&root).unwrap().register(&restarted).unwrap();
     crate::supervisor_auto_clear::record_harness_window(&root, &restarted.id, 1_000_000);
+    // Its MCP notice follows the same decision: never told to checkpoint inside the margin.
+    let notice = |agent: &Agent| crate::mcp::tools::service::factory_ops::worker_context_notice(
+        &root, agent, Some(&transcript));
     for input in [600_000, 800_000, 999_999] {
         assert_eq!(measure(&restarted, input).len(), 1, "{input}: within the margin over its restart");
+        assert_eq!(notice(&restarted), None, "{input}");
     }
     assert_eq!(measure(&restarted, 1_000_000).len(), 2, "grown by half the limit: checkpoint again");
+    let told = notice(&restarted).unwrap();
+    assert!(told.contains("Checkpoint limit 1000000 input tokens"), "{told}");
 }
 
 #[test]

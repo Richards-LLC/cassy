@@ -1,6 +1,0 @@
-title: A render before a reader's queued scroll event must not put back their earlier reading place
-statement: In a thread that is not following its tail, a scroll the view has not seen yet (scrollIntoView, find in page) is the reader's, so a render or resize that lands before its event keeps it. Only a reset to the thread's top, a re-mount, restores the remembered reading place.
-found: 2026-12-16
-tasks: [cas-682f]
-invariants: [HUB-J22-GOAL, HUB-J4-GOAL]
-journeys: [HUB-J22, HUB-J4]

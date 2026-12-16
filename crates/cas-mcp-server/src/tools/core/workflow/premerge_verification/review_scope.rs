@@ -65,42 +65,87 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     if git(&current.repository, &["merge-base", "--is-ancestor", &previous.head, &current.head]).is_err() {
         return Ok(full("source_scope_changed"));
     }
-    let changed = git(&current.repository, &["diff", "--name-only", &previous.head, &current.head, "--"])?;
+    // GH #2930: a disjoint target advance merged into the branch puts target
+    // files in previous.head..current.head. The delta is only the paths the
+    // delivery itself changed in either round.
+    let owned: std::collections::BTreeSet<&str> =
+        previous.files.iter().chain(&current.files).map(String::as_str).collect();
+    let changed: Vec<String> = git(&current.repository, &["diff", "--name-only", &previous.head, &current.head, "--"])?
+        .lines().filter(|file| owned.contains(file)).map(str::to_owned).collect();
     let modules: Vec<_> = previous.files.iter().filter_map(|file| Path::new(file).parent()).collect();
-    if changed.lines().any(|file| !previous.files.iter().any(|prior| prior == file)
+    if changed.iter().any(|file| !previous.files.contains(file)
         && !modules.iter().any(|module| !module.as_os_str().is_empty() && Path::new(file).starts_with(module)))
     {
         return Ok(full("modules_changed"));
     }
-    let diff = git(&current.repository, &["diff", "--no-ext-diff", "--no-textconv", &previous.head, &current.head, "--"])?;
+    let diff = if changed.is_empty() { String::new() } else {
+        let mut args = vec!["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", previous.head.as_str(), current.head.as_str(), "--"];
+        args.extend(changed.iter().map(String::as_str));
+        git(&current.repository, &args)?
+    };
     let names = regex::Regex::new(r"(?:pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type)|export\s+(?:async\s+)?(?:function|class|interface|type|const))\s+([A-Za-z_][A-Za-z0-9_]*)").map_err(|e| e.to_string())?;
     let mut symbols = std::collections::BTreeSet::new();
-    for file in changed.lines() {
+    for file in changed.iter().filter(|file| source_file(file)) {
         if let Some(stem) = Path::new(file).file_stem().and_then(|s| s.to_str())
             && !matches!(stem, "mod" | "lib" | "index") { symbols.insert(stem.to_owned()); }
         if let Ok(source) = git(&current.repository, &["show", &format!("{}:{file}", current.head)]) {
             symbols.extend(names.captures_iter(&source).map(|capture| capture[1].to_owned()));
         }
     }
-    let mut args = vec!["grep", "-l", "-w", "-F"];
-    for symbol in &symbols { args.extend(["-e", symbol.as_str()]); }
-    let consumers = if symbols.is_empty() { Vec::new() } else {
-        args.extend([current.head.as_str(), "--"]);
-        let output = Command::new("git").arg("-C").arg(&current.repository).args(&args)
-            .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("GIT_COMMON_DIR")
-            .output().map_err(|e| e.to_string())?;
-        if !output.status.success() && output.status.code() != Some(1) {
-            return Err(format!("consumer search failed: {}", String::from_utf8_lossy(&output.stderr)));
-        }
-        String::from_utf8_lossy(&output.stdout).lines()
-            .filter_map(|line| line.strip_prefix(&format!("{}:", current.head)))
-            .filter(|file| !changed.lines().any(|changed| changed == *file))
-            .map(str::to_owned).collect::<Vec<_>>()
-    };
+    let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
         "mode":"delta", "prior_reviewed_sha":previous.head, "head":current.head,
         "prior_blocking_findings":prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>(),
         "prior_verdict":prior.summary, "diff":diff, "consumer_candidates":consumers,
-        "consumer_symbols":symbols,
+        "consumer_symbols":symbols, "consumer_search_complete":consumer_search_complete,
     }))
+}
+
+/// Languages whose files can call a changed symbol. Docs, plans, lockfiles,
+/// release notes and hidden tool state only mention it (GH #2930).
+const SOURCE_EXTENSIONS: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "java", "kt", "swift",
+    "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php", "scala", "sh", "vue", "svelte",
+];
+/// The consumer search is a hint inside the verifier's deadline; it must not
+/// spend it (GH #2930 measured 11+ minutes across a whole tree).
+const MAX_CONSUMER_SYMBOLS: usize = 128;
+const CONSUMER_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn source_file(file: &str) -> bool {
+    let path = Path::new(file);
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
+        && !path.components().any(|part| {
+            let part = part.as_os_str().to_string_lossy();
+            part.starts_with('.') || part == "docs"
+        })
+}
+
+/// Unchanged source files that name a changed symbol, and whether every symbol
+/// was searched within the time bound.
+fn find_consumers(current: &Scope, symbols: &std::collections::BTreeSet<String>, changed: &[String]) -> Result<(Vec<String>, bool), String> {
+    if symbols.is_empty() { return Ok((Vec::new(), true)); }
+    let mut command = Command::new("git");
+    command.arg("-C").arg(&current.repository).args(["grep", "-l", "-w", "-F"]);
+    for symbol in symbols.iter().take(MAX_CONSUMER_SYMBOLS) { command.args(["-e", symbol.as_str()]); }
+    command.arg(&current.head).arg("--")
+        .args(SOURCE_EXTENSIONS.iter().map(|ext| format!(":(glob)**/*.{ext}")))
+        .args([":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**", ":(exclude,glob)**/docs/**"])
+        .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("GIT_COMMON_DIR");
+    let output = match crate::bounded_process::run_command(&mut command,
+        crate::bounded_process::Deadline::after(CONSUMER_SEARCH_TIMEOUT), CONSUMER_SEARCH_TIMEOUT)
+    {
+        Ok(output) => output,
+        Err(crate::bounded_process::BoundedCommandError::TimedOut) => return Ok((Vec::new(), false)),
+        Err(crate::bounded_process::BoundedCommandError::Io) => return Err("consumer search could not run".into()),
+    };
+    if !output.status.success() && output.status.code() != Some(1) {
+        return Err(format!("consumer search failed: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let prefix = format!("{}:", current.head);
+    let found = String::from_utf8_lossy(&output.stdout).lines()
+        .filter_map(|line| line.strip_prefix(&prefix))
+        .filter(|file| !changed.iter().any(|changed| changed == file))
+        .map(str::to_owned).collect();
+    Ok((found, symbols.len() <= MAX_CONSUMER_SYMBOLS))
 }

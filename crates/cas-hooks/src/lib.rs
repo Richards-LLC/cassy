@@ -198,17 +198,7 @@ pub fn handle_hook_with_root<R: Deref<Target = Path>>(
     // Permission hooks must always run their normal policy handlers, including
     // for a nested process. An empty output here would silently allow tools.
     if !matches!(event_name, "PreToolUse" | "PermissionRequest")
-        && cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() == Ok("1")
-        && let Ok(id) = cas_core::env_overlay::var("CAS_SESSION_ID")
-        && !id.trim().is_empty()
-        && let Some(root) = cas_root.as_deref()
-        && let Ok(store) = crate::store::open_agent_store(root)
-        && let Err(error) = integration::ensure_factory_process_owner(
-            store.as_ref(),
-            &id,
-            Some(crate::agent_id::get_cc_pid_for_hook()),
-            None,
-        )
+        && let Some(error) = foreign_factory_owner(cas_root.as_deref())
     {
         tracing::warn!(%error, "ignoring nested harness hook for another factory process");
         return Ok(HookOutput::empty());
@@ -267,6 +257,25 @@ pub fn handle_hook_with_root<R: Deref<Target = Path>>(
         }
     }
     result
+}
+
+/// The refusal when another live harness owns this factory hook's
+/// `CAS_SESSION_ID`. `None` outside a factory or when no agent store opens.
+pub fn foreign_factory_owner(cas_root: Option<&Path>) -> Option<cas_store::StoreError> {
+    if cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() != Ok("1") {
+        return None;
+    }
+    let id = cas_core::env_overlay::var("CAS_SESSION_ID")
+        .ok()
+        .filter(|id| !id.trim().is_empty())?;
+    let store = crate::store::open_agent_store(cas_root?).ok()?;
+    integration::ensure_factory_process_owner(
+        store.as_ref(),
+        &id,
+        Some(crate::agent_id::get_cc_pid_for_hook()),
+        None,
+    )
+    .err()
 }
 
 /// cas-d0fe: a Codex factory pane's native hook `session_id` is its thread

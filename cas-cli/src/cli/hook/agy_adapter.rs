@@ -46,7 +46,7 @@ fn mcp_call(args: &Value) -> Option<(String, Value)> {
 /// lifted into `session_id` by [`to_claude_input`] and then swapped for the
 /// Cassy session, so the pairing has to be taken from the raw payload. This
 /// never affects the guard: a failure is only logged.
-pub(super) fn record_conversation(raw: &str) {
+pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>) {
     if cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() != Ok("1") {
         return;
     }
@@ -63,6 +63,10 @@ pub(super) fn record_conversation(raw: &str) {
     let (Some(conversation), Some(state)) = (conversation, cas_pty::agy_state_dir()) else {
         return;
     };
+    if let Some(error) = crate::hooks::foreign_factory_owner(cas_root) {
+        tracing::debug!(%error, "not recording a nested agy conversation");
+        return;
+    }
     if let Err(error) = cas_pty::record_agy_conversation_in(&state, session.trim(), conversation) {
         tracing::debug!(%error, "could not record the agy conversation for this session");
     }
@@ -403,6 +407,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_factory_hook_records_the_conversation_its_session_runs() {
         let mut env = TestEnvGuard::temp_home();
@@ -410,19 +415,46 @@ mod tests {
         env.set("CAS_FACTORY_MODE", "1");
         env.set("CAS_SESSION_ID", "cas-sess");
         // A payload with no conversation, or not an object, records nothing.
-        record_conversation(r#"{"hookEventName":"Stop"}"#);
-        record_conversation("not json");
+        record_conversation(r#"{"hookEventName":"Stop"}"#, None);
+        record_conversation("not json", None);
         assert!(!state.join("cas-conversations").exists());
 
-        record_conversation(r#"{"conversationId":"child","rootConversationId":"root"}"#);
+        record_conversation(r#"{"conversationId":"child","rootConversationId":"root"}"#, None);
         let link = state.join("cas-conversations/cas-sess");
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "root");
-        record_conversation(r#"{"conversationId":"only"}"#);
+
+        let project = env.home().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let root = crate::store::init_cas_dir(&project).unwrap();
+        env.set("CAS_ROOT", &root);
+        env.set("CAS_HOOK_HARNESS", "agy");
+        let hook = |event: &str, payload: &str| {
+            super::super::process_hook_input(event, Ok(payload.into()), false).unwrap();
+        };
+        let mid_turn = |conversation: &str| {
+            format!(r#"{{"hookEventName":"PreInvocation","conversationId":"{conversation}","invocationNum":1}}"#)
+        };
+        hook("UserPromptSubmit", &mid_turn("only"));
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
+        let mut owner = crate::bounded_process::Command::new("sh")
+            .args(["-c", "read line"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut row = cas_types::Agent::new("cas-sess".into(), "owner".into());
+        row.role = cas_types::AgentRole::Worker;
+        row.pid = Some(owner.id());
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut row, owner.id());
+        crate::store::open_agent_store(&root).unwrap().register(&row).unwrap();
+        hook("UserPromptSubmit", &mid_turn("nested"));
+        hook("Stop", r#"{"hookEventName":"Stop","conversationId":"nested"}"#);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
+        drop(owner.stdin.take());
+        owner.wait().unwrap();
 
         // Outside a factory the Cassy session id names nothing to record.
         env.set("CAS_FACTORY_MODE", "0");
-        record_conversation(r#"{"conversationId":"other"}"#);
+        record_conversation(r#"{"conversationId":"other"}"#, None);
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
     }
 }

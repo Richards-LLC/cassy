@@ -1,7 +1,6 @@
 use super::*;
 use cas_store::wait_budget;
 
-/// Prepare one wake for `name` and check its supervisor transcript decides it.
 fn assert_supervisor_transcript_decides_wake(
     root: &std::path::Path, daemon: &mut FactoryDaemon, name: &str, row: cas_store::QueuedPrompt, busy: bool,
 ) {
@@ -74,8 +73,6 @@ pub fn codex_and_agy_supervisor_transcripts_release_idle_wake_and_keep_tool_call
         std::fs::write(path, records.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
         assert_supervisor_transcript_decides_wake(&root, &mut daemon, &name, queue.queued_prompt(id).unwrap().unwrap(), busy);
     }
-    // cas-92f3: an agy supervisor's step log decides the same wake. The
-    // worker resolver read it as Claude, so every agy wake had no evidence.
     for busy in [false, true] {
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -91,7 +88,6 @@ pub fn codex_and_agy_supervisor_transcripts_release_idle_wake_and_keep_tool_call
             super::SUPERVISOR_STARTUP_SOURCE, &name, "payload-wake", Some(&daemon.session_name),
             None, None, false, Some(&cas_store::QueueOrigin::Daemon),
         ).unwrap().id();
-        // agy stamps whole seconds and records which conversation runs this session.
         let now = chrono::Utc::now();
         let at = |ago| (now - chrono::Duration::seconds(ago)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut steps = vec![

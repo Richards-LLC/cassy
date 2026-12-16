@@ -169,11 +169,6 @@ async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
     );
 }
 
-/// cas-92f3: Antigravity runs hooks through `sh -c` and dash forks, so a hook's
-/// parent is the wrapper and `agy` is its grandparent. Unrecognised, the hook
-/// resolved the wrapper and MCP never stamped agy's start time: every agy hook
-/// was refused as nested, and after a restart SessionStart stored the wrapper,
-/// so the supervisor's own MCP was refused. A second agy must stay nested.
 #[cfg(target_os = "linux")]
 #[test]
 fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3() {
@@ -183,7 +178,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     use std::io::BufRead;
     use std::process::Stdio;
 
-    /// Lives until its stdin closes.
     struct Live(std::process::Child);
     impl Drop for Live {
         fn drop(&mut self) {
@@ -195,7 +189,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let bin = env.home().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::os::unix::fs::symlink("/bin/sh", bin.join("agy")).unwrap();
-    // agy -> `sh -c` hook wrapper; returns agy and the wrapper's PID.
     let agy = || {
         let mut child = Command::new(bin.join("agy"))
             .args(["-c", "/bin/sh -c 'echo $$; read a'; read b"])
@@ -222,7 +215,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let hook_pid = harness_pid_for_hook_parent(wrapper);
     assert_eq!(hook_pid, harness, "a hook under agy's sh wrapper belongs to agy");
 
-    // Restart: SessionStart registers first, then the supervisor's MCP binds.
     let (mut row, _) = register_session_start_agent(
         &root, agents.as_ref(), "agy-supervisor", Some("kind-heron-37"), Some("supervisor"),
         hook_pid, None,
@@ -232,7 +224,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     ensure_factory_process_owner(agents.as_ref(), &row.id, Some(backend.0.id()), Some(harness))
         .expect("agy's own MCP owns the row its SessionStart registered");
 
-    // Fresh launch: MCP registers first with agy as its parent, then hooks fire.
     row.pid = Some(backend.0.id());
     stamp_pid_fingerprint(&mut row, backend.0.id());
     row.ppid = Some(harness);
@@ -241,7 +232,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     ensure_factory_process_owner(agents.as_ref(), &row.id, Some(hook_pid), None)
         .expect("agy's own hook owns the row its MCP registered");
 
-    // Negative control: another agy that inherited this identity is nested.
     let (nested, nested_wrapper) = agy();
     let nested_backend = mcp_backend();
     for (pid, ppid) in [

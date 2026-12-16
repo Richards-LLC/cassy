@@ -364,9 +364,6 @@ pub fn comm_looks_like_harness(comm: &str) -> bool {
     let c = comm.to_ascii_lowercase();
     // Substring match: covers `claude`, `claude-code`, `grok`, full paths
     // already basenamed by callers, and `codex` / `codex-cli`.
-    // cas-92f3: agy runs hooks through `sh -c`, so without its name a hook
-    // resolved the exited wrapper and its live MCP row was refused as nested.
-    // Three letters are too short for a substring, so match the basename.
     c.contains("claude")
         || c.contains("codex")
         || c.contains("grok")

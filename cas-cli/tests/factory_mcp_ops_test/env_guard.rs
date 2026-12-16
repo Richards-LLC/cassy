@@ -15,7 +15,7 @@ thread_local! {
 /// exercise Codex availability run in isolated children whose `Command`
 /// supplies both HOME and PATH.
 pub(super) struct EnvGuard {
-    _guard: TestEnvGuard,
+    pub(super) _guard: TestEnvGuard,
 }
 
 impl EnvGuard {

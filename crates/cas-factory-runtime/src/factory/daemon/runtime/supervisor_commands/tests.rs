@@ -1304,18 +1304,18 @@ pub fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_ow
     assert!(native_observation(Command::Rewind, "❯", "❯", "").is_none(), "an unchanged idle prompt opened nothing");
     assert!(native_observation(Command::Rewind, ">", "> /rewind\n>", "").is_none(), "agy echoes the typed line, which is not a picker");
     for (cli, capture) in [
-        (cas_mux::SupervisorCli::Codex, include_str!("fixtures/native-models/codex-082842-shell.txt")),
-        (cas_mux::SupervisorCli::Grok, include_str!("fixtures/native-models/grok-083113-shell.txt")),
-        (cas_mux::SupervisorCli::Agy, include_str!("fixtures/native-models/agy-083344-shell.txt")),
+        (cas_mux::SupervisorCli::Codex, include_str!("../fixtures/native-models/codex-082842-shell.txt")),
+        (cas_mux::SupervisorCli::Grok, include_str!("../fixtures/native-models/grok-083113-shell.txt")),
+        (cas_mux::SupervisorCli::Agy, include_str!("../fixtures/native-models/agy-083344-shell.txt")),
     ] {
         assert_eq!(shell_screen_output(cli, capture, "echo probe-shell").as_deref(), Some("probe-shell"), "{cli:?}");
         assert_eq!(shell_screen_output(cli, capture, "echo another-line"), None, "{cli:?}: another line's run is not this one's output");
     }
     for (command, capture) in [
-        (Command::Compact, include_str!("fixtures/native-models/grok-083108-compact.txt")),
-        (Command::Compact, include_str!("fixtures/native-models/agy-083329-compact.txt")),
-        (Command::Clear, include_str!("fixtures/native-models/grok-083120-clear.txt")),
-        (Command::Clear, include_str!("fixtures/native-models/agy-083347-clear.txt")),
+        (Command::Compact, include_str!("../fixtures/native-models/grok-083108-compact.txt")),
+        (Command::Compact, include_str!("../fixtures/native-models/agy-083329-compact.txt")),
+        (Command::Clear, include_str!("../fixtures/native-models/grok-083120-clear.txt")),
+        (Command::Clear, include_str!("../fixtures/native-models/agy-083347-clear.txt")),
     ] {
         assert!(native_observation(command, "", capture, "").is_some(), "{command:?}: {capture}");
     }
@@ -1470,7 +1470,7 @@ pub fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_fo
 // app-test #[test]
 pub fn each_harness_settles_a_typed_model_line_on_its_own_captured_reply() {
     use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
-    macro_rules! capture { ($file:literal) => { include_str!(concat!("fixtures/native-models/", $file, ".txt")) }; }
+    macro_rules! capture { ($file:literal) => { include_str!(concat!("../fixtures/native-models/", $file, ".txt")) }; }
     // The pane's output since the line was typed is the screen's new lines.
     let reply = |cli, before: &str, current: &str| {
         let new = current.lines().filter(|line| !before.lines().any(|old| old == *line)).collect::<Vec<_>>().join("\n");

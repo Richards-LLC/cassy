@@ -909,11 +909,9 @@ pub fn launch_with_runner(
     Ok(Some(handle))
 }
 
-/// One notice per retired review, naming what retired it (cas-e4d3). A
-/// rejection reads as a rejection, and a retirement names the measured change:
-/// the delivery, a target move that conflicts or changes the delivered patch,
-/// or the review context. A target move that leaves the patch unchanged
-/// carries the review instead. `None` while the review is not retired.
+/// One notice per retired review (cas-e4d3). A rejection reads as a
+/// rejection; any other retirement says its delivery, target or review
+/// context changed. `None` while the review is not retired.
 pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option<String> {
     let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
@@ -934,23 +932,14 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
         };
         format!("Review {id} rejected the delivery, so its queued merge was dropped; nothing landed. {next}")
     } else {
-        let candidate = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten();
-        let cause = candidate.as_ref().map_or_else(
-            || "its delivery, target or review context changed".to_string(),
-            |candidate| candidate.retirement_cause(dispatch));
         let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
             .ok().flatten().filter(|latest| latest.id != *id)
         {
             Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
-            None => match candidate.filter(|_| cause.ends_with(RETIRED_BY_CONFLICT)) {
-                Some(candidate) => format!(
-                    "The delivery needs {} merged into {} with the conflict resolved; its next park gets a new review.",
-                    candidate.target_branch, candidate.source_branch),
-                None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
-            },
+            None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
         };
         let approved = if verdict == Some(VerificationStatus::Approved) { " approved the delivery but" } else { "" };
-        format!("Review {id}{approved} was retired because {cause}, so its queued merge was dropped; nothing landed. {next}")
+        format!("Review {id}{approved} was retired because its delivery, target or review context changed, so its queued merge was dropped; nothing landed. {next}")
     };
     let detail = format!("Task {} dispatch {id}: {detail}", dispatch.task_id);
     if let Err(error) = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,

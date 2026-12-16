@@ -3358,7 +3358,7 @@ async fn approval_redispatches_only_when_target_hunks_touch_the_delivered_lines(
 #[tokio::test]
 async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
     let mut env = test_env();
-    for change in ["source", "target", "stale target", "epic plan", "evidence", "manifest", "unpublished promotion", "unpublished cleanup"] {
+    for change in ["source", "target", "epic plan", "evidence", "manifest", "unpublished promotion", "unpublished cleanup"] {
         if change.starts_with("unpublished") && !cfg!(unix) { continue; }
         let fixture = rebound_merge_fixture(&mut env).await;
         std::fs::write(fixture.cas_root.join("config.toml"),
@@ -3400,17 +3400,6 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
                 run_git(&["add", "delivery.txt"], &target);
                 run_git(&["commit", "-m", "Independent target progress"], &target);
                 run_git(&["push", "origin", "epic/rebound"], &target);
-            }
-            "stale target" => {
-                // cas-e4d3: the same conflict, seen only once the merge fetches origin.
-                let writer = fixture.cas_root.join("target-writer");
-                run_git(&["worktree", "add", "--detach", writer.to_str().unwrap(), "epic/rebound"], &fixture.repo.root);
-                std::fs::write(writer.join("delivery.txt"), "Sibling changed the reviewed file\n").unwrap();
-                run_git(&["add", "delivery.txt"], &writer);
-                run_git(&["commit", "-m", "Independent target progress"], &writer);
-                let cached = git_stdout(&fixture.repo.root, &["rev-parse", "refs/remotes/origin/epic/rebound"]);
-                run_git(&["push", "origin", "HEAD:refs/heads/epic/rebound"], &writer);
-                run_git(&["update-ref", "refs/remotes/origin/epic/rebound", &cached], &fixture.repo.root);
             }
             "epic plan" => {
                 let mut epic = tasks.get("epic-rebound").unwrap();
@@ -3476,12 +3465,6 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
         if change != "manifest" {
             assert_eq!(cas_store::get_verification_dispatch(&fixture.cas_root, &dispatch.id).unwrap().state,
                 cas::types::VerificationDispatchState::Invalidated, "{change}");
-        }
-        if change.ends_with("target") {
-            let text = match &result { Ok(result) => get_text(result), Err(error) => error.message.to_string() };
-            assert!(text.contains("G-103"), "{change}: {text}");
-            assert_ne!(tasks.get(&task.id).unwrap().status, TaskStatus::AwaitingMerge,
-                "{change}: the conflicted delivery returns to its worker: {text}");
         }
     }
 }

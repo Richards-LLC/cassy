@@ -1671,22 +1671,20 @@ fn record_approval(root: &Path, dispatch: &VerificationDispatch) {
 /// merge lands on the moved main with no second review. cas-9888: an edit far
 /// from the delivered lines carries even in the delivered file. Only a move
 /// that changes the delivered patch (an edit inside its three-line context,
-/// or main taking part of it) or conflicts with it retires the review, and
-/// the one notice says which happened (AC3). A move whose re-check cannot be
-/// measured (main's generator fails) holds the merge and keeps the approval.
+/// or main taking part of it) or conflicts with it retires the review, with
+/// one notice. A move whose re-check cannot be measured (main's generator
+/// fails) holds the merge and keeps the approval.
 #[test]
 fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
     #[derive(Debug, PartialEq)]
     enum Lands { BeforeVerdict, Queued, AtTargetLock }
     use Lands::*;
-    enum Expect { Carries, Retired(&'static str), Held }
+    enum Expect { Carries, Retired, Held }
     use Expect::*;
-    const PATCH: &str = "and changed the delivered patch";
-    const CONFLICT: &str = "and now conflicts with the delivery";
     for (edit, lands, expect) in [
         ("sibling", AtTargetLock, Carries), ("sibling", BeforeVerdict, Carries), ("far", Queued, Carries),
-        ("near", Queued, Retired(PATCH)), ("near", AtTargetLock, Retired(PATCH)), ("taken", Queued, Retired(PATCH)),
-        ("conflict", AtTargetLock, Retired(CONFLICT)), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
+        ("near", Queued, Retired), ("near", AtTargetLock, Retired), ("taken", Queued, Retired),
+        ("conflict", AtTargetLock, Retired), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
     ] {
         let case = format!("{edit} lands {lands:?}");
         let delivery = train_delivery("main", (edit == "taken").then_some("CHANGES.md"));
@@ -1764,21 +1762,19 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             assert!(outcome.contains("could not re-check it on main"), "{case}: {outcome}");
             assert!(outcome.contains("The approval stands"), "{case}: {outcome}");
             }
-            Retired(cause) => {
+            Retired => {
             assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
                 cas_types::VerificationDispatchState::Invalidated, "{case}: {outcome}");
             assert_eq!(run(repo, &["rev-parse", "main"]), moved, "{case}: nothing lands");
             assert!(!audit.exists());
-            let retired = format!("approved the delivery but was retired because main moved to {} {cause}, so its queued merge was dropped",
-                &moved[..12]);
-            assert!(outcome.contains(&retired), "{case}: {outcome}");
+            let retired = "approved the delivery but was retired because its delivery, target or review context changed, so its queued merge was dropped";
+            assert!(outcome.contains(retired), "{case}: {outcome}");
             let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
                 "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0",
-                [&dispatch.id, &retired], |row| row.get(0)).unwrap();
-            assert_eq!(told, 1, "{case}: the owner is told once, with the cause");
+                [dispatch.id.as_str(), retired], |row| row.get(0)).unwrap();
+            assert_eq!(told, 1, "{case}: the owner is told once");
             if edit == "conflict" {
                 assert_eq!(latest.id, dispatch.id, "a conflict returns the delivery; no review can run yet");
-                assert!(outcome.contains("The delivery needs main merged into factory/worker with the conflict resolved"), "{outcome}");
                 continue;
             }
             assert_ne!(latest.id, dispatch.id);

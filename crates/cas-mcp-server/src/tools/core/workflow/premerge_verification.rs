@@ -331,15 +331,15 @@ enum Standing {
 }
 
 impl Standing {
-    /// The text a retirement notice or refusal names; for a standing review,
-    /// why it is not a merge onto a moved target.
+    /// The text a refusal names; for a standing review, why it is not a merge
+    /// onto a moved target.
     fn cause(self, target_branch: &str) -> String {
         match self {
             Standing::Stands { target, .. } => format!("the review stands on {target_branch} at {}", short_sha(&target)),
             Standing::Landed => format!("{target_branch} already contains the delivery"),
             Standing::Changed(cause) => cause,
             Standing::Conflicts { target } => format!(
-                "{target_branch} moved to {} and {RETIRED_BY_CONFLICT}", short_sha(&target)),
+                "{target_branch} moved to {} and now conflicts with the delivery", short_sha(&target)),
         }
     }
 
@@ -372,19 +372,6 @@ impl std::fmt::Display for MergeRecheck {
 
 fn short_sha(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
-}
-
-/// cas-4045: an ordinary approval (not a no-code report, not a transactional
-/// receipt) carries across a target move only when the move leaves its
-/// delivered patch unchanged, even when the merged tree is identical. The
-/// merge gate admits under this policy and a retirement notice measures its
-/// cause under it (cas-e4d3), so the two cannot disagree.
-fn target_advance_policy(approved: bool, report_covered: bool, transactional: bool) -> TargetAdvancePolicy {
-    if approved && !report_covered && !transactional {
-        TargetAdvancePolicy::RequireDisjoint
-    } else {
-        TargetAdvancePolicy::ExistingProof
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -760,9 +747,6 @@ pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> Me
     let claim = QueuedMergeClaim { marker, claimed, queued, published: false };
     if queued || approving { MergeClaim::Won(claim) } else { MergeClaim::Idle }
 }
-
-/// The retirement cause whose recovery is a target merge into the delivery.
-const RETIRED_BY_CONFLICT: &str = "now conflicts with the delivery";
 
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
     if let MergeClaim::Won(claim) = claim_queued_merge(&core.cas_root, &dispatch.id, false) {
@@ -1171,8 +1155,6 @@ impl Candidate {
         } else {
             self.tree_on_with_policy(&target, policy)
         };
-        // A change on the target is named first: returning a conflicted
-        // delivery to its worker can also rewrite its review context.
         if matches!(standing, Ok(Standing::Changed(_) | Standing::Conflicts { .. })) {
             return standing;
         }
@@ -1231,37 +1213,6 @@ impl Candidate {
             );
         }
         Ok(())
-    }
-
-    /// cas-e4d3: why `dispatch`'s review of this candidate stopped covering
-    /// the delivery, measured now. A target move that leaves the delivered
-    /// patch unchanged carries the review (cas-4045), so a retirement names
-    /// what did change.
-    pub fn retirement_cause(&self, dispatch: &VerificationDispatch) -> String {
-        let task = crate::store::open_task_store(&self.cas_root).ok()
-            .and_then(|tasks| tasks.get(&self.task_id).ok());
-        let Some(task) = task else {
-            return "its delivery, target or review context changed".into();
-        };
-        // The same measure the merge gate admitted it under (cas-4045).
-        use crate::tools::core::task::lifecycle::report_proof::require_report_verdict;
-        let approved = cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id).ok().flatten()
-            .is_some_and(|verdict| verdict.status == VerificationStatus::Approved);
-        let report_covered = require_report_verdict(&self.cas_root, true, &task, &task)
-            .is_ok_and(|gate| gate.covered());
-        let transactional = dispatch.receipt().is_ok_and(|receipt| receipt.transaction().is_some());
-        let policy = target_advance_policy(approved, report_covered, transactional);
-        match self.validate_on_target(&self.cas_root, &task, policy) {
-            Ok(standing @ (Standing::Changed(_) | Standing::Conflicts { .. })) => standing.cause(&self.target_branch),
-            Err(error) => format!("its review could not be re-checked ({error})"),
-            Ok(Standing::Stands { .. } | Standing::Landed) if matches!(task.status,
-                cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress) =>
-            {
-                "the delivery was returned to its worker".into()
-            }
-            Ok(Standing::Stands { .. } | Standing::Landed) =>
-                "its proof or delivery cycle changed (the delivery, its patch and its review context did not)".into(),
-        }
     }
 
     /// Independently reviewed siblings cannot widen this delivery's approval.
@@ -2039,7 +1990,11 @@ impl CasCore {
                 });
             let approved = dispatch.state == cas_types::VerificationDispatchState::Resolved
                 && verdict.as_ref().is_some_and(|verdict| verdict.status == VerificationStatus::Approved);
-            let target_advance = target_advance_policy(approved, report.covered(), receipt.transaction().is_some());
+            let target_advance = if approved && !report.covered() && receipt.transaction().is_none() {
+                TargetAdvancePolicy::RequireDisjoint
+            } else {
+                TargetAdvancePolicy::ExistingProof
+            };
             if dispatch.state == cas_types::VerificationDispatchState::Resolved
                 && !unbound_report_approval
                 && candidate.repository == repository

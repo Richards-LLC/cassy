@@ -142,16 +142,56 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
         .map_err(|_| invalid_verification_issues("could not decode issue objects"))
 }
 
-/// task-verifier writes one acceptance criterion per summary line. A line's
-/// first standalone VERIFIED word is its verdict; identifiers such as
-/// EMAIL_VERIFIED and later mentions are not.
+/// Balanced single-line `code` and "quoted" spans are mentions, not verdicts.
+/// An unmatched delimiter stays literal.
+fn strip_quoted_spans(line: &str) -> String {
+    let mut kept = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(|c: char| c == '`' || c == '"') {
+        let quote = &rest[at..at + 1];
+        kept.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        match rest.find(quote) {
+            Some(end) => { kept.push(' '); rest = &rest[end + 1..]; }
+            None => kept.push_str(quote),
+        }
+    }
+    kept + rest
+}
+
+/// task-verifier writes one acceptance criterion per summary line (G-172).
+/// Any standalone NOT VERIFIED fails a criterion. A concluding VERIFIED
+/// verdict ends the line, so later prose mentions do not count.
 fn marks_criterion_not_verified(summary: &str) -> bool {
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    summary.lines().any(|line| {
-        line.match_indices("VERIFIED")
-            .find(|&(at, token)| !line[..at].ends_with(word) && !line[at + token.len()..].starts_with(word))
-            .and_then(|(at, _)| line[..at].trim_end().strip_suffix("NOT"))
-            .is_some_and(|before| !before.ends_with(word))
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    summary.lines().map(strip_quoted_spans).any(|line| {
+        for (at, token) in line.match_indices("VERIFIED") {
+            let (before, after) = (&line[..at], &line[at + token.len()..]);
+            if before.ends_with(ident) || after.starts_with(ident) {
+                continue;
+            }
+            let qualified = after.starts_with("::")
+                || after.strip_prefix('.').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()));
+            let negated = before.trim_end_matches(|c: char| c == '*' || c.is_whitespace())
+                .strip_suffix("NOT").is_some_and(|word| !word.ends_with(ident));
+            if negated && !qualified {
+                return true;
+            }
+            let before = before.trim_end_matches('*');
+            let after = after.trim_start_matches('*');
+            let spaced = after.trim_start();
+            let concludes = (before.is_empty() || before.ends_with(char::is_whitespace))
+                && (after.is_empty()
+                    || after.starts_with('—')
+                    || after.starts_with('–')
+                    || (after.starts_with(':') && !after.starts_with("::"))
+                    || after.strip_prefix('.').is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+                    || (spaced.len() < after.len() && ["—", "–", "- ", "--"].iter().any(|dash| spaced.starts_with(dash))));
+            if concludes {
+                return false;
+            }
+        }
+        false
     })
 }
 
@@ -2060,24 +2100,37 @@ mod lifecycle_friction_tests {
         // The ver-befd2314d4bf summary shape; CRLF used to redact it before the guard read it.
         let not_verified = "1. VERIFIED — Credit debits are transactional.\r\n2. NOT VERIFIED — Reconciliation can falsely confirm cancellation.";
         let quoted = "AC1: VERIFIED — the report displays `NOT VERIFIED` for incomplete work";
-        let identifier = "AC2 EMAIL_VERIFIED gate: NOT VERIFIED — the flag is never set";
         let money_on_main = code_read(Some("correctness"), "money", "checkout");
         use cas_types::{IssueSeverity::{Blocking, Warning}, VerificationStatus::{Approved, Rejected}};
-        for (summary, issues, expected, blocking, severities) in [
+        let mut rows = vec![
             (verified, vec![signal(564)], Approved, 0, vec![Warning]),
             (verified, vec![signal(563), wording.clone()], Approved, 0, vec![Warning, Warning]),
             (verified, vec![unrated_warning.clone()], Approved, 0, vec![Warning]),
             (verified, vec![unrated_blocking], Approved, 0, vec![Blocking]),
             (verified, vec![correctness.clone(), signal(512), wording], Rejected, 1, vec![Blocking, Warning, Warning]),
             (not_verified, vec![broken.clone()], Rejected, 0, vec![Warning]),
-            (identifier, vec![broken.clone()], Rejected, 0, vec![Warning]),
             (verified, vec![money_on_main.clone()], Rejected, 0, vec![Warning]),
             // Sanitizing keeps 128 issues; the 129th still holds the rejection.
             (verified, [vec![unrated_warning; 128], vec![money_on_main]].concat(), Rejected, 0, vec![Warning; 128]),
             (verified, vec![code_read(Some("correctness"), "data_loss", "refunds")], Approved, 0, vec![Warning]),
             (verified, vec![replayed, broken.clone(), code_read(None, "broken", "stripe-replay")], Rejected, 1, vec![Blocking, Warning, Warning]),
-            (quoted, vec![broken, code_read(None, "broken", "stripe-replay")], Approved, 0, vec![Warning, Blocking]),
+        ];
+        // G-172: identifiers, labels and chained criteria cannot hide a NOT VERIFIED verdict.
+        for summary in [
+            "AC2 EMAIL_VERIFIED gate: NOT VERIFIED — the flag is never set",
+            "AC2 EmailStatus.VERIFIED gate: NOT VERIFIED — the flag is never set",
+            "AC2 `EmailStatus.VERIFIED` gate: NOT VERIFIED — the flag is never set",
+            "AC2 Status::VERIFIED gate: NOT VERIFIED — the flag is never set",
+            "AC2 VERIFIED badge — NOT VERIFIED",
+            "AC1 VERIFIED; AC2 NOT VERIFIED",
+            "AC2: `NOT VERIFIED — the closing backtick is missing",
         ] {
+            rows.push((summary, vec![broken.clone()], Rejected, 0, vec![Warning]));
+        }
+        for summary in [quoted, "AC1: VERIFIED — the report displays NOT VERIFIED for incomplete work"] {
+            rows.push((summary, vec![broken.clone(), code_read(None, "broken", "stripe-replay")], Approved, 0, vec![Warning, Blocking]));
+        }
+        for (summary, issues, expected, blocking, severities) in rows {
             let (dir, core, task, dispatch) = fixture(&mut env);
             std::fs::create_dir_all(dir.path().join("docs/qa")).unwrap();
             std::fs::write(dir.path().join("docs/qa/journeys.yaml"),

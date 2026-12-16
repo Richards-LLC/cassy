@@ -235,7 +235,25 @@ fn our_cc_pid() -> u32 {
     }
 }
 
+/// The SessionStart hook's own write. The hook commits the start and then
+/// notifies the socket, which never starts a supervisor itself.
+fn hook_start(cas_root: &Path, session_id: &str, name: &str) -> Option<Agent> {
+    let store = open_agent_store(cas_root).unwrap();
+    register_session_start_agent(
+        cas_root,
+        store.as_ref(),
+        session_id,
+        Some(name),
+        Some("supervisor"),
+        our_cc_pid(),
+        None,
+    )
+    .ok()
+    .map(|(agent, _)| agent)
+}
+
 async fn session_start(daemon: &EmbeddedDaemon, session_id: &str, name: &str) {
+    hook_start(&daemon.config.cas_root, session_id, name);
     daemon
         .handle_socket_event(DaemonEvent::SessionStart {
             session_id: session_id.to_string(),
@@ -625,6 +643,51 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
                     assert!(!registry.session_end_recorded(&successor).unwrap());
                 }
                 assert!(!fx.cloud.state().agents.contains_key(&id));
+            }
+        }
+        // One harness can lose its transport more than once. An exit that
+        // observed the first epoch still ends the transcript, whether it
+        // lands after the second reconnect or before it.
+        for reconnected in [true, false] {
+            let id = if reconnected { "reconnected-twice" } else { "lost-twice" };
+            let mut prior = resumed.clone();
+            prior.id = id.into();
+            prior.name = id.into();
+            prior.cc_session_id = Some(id.into());
+            prior.metadata.insert(PPID_STARTTIME_KEY.into(), start.to_string());
+            prior.metadata.remove("recovered_session_end");
+            store.register(&prior).unwrap();
+            let observed = store.get(id).unwrap();
+            let reconnect = || {
+                crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None)
+                    .register_agent(id.into(), id.into(), None)
+            };
+            for round in 0..2 {
+                // The test runner is not a recognised harness: stamp it as one.
+                let mut row = store.get(id).unwrap();
+                row.metadata.insert(PPID_STARTTIME_KEY.into(), start.to_string());
+                store.update(&row).unwrap();
+                release_front_session(&fx.cas_root, id, row.pid.unwrap(), row.pid_starttime).unwrap();
+                assert!(store.get(id).is_err());
+                if reconnected || round == 0 {
+                    reconnect().unwrap();
+                }
+            }
+            let mut other = observed.clone();
+            other.ppid = Some(std::process::id());
+            assert!(record_harness_end(&fx.cas_root, id, Some(&other), exit).unwrap().is_none());
+            if reconnected {
+                let current = store.get(id).unwrap();
+                assert!(current.registered_at > observed.registered_at);
+                assert!(registry.current_supervisor_registration(&current).unwrap());
+                assert!(record_harness_end(&fx.cas_root, id, Some(&observed), exit).unwrap().is_some());
+                assert!(!registry.current_supervisor_registration(&current).unwrap());
+            } else {
+                let (_, end) = registry.last_supervisor_end(id).unwrap().unwrap();
+                assert!(cas_store::SupervisorLaneSnapshot::is_transport_reason(&end.reason));
+                assert!(record_harness_end(&fx.cas_root, id, Some(&observed), exit).unwrap().is_none());
+                assert_eq!(registry.last_supervisor_end(id).unwrap().unwrap().1.reason, exit_reason);
+                assert!(reconnect().is_err());
             }
         }
         // A real SessionStart can reuse the exact transcript. It breaks
@@ -1157,6 +1220,7 @@ async fn cas_4ac8_session_start_replies_before_slow_cleanup() {
     tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
         &crate::hooks::HookInput {session_id: "ending-fast-reply".into(), ..Default::default()}, Some(&root)))
         .await.unwrap().unwrap();
+    hook_start(&fx.cas_root, "successor-fast-reply", "successor");
     let started = std::time::Instant::now();
     // Use the real handler without the fixture helper's eventual-cloud wait.
     daemon.handle_socket_event(DaemonEvent::SessionStart {
@@ -1287,6 +1351,7 @@ async fn cas_4ac8_round3_session_start_burst_keeps_pending_registrations() {
         .respond_with(move |request: &Request| cloud.respond(request).set_delay(std::time::Duration::from_millis(300)))
         .up_to_n_times(1).with_priority(1).mount(&fx._server).await;
     for id in ["burst-one", "burst-two", "burst-three"] {
+        hook_start(&fx.cas_root, id, id);
         daemon.handle_socket_event(DaemonEvent::SessionStart {
             session_id: id.into(), agent_name: Some(id.into()), agent_role: Some("supervisor".into()),
             cc_pid: our_cc_pid(), clone_path: None,
@@ -1918,6 +1983,7 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
     hook.cc_session_id = Some(hook.id.clone());
     hook.factory_session = Some("other-factory".into());
     hook.metadata.insert("supervisor_cli".into(), "codex".into());
+    hook.last_heartbeat -= chrono::Duration::seconds(60);
     stamp_pid_fingerprint(&mut hook, pid);
     store.register(&hook).unwrap();
     let committed = store.get(&hook.id).unwrap();
@@ -1945,4 +2011,78 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
     assert_eq!(after.metadata.get("supervisor_cli").map(String::as_str), Some("codex"));
     assert!(store.get("uncommitted-session").is_err());
     assert!(daemon.heartbeat_id().is_none());
+    assert!(after.last_heartbeat > committed.last_heartbeat, "a live harness is refreshed");
+
+    // The recorded PID now names another process. A start naming it neither
+    // refreshes that supervisor nor publishes it.
+    let mut recycled = after.clone();
+    recycled.pid_starttime = recycled.pid_starttime.map(|start| start + 1);
+    store.update(&recycled).unwrap();
+    let recycled = store.get(&hook.id).unwrap();
+    assert_ne!(recycled.pid_starttime, after.pid_starttime);
+    fx.cloud.state().agents.clear();
+    daemon
+        .handle_socket_event(DaemonEvent::SessionStart {
+            session_id: hook.id.clone(),
+            agent_name: Some(hook.name.clone()),
+            agent_role: Some("supervisor".into()),
+            cc_pid: pid,
+            clone_path: None,
+        })
+        .await;
+    daemon.await_cloud_presence().await;
+    assert_eq!(store.get(&hook.id).unwrap().last_heartbeat, recycled.last_heartbeat);
+    assert!(!fx.cloud.state().agents.contains_key(&hook.id));
+}
+
+/// The hook commits a start before it notifies the socket. A notification
+/// handled after that session's terminal end is not a second start.
+#[tokio::test]
+async fn start_notice_after_a_terminal_end_starts_nothing_cas_7a27() {
+    let (fx, daemon) = fixture("cas-7a27").await;
+    let agents = crate::store::open_agent_store(&fx.cas_root).unwrap();
+    let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
+    for id in ["late-notice-deleted", "late-notice-retained"] {
+        let committed = hook_start(&fx.cas_root, id, id).unwrap();
+        if id == "late-notice-retained" {
+            // A failed delete leaves the ended row active.
+            registry.record_session_end(id, Some("exit")).unwrap();
+        } else {
+            let root = fx.cas_root.clone();
+            tokio::task::spawn_blocking(move || crate::hooks::handlers::handle_session_end(
+                &crate::hooks::HookInput {
+                    session_id: id.into(),
+                    reason: Some("exit".into()),
+                    ..Default::default()
+                }, Some(&root))).await.unwrap().unwrap();
+            assert!(agents.get(id).is_err());
+        }
+        daemon
+            .handle_socket_event(DaemonEvent::SessionStart {
+                session_id: id.into(),
+                agent_name: Some(id.into()),
+                agent_role: Some("supervisor".into()),
+                cc_pid: our_cc_pid(),
+                clone_path: None,
+            })
+            .await;
+        daemon.await_cloud_presence().await;
+        assert!(daemon.heartbeat_id().is_none(), "{id}");
+        assert!(!fx.cloud.state().agents.contains_key(id), "{id}");
+        match agents.get(id) {
+            Ok(row) => {
+                assert_eq!(id, "late-notice-retained");
+                assert_eq!(row.registered_at, committed.registered_at);
+                assert!(registry.session_end_recorded(id).unwrap());
+            }
+            Err(_) => assert_eq!(id, "late-notice-deleted"),
+        }
+    }
+
+    // A start the harness makes after that end is a new incarnation.
+    let id = "late-notice-deleted";
+    let resumed = daemon_for(&fx.cas_root);
+    session_start(&resumed, id, id).await;
+    assert_eq!(resumed.heartbeat_id().as_deref(), Some(id));
+    assert!(fx.cloud.state().agents.contains_key(id));
 }

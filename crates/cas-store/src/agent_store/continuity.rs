@@ -32,6 +32,9 @@ pub struct SessionEnd {
     pub was_live: bool,
     #[serde(default)]
     pub direct_unregister: bool,
+    /// The end this registration recovered from after a transport loss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered_session_end: Option<String>,
     pub tasks: Vec<Value>,
     pub workers: Vec<Value>,
     pub pending: Vec<Value>,
@@ -172,13 +175,10 @@ fn snapshot(
         |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<i64>>(2)?,
             row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)),
     )?;
-    let parent_starttime = serde_json::from_str::<Value>(&metadata)
-        .ok()
-        .and_then(|value| {
-            value["ppid_starttime"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-        });
+    let metadata = serde_json::from_str::<Value>(&metadata).unwrap_or_default();
+    let parent_starttime = metadata["ppid_starttime"]
+        .as_str()
+        .and_then(|s| s.parse().ok());
     let mut handoff = SessionEnd {
         id: format!("{:x}", Sha256::digest(format!("{id}\0{epoch}").as_bytes())),
         agent_id: id.into(),
@@ -193,6 +193,7 @@ fn snapshot(
         parent_starttime,
         was_live,
         direct_unregister: false,
+        recovered_session_end: metadata["recovered_session_end"].as_str().map(str::to_owned),
         tasks: Vec::new(),
         workers: Vec::new(),
         pending: Vec::new(),
@@ -357,13 +358,60 @@ fn same_harness(a: (Option<u32>, Option<u64>), b: (Option<u32>, Option<u64>)) ->
     a.0 == b.0 && a.1.zip(b.1).is_none_or(|(x, y)| x == y)
 }
 
-fn matches_receipt(agent: &Agent, end: &SessionEnd) -> bool {
-    let owner = match end.ppid {
+fn receipt_harness(end: &SessionEnd) -> (Option<u32>, Option<u64>) {
+    match end.ppid {
         Some(parent) => (Some(parent), end.parent_starttime),
         None => (end.pid, end.pid_starttime),
-    };
+    }
+}
+
+fn matches_receipt(agent: &Agent, end: &SessionEnd) -> bool {
     agent.id == end.agent_id && agent.factory_session == end.factory_session
-        && same_harness(harness(agent), owner)
+        && same_harness(harness(agent), receipt_harness(end))
+}
+
+/// Whether `owns` accepts `latest` or an end that automatic transport
+/// recoveries carried forward to it. An explicit SessionStart drops the
+/// marker, so its epoch begins a new lineage. Another transcript, factory or
+/// harness ends the walk.
+fn owned_in_lineage(
+    conn: &Connection,
+    latest: &SessionEnd,
+    session: &str,
+    follow: bool,
+    owns: &dyn Fn(&SessionEnd) -> bool,
+) -> Result<bool> {
+    if owns(latest) {
+        return Ok(true);
+    }
+    let mut seen = vec![latest.id.clone()];
+    let mut link = latest.recovered_session_end.clone().filter(|_| follow);
+    while let Some(id) = link.take().filter(|id| !seen.contains(id)) {
+        let earlier = conn
+            .query_row(
+                "SELECT payload,reason FROM agent_session_ends
+                 WHERE id=? AND agent_id=? AND role='supervisor'",
+                params![id, latest.agent_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((payload, reason)) = earlier else {
+            break;
+        };
+        let end = decode(payload, reason)?;
+        if end.cc_session_id.as_deref().unwrap_or(&end.agent_id) != session
+            || end.factory_session != latest.factory_session
+            || !same_harness(receipt_harness(&end), receipt_harness(latest))
+        {
+            break;
+        }
+        if owns(&end) {
+            return Ok(true);
+        }
+        seen.push(id);
+        link = end.recovered_session_end;
+    }
+    Ok(false)
 }
 
 /// Run under the registration write lock, before the upsert can retire
@@ -491,9 +539,11 @@ impl SqliteAgentStore {
                     && matches_receipt(agent, end),
             );
             // A transport reconnect can replace the row between hook lookup
-            // and capture. Follow only the receipt for the observed epoch,
-            // or prove harness ownership if lookup found no row. An explicit
-            // SessionStart removes the marker even for the same transcript.
+            // and capture, more than once. Follow the receipts back to the
+            // observed epoch, or prove harness ownership of the latest one
+            // if lookup found no row. An explicit SessionStart removes the
+            // marker even for the same transcript.
+            let follow = observed.is_some();
             if terminal(reason) {
                 let recovered = tx.query_row(
                     "SELECT a.id,e.payload,e.reason FROM agents a JOIN agent_session_ends e
@@ -501,15 +551,16 @@ impl SqliteAgentStore {
                      WHERE a.role='supervisor' AND a.status IN ('active','idle')
                        AND COALESCE(a.cc_session_id,a.id)=?1
                        AND COALESCE(json_extract(e.payload,'$.cc_session_id'),e.agent_id)=?1
-                       AND (?2 IS NULL OR (a.id=?2 AND e.registered_at=?3))",
-                    params![session, observed.map(|a| &a.id), observed.map(|a| a.registered_at.to_rfc3339())],
+                       AND (?2 IS NULL OR a.id=?2)",
+                    params![session, observed.map(|a| &a.id)],
                     |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
                 ).optional()?;
                 if let Some((id, payload, previous)) = recovered
                     && let Some(current) = Self::get_with_conn(&tx, &id)?
                     && {
                         let end = decode(payload, previous)?;
-                        owns(&end) && matches_receipt(&current, &end)
+                        matches_receipt(&current, &end)
+                            && owned_in_lineage(&tx, &end, session, follow, &owns)?
                     }
                 {
                     capture(&tx, &id, Some(reason))?;
@@ -530,7 +581,7 @@ impl SqliteAgentStore {
                 let end = decode(payload, previous)?;
                 if end.cc_session_id.as_deref().unwrap_or(&end.agent_id) == session
                     && (SessionEnd::is_transport_reason(&end.reason) || end.direct_unregister)
-                    && owns(&end)
+                    && owned_in_lineage(&tx, &end, session, follow, &owns)?
                 {
                     promote_end(&tx, &end.agent_id, &end.registered_at, &end.reason, reason)?;
                 }

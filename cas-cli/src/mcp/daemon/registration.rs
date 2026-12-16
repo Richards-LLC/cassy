@@ -405,7 +405,7 @@ pub(crate) fn register_session_start_agent(
     clone_path: Option<&str>,
 ) -> crate::store::Result<(Agent, bool)> {
     register_session_start_identity(
-        cas_root, store, session_id, agent_name, agent_role, cc_pid, clone_path, true,
+        cas_root, store, session_id, agent_name, agent_role, cc_pid, clone_path, true, false,
     )
 }
 
@@ -414,6 +414,10 @@ pub(crate) fn register_session_start_agent(
 /// and its environment is its own pane's launch recipe. Stamping that recipe on
 /// another agent's row turned a Codex worker into `cli=claude` on a Claude
 /// account (cas-24f3). The hook already registered with its own environment.
+///
+/// `notified` is true for that socket message. The hook commits the start
+/// before it sends one, so the message can be handled after the session it
+/// announced has ended: it is never a second start of a supervisor.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn register_session_start_identity(
     cas_root: &std::path::Path,
@@ -424,6 +428,7 @@ pub(super) fn register_session_start_identity(
     cc_pid: u32,
     clone_path: Option<&str>,
     caller_env: bool,
+    notified: bool,
 ) -> crate::store::Result<(Agent, bool)> {
     let configured_role = parse_agent_role_hint(agent_role);
     let requested_worker = configured_role == Some(AgentRole::Worker);
@@ -485,29 +490,40 @@ pub(super) fn register_session_start_identity(
     };
 
     let reused = reusable.is_some();
-    // The hook commits its own registration before it notifies the shared
-    // socket. Another harness's daemon reads that row and never rewrites it:
-    // its environment would replace the factory and launch metadata.
-    if !caller_env {
+    // The hook commits its own registration before it notifies the socket.
+    // The daemon reads a supervisor's committed row and never writes it: a
+    // write after that session's terminal end would begin an epoch no harness
+    // started. It also reads another harness's row of any role, because its
+    // environment would replace the factory and launch metadata.
+    if notified {
         let id = reusable.as_ref().map_or(session_id, |existing| existing.id.as_str());
         let committed = match store.get(id) {
             Ok(row) => Some(row),
             Err(crate::store::StoreError::NotFound(_)) => None,
             Err(error) => return Err(error),
         };
-        if let Some(row) = committed.as_ref()
-            && row.is_alive()
-            && row.pid == Some(cc_pid)
-            && row.cc_session_id.as_deref() == Some(session_id)
-        {
-            return Ok((row.clone(), reused));
-        }
-        if configured_role == Some(AgentRole::Supervisor)
-            || committed.is_some_and(|row| row.role == AgentRole::Supervisor)
-        {
-            return Err(crate::store::StoreError::Other(format!(
-                "Supervisor {id} has no registration committed by its own harness"
-            )));
+        let supervisor = configured_role == Some(AgentRole::Supervisor)
+            || committed.as_ref().is_some_and(|row| row.role == AgentRole::Supervisor);
+        if supervisor || !caller_env {
+            if let Some(row) = committed
+                && row.is_alive()
+                && row.pid == Some(cc_pid)
+                && row.cc_session_id.as_deref() == Some(session_id)
+                // The recorded PID may have exited or been recycled, and a
+                // failed cleanup can leave an ended row active.
+                && (!supervisor
+                    || (matches!(
+                        evaluate_liveness(&row, pid_alive, pid_matches_fingerprint),
+                        LivenessOutcome::Alive { fingerprint_checked: true, .. }
+                    ) && !supervisor_session_ended(cas_root, &row)?))
+            {
+                return Ok((row, reused));
+            }
+            if supervisor {
+                return Err(crate::store::StoreError::Other(format!(
+                    "Supervisor {id} has no live registration committed by its own harness"
+                )));
+            }
         }
     }
     let name = reusable

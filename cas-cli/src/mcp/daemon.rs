@@ -1741,11 +1741,11 @@ impl EmbeddedDaemon {
             return;
         }
 
-        // Register in database (always — even for other agents, so their
-        // record exists for their own daemon to adopt via PID matching).
-        // `register_session_start_agent` first reconciles a factory worker
-        // with a live same-PID row created by either prior socket handling or
-        // eager MCP bootstrap, rather than minting a fresh session-id row.
+        // The hook registered before it sent this. A supervisor's committed
+        // row is read back, never written. Other roles are registered again,
+        // which first reconciles a factory worker with a live same-PID row
+        // created by either prior socket handling or eager MCP bootstrap,
+        // rather than minting a fresh session-id row.
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
             if let Ok((agent, reused)) = registration::register_session_start_identity(
                 &self.config.cas_root,
@@ -1756,6 +1756,7 @@ impl EmbeddedDaemon {
                 cc_pid,
                 clone_path.as_deref(),
                 is_our_agent,
+                true,
             ) {
                 // A shared socket also receives other harnesses' starts. A
                 // row replaced between registration and readback is not theirs.

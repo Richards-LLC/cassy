@@ -870,6 +870,11 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_SESSION", "front-owned-factory");
     env.set("CAS_FACTORY_SUPERVISOR_MODEL", "claude-opus-5-5");
+    // The hook commits a supervisor's start, then notifies the socket.
+    register_session_start_agent(
+        &cas_root, agents.as_ref(), "front-owned-supervisor", Some("front-owner"),
+        Some("supervisor"), harness_pid, None,
+    ).unwrap();
     daemon.handle_socket_event(DaemonEvent::SessionStart {
         session_id: "front-owned-supervisor".into(),
         agent_name: Some("front-owner".into()),

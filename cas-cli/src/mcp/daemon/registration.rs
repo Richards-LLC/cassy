@@ -572,9 +572,9 @@ pub(super) fn register_session_start_identity(
     // The registering write already took a new epoch where it dropped a
     // recovery marker or replaced a recorded end. This covers an end only the
     // Cloud queue knows: the epoch must move even when the clock did not.
-    if ended.is_some_and(|epoch| persisted.registered_at <= epoch) {
+    if let Some(epoch) = ended.filter(|epoch| persisted.registered_at <= *epoch) {
         let read = persisted.clone();
-        persisted.registered_at = Utc::now();
+        persisted.registered_at = Utc::now().max(epoch + chrono::Duration::milliseconds(1));
         store.update_if_current(&read, &persisted)?;
     }
     recover_supervisor_verification_dispatches(cas_root, store, &persisted);

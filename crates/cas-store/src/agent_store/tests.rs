@@ -164,6 +164,63 @@ fn dropping_a_recovery_marker_advances_the_epoch_in_the_same_write_cas_7a27() {
     assert!(!resumed.metadata.contains_key("recovered_session_end"));
 }
 
+/// A new epoch is spelled the way every reader spells it, so a start whose
+/// epoch lands on a whole second still matches its own row. A shut down row
+/// takes a later epoch on a clock tie as well.
+#[test]
+fn an_epoch_moved_onto_a_whole_second_still_matches_its_supervisor_cas_7a27() {
+    for at in ["2026-12-16T01:36:41.999+00:00", "2026-12-16T01:36:41.998500+00:00"] {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (_temp, store) = create_test_store(&mut env);
+        let mut recovered = Agent::new("resumed".to_string(), "resumed".to_string());
+        recovered.role = AgentRole::Supervisor;
+        recovered.cc_session_id = Some("transcript".to_string());
+        recovered.registered_at =
+            chrono::DateTime::parse_from_rfc3339(at).unwrap().with_timezone(&Utc);
+        recovered.metadata.insert("recovered_session_end".into(), "end-1".into());
+        store.register(&recovered).unwrap();
+
+        let mut explicit = store.get("resumed").unwrap();
+        explicit.metadata.remove("recovered_session_end");
+        store.register(&explicit).unwrap();
+        let resumed = store.get("resumed").unwrap();
+        assert_eq!(resumed.registered_at, recovered.registered_at + Duration::milliseconds(1), "{at}");
+        assert!(store.current_supervisor_registration(&resumed).unwrap(), "{at}");
+        assert!(store.heartbeat_registration(&resumed).unwrap(), "{at}");
+
+        let mut ended = resumed.clone();
+        ended.status = AgentStatus::Shutdown;
+        store.update(&ended).unwrap();
+        store.register(&resumed).unwrap();
+        let restarted = store.get("resumed").unwrap();
+        assert!(restarted.registered_at > resumed.registered_at, "{at}");
+        assert!(store.current_supervisor_registration(&restarted).unwrap(), "{at}");
+    }
+}
+
+/// An absent-only registration writes a row for an ID that has none. It
+/// leaves a row that another start wrote first, and an ended supervisor gone.
+#[test]
+fn an_absent_only_registration_neither_overwrites_nor_resurrects_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    let mut live = Agent::new("live".to_string(), "live".to_string());
+    live.role = AgentRole::Supervisor;
+    live.pid = Some(4242);
+    live.metadata.insert("ppid_starttime".into(), "7".into());
+    assert!(store.register_absent(&live).unwrap());
+
+    let late = Agent::new("live".to_string(), "late".to_string());
+    assert!(!store.register_absent(&late).unwrap());
+    let kept = store.get("live").unwrap();
+    assert_eq!((kept.name.as_str(), kept.pid), ("live", Some(4242)));
+    assert_eq!(kept.metadata.get("ppid_starttime").map(String::as_str), Some("7"));
+
+    store.unregister("live").unwrap();
+    assert!(!store.register_absent(&live).unwrap());
+    assert!(store.get("live").is_err());
+}
+
 /// A reaper lists rows and acts later: a heartbeat or a resume in between
 /// must leave the row alone.
 #[test]

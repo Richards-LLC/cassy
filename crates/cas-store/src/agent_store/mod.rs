@@ -211,6 +211,16 @@ pub trait AgentStore: Send + Sync {
     fn shutdown_registration(&self, agent: &Agent, reason: Option<&str>) -> Result<Option<Vec<String>>>;
     fn unregister_registration(&self, agent: &Agent) -> Result<()>;
 
+    /// Register an ID that has no row. False, and nothing written, when a
+    /// row exists or the ID is a supervisor's that recorded a session end.
+    fn register_absent(&self, agent: &Agent) -> Result<bool>;
+
+    /// Name the supervisor a trusted factory spawned: register a missing row
+    /// as `register_absent` does, or set only name, role and factory session
+    /// on the row that is there. False, and nothing written, when that
+    /// session ended; the stamp never brings one back.
+    fn stamp_supervisor(&self, id: &str, name: &str, factory_session: &str) -> Result<bool>;
+
     /// Get an agent by ID
     fn get(&self, id: &str) -> Result<Agent>;
 

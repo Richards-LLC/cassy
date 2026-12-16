@@ -19,6 +19,12 @@ impl AgentStore for SqliteAgentStore {
     ) -> Result<Agent> {
         self.agent_register_mcp(agent, prior, retired, configured_role, public)
     }
+    fn register_absent(&self, agent: &Agent) -> Result<bool> {
+        self.agent_register_absent(agent)
+    }
+    fn stamp_supervisor(&self, id: &str, name: &str, factory_session: &str) -> Result<bool> {
+        self.agent_stamp_supervisor(id, name, factory_session)
+    }
     fn get(&self, id: &str) -> Result<Agent> {
         self.agent_get(id)
     }

@@ -174,6 +174,33 @@ pub(crate) fn register_agent_with_conn(conn: &Connection, agent: &Agent) -> Resu
     upsert_agent(conn, agent, agent.is_alive())
 }
 
+/// Whether the row's current incarnation already recorded a session end.
+fn ended_at_epoch(conn: &Connection, id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_session_ends e JOIN agents a
+           ON a.id=e.agent_id AND a.registered_at=e.registered_at WHERE a.id=?)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Register an ID that has no row, inside the caller's write transaction.
+/// False when a row exists, which is left as it is, or when the ID is a
+/// supervisor's that recorded a session end: that one returns only through
+/// its own next start.
+fn insert_absent(conn: &Connection, agent: &Agent) -> Result<bool> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1) OR EXISTS(SELECT 1
+           FROM agent_session_ends WHERE agent_id=?1 AND role='supervisor')",
+        [&agent.id],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(false);
+    }
+    register_agent_with_conn(conn, agent)?;
+    Ok(true)
+}
+
 fn upsert_agent(conn: &Connection, agent: &Agent, reconcile: bool) -> Result<()> {
     let effective_role: String = conn
         .query_row("SELECT role FROM agents WHERE id = ?1", params![agent.id], |row| row.get(0))
@@ -186,14 +213,25 @@ fn upsert_agent(conn: &Connection, agent: &Agent, reconcile: bool) -> Result<()>
         .factory_session
         .as_deref()
         .or(env_factory_session.as_deref());
-    let existed = conn
-        .query_row(
-            "SELECT 1 FROM agents WHERE id = ?1",
-            params![agent.id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
+    let existing = SqliteAgentStore::get_with_conn(conn, &agent.id)?;
+    let existed = existing.is_some();
+    // A start that names its harness session never continues an epoch that
+    // ended: a shut down row, a recorded session end (a failed cleanup can
+    // leave that row active), or the marker a transport recovery carried and
+    // this start drops. The new epoch is strictly later even on a clock tie,
+    // so an end still in flight for the old one finds nothing to retire, and
+    // it is written the way every later reader spells it.
+    let mut epoch = None;
+    if let Some(row) = existing.as_ref().filter(|_| agent.cc_session_id.is_some()) {
+        let marker = "recovered_session_end";
+        if row.status == AgentStatus::Shutdown
+            || (row.metadata.contains_key(marker) && !agent.metadata.contains_key(marker))
+            || (row.role == AgentRole::Supervisor && ended_at_epoch(conn, &row.id)?)
+        {
+            let later = row.registered_at + chrono::Duration::milliseconds(1);
+            epoch = Some(agent.registered_at.max(later).to_rfc3339());
+        }
+    }
 
     // Use INSERT ... ON CONFLICT for idempotent registration.
     // This allows SessionStart hook and MCP to both register without conflict.
@@ -219,23 +257,7 @@ fn upsert_agent(conn: &Connection, agent: &Agent, reconcile: bool) -> Result<()>
             cc_session_id = COALESCE(excluded.cc_session_id, agents.cc_session_id),
             parent_id = excluded.parent_id,
             machine_id = excluded.machine_id,
-            -- A failed cleanup can leave even an active row at an ended
-            -- epoch. Automatic supervisor writes reject that epoch first.
-            registered_at = CASE WHEN excluded.cc_session_id IS NOT NULL AND
-                (agents.status = 'shutdown' OR (agents.role = 'supervisor' AND EXISTS
-                    (SELECT 1 FROM agent_session_ends e WHERE e.agent_id=agents.id
-                     AND e.registered_at=agents.registered_at)))
-                THEN excluded.registered_at
-                -- An explicit start drops the marker a transport recovery
-                -- carried. Its epoch ends in this same write, strictly later
-                -- even on a clock tie, so a SessionEnd still in flight for
-                -- the recovered epoch finds nothing to retire.
-                WHEN excluded.cc_session_id IS NOT NULL
-                    AND json_extract(agents.metadata, '$.recovered_session_end') IS NOT NULL
-                    AND json_extract(excluded.metadata, '$.recovered_session_end') IS NULL
-                THEN MAX(excluded.registered_at,
-                    strftime('%Y-%m-%dT%H:%M:%f', agents.registered_at, '+0.001 seconds') || '+00:00')
-                ELSE agents.registered_at END,
+            registered_at = COALESCE(?17, agents.registered_at),
             last_heartbeat = excluded.last_heartbeat,
             active_tasks = excluded.active_tasks,
             metadata = excluded.metadata,
@@ -258,6 +280,7 @@ fn upsert_agent(conn: &Connection, agent: &Agent, reconcile: bool) -> Result<()>
             metadata_json,
             agent.pid_starttime.map(|v| v as i64),
             factory_session,
+            epoch,
         ],
     )?;
 
@@ -294,6 +317,49 @@ impl SqliteAgentStore {
             tx.commit()?;
             Ok(())
         }) // with_write_retry
+    }
+    pub(crate) fn agent_register_absent(&self, agent: &Agent) -> Result<bool> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            let inserted = insert_absent(&tx, agent)?;
+            tx.commit()?;
+            Ok(inserted)
+        })
+    }
+    pub(crate) fn agent_stamp_supervisor(
+        &self,
+        id: &str,
+        name: &str,
+        factory_session: &str,
+    ) -> Result<bool> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            let stamped = match Self::get_with_conn(&tx, id)? {
+                None => {
+                    let mut agent = Agent::new(id.to_string(), name.to_string());
+                    agent.role = AgentRole::Supervisor;
+                    agent.factory_session = Some(factory_session.to_string());
+                    insert_absent(&tx, &agent)?
+                }
+                Some(row) if row.status == AgentStatus::Shutdown || ended_at_epoch(&tx, id)? => {
+                    false
+                }
+                // Only the three stamped columns: the process, transcript,
+                // liveness and metadata belong to the session that wrote them.
+                Some(_) => {
+                    tx.execute(
+                        "UPDATE agents SET name=?1, role='supervisor', factory_session=?2
+                         WHERE id=?3 AND (name<>?1 OR role<>'supervisor' OR factory_session IS NOT ?2)",
+                        params![name, factory_session, id],
+                    )?;
+                    true
+                }
+            };
+            tx.commit()?;
+            Ok(stamped)
+        })
     }
     pub(crate) fn agent_register_mcp(
         &self,

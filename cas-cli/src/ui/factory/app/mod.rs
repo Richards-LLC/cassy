@@ -1240,7 +1240,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
         let store = open_agent_store(&cas_root).unwrap();
-        let standard = Agent::new("spawned-session".to_string(), "wise-viper-85".to_string());
+        let mut standard = Agent::new("spawned-session".to_string(), "wise-viper-85".to_string());
+        standard.pid = Some(4242);
+        standard.machine_id = Some("host".to_string());
+        standard.metadata.insert("ppid_starttime".to_string(), "7".to_string());
         store.register(&standard).unwrap();
 
         stamp_trusted_factory_supervisor(
@@ -1255,6 +1258,9 @@ mod tests {
         let stamped = store.get("spawned-session").unwrap();
         assert_eq!(stamped.role, AgentRole::Supervisor);
         assert_eq!(stamped.factory_session.as_deref(), Some("factory-live"));
+        // cas-7a27: the session's own start wrote these; the stamp keeps them.
+        assert_eq!((stamped.pid, stamped.machine_id.as_deref()), (Some(4242), Some("host")));
+        assert_eq!(stamped.metadata.get("ppid_starttime").map(String::as_str), Some("7"));
 
         // MCP eager auto-registration later uses register() for the same id;
         // the store must retain the trusted role instead of reverting it to
@@ -1282,6 +1288,18 @@ mod tests {
         let after = store.get("spawned-session").unwrap();
         assert_eq!(after.status, crate::types::AgentStatus::Shutdown);
         assert_eq!(after.factory_session, ended.factory_session);
+
+        // Nor after the ended session's row was deleted.
+        store.unregister("spawned-session").unwrap();
+        stamp_trusted_factory_supervisor(
+            &cas_root,
+            store.as_ref(),
+            "spawned-session",
+            "wise-viper-85",
+            "factory-next",
+        )
+        .unwrap();
+        assert!(store.get("spawned-session").is_err());
     }
 
     /// cas-0263: the Claude launch surface is the queued intro prompt (Claude has

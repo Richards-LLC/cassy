@@ -9,8 +9,8 @@ use super::*;
 /// preserves the stored role in `SqliteAgentStore::register`.
 ///
 /// The stamp names the supervisor; it never revives one. An ended session
-/// comes back only through its own next SessionStart, and a row replaced
-/// after it was read here is left to the registration that replaced it.
+/// comes back only through its own next SessionStart, whether its row was
+/// kept or deleted, and the store decides that in the write that stamps.
 pub(super) fn stamp_trusted_factory_supervisor(
     cas_root: &std::path::Path,
     agent_store: &dyn crate::store::AgentStore,
@@ -18,27 +18,18 @@ pub(super) fn stamp_trusted_factory_supervisor(
     supervisor_name: &str,
     factory_session: &str,
 ) -> anyhow::Result<()> {
-    use crate::types::{Agent, AgentRole};
-
-    let read = match agent_store.get(session_id) {
-        Ok(agent) => Some(agent),
-        Err(crate::store::StoreError::NotFound(_)) => None,
+    // An end only the Cloud queue knows is not in the store's own check.
+    match agent_store.get(session_id) {
+        Ok(mut row) => {
+            row.role = crate::types::AgentRole::Supervisor;
+            if crate::mcp::daemon::supervisor_session_ended(cas_root, &row)? {
+                return Ok(());
+            }
+        }
+        Err(crate::store::StoreError::NotFound(_)) => {}
         Err(error) => return Err(error.into()),
-    };
-    let mut next = read
-        .clone()
-        .unwrap_or_else(|| Agent::new(session_id.to_string(), supervisor_name.to_string()));
-    next.name = supervisor_name.to_string();
-    next.role = AgentRole::Supervisor;
-    next.factory_session = Some(factory_session.to_string());
-    if crate::mcp::daemon::supervisor_session_ended(cas_root, &next)? {
-        return Ok(());
     }
-    match &read {
-        Some(read) if cas_store::same_registration(read, &next) => {}
-        Some(read) => agent_store.update_if_current(read, &next)?,
-        None => agent_store.register(&next)?,
-    }
+    agent_store.stamp_supervisor(session_id, supervisor_name, factory_session)?;
     Ok(())
 }
 

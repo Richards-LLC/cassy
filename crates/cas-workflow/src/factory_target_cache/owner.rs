@@ -251,6 +251,12 @@ pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> i
         let Ok(record) = read_record(&path) else { continue };
         let target = root.join(slot);
         if !record.released && record.worktree == worktree {
+            // cas-a0a4: an earlier checkout at this path left its assignment,
+            // and the output was deleted since. Nothing remains to reuse.
+            if fs::symlink_metadata(&target).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
+                release_missing_slot(&path, &record)?;
+                continue;
+            }
             let mut lease = open_target(&cas_root, &worktree, &target, false)?
                 .ok_or_else(|| io::Error::other("assigned build slot could not be verified"))?;
             lease.record.task_id = task_id.map(str::to_owned).or_else(|| lease.record.task_id.take());
@@ -288,6 +294,42 @@ pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> i
         .ok_or_else(|| io::Error::other("new build slot has no ownership record"))?;
     lease.record.task_id = task_id.map(str::to_owned);
     write_record(&lease.record_path, &lease.record)
+}
+
+/// Releases an assignment whose target directory is gone. A holder of the
+/// lifetime lease or a changed record refuses.
+fn release_missing_slot(record_path: &Path, record: &Record) -> io::Result<()> {
+    let lock_path = record_path.with_extension("lock");
+    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&lock_path)?;
+    if let Err(error) = lock.try_lock_exclusive() {
+        drop(lock);
+        return Err(if error.kind() == io::ErrorKind::WouldBlock { held_lease_error(&lock_path) } else { error });
+    }
+    let mut current = read_record(record_path)?;
+    if current != *record {
+        return Err(io::Error::other("build slot assignment changed"));
+    }
+    current.released = true;
+    write_record(record_path, &current)
+}
+
+/// Assigned slots whose checkout is gone: `(worktree, task, target)`. Path
+/// evidence only; retirement proves the rest. A slot without a task has no
+/// terminal-task evidence and stays assigned.
+pub(super) fn abandoned_slots(cas_root: &Path) -> Vec<(PathBuf, String, PathBuf)> {
+    let root = slot_directory(cas_root);
+    target_slot_records(cas_root).filter_map(|(slot, path)| {
+        let record = read_record(&path).ok()?;
+        let target = root.join(slot);
+        if record.released
+            || !crate::factory_scratch::removed_worker(cas_root, &record.worktree)
+            || !target.is_dir()
+        {
+            return None;
+        }
+        Some((record.worktree, record.task_id?, target))
+    }).collect()
 }
 
 fn lock_allocation(cas_root: &Path, worktree: &Path) -> io::Result<fs::File> {

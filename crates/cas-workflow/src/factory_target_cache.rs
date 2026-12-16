@@ -697,6 +697,14 @@ fn cleanup_selected_with_capacity(
             format!("another target-cache cleanup owns the GC lock: {error}"),
         )
     })?;
+    #[cfg(unix)]
+    if reclaim_unknown_target.is_none() {
+        let retired = retirement::retire_abandoned_slots(cas_root);
+        for record in report.caches.iter_mut().filter(|record| retired.contains(&record.path)) {
+            record.disposition = CacheDisposition::Retained;
+            record.reason = "abandoned build slot retired: evidence preserved and slot released; ordinary idle and pressure reclaim now apply".into();
+        }
+    }
 
     let canonical_live_roots: HashSet<PathBuf> = live_worktree_roots
         .iter()

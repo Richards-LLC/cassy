@@ -177,6 +177,39 @@ pub fn prepare_task_slot_for_launch(
     owner::assign_slot(&cas_root, &worktree, Some(task_id))
 }
 
+/// cas-a0a4: target-cache GC retires build slots still assigned to removed
+/// checkouts once their task is terminal. Evidence is copied and the slot
+/// released under every retirement guard; the released output then follows
+/// ordinary idle and pressure reclaim. Returns the retired targets.
+#[cfg(unix)]
+pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
+    let mut retired = Vec::new();
+    for (worktree, task_id, target) in super::owner::abandoned_slots(cas_root) {
+        let unfinished = |root: &Path| -> io::Result<bool> {
+            let tasks = crate::store::open_task_store(root).map_err(io::Error::other)?;
+            Ok(!tasks.get(&task_id).map_err(io::Error::other)?.is_terminal())
+        };
+        let mut label = Path::new(&task_id).components();
+        if !matches!(label.next(), Some(std::path::Component::Normal(_))) || label.next().is_some()
+            || unfinished(cas_root).unwrap_or(true)
+        {
+            continue;
+        }
+        let kept = retirement_artifacts(cas_root).and_then(|artifacts| retire_with_reason(
+            cas_root, &worktree, &artifacts.join(&task_id), None, Some(&task_id), retirement_process_uses,
+            |root, worktree| Ok(unfinished(root)?
+                || registered_live_owner(root, worktree)?
+                || !legacy::registry_allows(root, worktree)),
+        ));
+        match kept {
+            Ok(Ok(())) => retired.push(target),
+            Ok(Err(reason)) => tracing::debug!(target = %target.display(), reason, "abandoned build slot kept"),
+            Err(error) => tracing::warn!(target = %target.display(), %error, "abandoned build slot kept"),
+        }
+    }
+    retired
+}
+
 fn retirement_artifacts(cas_root: &Path) -> io::Result<PathBuf> {
     let config = crate::config::Config::load(cas_root).map_err(io::Error::other)?;
     Ok(crate::config::project_factory_artifacts_root(

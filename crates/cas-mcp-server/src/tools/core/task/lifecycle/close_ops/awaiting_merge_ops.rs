@@ -369,7 +369,7 @@ impl CasCore {
         let target = effective_close_work_target(task, parent.as_ref());
         let repo = repo_path.map(|path| Ok(path.to_path_buf())).unwrap_or_else(|| {
             match target.as_ref() {
-                Some(target) => crate::mcp::tools::core::task::repo_context::resolve_repo_context(
+                Some(target) => crate::tools::core::task::repo_context::resolve_repo_context(
                     &self.cas_root, target,
                 ).map(|context| context.repo_root),
                 None => resolve_close_gate_repo_root(&self.cas_root),

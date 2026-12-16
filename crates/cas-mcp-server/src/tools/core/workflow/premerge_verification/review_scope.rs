@@ -42,22 +42,29 @@ fn changed_paths(repository: &Path, from: &str, to: &str) -> Result<Vec<Option<S
 }
 
 pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
-    let full = |reason: &str| serde_json::json!({"mode":"full", "reason":reason});
-    let Some(current) = capture(core, task, parent, dispatch)? else { return Ok(full("no_source_boundary")); };
-    let scope_path = path(&core.cas_root, &dispatch.id);
-    std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
-    write_once(&scope_path, &current)?;
+    let current = capture(core, task, parent, dispatch)?;
+    if let Some(current) = &current {
+        let scope_path = path(&core.cas_root, &dispatch.id);
+        std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
+        write_once(&scope_path, current)?;
+    }
     let mut history = core.open_verification_store().map_err(|e| e.to_string())?
         .get_for_task(&task.id).map_err(|e| e.to_string())?;
     history.sort_by_key(|verdict| std::cmp::Reverse(verdict.created_at));
-    if !task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX) { return Ok(full("first_review")); }
-    let Some(prior) = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
-        && verdict.dispatch_id.as_deref() != Some(&dispatch.id)) else { return Ok(full("first_review")); };
+    let prior = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
+        && verdict.dispatch_id.as_deref() != Some(&dispatch.id))
+        .filter(|_| task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX));
     // A correction re-reviewed in full keeps the verdict it answers; reason
     // names what widened the scope (cas-db7e).
-    let blocking: Vec<_> = prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect();
-    let full = |reason: &str| serde_json::json!({"mode":"full", "reason":reason,
-        "prior_verdict":prior.summary, "prior_blocking_findings":blocking});
+    let blocking = prior.map(|prior| prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let full = |reason: &str| match prior {
+        Some(prior) => serde_json::json!({"mode":"full", "reason":reason,
+            "prior_verdict":prior.summary, "prior_blocking_findings":blocking}),
+        None => serde_json::json!({"mode":"full", "reason":reason}),
+    };
+    let Some(current) = current else { return Ok(full("no_source_boundary")); };
+    let Some(prior) = prior else { return Ok(full("first_review")); };
     let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return Ok(full("legacy_review")); };
     if let Some(candidate) = original_candidate_for_dispatch(&core.cas_root, dispatch)? {
         let earlier = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch)
@@ -141,18 +148,23 @@ fn line_range(side: &str) -> Option<(usize, usize)> {
     Some((start, start + count.checked_sub(1)?))
 }
 
-/// Declarations inside each changed range, and the nearest one above it whose
-/// body the range edits.
+/// Declarations whose extent overlaps a changed range. An extent ends at the
+/// next line indented no deeper than the declaration, other than its closing
+/// bracket, so a later sibling such as a private helper is never claimed.
 fn touched(names: &regex::Regex, source: &str, ranges: &[(usize, usize)]) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let indent = |text: &str| text.len() - text.trim_start().len();
     let (mut line, mut offset) = (1, 0);
-    let declarations: Vec<_> = names.captures_iter(source).filter_map(|capture| capture.get(1)).map(|name| {
+    names.captures_iter(source).filter_map(|capture| capture.get(1)).filter_map(|name| {
         line += source[offset..name.start()].matches('\n').count();
         offset = name.start();
-        (line, name.as_str())
-    }).collect();
-    ranges.iter().flat_map(|&(start, end)| {
-        let from = declarations.iter().rev().find(|(line, _)| *line <= start).map_or(start, |(line, _)| *line);
-        declarations.iter().filter(move |(line, _)| (from..=end).contains(line)).map(|(_, name)| (*name).to_owned())
+        let depth = lines.get(line - 1).map_or(0, |&text| indent(text));
+        let mut last = line;
+        for (index, &text) in lines.iter().enumerate().skip(line).filter(|(_, text)| !text.trim().is_empty()) {
+            if indent(text) < depth || (indent(text) == depth && !text.trim_start().starts_with(['}', ')', ']'])) { break; }
+            last = index + 1;
+        }
+        ranges.iter().any(|&(start, end)| start <= last && line <= end).then(|| name.as_str().to_owned())
     }).collect()
 }
 

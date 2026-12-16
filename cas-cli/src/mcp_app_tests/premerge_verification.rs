@@ -1717,7 +1717,7 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         commit_file(repo, "src/consumer.rs", "fn run() { apply_policy(); }\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/worker"]);
         std::fs::create_dir_all(repo.join("src/review")).unwrap();
-        std::fs::write(repo.join("src/review/café.rs"), "pub fn cafe_menu() -> u8 {\n    1\n}\npub fn data() {}\n").unwrap();
+        std::fs::write(repo.join("src/review/café.rs"), "pub fn cafe_menu() -> u8 {\n    1\n}\npub fn data() {}\nfn helper() -> u8 { 1 }\n").unwrap();
         commit_file(repo, "src/review/policy.rs", "pub fn apply_policy() -> u8 {\n    1\n}\n", "delivery");
         run(repo, &["checkout", "-q", "main"]);
         env.set("CAS_ROOT", &root);
@@ -1754,13 +1754,18 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
             commit_file(repo, "src/extra/new.rs", "pub fn added() {}\n", "new module");
         }
         run(repo, &["mv", "src/review/policy.rs", "src/review/rules.rs"]);
-        commit_file(repo, "src/review/café.rs", "pub fn cafe_menu() -> u8 {\n    7 // repaired\n}\npub fn data() {}\n", "requested change");
+        commit_file(repo, "src/review/café.rs", "pub fn cafe_menu() -> u8 {\n    7 // repaired\n}\npub fn data() {}\nfn helper() -> u8 { 2 }\n", "requested change");
         run(repo, &["checkout", "-q", "main"]);
         task.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
         let review = round(&task, "second");
         if new_module {
             assert_eq!(review["reason"], "modules_changed", "{review}");
             assert_eq!(review["prior_blocking_findings"][0]["problem"], "Wrong menu", "{review}");
+            let unbound = cas_store::create_verification_dispatch_bound(&root, &task.id, &owner.id, &owner.id,
+                &cas_types::VerificationProofBoundary::task(), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+            let review = review_scope::inputs(&core, &task, None, &unbound).unwrap();
+            assert_eq!((&review["reason"], &review["prior_blocking_findings"][0]["problem"]),
+                (&serde_json::json!("no_source_boundary"), &serde_json::json!("Wrong menu")), "{review}");
             continue;
         }
         assert_eq!(review["mode"], "delta", "{review}");

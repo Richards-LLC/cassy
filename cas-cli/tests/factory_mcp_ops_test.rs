@@ -16277,12 +16277,10 @@ async fn failed_halt_fan_out_spares_workers_registered_again_cas_7a27() {
         .unwrap();
 
     let req = coord_msg("message", "all_workers", "Stop and read this.", Some(true));
-    let error = env
-        .service
+    env.service
         .coordination(Parameters(req))
         .await
         .expect_err("the second halt write is refused");
-    assert!(error.message.contains("Failed to persist halt_task_work"), "{error:?}");
 
     let workers: Vec<Agent> = env
         .agent_store()

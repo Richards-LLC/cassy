@@ -2052,9 +2052,10 @@ fn approval_receipt(root: &Path, step: &str, dispatch: &VerificationDispatch) ->
 /// ID, as an explicit SessionStart in another factory may (registration.rs).
 fn reuse_owner_id(root: &Path, session: &str) -> cas_types::Agent {
     let agents = crate::store::open_agent_store(root).unwrap();
-    let mut reused = agents.get("owner-respawned").unwrap();
-    reused.id = "owner".into();
+    let mut reused = cas_types::Agent::new_with_role("owner".into(), "other-supervisor".into(),
+        cas_types::AgentRole::Supervisor);
     reused.factory_session = Some(session.into());
+    reused.machine_id = agents.get("owner-respawned").unwrap().machine_id;
     agents.register(&reused).unwrap();
     reused
 }

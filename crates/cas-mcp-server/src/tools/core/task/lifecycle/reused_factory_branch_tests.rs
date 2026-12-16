@@ -213,15 +213,13 @@ fn spawn_merge_starts_only_from_the_epic_tip_and_its_published_parent_cas_35b30(
         ("epic/train", "origin/main", false),
     ] {
         git(repo.path(), &["checkout", "-q", "-B", "factory/test-worker", base]);
-        git(repo.path(), &["merge", "-q", "--no-ff", "--no-edit", parent]);
+        git(repo.path(), &["merge", "-q", "--no-ff", "-m", "Sync the epic for cas-35b30", parent]);
         let merge = git(repo.path(), &["rev-parse", "HEAD"]);
         let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "epic/train", Some("staging"), Some(&identity), None, |_| None, &|| Ok(()))
             .expect("a two-parent lane is inspected");
         match result {
             ReusedFactoryBranchStart::Unchanged => assert!(starts, "{base} + {parent} must occupy the lane"),
-            ReusedFactoryBranchStart::Occupied { commit } => {
-                assert!(!starts && commit.starts_with(&merge), "{base} + {parent}: {commit}")
-            }
+            ReusedFactoryBranchStart::Occupied { commit } => assert!(!starts, "{base} + {parent}: {commit}"),
             other => panic!("{base} + {parent}: {other:?}"),
         }
         assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), merge);

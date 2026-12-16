@@ -427,6 +427,19 @@ pub(super) fn reconcile_reused_factory_branch(
     let mut unattributed_commit = factory_tip.clone();
     let mut has_task_commits = false;
     let mut only_released_commits = false;
+    let spawn_import = spawn_parent.and_then(|parent| {
+        let parent = format!("refs/remotes/origin/{}", parent.strip_prefix("origin/").unwrap_or(parent));
+        let line = crate::git_evidence::git_text(
+            worktree_path,
+            &["rev-list", "--first-parent", "--parents", "--max-count=201", &factory_tip, &format!("^{target_tip}"), "--"],
+        )?;
+        let oldest: Vec<_> = line.lines().last()?.split_whitespace().collect();
+        let &[merge, first, second] = oldest.as_slice() else {
+            return None;
+        };
+        (first == target_tip && git.is_ancestor(second, &parent) && git.is_clean_merge_commit(merge))
+            .then(|| (merge.to_string(), format!("^{second}")))
+    });
     let carries_only_task_commits = task_identity
         .and_then(|identity| {
             // Released imports are upstream, not this task's foreign work.
@@ -435,10 +448,7 @@ pub(super) fn reconcile_reused_factory_branch(
             let released = close_ops::task_attribution::released_trunk_ref(worktree_path, target_branch)
                 .filter(|reference| reference.starts_with("refs/remotes/"))
                 .map(|reference| format!("^{reference}"));
-            let published_parent = spawn_parent
-                .map(|parent| format!("refs/remotes/origin/{}", parent.strip_prefix("origin/").unwrap_or(parent)))
-                .filter(|reference| git.resolve_commit(reference).is_some());
-            let exclude_parent = published_parent.as_ref().map(|reference| format!("^{reference}"));
+            let exclude_parent = spawn_import.as_ref().map(|(_, exclude)| exclude);
             let history = crate::git_evidence::git_text(
                 worktree_path,
                 &[
@@ -449,7 +459,7 @@ pub(super) fn reconcile_reused_factory_branch(
                     "--format=%H %P%x1f%B%x1e",
                     &factory_tip,
                     &format!("^{target_tip}"),
-                ].into_iter().chain(released.iter().chain(&exclude_parent).map(String::as_str)).chain(["--"]).collect::<Vec<_>>(),
+                ].into_iter().chain(released.iter().chain(exclude_parent).map(String::as_str)).chain(["--"]).collect::<Vec<_>>(),
             )?;
             let records: Vec<_> = history
                 .split('\u{1e}')
@@ -468,6 +478,7 @@ pub(super) fn reconcile_reused_factory_branch(
                 .iter()
                 .filter(|anchor| git.is_ancestor(anchor, &factory_tip))
                 .collect();
+            let mut lane = std::collections::HashSet::<&str>::new();
             for record in records {
                 let (metadata, message) = record.split_once('\u{1f}')?;
                 let mut metadata = metadata.split_whitespace();
@@ -479,14 +490,15 @@ pub(super) fn reconcile_reused_factory_branch(
                 let granted = |commit: &str| {
                     identity.approved_merge_parents.iter().any(|source| git.is_ancestor(commit, source))
                 };
-                let parent_sync = parents.len() == 2
-                    && git.is_ancestor(parents[0], &target_tip)
-                    && published_parent.as_deref().is_some_and(|parent| git.is_ancestor(parents[1], parent));
-                let target_merge = (parents.len() > 1
-                    && parents[1..]
-                        .iter()
-                        .all(|parent| git.is_ancestor(parent, &target_tip) || granted(*parent)))
-                    || (parent_sync && git.is_ancestor(&target_tip, parents[0]) && git.is_clean_merge_commit(sha));
+                let upstream = |commit: &str| git.is_ancestor(commit, &target_tip) || granted(commit);
+                let merge = parents.len() > 1;
+                let target_merge = spawn_import.as_ref().is_some_and(|(spawn, _)| spawn == sha)
+                    || merge
+                        && parents[1..].iter().all(|&parent| upstream(parent))
+                        && (lane.contains(parents[0]) || git.is_clean_merge_commit(sha));
+                let lane_merge = !merge
+                    || parents.iter().any(|&parent| lane.contains(parent))
+                        && parents.iter().all(|&parent| lane.contains(parent) || upstream(parent));
                 // Target-sync subjects often name the target epic. Parent
                 // provenance intentionally wins over that subject here; this
                 // also trusts manual merge resolutions as synchronization.
@@ -497,7 +509,7 @@ pub(super) fn reconcile_reused_factory_branch(
                     || granted(sha)
                     || !close_ops::task_attribution::commit_claims_another_task(worktree_path, sha, identity)
                         && (anchors.iter().any(|anchor| git.is_ancestor(sha, anchor))
-                            || !parent_sync
+                            || lane_merge
                                 && (identity
                                     .task_id
                                     .as_deref()
@@ -508,13 +520,14 @@ pub(super) fn reconcile_reused_factory_branch(
                     unattributed_commit = format!("{sha} ({subject})");
                     return Some(false);
                 }
+                lane.insert(sha);
             }
             Some(true)
         })
         .unwrap_or(false);
     if carries_only_task_commits {
         // A bare target-sync merge is not task-owned work by itself.
-        if !has_task_commits && !has_prior_task_work() {
+        if !has_task_commits && (spawn_import.is_some() || !has_prior_task_work()) {
             require_clean_tracked_tree()?;
             // cas-2c75: every off-target commit already shipped on trunk and
             // none is this task's; start from the target, as an ancestor tip does.

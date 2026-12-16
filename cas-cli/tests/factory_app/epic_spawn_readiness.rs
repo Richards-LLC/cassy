@@ -332,7 +332,9 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         task.deliverables.work_target = Some(target.clone());
         tasks.update(&task).unwrap();
         git(&f.repo, &["checkout", "-q", "epic/round2"]);
-        commit(&f.repo, "epic-work");
+        std::fs::write(f.repo.join("epic-work"), "epic-work").unwrap();
+        git(&f.repo, &["add", "epic-work"]);
+        git(&f.repo, &["commit", "-q", "-m", &format!("Plan {} on the epic", task.id)]);
         git(&f.repo, &["checkout", "-q", "main"]);
         git(&f.repo, &["push", "origin", "epic/round2"]);
         let epic = git(&f.repo, &["rev-parse", "epic/round2"]);
@@ -390,6 +392,13 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         let edited = git(&checkout, &["rev-parse", "HEAD"]);
         std::fs::write(checkout.join("initial"), "dirty").unwrap();
         assert!(refused(&edited).contains(&edited));
+        git(&checkout, &["reset", "-q", "--hard", &f.base]);
+        git(&checkout, &["merge", "-q", "--no-ff", "--no-commit", &epic]);
+        std::fs::write(checkout.join("smuggled"), "smuggled").unwrap();
+        git(&checkout, &["add", "smuggled"]);
+        git(&checkout, &["commit", "-q", "-m", &format!("Merge 'epic/round2' into 'main' ({})", task.id)]);
+        let reverse = git(&checkout, &["rev-parse", "HEAD"]);
+        assert!(refused(&reverse).contains(&reverse));
         git(&checkout, &["reset", "-q", "--hard", &merge]);
         commit(&checkout, "foreign");
         let foreign = git(&checkout, &["rev-parse", "HEAD"]);

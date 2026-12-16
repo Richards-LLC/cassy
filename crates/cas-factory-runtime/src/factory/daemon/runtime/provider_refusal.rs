@@ -10,6 +10,9 @@ use chrono::{DateTime, Duration, Utc};
 
 /// A refused turn the scanner recorded first, with what its alert needs.
 pub(super) struct Refusal {
+    /// The transcript the turn is in. With `turn` it names the refusal for
+    /// good; the agent id does not, because a re-registered pane gets a new one.
+    pub transcript: String,
     pub turn: String,
     pub at: DateTime<Utc>,
     /// The provider's message, as the harness wrote it.
@@ -56,7 +59,7 @@ pub(super) fn alert(root: &Path, session: &str, agent: &Agent, refusal: &Refusal
                 "Your last turn ended before you could act: the model provider's safety filter refused it. \
                  Cassy is retrying it once. Continue the work that turn was doing. If this turn is refused too, \
                  the operator is asked to switch your harness.",
-                &format!("{RETRY_KIND}:{session}:{}:{}", agent.id, refusal.turn),
+                &format!("{RETRY_KIND}:{session}:{}:{}", refusal.transcript, refusal.turn),
                 None,
             );
             if let Err(error) = &retried {
@@ -71,7 +74,7 @@ pub(super) fn alert(root: &Path, session: &str, agent: &Agent, refusal: &Refusal
                      the supervisor to another harness.",
                     agent.name,
                 ),
-                &format!("{PAGE_SOURCE}:{session}:{}:{}", agent.id, refusal.turn),
+                &format!("{PAGE_SOURCE}:{session}:{}:{}", refusal.transcript, refusal.turn),
             );
             retried.is_ok() && paged
         }
@@ -85,7 +88,7 @@ pub(super) fn alert(root: &Path, session: &str, agent: &Agent, refusal: &Refusal
                  Claude, to keep the factory moving.",
                 agent.name,
             ),
-            &format!("{PAGE_SOURCE}-switch:{session}:{}:{}", agent.id, refusal.first),
+            &format!("{PAGE_SOURCE}-switch:{session}:{}:{}", refusal.transcript, refusal.first),
         ),
         _ => true,
     }

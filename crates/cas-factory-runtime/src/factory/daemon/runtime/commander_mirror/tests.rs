@@ -2775,7 +2775,9 @@ pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589()
 /// wakes the pane, and one operator page; a refused retry asks the operator
 /// to switch harness, and further refusals in the run add nothing. Both
 /// refusals may reach the scanner in one read, and a backfill may have
-/// recorded them first, which alone retries and pages nothing.
+/// recorded them first, which alone retries and pages nothing. The pane
+/// re-registered under a new agent id, read by a new scanner, is not
+/// retried or paged again.
 // app-test #[test]
 pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -2814,5 +2816,11 @@ pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589()
         assert_eq!(queued(&f).0, 1, "backfill first: {backfill}");
         assert_eq!(queued(&f).1.len(), 2, "backfill first: {backfill}: one switch page per run of refusals");
         assert_eq!(f.rows().iter().filter(|turn| turn["failure"] == "provider_policy").count(), 3, "backfill first: {backfill}");
+
+        f.agents[0].id = "turn-agent-reregistered".into();
+        f.state = MirrorScanState::default();
+        f.scan();
+        let (retries, pages) = queued(&f);
+        assert_eq!((retries, pages.len()), (1, 2), "backfill first: {backfill}: a re-registered pane is alerted again: {pages:?}");
     }
 }

@@ -698,7 +698,7 @@ impl Cursor {
                             .find_map(|status| assigned_task(root, &[worker, &self.source.agent_id], status))
                     })
                 });
-                Some(Refusal { turn: turn.id, at, message, task, streak: streak + 1, first })
+                Some(Refusal { transcript: self.path.display().to_string(), turn: turn.id, at, message, task, streak: streak + 1, first })
             }
             None => {
                 self.refusal_streak = None;

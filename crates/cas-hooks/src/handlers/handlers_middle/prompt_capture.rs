@@ -82,6 +82,28 @@ fn is_harness_whole_message(message: &str) -> bool {
         })
 }
 
+/// cas-131a: an hour of work was due at a meeting the supervisor treated as
+/// passing context. A scheduled event the operator names is a deadline to
+/// look up, whether typed in the pane or sent from Commander.
+pub(crate) fn meeting_lookup(text: &str) -> Option<&'static str> {
+    const EVENTS: &[&str] = &[
+        "meeting", "meetings", "demo", "demos", "presentation", "standup",
+        "appointment", "interview", "webinar", "conference",
+    ];
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let mentioned = words.iter().any(|word| EVENTS.contains(&word.as_str()))
+        || words.windows(2).any(|pair| pair[0] == "call" && pair[1] == "with");
+    mentioned.then_some(
+        "Meeting mentioned: look up its start on the operator's calendar now (a calendar tool or \
+         the invite; ask once if neither is available). That start is the latest time for anything \
+         they want to show there: work backwards from it and say plainly what will and won't be ready.",
+    )
+}
+
 pub fn handle_user_prompt_submit(
     input: &HookInput,
     cas_root: Option<&Path>,
@@ -151,8 +173,23 @@ pub fn handle_user_prompt_submit(
                 }
             }
         }
+        // Pane input and a Commander relay typed into the pane are the
+        // operator's words; surfaced Commander rows get theirs in the frame.
+        let meeting = input
+            .submitted_prompt()
+            .filter(|prompt| {
+                is_operator_terminal_prompt(input, prompt.trim())
+                    || prompt.lines().any(|line| {
+                        line.split_once("[cas #")
+                            .and_then(|(_, rest)| rest.split_once(']'))
+                            .is_some_and(|(header, _)| header.contains(" operator ") && header.contains(" verified "))
+                    })
+            })
+            .and_then(meeting_lookup)
+            .map(|lookup| format!("\n{lookup}\n"))
+            .unwrap_or_default();
         // Supervisors still skip attribution capture — they don't write code.
-        return Ok(HookOutput::with_user_prompt_context(format!("{factory_context}{standby_resumed}")));
+        return Ok(HookOutput::with_user_prompt_context(format!("{factory_context}{standby_resumed}{meeting}")));
     }
 
     // Attribution capture genuinely needs prompt text; surfacing did not.

@@ -184,7 +184,7 @@ fn ancestor_test_receipt_ignores_same_basename_outside_delivered_include_path() 
     assert_eq!(
         passing_test_receipts(&root, &repo, &delivered_head),
         [format!(
-            "test: PASS {receipt_head} cas test(cached) 1 rebound from {receipt_head} to {delivered_head}"
+            "test: PASS {receipt_head} cas --lib test(cached) 1 rebound from {receipt_head} to {delivered_head}"
         )],
         "the delivered source refers to a different repo-relative path with the same basename"
     );

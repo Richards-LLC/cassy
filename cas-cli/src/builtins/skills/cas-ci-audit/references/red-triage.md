@@ -24,7 +24,7 @@ gh api "repos/$R/check-runs/<job-id>/annotations" --jq '.[] | [.annotation_level
 | Failing step builds, lints or runs tests | code |
 | A gate job (`needs:` fan-in) fails only because a needed job failed | the needed job's verdict |
 
-- Infra: rerun the failed jobs once (`gh run rerun <run-id> --failed`) and send nobody into a repair round, because the code was never tested. When the same infra step fails across several runs within an hour, write one outage note naming the step and the run IDs instead of one per change.
+- Infra: rerun only that job, once (`gh run rerun --job <job-id>`, the `id` from the jobs query above), and send nobody into a repair round, because the code was never tested. Never use `--failed` on the whole run, and rerun nothing while the same run also holds a code red, because the rerun would retry that code red too. When the same infra step fails across several runs within an hour, write one outage note naming the step and the run IDs instead of one per change.
 - Code: never rerun to get green; the rerun hides a real defect or a flake that needs a baseline (section 3).
 - `cas ci audit --json | jq '.findings.default_branch_reds.runs[] | {run_id, verdict, job, file}'` gives this verdict for default-branch reds; check its `infra` rows against the table, because its setup-step list is a heuristic.
 
@@ -36,10 +36,11 @@ A run's `cancelled` or `failure` conclusion also comes from an optional job, so 
 
 ```bash
 gh api "repos/$R/rules/branches/$MAIN" --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'
+gh api "repos/$R/branches/$MAIN/protection/required_status_checks" --jq '.checks[].context'   # classic protection
 gh api "repos/$R/commits/<sha>/check-runs" --paginate --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv'
 ```
 
-Done when each required context has its own conclusion on the SHA, and the aggregate gate job ran (not `skipped`) and succeeded. A green gate over skipped needed jobs is a vacuous pass: compare with `.findings.vacuous_gates` from `cas ci audit --json`.
+The required set is the union of both lists. The classic endpoint answers 404 when the branch has no classic protection and 403 without admin access; treat a 403 as unknown required checks, not none. Done when each required context has its own conclusion on the SHA, and the aggregate gate job ran (not `skipped`) and succeeded. A green gate over skipped needed jobs is a vacuous pass: compare with `.findings.vacuous_gates` from `cas ci audit --json`.
 
 ## 3. Call a test flaky only against a baseline
 

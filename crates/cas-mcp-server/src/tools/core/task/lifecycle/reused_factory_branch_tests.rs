@@ -183,6 +183,52 @@ fn released_only_lane_resets_to_the_moved_epic_cas_2c75() {
 }
 
 #[test]
+fn spawn_merge_starts_only_from_the_epic_tip_and_its_published_parent_cas_35b30() {
+    let repo = repo();
+    let origin = tempfile::tempdir().expect("origin dir");
+    git(origin.path(), &["init", "--bare", "-b", "main"]);
+    git(repo.path(), &["remote", "add", "origin", &origin.path().display().to_string()]);
+    git(repo.path(), &["branch", "epic/train"]);
+    git(repo.path(), &["branch", "staging"]);
+    let commit = |branch: &str, file: &str| {
+        git(repo.path(), &["checkout", "-q", branch]);
+        std::fs::write(repo.path().join(file), file).expect("file");
+        git(repo.path(), &["add", file]);
+        git(repo.path(), &["commit", "-q", "-m", file]);
+        git(repo.path(), &["rev-parse", "HEAD"])
+    };
+    let stale_epic = commit("epic/train", "epic-1");
+    commit("epic/train", "epic-2");
+    commit("staging", "staging");
+    commit("main", "main");
+    git(repo.path(), &["push", "-q", "origin", "main", "staging"]);
+    let identity = super::close_ops::TaskCommitIdentity {
+        task_id: Some("cas-35b30".into()),
+        ..Default::default()
+    };
+
+    for (base, parent, starts) in [
+        ("epic/train", "origin/staging", true),
+        (stale_epic.as_str(), "origin/staging", false),
+        ("epic/train", "origin/main", false),
+    ] {
+        git(repo.path(), &["checkout", "-q", "-B", "factory/test-worker", base]);
+        git(repo.path(), &["merge", "-q", "--no-ff", "--no-edit", parent]);
+        let merge = git(repo.path(), &["rev-parse", "HEAD"]);
+        let result = reconcile_reused_factory_branch(repo.path(), "test-worker", "factory/test-worker", "epic/train", Some("staging"), Some(&identity), None, |_| None, &|| Ok(()))
+            .expect("a two-parent lane is inspected");
+        match result {
+            ReusedFactoryBranchStart::Unchanged => assert!(starts, "{base} + {parent} must occupy the lane"),
+            ReusedFactoryBranchStart::Occupied { commit } => {
+                assert!(!starts && commit.starts_with(&merge), "{base} + {parent}: {commit}")
+            }
+            other => panic!("{base} + {parent}: {other:?}"),
+        }
+        assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), merge);
+    }
+}
+
+#[test]
 fn matching_target_base_is_left_untouched() {
     let repo = repo();
     git(repo.path(), &["checkout", "-b", "factory/test-worker"]);

@@ -1216,9 +1216,7 @@ pub(super) fn refuse_conflicting_divergence(
 /// replaced by the merge commit of the two, so the task branch starts with the
 /// parent's commits. Only a commit object is written: no ref, including the
 /// epic's, moves. Returns the notice and the new base, `None` when the base
-/// already contains or is contained in the parent. Task start accepts the
-/// merge of released trunk by its parents and clean tree
-/// (`GitOperations::is_clean_merge_commit`, cas-35b30).
+/// already contains or is contained in the parent.
 pub(super) fn merge_parent_into_spawn_base(
     repo: &std::path::Path,
     base: &str,

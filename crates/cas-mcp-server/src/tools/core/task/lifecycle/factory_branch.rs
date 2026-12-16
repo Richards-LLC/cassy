@@ -296,8 +296,6 @@ pub(crate) fn initial_factory_branch_reset_target(
 /// target. A branch whose old tip is already reachable from the target is safe
 /// to reset; this task's own unmerged work is retained on resume. An unrelated
 /// tip is refused with the first commit whose ownership could not be established.
-/// `spawn_parent` is the recorded parent of the epic owning `target_branch`,
-/// the branch the spawn merges into a diverged epic (cas-35b30).
 pub(super) fn reconcile_reused_factory_branch(
     worktree_path: &std::path::Path,
     worker_name: &str,
@@ -422,11 +420,10 @@ pub(super) fn reconcile_reused_factory_branch(
         return Ok(ReusedFactoryBranchStart::Reset);
     }
 
-    // Every off-target commit needs identity, anchor ancestry, a merge from
-    // the target or the spawn's clean merge of the recorded parent. Anchor
-    // ancestry admits unnamed WIP, but never explicit foreign-task claims.
-    // Oldest-first diagnostics point to the obstruction rather than a later
-    // own tip or the bookkeeping merge above it.
+    // Every off-target commit needs identity, anchor ancestry, or a merge
+    // from the target. Anchor ancestry admits unnamed WIP, but never explicit
+    // foreign-task claims. Oldest-first diagnostics point to the obstruction
+    // rather than a later own tip or the bookkeeping merge above it.
     let mut unattributed_commit = factory_tip.clone();
     let mut has_task_commits = false;
     let mut only_released_commits = false;
@@ -438,10 +435,10 @@ pub(super) fn reconcile_reused_factory_branch(
             let released = close_ops::task_attribution::released_trunk_ref(worktree_path, target_branch)
                 .filter(|reference| reference.starts_with("refs/remotes/"))
                 .map(|reference| format!("^{reference}"));
-            // Only the published recorded parent vouches for a spawn merge.
-            let spawn_parent = spawn_parent
+            let published_parent = spawn_parent
                 .map(|parent| format!("refs/remotes/origin/{}", parent.strip_prefix("origin/").unwrap_or(parent)))
                 .filter(|reference| git.resolve_commit(reference).is_some());
+            let exclude_parent = published_parent.as_ref().map(|reference| format!("^{reference}"));
             let history = crate::git_evidence::git_text(
                 worktree_path,
                 &[
@@ -452,7 +449,7 @@ pub(super) fn reconcile_reused_factory_branch(
                     "--format=%H %P%x1f%B%x1e",
                     &factory_tip,
                     &format!("^{target_tip}"),
-                ].into_iter().chain(released.iter().map(String::as_str)).chain(["--"]).collect::<Vec<_>>(),
+                ].into_iter().chain(released.iter().chain(&exclude_parent).map(String::as_str)).chain(["--"]).collect::<Vec<_>>(),
             )?;
             let records: Vec<_> = history
                 .split('\u{1e}')
@@ -482,19 +479,14 @@ pub(super) fn reconcile_reused_factory_branch(
                 let granted = |commit: &str| {
                     identity.approved_merge_parents.iter().any(|source| git.is_ancestor(commit, source))
                 };
-                // cas-35b30: the spawn cuts a diverged epic's worker from the
-                // clean merge of the epic tip and its recorded parent. Exact
-                // first parent, parent ancestry and the recomputed tree prove
-                // it. Any other merge of that shape needs durable ownership:
-                // its message, even one naming this task, never vouches.
                 let parent_sync = parents.len() == 2
                     && git.is_ancestor(parents[0], &target_tip)
-                    && spawn_parent.as_deref().is_some_and(|parent| git.is_ancestor(parents[1], parent));
+                    && published_parent.as_deref().is_some_and(|parent| git.is_ancestor(parents[1], parent));
                 let target_merge = (parents.len() > 1
                     && parents[1..]
                         .iter()
                         .all(|parent| git.is_ancestor(parent, &target_tip) || granted(*parent)))
-                    || (parent_sync && parents[0] == target_tip && git.is_clean_merge_commit(sha));
+                    || (parent_sync && git.is_ancestor(&target_tip, parents[0]) && git.is_clean_merge_commit(sha));
                 // Target-sync subjects often name the target epic. Parent
                 // provenance intentionally wins over that subject here; this
                 // also trusts manual merge resolutions as synchronization.

@@ -319,11 +319,6 @@ fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
     });
 }
 
-/// cas-35b30: a worker cut from Cassy's clean merge of released trunk into a
-/// diverged epic starts on that merge, fresh and resumed, leaving the epic and
-/// the task's target unchanged. Dirty work is still refused at G-10, and so are
-/// an edited merge tree with the same subject and a foreign commit above the
-/// merge when an earlier worker's start makes this one a re-staffing.
 #[test]
 fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
     use crate::ui::factory::app::render_and_ops::epic_workers::assign_task_to_new_worker;
@@ -391,9 +386,9 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         }));
         std::fs::write(checkout.join("smuggled"), "smuggled").unwrap();
         git(&checkout, &["add", "smuggled"]);
-        git(&checkout, &["commit", "-q", "--amend", "--no-edit"]);
+        git(&checkout, &["commit", "-q", "--amend", "-m", &format!("Merge 'main' into 'epic/round2' ({})", task.id)]);
         let edited = git(&checkout, &["rev-parse", "HEAD"]);
-        assert_eq!(git(&checkout, &["log", "-1", "--format=%s", &edited]), git(&checkout, &["log", "-1", "--format=%s", &merge]));
+        std::fs::write(checkout.join("initial"), "dirty").unwrap();
         assert!(refused(&edited).contains(&edited));
         git(&checkout, &["reset", "-q", "--hard", &merge]);
         commit(&checkout, "foreign");

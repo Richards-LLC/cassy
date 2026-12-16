@@ -1598,7 +1598,6 @@ impl CasCore {
                         let identity =
                             close_ops::task_commit_identity_in_repo(worker_checkout, &task, None)
                                 .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-                        // cas-35b30: the parent the spawn merges into this epic.
                         let spawn_parent = task_store
                             .epic_for_branch(target_branch)
                             .ok()

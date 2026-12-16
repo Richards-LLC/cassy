@@ -925,9 +925,13 @@ fn prepare(
             return Err(platform_refusal(task, required));
         }
         if unsynced { return Ok(None); }
+        // cas-25ad: a peer that is not live (no heartbeat within
+        // PEER_LIVE_SECS, the peers card's test) is gone, not late: it is
+        // skipped and local admission decides. Dec 16 three spawns were
+        // refused for a peer last seen 1,131 to 11,595 s earlier.
         if let Some(peer) = peers
             .iter()
-            .filter(|peer| remote(peer) && presence_stale(peer, now))
+            .filter(|peer| remote(peer) && peer.live && presence_stale(peer, now))
             .max_by(|a, b| {
                 a.last_heartbeat
                     .cmp(&b.last_heartbeat)

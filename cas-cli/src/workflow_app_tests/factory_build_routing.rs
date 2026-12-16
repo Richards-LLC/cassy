@@ -726,6 +726,8 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         ),
         ("absent", vec![], false, "", false),
         ("stale", vec![peer("best", 3, 4.0, 91)], false, "", false),
+        // cas-25ad: Dec 16 8:12 AM, a peer gone 1,131 s is no receiver to wait for.
+        ("departed", vec![peer("best", 3, 4.0, 1131)], false, "", false),
         ("future", vec![peer("best", 3, 4.0, -30)], false, "", false),
         ("old-sample", vec![sample_only(91)], false, "", false),
         ("future-sample", vec![sample_only(-30)], false, "", false),

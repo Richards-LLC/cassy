@@ -64,6 +64,15 @@ pub enum SupervisorActionableState {
     /// once per idle episode, instead of staying silent. Delivery re-checks
     /// it, since a crown acquired, changed or released changes the step.
     IdleFactoryReadyWork { tasks: Vec<String>, crown_holder: Option<String> },
+    /// cas-25ad: deliveries wait to merge into `trunk`, where merging is
+    /// lead-only (G-177), and `holder` (`name@machine`) holds the project
+    /// crown. This supervisor is told whose merge it is, never to merge.
+    CrownMerges {
+        holder: String,
+        trunk: String,
+        /// `(task id, delivery branch, live tip)` in deterministic task order.
+        branches: Vec<(String, String, String)>,
+    },
 }
 
 impl SupervisorActionableState {
@@ -112,6 +121,17 @@ impl SupervisorActionableState {
             Self::IdleFactoryReadyWork { crown_holder: None, .. } => format!(
                 "Drive to the exit: no workers are running and ready work waits. Read `{tool_prefix}task action=ready` and spawn a worker per task, or ask the operator what should run."
             ),
+            Self::CrownMerges { holder, trunk, branches } => {
+                let rows = branches
+                    .iter()
+                    .map(|(task, branch, tip)| format!("- {task}: {branch} @ {tip}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let tasks = branches.iter().map(|(task, ..)| task.as_str()).collect::<Vec<_>>().join(", ");
+                format!(
+                    "Delivery branch(es) wait to merge into {trunk}, which is lead-only (G-177), and {holder} holds the project crown. Do not run worktree_merge into {trunk}: it is refused. Ask the holder to merge: `{tool_prefix}coordination action=message target={holder} summary=\"merge ready\" message=\"{tasks} wait to merge into {trunk}\"`, or ask the operator to bestow the crown to you from Commander:\n{rows}"
+                )
+            }
         }
     }
 }
@@ -190,6 +210,12 @@ impl SupervisorActionableState {
             Self::IdleFactoryReadyWork { tasks, crown_holder: None } => {
                 Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(",")))
             }
+            // cas-25ad: a merge this supervisor cannot make is named once per
+            // holder and set of deliveries, not every ten minutes.
+            Self::CrownMerges { holder, branches, .. } => Some(format!(
+                "crown-merges:{holder}:{}",
+                branches.iter().map(|(task, ..)| task.as_str()).collect::<Vec<_>>().join(",")
+            )),
             _ => None,
         }
     }

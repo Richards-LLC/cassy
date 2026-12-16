@@ -915,15 +915,33 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
     if !retired {
         return;
     }
-    let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
-        .ok().flatten().filter(|latest| latest.id != dispatch.id)
-    {
-        Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
-        None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
+    let replaced = cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
+        .ok().flatten().filter(|latest| latest.id != dispatch.id);
+    // cas-9402: a rejection's own repair or decline also retires its review;
+    // only a replacement means the delivery moved.
+    let rejected = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).ok().flatten()
+        .filter(|verdict| replaced.is_none() && verdict.status == VerificationStatus::Rejected);
+    let detail = if let Some(verdict) = rejected {
+        let repairing = core.open_task_store().ok().and_then(|tasks| tasks.get(&dispatch.task_id).ok())
+            .and_then(|task| task.deliverables.premerge_repair)
+            .is_some_and(|repair| repair.dispatch_id == dispatch.id);
+        let next = if repairing {
+            "Cassy returned it to its assigned worker for one automatic repair; a new source commit and a fresh review are required."
+        } else {
+            "Resolve these findings before this delivery is reviewed again."
+        };
+        format!(
+            "Task {} dispatch {}: The verifier rejected the delivery, so its queued merge was dropped; nothing landed. {next}\n{}\nFindings: {}",
+            dispatch.task_id, dispatch.id, verdict.summary, serde_json::to_string(&verdict.issues).unwrap_or_default())
+    } else {
+        let next = match replaced {
+            Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
+            None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
+        };
+        format!(
+            "Task {} dispatch {}: The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. {next}",
+            dispatch.task_id, dispatch.id, dispatch.id)
     };
-    let detail = format!(
-        "Task {} dispatch {}: The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. {next}",
-        dispatch.task_id, dispatch.id, dispatch.id);
     if let Err(error) = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,
         &format!("{}:retired", dispatch.id), serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id}))
     {

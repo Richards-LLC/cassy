@@ -1068,6 +1068,9 @@ async fn replay_premerge_rejection(transactional: bool) {
     let mut cases = vec![
         ("cas-2f46", vec![simplicity.clone()], true),
         ("cas-d740", vec![data_loss], true),
+        // cas-9402 replays cas-a79e (Dec 16): the daemon verifier rejected a held
+        // merge and nothing moved, yet the owner heard "delivery or target moved".
+        ("cas-a79e", vec![simplicity.clone()], true),
         ("dead_owner", vec![simplicity.clone()], true),
         ("stale_owner", vec![simplicity.clone()], true),
         ("empty", vec![], false),
@@ -1145,15 +1148,35 @@ async fn replay_premerge_rejection(transactional: bool) {
         verdict.issuer_agent_id = Some(owner.id.clone());
         verdict.dispatch_id = Some(dispatch.id.clone());
         verdict.issues = issues.clone();
-        core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::VerificationAddRequest {
-            task_id: task.id.clone(), status: "rejected".into(), summary: "Review findings".into(),
-            confidence: Some(1.0), issues: Some(serde_json::to_string(&issues).unwrap()),
-            files_reviewed: Some("work.txt".into()), duration_ms: None,
-            verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
-        })).await.unwrap();
+        if name == "cas-a79e" {
+            let answer = serde_json::json!({"status": "rejected", "summary": "Review findings",
+                "issues": serde_json::to_string(&issues).unwrap()}).to_string();
+            let output = root.join("verification-runs").join(&dispatch.id);
+            std::fs::create_dir_all(&output).unwrap();
+            automatic::launch_with_runner(&core, &task, &dispatch, output.join("verdict.json"), move |_, _, _| {
+                let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
+                run.stdout = answer.clone().into_bytes();
+                Ok((automatic::HarnessRun::Exited(run), None))
+            }).unwrap().unwrap().join().unwrap();
+        } else {
+            core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::VerificationAddRequest {
+                task_id: task.id.clone(), status: "rejected".into(), summary: "Review findings".into(),
+                confidence: Some(1.0), issues: Some(serde_json::to_string(&issues).unwrap()),
+                files_reviewed: Some("work.txt".into()), duration_ms: None,
+                verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
+            })).await.unwrap();
+        }
         for _ in 0..2 {
             assert!(crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_none());
             core.continue_premerge_after_verdict(&dispatch, verdict.status).await.unwrap();
+        }
+        if name == "cas-a79e" {
+            let told: Vec<_> = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(200).unwrap().into_iter()
+                .filter(|p| p.target == owner.name && p.prompt.contains(&dispatch.id)).collect();
+            assert_eq!(told.len(), 1, "{told:?}");
+            let notice = &told[0].prompt;
+            assert!(notice.contains("verifier rejected") && notice.contains("unused --expect"), "{notice}");
+            assert!(!notice.contains("moved") && !notice.contains("Request it again"), "{notice}");
         }
         let mut current = core.open_task_store().unwrap().get(&task.id).unwrap();
         assert_eq!(current.status, if eligible { cas_types::TaskStatus::Open } else { task.status }, "{name}");

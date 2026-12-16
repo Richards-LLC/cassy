@@ -763,6 +763,12 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                     && agent.status == cas_types::AgentStatus::Active
             })
         };
+        // Supervisor notices only: the registered worker (cas-a79e) also
+        // receives its own close message, which is not a supervisor wake.
+        let notices = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
+            .into_iter()
+            .filter(|prompt| prompt.target != worker.name && prompt.summary.as_deref() != Some("epic_close_held"))
+            .collect::<Vec<_>>();
         // The verdict paths finish their merge or notice around the child's
         // exit, so also wait for each status's own end state.
         let settled = || {
@@ -773,16 +779,12 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                         .args(["merge-base", "--is-ancestor", &source, "epic/train"])
                         .status()
                         .is_ok_and(|s| s.success())
-                        && !crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty(),
+                        && !notices().is_empty(),
                     "target_move" => cas_store::get_latest_verification_dispatch(&root, &task.id)
                         .unwrap().is_some_and(|latest| latest.id != dispatch.id
                             && cas_store::get_verification_for_dispatch(&root, &latest.id).unwrap()
                                 .is_some_and(|verdict| verdict.status == VerificationStatus::SupervisorCall)),
-                    "rejected" | "supervisor_call" => !crate::store::open_prompt_queue_store(&root)
-                        .unwrap()
-                        .peek_all(10)
-                        .unwrap()
-                        .is_empty(),
+                    "rejected" | "supervisor_call" => !notices().is_empty(),
                     _ => true,
                 }
         };
@@ -851,13 +853,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         let base = crate::config::resolved_factory_artifacts_root(None);
         let [evidence, _] = crate::config::factory_task_artifact_dirs(&root, &base, &task.id);
         assert!(body.contains(&evidence.display().to_string()), "{status}: {}", evidence.display());
-        let prompts: Vec<_> = crate::store::open_prompt_queue_store(&root)
-            .unwrap()
-            .peek_all(20)
-            .unwrap()
-            .into_iter()
-            .filter(|prompt| prompt.summary.as_deref() != Some("epic_close_held"))
-            .collect();
+        let prompts = notices();
         if status == "approved" {
             assert!(
                 self::run(

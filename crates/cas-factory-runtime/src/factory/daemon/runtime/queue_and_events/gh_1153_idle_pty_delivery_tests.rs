@@ -620,7 +620,8 @@ pub async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silentl
 /// was nudged again (rows 4331621, 4331628 and 4331637: delivered at
 /// 12:07:10.4, agy turn stamped 12:07:10Z). The transcript is a trimmed real
 /// agy conversation, its Commander prompt moved into the delivery's second.
-/// A lifecycle wake delivered after that turn still gets its nudge.
+/// A lifecycle wake delivered later in that same second, which the turn did
+/// not carry, still gets its nudge.
 // app-test #[tokio::test]
 pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas_1568() {
     use chrono::SubsecRound;
@@ -656,7 +657,7 @@ pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas
     std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
     cas_pty::record_agy_conversation_in(&state_dir, "agy-cas1568", "conv-cas1568").unwrap();
 
-    for (row, at) in [(answered, delivered), (unanswered, delivered + chrono::Duration::seconds(2))] {
+    for (row, at) in [(answered, delivered), (unanswered, second + chrono::Duration::milliseconds(800))] {
         queue.mark_transport_delivered(row).unwrap();
         let queued = queue.queued_prompt(row).unwrap().unwrap();
         daemon.normal_delivery_probes.insert(row, NormalDeliveryProbe {

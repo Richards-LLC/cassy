@@ -201,11 +201,7 @@ pub(in super::super) fn classify_normal_delivery_turn(
     latest_start: Option<chrono::DateTime<chrono::Utc>>,
     latest_end: Option<chrono::DateTime<chrono::Utc>>,
 ) -> NormalDeliveryTurnEvidence {
-    let whole_second_stamp_of_delivery = chrono::SubsecRound::trunc_subsecs(delivered_at, 0);
-    let since_delivery = |start: chrono::DateTime<chrono::Utc>| {
-        start >= delivered_at || start == whole_second_stamp_of_delivery
-    };
-    if message_wake.is_some() || latest_start.is_some_and(since_delivery) {
+    if message_wake.is_some() || latest_start.is_some_and(|start| start >= delivered_at) {
         return NormalDeliveryTurnEvidence::TurnStarted;
     }
     match (latest_start, latest_end) {

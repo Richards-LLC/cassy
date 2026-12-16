@@ -1,5 +1,5 @@
 //! Message-bound watchdog evidence on the shared relay job lanes (cas-031e).
-use crate::factory::daemon::mcp_hooks::{Liveness, mcp};
+use crate::factory::daemon::mcp_hooks::{AgyStep, Liveness, mcp};
 use super::queue_and_events::message_attention::{AttentionInputs, MessageAttention};
 use super::queue_and_events::{
     IDLE_UNACKED_RELAY_AFTER, NormalDeliveryProbe, NormalDeliveryTurnEvidence, RecipientActivity,
@@ -92,6 +92,29 @@ fn normal_probe_still_needed(
     super::poison_sweep_jobs::still_unread(queue, &row)
 }
 
+const AGY_ROW_INPUT_WINDOW: u64 = 4 * 1024 * 1024;
+
+fn agy_input_with_row_envelope_since_delivery_second(
+    path: &std::path::Path,
+    row_id: i64,
+    delivered_at: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let delivery_second = chrono::SubsecRound::trunc_subsecs(delivered_at, 0);
+    let envelope = format!("[cas #{row_id} ");
+    let (_, tail) = mcp().read_jsonl_tail(path, AGY_ROW_INPUT_WINDOW)?;
+    tail.lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|step| Some((mcp().agy_step_time(&step)?, step)))
+        .take_while(|(at, _)| *at >= delivery_second)
+        .find(|(_, step)| {
+            mcp().agy_step(step) == AgyStep::TurnStart
+                && step.get("content").and_then(serde_json::Value::as_str)
+                    .is_some_and(|content| content.lines().any(|line| line.starts_with(&envelope)))
+        })
+        .map(|(at, _)| at)
+}
+
 pub fn read_normal_probe(
     cas_dir: &std::path::Path,
     session: &str,
@@ -140,8 +163,11 @@ pub fn read_normal_probe(
             let latest = mcp().latest_turn_observations(
                 &path, cli,
             );
+            let row_input = (cli == cas_mux::SupervisorCli::Agy)
+                .then(|| agy_input_with_row_envelope_since_delivery_second(&path, row_id, probe.delivered_at_utc))
+                .flatten();
             evidence = classify_normal_delivery_turn(
-                probe.delivered_at_utc, None,
+                probe.delivered_at_utc, row_input,
                 latest.wake.map(|observation| observation.at),
                 latest.completion.map(|observation| observation.at),
             );

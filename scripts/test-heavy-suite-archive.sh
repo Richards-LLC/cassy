@@ -121,6 +121,8 @@ expect 'the slot count is the online heavy runners, over CI_HEAVY_SLOTS' $'heavy
         CI_HEAVY_SLOTS=1 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'an unreadable runner list falls back to CI_HEAVY_SLOTS' $'heavy-slots=2\narchive-mode=self-hosted' \
     "$(CI_RUNNER_READ_TOKEN=read-token FAKE_RUNNERS=error CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+expect 'no online heavy runner routes hosted past a run holding no slot' $'heavy-slots=0\narchive-mode=hosted' \
+    "$(CI_RUNNER_READ_TOKEN=read-token FAKE_RUNNERS='offline:cas-ci-32core' REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:completed' run route 0)"
 expect 'a main build runs to completion' '' "$(BUILD='true' FAKE_RUNS='6:queued' run build 0)"
 # cas-3daae: run 48865209932's archive job waited 214 s behind another run's
 # suite shards, lost the slot at 15 s and built hosted in 856 s.

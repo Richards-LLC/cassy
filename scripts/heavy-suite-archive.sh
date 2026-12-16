@@ -142,13 +142,13 @@ case "$mode" in
             # A main or queue run counts only main holders: factory builds
             # yield to it and shards finish.
             held="$all"; "$factory" || held="$mains"
-            (( held < heavy_slots )) || busy="$held of $heavy_slots held: $(grep -m 1 -v "^run " <<<"$holders")"
+            (( held < heavy_slots )) || busy="$held of $heavy_slots held: $(grep -m 1 -v '^run ' <<<"$holders" || true)"
         fi
         if [[ -n "$busy" ]]; then
             echo "::notice title=heavy archive route::heavy slots busy ($busy); building on the hosted runner"
             echo 'archive-mode=hosted' >>"$GITHUB_OUTPUT"
         elif ! "$factory" && (( mains + shards >= heavy_slots )); then
-            echo "::notice title=heavy archive route::suite shards hold the free heavy slots ($(grep -m 1 '^shard ' <<<"$holders")); waiting up to ${shard_pickup_seconds}s for one"
+            echo "::notice title=heavy archive route::suite shards hold the free heavy slots ($(grep -m 1 '^shard ' <<<"$holders" || true)); waiting up to ${shard_pickup_seconds}s for one"
             echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
             echo "heavy-pickup-seconds=$shard_pickup_seconds" >>"$GITHUB_OUTPUT"
         elif ! "$factory" && (( all >= heavy_slots )); then
@@ -249,10 +249,10 @@ case "$mode" in
         held="$(awk 'NF { n[$2] += ($1 != "run") } END { for (id in n) t += (n[id] > 0 ? n[id] : 1); print t + 0 }' <<<"$holders")"
         cap=$(( heavy_slots - held < 2 ? heavy_slots - held : 2 ))
         if (( cap <= 0 )); then
-            echo "::notice title=heavy slots::other runs keep $held of $heavy_slots heavy slot(s) ($(grep -m 1 -v "^run " <<<"$holders" || true)); the suite shards run hosted and leave the slots to archive builds"
+            echo "::notice title=heavy slots::other runs keep $held of $heavy_slots heavy slot(s) ($(grep -m 1 -v '^run ' <<<"$holders" || true)); the suite shards run hosted and leave the slots to archive builds"
             exit 0
         fi
-        total="$(jq length <<<"$SHARDS")"
+        total="$(jq length <<<"$SHARDS" 2>/dev/null)" || total=0
         want=$(( total < cap ? total : cap ))
         free=0
         if run="$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/mac-ci-runner-probe.yml/dispatches" \

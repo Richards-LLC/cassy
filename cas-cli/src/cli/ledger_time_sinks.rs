@@ -1292,7 +1292,8 @@ mod tests {
             false,
             None,
         );
-        // Refused turns must not answer the lead's reminder or first peer message.
+        // Refused turns answer the lead's reminder and first peer message as
+        // failed; the later acted turn answers the second admission only.
         for key in ["reminder-refused", "peer-refused"] {
             emit_turn(key, &lead.id, None, at + Duration::minutes(5), 0.1, false, None);
         }
@@ -1737,7 +1738,8 @@ mod tests {
         let sum: f64 = states.as_object().unwrap().iter().filter(|(k, _)| *k != "observed_alive").map(|(_, v)| v.as_f64().unwrap()).sum();
         near(&states["observed_alive"], sum);
         assert_eq!(s["reminders"]["by_recipient_role"]["worker"]["acted"], 1);
-        assert_eq!(s["reminders"]["by_recipient_role"]["supervisor"]["no_turn"], 1);
+        let lead_reminders = &s["reminders"]["by_recipient_role"]["supervisor"];
+        assert_eq!((&lead_reminders["failed"], &lead_reminders["acted"], &lead_reminders["no_turn"]), (&json!(1), &json!(0), &json!(0)));
         assert_eq!(s["ci_load"]["jobs"], 4);
         assert_eq!(s["ci_load"]["rerun_attempts"], 1);
         assert_eq!(s["ci_load"]["rerun_jobs"], 1);
@@ -1754,8 +1756,8 @@ mod tests {
         assert_eq!(s["review_deliveries"]["findings"]["judged_theoretical"], 1);
         assert_eq!(s["review_deliveries"]["findings"]["by_reach"]["secondary"], 1);
         assert_eq!(s["review_deliveries"]["findings"]["by_delivery_task"][&task.id], 1);
-        assert_eq!(s["peer_action"]["acted"], 1);
-        near(&s["peer_action"]["admitted_to_action_minutes"]["total"], 16.0);
+        assert_eq!((&s["peer_action"]["acted"], &s["peer_action"]["failed"], &s["peer_action"]["no_turn"]), (&json!(1), &json!(1), &json!(0)));
+        near(&s["peer_action"]["admitted_to_action_minutes"]["total"], 11.0);
         near(&s["peer_action"]["created_to_action_minutes"]["total"], 20.0);
         assert_eq!(s["peer_action"]["capped_capacity"]["samples_with_free_peer_slots"], 1);
         assert_eq!(s["peer_action"]["capped_capacity"]["peer_observations_without_sample"], 1);

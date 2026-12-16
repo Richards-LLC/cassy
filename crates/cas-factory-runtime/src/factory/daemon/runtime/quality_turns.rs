@@ -69,8 +69,9 @@ struct Cursor {
     /// cas-2589: refused turns in a row, in transcript order, and the turn
     /// that opened the run. Any other completed turn ends it.
     refusal_streak: Option<(u32, String)>,
-    /// Refusals this scanner recorded first, in transcript order, until
-    /// alerted. A later turn does not cancel them.
+    /// Refusals this live scanner read, in transcript order, until alerted.
+    /// A later turn does not cancel them; the alerts' keyed writes make a
+    /// re-read repeat nothing.
     refused: VecDeque<Refusal>,
     #[cfg(any(test, feature = "test-support"))]
     before_read: Option<Box<dyn FnOnce(&Path) + Send>>,
@@ -689,10 +690,12 @@ impl Cursor {
             Some(message) => {
                 let (streak, first) = self.refusal_streak.take().unwrap_or_else(|| (0, turn.id.clone()));
                 self.refusal_streak = Some((streak + 1, first.clone()));
-                // A worker refused before task start holds its preassigned task Open.
+                // The alert names the task the worker holds: working on it,
+                // blocked on a decision, or preassigned before its start.
                 let task = event.task_id.clone().or_else(|| {
                     self.worker_name.as_deref().filter(|_| self.since.is_none()).and_then(|worker| {
-                        assigned_task(root, &[worker, &self.source.agent_id], crate::types::TaskStatus::Open)
+                        [crate::types::TaskStatus::Blocked, crate::types::TaskStatus::Open].into_iter()
+                            .find_map(|status| assigned_task(root, &[worker, &self.source.agent_id], status))
                     })
                 });
                 Some(Refusal { turn: turn.id, at, message, task, streak: streak + 1, first })
@@ -714,8 +717,11 @@ impl Cursor {
             match crate::quality_ledger::emit_turn_checked(root, event, aliases) {
                 Ok((inserted, _)) => {
                     self.inserted += usize::from(inserted);
-                    // A turn recorded earlier was alerted then.
-                    if let Some((_, _, Some(refusal))) = self.outbox.pop_front() && inserted {
+                    // Whether an alert went out is its own keyed writes' fact,
+                    // not this insert's: a turn a backfill (or a daemon that
+                    // stopped before alerting) recorded first is still alerted,
+                    // and an alerted one repeats nothing. A replay never alerts.
+                    if let Some((_, _, Some(refusal))) = self.outbox.pop_front() && self.since.is_none() {
                         self.refused.push_back(refusal);
                     }
                 }

@@ -35,9 +35,9 @@ use tempfile::TempDir;
 
 // The grouped integration harness owns the process-wide env/cwd lock.
 use crate::test_env_guard::TestEnvGuard;
-#[path = "factory_mcp_ops_test/env_guard.rs"]
-mod env_guard;
-use env_guard::EnvGuard;
+#[path = "factory_mcp_ops_test/requests.rs"]
+mod requests;
+use requests::{coord_req, factory_req};
 
 // =============================================================================
 // Test Fixture
@@ -308,6 +308,68 @@ impl FactoryTestEnv {
     }
 }
 
+thread_local! {
+    /// Existing tests sometimes apply request-specific environment overrides
+    /// before constructing `FactoryTestEnv`. Let the fixture reuse that guard
+    /// instead of attempting to nest the canonical non-reentrant lock.
+    static FACTORY_ENV_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Factory-specific wrapper around the suite's canonical process-state guard.
+///
+/// Every `FactoryTestEnv` gets a temporary HOME, making Codex deterministically
+/// unavailable without mutating process-global PATH. Tests that explicitly
+/// exercise Codex availability run in isolated children whose `Command`
+/// supplies both HOME and PATH.
+struct EnvGuard {
+    _guard: TestEnvGuard,
+}
+
+impl EnvGuard {
+    fn set(vars: &[(&str, &str)]) -> Self {
+        let mut guard = Self::begin();
+        for (key, value) in vars {
+            guard.set(*key, *value);
+        }
+        Self { _guard: guard }
+    }
+
+    fn set_optional(vars: &[(&str, Option<&str>)]) -> Self {
+        let mut guard = Self::begin();
+        for (key, value) in vars {
+            match value {
+                Some(value) => guard.set(*key, *value),
+                None => guard.remove(*key),
+            }
+        }
+        Self { _guard: guard }
+    }
+
+    fn ensure_isolated_home() -> Option<Self> {
+        if FACTORY_ENV_ACTIVE.with(std::cell::Cell::get) {
+            None
+        } else {
+            Some(Self::set(&[]))
+        }
+    }
+
+    fn begin() -> TestEnvGuard {
+        FACTORY_ENV_ACTIVE.with(|active| {
+            assert!(
+                !active.replace(true),
+                "nested factory environment guard; reuse the active fixture guard"
+            );
+        });
+        TestEnvGuard::temp_home()
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        FACTORY_ENV_ACTIVE.with(|active| active.set(false));
+    }
+}
+
 #[derive(Clone, Copy)]
 enum IsolatedCodexState {
     Available,
@@ -494,158 +556,6 @@ fn integration_test_process_path_mutation_is_isolated() {
         "integration tests must not mutate process-global PATH; use per-Command environment: \
          {hits:?}"
     );
-}
-
-fn factory_req(action: &str) -> FactoryRequest {
-    FactoryRequest {
-        json: None,
-        full: None,
-        detail: None,
-        action: action.to_string(),
-        id: None,
-        name: None,
-        count: None,
-        limit: None,
-        offset: None,
-        summary: None,
-        worker_names: None,
-        task_id: None,
-        task_ids: None,
-        expected_generation: None,
-        status: None,
-        owner: None,
-        delivery_mode: None,
-        target: None,
-        message: None,
-        force: None,
-        reason: None,
-        dry_run: None,
-        artifacts: None,
-        reclaim_unknown_target: None,
-        // allow_trunk is CoordinationRequest/worktree_merge only — not FactoryRequest
-        clear: None,
-        branch: None,
-        older_than_secs: None,
-        isolate: None,
-        spawn_brief: None,
-        class_audit: None,
-        remind_message: None,
-        remind_delay_secs: None,
-        remind_event: None,
-        remind_filter: None,
-        remind_id: None,
-        remind_ttl_secs: None,
-        cross_session: None,
-        lane: None,
-        cli: None,
-        model: None,
-        effort: None,
-        config_dir: None,
-        workers: None,
-        command: None,
-        cwd: None,
-        port: None,
-        shared: None,
-        revision: None,
-        mine: None,
-        theirs: None,
-        decision: None,
-        ttl_secs: None,
-    }
-}
-
-fn coord_req(action: &str) -> CoordinationRequest {
-    CoordinationRequest {
-        detail: None,
-        peer: None,
-        json: None,
-        full: None,
-        scope: None,
-        action: action.to_string(),
-        id: None,
-        external_ref: None,
-        request_id: None,
-        resource_id: None,
-        handoff_id: None,
-        expected_generation: None,
-        occurrence_id: None,
-        to_slot_id: None,
-        offer_ttl_secs: None,
-        task_id: None,
-        task_ids: None,
-        delivery_mode: None,
-        merge_request: None,
-        blocker: None,
-        wake: None,
-        in_reply_to: None,
-        kind: None,
-        options: None,
-        attachment: None,
-        supersede_key: None,
-        sticky: None,
-        target: None,
-        message: None,
-        summary: None,
-        urgent: None,
-        force: None,
-        allow_trunk: None,
-        cleanup: None,
-        supervisor_override: None,
-        clear: None,
-        limit: None,
-        offset: None,
-        summary_mode: None,
-        name: None,
-        agent_type: None,
-        parent_id: None,
-        session_id: None,
-        prompt: None,
-        max_iterations: None,
-        completion_promise: None,
-        reason: None,
-        stale_threshold_secs: None,
-        supervisor_id: None,
-        event_type: None,
-        payload: None,
-        priority: None,
-        notification_id: None,
-        count: None,
-        worker_names: None,
-        lane: None,
-        branch: None,
-        older_than_secs: None,
-        isolate: None,
-        cli: None,
-        model: None,
-        effort: None,
-        config_dir: None,
-        workers: None,
-        spawn_brief: None,
-        class_audit: None,
-        remind_message: None,
-        remind_delay_secs: None,
-        remind_event: None,
-        remind_filter: None,
-        remind_id: None,
-        remind_ttl_secs: None,
-        cross_session: None,
-        all: None,
-        status: None,
-        owner: None,
-        orphans: None,
-        dry_run: None,
-        artifacts: None,
-        reclaim_unknown_target: None,
-        command: None,
-        cwd: None,
-        port: None,
-        shared: None,
-        revision: None,
-        mine: None,
-        theirs: None,
-        decision: None,
-        ttl_secs: None,
-    }
 }
 
 /// cas-e0ab: `session_end` is dispatched on the MCP Tokio runtime, while the

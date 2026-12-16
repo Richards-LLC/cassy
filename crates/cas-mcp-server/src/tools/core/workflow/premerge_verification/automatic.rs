@@ -1455,44 +1455,35 @@ fn hand_to_crown_holder(
 
 /// cas-89f0: the supervisor an approved merge runs as. A context respawn can
 /// retire the owner while its review runs (Dec 16, 11:33 AM ET: G-113 refused
-/// the merge although the respawned supervisor was live). A live owner keeps
-/// it. A retired owner is read from its row or, once shutdown deleted the row,
-/// from its retirement receipt; the newest live supervisor of its factory
-/// session on its machine runs the merge, preferring its name. A live row
-/// registered after the dispatch whose retirement receipt names another
-/// factory session reuses the ID there and counts as retired. `Err` is the
-/// G-113 refusal when the owner is not live in the dispatch's factory session
-/// (status and heartbeat, as G-113 checks it) and that session has no live
-/// supervisor.
+/// the merge although the respawned supervisor was live). The dispatch records
+/// the owner's factory session and machine when it takes the dispatch; only
+/// that binding is trusted. The owner runs the merge while it is live (status
+/// and heartbeat, as G-113 checks it) in that session on that machine; else
+/// the newest live supervisor of exactly that binding, preferring the owner's
+/// name. A dispatch with no recorded session runs as its live owner. `Err` is
+/// the G-113 refusal when no such supervisor is live.
 fn merge_executor(root: &Path, dispatch: &VerificationDispatch) -> Result<String, String> {
     use crate::supervisor_notices::is_live;
     let owner_id = dispatch.owner_agent_id.as_str();
     let Some(agents) = crate::store::open_agent_store(root).ok().and_then(|agents| agents.list(None).ok()) else {
         return Ok(owner_id.to_string());
     };
-    let session = |session: Option<&str>| session.map(str::trim).filter(|session| !session.is_empty()).map(str::to_owned);
-    let retired = || cas_store::SqliteAgentStore::open(root).and_then(|store| store.last_supervisor_end(owner_id)).ok().flatten()
-        .map(|(machine, end)| (end.name, machine, session(end.factory_session.as_deref())));
-    let (name, machine, owned) = match agents.iter().find(|agent| agent.id == owner_id) {
-        Some(owner) if owner.role != cas_types::AgentRole::Supervisor => return Ok(owner_id.to_string()),
-        Some(owner) if is_live(owner) => match retired().filter(|(.., owned)| owner.registered_at > dispatch.requested_at
-            && *owned != session(owner.factory_session.as_deref())) {
-            Some(end) => end,
-            None => return Ok(owner_id.to_string()),
-        },
-        Some(owner) => (owner.name.clone(), owner.machine_id.clone(), session(owner.factory_session.as_deref())),
-        None => match retired() {
-            Some(end) => end,
-            None => return Ok(owner_id.to_string()),
-        },
-    };
-    let Some(owned) = owned else { return Ok(owner_id.to_string()) };
+    let session = dispatch.owner_factory_session.as_deref();
+    let bound = |agent: &cas_types::Agent| is_live(agent)
+        && session.is_none_or(|session| agent.factory_session.as_deref() == Some(session)
+            && agent.machine_id == dispatch.owner_machine_id);
+    let owner = agents.iter().find(|agent| agent.id == owner_id);
+    if owner.is_some_and(bound) {
+        return Ok(owner_id.to_string());
+    }
+    let refusal = |scope: &str| crate::gates::tag("G-113", format!(
+        "Approved merges run as a live registered supervisor; owner {owner_id} is not live{scope}"));
+    let Some(session) = session else { return Err(refusal("")) };
     agents.iter()
-        .filter(|&agent| is_live(agent) && session(agent.factory_session.as_deref()).as_ref() == Some(&owned) && agent.machine_id == machine)
-        .max_by_key(|agent| (agent.name == name, agent.registered_at))
+        .filter(|&agent| bound(agent))
+        .max_by_key(|agent| (owner.is_some_and(|owner| owner.name == agent.name), agent.registered_at))
         .map(|successor| successor.id.clone())
-        .ok_or_else(|| crate::gates::tag("G-113", format!(
-            "Approved merges run as a live registered supervisor; {name} ({owner_id}) is not live in factory session {owned}, which has no live supervisor")))
+        .ok_or_else(|| refusal(&format!(" in factory session {session}, which has no live supervisor")))
 }
 
 pub async fn approved(

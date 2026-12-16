@@ -64,6 +64,8 @@ fn carries_an_answer_for_unchanged_delivery_after_target_movement() {
         repository: Some(prior_candidate.proof.clone()),
         requester_agent_id: "worker".into(),
         owner_agent_id: "supervisor".into(),
+        owner_factory_session: None,
+        owner_machine_id: None,
         verifier_agent_id: Some("verifier".into()),
         capability_id: None,
         state: cas_types::VerificationDispatchState::Resolved,
@@ -2046,30 +2048,52 @@ fn approval_receipt(root: &Path, step: &str, dispatch: &VerificationDispatch) ->
         .map(|receipt| serde_json::from_str(&receipt.payload).unwrap())
 }
 
+/// A live supervisor of `session` on this machine registers under the owner's
+/// ID, as an explicit SessionStart in another factory may (registration.rs).
+fn reuse_owner_id(root: &Path, session: &str) -> cas_types::Agent {
+    let agents = crate::store::open_agent_store(root).unwrap();
+    let mut reused = agents.get("owner-respawned").unwrap();
+    reused.id = "owner".into();
+    reused.factory_session = Some(session.into());
+    agents.register(&reused).unwrap();
+    reused
+}
+
+/// AC4: the owner respawns between dispatch and approval. The merge runs as
+/// the live supervisor of the factory session recorded on the dispatch, even
+/// when the owner's ID is live again in another factory session.
 #[test]
 fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
-    for unregister in [true, false] {
+    for (unregister, reused) in [(true, false), (false, false), (true, true)] {
+        let case = format!("unregister={unregister} reused={reused}");
         // The respawned supervisor records the approval of the review its predecessor dispatched.
         let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
-            approved_train_delivery_for("epic/train", Some("train-factory"),
-                |root| Some(respawn_train_owner(root, "train-factory", unregister).id));
+            approved_train_delivery_for("epic/train", Some("train-factory"), |root| {
+                let live = respawn_train_owner(root, "train-factory", unregister);
+                if reused {
+                    reuse_owner_id(root, "other-factory");
+                }
+                Some(live.id)
+            });
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
-        assert!(landed(dir.path(), &source, "epic/train"), "unregister={unregister}: {detail}");
+        assert!(landed(dir.path(), &source, "epic/train"), "{case}: {detail}");
         let payload = approval_receipt(&root, "approved", &dispatch).unwrap();
         assert_eq!((&payload["requested_by"], &payload["executed_by"]),
-            (&serde_json::json!("owner"), &serde_json::json!("owner-respawned")), "unregister={unregister}: {payload}");
+            (&serde_json::json!("owner"), &serde_json::json!("owner-respawned")), "{case}: {payload}");
     }
 }
 
 /// The owner approves, then ends, stops heartbeating (still Active) or has its
-/// ID reused by a supervisor of another factory session before the merge runs.
-/// A live supervisor of another factory session never speaks for this one, nor
-/// does the owner ask the crown holder (FLOW.md rows 9, 10, 15).
+/// ID reused by a supervisor of another factory session, live or since gone
+/// stale, before the merge runs. A live supervisor of another factory session
+/// never speaks for the recorded one, nor does the owner ask the crown holder
+/// (FLOW.md rows 9, 10, 15).
 #[test]
 fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
     for (target, asked_while_live) in [("epic/train", false), ("main", false), ("main", true)] {
-        for owner_end in ["deleted", "shut down", "heartbeat 301 s old", "ID reused in another factory"] {
+        for owner_end in ["deleted", "shut down", "heartbeat 301 s old", "ID reused in another factory",
+            "ID reused in another factory, then stale"] {
             let case = format!("target={target} asked_while_live={asked_while_live} owner={owner_end}");
             let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
                 approved_train_delivery_for(target, Some("train-factory"), |_| None);
@@ -2088,11 +2112,12 @@ fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
             } else {
                 respawn_train_owner(&root, "other-factory", owner_end != "shut down");
             }
-            if owner_end == "ID reused in another factory" {
-                let agents = crate::store::open_agent_store(&root).unwrap();
-                let mut reused = agents.get("owner-respawned").unwrap();
-                reused.id = "owner".into();
-                agents.register(&reused).unwrap();
+            if owner_end.starts_with("ID reused") {
+                let mut reused = reuse_owner_id(&root, "other-factory");
+                if owner_end.ends_with("stale") {
+                    reused.last_heartbeat = chrono::Utc::now() - chrono::Duration::seconds(301);
+                    crate::store::open_agent_store(&root).unwrap().update(&reused).unwrap();
+                }
             }
             let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
             assert!(crate::gates::codes_in(&detail).contains(&"G-113"), "{case}: {detail}");
@@ -2103,13 +2128,13 @@ fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
 }
 
 /// A respawned supervisor replays the approval its predecessor handed to the
-/// crown holder: the holder is not asked twice while that ask is queued. An ask
-/// the retry lease no longer takes (past its lifetime) or that was abandoned
-/// was never delivered, so the replay asks again. Once the crown no longer sits
-/// on another machine, the replay merges here, and the receipts keep both the
-/// hand-off and the executor (FLOW.md rows 4-6, 10-12, 16-18).
+/// crown holder: the holder is not asked twice while that ask may still be
+/// sent, even by a send leased past the retry lifetime. Only an abandoned ask
+/// is asked again. Once the crown no longer sits on another machine, the
+/// replay merges here, and the receipts keep both the hand-off and the
+/// executor (FLOW.md rows 4-6, 10-12, 16-18).
 #[test]
-fn crown_handoff_replay_asks_again_only_when_undelivered_and_a_later_local_merge_credits_its_executor_cas_89f0() {
+fn crown_handoff_replay_asks_again_only_when_abandoned_and_a_later_local_merge_credits_its_executor_cas_89f0() {
     for respawn in [None, Some(false), Some(true)] {
         let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
             approved_train_delivery_for("main", Some("train-factory"), |_| None);
@@ -2123,12 +2148,12 @@ fn crown_handoff_replay_asks_again_only_when_undelivered_and_a_later_local_merge
         runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert_eq!(merge_asks(&root).len(), 1, "respawn={respawn:?}");
         let lifetime = crate::cloud::peer_mailbox::OUTBOX_TTL_SECS;
-        for (undelivered, asks) in [(format!("created_at=created_at-{lifetime}-1"), 2), ("state='abandoned'".into(), 3)] {
+        for (ask, asks) in [(format!("state='retrying',created_at=created_at-{lifetime}-1"), 1), ("state='abandoned'".into(), 2)] {
             rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(&format!(
-                "UPDATE peer_message_outbox SET {undelivered} WHERE id=(SELECT MAX(id) FROM peer_message_outbox
+                "UPDATE peer_message_outbox SET {ask} WHERE id=(SELECT MAX(id) FROM peer_message_outbox
                     WHERE json_extract(payload,'$.recipient_agent_id')='holder')"), []).unwrap();
             runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
-            assert_eq!(merge_asks(&root).len(), asks, "respawn={respawn:?} {undelivered}");
+            assert_eq!(merge_asks(&root).len(), asks, "respawn={respawn:?} {ask}");
         }
         unlink_cloud(&root);
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();

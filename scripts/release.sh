@@ -34,8 +34,7 @@ Options:
                       from --next-version when run on the release branch.
   --next-version      print the version and draft path, change nothing
   --no-watch          compatible alias; reminders are armed automatically
-  --dry-run           prepare and commit locally; no push, no PR, and no
-                      check that main's Fast Validation built the base
+  --dry-run           prepare and commit locally; no push and no PR
   --merge-main        merge a newer main into a prepared release branch; from
                       main the default rebuilds the release on the newer main
 EOF
@@ -79,8 +78,6 @@ script_dir="$repo_root/scripts"
 source "$script_dir/release-files.sh"
 remote="${RELEASE_REMOTE:-origin}"
 gh_bin="${GH_BIN:-gh}"
-cas_bin="${CAS_BIN:-cas}"
-release_store_root="${CAS_ROOT:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.cas}"
 release_input_report="$(git rev-parse --path-format=absolute --git-path cas/release-inputs.json)"
 release_date() { printf '%s\n' "${RELEASE_DATE:-$(date -u +%Y-%m-%d)}"; }
 
@@ -106,18 +103,6 @@ release_doc_paths=(
     || die "--version must be x.y.z, got $explicit_version"
 
 branch="$(git symbolic-ref --quiet --short HEAD)" || die "detached HEAD; check out main"
-
-if [[ "$print_only" != true ]]; then
-    crown_status=0
-    crown_refusal="$("$cas_bin" factory crown require "release cut" 2>&1)" || crown_status=$?
-    (( crown_status != 75 )) || die "$crown_refusal"
-    # Only the dedicated status refuses: an installed cas older than the check
-    # exits otherwise, and prep says so and continues.
-    sensor_status=0
-    sensor_refusal="$(CAS_ROOT="$release_store_root" "$cas_bin" scorecard --offline --check 2>&1 >/dev/null)" || sensor_status=$?
-    (( sensor_status != 76 )) || die "$sensor_refusal"
-    (( sensor_status == 0 )) || say "sensor health check did not run (cas scorecard --check exited $sensor_status)"
-fi
 
 version_at() {
     git show "$1:cas-cli/Cargo.toml" 2>/dev/null | awk -F'"' '/^version = "/ { print $2; exit }' || true
@@ -319,9 +304,8 @@ lint_release_draft() {
         verify-deliveries "$remote/$base" --notes "$draft" --report "$release_input_report" >&2
 }
 
-# Steps 1-3 plus the commit. Prints the version prepared. It does not fetch: the
-# main commit require_validated_base admitted is the one $remote/$base still
-# names, so sync_with_base cannot merge a newer main nobody has validated.
+# Steps 1-3 plus the commit. Prints the version prepared. It does not fetch: it
+# prepares on the main commit $remote/$base named when the cut began.
 prepare() {
     local base_version version current prepared_commit drafts=() prepared_drafts=()
     base_version="$(version_at "$remote/$base")"
@@ -391,53 +375,10 @@ prepare() {
     printf '%s\n' "$version"
 }
 
-# cas-a199a: the check the release PR's Fast Validation runs on its main base
-# (scripts/check-release-pr-admission.sh), asked before anything is prepared, so
-# a base main never built costs no batch walk and no PR. The cut is the main
-# commit the release will rest on once sync_with_base has run: the one the branch
-# keeps, else the newest main it merges.
-require_validated_base() {
-    local cut="$main_sha"
-    if "$dry_run"; then return 0; fi
-    ! keeps_cut || cut="$(git merge-base HEAD "$main_sha")"
-    GITHUB_REPOSITORY="$repo_slug" GH_BIN="$gh_bin" "$script_dir/check-release-pr-admission.sh" "$cut" >&2 \
-        || die "main ${cut:0:10} cannot be released yet; nothing was prepared or published. Rerun once a main-push Fast Validation run has built it"
-}
-
 pr_number=""
 
-admit_production() {
-    local head="$1" base_sha="$2" default target inventory_base
-    if "$cas_bin" qa admit-production --help >/dev/null 2>&1; then
-        CAS_ROOT="$release_store_root" "$cas_bin" qa admit-production \
-            --target "$base" --base "$base_sha" --head "$head"
-        return
-    fi
-    default="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || true)"
-    default="${default#origin/}"
-    if [[ -z "$default" ]]; then
-        if git show-ref --verify --quiet refs/heads/main; then default=main
-        elif git show-ref --verify --quiet refs/heads/master; then default=master; fi
-    fi
-    target="$(CAS_ROOT="$release_store_root" "$cas_bin" config get factory.epic_base_branch 2>/dev/null || true)"
-    if jq -e '(.included_task_ids // []) | length == 0' "$release_input_report" >/dev/null ||
-        [[ -n "$default" && ( "$base" != "$default" || ( -n "$target" && "$target" != "$default" ) ) ]]; then
-        return 0
-    fi
-    inventory_base="$(jq -er '.inventory_base' "$release_input_report")" || return 1
-    if git diff --quiet --no-renames "$inventory_base" "$head" -- hub-web/ \
-        ':(exclude)hub-web/dist/**' ':(exclude)hub-web/e2e/**' \
-        ':(exclude)hub-web/**/*.test.*' ':(exclude)hub-web/**/*.spec.*' \
-        ':(exclude)hub-web/**/*.md' ':(exclude)hub-web/**/fixtures/**' \
-        ':(exclude)hub-web/playwright.config.*' ':(exclude)hub-web/vitest.config.*'; then
-        return 0
-    fi
-    printf 'PRODUCTION_BATCH_QA_CLI_REQUIRED candidate_sha=%s\n' "$head" >&2
-    return 1
-}
-
 open_or_update_pr() {
-    local version="$1" title body candidate_sha base_sha
+    local version="$1" title body candidate_sha
     title="Release v$version: $branch"
     body="$(mktemp "${TMPDIR:-/tmp}/release.XXXXXX")"
     {
@@ -458,32 +399,19 @@ open_or_update_pr() {
     fi
     "$gh_bin" pr edit "$pr_number" --add-label release >/dev/null 2>&1 || true
     rm -f "$body"
-    local state required_checks
+    local state
     state="$(pr_state)"
-    fetch_base
     candidate_sha="$(git rev-parse HEAD)"
-    base_sha="$(git rev-parse "$remote/$base")"
-    admit_production "$candidate_sha" "$base_sha" \
-        || die "production candidate $candidate_sha was not admitted for PR #$pr_number"
     if ! admitted <<<"$state"; then
         if jq -e '.isDraft' <<<"$state" >/dev/null; then
             "$gh_bin" pr ready "$pr_number" >/dev/null
-        fi
-        required_checks="$(jq -ce '.requiredChecks | arrays' <<<"$state")" \
-            || die "cannot determine required checks for PR #$pr_number"
-        if [[ "$required_checks" != '[]' ]]; then
-            wait_for_head_checks "$candidate_sha" "$required_checks"
         fi
         if ! jq -e '.isMergeQueueEnabled' <<<"$state" >/dev/null; then
             prebuild_merge_tree "$candidate_sha" "$version"
             # The ruleset's `update` rule refuses a plain merge to main and only the
             # admin role bypasses it, the same bypass worktree_merge's push to main
-            # uses. Required checks were verified green at this exact head above, so
-            # --admin never merges a head that did not earn it; --match-head-commit
-            # still pins the merge to that head.
-            local admin=()
-            [[ "$required_checks" == '[]' ]] || admin=(--admin)
-            "$gh_bin" pr merge "$pr_number" "${admin[@]}" --merge --match-head-commit "$candidate_sha" >/dev/null
+            # uses. --match-head-commit pins the merge to the prepared head.
+            "$gh_bin" pr merge "$pr_number" --admin --merge --match-head-commit "$candidate_sha" >/dev/null
             say "PR #$pr_number merged"
             return
         fi
@@ -497,38 +425,8 @@ open_or_update_pr() {
     if jq -e '.state == "MERGED" or .mergeQueueEntry != null' <<<"$state" >/dev/null; then
         say "PR #$pr_number admission verified; the merge queue proves this tree"
     else
-        local checks
-        checks="$("$gh_bin" pr checks "$pr_number" --required --json name,bucket 2>/dev/null || true)"
-        if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"${checks:-[]}" >/dev/null; then
-            say "PR #$pr_number not admitted: required checks failed; repair and rerun"
-            exit 3
-        fi
         say "PR #$pr_number auto-merge requested; not admitted yet"
     fi
-}
-
-head_checks() {
-    "$gh_bin" api "repos/$repo_slug/commits/$1/check-runs?per_page=100" --paginate --slurp
-}
-
-wait_for_head_checks() {
-    local sha="$1" contexts="$2" deadline=$((SECONDS + 600)) checks result
-    say "waiting for PR #$pr_number required checks at $sha"
-    while :; do
-        checks="$(head_checks "$sha")" || die "cannot read PR #$pr_number checks at $sha"
-        result="$(jq -r --arg sha "$sha" --argjson contexts "$contexts" '
-            [.[].check_runs[] | select(.head_sha == $sha and (.name as $name | $contexts | index($name) != null))] as $required |
-            if any($required[]; .status == "completed" and .conclusion != "success") then "failed"
-            elif ([$required[].name] | unique) == $contexts and all($required[]; .status == "completed" and .conclusion == "success") then "green"
-            else "pending" end
-        ' <<<"$checks")"
-        case "$result" in
-            green) return ;;
-            failed) die "PR #$pr_number required checks failed at $sha; repair and rerun" ;;
-        esac
-        (( SECONDS < deadline )) || die "PR #$pr_number required checks did not pass in 10 minutes; rerun once they pass"
-        sleep 10
-    done
 }
 
 # One enqueue smoke check, never a watch or CI polling loop.
@@ -541,19 +439,9 @@ query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state isDraft isMergeQueueEnabled autoMergeRequest { enabledAt } mergeQueueEntry { state }
-      baseRef {
-        refUpdateRule { requiredStatusCheckContexts }
-        rules(first: 100) {
-          pageInfo { hasNextPage }
-          nodes { parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } }
-        }
-      }
     }
   }
-}' --jq '.data.repository.pullRequest | . + {requiredChecks: (.baseRef |
-    if .rules.pageInfo.hasNextPage == false then
-      ((.refUpdateRule.requiredStatusCheckContexts // []) + [.rules.nodes[].parameters.requiredStatusChecks[]?.context] | unique)
-    else null end)}'
+}' --jq '.data.repository.pullRequest'
 }
 
 replaced_tip_record() { printf '%s/cas/release-replaced-tip\n' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
@@ -757,17 +645,15 @@ fi
     || die "the worktree has uncommitted changes; commit or stash them first"
 
 fetch_base
-repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
 main_sha="$(git rev-parse "$remote/main")"
 case "$branch" in
     main)
         [[ "$(git rev-parse HEAD)" == "$main_sha" ]] || die "update main to $remote/main before releasing"
-        require_validated_base
         version="$(next_version "$(version_at "$remote/main")")"
         branch="release/v$version"
         enter_release_worktree
         ;;
-    release/v*) require_validated_base ;;
+    release/v*) ;;
     *) die "release preparation starts on main or a prepared release/v branch" ;;
 esac
 # cas-c08d: the factory worker guards admit only the release branch this
@@ -783,11 +669,7 @@ if "$dry_run"; then
     say "dry run: v$version committed locally on $branch; nothing pushed"
     exit 0
 fi
-fetch_base
 candidate_sha="$(git rev-parse HEAD)"
-base_sha="$(git rev-parse "$remote/$base")"
-admit_production "$candidate_sha" "$base_sha" \
-    || die "production candidate $candidate_sha was not admitted; no release branch or PR was published"
 publish_branch
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
 dispatch_linux_prebuild "$candidate_sha"

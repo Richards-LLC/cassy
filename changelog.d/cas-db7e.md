@@ -11,4 +11,9 @@
   names only the exported declarations the repair actually changed, read from
   the parsed source so a multi-line signature or `where` clause keeps its body
   and declarations quoted in strings or comments are ignored, plus renamed,
-  added and removed modules, so its caller hints point at affected code.
+  added and removed modules, so its caller hints point at affected code. The
+  reviewer is told those hints are not the full set: it checks both sides of
+  renamed and removed declarations, and the callers of changed declarations
+  the hints omit (such as Rust type aliases and plain TypeScript constants),
+  from the diff itself, and the search-complete flag covers only the named
+  hints.

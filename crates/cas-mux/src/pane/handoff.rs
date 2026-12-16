@@ -40,7 +40,10 @@ pub struct PaneHandoff {
     pub has_hyperlinks: bool,
     pub partial_esc: Vec<u8>,
     pub partial_osc8: Vec<u8>,
+    /// All an older daemon hands off of its keystream parser.
     paste_tracker: crate::input_stream::BracketedPasteTracker,
+    #[serde(default)]
+    composer: Option<ComposerParser>,
 }
 
 impl Pane {
@@ -85,6 +88,7 @@ impl Pane {
             .map_err(|e| Error::terminal(e.to_string()))?;
         let recording_path = self.stop_recording().await?;
         self.handoff_recording_path = recording_path.clone();
+        let composer = self.composer.lock().unwrap_or_else(|p| p.into_inner()).clone();
         Ok(PaneHandoff {
             id: self.id.clone(),
             kind: self.kind.clone(),
@@ -116,11 +120,8 @@ impl Pane {
             has_hyperlinks: self.has_hyperlinks,
             partial_esc: self.partial_esc.clone(),
             partial_osc8: self.partial_osc8.clone(),
-            paste_tracker: self
-                .paste_tracker
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone(),
+            paste_tracker: composer.paste.clone(),
+            composer: Some(composer),
         })
     }
 
@@ -185,7 +186,10 @@ impl Pane {
         pane.has_hyperlinks = state.has_hyperlinks;
         pane.partial_esc = state.partial_esc.clone();
         pane.partial_osc8 = state.partial_osc8.clone();
-        *pane.paste_tracker.lock().unwrap_or_else(|p| p.into_inner()) = state.paste_tracker.clone();
+        *pane.composer.lock().unwrap_or_else(|p| p.into_inner()) = state.composer.clone().unwrap_or_else(|| ComposerParser {
+            paste: state.paste_tracker.clone(),
+            ..ComposerParser::default()
+        });
         pane.user_scrolled = state.scroll_offset != 0;
         Ok(pane)
     }

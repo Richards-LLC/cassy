@@ -99,11 +99,14 @@ pub enum PaneBackend {
 /// A dirty draft whose length the keystream cannot know (cas-062b).
 const DRAFT_UNKNOWN: usize = usize::MAX;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum ComposerEscapeState {
     #[default]
     Normal,
     Escape,
+    /// An Esc that ended its chunk. It acted as the Esc key unless the next chunk opens with a
+    /// sequence introducer, which only a sequence split after its Esc does (cas-1837).
+    SplitEscape,
     ControlSequence,
     /// Body of an OSC, DCS, SOS, PM or APC string (cas-71762).
     StringSequence,
@@ -111,19 +114,19 @@ enum ComposerEscapeState {
     StringEscape,
 }
 
-/// Where one keystream chunk stopped inside a control sequence or string, so the next chunk
-/// resumes it: a terminal reply split across packets is still a reply (cas-1837).
-#[derive(Debug, Default)]
-struct ComposerCarry {
+/// The attached-client keystream parser: one state across chunks, resets and daemon handoffs, so
+/// input split between packets counts as it would whole (cas-1837).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct ComposerParser {
+    paste: crate::input_stream::BracketedPasteTracker,
     state: ComposerEscapeState,
-    /// The draft before the open string began; the string's end restores it.
+    /// The draft before the open Esc or string, which a reply restores.
     before: usize,
     /// The open CSI's parameter and intermediate bytes.
     csi: Vec<u8>,
-    /// The draft before the open bracketed paste began; an empty paste restores it.
-    before_paste: usize,
-    /// Bytes inside the open paste so far, its end delimiter included.
-    pasted: usize,
+    /// The draft before the open bracketed paste and the bytes inside it so far. `None` inside a
+    /// paste means the count was lost, so its end keeps the draft protected.
+    paste_open: Option<(usize, usize)>,
 }
 
 /// What one complete CSI or SS3 sequence from an attached client does to the composer.
@@ -143,11 +146,25 @@ fn csi_effect(params: &[u8], last: u8) -> CsiEffect {
     if matches!(params.first(), Some(b'?' | b'>' | b'='))
         || matches!(last, b'R' | b'c' | b'n' | b't' | b'y')
         || (params.is_empty() && matches!(last, b'I' | b'O'))
+        || sgr_wheel(params, last)
     {
         CsiEffect::Report
     } else {
         CsiEffect::Moves
     }
+}
+
+/// An SGR mouse wheel report (`CSI < 64;x;y M` up, `CSI < 65;x;y M` down, any modifier) scrolls
+/// the transcript and leaves the composer as it was. Clicks and drags stay [`CsiEffect::Moves`].
+fn sgr_wheel(params: &[u8], last: u8) -> bool {
+    let Some(fields) = params.strip_prefix(b"<") else {
+        return false;
+    };
+    let button = fields
+        .split(|&byte| byte == b';')
+        .next()
+        .and_then(|field| std::str::from_utf8(field).ok()?.parse::<u8>().ok());
+    matches!(last, b'M' | b'm') && button.is_some_and(|button| (64..128).contains(&button))
 }
 
 /// Longer CSI parameters than any key encoding are never decoded as a key.
@@ -182,6 +199,194 @@ fn keyboard_protocol_key(params: &[u8], last: u8) -> Option<u8> {
         (0..=0x7f, 0) => u8::try_from(code).ok(),
         (0x61..=0x7a, 4) => u8::try_from(code & 0x1f).ok(),
         _ => None,
+    }
+}
+
+impl ComposerParser {
+    /// Feed one attached-client chunk to a composer holding `draft` characters. Returns the draft
+    /// after it and whether an Enter outside a paste submitted it.
+    ///
+    /// cas-062b: the draft is a character count while the cursor is known to
+    /// sit at its end, so typing and then erasing it with Backspace leaves a
+    /// clean composer. Anything that can move the cursor or insert unseen
+    /// text (navigation within a draft, meta keys, editing controls, Tab,
+    /// paste) makes the length unknown, which stays dirty until a submit or
+    /// explicit clear, as before.
+    fn feed(&mut self, mut draft: usize, data: &[u8]) -> (usize, bool) {
+        use ComposerEscapeState as State;
+        let mut submit = false;
+        if self.state == State::SplitEscape {
+            match data.first() {
+                None => return (draft, false),
+                Some(b'[' | b'O' | b']' | b'P' | b'X' | b'^' | b'_') => {
+                    self.state = State::Escape;
+                    if draft == 0 {
+                        draft = self.before;
+                    }
+                }
+                Some(_) => self.state = State::Normal,
+            }
+        }
+
+        for &raw in data {
+            let was_in_paste = self.paste.in_paste();
+            if self.paste.feed_byte(raw) == crate::input_stream::StreamByteClass::Paste {
+                self.state = State::Normal;
+                if !was_in_paste {
+                    self.paste_open = Some((draft, 0));
+                    draft = DRAFT_UNKNOWN;
+                } else if self.paste.in_paste() {
+                    if let Some((_, pasted)) = self.paste_open.as_mut() {
+                        *pasted += 1;
+                    }
+                } else if let Some((before, pasted)) = self.paste_open.take()
+                    && pasted + 1 == crate::input_stream::PASTE_END.len()
+                {
+                    draft = before;
+                }
+                continue;
+            }
+
+            let byte = match self.state {
+                State::Escape | State::SplitEscape => match raw {
+                    b'[' | b'O' => {
+                        self.state = State::ControlSequence;
+                        self.csi.clear();
+                        continue;
+                    }
+                    // cas-71762: a terminal's reply to a harness query (the
+                    // XTVERSION probe, an OSC colour report) is a string, not
+                    // typing. Without this it fell to the meta-key arm below
+                    // and left an empty composer dirty until the next Enter.
+                    b']' | b'P' | b'X' | b'^' | b'_' => {
+                        self.state = State::StringSequence;
+                        self.before = draft;
+                        continue;
+                    }
+                    0x1b => {
+                        draft = 0;
+                        continue;
+                    }
+                    // Esc and a key in one chunk is a meta key (Alt+B moves
+                    // the cursor a word left), not a clear.
+                    0x20..=0x7f => {
+                        draft = DRAFT_UNKNOWN;
+                        self.state = State::Normal;
+                        continue;
+                    }
+                    _ => {
+                        // The preceding Esc was standalone. Apply its clear
+                        // before classifying the current non-sequence byte.
+                        draft = 0;
+                        self.state = State::Normal;
+                        raw
+                    }
+                },
+                State::ControlSequence => {
+                    if (0x20..=0x3f).contains(&raw) {
+                        if self.csi.len() < CSI_KEY_MAX {
+                            self.csi.push(raw);
+                        }
+                        continue;
+                    }
+                    self.state = State::Normal;
+                    if !(0x40..=0x7e).contains(&raw) {
+                        // A control or non-ASCII byte cannot continue the sequence: it ends it and acts.
+                        raw
+                    } else {
+                        match csi_effect(&self.csi, raw) {
+                            // An encoded Esc is a whole standalone Esc: it clears.
+                            CsiEffect::Key(0x1b) => {
+                                draft = 0;
+                                continue;
+                            }
+                            CsiEffect::Key(key) => key,
+                            // Navigation never creates a draft (cas-0b64), but
+                            // inside one it moves the cursor off the end.
+                            CsiEffect::Moves => {
+                                if draft != 0 {
+                                    draft = DRAFT_UNKNOWN;
+                                }
+                                continue;
+                            }
+                            CsiEffect::Report => continue,
+                        }
+                    }
+                }
+                State::StringSequence | State::StringEscape => {
+                    let after_esc = self.state == State::StringEscape;
+                    if matches!(raw, b'\r' | b'\n' | 0x03 | 0x15) {
+                        // Not a reply: Enter, Ctrl+C or Ctrl+U abandons the string and acts.
+                        self.state = State::Normal;
+                        raw
+                    } else {
+                        self.state = match raw {
+                            0x07 => State::Normal,
+                            b'\\' if after_esc => State::Normal,
+                            0x1b => State::StringEscape,
+                            _ => State::StringSequence,
+                        };
+                        if self.state == State::Normal {
+                            draft = self.before;
+                        }
+                        continue;
+                    }
+                }
+                State::Normal => raw,
+            };
+
+            match byte {
+                b'\r' | b'\n' => {
+                    draft = 0;
+                    submit = true;
+                }
+                // Defer deciding whether Esc is standalone until the next
+                // byte so a complete CSI/SS3 sequence does not clear or dirty
+                // the composer.
+                0x1b => self.state = State::Escape,
+                // The two common line-clear/cancel controls.
+                0x03 | 0x15 => draft = 0,
+                // Backspace erases the character before the cursor, which is
+                // the end of a known draft; an empty composer has none.
+                0x08 | 0x7f => {
+                    if draft != DRAFT_UNKNOWN {
+                        draft = draft.saturating_sub(1);
+                    }
+                }
+                // Printable ASCII and the lead byte of each UTF-8 character.
+                0x20..=0x7e | 0xc0..=0xff => {
+                    if draft != DRAFT_UNKNOWN {
+                        draft += 1;
+                    }
+                }
+                // UTF-8 continuation bytes belong to the counted lead byte.
+                0x80..=0xbf => {}
+                // Tab completion, yank, stash restore, undo and image paste
+                // can insert text even into an empty composer.
+                b'\t' | 0x13 | 0x16 | 0x19 | 0x1f => draft = DRAFT_UNKNOWN,
+                // Other controls (Ctrl+A, Ctrl+W, ...) move or edit within a
+                // draft but do not create one.
+                _ => {
+                    if draft != 0 {
+                        draft = DRAFT_UNKNOWN;
+                    }
+                }
+            }
+        }
+
+        match self.state {
+            // A chunk-final Esc is the Esc key until the next chunk shows it began a split sequence.
+            State::Escape => {
+                self.before = draft;
+                draft = 0;
+                self.state = State::SplitEscape;
+            }
+            // An unterminated string is not a reply we can vouch for yet: protect
+            // the composer until it ends, as before cas-71762.
+            State::StringSequence | State::StringEscape => draft = DRAFT_UNKNOWN,
+            _ => {}
+        }
+        (draft, submit)
     }
 }
 
@@ -324,13 +529,11 @@ pub struct Pane {
     /// Shell and director panes default to [`SupervisorCli::Claude`] (Esc is a
     /// harmless no-op on bare shells).
     harness: SupervisorCli,
-    /// Streaming bracketed-paste tracker for KeyStream submit detection (cas-4b99).
-    ///
-    /// Survives split `\x1b[200~` / `\x1b[201~` packets so embedded CR/LF inside
-    /// a paste never marks turn-in-flight. StructuredPaste does not advance this.
-    paste_tracker: std::sync::Mutex<crate::input_stream::BracketedPasteTracker>,
-    /// The keystream's open control sequence or string between chunks (cas-1837).
-    composer_carry: std::sync::Mutex<ComposerCarry>,
+    /// The keystream parser, with the streaming bracketed-paste tracker for submit
+    /// detection (cas-4b99): split `\x1b[200~` / `\x1b[201~` packets never let
+    /// embedded CR/LF inside a paste mark turn-in-flight. StructuredPaste does not
+    /// advance it.
+    composer: std::sync::Mutex<ComposerParser>,
     /// Whether an attached operator has unsubmitted input in this pane's
     /// composer (cas-1a4d).
     ///
@@ -401,8 +604,7 @@ impl Pane {
             partial_esc: Vec::new(),
             partial_osc8: Vec::new(),
             harness,
-            paste_tracker: std::sync::Mutex::new(crate::input_stream::BracketedPasteTracker::new()),
-            composer_carry: std::sync::Mutex::new(ComposerCarry::default()),
+            composer: std::sync::Mutex::new(ComposerParser::default()),
             composer_dirty: std::sync::atomic::AtomicBool::new(false),
             panel_hold: std::sync::atomic::AtomicBool::new(false),
             input_seq: std::sync::atomic::AtomicU64::new(0),
@@ -1783,202 +1985,30 @@ impl Pane {
     }
 
     /// An inject, a turn cancel or an interrupt empties the composer and ends
-    /// any sequence the keystream left open, so the next key typed counts.
+    /// any sequence or paste the keystream left open, so the next key typed counts.
     fn reset_composer(&self) {
-        let mut carry = match self.composer_carry.lock() {
-            Ok(carry) => carry,
+        let mut parser = match self.composer.lock() {
+            Ok(parser) => parser,
             Err(poisoned) => poisoned.into_inner(),
         };
-        *carry = ComposerCarry::default();
-        drop(carry);
+        *parser = ComposerParser::default();
         self.clear_composer_dirty();
     }
 
     /// Track the final composer state after one attached-client keystream
     /// chunk. The same streaming paste tracker that recognizes true submits
     /// also keeps embedded paste newlines from looking like Enter.
-    ///
-    /// cas-062b: the draft is a character count while the cursor is known to
-    /// sit at its end, so typing and then erasing it with Backspace leaves a
-    /// clean composer. Anything that can move the cursor or insert unseen
-    /// text (navigation within a draft, meta keys, editing controls, Tab,
-    /// paste) makes the length unknown, which stays dirty until a submit or
-    /// explicit clear, as before.
     fn observe_key_stream_composer_input(&self, data: &[u8]) -> bool {
-        let mut draft = if self.has_draft() {
+        let mut parser = match self.composer.lock() {
+            Ok(parser) => parser,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let draft = if self.has_draft() {
             self.draft_chars.load(std::sync::atomic::Ordering::Acquire)
         } else {
             0
         };
-        let mut marks_submit = false;
-        let mut tracker = match self.paste_tracker.lock() {
-            Ok(tracker) => tracker,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let mut carry = match self.composer_carry.lock() {
-            Ok(carry) => carry,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let mut escape_state = carry.state;
-
-        for &raw in data {
-            let was_in_paste = tracker.in_paste();
-            let class = tracker.feed_byte(raw);
-            if class == crate::input_stream::StreamByteClass::Paste {
-                escape_state = ComposerEscapeState::Normal;
-                if !was_in_paste {
-                    carry.before_paste = draft;
-                    carry.pasted = 0;
-                    draft = DRAFT_UNKNOWN;
-                } else if tracker.in_paste() {
-                    carry.pasted += 1;
-                } else if carry.pasted + 1 == crate::input_stream::PASTE_END.len() {
-                    draft = carry.before_paste;
-                }
-                continue;
-            }
-
-            let byte = match escape_state {
-                ComposerEscapeState::Escape => match raw {
-                    b'[' | b'O' => {
-                        escape_state = ComposerEscapeState::ControlSequence;
-                        carry.csi.clear();
-                        continue;
-                    }
-                    // cas-71762: a terminal's reply to a harness query (the
-                    // XTVERSION probe, an OSC colour report) is a string, not
-                    // typing. Without this it fell to the meta-key arm below
-                    // and left an empty composer dirty until the next Enter.
-                    b']' | b'P' | b'X' | b'^' | b'_' => {
-                        escape_state = ComposerEscapeState::StringSequence;
-                        carry.before = draft;
-                        continue;
-                    }
-                    0x1b => {
-                        draft = 0;
-                        continue;
-                    }
-                    // Esc and a key in one chunk is a meta key (Alt+B moves
-                    // the cursor a word left), not a clear.
-                    0x20..=0x7f => {
-                        draft = DRAFT_UNKNOWN;
-                        escape_state = ComposerEscapeState::Normal;
-                        continue;
-                    }
-                    _ => {
-                        // The preceding Esc was standalone. Apply its clear
-                        // before classifying the current non-sequence byte.
-                        draft = 0;
-                        escape_state = ComposerEscapeState::Normal;
-                        raw
-                    }
-                },
-                ComposerEscapeState::ControlSequence => {
-                    if (0x20..=0x3f).contains(&raw) {
-                        if carry.csi.len() < CSI_KEY_MAX {
-                            carry.csi.push(raw);
-                        }
-                        continue;
-                    }
-                    escape_state = ComposerEscapeState::Normal;
-                    if !(0x40..=0x7e).contains(&raw) {
-                        // Enter, a clear, a new Esc or text ends an unfinished sequence and acts.
-                        raw
-                    } else {
-                        match csi_effect(&carry.csi, raw) {
-                            // An encoded Esc is a whole standalone Esc: it clears.
-                            CsiEffect::Key(0x1b) => {
-                                draft = 0;
-                                continue;
-                            }
-                            CsiEffect::Key(key) => key,
-                            // Navigation never creates a draft (cas-0b64), but
-                            // inside one it moves the cursor off the end.
-                            CsiEffect::Moves => {
-                                if draft != 0 {
-                                    draft = DRAFT_UNKNOWN;
-                                }
-                                continue;
-                            }
-                            CsiEffect::Report => continue,
-                        }
-                    }
-                }
-                ComposerEscapeState::StringSequence | ComposerEscapeState::StringEscape => {
-                    let after_esc = escape_state == ComposerEscapeState::StringEscape;
-                    if matches!(raw, b'\r' | b'\n' | 0x03 | 0x15) {
-                        // Not a reply: Enter, Ctrl+C or Ctrl+U abandons the string and acts.
-                        escape_state = ComposerEscapeState::Normal;
-                        raw
-                    } else {
-                        escape_state = match raw {
-                            0x07 => ComposerEscapeState::Normal,
-                            b'\\' if after_esc => ComposerEscapeState::Normal,
-                            0x1b => ComposerEscapeState::StringEscape,
-                            _ => ComposerEscapeState::StringSequence,
-                        };
-                        if escape_state == ComposerEscapeState::Normal {
-                            // The reply is over, however many chunks it took.
-                            draft = carry.before;
-                        }
-                        continue;
-                    }
-                }
-                ComposerEscapeState::Normal => raw,
-            };
-
-            match byte {
-                b'\r' | b'\n' => {
-                    draft = 0;
-                    marks_submit = true;
-                }
-                // Defer deciding whether Esc is standalone until the next
-                // byte so a complete CSI/SS3 sequence does not clear or dirty
-                // the composer.
-                0x1b => escape_state = ComposerEscapeState::Escape,
-                // The two common line-clear/cancel controls.
-                0x03 | 0x15 => draft = 0,
-                // Backspace erases the character before the cursor, which is
-                // the end of a known draft; an empty composer has none.
-                0x08 | 0x7f => {
-                    if draft != DRAFT_UNKNOWN {
-                        draft = draft.saturating_sub(1);
-                    }
-                }
-                // Printable ASCII and the lead byte of each UTF-8 character.
-                0x20..=0x7e | 0xc0..=0xff => {
-                    if draft != DRAFT_UNKNOWN {
-                        draft += 1;
-                    }
-                }
-                // UTF-8 continuation bytes belong to the counted lead byte.
-                0x80..=0xbf => {}
-                // Tab completion, yank, stash restore, undo and image paste
-                // can insert text even into an empty composer.
-                b'\t' | 0x13 | 0x16 | 0x19 | 0x1f => draft = DRAFT_UNKNOWN,
-                // Other controls (Ctrl+A, Ctrl+W, ...) move or edit within a
-                // draft but do not create one.
-                _ => {
-                    if draft != 0 {
-                        draft = DRAFT_UNKNOWN;
-                    }
-                }
-            }
-        }
-        if escape_state == ComposerEscapeState::Escape {
-            // A chunk-final Esc is the Esc key, not the start of a reply.
-            draft = 0;
-            escape_state = ComposerEscapeState::Normal;
-        }
-        carry.state = escape_state;
-        // An unterminated string is not a reply we can vouch for yet: protect
-        // the composer until it ends, as before cas-71762.
-        if matches!(
-            escape_state,
-            ComposerEscapeState::StringSequence | ComposerEscapeState::StringEscape
-        ) {
-            draft = DRAFT_UNKNOWN;
-        }
+        let (draft, marks_submit) = parser.feed(draft, data);
         if draft == 0 {
             self.clear_composer_dirty();
         } else {

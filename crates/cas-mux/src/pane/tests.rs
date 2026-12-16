@@ -15,6 +15,7 @@ mod cases {
         for row in 0..12 { pane.feed(format!("line-{row}\r\n").as_bytes()).unwrap(); }
         pane.feed(b"\x1b[31mred\x1b[0m").unwrap();
         pane.deliver_user_input(b"draft", crate::UserInputKind::KeyStream).await.unwrap();
+        pane.deliver_user_input(b"\x1b[200~ab", crate::UserInputKind::KeyStream).await.unwrap();
         let pid = pane.process_group_id();
         let handoff = pane.prepare_handoff().await.unwrap();
         let rows_before: Vec<_> = (0..pane.scrollback_info().total_scrollback)
@@ -26,11 +27,14 @@ mod cases {
         assert_eq!((0..restored.scrollback_info().total_scrollback)
             .map(|row| restored.terminal.dump_screen_row(row).unwrap()).collect::<Vec<_>>(), rows_before);
         restored.resume_after_handoff().unwrap();
+        // cas-1837: the paste the old daemon saw open still ends with its text in the draft.
+        restored.deliver_user_input(b"\x1b[201~", crate::UserInputKind::KeyStream).await.unwrap();
+        assert!(restored.is_composer_dirty(), "pasted text stays protected across the handoff");
         restored.deliver_user_input(b"-continued\r", crate::UserInputKind::KeyStream).await.unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {
                 restored.drain_output();
-                if restored.dump_viewport().unwrap().contains("after:draft-continued") { break; }
+                if restored.dump_viewport().unwrap().contains("after:draft") { break; }
                 tokio::task::yield_now().await;
             }
         }).await.expect("input must still reach the same child after handoff");
@@ -766,38 +770,38 @@ mod cases {
         send(b"\r");
         assert!(!pane.is_composer_dirty(), "Enter submits and clears");
 
-        // cas-1837: a reply split across packets is still a reply, whether the
-        // split falls inside a CSI (DECRQM) or an OSC, and a draft keeps its length.
-        for (head, tail) in [
-            (b"\x1b[?2026;2".as_slice(), b"$y".as_slice()),
-            (b"\x1b]11;rgb:1e1e".as_slice(), b"/1e1e/2e2e\x1b\\".as_slice()),
+        // cas-1837: terminal input is one stream. However it is split, even right
+        // after its Esc and across the typed and raw routes, a reply, focus or wheel
+        // report or an empty paste keeps the draft's length, an encoded Ctrl+U clears
+        // it, and a cursor move, an encoded yank or pasted text leaves it protected.
+        for (input, dirty) in [
+            (b"\x1bP>|xterm.js(5.5.0)\x1b\\".as_slice(), false),
+            (b"\x1b]11;rgb:1e1e/1e1e/2e2e\x07".as_slice(), false),
+            (b"\x1b[?2026;2$y".as_slice(), false),
+            (b"\x1b[24;80R".as_slice(), false),
+            (b"\x1b[I\x1b[O".as_slice(), false),
+            (b"\x1b[<64;2;2M\x1b[<65;2;2M\x1b[<65;2;2M".as_slice(), false),
+            (b"\x1b[200~\x1b[201~".as_slice(), false),
+            (b"\x1b[117;5u".as_slice(), false),
+            (b"\x1b[1;2A".as_slice(), true),
+            (b"\x1b[<0;5;5M".as_slice(), true),
+            (b"\x1b[121;5u".as_slice(), true),
+            (b"\x1b[200~x\x1b[201~".as_slice(), true),
         ] {
-            send(head);
-            send(tail);
-            assert!(!pane.is_composer_dirty(), "{head:?} then {tail:?} typed nothing");
-            send(b"hi");
-            send(head);
-            send(tail);
-            assert!(pane.is_composer_dirty(), "the draft is still protected");
-            send(b"\x15");
+            for split in 0..input.len() {
+                let (head, tail) = input.split_at(split);
+                send(b"hi");
+                send(head);
+                if split.is_multiple_of(2) {
+                    send(tail);
+                } else {
+                    pane.observe_raw_client_input(tail);
+                }
+                send(b"\x7f\x7f");
+                assert_eq!(pane.is_composer_dirty(), dirty, "{head:?} then {tail:?}");
+                send(b"\x15");
+            }
         }
-        send(b"hi");
-        send(b"\x1b]11;rgb:1e1e");
-        send(b"/1e1e/2e2e\x07");
-        send(b"\x7f\x7f");
-        assert!(!pane.is_composer_dirty(), "a split string reply did not change the draft length");
-
-        // cas-1837: focus changes and position replies, typed or raw, keep it too.
-        send(b"hi\x1b[O");
-        pane.observe_raw_client_input(b"\x1b[I");
-        send(b"\x1b[24;80R");
-        send(b"\x7f\x7f");
-        assert!(!pane.is_composer_dirty(), "focus and position reports kept the draft length");
-        send(b"hi");
-        pane.observe_raw_client_input(b"\x1b[D");
-        send(b"\x7f\x7f");
-        assert!(pane.is_composer_dirty(), "a raw cursor move still makes the length unknown");
-        send(b"\x15");
     }
 
     /// Regression (cas-ebc1 final review): the OSC 8 feed-time gate must detect

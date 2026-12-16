@@ -111,6 +111,7 @@ impl FactoryDaemon {
             let prev_owner_compact = prev_owner_mode == Some(ClientViewMode::Compact);
             if let Some(client) = self.clients.get_mut(&client_id) {
                 let mut buf = [0u8; 4096];
+                let mut read_any = false;
                 loop {
                     match client.stream.get_mut().read(&mut buf) {
                         Ok(0) => {
@@ -119,6 +120,7 @@ impl FactoryDaemon {
                         }
                         Ok(n) => {
                             client.input_buf.extend_from_slice(&buf[..n]);
+                            read_any = true;
                         }
                         Err(e)
                             if e.kind() == std::io::ErrorKind::WouldBlock
@@ -136,7 +138,7 @@ impl FactoryDaemon {
                 }
 
                 // Parse input buffer for control sequences
-                let (input_data, events) = Self::parse_client_input(&mut client.input_buf);
+                let (input_data, events) = Self::parse_client_input(&mut client.input_buf, !read_any);
                 if events.iter().any(|event| matches!(event, ControlEvent::Detach)) {
                     client.detaching = true;
                 }
@@ -388,8 +390,10 @@ impl FactoryDaemon {
         Ok(had_activity)
     }
 
-    /// Parse client input, extracting control sequences
-    pub(super) fn parse_client_input(buf: &mut Vec<u8>) -> (Vec<u8>, Vec<ControlEvent>) {
+    /// Parse client input, extracting control sequences. A control frame waits in `buf` for its
+    /// BEL, and an unfinished key for the next read; `flush` (a pass that read nothing) delivers
+    /// the key as it is (cas-1837).
+    pub(super) fn parse_client_input(buf: &mut Vec<u8>, flush: bool) -> (Vec<u8>, Vec<ControlEvent>) {
         let mut input_data = Vec::new();
         let mut events = Vec::new();
         let mut i = 0;
@@ -481,6 +485,10 @@ impl FactoryDaemon {
                     i = cmd_end + 1; // Skip past BEL
                     continue;
                 }
+                break;
+            }
+            if buf.len() - i >= 2 && CONTROL_PREFIX.starts_with(&buf[i..]) {
+                break;
             }
 
             // Regular input byte
@@ -488,9 +496,12 @@ impl FactoryDaemon {
             i += 1;
         }
 
+        let mut frame = buf.split_off(i);
         buf.clear();
-        let complete = input_data.len() - unfinished_key_len(&input_data);
+        let unfinished = if flush { 0 } else { unfinished_key_len(&input_data) };
+        let complete = input_data.len() - unfinished;
         buf.extend(input_data.drain(complete..));
+        buf.append(&mut frame);
         (input_data, events)
     }
 
@@ -1113,13 +1124,14 @@ fn key_sequence_len(input: &[u8]) -> Option<usize> {
     }
 }
 
-/// The length of the unfinished CSI (`ESC [` and parameter or intermediate bytes) or SS3 (`ESC O`)
-/// that `input` ends with, which the next read completes (cas-1837). A lone Esc is the Esc key.
+/// The length of the lone Esc, unfinished CSI (`ESC [` and parameter or intermediate bytes) or SS3
+/// (`ESC O`) that `input` ends with, which the next read may complete (cas-1837).
 fn unfinished_key_len(input: &[u8]) -> usize {
     let Some(start) = input.iter().rposition(|&byte| byte == 0x1b) else {
         return 0;
     };
     match &input[start..] {
+        [0x1b] => 1,
         [0x1b, b'O'] => 2,
         [0x1b, b'[', rest @ ..] if rest.len() < 32 && rest.iter().all(|byte| (0x20..=0x3f).contains(byte)) => 2 + rest.len(),
         _ => 0,

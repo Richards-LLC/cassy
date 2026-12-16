@@ -15,7 +15,7 @@ impl FactoryDaemon {
                     if n == 0 { break; }
                     client.input_buf.extend_from_slice(&buf[..n]);
                 }
-                let (_, events) = Self::parse_client_input(&mut client.input_buf);
+                let (_, events) = Self::parse_client_input(&mut client.input_buf, true);
                 let detached = client.detaching
                     || events.iter().any(|event| matches!(event, ControlEvent::Detach));
                 unexpected |= !detached;

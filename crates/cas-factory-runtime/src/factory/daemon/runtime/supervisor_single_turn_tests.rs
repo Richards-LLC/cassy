@@ -1894,16 +1894,22 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     let queue = crate::store::open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
     assert!(queue.message_delivery_report(id).unwrap().unwrap().delivered_at.is_none(),
         "a live draft is never typed over");
+    // cas-1837: TUI reads split anywhere, even right after an Esc: a focus report and wheel
+    // ticks keep the draft's length, and a factory scroll frame types nothing.
+    read_split_everywhere(&mut daemon, b"\x1b[I\x1b[<64;2;2M\x1b[<65;2;2M\x1b]777;mouse;scroll_up;1;1\x07").await;
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x7f\x7f\x7f\x7f\x7f\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
-    // cas-1837: Shift+Up split across two TUI reads still arrives whole; it and Home type nothing.
-    let mut read = b"\x1b[1;2".to_vec();
-    assert!(FactoryDaemon::parse_client_input(&mut read).0.is_empty(), "an unfinished key waits for the next read");
-    read.extend_from_slice(b"A\x1b[H");
-    let (keys, _) = FactoryDaemon::parse_client_input(&mut read);
-    assert_eq!(keys, b"\x1b[1;2A\x1b[H");
-    daemon.process_input(&keys).await.unwrap();
+    assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "erasing every character clears the draft");
+    // Shift+Up and Home split the same way arrive whole and type nothing.
+    read_split_everywhere(&mut daemon, b"\x1b[1;2A\x1b[H").await;
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "a navigation key is not a draft");
+    // A lone Esc waits for the next read; a pass that reads nothing delivers it as the Esc key.
+    daemon.process_input(b"ab").await.unwrap();
+    let mut read = b"\x1b".to_vec();
+    assert!(FactoryDaemon::parse_client_input(&mut read, false).0.is_empty(), "the Esc waits one read");
+    let (keys, _) = FactoryDaemon::parse_client_input(&mut read, true);
+    daemon.process_input(&keys).await.unwrap();
+    assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the Esc key clears the draft");
     // agy's encoded Ctrl+Y yanks text into the empty composer; its encoded Ctrl+U clears it.
     daemon.process_input(b"\x1b[121;5u").await.unwrap();
     assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded yank is a draft");
@@ -1912,11 +1918,35 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     // A sequence a client left unfinished ends with the wake, so the next draft still holds.
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x1b[1;", cas_mux::UserInputKind::KeyStream).await.unwrap();
-    typed_once(&root, &mut daemon, body).await;
+    let typed = typed_once(&root, &mut daemon, body).await;
+    assert!(!typed.contains("777;"), "no factory frame reached the pane: {typed:?}");
     assert!(!daemon.app.operator_draft_hold, "the notice ends with the draft");
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"n", cas_mux::UserInputKind::KeyStream).await.unwrap();
     assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the next character is a draft");
+    // An Interrupt ends a paste left open, so the next character is typed, not pasted.
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x15\x1b[200~ab", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    daemon.app.mux.break_turn(&supervisor).await.unwrap();
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"n", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the next character is a draft");
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "and its length is known");
+}
+
+/// Feed `input` through the TUI's read path in two reads, split at every point (cas-1837).
+async fn read_split_everywhere(daemon: &mut FactoryDaemon, input: &[u8]) {
+    for split in 1..input.len() {
+        let mut read = Vec::new();
+        for part in [&input[..split], &input[split..]] {
+            read.extend_from_slice(part);
+            let (keys, _) = FactoryDaemon::parse_client_input(&mut read, false);
+            daemon.process_input(&keys).await.unwrap();
+        }
+        assert!(read.is_empty(), "{input:?} split at {split} was read whole");
+    }
 }
 
 /// A store writer that holds every `ClaimForInject` job until the test grants

@@ -73,7 +73,25 @@ enum Jobs {
     Pending { url: Option<String> },
     Red { job: String, url: Option<String> },
     Cancelled { job: String, url: Option<String> },
-    Missing { reason: String },
+    /// A required job was skipped: a lint-only or docs-only run.
+    Skipped { job: String },
+    /// A `*` family ran only some of its `k/M` members.
+    Partial { family: String, ran: usize, total: Option<u32> },
+    /// A required job never ran in this run.
+    Absent { job: String },
+    /// No check run exists at the commit.
+    NoRuns,
+}
+
+/// Why a receipt does not cover the landing commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Mismatch {
+    /// The target moved off the proven base; `now` is its tip.
+    BaseMoved { now: String },
+    /// The landing commit carries `tree`, or does not contain the delivery.
+    TreeDiffers { tree: String, contains: bool },
+    /// Git could not read the landing commit.
+    Unreadable(String),
 }
 
 fn text<'a>(run: &'a serde_json::Value, field: &str) -> Option<&'a str> {
@@ -109,7 +127,7 @@ fn rank(jobs: &Jobs) -> u8 {
         Jobs::Red { .. } => 0,
         Jobs::Pending { .. } => 1,
         Jobs::Cancelled { .. } => 2,
-        Jobs::Missing { .. } => 3,
+        Jobs::Skipped { .. } | Jobs::Partial { .. } | Jobs::Absent { .. } | Jobs::NoRuns => 3,
         Jobs::Complete { .. } => 4,
     }
 }
@@ -131,7 +149,7 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
             }
         }
         if latest.is_empty() {
-            verdicts.push(Jobs::Missing { reason: format!("required job `{pattern}` never ran") });
+            verdicts.push(Jobs::Absent { job: pattern.clone() });
             continue;
         }
         if pattern.ends_with('*') {
@@ -143,10 +161,7 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
                     && (1..=total).all(|k| members.iter().any(|(own, _)| *own == k))
             });
             if !full {
-                verdicts.push(Jobs::Missing { reason: format!(
-                    "required job family `{pattern}` is not full scope ({} of {} members ran)",
-                    latest.len(), total.map_or_else(|| "?".to_string(), |total| total.to_string()),
-                ) });
+                verdicts.push(Jobs::Partial { family: pattern.clone(), ran: latest.len(), total });
                 continue;
             }
         }
@@ -157,7 +172,7 @@ fn judge_suite(policy: &Policy, runs: &[&serde_json::Value]) -> Jobs {
                 _ if text(run, "status").is_some_and(|status| status != "completed") => Jobs::Pending { url },
                 Some("success") => { passed.push(job); continue; }
                 Some("cancelled") => Jobs::Cancelled { job, url },
-                Some("skipped" | "neutral") => Jobs::Missing { reason: format!("required job `{job}` was skipped (a lint-only or docs-only run proves no code)") },
+                Some("skipped" | "neutral") => Jobs::Skipped { job },
                 None => Jobs::Pending { url },
                 Some(_) => Jobs::Red { job, url },
             });
@@ -185,7 +200,7 @@ fn judge(policy: &Policy, runs: &[serde_json::Value]) -> Jobs {
             return judged[..index].iter().find(|newer| matches!(newer, Jobs::Red { .. })).unwrap_or(jobs).clone();
         }
     }
-    judged.into_iter().min_by_key(rank).unwrap_or(Jobs::Missing { reason: "no check runs exist at this commit".to_string() })
+    judged.into_iter().min_by_key(rank).unwrap_or(Jobs::NoRuns)
 }
 
 fn git_line(cwd: &Path, args: &[&str]) -> Result<String, String> {
@@ -239,7 +254,15 @@ fn gate(
             "required job `{job}` was cancelled ({}); rerun it",
             url.as_deref().unwrap_or("run URL unavailable"),
         ))),
-        Jobs::Missing { reason } => return Err(no_receipt(tip, reason)),
+        Jobs::Skipped { job } => return Err(no_receipt(tip, format!(
+            "required job `{job}` was skipped (a lint-only or docs-only run proves no code)",
+        ))),
+        Jobs::Partial { family, ran, total } => return Err(no_receipt(tip, format!(
+            "required job family `{family}` is not full scope ({ran} of {} members ran)",
+            total.map_or_else(|| "?".to_string(), |total| total.to_string()),
+        ))),
+        Jobs::Absent { job } => return Err(no_receipt(tip, format!("required job `{job}` never ran"))),
+        Jobs::NoRuns => return Err(no_receipt(tip, "no check runs exist at this commit")),
     };
     let target_tip = git_line(cwd, &["rev-parse", "--verify", &format!("{target}^{{commit}}")]).map_err(Refusal::Landing)?;
     let base = git_line(cwd, &["merge-base", tip, &target_tip]).map_err(Refusal::Landing)?;
@@ -255,34 +278,50 @@ fn gate(
         scope: "full",
         jobs,
     };
-    receipt.admit_base(&target_tip).map_err(Refusal::Landing)?;
+    receipt.admit_base(&target_tip).map_err(|mismatch| Refusal::Landing(receipt.explain(&mismatch)))?;
     Ok(receipt)
 }
 
 impl Receipt {
-    fn admit_base(&self, base: &str) -> Result<(), String> {
+    fn admit_base(&self, base: &str) -> Result<(), Mismatch> {
         if base == self.base {
             return Ok(());
         }
-        Err(crate::gates::tag("G-108", format!(
-            "LANDING BASE MOVED: refusing worktree_merge for {}: its {} receipt ({}) proved tree {} on base {}, but the target is now at {base}. Catch the delivery up with the target and prove the new tree with full CI (or a factory/candidate/** push). No merge was attempted.",
-            self.head, self.workflow, self.run, self.tree, self.base,
-        )))
+        Err(Mismatch::BaseMoved { now: base.to_string() })
     }
 
     /// The last check before publication: the landing commit must sit on the
     /// receipt's base, contain the delivery and carry the proven tree.
-    pub(super) fn admit_landing(&self, cwd: &Path, head: &str, base: &str) -> Result<(), String> {
+    pub(super) fn admit_landing(&self, cwd: &Path, head: &str, base: &str) -> Result<(), Mismatch> {
         self.admit_base(base)?;
-        let tree = git_line(cwd, &["rev-parse", &format!("{head}^{{tree}}")])?;
+        let tree = git_line(cwd, &["rev-parse", &format!("{head}^{{tree}}")]).map_err(Mismatch::Unreadable)?;
         let contains = git_line(cwd, &["merge-base", "--is-ancestor", &self.head, head]).is_ok();
         if tree == self.tree && contains {
             return Ok(());
         }
-        Err(crate::gates::tag("G-108", format!(
-            "LANDING TREE DIFFERS: refusing to publish {head}: its tree {tree} is not the tree {} that {} receipt {} proved for {} ({} delivery commit(s) on {}). Prove the landing tree before it lands. Nothing was published.",
-            self.tree, self.workflow, self.run, self.head, self.deliveries.len(), self.base,
-        )))
+        Err(Mismatch::TreeDiffers { tree, contains })
+    }
+
+    /// The G-108 refusal for a landing this receipt does not cover.
+    pub(super) fn explain(&self, mismatch: &Mismatch) -> String {
+        let proof = format!(
+            "its {} receipt ({}) proved tree {} for {} ({} delivery commit(s) on base {})",
+            self.workflow, self.run, self.tree, self.head, self.deliveries.len(), self.base,
+        );
+        crate::gates::tag("G-108", match mismatch {
+            Mismatch::BaseMoved { now } => format!(
+                "LANDING BASE MOVED: refusing to land {}: {proof}, but the target is now at {now}. Catch the delivery up with the target and prove the new tree with full CI (or a factory/candidate/** push). Nothing was landed.",
+                self.head,
+            ),
+            Mismatch::TreeDiffers { tree, contains } => format!(
+                "LANDING TREE DIFFERS: refusing to land {}: the landing commit carries tree {tree}{}, but {proof}. Prove the landing tree before it lands. Nothing was landed.",
+                self.head, if *contains { "" } else { " and does not contain the delivery" },
+            ),
+            Mismatch::Unreadable(reason) => format!(
+                "LANDING RECEIPT UNCHECKED: refusing to land {}: the landing commit could not be read ({reason}); {proof}. Nothing was landed.",
+                self.head,
+            ),
+        })
     }
 
     /// The admission line a merge receipt reports.
@@ -352,21 +391,38 @@ mod tests {
             self.git(&["rev-parse", "HEAD"])
         }
 
-        /// The tip's check runs: `(name, conclusion)`, `None` while running.
+        /// Publish the tip's check runs for the `gh` stub.
         fn checks(&self, runs: &[(&str, Option<&str>)]) {
-            let runs: Vec<_> = runs.iter().enumerate().map(|(id, (name, conclusion))| serde_json::json!({
-                "id": id + 1, "name": name, "check_suite": {"id": 7},
-                "status": if conclusion.is_some() { "completed" } else { "in_progress" },
-                "conclusion": conclusion,
-                "html_url": format!("https://github.com/acme/cas/actions/runs/700/job/{}", id + 1),
-            })).collect();
-            std::fs::write(self.path().join(".git/checks.json"), serde_json::json!({"check_runs": runs}).to_string()).unwrap();
+            let body = serde_json::json!({"check_runs": check_runs(runs)}).to_string();
+            std::fs::write(self.path().join(".git/checks.json"), body).unwrap();
         }
 
         fn admit(&self) -> Result<Receipt, Refusal> {
             let policy = policy_for(self.path(), "main").unwrap().expect("main is a receipt branch");
             admit(&policy, self.path(), "factory/fixture", "main", Some("acme/cas"))
         }
+
+        /// worktree_merge's admission refuses the delivery.
+        fn refused(&self) -> bool {
+            match self.admit() {
+                Ok(_) => false,
+                Err(Refusal::Ci(state)) => admit_branch_ci(&state).is_err(),
+                Err(Refusal::Landing(_)) => true,
+            }
+        }
+    }
+
+    /// The workflow run every fixture check belongs to.
+    const RUN: &str = "https://github.com/acme/cas/actions/runs/700";
+
+    /// GitHub check runs: `(name, conclusion)`, `None` while running.
+    fn check_runs(runs: &[(&str, Option<&str>)]) -> Vec<serde_json::Value> {
+        runs.iter().enumerate().map(|(id, (name, conclusion))| serde_json::json!({
+            "id": id + 1, "name": name, "check_suite": {"id": 7},
+            "status": if conclusion.is_some() { "completed" } else { "in_progress" },
+            "conclusion": conclusion,
+            "html_url": format!("{RUN}/job/{}", id + 1),
+        })).collect()
     }
 
     /// A full lane run: required fan-in, archive build and shards 1..3 green.
@@ -383,11 +439,9 @@ mod tests {
         ]
     }
 
-    fn refusal_text(refusal: Refusal) -> String {
-        match refusal {
-            Refusal::Ci(state) => admit_branch_ci(&state).expect_err("receipt refusal blocks landing"),
-            Refusal::Landing(message) => message,
-        }
+    /// A full run whose job ending in `job` concluded `conclusion` instead.
+    fn complete_except(job: &str, conclusion: Option<&'static str>) -> Vec<(&'static str, Option<&'static str>)> {
+        complete().into_iter().map(|(name, own)| (name, if name.ends_with(job) { conclusion } else { own })).collect()
     }
 
     /// cas-46b9: a complete receipt lands; the publish check accepts exactly
@@ -396,44 +450,47 @@ mod tests {
     fn complete_receipt_lands_its_proven_tree() {
         let fixture = Fixture::new();
         fixture.checks(&complete());
+        assert!(!fixture.refused());
         let receipt = fixture.admit().expect("complete receipt");
         let base = fixture.git(&["rev-parse", "main"]);
         assert_eq!((receipt.head.as_str(), receipt.base.as_str(), receipt.scope), (fixture.tip.as_str(), base.as_str(), "full"));
         assert_eq!(receipt.deliveries, vec![fixture.tip.clone()]);
         assert_eq!(receipt.jobs.len(), 5, "{:?}", receipt.jobs);
-        assert_eq!(receipt.run, "https://github.com/acme/cas/actions/runs/700");
+        assert_eq!(receipt.run, RUN);
         fixture.git(&["merge", "-q", "--no-ff", "-m", "land", "factory/fixture"]);
         let head = fixture.git(&["rev-parse", "HEAD"]);
         assert_eq!(receipt.admit_landing(fixture.path(), &head, &base), Ok(()));
         assert_eq!(policy_for(fixture.path(), "epic/other"), Ok(None), "other targets keep lane-CI admission");
     }
 
-    /// cas-46b9: every incomplete receipt refuses landing before Git runs.
+    /// cas-46b9: every incomplete receipt refuses landing, each for its own cause.
     #[test]
     fn incomplete_receipts_refuse_landing() {
         let fixture = Fixture::new();
-        let cases: Vec<(&str, Vec<(&str, Option<&str>)>, &str)> = vec![
-            ("lint-only green", vec![("Docs Lint", Some("success")), ("Full lane / Fast Validation", Some("skipped"))], "skipped"),
-            ("cancelled shard", complete().into_iter().map(|(name, conclusion)| {
-                (name, if name.ends_with("shard 2/3") { Some("cancelled") } else { conclusion })
-            }).collect(), "`Fast Validation — suite shard 2/3` was cancelled"),
-            ("missing shard", complete().into_iter().filter(|(name, _)| !name.ends_with("shard 3/3")).collect(), "not full scope"),
-            ("missing receipt", Vec::new(), "no check runs"),
-            ("red shard", complete().into_iter().map(|(name, conclusion)| {
-                (name, if name.ends_with("shard 1/3") { Some("failure") } else { conclusion })
-            }).collect(), "CI RED"),
-            ("running shard", complete().into_iter().map(|(name, conclusion)| {
-                (name, if name.ends_with("shard 1/3") { None } else { conclusion })
-            }).collect(), "CI PENDING"),
-        ];
-        for (case, runs, expected) in cases {
-            fixture.checks(&runs);
-            let refusal = refusal_text(fixture.admit().expect_err(case));
-            assert!(refusal.contains(expected), "{case}: {refusal}");
-        }
         let policy = policy_for(fixture.path(), "main").unwrap().unwrap();
-        let unreadable = admit(&policy, fixture.path(), "factory/fixture", "main", None).expect_err("no repository");
-        assert!(refusal_text(unreadable).contains("could not be read"));
+        let shard = |k: u32| format!("Fast Validation — suite shard {k}/3");
+        let url = Some(RUN.to_string());
+        let cases = vec![
+            // A lint-only green: the code jobs were skipped.
+            (vec![("Docs Lint", Some("success")), ("Full lane / Fast Validation", Some("skipped"))],
+             Jobs::Skipped { job: "Fast Validation".into() }),
+            (complete_except("shard 2/3", Some("cancelled")), Jobs::Cancelled { job: shard(2), url: url.clone() }),
+            (complete().into_iter().filter(|(name, _)| !name.ends_with("shard 3/3")).collect(),
+             Jobs::Partial { family: "Fast Validation — suite shard *".into(), ran: 2, total: Some(3) }),
+            // No receipt at all.
+            (Vec::new(), Jobs::NoRuns),
+            (complete_except("shard 1/3", Some("failure")), Jobs::Red { job: shard(1), url: url.clone() }),
+            (complete_except("shard 1/3", None), Jobs::Pending { url }),
+        ];
+        for (runs, verdict) in cases {
+            assert_eq!(judge(&policy, &check_runs(&runs)), verdict);
+            fixture.checks(&runs);
+            assert!(fixture.refused(), "{verdict:?}");
+        }
+        assert!(matches!(
+            admit(&policy, fixture.path(), "factory/fixture", "main", None),
+            Err(Refusal::Ci(BranchCiState::UnvalidatedCode { sha, .. })) if sha == fixture.tip
+        ));
     }
 
     /// cas-46b9: a receipt proves one tree on one base. A moved target or a
@@ -445,12 +502,13 @@ mod tests {
         let receipt = fixture.admit().expect("complete receipt");
         let proven_base = receipt.base.clone();
         let moved = fixture.commit("concurrent landing", "other.rs");
-        let refusal = refusal_text(fixture.admit().expect_err("target moved"));
-        assert!(refusal.contains("LANDING BASE MOVED"), "{refusal}");
-        assert!(receipt.admit_landing(fixture.path(), &moved, &moved).unwrap_err().contains("LANDING BASE MOVED"));
+        let refusal = fixture.admit().expect_err("target moved");
+        assert!(matches!(&refusal, Refusal::Landing(message)
+            if message.contains(&moved) && crate::gates::codes_in(message) == ["G-108"]), "{refusal:?}");
+        assert_eq!(receipt.admit_landing(fixture.path(), &moved, &moved), Err(Mismatch::BaseMoved { now: moved.clone() }));
         fixture.git(&["merge", "-q", "--no-ff", "-m", "land", "factory/fixture"]);
         let untested = fixture.git(&["rev-parse", "HEAD"]);
-        let refusal = receipt.admit_landing(fixture.path(), &untested, &proven_base).unwrap_err();
-        assert!(refusal.contains("LANDING TREE DIFFERS"), "{refusal}");
+        let tree = fixture.git(&["rev-parse", "HEAD^{tree}"]);
+        assert_eq!(receipt.admit_landing(fixture.path(), &untested, &proven_base), Err(Mismatch::TreeDiffers { tree, contains: true }));
     }
 }

@@ -1289,7 +1289,8 @@ impl CasCore {
                 let mut publish = |head: &str, base: &str| {
                     // cas-46b9: publish only the exact tree the receipt proved, on its base.
                     if let Some(receipt) = proven_landing.as_ref() {
-                        receipt.admit_landing(&cwd, head, base).map_err(crate::worktree::GitError::CommandFailed)?;
+                        receipt.admit_landing(&cwd, head, base)
+                            .map_err(|mismatch| crate::worktree::GitError::CommandFailed(receipt.explain(&mismatch)))?;
                     }
                     if let Some((candidate, reviewed)) = &production_batch {
                         crate::qa_batch::production::validate_landing(&cwd, candidate, reviewed, head, base)

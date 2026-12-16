@@ -234,9 +234,11 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     normalized
 }
 
+const OWED_EPIC_EVIDENCE: &str = "Review incomplete: epic QA evidence is owed";
+
 fn owed_epic_evidence(
-    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task, dispatch: &cas_types::VerificationDispatch,
-    review_started: chrono::DateTime<chrono::Utc>,
+    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, verdicts: &dyn cas_store::VerificationStore, task: &Task,
+    dispatch: &cas_types::VerificationDispatch, review_started: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<String>, String> {
     let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str())
         .filter(|_| task.task_type == cas_types::TaskType::Epic)
@@ -251,18 +253,26 @@ fn owed_epic_evidence(
     if demos.is_empty() {
         return Ok(None);
     }
-    let receipts = match crate::cloud::resolve_canonical_id(root) {
+    let stopped = verdicts.get_for_task(&task.id).map_err(|e| e.to_string())?.iter().any(|prior| {
+        prior.dispatch_id.as_deref() == Some(dispatch.id.as_str())
+            && prior.status == VerificationStatus::Error
+            && prior.summary.starts_with(OWED_EPIC_EVIDENCE)
+            && prior.created_at >= review_started
+    });
+    let receipts = match crate::cloud::resolve_canonical_id(root).filter(|_| !stopped) {
         Some(project) => cas_store::list_qa_batch_receipts(root, &project).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
     let covered = receipts.iter().any(|receipt| receipt.schema_version == cas_store::QA_BATCH_RECEIPT_SCHEMA
         && receipt.staging_sha.eq_ignore_ascii_case(head)
         && demos.iter().all(|id| receipt.task_heads.contains_key(id))
-        && chrono::DateTime::parse_from_rfc3339(&receipt.recorded_at).is_ok_and(|at| at <= review_started)
-        && crate::qa_batch::ledger_intact(root, receipt));
+        && chrono::DateTime::parse_from_rfc3339(receipt.imported_at.as_deref().unwrap_or(&receipt.recorded_at))
+            .is_ok_and(|at| at <= review_started)
+        && crate::qa_batch::ledger_intact(root, receipt, Some(task.id.as_str())));
     Ok((!covered).then(|| format!(
-        "Review incomplete: epic QA evidence is owed, one batch receipt at {head} covering {}, with an unchanged ledger, recorded before the review started.",
+        "{OWED_EPIC_EVIDENCE}: a fresh review must start after one batch receipt at {head} covering {} attests this epic's own unchanged {}/LEDGER.md.",
         demos.join(", "),
+        task.id,
     )))
 }
 
@@ -974,7 +984,7 @@ impl CasCore {
                 .and_then(|token| cas_store::inspect_verifier_capability(&self.cas_root, token).ok())
                 .or_else(|| bound_server_handoff.clone())
                 .map_or(proof_dispatch.requested_at, |capability| capability.bound_at.unwrap_or(capability.issued_at));
-            owed_epic_evidence(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch, review_started)
+            owed_epic_evidence(&self.cas_root, task_store.as_ref(), verification_store.as_ref(), &task, &proof_dispatch, review_started)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
         } else {
             None
@@ -1518,7 +1528,7 @@ impl CasCore {
             self.emit_premerge_review_handoff(&task, &current)?;
             "\nSupervisor answer recorded; verifier continuation scheduled on the same dispatch.".to_string()
         } else if let Some(owed) = evidence_hold.as_deref() {
-            format!("\n{owed} Dispatch {requested_dispatch_id} remains pending at this head; once that receipt is recorded, start a fresh review: retry {}.",
+            format!("\n{owed} Dispatch {requested_dispatch_id} remains pending at this head; start that fresh review: retry {}.",
                 super::premerge_verification::automatic::retry_call(&self.cas_root, &proof_dispatch))
         } else if verification.status == VerificationStatus::Error {
             format!("\nReview infrastructure failed; dispatch {} remains pending. Retry the original review request, or its supervisor can record a verdict on this exact dispatch.", requested_dispatch_id)

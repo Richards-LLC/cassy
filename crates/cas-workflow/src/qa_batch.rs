@@ -775,16 +775,21 @@ pub fn validate_ledger(
     Ok((artifact, path))
 }
 
-/// Whether `receipt`'s published ledger still has the bytes it attested. A peer's
-/// receipt names a ledger validated on the machine that recorded it, so
-/// without a local copy, its recorded SHA-256 and size stand.
-pub fn ledger_intact(root: &Path, receipt: &QaBatchReceipt) -> bool {
-    match validate_ledger(root, &receipt.ledger_artifact_id, Path::new(&receipt.ledger_path)) {
-        Ok((artifact, _)) => {
-            artifact.sha256 == receipt.ledger_sha256 && artifact.size_bytes == receipt.ledger_size_bytes
+/// Whether `receipt`'s published ledger still has the bytes it attested and,
+/// given `owner`, is that task's own `LEDGER.md`. A peer's receipt names a
+/// ledger validated on the machine that recorded it, so without a local copy,
+/// its recorded path, SHA-256 and size stand.
+pub fn ledger_intact(root: &Path, receipt: &QaBatchReceipt, owner: Option<&str>) -> bool {
+    let path = Path::new(&receipt.ledger_path);
+    owner.is_none_or(|task| path.ends_with(Path::new(task).join("LEDGER.md")))
+        && match validate_ledger(root, &receipt.ledger_artifact_id, path) {
+            Ok((artifact, _)) => {
+                owner.is_none_or(|task| artifact.task_id == task)
+                    && artifact.sha256 == receipt.ledger_sha256
+                    && artifact.size_bytes == receipt.ledger_size_bytes
+            }
+            Err(_) => receipt.imported,
         }
-        Err(_) => receipt.imported,
-    }
 }
 
 /// The operator's recorded override for this task, if any (cas-26ac). Only
@@ -1128,6 +1133,7 @@ fn prepare_receipt_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
         ledger_author_role: Some(author_role),
         author_overrides: overrides,
         imported: false,
+        imported_at: None,
     };
     if let Some(report) = &batch_report {
         let dir = ledger.parent().ok_or("ledger has no directory")?;
@@ -1205,6 +1211,7 @@ pub fn prepare_release_tag_receipt(
         ledger_author_role: None,
         author_overrides: BTreeMap::new(),
         imported: false,
+        imported_at: None,
     })
 }
 
@@ -1465,7 +1472,7 @@ fn walk_receipts(
             }
             // A post-review integration receipt may be later than staging. The
             // immutable task anchor, rather than that umbrella merge, binds QA.
-            (!ledger_intact(root, &receipt)).then_some("LEDGER_CHANGED")
+            (!ledger_intact(root, &receipt, None)).then_some("LEDGER_CHANGED")
         };
         if visit(&receipt, gap) {
             break;

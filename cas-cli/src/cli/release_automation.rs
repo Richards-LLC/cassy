@@ -890,6 +890,7 @@ pub(super) mod tests {
                     production_carry: None,
                     author_overrides: Default::default(),
                     imported: false,
+                    imported_at: None,
                 },
             )
             .unwrap();
@@ -1109,7 +1110,7 @@ pub(super) mod tests {
                 task_heads: BTreeMap::from([(assembly.id.clone(), assembly_head.clone())]),
                 recorder_agent_id: "supervisor".into(), recorded_at: "2026-11-11T00:00:00Z".into(),
                 release_tag: None, ledger_author_id: Some("reviewer".into()), ledger_author_role: Some("sub_agent".into()),
-                author_overrides: BTreeMap::new(), imported: true,
+                author_overrides: BTreeMap::new(), imported: true, imported_at: None,
                 production_candidate: None, production_asset_hash: None, production_carry: None,
             }).unwrap();
         };

@@ -285,6 +285,8 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         assert_ne!(dispatch.repository.as_ref().unwrap().head_commit, rev_parse_local(p, "HEAD"));
         assert!(!dispatch.repository.as_ref().unwrap().anchor_commits.contains(&rev_parse_local(p, "HEAD")));
         let head = dispatch.repository.as_ref().unwrap().head_commit.clone();
+        let demos = ["cas-74cb-child-00", "cas-74cb-child-01"];
+        let before_review = (dispatch.requested_at - chrono::Duration::seconds(1)).to_rfc3339();
         let receipt = |staging: String, tasks: &[&str]| cas_store::QaBatchReceipt {
             schema_version: cas_store::QA_BATCH_RECEIPT_SCHEMA,
             id: format!("qab-{staging}-{}", tasks.len()),
@@ -299,14 +301,41 @@ pub async fn run_epic_close_fixture_cas_7e91e(
             production_carry: None,
             task_heads: tasks.iter().map(|id| (id.to_string(), "1".repeat(40))).collect(),
             recorder_agent_id: actor.into(),
-            recorded_at: chrono::Utc::now().to_rfc3339(),
+            recorded_at: before_review.clone(),
             release_tag: None,
             ledger_author_id: None,
             ledger_author_role: None,
             author_overrides: Default::default(),
             imported: false,
+            imported_at: None,
+        };
+        let artifacts = cas_store::SqliteArtifactStore::open(&cas_dir).unwrap();
+        let base = crate::config::resolved_factory_artifact_paths(
+            &cas_dir, crate::config::Config::load(&cas_dir).unwrap().factory().artifacts_root.as_deref(),
+        ).base;
+        let published_ledger = |owner: &str| {
+            let roots = crate::artifacts::paths::PublishRoots::new(&cas_dir, &base, owner);
+            let path = roots.task_artifacts_dir.join("LEDGER.md");
+            std::fs::create_dir_all(&roots.task_artifacts_dir).unwrap();
+            std::fs::write(&path, format!("# QA evidence: {owner}\n")).unwrap();
+            let context = crate::artifacts::PublishContext { store: &artifacts, roots, task_id: owner.into(), cloud: None };
+            let artifact = crate::artifacts::publish(&context, &path).unwrap().artifact;
+            let attested = cas_store::QaBatchReceipt {
+                id: format!("qab-{owner}"), ledger_artifact_id: artifact.id, ledger_path: path.display().to_string(),
+                ledger_sha256: artifact.sha256, ledger_size_bytes: artifact.size_bytes,
+                ..receipt(head.clone(), &demos)
+            };
+            cas_store::record_qa_batch_receipt(&cas_dir, &attested).unwrap();
+            (path, attested)
         };
         cas_store::record_qa_batch_receipt(&cas_dir, &receipt(rev_parse_local(p, "main"), &["cas-74cb-child-00"])).unwrap();
+        let (_, unrelated) = published_ledger("cas-74cb-child-00");
+        assert!(crate::qa_batch::ledger_intact(&cas_dir, &unrelated, None));
+        assert!(!crate::qa_batch::ledger_intact(&cas_dir, &unrelated, Some(epic.id.as_str())));
+        let (epic_ledger, epic_receipt) = published_ledger(epic.id.as_str());
+        let published = std::fs::read(&epic_ledger).unwrap();
+        std::fs::write(&epic_ledger, "# QA evidence: edited after publication\n").unwrap();
+        cas_store::import_qa_batch_receipt(&cas_dir, &receipt(head.clone(), &demos)).unwrap();
         let theoretical = serde_json::json!([{"file": "LEDGER.md", "line": 4, "category": "missing_validation", "severity": "warning",
             "problem": "The mandatory combined epic receipt is for another tip and omits a demo.",
             "triage": {"reach": "theoretical", "severity": "broken"}}]).to_string();
@@ -317,13 +346,8 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         });
         for replay in [false, true] {
             if replay {
-                let demos = ["cas-74cb-child-00", "cas-74cb-child-01"];
-                cas_store::record_qa_batch_receipt(&cas_dir, &cas_store::QaBatchReceipt {
-                    id: "qab-changed-ledger".into(),
-                    recorded_at: (dispatch.requested_at - chrono::Duration::seconds(1)).to_rfc3339(),
-                    ..receipt(head.clone(), &demos)
-                }).unwrap();
-                cas_store::import_qa_batch_receipt(&cas_dir, &receipt(head.clone(), &demos)).unwrap();
+                std::fs::write(&epic_ledger, &published).unwrap();
+                assert!(crate::qa_batch::ledger_intact(&cas_dir, &epic_receipt, Some(epic.id.as_str())));
             }
             let reply = service.verification(Parameters(serde_json::from_value(stopped.clone()).unwrap())).await.unwrap();
             let verdict = cas_store::get_verification_for_dispatch(&cas_dir, &dispatch.id).unwrap().unwrap();

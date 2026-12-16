@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-12-16
+
+### Fixed — Factory
+
+- **Startup and project discovery on macOS** — An old repository in a protected folder could stall MCP startup, factory GC reports and Commander’s project list. Cassy now skips protected paths during discovery and limits how long it waits for other repositories. GC reports flag incomplete inventories. Commander can show server errors, and a disconnected client no longer causes a panic when Cassy writes diagnostics.
+
+### Fixed — Commander
+
+- **Bestow after a Cassy update** — Commander could reject a supervisor as offline even while it received messages. The replacement backend now verifies that it shares the previous backend’s session and keeps the supervisor’s Cloud heartbeat running. The supervisor’s focus and source claims survive the replacement.
+
 ## [5.0.0] - 2026-12-16
 
 ### Changed — Build

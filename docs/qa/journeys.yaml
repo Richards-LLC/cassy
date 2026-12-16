@@ -3821,6 +3821,21 @@ bug_families:
     fixed_by: [cas-0cd59]
     tasks: [cas-0cd59]
     journeys: [HUB-J26]
+  protected-project-discovery:
+    title: Protected or stalled repositories cannot hold up project discovery
+    tasks: [cas-054c]
+    journeys: [HUB-J13, HUB-J14]
+  supervisor-presence-on-reload:
+    title: Bestow can find the active supervisor after a backend replacement
+    statement: >-
+      When a harness has no recorded start time, a replacement backend under the
+      same verified front keeps the current supervisor live in Cloud. After the
+      backend exits or transport cleanup deletes the row, automatic recovery
+      requires a matching harness fingerprint and an active or idle registration
+      in the same factory session. An earlier shutdown remains final.
+    tasks: [cas-7a27]
+    journeys: [FACTORY-SUPERVISE, HUB-J28]
+    invariants: [HUB-J28-GOAL]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

@@ -2263,19 +2263,9 @@ async fn test_worktree_merge_targets_epic_branch_when_task_id_given() {
                 run_git(&["remote", "set-url", "origin", &relative_origin], &repo.root);
             }
             run_git(&["branch", "-D", "epic/foo"], &repo.root);
-            run_git(
-                &["update-ref", "-d", "refs/remotes/origin/epic/foo"],
-                &repo.root,
-            );
-            assert!(
-                !Command::new("git")
-                    .args(["show-ref", "--verify", "--quiet", "refs/heads/epic/foo"])
-                    .current_dir(&repo.root)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-
+            run_git(&["update-ref", "-d", "refs/remotes/origin/epic/foo"], &repo.root);
+            assert!(!Command::new("git").args(["show-ref", "--verify", "--quiet", "refs/heads/epic/foo"])
+                .current_dir(&repo.root).status().unwrap().success());
         }
         let remote_before = origin_only.then(|| {
             git_stdout(remote.path(), &["rev-parse", "refs/heads/epic/foo"])
@@ -2299,13 +2289,18 @@ async fn test_worktree_merge_targets_epic_branch_when_task_id_given() {
             task.deliverables.parked_branch = Some("factory/alice".into());
             task.deliverables.factory_branch_anchor = Some(git_stdout(&wt_path, &["rev-parse", "HEAD"]));
             tasks.update(&task).unwrap();
+            // cas-8a0b: the hook needs a gitignored tool installed only in the delivery's checkout.
+            let exclude = repo.root.join(".git/info/exclude");
+            std::fs::write(&exclude, std::fs::read_to_string(&exclude).unwrap_or_default() + "\nnode_modules/\n").unwrap();
+            std::fs::create_dir_all(wt_path.join("node_modules/.bin")).unwrap();
+            cas::test_paths::warm_stub(&wt_path.join("node_modules/.bin/lint"), "#!/bin/sh\nexit 0\n");
             let hook = repo.root.join(".git/hooks/pre-push");
             let log = remote.path().join("push-tree.log");
             let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\"'\"'"));
             std::fs::write(&hook, format!(
                 "#!/bin/sh\nwhile read local_ref local_sha remote_ref remote_sha; do\n\
                  printf '%s %s %s\\n' \"$local_sha\" \"$(git rev-parse HEAD)\" \"$(cat push-input.txt)\" >> {}\n\
-                 test \"$(cat push-input.txt)\" = valid || exit 1\ndone\n",
+                 test \"$(cat push-input.txt)\" = valid || exit 1\nnode_modules/.bin/lint || exit 1\ndone\n",
                 quote(&log)
             )).unwrap();
             #[cfg(unix)]
@@ -3661,10 +3656,7 @@ async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
     ] {
         let repo = GitRepo::new();
         let remote = TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
-        run_git(
-            &["init", "--bare", remote.path().to_str().unwrap()],
-            &repo.root,
-        );
+        run_git(&["init", "--bare", remote.path().to_str().unwrap()], &repo.root);
         let origin = "https://github.com/org/peer-delivery.git";
         run_git(&["remote", "add", "origin", origin], &repo.root);
         run_git(
@@ -3887,10 +3879,16 @@ async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
             .expect_err("worker alias must reach the same delivery's CI gate");
 
         assert_eq!(git_stdout(&repo.root, &["rev-parse", "epic/peer"]), before);
-        env.set(
-            cas::github_issue_attach::GH_BIN_ENV,
-            ci_check_run::green_ci(remote.path()),
-        );
+        if branch == "factory/peer-worker" && !exact_sha {
+            // cas-8a0b: a leftover directory at the absent worker path lends no dependencies.
+            std::fs::create_dir_all(cas_root.join("worktrees/peer-worker/node_modules")).unwrap();
+            std::fs::create_dir_all(repo.root.join("node_modules/.bin")).unwrap();
+            cas::test_paths::warm_stub(&repo.root.join("node_modules/.bin/lint"), "#!/bin/sh\nexit 0\n");
+            let exclude = repo.root.join(".git/info/exclude");
+            std::fs::write(&exclude, std::fs::read_to_string(&exclude).unwrap_or_default() + "\nnode_modules/\n").unwrap();
+            cas::test_paths::warm_stub(&repo.root.join(".git/hooks/pre-push"), "#!/bin/sh\nexec node_modules/.bin/lint\n");
+        }
+        env.set(cas::github_issue_attach::GH_BIN_ENV, ci_check_run::green_ci(remote.path()));
         let merged = svc
             .factory(Parameters(request))
             .await

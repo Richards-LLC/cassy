@@ -6,4 +6,5 @@
   command meant to recover it could not run. Now: the reload is sent in both
   cases. Already current is reported only when exactly one live Cassy MCP runs
   the installed build, and the reload is confirmed only by a new Cassy MCP
-  started after it was sent.
+  started after it was sent, never by one that came up while it waited for
+  the supervisor's turn to end.

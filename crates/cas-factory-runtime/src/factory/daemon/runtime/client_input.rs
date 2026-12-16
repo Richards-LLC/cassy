@@ -493,7 +493,7 @@ impl FactoryDaemon {
     }
 
     /// Process input bytes (handles escape sequences for arrow keys)
-    async fn process_input(&mut self, input: &[u8]) -> anyhow::Result<()> {
+    pub(super) async fn process_input(&mut self, input: &[u8]) -> anyhow::Result<()> {
         use crate::factory::input::LayoutSizes;
 
         let mut i = 0;
@@ -832,6 +832,17 @@ impl FactoryDaemon {
                 }
             }
 
+            // cas-1837: any other complete CSI key (Shift+Up ESC[1;2A, Home ESC[H, Delete ESC[3~)
+            // or SS3 key (F1 ESC O P) goes to the pane whole and raw, like an arrow. Split into a
+            // lone Esc and typed bytes, it erased a real draft and left an empty composer dirty.
+            if byte == 0x1b && !self.app.sidecar_is_focused() && self.app.focused_accepts_input() {
+                if let Some(len) = key_sequence_len(&input[i..]) {
+                    let _ = self.app.mux.send_input(&input[i..i + len]).await;
+                    i += len;
+                    continue;
+                }
+            }
+
             // Check for standalone ESC (not followed by '[' or at end of input)
             // Give it a chance to be part of a sequence by checking next byte
             if byte == 0x1b {
@@ -1083,6 +1094,20 @@ impl FactoryDaemon {
             }
             _ => None,
         })
+    }
+}
+
+/// The length of the complete CSI key (`ESC [`, parameter and intermediate bytes, one final byte)
+/// or SS3 key (`ESC O` and one byte) that `input` starts with.
+fn key_sequence_len(input: &[u8]) -> Option<usize> {
+    match input {
+        [0x1b, b'O', 0x40..=0x7e, ..] => Some(3),
+        [0x1b, b'[', rest @ ..] => {
+            let params = rest.iter().take_while(|byte| (0x30..=0x3f).contains(*byte)).count();
+            let intermediates = rest[params..].iter().take_while(|byte| (0x20..=0x2f).contains(*byte)).count();
+            rest.get(params + intermediates).filter(|byte| (0x40..=0x7e).contains(*byte)).map(|_| 3 + params + intermediates)
+        }
+        _ => None,
     }
 }
 

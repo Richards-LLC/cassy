@@ -140,6 +140,18 @@ pub fn list_ready_tasks(
     Ok((staffable, pinned))
 }
 
+/// Unassigned work a worker could start now: [`list_ready_tasks`]'s staffable
+/// tasks, less epics and gates (cas-2f10).
+pub fn has_staffable_ready_work(cas_root: &std::path::Path) -> bool {
+    let Ok(store) = crate::store::open_task_store(cas_root) else { return false };
+    list_ready_tasks(cas_root, store.as_ref()).is_ok_and(|(tasks, _)| {
+        tasks.iter().any(|task| {
+            task.assignee.is_none()
+                && !matches!(task.task_type, cas_types::TaskType::Epic | cas_types::TaskType::Gate)
+        })
+    })
+}
+
 /// Resolve one task assignee/caller token to the registered agent it names.
 ///
 /// Task rows historically stored display names, while newer assignment paths

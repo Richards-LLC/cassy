@@ -1480,14 +1480,7 @@ pub fn renew_agent_claims_if_due(cas_root: &Path, owner: &crate::types::Agent) -
         }
         last.insert(agent_id.to_string(), now);
     }
-    let report = renew_current_claims(cas_root, agent_id, Some(owner), owns);
-    // cas-2f10: the pass just renewed the crown; its holder hears of idle peers.
-    if super::crown::view(cas_root, Some(agent_id))
-        .is_some_and(|view| view.mine && view.holder.expires_at > Utc::now())
-    {
-        super::peers::notify_idle_peer_capacity(cas_root, agent_id);
-    }
-    Some(report)
+    Some(renew_current_claims(cas_root, agent_id, Some(owner), owns))
 }
 
 /// Release the cloud claim on `task_id` held by any agent of this database.

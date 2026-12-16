@@ -1376,6 +1376,7 @@ pub fn notice(
 fn hand_to_crown_holder(
     core: &CasCore,
     dispatch: &VerificationDispatch,
+    executor: &str,
     candidate: &Candidate,
 ) -> Option<Result<String, String>> {
     use crate::cloud::peer_mailbox::{PeerScope, PeerSend, attach_message_intent, enqueue_feedback};
@@ -1383,7 +1384,7 @@ fn hand_to_crown_holder(
     if candidate.target_branch != default {
         return None;
     }
-    let holder = crate::cloud::crown::other_holder(&core.cas_root, &dispatch.owner_agent_id)?;
+    let holder = crate::cloud::crown::other_holder(&core.cas_root, executor)?;
     let label = format!("{}@{}", holder.name, holder.machine);
     let ask = || -> Result<(), String> {
         let body = format!(
@@ -1393,7 +1394,7 @@ fn hand_to_crown_holder(
         );
         enqueue_feedback(&core.cas_root, PeerSend {
             project_id: crate::cloud::resolve_canonical_id(&core.cas_root).ok_or("project has no canonical id")?,
-            sender_agent_id: dispatch.owner_agent_id.clone(),
+            sender_agent_id: executor.to_string(),
             recipient_agent_id: holder.agent_id.clone(),
             body: attach_message_intent(&body, Some("ready"), false)?,
             summary: Some(format!("Approved delivery ready to merge: {}", dispatch.task_id)),
@@ -1406,6 +1407,31 @@ fn hand_to_crown_holder(
     Some(ask().map(|()| label.clone()).map_err(|error| format!("{label}: {error}")))
 }
 
+/// cas-89f0: the supervisor an approved merge runs as. A context respawn can
+/// retire the owner row while its review runs (Dec 16, 11:33 AM ET: G-113
+/// refused the merge although the respawned supervisor was live). A live
+/// owner keeps it; otherwise the newest live supervisor of the owner's factory
+/// session on its machine runs it, preferring the owner's name. With none, the
+/// recorded owner stays and train authority still refuses with G-113.
+fn merge_executor(root: &Path, dispatch: &VerificationDispatch) -> String {
+    use crate::supervisor_notices::is_live;
+    let owner_id = &dispatch.owner_agent_id;
+    let Some(agents) = crate::store::open_agent_store(root).ok().and_then(|agents| agents.list(None).ok()) else {
+        return owner_id.clone();
+    };
+    let Some(owner) = agents.iter().find(|agent| agent.id == *owner_id)
+        .filter(|&owner| owner.role == cas_types::AgentRole::Supervisor && !is_live(owner)) else {
+        return owner_id.clone();
+    };
+    let session = |agent: &cas_types::Agent| agent.factory_session.as_deref().map(str::trim)
+        .filter(|session| !session.is_empty()).map(str::to_owned);
+    let Some(owned) = session(owner) else { return owner_id.clone() };
+    agents.iter()
+        .filter(|&agent| is_live(agent) && session(agent).as_ref() == Some(&owned) && agent.machine_id == owner.machine_id)
+        .max_by_key(|agent| (agent.name == owner.name, agent.registered_at))
+        .map_or_else(|| owner_id.clone(), |agent| agent.id.clone())
+}
+
 pub async fn approved(
     core: &CasCore,
     dispatch: &VerificationDispatch,
@@ -1413,9 +1439,10 @@ pub async fn approved(
     let candidate = candidate_for_dispatch(&core.cas_root, dispatch)
         .map_err(fail)?
         .ok_or_else(|| fail("approved candidate missing"))?;
-    if let Some(handed) = hand_to_crown_holder(core, dispatch, &candidate) {
+    let executor = merge_executor(&core.cas_root, dispatch);
+    if let Some(handed) = hand_to_crown_holder(core, dispatch, &executor, &candidate) {
         return match handed {
-            Ok(holder) => approval_receipt(core, dispatch,
+            Ok(holder) => approval_receipt(core, dispatch, &executor,
                 format!("Approved; {holder} holds the project crown and was asked to merge it.")),
             Err(error) => {
                 let detail = format!("Approved; the crown holder could not be asked to merge it: {error}");
@@ -1425,10 +1452,7 @@ pub async fn approved(
         };
     }
     let owner = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
-    owner.bind_agent_identity(
-        dispatch.owner_agent_id.clone(),
-        crate::AgentIdentitySource::ServerInternal,
-    )?;
+    owner.bind_agent_identity(executor.clone(), crate::AgentIdentitySource::ServerInternal)?;
     let _phase = crate::tools::service::mutation_receipt::phase("verification_auto_merge");
     let result = crate::async_runtime::heap_future(|| {
         owner.worktree_merge(
@@ -1476,9 +1500,10 @@ pub async fn approved(
                 Refusal: {refusal}. The approval stands: resolve the refusal, then retry {}factory action=worktree_merge id={branch} task_id={}.",
                 dispatch.id, crate::tools::core::guidance::supervisor_prefix(), dispatch.task_id,
                 branch = candidate.source_branch);
-            crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,
+            crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&executor), &detail,
                 &format!("automatic-approval:{}:{refusal}", dispatch.id),
-                serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id, "task_status":status, "refusal":refusal}))
+                serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id, "task_status":status, "refusal":refusal,
+                    "requested_by":dispatch.requester_agent_id, "executed_by":executor}))
                 .map_err(fail)?;
             return Ok(detail);
         }
@@ -1491,22 +1516,25 @@ pub async fn approved(
         let status = current.as_ref().map_or_else(|| "unknown".to_string(), |task| task.status.to_string());
         let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
             .unwrap_or_else(|| format!("automatic-approval:{}", dispatch.id));
-        let woke = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id),
+        let woke = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&executor),
             &format!("Task {} dispatch {}: approved; the merge landed automatically and the task status is now `{status}`.",
                 dispatch.task_id, dispatch.id),
-            &occurrence, serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id, "task_status":status}));
+            &occurrence, serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id, "task_status":status,
+                "requested_by":dispatch.requester_agent_id, "executed_by":executor}));
         if let Err(error) = woke {
             tracing::warn!(task = %dispatch.task_id, %error, "automatic merge landed; supervisor wake not recorded");
         }
     }
-    approval_receipt(core, dispatch, detail)
+    approval_receipt(core, dispatch, &executor, detail)
 }
 
 /// A readable receipt without a prompt; a landed merge already woke the supervisor.
-fn approval_receipt(core: &CasCore, dispatch: &VerificationDispatch, detail: String) -> Result<String, McpError> {
+/// It names the review's requester and the supervisor that ran the merge.
+fn approval_receipt(core: &CasCore, dispatch: &VerificationDispatch, executor: &str, detail: String) -> Result<String, McpError> {
     let queue = crate::store::open_supervisor_queue_store(&core.cas_root).map_err(fail)?;
-    let notification = queue.notify_idempotent(&dispatch.owner_agent_id, "verification_approved",
-        &serde_json::json!({"task_id":dispatch.task_id,"dispatch_id":dispatch.id,"detail":detail}).to_string(),
+    let notification = queue.notify_idempotent(executor, "verification_approved",
+        &serde_json::json!({"task_id":dispatch.task_id,"dispatch_id":dispatch.id,"detail":detail,
+            "requested_by":dispatch.requester_agent_id,"executed_by":executor}).to_string(),
         cas_store::NotificationPriority::Normal, &format!("automatic-verifier-approved:{}", dispatch.id)).map_err(fail)?;
     let id = match notification {
         cas_store::NotifyIdempotentResult::Created(id)

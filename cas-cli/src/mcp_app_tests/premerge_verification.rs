@@ -1589,6 +1589,12 @@ fn batch_delivery(id: &str) -> BatchDelivery {
 }
 
 fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
+    approved_train_delivery_for(target, None)
+}
+
+/// `owner_session`: the supervisor registers in that factory session and owns
+/// the train, so train authority (G-113) applies to the merge.
+fn approved_train_delivery_for(target: &str, owner_session: Option<&str>) -> ApprovedTrainDelivery {
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -1605,7 +1611,8 @@ fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
     env.set("CAS_ROOT", &root);
     env.set("CAS_AGENT_ROLE", "supervisor");
     let core = CasCore::with_daemon(root.clone(), None, None);
-    let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    let mut owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+    owner.factory_session = owner_session.map(str::to_owned);
     core.open_agent_store().unwrap().register(&owner).unwrap();
     core.set_agent_id_for_testing(owner.id.clone());
     let mut task = Task::new("cas-f638".into(), "Approved delivery".into());
@@ -1616,6 +1623,7 @@ fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
     let mut epic = Task::new("cas-f638-epic".into(), "Train".into());
     epic.task_type = cas_types::TaskType::Epic;
     epic.branch = Some(target.into());
+    epic.epic_verification_owner = owner_session.map(|_| owner.id.clone());
     let tasks = core.open_task_store().unwrap();
     tasks.add(&epic).unwrap();
     tasks.add(&task).unwrap();
@@ -1833,6 +1841,55 @@ fn approved_default_branch_delivery_asks_the_crown_holder_cas_fc18() {
     assert_eq!(asked, [format!("merge-ready:{}:{}", task.id, dispatch.id)]);
     let rows = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap();
     assert!(!format!("{rows:?}").contains("G-177"), "the peer attempted the crown holder's merge: {rows:?}");
+}
+
+/// Dec 16, 11:33 AM ET (cas-89f0): a context respawn retired the train
+/// owner's row while its review ran. The approval merged as that retired row
+/// and G-113 refused it although the respawned supervisor was live; the
+/// operator merged by hand. Returns the live supervisor registered in
+/// `session` after the respawn.
+fn respawn_train_owner(root: &Path, session: &str) -> cas_types::Agent {
+    let agents = crate::store::open_agent_store(root).unwrap();
+    let owner = agents.get("owner").unwrap();
+    agents.shutdown_registration(&owner, Some("context respawn")).unwrap();
+    let mut live = cas_types::Agent::new_with_role("owner-respawned".into(), "supervisor".into(),
+        cas_types::AgentRole::Supervisor);
+    live.factory_session = Some(session.into());
+    live.machine_id = owner.machine_id.clone();
+    agents.register(&live).unwrap();
+    live
+}
+
+fn train_landed(repo: &Path, source: &str) -> bool {
+    Command::new("git").current_dir(repo).args(["merge-base", "--is-ancestor", source, "epic/train"])
+        .status().unwrap().success()
+}
+
+#[test]
+fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
+    let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
+        approved_train_delivery_for("epic/train", Some("train-factory"));
+    let successor = respawn_train_owner(&root, "train-factory");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+    assert!(train_landed(dir.path(), &source), "{detail}");
+    let receipt = crate::store::open_supervisor_queue_store(&root).unwrap()
+        .get_by_transition_key(&format!("automatic-verifier-approved:{}", dispatch.id)).unwrap().unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&receipt.payload).unwrap();
+    assert_eq!((receipt.supervisor_id.as_str(), &payload["requested_by"], &payload["executed_by"]),
+        (successor.id.as_str(), &serde_json::json!("owner"), &serde_json::json!(successor.id)), "{payload}");
+}
+
+#[test]
+fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
+    let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
+        approved_train_delivery_for("epic/train", Some("train-factory"));
+    // A live supervisor of another factory session never speaks for this one.
+    respawn_train_owner(&root, "other-factory");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+    assert!(crate::gates::codes_in(&detail).contains(&"G-113"), "{detail}");
+    assert!(!train_landed(dir.path(), &source), "{detail}");
 }
 
 #[test]

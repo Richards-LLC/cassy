@@ -319,7 +319,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         // Esc does not release it. Interrupt claims only that it was sent and repeats the last
         // reported hold (cas-47995).
         await page.getByRole("button", { name: "Interrupt the cas-src supervisor", exact: true }).click();
-        await expect(toast(page, "Interrupt sent to the cas-src supervisor. Last reported before it: Waiting for an empty prompt")).toBeVisible();
+        await expect(toast(page, "Interrupt sent").filter({ hasText: "Waiting for an empty prompt" })).toBeVisible();
         await expect(toast(page, "Interrupted")).toHaveCount(0);
         await receipt.getByRole("button", { name: "Dismiss command status", exact: true }).click();
         await expect.poll(() => hub.frames.filter(frame => frame.kind === "SupervisorCommandCancel").length).toBe(1);

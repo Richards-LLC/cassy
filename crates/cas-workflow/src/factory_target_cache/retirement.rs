@@ -209,13 +209,13 @@ pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
     retired
 }
 
-pub(super) fn released_slot_owner_is_terminal(cas_root: &Path, target: &Path) -> bool {
+pub(super) fn released_slot_owner_terminal(cas_root: &Path, target: &Path) -> Option<bool> {
     #[cfg(unix)]
     if let Some((worktree, task_id)) = super::owner::released_removed_slot(cas_root, target) {
-        return !abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true);
+        return Some(!abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true));
     }
     let _ = (cas_root, target);
-    false
+    None
 }
 
 fn retirement_artifacts(cas_root: &Path) -> io::Result<PathBuf> {

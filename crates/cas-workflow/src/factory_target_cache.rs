@@ -840,6 +840,11 @@ fn cleanup_selected_with_capacity(
             record.reason = "legacy lane guards changed before rename".into();
             continue;
         }
+        if retirement::released_slot_owner_terminal(cas_root, &record.path) == Some(false) {
+            record.disposition = CacheDisposition::Indeterminate;
+            record.reason = "retired build slot's recorded task is open or unknown".into();
+            continue;
+        }
         if let Some(path) = reclaim_unknown_target
             && let Err((disposition, reason)) = named::validate_opt_in(cas_root, record, path, policy, deadline) {
                 record.disposition = disposition;

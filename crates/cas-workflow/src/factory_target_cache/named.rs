@@ -168,7 +168,7 @@ pub(super) fn validate_opt_in(
     // No warm-cache override for live, unknown or unfinished ownership. A
     // removed worker follows the existing external provenance/registry gates.
     if !legacy::terminal_dead_owner(cas_root, &record.worktree)
-        && !retirement::released_slot_owner_is_terminal(cas_root, &record.path)
+        && retirement::released_slot_owner_terminal(cas_root, &record.path) != Some(true)
     {
         return Err((
             CacheDisposition::Indeterminate,

@@ -472,7 +472,27 @@ mod retirement {
     #[cfg(target_os = "linux")]
     #[test]
     fn gc_retires_then_reclaims_slot_assigned_to_deleted_checkout_cas_a0a4() {
-        let (_env, _temp, root, target, _, policy) = retired_abandoned_slot();
+        let (_env, _temp, root, target, mut task, policy) = retired_abandoned_slot();
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let output = target.join("debug/deps/libwarm.rmeta");
+        let record_path = root.join("worker-target-owners")
+            .join(format!("{}.json", owner::slot_key(&target).unwrap()));
+        let released = fs::read(&record_path).unwrap();
+
+        task.status = cas_types::TaskStatus::InProgress;
+        tasks.update(&task).unwrap();
+        admission_gc(&root, policy);
+        assert_eq!(fs::read(&output).unwrap(), b"regenerable", "a task reopened after retirement keeps the output");
+        task.status = cas_types::TaskStatus::Closed;
+        tasks.update(&task).unwrap();
+
+        let mut unknown: serde_json::Value = serde_json::from_slice(&released).unwrap();
+        unknown["task_id"] = "cas-unknown".into();
+        fs::write(&record_path, serde_json::to_vec(&unknown).unwrap()).unwrap();
+        admission_gc(&root, policy);
+        assert_eq!(fs::read(&output).unwrap(), b"regenerable", "a task unknown to the store keeps the output");
+        fs::write(&record_path, &released).unwrap();
+
         let report = admission_gc(&root, policy);
         assert!(!target.exists(), "abandoned output reclaimed: {:?}", report.caches);
         assert!(report.reclaimed_bytes >= b"regenerable".len() as u64);

@@ -1424,8 +1424,8 @@ fn hand_to_crown_holder(
     candidate: &Candidate,
 ) -> Option<Result<String, String>> {
     use crate::cloud::peer_mailbox::{PeerScope, PeerSend, attach_message_intent, enqueue_feedback};
-    let default = crate::worktree::GitOperations::new(candidate.repository.clone()).detect_default_branch();
-    if candidate.target_branch != default {
+    let git = crate::worktree::GitOperations::new(candidate.repository.clone());
+    if !crate::tools::core::workflow::worktree_ops::merge_target::lead_only_branch(&git, &candidate.target_branch) {
         return None;
     }
     let holder = crate::cloud::crown::other_holder(&core.cas_root, &dispatch.owner_agent_id)?;
@@ -1489,9 +1489,15 @@ pub async fn approved(
     .await;
     let landed = matches!(&result, Ok(result) if result.is_error != Some(true));
     let detail = match result {
-        Ok(result) if result.is_error != Some(true) => {
-            "Approved; the merge continued automatically.".to_string()
-        }
+        // cas-25ad: a crown taken from a holder that was not live says so.
+        Ok(result) if result.is_error != Some(true) => match result
+            .structured_content
+            .as_ref()
+            .and_then(|content| content["crown_takeover"].as_str())
+        {
+            Some(takeover) => format!("Approved; the merge continued automatically.\n{takeover}"),
+            None => "Approved; the merge continued automatically.".to_string(),
+        },
         Err(error) if error.message.contains("TRAIN MERGE ACTIVE") => {
             "Approved; the train queue continues this merge.".to_string()
         }

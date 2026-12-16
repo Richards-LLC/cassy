@@ -162,6 +162,13 @@ pub fn evaluate_supervision_liveness_with(
     }
 }
 
+/// The Commander card's supervisor test: an Active or Idle registry row that
+/// heartbeat within [`WORKER_STALE_SECS`], whatever its process. Anything that
+/// acts on a card's offer, such as Bestow, asks the same question (cas-25ad).
+pub fn supervisor_card_live(agent: &Agent) -> bool {
+    evaluate_supervision_liveness_with(agent, false, WORKER_STALE_SECS).is_live()
+}
+
 /// Production path.
 pub fn evaluate_supervision_liveness(agent: &Agent) -> SupervisionLiveness {
     evaluate_supervision_liveness_with(agent, agent_process_is_alive(agent), WORKER_STALE_SECS)

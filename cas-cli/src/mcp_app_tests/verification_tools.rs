@@ -215,6 +215,7 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         (vec![unrated_blocking], VerificationStatus::Approved, 0),
         (vec![correctness.clone(), signal(512), wording], VerificationStatus::Rejected, 1),
         (vec![correctness.clone(), undeclared_main(Some("correctness")), undeclared_main(None)], VerificationStatus::Rejected, 1),
+        (vec![undeclared_main(Some("correctness")), undeclared_main(None)], VerificationStatus::Approved, 0),
     ] {
         let (_dir, core, task, dispatch) = fixture(&mut env);
         let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
@@ -223,7 +224,7 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
         assert_eq!((verdict.status, verdict.blocking_count()), (expected, blocking));
         assert_eq!(verdict.issues.len(), issues.len());
-        assert!(verdict.issues.iter().filter(|issue| issue.impact.is_some())
+        assert!(verdict.issues.iter().filter(|issue| issue.impact.is_some() || verdict.is_rejected())
             .all(|issue| issue.is_blocking() == verdict.is_blocking_issue(issue)));
     }
 }

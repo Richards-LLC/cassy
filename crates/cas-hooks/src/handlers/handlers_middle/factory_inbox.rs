@@ -1300,7 +1300,11 @@ fn render_rows(
             }
             continue;
         }
-        let reply_hint = integration::commander_reply_framing(row).unwrap_or_default();
+        let mut reply_hint = integration::commander_reply_framing(row).unwrap_or_default();
+        if !reply_hint.is_empty() && let Some(lookup) = super::prompt_capture::meeting_lookup(&row.prompt) {
+            reply_hint.push_str(lookup);
+            reply_hint.push('\n');
+        }
         let mut frame = format!(
             "\n--- {label}from {} (message {}{}) ---\n{}\n{}",
             row.source,

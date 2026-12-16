@@ -42,6 +42,10 @@ pub struct SessionEnd {
     /// terminal input), processed or not, newest occurrence first (cas-1dbd).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directions: Vec<Value>,
+    /// cas-131a: the directions that ask for something, oldest first, each
+    /// with its time, whether the supervisor answered it and the next step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operator_asks: Vec<Value>,
 }
 
 impl SessionEnd {
@@ -202,6 +206,7 @@ fn snapshot(
         workers: Vec::new(),
         pending: Vec::new(),
         directions: Vec::new(),
+        operator_asks: Vec::new(),
     };
     if role == "supervisor" {
         handoff.workers = rows(
@@ -324,8 +329,46 @@ fn snapshot(
             "SELECT id,source,prompt,created_at FROM prompt_queue WHERE factory_session IS ?2 AND ((source LIKE 'commander:%' AND operator_verified=1 AND (target=?1 OR (target='supervisor' AND ?2 IS NOT NULL))) OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL)) ORDER BY julianday(created_at) DESC, id DESC",
             &[&name, &session],
         )?;
+        handoff.operator_asks = operator_asks(conn, &handoff.directions, &session)?;
     }
     Ok(Some((handoff, role, machine)))
+}
+
+/// cas-131a: an ask lost among 64 id-only directions across a restart. A
+/// direction of three or more words is an ask; a one- or two-word reply (go,
+/// yes, ship it) answers the supervisor and stays a direction. An answer is a
+/// supervisor reply, explicit or mirrored, whose `reply_to` names the ask.
+fn operator_asks(conn: &Connection, directions: &[Value], session: &Option<String>) -> Result<Vec<Value>> {
+    let answers = rows(
+        conn,
+        "prompt_queue",
+        "SELECT CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.reply_to') END AS ask, MIN(created_at) AS answered_at FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor' GROUP BY 1",
+        &[session],
+    )?;
+    let mut asks: Vec<Value> = Vec::new();
+    for direction in directions.iter().rev() {
+        let prompt = direction["prompt"].as_str().unwrap_or_default();
+        let Some(line) = prompt.lines().map(str::trim).find(|line| !line.is_empty()) else { continue };
+        if prompt.split_whitespace().count() < 3 {
+            continue;
+        }
+        let mut ask: String = line.chars().take(100).collect();
+        if ask.len() < line.len() {
+            ask.push('…');
+        }
+        // The operator repeating an ask keeps one row, at its newest time.
+        asks.retain(|earlier| earlier["ask"] != ask.as_str());
+        let answered_at = answers.iter().find(|row| row["ask"] == direction["id"]).map(|row| row["answered_at"].clone());
+        let (status, next_step) = match answered_at {
+            Some(_) => ("answered", "confirm it is done; finish it if not"),
+            None => ("unanswered", "answer it or do it now"),
+        };
+        asks.push(serde_json::json!({
+            "id": direction["id"], "ask": ask, "at": direction["created_at"],
+            "status": status, "answered_at": answered_at, "next_step": next_step,
+        }));
+    }
+    Ok(asks)
 }
 
 pub(super) fn end_reason(conn: &Connection, id: &str) -> Result<String> {

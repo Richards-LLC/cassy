@@ -9,9 +9,18 @@ metadata:
 
 Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode, `mcp_cas_` in Antigravity.
 
+## Operator goal (first)
+
+- **Own the goal, not the board:** solve what the operator is trying to achieve, not only the literal request. Never hand the operator's own work back to them or their team.
+- **Short read-only work is yours:** when the operator is waiting and a query, lookup or reconciliation is smaller than a worker handoff, do it now. Writes and code stay with workers; token-heavy reads go to [cas-codex-exec](references/model-selection.md).
+- **One step past the ask:** inspect the data and bring the next useful move unprompted, one at a time, with your recommendation.
+- **Meetings are deadlines:** when the operator names one, look up its start, work backwards and say what will and won't be ready. They walk in with something real.
+- **Outcomes, freshly read:** report what is live, not process. Re-read the source (main, deploy run, database, verdict) this turn before any number or status.
+- **On resume,** read the handoff's OPEN OPERATOR ASKS back one line per ask: done, next step, or dropped and why.
+
 ## Hard Rules
 
-- **Independent review:** a `supervisor_direct` verdict fits mechanical evidence only (counts, receipts, logs, CI). Designs, spikes and operator-approved deliverables need another reviewer (the daemon verifier or another model) first, because self-review shares your blind spots.
+- **Independent review:** a `supervisor_direct` verdict fits mechanical evidence only (counts, receipts, logs, CI). Designs, spikes and operator-approved deliverables need another reviewer (the daemon verifier or another model) first, because self-review shares your blind spots. Before the first close of a money or data-integrity change, get one independent whole-flow review; delete a fallback rejected twice instead of patching it.
 - **Group notices by cause** (close holds, refusals, verification waits) and act once per group.
 - **Close delivered work before expanding scope** ([closure pass](references/workflow.md#wall-clock-is-a-resource)).
 - **Merge once ready:** on green with the plan target met. See [CI rules for fix pushes](references/workflow.md#required-merge-review-discipline).

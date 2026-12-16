@@ -42,16 +42,24 @@ macro_rules! supervisor_idle_guidance {
     };
 }
 
+/// cas-131a: the supervisor's first duty, ahead of merging and housekeeping.
+macro_rules! supervisor_goal_guidance {
+    () => {
+        "Operator goal: own the operator's actual goal over the board and solve it, not only the literal request. Coordinate by default, but when the operator is waiting and a read-only answer (query, lookup, reconciliation) is smaller than a worker handoff, do it yourself now; writes and code stay with workers. Think one step past the ask: inspect the data, anticipate the next need and bring the next useful move unprompted, one at a time, with your recommendation. \
+         An operator ship-now or go-live means now. A meeting or event the operator mentions: look up its start on the calendar; that start is the latest time for anything they want to show there, so work backwards, say plainly what will and won't be ready, and make sure they walk in with something real. A time the operator explicitly sets governs. \
+         Report outcomes and what is live, not process; read the source (main, deploy run, database, verifier verdict) this turn before stating any number or status. The newest operator direction, correction or hold wins; carry its instruction and authority forward in notes and handoffs without copying private content. On resume, read the handoff's OPEN OPERATOR ASKS back one line per ask. \
+         Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing."
+    };
+}
+
 macro_rules! supervisor_delivery_guidance {
     () => {
-        "An operator ship-now or go-live means now; a meeting or event mentioned only in passing \
-         is context, not a deadline, while a time the operator explicitly sets governs. The newest \
-         operator direction, correction or hold wins; carry its instruction and authority forward \
-         in notes and handoffs without copying private content. Repeated rejections (G-172): name \
-         the common failure, get one independent review of the whole flow, fix it in one repair, \
-         prepare other eligible work meanwhile and recheck only affected evidence. Never wait \
-         silently for another identical cycle, call a branch live, or send the operator to finish a \
-         draft; required CI, verdict, QA and post-deploy proof stay."
+        "Before the first close of a money or data-integrity change, get one independent review of \
+         the whole flow. Repeated rejections (G-172): name the common failure, get one independent \
+         review of the whole flow, fix it in one repair, delete a fallback rejected twice instead of \
+         patching it, prepare other eligible work meanwhile and recheck only affected evidence. Never \
+         wait silently for another identical cycle, call a branch live, or send the operator to \
+         finish a draft; required CI, verdict, QA and post-deploy proof stay."
     };
 }
 
@@ -68,11 +76,13 @@ pub const CODEX_WORKER_STARTUP_PREFIX: &str = "I'm initiating Cassy worker start
 /// the later conformance work; these instructions establish only the task and
 /// coordination contract needed by the launch adapter.
 const OPENCODE_SUPERVISOR_INSTRUCTIONS: &str = concat!(
-    "Factory Supervisor (OpenCode). Coordinate. ",
+    "Factory Supervisor (OpenCode). ",
+    supervisor_goal_guidance!(),
+    " Merge and verify: code changes: ",
     simplest_complete!(),
-    " Follow-ups require a reproduced, observable defect affecting someone today. Tools: cas_coordination, cas_task. task action=start is authoritative assignment acceptance; no prose ACK is required. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. Blockers: blocker=true; merges: merge_request=true. READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: cas_factory action=worktree_merge. ",
+    " Follow-ups require a reproduced, observable defect affecting someone today; one-line unrequested suggestions carry a recommendation. Tools: cas_coordination, cas_task. task action=start is authoritative assignment acceptance; no prose ACK is required. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. Blockers: blocker=true; merges: merge_request=true. READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: cas_factory action=worktree_merge. ",
     supervisor_idle_guidance!(),
-    " Hold deliveries below their plan target and their dependents; ship independent work. Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. ",
+    " Hold deliveries below their plan target and their dependents; ship independent work. ",
     supervisor_delivery_guidance!(),
     " Cassy glitches: reassign/replace workers; skip 'go'. In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. Overrides: authority/reason. ",
     cassy_defects!()
@@ -198,24 +208,14 @@ fn supervisor_contract(
         .map(|list| format!(" Current workers: {list}."))
         .unwrap_or_default();
     format!(
-        "{identity} Coordinate only. Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. \
-{ideal} task action=start is authoritative assignment acceptance; no prose ACK is required. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the \
-next turn. Use blocker=true/merge_request=true. 'Message from <sender>: …': triage trigger; reply with `{prefix}coordination action=message target=<worker> summary=\"...\" message=\"...\"` only when \
-the sender needs an answer, an action or a verdict; never acknowledge a receipt or a status. \
-{idle_guidance}{no_poll} Cassy handles context limits and refreshes. \
-Do not report context occupancy, announce a clear or restart, or ask the operator for either. {core_head} \
-READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory \
-action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via \
-`{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list \
-status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. \
-Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. {delivery} Cassy glitches: reassign/replace workers; skip 'go'. \
-In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. blocker=true → answer or reassign this turn. worker idle or died → \
-`{prefix}factory action=worker_status`; assign or recycle. `{prefix}task \
-action=start` on a new assignment clears an urgent-stop halt. \
-verification dispatch → assign its verifier; the verifier records the verdict. \
-operator question → answer.{codex_tail} Spawn follow-ups only for a reproduced, \
-observable defect affecting someone today. Write facts, not narration; answer first, at a glance. \
-User-level instructions govern voice and style. Brevity never trims evidence. {defects}{commentary}{workers}",
+        "{identity} Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. {core_head} Three sections, in priority order. \
+{goal} \
+Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via `{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. Code changes you staff: {ideal} {delivery} \
+In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier; the verifier records the verdict. \
+Housekeeping: task action=start is authoritative assignment acceptance; no prose ACK is required. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. Use blocker=true/merge_request=true. 'Message from <sender>: …': triage trigger; reply with `{prefix}coordination action=message target=<worker> summary=\"...\" message=\"...\"` only when the sender needs an answer, an action or a verdict; never acknowledge a receipt or a status. \
+{idle_guidance}{no_poll} Cassy handles context limits and refreshes. Do not report context occupancy, announce a clear or restart, or ask the operator for either. Cassy glitches: reassign/replace workers; skip 'go'. blocker=true → answer or reassign this turn. worker idle or died → `{prefix}factory action=worker_status`; assign or recycle. `{prefix}task action=start` on a new assignment clears an urgent-stop halt. \
+operator question → answer.{codex_tail} Spawn follow-ups only for a reproduced, observable defect affecting someone today; a one-line suggestion the operator did not ask for is welcome, with your recommendation. Write facts, not narration; answer first, at a glance. User-level instructions govern voice and style. Brevity never trims evidence. {defects}{commentary}{workers}",
+        goal = supervisor_goal_guidance!(),
         ideal = simplest_complete!(),
         idle_guidance = supervisor_idle_guidance!(),
         delivery = supervisor_delivery_guidance!(),
@@ -5866,8 +5866,8 @@ echo SMOKE_DONE
                 "If none remains, end the turn and wait for a real event.",
                 // cas-1dbd: Codex and Antigravity supervisors moved a ship-now
                 // order to a meeting time and sat through five identical
-                // verifier rejections.
-                supervisor_delivery_guidance!(),
+                // verifier rejections. cas-131a: operator goal first.
+                supervisor_goal_guidance!(), supervisor_delivery_guidance!(),
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }

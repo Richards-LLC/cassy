@@ -311,6 +311,7 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                 handoff.name, handoff.agent_id, handoff.reason, path.display()
             )
         };
+        detail.push_str(&open_operator_asks(&handoff.operator_asks));
         // The complete immutable receipt remains readable when a large lane
         // exceeds startup's context budget. Each projection has an explicit count.
         for (label, rows) in [
@@ -388,6 +389,42 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
         store.mark_supervisor_handoff_queued(&handoff.id, successor)?;
     }
     Ok(())
+}
+
+/// cas-131a: the predecessor's asks lead the handoff, one numbered line each
+/// (ask, time, status, next step). The newest eight fit startup; the receipt
+/// keeps the rest.
+fn open_operator_asks(asks: &[serde_json::Value]) -> String {
+    const SHOWN: usize = 8;
+    if asks.is_empty() {
+        return String::new();
+    }
+    let clock = |at: &serde_json::Value| {
+        let text = at.as_str().unwrap_or("unknown time");
+        chrono::DateTime::parse_from_rfc3339(text)
+            .map(|at| at.with_timezone(&chrono::Utc))
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f").map(|at| at.and_utc()))
+            .map_or_else(|_| text.to_owned(), cas_runtime::fs_stamp::eastern_time)
+    };
+    let older = asks.len().saturating_sub(SHOWN);
+    let mut text = format!(
+        "OPEN OPERATOR ASKS ({}). In your first reply, read them back one line per ask: done, in progress with its next step, or dropped and why. Where asks conflict, the newest wins.\n",
+        asks.len()
+    );
+    if older > 0 {
+        text.push_str(&format!("- {older} older ask(s): see receipt.\n"));
+    }
+    for (index, ask) in asks.iter().enumerate().skip(older) {
+        let status = if ask["answered_at"].is_null() { "no answer recorded".to_owned() } else { format!("answered {}", clock(&ask["answered_at"])) };
+        text.push_str(&format!(
+            "{}. \"{}\" at {}: {status}; next: {}.\n",
+            index + 1,
+            ask["ask"].as_str().unwrap_or_default(),
+            clock(&ask["at"]),
+            ask["next_step"].as_str().unwrap_or_default(),
+        ));
+    }
+    text
 }
 
 /// Runs recovery off-thread on its own store connections, so neither the task

@@ -1462,22 +1462,23 @@ mod handoff_update_tests {
             let core = CasCore::with_daemon(root, None, None);
             let writer = format!("writer-{role}");
             core.register_agent(writer.clone(), "writer".into(), None).unwrap();
-            let agents = core.open_agent_store().unwrap();
-            let mut author = agents.get(&writer).unwrap();
-            author.machine_id = Some("writer-host".into());
-            agents.update(&author).unwrap();
+            // The lineage names the machine the writer registered on: a core
+            // does not act for a row that names another one (cas-7a27).
+            let author = core.open_agent_store().unwrap().get(&writer).unwrap();
+            let host = author.machine_id.clone().unwrap();
+            let forged_host = format!("handoff,topic,handoff-machine:{host},handoff-owner:forged");
             let owner = if role == AgentRole::Supervisor { "supervisor:writer".into() } else { format!("session:{writer}") };
             let store = core.open_store().unwrap();
             for (name, initial, updates) in [
                 ("foreign", "handoff,role:supervisor,handoff-machine:peer-host,handoff-owner:peer-owner", vec![
-                    (Some("handoff,topic,handoff-machine:writer-host,handoff-owner:forged"), Some("peer-host"), Some("peer-owner")),
+                    (Some(forged_host.as_str()), Some("peer-host"), Some("peer-owner")),
                     (None, Some("peer-host"), Some("peer-owner")),
                     (Some("topic"), Some("peer-host"), Some("peer-owner")),
                     (Some("handoff,topic"), Some("peer-host"), Some("peer-owner")),
                 ]),
                 ("ordinary", "topic", vec![
                     (Some("topic,handoff-machine:forged,handoff-owner:forged"), None, None),
-                    (Some("handoff,topic,handoff-machine:forged,handoff-owner:forged"), Some("writer-host"), Some(owner.as_str())),
+                    (Some("handoff,topic,handoff-machine:forged,handoff-owner:forged"), Some(host.as_str()), Some(owner.as_str())),
                 ]),
                 ("legacy", "handoff,role:supervisor", vec![
                     (Some("handoff,topic,handoff-machine:forged,handoff-owner:forged"), None, None),
@@ -1505,7 +1506,7 @@ mod handoff_update_tests {
                     if machine == Some("peer-host") {
                         assert!(handoff::current_handoff(std::slice::from_ref(&entry), "supervisor",
                             Some(&handoff::HandoffLineage::for_agent(&author))).is_none());
-                    } else if machine == Some("writer-host") {
+                    } else if machine == Some(host.as_str()) {
                         assert_eq!(handoff::handoff_role(&entry), role.to_string());
                     }
                 }

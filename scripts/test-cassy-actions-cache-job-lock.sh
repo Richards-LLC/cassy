@@ -23,10 +23,11 @@ cleanup() {
     fi
     [[ -z "$worker_pid" ]] || kill -TERM "$worker_pid" 2>/dev/null || true
     [[ -z "$inherited_pid" ]] || kill -TERM "$inherited_pid" 2>/dev/null || true
-    if [[ -s "$state_root/slot-1.pid" ]]; then
-        read -r remaining_pid _ <"$state_root/slot-1.pid"
+    for pid_file in "$state_root"/slot-*.pid; do
+        [[ -s "$pid_file" ]] || continue
+        read -r remaining_pid _ <"$pid_file"
         kill -TERM "$remaining_pid" 2>/dev/null || true
-    fi
+    done
     rm -rf "$fixture_root"
 }
 trap cleanup EXIT
@@ -115,8 +116,9 @@ while True:
 PYWORKER
 
 start_worker() {
+    local slot="${1:-1}" heavy_slots="${2:-2}"
     rm -f "$fixture_root/worker-ready" "$fixture_root/request" "$fixture_root/response"
-    env "${common_env[@]}" CASSY_ACTIONS_RUNNER_SLOT=1 \
+    env "${common_env[@]}" CASSY_ACTIONS_RUNNER_SLOT="$slot" CASSY_ACTIONS_HEAVY_SLOTS="$heavy_slots" \
         python3 "$fixture_root/worker.py" "$fixture_root" &
     worker_pid=$!
     for _ in $(seq 1 100); do
@@ -374,5 +376,26 @@ kill -TERM "$unrelated_pid"
 wait "$unrelated_pid" 2>/dev/null || true
 rm -f "$state_root/slot-1.pid"
 printf 'ok   completion never signals an unverified PID\n'
+
+# HEAVY_SLOTS=3: the third heavy slot owns its own lock lifecycle through the
+# deployed hooks, and the same slot is refused while only two slots are heavy.
+kill -TERM "$worker_pid"
+wait "$worker_pid" 2>/dev/null || true
+start_worker 3 2
+if run_started >/dev/null 2>&1; then
+    printf 'FAIL job lock accepted slot 3 with two heavy slots\n' >&2
+    exit 1
+fi
+test ! -e "$state_root/slot-3.pid"
+kill -TERM "$worker_pid"
+wait "$worker_pid" 2>/dev/null || true
+start_worker 3 3
+run_started >/dev/null
+holder_started=1
+test -s "$state_root/slot-3.pid"
+run_hook "$fixture_root/job-completed.sh" >/dev/null
+holder_started=0
+test ! -e "$state_root/slot-3.pid"
+printf 'ok   heavy slot 3 takes and releases the cache lock only when HEAVY_SLOTS=3\n'
 
 printf 'PASS runner cache job lock lifecycle integration\n'

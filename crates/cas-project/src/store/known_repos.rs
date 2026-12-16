@@ -507,33 +507,57 @@ pub fn bounded_registry_read<T: Send + 'static>(
     deadline: Instant,
     read: impl FnOnce(&Path) -> T + Send + 'static,
 ) -> Option<T> {
-    use std::sync::{Mutex, mpsc};
-    use std::thread::{Builder, JoinHandle};
+    use std::collections::BTreeMap;
+    use std::sync::{Condvar, Mutex, mpsc};
 
-    type ActiveRead = (PathBuf, Instant, JoinHandle<()>);
-    static READS: Mutex<Vec<ActiveRead>> = Mutex::new(Vec::new());
-    if privacy_protected(path) || Instant::now() >= deadline {
+    // Limit concurrent probes, but charge an expired, uncancellable read
+    // only to its own path. At most one reader can stall per registry path,
+    // even when many hub requests race to inspect the same mount.
+    static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
+    static FINISHED: Condvar = Condvar::new();
+    struct Slot(PathBuf);
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            if let Ok(mut reads) = READS.lock() {
+                reads.remove(&self.0);
+                FINISHED.notify_all();
+            }
+        }
+    }
+
+    if privacy_protected(path) {
         return None;
     }
-    let (tx, rx) = mpsc::channel();
-    {
+    let slot = {
         let mut reads = READS.lock().ok()?;
-        reads.retain(|(_, _, thread)| !thread.is_finished());
-        if reads.len() >= 16
-            || reads
-                .iter()
-                .any(|(key, until, _)| key == path && Instant::now() >= *until)
-        {
-            return None;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let Some(&until) = reads.get(path) else {
+                if reads.values().filter(|&&end| end > now).count() >= 16 {
+                    return None;
+                }
+                break;
+            };
+            if until <= now {
+                return None;
+            }
+            let wait = until.min(deadline).saturating_duration_since(now);
+            (reads, _) = FINISHED.wait_timeout(reads, wait).ok()?;
         }
-        let root = path.to_owned();
-        let thread = Builder::new()
-            .spawn(move || {
-                let _ = tx.send(read(&root));
-            })
-            .ok()?;
-        reads.push((path.to_owned(), deadline, thread));
-    }
+        reads.insert(path.to_owned(), deadline);
+        Slot(path.to_owned())
+    };
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let value = read(&slot.0);
+            drop(slot);
+            let _ = tx.send(value);
+        })
+        .ok()?;
     rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .ok()
 }
@@ -1056,20 +1080,28 @@ mod tests {
     #[test]
     fn a_stalled_registry_read_does_not_block_a_healthy_sibling() {
         let dir = tempfile::tempdir().unwrap();
-        let (release, blocked) = std::sync::mpsc::channel::<()>();
-        let stalled = dir.path().join("stalled");
-        let until = Instant::now() + Duration::from_millis(50);
-        let result = bounded_registry_read(&stalled, until, move |_| {
-            let _ = blocked.recv_timeout(Duration::from_secs(5));
-        });
-        assert_eq!(result, None);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        assert_eq!(bounded_registry_read(&stalled, deadline, |_| ()), None);
+        let mut releases = Vec::new();
+        // Fill the old global limit with distinct paths. None may consume
+        // a second reader on retry, or exclude an unrelated healthy path.
+        for n in 0..16 {
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let stalled = dir.path().join(format!("stalled-{n}"));
+            let until = Instant::now() + Duration::from_millis(20);
+            let result = bounded_registry_read(&stalled, until, move |_| {
+                let _ = blocked.recv_timeout(Duration::from_secs(10));
+            });
+            assert_eq!(result, None);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            assert_eq!(bounded_registry_read(&stalled, deadline, |_| ()), None);
+            releases.push(release);
+        }
         assert_eq!(
-            bounded_registry_read(dir.path(), deadline, Path::is_dir),
+            bounded_registry_read(dir.path(), Instant::now() + Duration::from_secs(2), Path::is_dir),
             Some(true)
         );
-        release.send(()).unwrap();
+        for release in releases {
+            release.send(()).unwrap();
+        }
     }
 
     #[test]

@@ -1563,7 +1563,7 @@ pub async fn write_proxy_health_cache(cas_root: &std::path::Path, engine: &cmcp_
 mod tests {
     #[test]
     fn serve_diagnostics_survive_a_disconnected_stderr_pipe() {
-        use crate::mcp::server::write_diagnostic;
+        use crate::logging::write_diagnostic;
         let mut bytes = Vec::new();
         write_diagnostic(&mut bytes, format_args!("backend {}", 42));
         assert_eq!(bytes, b"backend 42\n");

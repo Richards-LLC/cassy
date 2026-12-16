@@ -8,13 +8,14 @@
 //! repos were already in use.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use tracing::debug;
 
 use crate::store::KnownRepoStore;
 use crate::store::known_repos::{
-    KnownRepoState, classify_known_repo, host_cas_dir, open_host_known_repo_store,
+    KnownRepoState, bounded_registry_read, classify_known_repo, host_cas_dir, open_host_known_repo_store,
 };
 
 /// A repository discovered via the host registry.
@@ -28,21 +29,25 @@ pub struct DiscoveredRepo {
     pub touch_count: u64,
 }
 
-/// List every known repo, tagging each with a health flag (the root and its
-/// `.cas/` store both exist on disk). Callers can filter on `healthy` to skip
-/// repos that have been deleted, moved, or de-initialized.
+/// List the repos we could classify. A protected or timed-out path must
+/// neither reach the opportunistic sweep nor be marked missing for pruning.
 ///
 /// Returns repos in `last_touched_at DESC` order (most-recently-used first),
 /// which matches how `cas sweep-all` wants to process them.
 pub fn list_tracked_repos() -> Result<Vec<DiscoveredRepo>> {
     let store = open_host_known_repo_store()?;
     let records = store.list()?;
+    let deadline = Instant::now() + Duration::from_secs(1);
     Ok(records
         .into_iter()
-        .map(|r| DiscoveredRepo {
-            healthy: matches!(classify_known_repo(&r.path), KnownRepoState::Ready),
-            path: r.path,
-            touch_count: r.touch_count,
+        .filter_map(|r| {
+            let until = deadline.min(Instant::now() + Duration::from_millis(100));
+            let state = bounded_registry_read(&r.path, until, classify_known_repo)?;
+            Some(DiscoveredRepo {
+                healthy: state == KnownRepoState::Ready,
+                path: r.path,
+                touch_count: r.touch_count,
+            })
         })
         .collect())
 }
@@ -272,8 +277,13 @@ mod tests {
             store.upsert(&healthy).unwrap();
             store.upsert(&moved).unwrap();
 
+            let protected = home.join("Documents/old");
+            std::fs::create_dir_all(protected.join(".cas")).unwrap();
+            store.upsert(&protected).unwrap();
+
             let list = list_tracked_repos().unwrap();
-            assert_eq!(list.len(), 2);
+            assert_eq!(list.iter().any(|r| r.path == protected), !cfg!(target_os = "macos"));
+            assert_eq!(store.count().unwrap(), 3, "discovery must never prune a skipped row");
             let healthy_entry = list.iter().find(|r| r.path.ends_with("healthy")).unwrap();
             let moved_entry = list.iter().find(|r| r.path.ends_with("moved")).unwrap();
             assert!(healthy_entry.healthy);

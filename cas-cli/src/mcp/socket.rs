@@ -342,7 +342,7 @@ where
             Ok(lease) => {
                 deferral_logged = false;
                 config.owns_socket.store(true, Ordering::SeqCst);
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Daemon socket listening at {:?}",
                     socket_path(&config.cas_root)
                 );
@@ -364,7 +364,7 @@ where
                             .as_ref()
                             .and_then(ExeIdentity::staleness_reason)
                             .unwrap_or_else(|| "running binary is stale".to_string());
-                        eprintln!(
+                        serve_stderr!(
                             "[Cassy] STALE DAEMON BINARY: {why}. Released {:?} for {}s so a current-binary `cas serve` can take over.",
                             socket_path(&config.cas_root),
                             config.stale_handover_grace.as_secs()
@@ -375,7 +375,7 @@ where
             }
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                 if !deferral_logged {
-                    eprintln!(
+                    serve_stderr!(
                         "[Cassy] Daemon socket {:?} is owned by another process; standing by (retrying every {}s to take over if it exits)",
                         socket_path(&config.cas_root),
                         config.election_interval.as_secs().max(1)
@@ -385,7 +385,7 @@ where
                 sleep_until_shutdown(&config.shutdown, config.election_interval).await;
             }
             Err(e) => {
-                eprintln!("[Cassy] Warning: Could not create daemon socket: {e} (retrying)");
+                serve_stderr!("[Cassy] Warning: Could not create daemon socket: {e} (retrying)");
                 sleep_until_shutdown(&config.shutdown, config.election_interval).await;
             }
         }
@@ -416,7 +416,7 @@ where
                         tokio::spawn(async move { handler(stream).await });
                     }
                     Err(e) => {
-                        eprintln!("[Cassy] Socket accept error: {e}");
+                        serve_stderr!("[Cassy] Socket accept error: {e}");
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                 }
@@ -489,12 +489,12 @@ pub async fn read_event(stream: &mut UnixStream) -> Option<DaemonEvent> {
         Ok(_) => match serde_json::from_str::<DaemonEvent>(&line) {
             Ok(event) => Some(event),
             Err(e) => {
-                eprintln!("[Cassy] Invalid event from hook: {e}");
+                serve_stderr!("[Cassy] Invalid event from hook: {e}");
                 None
             }
         },
         Err(e) => {
-            eprintln!("[Cassy] Error reading from hook socket: {e}");
+            serve_stderr!("[Cassy] Error reading from hook socket: {e}");
             None
         }
     }

@@ -257,7 +257,7 @@ fn announce_root_override_once(env_root: &Path, start: &Path) {
             return;
         };
         if let Some(notice) = root_override_notice(env_root, &cwd_root) {
-            eprintln!("{notice}");
+            cas_runtime::logging::write_diagnostic(std::io::stderr(), format_args!("{notice}"));
         }
     });
 }

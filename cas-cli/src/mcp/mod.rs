@@ -42,6 +42,12 @@
 //! Use `cas_maintenance_status` to check daemon state and
 //! `cas_maintenance_run` to trigger immediate maintenance.
 
+macro_rules! serve_stderr {
+    ($($arg:tt)*) => {
+        $crate::logging::write_diagnostic(std::io::stderr(), format_args!($($arg)*))
+    };
+}
+
 pub(crate) mod daemon;
 mod daemon_hooks;
 mod host;

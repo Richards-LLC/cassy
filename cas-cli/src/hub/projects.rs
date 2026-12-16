@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use super::{DaemonLiveness, HubSession};
 use crate::config::Config;
 use crate::store::known_repos::{
-    bounded_registry_read, host_cas_dir, open_host_known_repo_store, registry_skip,
+    bounded_registry_read, host_cas_dir, open_host_known_repo_store, privacy_protected, registry_skip,
 };
 
 const LIST_BUDGET: Duration = Duration::from_secs(4);
@@ -285,20 +285,14 @@ pub fn configured_launch_roots() -> Result<Vec<BrowseRoot>> {
             return Ok(Vec::new());
         }
     };
-    let configured = config.hub.and_then(|hub| hub.launch_roots);
-    let paths = configured.unwrap_or_else(|| {
-        let default = home.join("Petrastella");
-        if default.is_dir() {
-            vec![default.to_string_lossy().into_owned()]
-        } else {
-            vec![]
-        }
-    });
+    let paths = config.hub.and_then(|hub| hub.launch_roots)
+        .unwrap_or_else(|| vec!["~/Petrastella".into()]);
     Ok(launch_roots_from_paths(&home, paths))
 }
 
 fn launch_roots_from_paths(home: &Path, paths: Vec<String>) -> Vec<BrowseRoot> {
     let mut roots = BTreeMap::new();
+    let deadline = Instant::now() + LIST_BUDGET;
     for raw in paths {
         let path = if raw == "~" {
             home.to_path_buf()
@@ -307,16 +301,13 @@ fn launch_roots_from_paths(home: &Path, paths: Vec<String>) -> Vec<BrowseRoot> {
         } else {
             PathBuf::from(raw)
         };
-        let path = match path.canonicalize() {
-            Ok(path) if path.is_dir() => path,
-            Ok(path) => {
-                tracing::warn!(path = %path.display(), "configured launch root is not a directory");
-                continue;
-            }
-            Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "configured launch root is unavailable");
-                continue;
-            }
+        let until = deadline.min(Instant::now() + ROW_BUDGET);
+        let Some(Some(path)) = bounded_registry_read(&path, until, |path| {
+            let canonical = path.canonicalize().ok()?;
+            (!privacy_protected(&canonical) && canonical.is_dir()).then_some(canonical)
+        }) else {
+            tracing::debug!(path = %path.display(), "launch root unavailable");
+            continue;
         };
         roots.entry(path.clone()).or_insert_with(|| BrowseRoot {
             id: stable_id("root", &path),
@@ -692,17 +683,28 @@ mod tests {
 
     #[test]
     fn missing_configured_root_is_skipped_and_known_projects_remain() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, main, _linked) = fixture();
+        let protected = env.home().join("Documents/old");
+        fs::create_dir_all(&protected).unwrap();
+        #[cfg(unix)]
+        {
+            // The default can also point into a protected tree via a symlink.
+            std::os::unix::fs::symlink(&protected, env.home().join("Petrastella")).unwrap();
+            assert_eq!(configured_launch_roots().unwrap().is_empty(), cfg!(target_os = "macos"));
+        }
         let missing = temp.path().join("MISSING");
         let roots = launch_roots_from_paths(
-            temp.path(),
+            env.home(),
             vec![
+                "~/Documents/old".into(),
                 missing.to_string_lossy().into_owned(),
                 temp.path().to_string_lossy().into_owned(),
             ],
         );
-        assert_eq!(roots.len(), 1);
-        assert_eq!(roots[0].path, temp.path());
+        assert_eq!(roots.iter().any(|root| root.path == protected), !cfg!(target_os = "macos"));
+        assert!(roots.iter().any(|root| root.path == temp.path()));
+        assert!(!roots.iter().any(|root| root.path == missing));
         let now = Utc::now();
         let projects = projects_from_rows(
             vec![KnownRepo {

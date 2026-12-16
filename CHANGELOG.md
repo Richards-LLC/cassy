@@ -7,6 +7,37 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.98.2] - 2026-12-16
+
+### Fixed — Commander delivery evidence
+
+- **Verified push trail** — Commander records a push only after park confirms the exact delivery branch and SHA on live origin, including when a parked delivery advances. Local-only deliveries and stale or rejected pushes stay unreported, and CI green requires confirmed source-SHA evidence for the current published delivery. Automatic retries retain the checked SHA so a later red result removes an earlier green mark even when a gate hold emitted no pending result. The macOS worker guidance distinguishes fast-row proof from Git authentication and documents the assigned-owner publication route.
+
+### Fixed — Commander
+
+- **Task references in replies** — Was: a task named in a reply rendered as a 44px answer pill, so a sentence grew to double height, the tag outweighed headings and Warning callouts, and in a table cell several capsules stacked with brackets and commas stranded on lines of their own. Now: it is a quiet inline tag on the text's baseline (tag radius, subtle edge and tint, 0.9em text, regular-weight status), brackets and commas wrap with it, and a one-word identifier in a table's first column no longer splits at its hyphen.
+- **Copy Markdown and Copy CSV under Jump to latest** — Was: scrolling up a little from the end of a conversation made the Jump to latest row appear and take its height from the thread, sliding a table's Copy Markdown / Copy CSV row out of view beneath it. Now: the thread keeps its bottom edge in view when that row appears, so the Copy row stays visible.
+
+### Fixed — Factory
+
+- **Supervisor GitHub and Node access** — Before: a Codex supervisor's `cas serve` reached GitHub without the token that its pane held. Merge admission then failed the canonical repository lookup even though `gh` worked in the shell. A supervisor launched without Node on its `PATH` could not regenerate hub-web output during a merge. Now: a Codex supervisor passes `GH_TOKEN` and `GITHUB_TOKEN` already present in its launch environment to `cas serve` by name only, together with the configured `cs.env_vars`. Workers never receive them. A supervisor missing Node or npm on its `PATH` gets the bin directory that nvm's `default` alias names. An unauthenticated daemon still needs an authorized launch environment; forwarding creates no credential.
+- **No false GitHub quota hold from an anonymous `gh`** — Before: GitHub's anonymous refusal (`API rate limit exceeded for <ip>`) on a GraphQL call was recorded as the core quota. It then held every REST call on the machine, including CI reads, until the anonymous reset. Now: the generic phrase on a GraphQL call counts against the GraphQL quota. A refusal while `gh` has no credential sets no hold and is not reported as the user's quota. It fails with `GitHub credential unavailable` and names `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login` as the fix.
+- **Frozen pnpm installs on macOS** — Sandboxed Claude workers can install dependencies that include `.idea` files. The setup command uses the checkout’s private scratch directory for pnpm’s stores and locks. Project settings and Git hooks stay protected.
+- **HTTP tests on macOS** — Label a task `local-server-test` before assigning it to a dedicated Claude worker. Fixtures can then listen on an ephemeral port. Specify a loopback address because the sandbox also permits wildcard listeners.
+- **Worker assignments during recycle and startup** — Recycling a worker during its first minute could report a boot failure while the replacement was starting. The daemon now retires the old boot check after a successful stop and keeps the ordered queue for the replacement. Brief SQLite contention gets one bounded retry when binding a queue or delivering the assignment brief.
+
+### Fixed — macOS builds
+
+- **Ghostty links with Xcode 27 selected** — Local builds use Xcode 26.3 and its macOS 26.2 SDK for Zig when installed. The build preserves caller toolchain choices and leaves the system Xcode selection unchanged.
+
+### Fixed — Hub
+
+- **Session launch after an in-place reinstall** — Was: replacing `~/.local/bin/cas` while the Linux hub ran, even with the same version, made every new session launch fail with "separate Cassy cgroup is inside the hub's own scope", because the hub passed its own `<path> (deleted)` image to `systemd-run`, read the resulting "No such file or directory" as an unavailable user manager, and fell back to a scope it could not use. Now: the hub launches the live install at the same path, only an unreachable systemd user bus falls back to a Cassy scope, and a `systemd-run` that cannot be started or refuses the unit for any other reason is reported with its own error, and `cas update` restarts a running hub whose binary was replaced even when the version did not change.
+
+### Fixed — Memory
+
+- **Recent memories stay recent** — Was: background maintenance (decay, access tracking, feedback, review and sync metadata) stamped every row it touched as just updated, so `memory recent` buried this week's memories under months-old ones, and a signed-in project printed each row's creation time while sorting by that newer time. Now: feedback, access, decay, tier and review bookkeeping keep a memory's place, while a real change (content, title, tags, type, importance, validity, sharing, scope or archive state) still moves it up. Every local change, including feedback, a review or a tier set with `memory set_tier`, still wins over an older copy pulled from Cloud, even after it has synced. `memory recent` orders by the actual time even when stored timestamps use different formats or time zones, prints the exact timestamp it sorted by, read together with the entry, and breaks ties by ID, including on projects that store memories as Markdown files. Every edit moves that time forward, even on a memory created by a machine whose clock runs ahead, so a merge holding an out-of-date revision is always refused. A merge that races an archive is refused, or is queued for sync as it was written, instead of failing after the write, and its queued sync never replaces feedback, an edit, an archive or a delete of the same memory that landed after it. On a project still storing memories as Markdown files, a merge is queued for sync again. Search indexing finishes a memory edited on a machine whose clock runs ahead, instead of retrying it every cycle ahead of other memories, and still picks up an edit made while it was indexing.
+
 ## [4.98.1] - 2026-12-15
 
 ### Fixed — Factory

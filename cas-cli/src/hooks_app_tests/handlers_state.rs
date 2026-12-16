@@ -107,25 +107,43 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         let typed = |turn, text, at| (queue.record_terminal_transcript_turn("old-session", "pane", turn, text, at).unwrap(), text);
         let hold = typed("2", "Hold the release until I confirm.", chrono::Utc::now());
         let stale = typed("1", "Go live with the old build.", before - chrono::Duration::minutes(1));
-        // cas-131a: two asks sharing a first line stay two, a two-word ask
-        // counts, and a bare acknowledgement does not.
-        let [orders, refunds, zaprite, thanks] = ["For the finance meeting:\nMatch the outstanding orders.",
-            "For the finance meeting:\nExport the refund list.", "Reconcile Zaprite", "thanks"]
+        // cas-131a: two asks sharing a first line stay two and a two-word ask
+        // counts.
+        let [orders, refunds, zaprite] = ["For the finance meeting:\nMatch the outstanding orders.",
+            "For the finance meeting:\nExport the refund list.", "Reconcile Zaprite"]
             .map(|text| typed(text, text, chrono::Utc::now()));
-        let directions = [thanks, zaprite, refunds, orders, hold, meeting, ship, (phone, "Go"), stale];
-        // cas-131a: the ending supervisor answered the ship-now in its pane;
-        // its receipt for the hold is not an answer.
+        // cas-131a: the ending supervisor answered the ship-now in its pane and
+        // the refunds with a schema-1 reply that has no kind; its receipt for
+        // the hold is not an answer.
         let now = chrono::Utc::now();
         let answer = serde_json::json!({"schema_version": 2, "reply_to": ship.0, "message": "Shipping.",
             "summary": "Shipping.", "device_id": "*", "kind": "answer"});
-        queue.mirror_supervisor_turn("old-session", "commander-mirror:old-session:ship", now, now,
-            &answer.to_string(), "Shipping.", "*", "answer").unwrap();
-        let receipt = serde_json::json!({"schema_version": 2, "reply_to": hold.0, "message": "Seen.",
-            "summary": "Seen.", "device_id": "*", "kind": "receipt"}).to_string();
-        queue.record_operator_turn(&cas_store::OperatorTurn { source: "supervisor", target: "operator",
-            prompt: &receipt, factory_session: Some("old-session"), metadata: cas_store::OperatorTurnMetadata {
-                summary: Some("Seen."), origin: Some(&cas_store::QueueOrigin::Daemon), kind: Some("receipt"),
-                acknowledge_prompt_id: Some(hold.0), ..Default::default() } }).unwrap();
+        let shipping = queue.mirror_supervisor_turn("old-session", "commander-mirror:old-session:ship", now, now,
+            &answer.to_string(), "Shipping.", "*", "answer").unwrap().unwrap();
+        for (ask, kind, message) in [(hold.0, Some("receipt"), "Seen."), (refunds.0, None, "Exported.")] {
+            let mut reply = serde_json::json!({"schema_version": 1, "reply_to": ask, "message": message,
+                "summary": message, "device_id": "*"});
+            if let Some(kind) = kind {
+                reply["schema_version"] = 2.into();
+                reply["kind"] = kind.into();
+            }
+            queue.record_operator_turn(&cas_store::OperatorTurn { source: "supervisor", target: "operator",
+                prompt: &reply.to_string(), factory_session: Some("old-session"), metadata: cas_store::OperatorTurnMetadata {
+                    summary: Some(message), origin: Some(&cas_store::QueueOrigin::Daemon), kind,
+                    acknowledge_prompt_id: Some(ask), ..Default::default() } }).unwrap();
+        }
+        // cas-131a: the operator's threaded "Thanks!" to that answer is a bare
+        // acknowledgement under its reply envelope, not an ask.
+        let attribution = crate::ui::factory::MessageAttribution { device_id: Some("phone-1".into()),
+            credential_id: Some("credential-1".into()), device_label: Some("Phone".into()),
+            operator_label: Some("fixture".into()), scopes: vec!["message:send".into()],
+            operator_verified: true, ..Default::default() };
+        let thanks = crate::ops::fleet::enqueue_commander_message(&root, "old-session", "ending", "Thanks!",
+            None, false, Some(shipping), &attribution).unwrap().id();
+        queue.mark_processed(thanks).unwrap();
+        let thanks_text = queue.queued_prompt(thanks).unwrap().unwrap().prompt;
+        assert!(thanks_text.starts_with("[CAS reply: "), "{thanks_text}");
+        let directions = [(thanks, thanks_text.as_str()), zaprite, refunds, orders, hold, meeting, ship, (phone, "Go"), stale];
         handle_session_end(&HookInput { session_id: ending.id.clone(),
             reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
         env.set("CAS_AGENT_ROLE", "supervisor");
@@ -151,6 +169,7 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         }).collect();
         assert!(asks[1].contains(": answered ") && asks[1].ends_with("next: confirm it is done; finish it if not."), "{handoff}");
         assert!(asks[3].ends_with(": no answer recorded; next: answer it or do it now."), "{handoff}");
+        assert!(asks[5].contains(": answered "), "{handoff}");
         let listed: Vec<_> = directions.iter().map(|(id, _)| {
             handoff.find(&format!("- #{id} at ")).unwrap_or_else(|| panic!("direction #{id} missing: {handoff}"))
         }).collect();
@@ -162,7 +181,7 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         assert_eq!(rows, directions, "{receipt}");
         let asks: Vec<_> = receipt["operator_asks"].as_array().unwrap().iter()
             .map(|ask| (ask["id"].as_i64().unwrap(), ask["status"].as_str().unwrap(), ask["at"].is_string())).collect();
-        assert_eq!(asks, open.map(|(id, _)| (id, if id == ship.0 { "answered" } else { "unanswered" }, true)));
+        assert_eq!(asks, open.map(|(id, _)| (id, if id == ship.0 || id == refunds.0 { "answered" } else { "unanswered" }, true)));
         for (id, body) in &carried {
             let row = queue.queued_prompt(*id).unwrap().unwrap();
             assert_eq!((row.target.as_str(), row.factory_session.as_deref()),

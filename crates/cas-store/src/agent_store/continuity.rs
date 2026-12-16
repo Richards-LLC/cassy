@@ -338,21 +338,31 @@ fn snapshot(
 /// direction of this session but a bare acknowledgement (ok, thanks, go) is an
 /// ask, keyed by its whole whitespace-collapsed text, so two asks sharing a
 /// first line stay two; the operator repeating an ask keeps one row, at its
-/// newest time. An answer is a supervisor answer or status reply in this
-/// session, explicit or mirrored, whose `reply_to` names the ask.
+/// newest time. A threaded Commander reply is classified by the text fleet.rs
+/// stores in `reply_text`, not its `[CAS reply: …]` envelope. An answer is a
+/// supervisor reply in this session, explicit or mirrored, whose `reply_to`
+/// names the ask and whose kind is answer or status; a schema-1 reply has no
+/// kind and decodes as an answer.
 fn operator_asks(conn: &Connection, directions: &[Value], session: &Option<String>) -> Result<Vec<Value>> {
     const ACKS: &[&str] = &["ok", "okay", "k", "yes", "yep", "yeah", "sure", "thanks", "thank you", "thx", "ty",
         "got it", "sounds good", "cool", "go", "go ahead", "no", "nope", "👍", "🙏", "✅", "👌"];
     let answers = rows(
         conn,
         "prompt_queue",
-        "SELECT CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.reply_to') END AS ask, MIN(created_at) AS answered_at FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor' AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.kind') END) IN ('answer','status') GROUP BY 1",
+        "SELECT CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.reply_to') END AS ask, MIN(created_at) AS answered_at FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor' AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.kind') END, 'answer') IN ('answer','status') GROUP BY 1",
+        &[session],
+    )?;
+    let replies = rows(
+        conn,
+        "prompt_queue",
+        "SELECT id, json_extract(attribution_json,'$.reply_text') AS text FROM prompt_queue WHERE factory_session IS ?1 AND source LIKE 'commander:%' AND CASE WHEN json_valid(attribution_json) THEN json_type(attribution_json,'$.reply_text') END = 'text'",
         &[session],
     )?;
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut asks: Vec<Value> = Vec::new();
     let candidates = directions.iter().rev().filter_map(|direction| {
-        let text = collapse(direction["prompt"].as_str().unwrap_or_default());
+        let reply = replies.iter().find(|row| row["id"] == direction["id"]).and_then(|row| row["text"].as_str());
+        let text = collapse(reply.or(direction["prompt"].as_str()).unwrap_or_default());
         let key = text.to_lowercase();
         if key.is_empty() || ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
             return None;

@@ -311,7 +311,20 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
         assert_eq!(receipt.stability.is_some(), known.is_some(), "{row}");
         if let Some(proof) = receipt.stability { assert_eq!(proof.consecutive_passes, 1, "{row}"); }
         assert_eq!(receipt.widened.is_some(), unknown.is_some(), "{row}");
-        if let Some(proof) = receipt.widened { assert_eq!(proof.scope, widened::Scope::Crate("fixture".into()), "{row}"); }
+        // cas-23114: a widened receipt proves the whole-crate command it ran;
+        // its requested selection is a label, never filter proof.
+        let passing = PassingTests::new(&root, &repo, &head);
+        let line = &passing.receipts()[0];
+        if let Some(proof) = receipt.widened {
+            assert_eq!(proof.scope, widened::Scope::Crate("fixture".into()), "{row}");
+            assert_eq!(proof.command, ["nextest", "run", "-p", selector, "--retries", "0"], "{row}");
+            assert!(line.contains(&format!("{selector} nextest run -p {selector} --retries 0 ")), "{row}: {line}");
+            assert!(line.contains(&format!("[requested: {} test(known)]", args[4..args.len() - 2].join(" "))), "{row}: {line}");
+            assert!(passing.filters().is_empty(), "{row}");
+        } else {
+            assert!(line.contains(&format!("{} test(known) 1", args[4..args.len() - 2].join(" "))), "{row}: {line}");
+            assert_eq!(passing.filters(), ["test(known)"], "{row}");
+        }
         let executed = std::fs::read_to_string(repo.join("target/executed")).unwrap();
         assert_eq!(executed.lines().filter(|name| *name == "known").count(), if known.is_some() { 1 } else { 0 }, "{row}");
         assert_eq!(executed.lines().filter(|name| name.ends_with("opaque")).count(), usize::from(unknown.is_some()), "{row}");
@@ -1964,8 +1977,9 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
     for target in ["--lib", "--tests"] {
         let args = vec!["-p".into(), "cas".into(), target.into()];
         execute_at(&root, &args, &repo, &fake).unwrap();
-        assert!(passing_receipt(&root, &repo, &head).is_some());
     }
+    let both = passing_receipt(&root, &repo, &head).unwrap();
+    assert!(both.contains("target=--lib") && both.contains("target=--tests"), "{both}");
     std::fs::write(&fake, "#!/bin/sh\nexit 12\n").unwrap();
     assert!(
         execute_at(&root, &args, &repo, &fake)
@@ -1973,7 +1987,9 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
             .to_string()
             .contains("check: FAIL")
     );
-    assert!(passing_receipt(&root, &repo, &head).is_none());
+    // A failed --tests retry voids only its own compile proof.
+    let lib = passing_receipt(&root, &repo, &head).unwrap();
+    assert!(lib.contains("target=--lib") && !lib.contains("target=--tests"), "{lib}");
     std::fs::write(repo.join("dirty.rs"), "// dirty").unwrap();
     let _ = execute_at(&root, &args, &repo, &fake)
             .unwrap_err()

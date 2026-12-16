@@ -121,7 +121,7 @@ pub fn execute(cas_root: &Path, args: &[String], cwd: &Path, test_env: &[String]
     }
     let _lane = lock_lane(cas_root, &repo, args)?;
     let _slot = worker_check::admit(&worker_check::queue_command(cas_root, args, None, test_env), || {
-        worker_check::admit_daemon_build(cas_root).map_err(|cause| {
+        worker_check::admit_checkout_build(cas_root, &repo).map_err(|cause| {
             worker_check::recorded_refusal(
                 cas_root,
                 &repo,
@@ -519,14 +519,14 @@ fn execute_selection(
         inactive: inactive.into_iter().collect(),
     };
     if let Some((scope, _, cause)) = widened {
-        worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs }, count as u64)?;
+        worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs, command: Vec::new() }, count as u64)?;
         println!("widened: PASS {head} {scope:?} {count} passed tests; passes=1");
     } else {
         worker_check::stability::record(cas_root, repo, head, proof.clone())?;
         for (spec, (config, count)) in covered {
             worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof {
                 runner: runner.into(), scope: worker_check::widened::Scope::File(spec.clone()),
-                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]),
+                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]), command: Vec::new(),
             }, count)?;
         }
     }

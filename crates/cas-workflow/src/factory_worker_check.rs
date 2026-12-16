@@ -213,12 +213,25 @@ impl TestReceipt {
         self.harness.as_ref().map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"))
     }
 
+    fn executed(&self) -> Option<&[String]> {
+        self.widened.as_ref().map(|proof| proof.command.as_slice()).filter(|command| !command.is_empty())
+    }
+
+    /// What this receipt ran (cas-23114): a widened run's whole-crate command,
+    /// else the requested Cargo target and filter.
+    fn selection(&self) -> String {
+        self.executed().map_or_else(|| format!("{} {}", self.target_arg(), self.filter), |command| command.join(" "))
+    }
+
     fn path_note(&self) -> String {
-        let mut note = self
+        let mut note = self.executed()
+            .map(|_| format!(" [requested: {} {}]", self.target_arg(), self.filter))
+            .unwrap_or_default();
+        note.push_str(&self
             .host_path_opt_out
             .as_ref()
             .map(|reason| format!(" [host PATH opt-out: {reason}]"))
-            .unwrap_or_default();
+            .unwrap_or_default());
         note.push_str(&workspace_note(self.workspace.as_deref()));
         if let Some(proof) = &self.supervisor_recorded {
             note.push_str(&format!(
@@ -820,11 +833,10 @@ pub fn record_supervisor_test(
     };
     let proof = record.test.as_ref().expect("test receipt");
     let receipt = format!(
-        "test: PASS {} {} {} {} {}{}",
+        "test: PASS {} {} {} {}{}",
         record.head,
         record.packages[0],
-        proof.target_arg(),
-        proof.filter,
+        proof.selection(),
         proof.count,
         proof.path_note()
     );
@@ -1546,7 +1558,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 if uncertain {
                     let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
                     widened::invalidate(&cas_root, &repo, &head, &scope)?;
-                    widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: "widened:unclassified-rust-input".into(), configs: Default::default() });
+                    widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: "widened:unclassified-rust-input".into(), configs: Default::default(), command: Vec::new() });
                 }
                 tests
             },
@@ -1557,7 +1569,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 eprintln!("Changed-test classification uncertain ({error:#}); widening to crate {} for one capped pass", test.package);
                 let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
                 widened::invalidate(&cas_root, &repo, &head, &scope)?;
-                widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: format!("widened:{error:#}"), configs: Default::default() });
+                widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: format!("widened:{error:#}"), configs: Default::default(), command: Vec::new() });
                 Vec::new()
             }
         }
@@ -1565,7 +1577,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     if crate_run && let Some(test) = &test {
         let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
         widened::invalidate(&cas_root, &repo, &head, &scope)?;
-        widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: widened::ZERO_SELECTION_REASON.into(), configs: Default::default() });
+        widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: widened::ZERO_SELECTION_REASON.into(), configs: Default::default(), command: Vec::new() });
         owned_tests.clear();
     }
     let slots = cas_root.join("worker-check-slots");
@@ -1605,7 +1617,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
         let admission = lock_file(&slots.join("admission.lock"))?;
         admission.lock_exclusive()?;
-        let snapshot = crate::factory_build_guard::inspect(&cas_root, &config, 1);
+        let snapshot = inspect_build(&cas_root, &config, &repo);
         let violations = snapshot.violations();
         if !violations.is_empty() {
             return Err(violation_refusal(&cas_root, &repo, &snapshot, &violations));
@@ -1756,6 +1768,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     if !owned_tests.is_empty() && widened_proof.is_none() {
         cargo_args.extend(["--retries".into(), "0".into()]);
     }
+    // cas-23114: a widened receipt proves the command that ran, not the request.
+    if let Some(proof) = widened_proof.as_mut() {
+        proof.command = cargo_args.clone();
+    }
     command
         .args(&cargo_args)
         .current_dir(&workspace)
@@ -1880,7 +1896,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             }
             let selected_log = selected_log.expect("targeted test log").keep()?.1;
             // cas-2517: a nonzero union count cannot hide a term that ran nothing.
-            let empty = if widened_proof.is_none() {
+            // cas-23114: a crate run widened for uncertain classification
+            // still executed every requested term; only a zero selection did not.
+            let empty = if !crate_run {
                 unmatched_filter_terms(&test.filter, &std::fs::read_to_string(&selected_log)?)
             } else { Vec::new() };
             if !empty.is_empty() {
@@ -1920,8 +1938,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     std::fs::write(&receipt, serde_json::to_vec(&record)?)?;
     if let Some(test) = record.test.as_ref() {
         println!(
-            "test: PASS {head} {} {} {} {}{}",
-            record.packages[0], test.target_arg(), test.filter, test.count, test.path_note()
+            "test: PASS {head} {} {} {}{}",
+            record.packages[0], test.selection(), test.count, test.path_note()
         );
     } else {
         println!("{}", record.check_note());

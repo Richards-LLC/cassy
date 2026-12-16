@@ -441,7 +441,7 @@ fn portable_receipts_preserve_relative_stability_and_widened_claims_cas_b674() {
         inactive: Vec::new(),
     }).unwrap();
     widened::record(&producer_root, &producer, &head, widened::Proof {
-        runner:"nextest".into(), scope:scope.clone(), reason:"unclassified input".into(), configs: Default::default(),
+        runner:"nextest".into(), scope:scope.clone(), reason:"unclassified input".into(), configs: Default::default(), command: Vec::new(),
     }, 1).unwrap();
     record_passing_test_with_log_for_tests(&producer_root, &producer, &head, "fixture", "test(owned)");
     let mut task = cas_types::Task::new("cas-portable".into(), "Portable proof".into());

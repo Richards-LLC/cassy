@@ -608,12 +608,19 @@ pub fn inspect_for_task(
     requested_workers: usize,
     task: Option<&cas_types::Task>,
 ) -> BuildGuardSnapshot {
-    inspect_task(cas_root, config, requested_workers, task, true)
+    inspect_task(cas_root, config, requested_workers, task, true, true)
 }
 
 /// Heartbeats observe admission without running destructive scratch reclaim.
 pub fn inspect_capacity(cas_root: &Path, config: &FactoryConfig) -> BuildGuardSnapshot {
-    inspect_task(cas_root, config, 1, None, false)
+    inspect_task(cas_root, config, 1, None, false, true)
+}
+
+/// One capped build's admission. A worker's build never takes the operator's
+/// CAS_FACTORY_BUILD_GUARD=off (cas-23114, cas-2965); spawns, routing and
+/// supervisor or operator builds keep it.
+pub fn inspect_build(cas_root: &Path, config: &FactoryConfig, worker: bool) -> BuildGuardSnapshot {
+    inspect_task(cas_root, config, 1, None, true, !worker)
 }
 
 // gate-audit[build_guard_disabled_override]: bypass G-135 The operator disables soft capacity admission; successful spawn/build producer emits the tag after admission.
@@ -625,11 +632,12 @@ fn inspect_task(
     requested_workers: usize,
     task: Option<&cas_types::Task>,
     reclaim: bool,
+    honor_override: bool,
 ) -> BuildGuardSnapshot {
     let cpu_count = std::thread::available_parallelism()
         .map(|parallelism| parallelism.get())
         .unwrap_or(1);
-    if build_guard_disabled_override() {
+    if honor_override && build_guard_disabled_override() {
         let mut snapshot = evaluate_for_task(
             cpu_count,
             None,

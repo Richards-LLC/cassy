@@ -471,7 +471,7 @@ fn playwright_helper_runs_through_its_importing_specs_gh2146() {
         Some(("playwright", vec![partial.into(), history.into(), summary.into(), pair.into()])));
     let command = widened::commands(Path::new("/cas"), &repo, &[helper.into()], &scopes, &Default::default());
     assert_eq!(command, [format!("cas factory worker-check --cas-root /cas -- playwright {helper}")]);
-    assert!(widened::valid(&widened::Proof { runner: "playwright".into(), scope: scopes[0].clone(), reason: String::new(), configs: Default::default() }));
+    assert!(widened::valid(&widened::Proof { runner: "playwright".into(), scope: scopes[0].clone(), reason: String::new(), configs: Default::default(), command: Vec::new() }));
 
     // Park's receipt matcher (receipt_scope.rs reads it): a helper is covered
     // only when every importing spec ran at the tip under the config that

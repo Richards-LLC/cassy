@@ -23,6 +23,10 @@ pub struct Proof {
     /// importing spec; a spec's own `File` proof names itself.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub configs: BTreeMap<String, String>,
+    /// The whole-crate Cargo arguments a widened Rust run executed
+    /// (cas-23114). The receipt's filter is then only the requested label.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
 }
 
 pub(super) fn valid(proof: &Proof) -> bool {

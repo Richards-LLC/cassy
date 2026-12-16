@@ -311,12 +311,17 @@ fn checked_exists(path: &Path) -> Result<bool> {
 
 fn children(path: &Path) -> Result<Vec<PathBuf>> {
     if !checked_exists(path)? { return Ok(Vec::new()); }
-    fs::read_dir(path)?.map(|entry| {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(path)? {
         let entry = entry?;
-        ensure!(!entry.file_type()?.is_symlink(), "symlinked retention path: {}", entry.path().display());
+        if entry.file_type()?.is_symlink() {
+            ensure!(path.ends_with("scratch"), "symlinked retention path: {}", entry.path().display());
+            continue;
+        }
         ensure!(!privacy_protected(&entry.path()), "privacy-protected retention path: {}", entry.path().display());
-        Ok(entry.path())
-    }).collect()
+        paths.push(entry.path());
+    }
+    Ok(paths)
 }
 
 fn git(path: &Path, args: &[&str], deadline: Instant) -> Result<String> {

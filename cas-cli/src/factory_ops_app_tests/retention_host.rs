@@ -101,12 +101,22 @@ fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
 
     fs::remove_dir_all(&gone).unwrap();
     let (first, second) = (expired("first"), expired("second"));
-    assert_eq!(reclaimable_by_size(&healthy, BUDGET).len(), 2, "the preview survives the missing store");
+    let reclaims = cfg!(target_os = "linux");
+    assert_eq!(reclaimable_by_size(&healthy, BUDGET).len(), if reclaims { 2 } else { 0 });
     let report = sweep(&healthy, true).unwrap();
     assert!(!report.incomplete && report.errors.is_empty(), "{report:?}");
     assert!(report.missing_stores.len() == 1 && report.missing_stores[0].ends_with("a-gone/.cas"), "{report:?}");
-    assert_eq!(report.reclaimed_bytes(), 2 * payload.len() as u64, "{report:?}");
-    assert!(!first.exists() && !second.exists());
+    if reclaims {
+        assert_eq!(report.reclaimed_bytes(), 2 * payload.len() as u64, "{report:?}");
+        assert!(!first.exists() && !second.exists());
+    } else {
+        assert_eq!(report.reclaimed_bytes(), 0);
+        for path in [&first, &second] {
+            assert!(report.rows.iter().any(|row| &row.path == path
+                && row.disposition == "retained: live or unverifiable native process"), "{report:?}");
+            assert_eq!(fs::read(path.join("inventory")).unwrap(), payload);
+        }
+    }
 
     #[cfg(unix)]
     {

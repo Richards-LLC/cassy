@@ -1356,13 +1356,21 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
         agent_role: Some("worker".into()),
         ..Default::default()
     };
-    // cas-b538: the worker hook refuses cargo instead of rewriting it into
-    // this runner; the runner itself stays for supervisors and JS checks.
+    // cas-b538, cas-23114: the worker hook refuses raw cargo (H-03) and
+    // admits the capped runner the worker test rule names.
     let decision = |request: &HookInput| {
         let output = crate::hooks::handlers::handle_pre_tool_use(request, Some(&root)).unwrap();
         serde_json::to_value(output).unwrap().pointer("/hookSpecificOutput/permissionDecision").and_then(|value| value.as_str()).map(str::to_string)
     };
     assert_eq!(decision(&request).as_deref(), Some("deny"));
+    for command in [
+        "cas factory worker-check --cas-root \"$CAS_ROOT\" -- -p cas --tests",
+        "cas factory worker-check --cas-root \"$CAS_ROOT\" -- nextest run -p cas --lib -E 'test(worker)'",
+    ] {
+        let mut runner = request.clone();
+        runner.tool_input = Some(serde_json::json!({"command": command}));
+        assert_ne!(decision(&runner).as_deref(), Some("deny"), "{command}");
+    }
     let head = fixture_head(&repo);
     assert_eq!(clean_head(&repo).unwrap(), head);
     let fake = dir.path().join("fake-cargo");

@@ -86,8 +86,8 @@ impl std::fmt::Display for CapacityRefusal {
 }
 impl std::error::Error for CapacityRefusal {}
 
-/// The exact backgrounded form of this capped command, which the worker
-/// guard routes to a detached, queued run.
+/// The exact backgrounded form of this capped command: a detached, queued
+/// run of this runner. Raw cargo is refused for workers (H-03, cas-23114).
 pub(super) fn queue_command(cas_root: &Path, args: &[String]) -> String {
     let quote = |arg: &String| if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_@.+/=:,-".contains(&byte)) {
         arg.clone()
@@ -95,15 +95,8 @@ pub(super) fn queue_command(cas_root: &Path, args: &[String]) -> String {
         format!("'{}'", arg.replace('\'', "'\"'\"'"))
     };
     let words = args.iter().map(quote).collect::<Vec<_>>().join(" ");
-    if javascript::allowed_args(args) {
-        // Only Cargo shapes are rewritten by the guard; name the detached runner.
-        format!("cas factory worker-check --cas-root {} --detach -- {words} > target/worker-tests.log 2>&1",
-            quote(&cas_root.display().to_string()))
-    } else if args.first().is_some_and(|arg| arg == "nextest") {
-        format!("cargo {words} > target/worker-tests.log 2>&1 &")
-    } else {
-        format!("cargo check {words} > target/worker-check.log 2>&1 &")
-    }
+    format!("mkdir -p target && cas factory worker-check --cas-root {} --detach -- {words} > target/worker-check.log 2>&1",
+        quote(&cas_root.display().to_string()))
 }
 
 pub(super) fn recorded_refusal(root: &Path, repo: &Path, cause: &str, kind: crate::factory_capacity_wait::CapacityKind) -> anyhow::Error {

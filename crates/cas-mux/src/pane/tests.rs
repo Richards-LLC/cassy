@@ -802,6 +802,17 @@ mod cases {
                 send(b"\x15");
             }
         }
+
+        // A raw lone Esc is the Esc key, which the attached client already waited
+        // out: it clears the draft, and OK typed right after it is a new draft.
+        send(b"hi");
+        pane.observe_raw_client_input(b"\x1b");
+        assert!(!pane.is_composer_dirty(), "the Esc key clears the draft");
+        send(b"O");
+        send(b"K");
+        assert!(pane.is_composer_dirty(), "OK typed after it is a draft");
+        send(b"\x7f\x7f");
+        assert!(!pane.is_composer_dirty(), "of known length, not the rest of an SS3 key");
     }
 
     /// Regression (cas-ebc1 final review): the OSC 8 feed-time gate must detect

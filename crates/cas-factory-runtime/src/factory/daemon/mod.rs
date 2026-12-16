@@ -72,6 +72,8 @@ struct ClientConnection {
     client_rows: u16,
     /// A framed Ctrl-Q detach permits this session to continue headless.
     detaching: bool,
+    /// When the bytes waiting in `input_buf` for the rest of their key or frame arrived.
+    held_since: Option<Instant>,
 }
 
 /// A connected GUI client (cas-desktop) using length-prefixed JSON protocol

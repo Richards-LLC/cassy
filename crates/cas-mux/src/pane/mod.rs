@@ -204,7 +204,8 @@ fn keyboard_protocol_key(params: &[u8], last: u8) -> Option<u8> {
 
 impl ComposerParser {
     /// Feed one attached-client chunk to a composer holding `draft` characters. Returns the draft
-    /// after it and whether an Enter outside a paste submitted it.
+    /// after it and whether an Enter outside a paste submitted it. A `whole` chunk ends no earlier
+    /// than a key does, so an Esc that ends it is the Esc key.
     ///
     /// cas-062b: the draft is a character count while the cursor is known to
     /// sit at its end, so typing and then erasing it with Backspace leaves a
@@ -212,7 +213,7 @@ impl ComposerParser {
     /// text (navigation within a draft, meta keys, editing controls, Tab,
     /// paste) makes the length unknown, which stays dirty until a submit or
     /// explicit clear, as before.
-    fn feed(&mut self, mut draft: usize, data: &[u8]) -> (usize, bool) {
+    fn feed(&mut self, mut draft: usize, data: &[u8], whole: bool) -> (usize, bool) {
         use ComposerEscapeState as State;
         let mut submit = false;
         if self.state == State::SplitEscape {
@@ -375,6 +376,10 @@ impl ComposerParser {
         }
 
         match self.state {
+            State::Escape if whole => {
+                draft = 0;
+                self.state = State::Normal;
+            }
             // A chunk-final Esc is the Esc key until the next chunk shows it began a split sequence.
             State::Escape => {
                 self.before = draft;
@@ -1905,7 +1910,7 @@ impl Pane {
         self.input_seq
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let marks_submit = match kind {
-            UserInputKind::KeyStream => self.observe_key_stream_composer_input(data),
+            UserInputKind::KeyStream => self.observe_key_stream_composer_input(data, false),
             UserInputKind::StructuredPaste => {
                 let pasted = data
                     .strip_prefix(crate::input_stream::PASTE_START)
@@ -1998,7 +2003,7 @@ impl Pane {
     /// Track the final composer state after one attached-client keystream
     /// chunk. The same streaming paste tracker that recognizes true submits
     /// also keeps embedded paste newlines from looking like Enter.
-    fn observe_key_stream_composer_input(&self, data: &[u8]) -> bool {
+    fn observe_key_stream_composer_input(&self, data: &[u8], whole: bool) -> bool {
         let mut parser = match self.composer.lock() {
             Ok(parser) => parser,
             Err(poisoned) => poisoned.into_inner(),
@@ -2008,7 +2013,7 @@ impl Pane {
         } else {
             0
         };
-        let (draft, marks_submit) = parser.feed(draft, data);
+        let (draft, marks_submit) = parser.feed(draft, data, whole);
         if draft == 0 {
             self.clear_composer_dirty();
         } else {
@@ -2021,13 +2026,13 @@ impl Pane {
     }
 
     /// Observe a raw write from an attached client: a whole key, a mouse or
-    /// scroll report, or a lone Esc. It counts exactly as the same bytes typed
+    /// scroll report, or an Esc key. It counts exactly as the same bytes typed
     /// do, so a focus report keeps a draft's length and an encoded yank makes
-    /// one (cas-1837).
+    /// one, but a lone Esc is already the Esc key (cas-1837).
     pub(crate) fn observe_raw_client_input(&self, data: &[u8]) {
         self.input_seq
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        if self.observe_key_stream_composer_input(data) {
+        if self.observe_key_stream_composer_input(data, true) {
             self.mark_turn_in_flight();
         }
     }

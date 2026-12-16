@@ -76,6 +76,7 @@ impl FactoryDaemon {
                             client_cols: self.cols,
                             client_rows: self.rows,
                             detaching: false,
+                            held_since: None,
                         },
                     );
                     any_new = true;
@@ -93,13 +94,17 @@ impl FactoryDaemon {
 
     /// Process input from all connected clients
     pub(super) async fn process_client_input(&mut self) -> anyhow::Result<bool> {
+        self.process_client_input_at(Instant::now()).await
+    }
+
+    /// [`Self::process_client_input`] for a pass that runs at `now`.
+    pub(super) async fn process_client_input_at(&mut self, now: Instant) -> anyhow::Result<bool> {
         let client_ids: Vec<usize> = self.clients.keys().copied().collect();
         let mut disconnected = Vec::new();
         let mut all_input: Vec<(usize, Vec<u8>)> = Vec::new();
         let mut resize_event: Option<(u16, u16)> = None;
         let mut recover_supervisor = false;
         let mut had_activity = false;
-        let now = Instant::now();
 
         // Read from all clients
         for client_id in client_ids {
@@ -138,7 +143,15 @@ impl FactoryDaemon {
                 }
 
                 // Parse input buffer for control sequences
-                let (input_data, events) = Self::parse_client_input(&mut client.input_buf, !read_any);
+                let waited = client.held_since.is_some_and(|since| now.duration_since(since) >= LONE_ESC_WAIT);
+                let (input_data, events) = Self::parse_client_input(&mut client.input_buf, !read_any && waited);
+                client.held_since = if client.input_buf.is_empty() {
+                    None
+                } else if read_any {
+                    Some(now)
+                } else {
+                    client.held_since.or(Some(now))
+                };
                 if events.iter().any(|event| matches!(event, ControlEvent::Detach)) {
                     client.detaching = true;
                 }
@@ -391,8 +404,7 @@ impl FactoryDaemon {
     }
 
     /// Parse client input, extracting control sequences. A control frame waits in `buf` for its
-    /// BEL, and an unfinished key for the next read; `flush` (a pass that read nothing) delivers
-    /// the key as it is (cas-1837).
+    /// BEL, and an unfinished key for the next read; `flush` delivers the key as it is (cas-1837).
     pub(super) fn parse_client_input(buf: &mut Vec<u8>, flush: bool) -> (Vec<u8>, Vec<ControlEvent>) {
         let mut input_data = Vec::new();
         let mut events = Vec::new();
@@ -897,7 +909,11 @@ impl FactoryDaemon {
                 } else if !is_standalone_esc {
                     // Part of unknown escape sequence - forward to focused pane if applicable
                     if self.app.focused_accepts_input() {
-                        let _ = self.app.mux.send_input(&[byte]).await;
+                        let _ = self
+                            .app
+                            .mux
+                            .deliver_user_input(&[byte], cas_mux::UserInputKind::KeyStream)
+                            .await;
                     }
                     i += 1;
                     continue;
@@ -1109,6 +1125,10 @@ impl FactoryDaemon {
         })
     }
 }
+
+/// How long a lone Esc, or a key cut off by a read, waits for the rest of a split key or factory
+/// frame before it is delivered as it is (cas-1837).
+pub(super) const LONE_ESC_WAIT: Duration = Duration::from_millis(25);
 
 /// The length of the complete CSI key (`ESC [`, parameter and intermediate bytes, one final byte)
 /// or SS3 key (`ESC O` and one byte) that `input` starts with.

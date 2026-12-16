@@ -1525,6 +1525,23 @@ mod role_registration_tests {
             child.wait().unwrap();
             assert!(refused, "old core acted for a live successor: {status}");
 
+            // cas-df56: a native child's first tool call started a second
+            // transport of this harness, which re-registered the session.
+            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let mut sibling = repaired.clone();
+            sibling.pid = Some(child.id());
+            crate::daemon::stamp_pid_fingerprint(&mut sibling, child.id());
+            agents.update(&sibling).unwrap();
+            let kept = core.get_agent_id().is_ok() && core.registration().is_some();
+            // SessionEnd recorded, its row cleanup failed: the pinned sibling ends too.
+            cas_store::SqliteAgentStore::open(&root).unwrap()
+                .record_session_end(&id, Some("exit")).unwrap();
+            let ended_refused = core.get_agent_id().is_err() && core.current_registration(&id).is_none();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(kept, "a sibling transport ended the live supervisor: {status}");
+            assert!(ended_refused, "old core acted for an ended sibling row: {status}");
+
             // A successor that took a new epoch and died is not revived.
             let mut ended = agents.get(&id).unwrap();
             ended.registered_at += chrono::Duration::seconds(1);
@@ -1542,23 +1559,6 @@ mod role_registration_tests {
             fresh.bind_agent_identity(id.clone(), AgentIdentitySource::ServerInternal).unwrap();
             assert!(fresh.get_agent_id().is_err(), "repaired another machine's row: {status}");
             assert_eq!(agents.get(&id).unwrap().pid, Some(i32::MAX as u32));
-
-            // cas-df56: a native child's first tool call started a second
-            // transport of this harness, which re-registered the session.
-            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-            let mut sibling = repaired.clone();
-            sibling.pid = Some(child.id());
-            crate::daemon::stamp_pid_fingerprint(&mut sibling, child.id());
-            agents.update(&sibling).unwrap();
-            let kept = core.get_agent_id().is_ok() && core.registration().is_some();
-            // SessionEnd recorded, its row cleanup failed: the pinned sibling ends too.
-            cas_store::SqliteAgentStore::open(&root).unwrap()
-                .record_session_end(&id, Some("exit")).unwrap();
-            let ended_refused = core.get_agent_id().is_err() && core.current_registration(&id).is_none();
-            child.kill().unwrap();
-            child.wait().unwrap();
-            assert!(kept, "a sibling transport ended the live supervisor: {status}");
-            assert!(ended_refused, "old core acted for an ended sibling row: {status}");
         }
     }
 

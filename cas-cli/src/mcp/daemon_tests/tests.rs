@@ -16,7 +16,6 @@ use crate::test_env_guard::TestEnvGuard;
 async fn watcher_and_socket_tolerate_disconnected_stderr() {
     use tokio::io::AsyncWriteExt;
 
-    // Exercise stderr itself in a child without redirecting sibling tests.
     const CHILD: &str = "CAS_TEST_CLOSED_MCP_STDERR";
     const TEST: &str = "mcp::daemon::tests::watcher_and_socket_tolerate_disconnected_stderr";
     if std::env::var_os(CHILD).is_none() {

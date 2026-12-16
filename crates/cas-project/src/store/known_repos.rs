@@ -508,8 +508,6 @@ pub fn privacy_protected(path: &Path) -> bool {
         })
     };
 
-    // Resolve '..' after expanding the previous link, as the kernel does.
-    // Restart from the root for both absolute and relative link targets.
     'links: for _ in 0..=32 {
         if protected(&pending) {
             return true;
@@ -558,8 +556,6 @@ pub fn bounded_registry_read<T: Send + 'static>(
     use std::collections::BTreeMap;
     use std::sync::{Condvar, Mutex, mpsc};
 
-    // Only in-budget reads compete for concurrency. A timed-out mount
-    // cannot take a second slot or exclude a different, responsive path.
     const MAX_ACTIVE: usize = 16;
     static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
     static FINISHED: Condvar = Condvar::new();
@@ -662,7 +658,6 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     let scratch = host_scratch_roots(&rows);
     let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
     let (stale, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
-        // Never prune a row if its privacy check did not finish.
         let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
         scratch.iter().any(|base| row.path.starts_with(base))
             && (!cfg!(target_os = "macos")
@@ -715,7 +710,6 @@ pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
             }
         }
     }
-    // Resolve each configured root once, never once per registered row.
     for i in 0..roots.len() {
         let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
         if let Some(canonical) = bounded_registry_read(&roots[i], until, canonical_path)
@@ -1150,7 +1144,6 @@ mod tests {
             let store = open_host_known_repo_store().unwrap();
             let project = registration_fixture();
             let target = project.path().canonicalize().unwrap();
-            // Reading any sibling here would classify the real project as scratch.
             for folder in ["Documents", "Desktop", "Downloads"] {
                 let sibling = home.join(folder).join("old");
                 std::fs::create_dir_all(sibling.join(".cas")).unwrap();
@@ -1165,9 +1158,6 @@ mod tests {
             {
                 use std::os::unix::fs::symlink;
 
-                // Upsert canonicalizes, so model a directory replaced by a
-                // relative symlink after registration. Also cover a link at
-                // the final config filename below an ordinary store.
                 let alias = home.join("work/alias");
                 let repo = home.join("work/repo");
                 std::fs::create_dir_all(repo.join(".cas")).unwrap();

@@ -108,6 +108,22 @@ fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
     assert_eq!(report.reclaimed_bytes(), 2 * payload.len() as u64, "{report:?}");
     assert!(!first.exists() && !second.exists());
 
+    #[cfg(unix)]
+    {
+        let protected = env.home().join("Documents/old");
+        fs::create_dir_all(&protected).unwrap();
+        let root = broken_root.join("worktrees");
+        if root.exists() { fs::remove_dir(&root).unwrap(); }
+        for link in [root.clone(), root.join("worker")] {
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&protected, &link).unwrap();
+            let report = crate::artifacts::retention::host::preview(&healthy, Instant::now() + BUDGET).unwrap();
+            assert!(report.incomplete && report.errors.iter().any(|e| e.contains(link.to_str().unwrap())), "{report:?}");
+            assert_eq!(report.reclaimed_bytes(), 0);
+            fs::remove_file(link).unwrap();
+        }
+    }
+
     // Negative control: a store that exists but cannot be read may cite
     // evidence, so it still fails the pass and nothing is deleted.
     fs::remove_file(broken_root.join("cas.db")).unwrap();

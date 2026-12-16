@@ -926,8 +926,6 @@ mod tests {
             // One note across repeated user/project loads and passive refreshes;
             // no dependency on the note's human-readable wording.
             assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
-            // A fresh process resets the once-only warning. Simulate the
-            // client disconnecting before the first proxy config load.
             #[cfg(unix)]
             {
                 let (reader, writer) = std::io::pipe().unwrap();

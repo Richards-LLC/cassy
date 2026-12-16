@@ -639,12 +639,22 @@ impl FactoryApp {
         .filter(|state| {
             use crate::factory::director::SupervisorActionableState;
             match state {
-                SupervisorActionableState::IdleFactoryReadyWork { .. } => !session_progress.peer_holds_crown,
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
                 }
                 _ => true,
             }
+        })
+        // cas-2f10: beside a crown holder, idle ready work still wakes this
+        // supervisor, sent to the holder for a share.
+        .map(|state| match state {
+            crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork { tasks, .. } => {
+                crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork {
+                    tasks,
+                    crown_holder: session_progress.crown_peer.clone(),
+                }
+            }
+            other => other,
         })
     }
 
@@ -787,6 +797,7 @@ pub(super) fn unfiltered_snapshot_from(data: &DirectorData) -> DirectorData {
 }
 
 /// The pane observed by a snapshot, never a name to resolve after a relaunch.
+/// A retirement names only its launch's session, with no process group.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhantomWorkerTarget {

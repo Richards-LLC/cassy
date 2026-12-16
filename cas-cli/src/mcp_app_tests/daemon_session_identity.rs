@@ -169,6 +169,82 @@ async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3() {
+    use crate::agent_id::harness_pid_for_hook_parent;
+    use crate::bounded_process::Command;
+    use crate::mcp::daemon::{ensure_factory_process_owner, stamp_harness_parent_fingerprint};
+    use std::io::BufRead;
+    use std::process::Stdio;
+
+    struct Live(std::process::Child);
+    impl Drop for Live {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.wait();
+        }
+    }
+    let mut env = TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", bin.join("agy")).unwrap();
+    let agy = || {
+        let mut child = Command::new(bin.join("agy"))
+            .args(["-c", "/bin/sh -c 'echo $$; read a'; read b"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut wrapper = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut wrapper)
+            .unwrap();
+        (Live(child), wrapper.trim().parse::<u32>().unwrap())
+    };
+    let mcp_backend = || {
+        Live(Command::new("sh").args(["-c", "read line"]).stdin(Stdio::piped()).spawn().unwrap())
+    };
+    let project = env.home().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let root = init_cas_dir(&project).unwrap();
+    env.set("CAS_FACTORY_SESSION", "factory-agy");
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    let (agy_owner, wrapper) = agy();
+    let harness = agy_owner.0.id();
+    let hook_pid = harness_pid_for_hook_parent(wrapper);
+    assert_eq!(hook_pid, harness, "a hook under agy's sh wrapper belongs to agy");
+
+    let (mut row, _) = register_session_start_agent(
+        &root, agents.as_ref(), "agy-supervisor", Some("kind-heron-37"), Some("supervisor"),
+        hook_pid, None,
+    )
+    .unwrap();
+    let backend = mcp_backend();
+    ensure_factory_process_owner(agents.as_ref(), &row.id, Some(backend.0.id()), Some(harness))
+        .expect("agy's own MCP owns the row its SessionStart registered");
+
+    row.pid = Some(backend.0.id());
+    stamp_pid_fingerprint(&mut row, backend.0.id());
+    row.ppid = Some(harness);
+    stamp_harness_parent_fingerprint(&mut row, harness);
+    agents.register(&row).unwrap();
+    ensure_factory_process_owner(agents.as_ref(), &row.id, Some(hook_pid), None)
+        .expect("agy's own hook owns the row its MCP registered");
+
+    let (nested, nested_wrapper) = agy();
+    let nested_backend = mcp_backend();
+    for (pid, ppid) in [
+        (harness_pid_for_hook_parent(nested_wrapper), None),
+        (nested_backend.0.id(), Some(nested.0.id())),
+    ] {
+        assert!(
+            ensure_factory_process_owner(agents.as_ref(), &row.id, Some(pid), ppid).is_err(),
+            "nested agy ({pid}, {ppid:?}) must not own the supervisor's identity"
+        );
+    }
+}
+
 /// cas-be49 / GH #161: a repeated SessionStart for a still-live factory
 /// worker used to insert the fresh hook session id as a second agent row.
 /// This is the narrow durable reproduction of the urgent-interrupt symptom:

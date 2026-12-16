@@ -556,6 +556,18 @@ describe("supervisor command receipts", () => {
       }
     } finally { vi.clearAllTimers(); vi.useRealTimers(); }
   });
+  it("sends Exit in place of a command the daemon holds queued (cas-47995)", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn().mockReturnValue(true);
+      const commands = new SupervisorCommandSession({ unavailable: () => undefined, control: async () => {}, send, changed: () => {} });
+      await commands.run("finish", true);
+      const ref = [...commands.receipts.keys()][0]!;
+      commands.receive({ client_ref: ref, command: "finish", phase: "queued", detail: "/finish is queued: the supervisor's empty prompt is not on screen. Nothing has been typed yet.", output: "", interactive: false });
+      await commands.run("exit", true);
+      expect(send).toHaveBeenLastCalledWith({ SupervisorCommand: { client_ref: expect.any(String), command: "exit", confirmed: true } });
+    } finally { vi.clearAllTimers(); vi.useRealTimers(); }
+  });
   it("keeps output open and keyboard focus through receipt updates", () => {
     const parent = document.createElement("section"); document.body.replaceChildren(parent);
     const receipt: CommandReceipt = { client_ref: "cmd-1", command: "usage", phase: "observed", detail: "Usage shown", output: "Usage", interactive: false };

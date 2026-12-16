@@ -2159,6 +2159,9 @@ impl EmbeddedDaemon {
                         else {
                             return;
                         };
+                        crate::cloud::peers::notify_idle_peer_capacity(&cas_root, &agent.id, || {
+                            crate::tools::core::task::has_staffable_ready_work(&cas_root)
+                        });
                         // cas-0078: a claim this agent lost and a peer took
                         // cannot be taken back. Renewal queued a notice to
                         // the owning supervisor; the log keeps a trace.

@@ -942,7 +942,7 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     for focus in [None, Some("cas-epic")] {
         assert_eq!(
             idle_state(&snapshot, focus),
-            Some(SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()] })
+            Some(SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()], crown_holder: None })
         );
     }
 
@@ -966,6 +966,7 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     // it quiets every other state.
     let idle = |tasks: &[&str]| SupervisorActionableState::IdleFactoryReadyWork {
         tasks: tasks.iter().map(|id| id.to_string()).collect(),
+        crown_holder: None,
     };
     let mut covered = SupervisorStallTracker::default();
     for seconds in [0, 600, 1200] {
@@ -989,6 +990,23 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     let page = 1900 + SUPERVISOR_IDLE_OPERATOR_PAGE_SECS;
     assert!(woke(&["cas-new", "cas-ready"], 1900, page), "the operator page");
     assert!(!woke(&["cas-new", "cas-ready"], 1900, page + 600));
+
+    // cas-2f10: beside a crown holder the set shifts as the holder staffs it,
+    // so the wake comes once per idle episode, not once per set.
+    let crowned = |tasks: &[&str]| SupervisorActionableState::IdleFactoryReadyWork {
+        tasks: tasks.iter().map(|id| id.to_string()).collect(),
+        crown_holder: Some("kind-heron-37@soundwave".into()),
+    };
+    let mut peer = SupervisorStallTracker::default();
+    let mut peer_woke = |state: Option<SupervisorActionableState>, at: i64| {
+        let silent_since = Some(now - Duration::seconds(3600));
+        peer.observe(state, silent_since, false, now + Duration::seconds(at), 600).wake.is_some()
+    };
+    assert!(!peer_woke(Some(crowned(&["cas-a"])), 0));
+    assert!(peer_woke(Some(crowned(&["cas-a"])), 600));
+    assert!(!peer_woke(Some(crowned(&["cas-b"])), 1200), "the holder staffed cas-a");
+    assert!(!peer_woke(None, 1300), "this supervisor staffed a worker");
+    assert!(peer_woke(Some(crowned(&["cas-b"])), 1800), "a new idle episode");
 
     // A wake dropped before delivery (a full machine, a held project) keeps no
     // key: the same set is retried one interval later, then dedupes once sent.
@@ -1062,6 +1080,7 @@ pub fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() 
         state(),
         Some(SupervisorActionableState::IdleFactoryReadyWork {
             tasks: vec!["cas-lifted".into(), "cas-plain".into(), "cas-ruled".into()],
+            crown_holder: None,
         })
     );
 }

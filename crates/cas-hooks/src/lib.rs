@@ -198,17 +198,7 @@ pub fn handle_hook_with_root<R: Deref<Target = Path>>(
     // Permission hooks must always run their normal policy handlers, including
     // for a nested process. An empty output here would silently allow tools.
     if !matches!(event_name, "PreToolUse" | "PermissionRequest")
-        && cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() == Ok("1")
-        && let Ok(id) = cas_core::env_overlay::var("CAS_SESSION_ID")
-        && !id.trim().is_empty()
-        && let Some(root) = cas_root.as_deref()
-        && let Ok(store) = crate::store::open_agent_store(root)
-        && let Err(error) = integration::ensure_factory_process_owner(
-            store.as_ref(),
-            &id,
-            Some(crate::agent_id::get_cc_pid_for_hook()),
-            None,
-        )
+        && let FactoryOwnership::Foreign(error) = factory_ownership(cas_root.as_deref())
     {
         tracing::warn!(%error, "ignoring nested harness hook for another factory process");
         return Ok(HookOutput::empty());
@@ -267,6 +257,45 @@ pub fn handle_hook_with_root<R: Deref<Target = Path>>(
         }
     }
     result
+}
+
+/// Who owns this factory hook's `CAS_SESSION_ID`.
+pub enum FactoryOwnership {
+    /// Not a factory hook, so there is no session to own.
+    NotFactory,
+    /// No agent store could be read, so ownership is unknown.
+    Unverified,
+    /// This hook's harness owns the session with exactly this ID, or is its
+    /// first user.
+    Owned(String),
+    /// The agent store refused this harness as the session's owner.
+    Foreign(cas_store::StoreError),
+}
+
+/// Checks this factory hook's harness against the owner registered for
+/// `CAS_SESSION_ID` in the agent store under `cas_root`.
+pub fn factory_ownership(cas_root: Option<&Path>) -> FactoryOwnership {
+    if cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() != Ok("1") {
+        return FactoryOwnership::NotFactory;
+    }
+    let Some(id) = cas_core::env_overlay::var("CAS_SESSION_ID")
+        .ok()
+        .filter(|id| !id.trim().is_empty())
+    else {
+        return FactoryOwnership::NotFactory;
+    };
+    let Some(store) = cas_root.and_then(|root| crate::store::open_agent_store(root).ok()) else {
+        return FactoryOwnership::Unverified;
+    };
+    match integration::ensure_factory_process_owner(
+        store.as_ref(),
+        &id,
+        Some(crate::agent_id::get_cc_pid_for_hook()),
+        None,
+    ) {
+        Ok(()) => FactoryOwnership::Owned(id),
+        Err(error) => FactoryOwnership::Foreign(error),
+    }
 }
 
 /// cas-d0fe: a Codex factory pane's native hook `session_id` is its thread

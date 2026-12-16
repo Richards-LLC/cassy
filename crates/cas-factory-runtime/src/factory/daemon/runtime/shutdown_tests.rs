@@ -499,6 +499,45 @@ pub async fn same_size_keyboard_takeover_does_not_debounce_cas_4fde() {
     }
 }
 
+/// cas-47995: a daemon with no terminal took `tput`'s 80x24, and one whose dashboard left at
+/// 80x24 kept it. Beside one worker that leaves the supervisor 22 columns, where Codex cuts its
+/// empty prompt short. Once no dashboard is attached, the headless terminal leaves it room, even
+/// when the dashboard's last resize arrives with its detach.
+// app-test #[tokio::test]
+pub async fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
+    let mut daemon = daemon(&cas_dir);
+    daemon.listener.set_nonblocking(true).unwrap();
+    let mut dashboard = UnixStream::connect(cas_dir.join("test.sock")).unwrap();
+    daemon.accept_clients().unwrap();
+    let sup = daemon.app.supervisor_name().to_owned();
+    let supervisor_cols = |daemon: &FactoryDaemon| daemon.app.dashboard_pane_size(&sup).map(|(cols, _)| cols);
+    daemon.app.add_pending_worker("w1".into(), false);
+    let frame = |body: &str| [CONTROL_PREFIX, body.as_bytes(), &[CONTROL_SUFFIX]].concat();
+    async fn debounced(daemon: &mut FactoryDaemon) {
+        daemon.process_client_input().await.unwrap();
+        daemon.pending_resize_at = Instant::now() - Duration::from_millis(100);
+        assert!(daemon.apply_debounced_resize().unwrap());
+    }
+    dashboard.write_all(&frame("resize;80;24")).unwrap();
+    debounced(&mut daemon).await;
+    assert_eq!(supervisor_cols(&daemon), Some(22), "the incident's geometry");
+    dashboard.write_all(&[frame("resize;80;24"), frame("detach")].concat()).unwrap();
+    drop(dashboard);
+    debounced(&mut daemon).await;
+    assert!(daemon.clients.is_empty() && !daemon.shutdown.load(Ordering::Relaxed));
+    assert_eq!((daemon.cols, daemon.rows), crate::factory::app::HEADLESS_TERMINAL);
+    // The next spawn lays out the headless terminal, not the departed dashboard's.
+    daemon.app.add_pending_worker("w2".into(), false);
+    let prompt = "› Ask Codex to do anything".chars().count() as u16;
+    assert!(supervisor_cols(&daemon).is_some_and(|cols| cols >= prompt), "{:?}", supervisor_cols(&daemon));
+}
+
 /// macOS has no /proc discovery. Keep that OS boundary deterministic on CI
 /// while retaining real PID checks, registry reads, PTYs and queue consumers.
 struct EmptyProcessTable;
@@ -642,6 +681,7 @@ fn processed_shutdown_fixture(include_dead: bool, finish_tasks: bool, force: boo
             let mut worker = agents.get(&format!("agent-{name}")).unwrap();
             worker.factory_session = Some(SESSION.into());
             agents.update(&worker).unwrap();
+            daemon.app.mux.get(name).unwrap().set_harness_session_id(&worker.id);
             let mut task = cas_types::Task::new(format!("cas-retire-{index}"), "Finished work".into());
             task.assignee = Some(name.clone());
             task.status = if index == 0 { cas_types::TaskStatus::Closed } else { cas_types::TaskStatus::Cancelled };
@@ -682,32 +722,97 @@ fn shutdown_row_state(cas_dir: &std::path::Path, id: i64) -> (Option<String>, Op
 // app-test #[tokio::test(flavor = "current_thread")]
 pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_bb34() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for fail in [false, true] {
+    for (fail, bound, before_launch) in [(false, true, true), (true, false, false)] {
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let mut daemon = daemon(&root);
         let name = "retiring-worker";
-        register_idle_worker(&root, name);
         let agents = open_agent_store(&root).unwrap();
-        let mut worker = agents.get(&format!("agent-{name}")).unwrap();
-        worker.factory_session = Some(SESSION.into());
-        if fail {
-            worker.metadata.insert("worker_retired_task".into(), "cas-retiring".into());
-        }
-        agents.update(&worker).unwrap();
-        let pane = idle_worker_pane(name, cas_mux::SupervisorCli::Codex);
-        let pid = pane.process_group_id().unwrap();
-        daemon.app.adopt_worker_pane_for_test(pane);
         let tasks = crate::store::open_task_store(&root).unwrap();
+        let queue = open_spawn_queue_store(&root).unwrap();
+        let mut predecessor = cas_types::Agent::new(format!("agent-{name}-earlier"), name.into());
+        predecessor.role = cas_types::AgentRole::Worker;
+        predecessor.agent_type = cas_types::AgentType::Worker;
+        predecessor.factory_session = Some(SESSION.into());
+        predecessor.registered_at = chrono::Utc::now() - chrono::Duration::days(121);
+        agents.register(&predecessor).unwrap();
+        let mut earlier = cas_types::Task::new("cas-earlier".into(), "Earlier delivery".into());
+        earlier.assignee = Some(name.into());
+        earlier.status = cas_types::TaskStatus::Closed;
+        earlier.closed_at = Some(chrono::Utc::now() - chrono::Duration::days(120));
+        tasks.add(&earlier).unwrap();
+        let mut exited = idle_worker_pane(name, cas_mux::SupervisorCli::Codex);
+        exited.set_harness_session_id(&predecessor.id);
+        exited.mark_exited(None);
+        daemon.app.mux.add_pane(exited);
         let mut task = cas_types::Task::new("cas-retiring".into(), "Merged delivery".into());
         task.assignee = Some(name.into());
-        task.status = cas_types::TaskStatus::Closed;
+        task.created_at = chrono::Utc::now() - chrono::Duration::days(1);
         tasks.add(&task).unwrap();
+        let spawn_id = queue
+            .enqueue_spawn(1, &[name.to_string()], true, None, Some(SESSION), Some(task.id.as_str()))
+            .unwrap();
+        assert_eq!(queue.poll(SESSION, 1).unwrap()[0].id, spawn_id);
+        daemon.spawn_task = Some((
+            name.into(), Some(spawn_id), None, Some(task.id.clone()), tokio::spawn(std::future::pending()),
+        ));
+        crate::worker_lifecycle::retire_after_delivery(&root, &earlier.id).unwrap();
+        let stale = queue.peek(10).unwrap();
+        assert_eq!(stale.len(), 1, "the still-active predecessor retires for its own delivery");
+        if before_launch {
+            consume_queued_shutdowns(&mut daemon).await;
+        }
+        assert!(
+            !daemon.cancelled_spawns.contains(name),
+            "the predecessor's exited pane let its retirement cancel the successor's launch"
+        );
+
+        daemon.spawn_task = None;
+        daemon.app.mux.remove_worker(name).unwrap();
+        register_idle_worker(&root, name);
+        let mut worker = agents.get(&format!("agent-{name}")).unwrap();
+        worker.factory_session = Some(SESSION.into());
+        agents.update(&worker).unwrap();
+        let pane = idle_worker_pane(name, cas_mux::SupervisorCli::Codex);
+        pane.set_harness_session_id(&worker.id);
+        let pid = pane.process_group_id().unwrap();
+        daemon.app.adopt_worker_pane_for_test(pane);
+        consume_queued_shutdowns(&mut daemon).await;
+        assert!(
+            daemon.app.worker_names().contains(&name.to_string()) && alive(pid),
+            "the predecessor's retirement stopped the successor that reused its name"
+        );
+        assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some(name));
+
+        let mut legacy = earlier.clone();
+        legacy.id = "cas-legacy".into();
+        legacy.created_at = worker.registered_at - chrono::Duration::days(120);
+        legacy.closed_at = None;
+        tasks.add(&legacy).unwrap();
+        tasks.append_note(&legacy.id, "A later note on the earlier delivery").unwrap();
+        crate::worker_lifecycle::retire_after_delivery(&root, &legacy.id).unwrap();
+        crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
+        crate::worker_lifecycle::ensure_assignment(tasks.as_ref(), &worker, &task).unwrap();
+        task.status = cas_types::TaskStatus::InProgress;
+        tasks.update(&task).unwrap();
+        if bound {
+            crate::worker_lifecycle::bind_task(&root, &worker.id, &task.id).unwrap();
+        }
+        crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
+        assert!(queue.peek(10).unwrap().is_empty(), "an earlier worker's task retired this one");
+
+        let mut worker = agents.get(&worker.id).unwrap();
+        if fail {
+            worker.metadata.insert("worker_retired_task".into(), "cas-retiring".into());
+            agents.update(&worker).unwrap();
+        }
+        task.status = cas_types::TaskStatus::Closed;
+        tasks.update(&task).unwrap();
+        tasks.update(&task).unwrap();
         let close = test_hooks().shutdown_guards(
             &root, [worker.id.as_str()],
         ).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();
-        let queue = open_spawn_queue_store(&root).unwrap();
         let prompts = crate::store::open_prompt_queue_store(&root).unwrap();
 
         crate::worker_lifecycle::retire_after_delivery(&root, &task.id).unwrap();
@@ -734,8 +839,15 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
             assert!(Instant::now() < deadline, "retirement request was not dequeued");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        let mut lost = agents.get(&worker.id).unwrap();
+        lost.metadata.remove("worker_retirement_request");
+        agents.update(&lost).unwrap();
         crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
         assert!(queue.peek(10).unwrap().is_empty());
+        assert_eq!(
+            agents.get(&worker.id).unwrap().metadata.get("worker_retirement_request"),
+            Some(&request_id.to_string()),
+        );
 
         if fail {
             std::fs::rename(root.join("worker-close-locks"), root.join("saved-close-locks")).unwrap();
@@ -755,7 +867,9 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         assert_eq!(shutdown_row_state(&root, request_id).0.as_deref(), Some(expected.as_str()));
         let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
         let attempts: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM spawn_queue WHERE action = 'shutdown'", [], |row| row.get(0),
+            "SELECT COUNT(*) FROM spawn_queue WHERE action = 'shutdown' AND id != ?1",
+            [stale[0].id],
+            |row| row.get(0),
         ).unwrap();
         assert_eq!(attempts, 1);
         assert_eq!(prompts.peek_all(10).unwrap().len(), usize::from(fail));
@@ -764,7 +878,9 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
             daemon.app.shutdown_worker(name, false).await.unwrap();
         }
         assert!(wait_until(Duration::from_secs(5), || !alive(pid)));
-        assert_eq!(tasks.get(&task.id).unwrap().status, cas_types::TaskStatus::Closed);
+        let closed = tasks.get(&task.id).unwrap();
+        assert_eq!(closed.status, cas_types::TaskStatus::Closed);
+        assert!(closed.closed_at.is_some_and(|at| at >= worker.registered_at));
     }
 }
 

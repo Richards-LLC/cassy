@@ -7,6 +7,7 @@ use cas_core::search::{ArtifactDocument, artifact_document_id};
 
 use crate::error::MemError;
 use crate::hybrid_search::frontmatter::{FrontmatterFields, extract_frontmatter_fields};
+use crate::hybrid_search::index_writer::{self, SettledWriter};
 use crate::hybrid_search::{DEFAULT_WRITER_MEMORY, DocType, EXPECTED_FIELD_COUNT, SearchIndex};
 use crate::store::{RuleStore, SkillStore, Store, TaskStore};
 use crate::types::{Entry, Rule, Skill, Spec, Task};
@@ -89,9 +90,18 @@ impl SearchIndex {
         prepare_versioned_index_dir(index_dir)?;
         let schema = Self::build_schema();
 
-        let index = if index_dir.exists() && index_dir.join("meta.json").exists() {
+        let has_index = index_dir.join("meta.json").exists();
+        if !has_index {
+            std::fs::create_dir_all(index_dir)?;
+        }
+        // Resolve symlinks once. Tantivy binds this handle to the resolved
+        // directory, and every later writer must reopen that same directory
+        // even if a link on the way to it is redirected meanwhile.
+        let resolved_dir = std::fs::canonicalize(index_dir)?;
+
+        let index = if has_index {
             // Open existing index and check for schema mismatch
-            let existing_index = Index::open_in_dir(index_dir)?;
+            let existing_index = Index::open_in_dir(&resolved_dir)?;
             let existing_field_count = existing_index.schema().fields().count();
 
             if existing_field_count != EXPECTED_FIELD_COUNT {
@@ -108,8 +118,7 @@ impl SearchIndex {
                 existing_index
             }
         } else {
-            std::fs::create_dir_all(index_dir)?;
-            Index::create_in_dir(index_dir, schema.clone())?
+            Index::create_in_dir(&resolved_dir, schema.clone())?
         };
 
         // Get field handles from the index's schema (whether existing or new)
@@ -146,6 +155,7 @@ impl SearchIndex {
 
         Ok(Self {
             index,
+            index_dir: Some(resolved_dir),
             schema: schema.clone(),
             id_field,
             content_field,
@@ -231,6 +241,7 @@ impl SearchIndex {
 
         Ok(Self {
             index,
+            index_dir: None,
             schema,
             id_field,
             content_field,
@@ -254,9 +265,15 @@ impl SearchIndex {
         })
     }
 
-    /// Get an index writer with configurable memory budget
-    fn writer(&self) -> Result<IndexWriter, MemError> {
-        Ok(self.index.writer(self.writer_memory)?)
+    /// Get an index writer with configurable memory budget.
+    ///
+    /// An on-disk writer comes from a freshly opened handle and waits for its
+    /// merges on drop; the `index_writer` module explains why both matter.
+    fn writer(&self) -> Result<SettledWriter, MemError> {
+        Ok(match &self.index_dir {
+            Some(index_dir) => index_writer::open(index_dir, self.writer_memory)?,
+            None => SettledWriter::from(self.index.writer(self.writer_memory)?),
+        })
     }
 
     /// Get the names of all indexed fields from the schema
@@ -316,22 +333,6 @@ impl SearchIndex {
     /// This is 10-100x faster than calling index_entry() for each entry
     /// because it uses a single commit for all documents.
     pub fn index_entries_batch(&self, entries: &[Entry]) -> Result<usize, MemError> {
-        self.index_entries_batch_inner(entries, false)
-    }
-
-    /// Index a background batch and wait for Tantivy's merge policy to finish.
-    ///
-    /// A short-lived daemon writer otherwise drops immediately after commit,
-    /// before its asynchronous merge can collapse the accumulated segments.
-    pub fn index_entries_batch_and_merge(&self, entries: &[Entry]) -> Result<usize, MemError> {
-        self.index_entries_batch_inner(entries, true)
-    }
-
-    fn index_entries_batch_inner(
-        &self,
-        entries: &[Entry],
-        wait_for_merge: bool,
-    ) -> Result<usize, MemError> {
         if entries.is_empty() {
             return Ok(0);
         }
@@ -354,9 +355,6 @@ impl SearchIndex {
         }
 
         writer.commit()?;
-        if wait_for_merge {
-            writer.wait_merging_threads()?;
-        }
         Ok(count)
     }
 

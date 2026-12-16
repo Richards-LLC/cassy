@@ -84,6 +84,7 @@ pub use semantic::{SemanticChannel, open_semantic_channel};
 pub mod filter_grammar;
 pub mod frontmatter;
 mod id_utils;
+mod index_writer;
 mod legacy_index;
 mod search_index_impl;
 mod search_index_query;
@@ -217,6 +218,8 @@ pub fn tantivy_rebuild_marker_for_index(index_dir: &Path) -> PathBuf {
 /// Search index backed by Tantivy
 pub struct SearchIndex {
     index: Index,
+    // On-disk location; `None` for an in-memory index.
+    index_dir: Option<PathBuf>,
     schema: Schema,
     id_field: Field,
     content_field: Field,
@@ -249,6 +252,7 @@ impl Clone for SearchIndex {
     fn clone(&self) -> Self {
         Self {
             index: self.index.clone(),
+            index_dir: self.index_dir.clone(),
             schema: self.schema.clone(),
             id_field: self.id_field,
             content_field: self.content_field,

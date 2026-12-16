@@ -533,7 +533,11 @@ export class SupervisorCommandSession {
   }
   private async execute(command: SupervisorCommand, confirmed: boolean, intent?: CommandIntent): Promise<void> {
     const reason = this.options.unavailable(); if (reason) throw new Error(reason);
-    const blocking = [...this.receipts.values()].find(receipt => receipt.phase === "queued" || receipt.phase === "submitted" || receipt.interactive);
+    // Exit takes the place of a command the daemon still holds queued (cas-47995); one whose
+    // Dismiss is in flight or failed has an unknown phase and still blocks.
+    const replaceable = (receipt: CommandReceipt) => command === "exit" && receipt.phase === "queued" && !receipt.interactive
+      && this.queuedCommands.has(receipt.client_ref) && !this.cancelling.has(receipt.client_ref);
+    const blocking = [...this.receipts.values()].find(receipt => (receipt.phase === "queued" || receipt.phase === "submitted" || receipt.interactive) && !replaceable(receipt));
     if (blocking) throw new Error(blocking.phase === "submitted"
       ? `/${blocking.command} has been submitted. Wait for its outcome; Dismiss cannot cancel a submitted command.`
       : `/${blocking.command} is pending. Use Dismiss command status on its card to cancel it, or Close chooser to close its native view.`);
@@ -622,6 +626,7 @@ export class SupervisorCommandSession {
     if (this.cancelling.delete(ref)) {
       // A failed Cancel does not settle the command. Keep reading its actual
       // outcome, including when it advanced before the cancellation arrived.
+      this.queuedCommands.delete(ref);
       receipt.detail = detail; this.poll(ref); this.options.changed(); return true;
     }
     if (receipt.phase === "observed" || receipt.phase === "refused" || receipt.phase === "rejected" || receipt.phase === "cancelled") return true;

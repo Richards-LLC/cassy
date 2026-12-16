@@ -141,7 +141,7 @@ impl BackgroundIndexer {
         }
 
         // Index all entries with single commit
-        let count = self.index.index_entries_batch_and_merge(entries)?;
+        let count = self.index.index_entries_batch(entries)?;
 
         store.mark_entries_indexed(entries)?;
 
@@ -150,9 +150,7 @@ impl BackgroundIndexer {
 
     /// Process a single entry (fallback when batch fails)
     fn process_single(&self, entry: &Entry, store: &dyn Store) -> Result<()> {
-        // Keep the fallback on the same merge-completing commit path. A batch
-        // error must not reintroduce one permanent segment per entry.
-        self.index.index_entries_batch_and_merge(std::slice::from_ref(entry))?;
+        self.index.index_entries_batch(std::slice::from_ref(entry))?;
 
         store.mark_entries_indexed(std::slice::from_ref(entry))?;
 

@@ -94,6 +94,52 @@ impl Peer {
     pub fn project_name(&self) -> Option<String> {
         self.canonical_id.as_deref().and_then(project_name)
     }
+
+    /// cas-2f10: worker staffing from the peer's last capacity sample. A
+    /// sample without the project's worker headroom has none to offer.
+    pub fn staffing(&self) -> Option<Staffing> {
+        let capacity: crate::factory_build_routing::BuildCapacity =
+            serde_json::from_value(self.build_capacity.clone()?).ok()?;
+        let workers = capacity.project_workers?;
+        Some(Staffing {
+            workers,
+            free: capacity.worker_slots?,
+            idle_since: capacity.idle_since.filter(|_| workers == 0),
+            observed_at: capacity.observed_at,
+        })
+    }
+
+    /// An own-account live factory supervisor with no workers and a free slot.
+    fn idle_capacity(&self) -> Option<Staffing> {
+        let staffing = self.staffing()?;
+        (self.live
+            && self.own == Some(true)
+            && self.session.is_some()
+            && staffing.workers == 0
+            && staffing.free > 0)
+            .then_some(staffing)
+    }
+}
+
+/// A peer's workers on this repo, the workers its machine and project limits
+/// still admit, and since when it has had no workers (cas-2f10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Staffing {
+    pub workers: usize,
+    pub free: usize,
+    pub idle_since: Option<DateTime<Utc>>,
+    pub observed_at: DateTime<Utc>,
+}
+
+impl Staffing {
+    /// How long the peer had been without workers when it was sampled.
+    pub fn idle_secs(&self) -> Option<i64> {
+        self.idle_since.map(|since| (self.observed_at - since).num_seconds().max(0))
+    }
+
+    fn idle_label(&self) -> String {
+        self.idle_secs().map(|secs| format!(", idle {}", age(secs))).unwrap_or_default()
+    }
 }
 
 /// The last path segment of a canonical id, without a `.git` suffix.
@@ -429,8 +475,110 @@ pub fn render_peers(canonical_id: &str, peers: &[Peer]) -> String {
             peer.session.as_deref().unwrap_or("-"),
             peer.epic_label(),
         ));
+        if let Some(staffing) = peer.staffing().filter(|_| peer.live) {
+            out.push_str(&format!(
+                "    workers {}, {} free{}\n",
+                staffing.workers,
+                staffing.free,
+                staffing.idle_label(),
+            ));
+        }
     }
     out
+}
+
+/// cas-2f10: one line per own-account live peer with no workers and a free
+/// slot, so a supervisor at its cap or holding ready work splits it instead
+/// of working alone. Empty when there is none.
+pub fn idle_peer_hint(peers: &[Peer]) -> String {
+    peers
+        .iter()
+        .filter_map(|peer| {
+            let staffing = peer.idle_capacity()?;
+            let target = format!("{}@{}", peer.name, peer.machine);
+            Some(crate::cloud::presence::wrap_line(&format!(
+                "Idle peer capacity: {target} has no workers and {} free slots{}. Hand it ready \
+                 work: `factory action=epic_split id=<epic> target={target} theirs=<ids>`, or \
+                 message it the task ids to staff.",
+                staffing.free,
+                staffing.idle_label(),
+            )))
+        })
+        .collect()
+}
+
+/// [`idle_peer_hint`] from a fresh lookup; empty when the lookup fails.
+pub fn idle_peer_hint_for(cas_root: &Path, self_id: Option<&str>) -> String {
+    match discover_peers(cas_root, self_id) {
+        Ok(PeerDiscovery::Found { peers, .. }) => idle_peer_hint(&peers),
+        _ => String::new(),
+    }
+}
+
+/// cas-2f10: how long an own-account peer stays idle before the crown holder
+/// is told about it.
+pub const IDLE_PEER_NOTICE_SECS: i64 = 10 * 60;
+
+/// cas-2f10: tell the crown holder once per idle episode about each
+/// own-account peer that has had no workers for [`IDLE_PEER_NOTICE_SECS`],
+/// while this factory is at its worker limit or `staffable_ready` work waits.
+pub fn notify_idle_peer_capacity(cas_root: &Path, agent_id: &str, staffable_ready: impl FnOnce() -> bool) {
+    if !super::crown::view(cas_root, Some(agent_id))
+        .is_some_and(|view| view.mine && view.holder.expires_at > Utc::now())
+    {
+        return;
+    }
+    let Some(agent) = crate::store::open_agent_store(cas_root)
+        .ok()
+        .and_then(|store| store.get(agent_id).ok())
+        .filter(|agent| agent.role == crate::types::AgentRole::Supervisor)
+    else {
+        return;
+    };
+    let Some(cause) = staffing_pressure(cas_root, staffable_ready) else { return };
+    let Ok(PeerDiscovery::Found { peers, .. }) = discover_peers(cas_root, Some(agent_id)) else {
+        return;
+    };
+    for peer in &peers {
+        let Some(staffing) = peer.idle_capacity() else { continue };
+        let (Some(since), Some(idle_secs)) = (staffing.idle_since, staffing.idle_secs()) else {
+            continue;
+        };
+        if idle_secs < IDLE_PEER_NOTICE_SECS {
+            continue;
+        }
+        let target = format!("{}@{}", peer.name, peer.machine);
+        let detail = format!(
+            "Idle peer capacity: {target} has had no workers for {} with {} free slots, while \
+             this factory {cause}. Split ready work with it: `factory action=epic_split \
+             id=<epic> target={target} theirs=<ids>`, or message it the task ids to staff.",
+            age(idle_secs),
+            staffing.free,
+        );
+        let occurrence = format!("{}:{}", peer.agent_id, since.to_rfc3339());
+        let recipient = crate::supervisor_notices::Recipient::agent(&agent);
+        if let Err(error) = crate::supervisor_notices::enqueue(
+            cas_root,
+            &recipient,
+            "peer_capacity_idle",
+            &detail,
+            &occurrence,
+        ) {
+            tracing::warn!(%error, peer = %target, "could not queue the idle peer notice");
+        }
+    }
+}
+
+/// Why this factory needs more hands: its worker limit is reached, or
+/// staffable work waits.
+fn staffing_pressure(cas_root: &Path, staffable_ready: impl FnOnce() -> bool) -> Option<&'static str> {
+    let config = crate::config::Config::load(cas_root).unwrap_or_default();
+    if crate::factory_build_routing::live_workers(cas_root)
+        .is_ok_and(|workers| workers.remaining(&config) == 0)
+    {
+        return Some("is at its worker limit");
+    }
+    staffable_ready().then_some("holds unstaffed ready work")
 }
 
 /// Where a plain same-repo message target goes (cas-d58d).
@@ -920,7 +1068,9 @@ pub fn user_peers_report(
 pub fn peers_section(cas_root: &Path, self_id: Option<&str>) -> String {
     let mut section = presence_line(cas_root, self_id);
     section.push_str(&crown_line(cas_root, self_id));
-    section.push_str(&peers_discovery_section(cas_root, self_id));
+    let (hint, directory) = peers_discovery_section(cas_root, self_id);
+    section.push_str(&hint);
+    section.push_str(&directory);
     append_mailbox_status(cas_root, self_id, &mut section);
     section
 }
@@ -969,18 +1119,21 @@ fn crown_line(cas_root: &Path, self_id: Option<&str>) -> String {
     crate::cloud::presence::wrap_line(&format!("Crown: {who}{silence}"))
 }
 
-fn peers_discovery_section(cas_root: &Path, self_id: Option<&str>) -> String {
-    match discover_peers(cas_root, self_id) {
+/// The idle-peer split hint (cas-2f10), then the directory. A bounded view
+/// puts the hint above its cut.
+fn peers_discovery_section(cas_root: &Path, self_id: Option<&str>) -> (String, String) {
+    let text = match discover_peers(cas_root, self_id) {
         Ok(PeerDiscovery::Found {
             canonical_id,
             peers,
             hidden,
             ..
-        }) => format!(
-            "{}{}",
-            render_peers(&canonical_id, &peers),
-            render_hidden_note(hidden.len())
-        ),
+        }) => {
+            return (
+                idle_peer_hint(&peers),
+                format!("{}{}", render_peers(&canonical_id, &peers), render_hidden_note(hidden.len())),
+            );
+        }
         Ok(PeerDiscovery::NotLoggedIn) => crate::cloud::presence::wrap_line(
             "Peers: not logged in to Cassy Cloud, so supervisors on other machines are \
              unknown (`cas login`).",
@@ -992,7 +1145,8 @@ fn peers_discovery_section(cas_root: &Path, self_id: Option<&str>) -> String {
         Err(error) => {
             crate::cloud::presence::wrap_line(&format!("Peers: Cassy Cloud lookup failed: {error}"))
         }
-    }
+    };
+    (String::new(), text)
 }
 
 /// After the peers: the epic splits agreed with them (cas-4736), then the
@@ -1052,32 +1206,32 @@ pub const PEERS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(
 /// [`peers_section`], with the cloud lookup reused for [`PEERS_CACHE_TTL`]
 /// per project and caller so a supervisor polling `worker_status` does not
 /// query the cloud on every call. The presence line is always read fresh.
-pub fn peers_section_cached(cas_root: &Path, self_id: Option<&str>) -> String {
+/// Returns the idle-peer hint apart, for a bounded view to keep (cas-2f10).
+pub fn peers_section_cached(cas_root: &Path, self_id: Option<&str>) -> (String, String) {
     type Key = (std::path::PathBuf, Option<String>);
-    static CACHE: std::sync::Mutex<Option<HashMap<Key, (std::time::Instant, String)>>> =
+    static CACHE: std::sync::Mutex<Option<HashMap<Key, (std::time::Instant, (String, String))>>> =
         std::sync::Mutex::new(None);
     let presence = format!("{}{}", presence_line(cas_root, self_id), crown_line(cas_root, self_id));
     let key = (cas_root.to_path_buf(), self_id.map(str::to_string));
-    if let Some((at, text)) = CACHE
+    let cached = CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .and_then(|cache| cache.get(&key))
-        && at.elapsed() < PEERS_CACHE_TTL
-    {
-        let mut text = format!("{presence}{text}");
-        append_mailbox_status(cas_root, self_id, &mut text);
-        return text;
-    }
-    let text = peers_discovery_section(cas_root, self_id);
-    CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .insert(key, (std::time::Instant::now(), text.clone()));
-    let mut text = format!("{presence}{text}");
+        .filter(|(at, _)| at.elapsed() < PEERS_CACHE_TTL)
+        .map(|(_, parts)| parts.clone());
+    let (hint, directory) = cached.unwrap_or_else(|| {
+        let parts = peers_discovery_section(cas_root, self_id);
+        CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(key, (std::time::Instant::now(), parts.clone()));
+        parts
+    });
+    let mut text = format!("{presence}{directory}");
     append_mailbox_status(cas_root, self_id, &mut text);
-    text
+    (hint, text)
 }
 
 /// The agent a CLI invocation runs under, so `cas status` does not list its

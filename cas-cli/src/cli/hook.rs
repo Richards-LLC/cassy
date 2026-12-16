@@ -388,8 +388,10 @@ fn handle_event_input<'a>(
     resolve_root: impl FnOnce() -> Option<&'a Path>,
 ) -> anyhow::Result<crate::hooks::HookOutput> {
     let text = input?;
+    let root = resolve_root();
+    let resolve_root = || root;
     let text = if agy_adapter::is_agy() {
-        agy_adapter::record_conversation(&text);
+        agy_adapter::record_conversation(&text, root);
         if !agy_adapter::runs_at_turn_start(event, &text) {
             return Ok(crate::hooks::HookOutput::empty());
         }

@@ -121,8 +121,8 @@ fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
 }
 
 #[test]
-fn codex_supervisor_rollout_releases_idle_wake_and_keeps_tool_calls_busy() {
-    real::codex_supervisor_rollout_releases_idle_wake_and_keeps_tool_calls_busy();
+fn codex_and_agy_supervisor_transcripts_release_idle_wake_and_keep_tool_calls_busy() {
+    real::codex_and_agy_supervisor_transcripts_release_idle_wake_and_keep_tool_calls_busy();
 }
 
 #[tokio::test]

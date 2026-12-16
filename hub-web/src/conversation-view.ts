@@ -1112,7 +1112,13 @@ export class ConversationView {
    */
   private noticeReset(): void {
     if (!this.element.isConnected || this.element.clientHeight === 0) return;
-    if (Math.abs(this.element.scrollTop - this.scrolledTo) > 1) this.placePending = true;
+    if (Math.abs(this.element.scrollTop - this.scrolledTo) > 1) {
+      // cas-682f: a reset puts the thread at its top. Elsewhere, a reader who
+      // is not following moved it (scrollIntoView) and its scroll event is
+      // still queued; that scroll is their place, not drift to undo.
+      if (this.following || this.element.scrollTop <= 1) this.placePending = true;
+      return;
+    }
     // An outage banner can add padding above the turns without changing
     // scrollTop. The remembered turn, rather than the offset alone, reveals
     // that layout drift before this update captures a new reading anchor.

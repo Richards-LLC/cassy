@@ -66,10 +66,7 @@ pub fn ensure_assignment(
             .find(|task| {
                 task.id != task_id
                     && !matches!(task.task_type, TaskType::Epic | TaskType::Gate)
-                    && task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|a| a == worker.name || a == worker.id)
+                    && owns(worker, task)
             })
             .map(|task| task.id),
     };
@@ -86,6 +83,18 @@ pub fn ensure_assignment(
         ));
     }
     Ok(())
+}
+
+fn owns(worker: &Agent, task: &Task) -> bool {
+    if let Some(bound) = worker.metadata.get(TASK_BINDING) {
+        return bound == &task.id;
+    }
+    let ended_before_registration =
+        task.is_terminal() && task.closed_at.unwrap_or(task.created_at) < worker.registered_at;
+    task.assignee
+        .as_deref()
+        .is_some_and(|a| a == worker.name || a == worker.id)
+        && !ended_before_registration
 }
 
 pub fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::Result<()> {
@@ -106,14 +115,11 @@ pub fn retire_after_delivery(root: &Path, task_id: &str) -> crate::Result<()> {
         return Ok(());
     }
     let agents = crate::store::open_agent_store(root)?;
-    for worker in agents.list(None)?.into_iter().filter(|agent| {
-        agent.role == AgentRole::Worker
-            && agent.is_alive()
-            && task
-                .assignee
-                .as_deref()
-                .is_some_and(|a| a == agent.name || a == agent.id)
-    }) {
+    for worker in agents
+        .list(None)?
+        .into_iter()
+        .filter(|agent| agent.role == AgentRole::Worker && agent.is_alive() && owns(agent, &task))
+    {
         retire(root, &worker, &task)?;
     }
     Ok(())
@@ -150,24 +156,17 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
     }
     let Some(_close_guard) = Application.try_shutdown_guard(root, &worker.id)
         .map_err(crate::error::CasError::Other)? else { return Ok(()) };
-    let queue = crate::store::open_spawn_queue_store(root)?;
-    let pending = queue.peek(1000)?.into_iter().find(|request| {
-        request.action == cas_store::SpawnAction::Shutdown
-            && request.factory_session.as_deref() == Some(session)
-            && (request.worker_names.contains(&worker.name) || request.worker_names.is_empty())
+    let launch = serde_json::json!({
+        "name": worker.name,
+        "process_group_id": null,
+        "harness_session_id": worker.id,
     });
-    let request_id = if let Some(request) = pending {
-        request.id
-    } else {
-        let id = queue.enqueue_shutdown(
-            None,
-            std::slice::from_ref(&worker.name),
-            false,
-            Some(session),
-        )?;
-        let _ = cas_factory::notify_daemon(root);
-        id
-    };
+    let request_id = crate::store::open_spawn_queue_store(root)?.enqueue_launch_shutdown(
+        &worker.name,
+        &launch.to_string(),
+        session,
+    )?;
+    let _ = cas_factory::notify_daemon(root);
     current.metadata.insert("worker_retirement_request".into(), request_id.to_string());
     agents.update_if_current(&read, &current)?;
     Ok(())
@@ -211,12 +210,7 @@ pub fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
         let assigned: Vec<_> = tasks
             .iter()
             .filter(|task| {
-                !matches!(task.task_type, TaskType::Epic | TaskType::Gate)
-                    && (task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|a| a == worker.name || a == worker.id)
-                        || worker.metadata.get(TASK_BINDING) == Some(&task.id))
+                !matches!(task.task_type, TaskType::Epic | TaskType::Gate) && owns(&worker, task)
             })
             .collect();
         if let Some(task) = assigned.iter().find(|task| task.is_terminal()) {

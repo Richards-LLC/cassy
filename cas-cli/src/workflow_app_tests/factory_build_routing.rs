@@ -110,6 +110,26 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     assert!(retry_route(&root, &sender).await.unwrap().is_none());
     assert_eq!(server.received_requests().await.unwrap().iter().filter(|r| r.method == "POST").count(), 0);
 
+    // A machine limit of 20 and a project limit of 2.
+    let user = env.home().join(".cas");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("config.toml"), "[factory]\nmax_workers = 20\n").unwrap();
+    let mut config = crate::config::Config::load(&root).unwrap();
+    config.factory.get_or_insert_with(Default::default).max_workers = Some(2);
+    config.save(&root).unwrap();
+
+    // cas-2f10: an idle project publishes since when and the two workers its
+    // project limit admits, not the machine's twenty; the episode holds
+    // until one of its workers lives.
+    publish_capacity(&root, &mut sender);
+    let idle: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
+    publish_capacity(&root, &mut sender);
+    let still: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
+    assert_eq!(idle["project_workers"], 0);
+    assert_eq!(idle["worker_slots"], 2);
+    assert!(idle["idle_since"].is_string(), "{idle}");
+    assert_eq!(still["idle_since"], idle["idle_since"]);
+
     // Fresh local publication counts quiet live harnesses, excluding dead registry rows.
     let agents = crate::store::open_agent_store(&root).unwrap();
     let mut worker = cas_types::Agent::new("quiet-worker".into(), "quiet-worker".into());
@@ -121,23 +141,129 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     worker.id = "foreign-row".into(); worker.name = "foreign-row".into();
     worker.pid = Some(std::process::id()); worker.machine_id = Some("other-machine".into());
     agents.register(&worker).unwrap();
-    let user = env.home().join(".cas");
-    std::fs::create_dir_all(&user).unwrap();
-    std::fs::write(user.join("config.toml"), "[factory]\nmax_workers = 20\n").unwrap();
-    let mut config = crate::config::Config::load(&root).unwrap();
-    config.factory.get_or_insert_with(Default::default).max_workers = Some(2);
-    config.save(&root).unwrap();
     publish_capacity(&root, &mut sender);
     let sample: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     assert_eq!(sample["live_workers"], 1);
+    assert_eq!(sample["project_workers"], 1);
+    assert!(sample["idle_since"].is_null(), "{sample}");
     assert_eq!(sample["max_workers"], 20);
     assert_eq!(sample["free_slots"], 1);
+    assert_eq!(sample["worker_slots"], 1);
     worker.id = "last-local-slot".into(); worker.name = "last-local-slot".into();
     worker.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
     agents.register(&worker).unwrap();
     publish_capacity(&root, &mut sender);
     let sample: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     assert_eq!(sample["free_slots"], 0);
+    assert_eq!(sample["project_workers"], 2);
+    assert_eq!(sample["worker_slots"], 0, "two workers fill the project's limit of 2");
+}
+
+/// cas-2f10: Dec 16 the crown holder filled 8/8 workers while its own peer on
+/// prowl sat at 0 workers for 149 minutes, and nothing told it. It hears once
+/// per idle episode, only while work this project can staff waits, and default
+/// status keeps the split hint however many stale peers follow it.
+#[tokio::test(flavor = "multi_thread")]
+async fn crown_holder_hears_once_per_idle_peer_episode_cas_2f10() {
+    use rmcp::handler::server::wrapper::Parameters;
+
+    let server = MockServer::start().await;
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.remove("CAS_FACTORY_SESSION");
+    let (root, _sender) = failed_route_fixture(&server, env.home()).await;
+    let git = |args: &[&str]| {
+        let output = crate::bounded_process::Command::new("git")
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+            .args(args).current_dir(env.home()).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "delivered"]);
+    let now = Utc::now();
+    crate::cloud::crown::record(&root, REPO, &crate::cloud::crown::Holder {
+        agent_id: "local-sup".into(), name: "local-sup".into(), machine: "soundwave".into(),
+        renewed_at: now, expires_at: now + Duration::minutes(10), epoch: 1, renewal_count: 0,
+    }, now).unwrap();
+    let idle_peer = |id: &str, workers: usize, idle_mins: i64| {
+        let mut peer = peer(id, 2, 0.5, 0);
+        let mut capacity: serde_json::Value =
+            serde_json::from_str(peer["metadata"][CAPACITY_META].as_str().unwrap()).unwrap();
+        capacity["live_workers"] = workers.into();
+        capacity["project_workers"] = workers.into();
+        capacity["worker_slots"] = (8 - workers).into();
+        capacity["idle_since"] = (Utc::now() - Duration::minutes(idle_mins)).to_rfc3339().into();
+        peer["metadata"][CAPACITY_META] = capacity.to_string().into();
+        peer
+    };
+    let directory_with = |idle_mins: i64| {
+        let mut peers = vec![idle_peer("prowl", 0, idle_mins), idle_peer("fresh", 0, 2), idle_peer("busy", 3, 0)];
+        peers.extend((0..20).map(|n| peer(&format!("stale-{n}"), 0, 0.0, 3600)));
+        directory(peers)
+    };
+    let serve = |body: serde_json::Value| {
+        Mock::given(method("GET")).and(path("/api/agents")).respond_with(ResponseTemplate::new(200).set_body_json(body))
+    };
+    server.reset().await;
+    serve(directory_with(149)).mount(&server).await;
+    let notify = |root: std::path::PathBuf| {
+        tokio::task::spawn_blocking(move || crate::cloud::peers::notify_idle_peer_capacity(&root, "local-sup", || {
+            crate::mcp::tools::core::task::has_staffable_ready_work(&root)
+        }))
+    };
+    let notices = |root: &Path| -> Vec<String> {
+        crate::store::open_supervisor_queue_store(root).unwrap().list_pending("local-sup").unwrap()
+            .into_iter().map(|notice| notice.payload).filter(|payload| payload.contains("peer_capacity_idle")).collect()
+    };
+
+    // Ready work no worker here can start spends no notice: already on main,
+    // another project's, held on a blocker, or under a backlog epic.
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut delivered = tasks.get("cas-retry").unwrap();
+    delivered.deliverables.commit_hash = Some(git(&["rev-parse", "HEAD"]));
+    tasks.update(&delivered).unwrap();
+    let add = |id: &str, edit: &dyn Fn(&mut cas_types::Task)| {
+        let mut task = cas_types::Task::new(id.into(), id.into());
+        edit(&mut task);
+        tasks.add(&task).unwrap();
+    };
+    add("cas-foreign", &|task| task.origin_project = Some("github.com/acme/other".into()));
+    add("cas-held", &|task| task.notes = "[2026-12-16 09:00] 🚫 BLOCKER Needs the operator's call".into());
+    add("cas-backlog", &|task| {
+        task.task_type = cas_types::TaskType::Epic;
+        task.labels = vec!["backlog".into()];
+    });
+    add("cas-parked", &|_| {});
+    tasks.add_dependency(&cas_types::Dependency::new(
+        "cas-parked".into(), "cas-backlog".into(), cas_types::DependencyType::ParentChild,
+    )).unwrap();
+    notify(root.clone()).await.unwrap();
+    assert_eq!(notices(&root), Vec::<String>::new());
+
+    // Real work in the same episode: the idle peer is named once, however often the crown renews.
+    tasks.add(&cas_types::Task::new("cas-next".into(), "Next ready task".into())).unwrap();
+    notify(root.clone()).await.unwrap();
+    notify(root.clone()).await.unwrap();
+    let told = notices(&root);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("prowl@prowl has had no workers for 2h"), "{told:?}");
+
+    // A new idle episode is told again.
+    server.reset().await;
+    serve(directory_with(30)).mount(&server).await;
+    notify(root.clone()).await.unwrap();
+    assert_eq!(notices(&root).len(), 2);
+
+    // Default status cuts the twenty stale peers but keeps the split hint.
+    let service = crate::mcp::tools::service::CasService::new(crate::mcp::CasCore::with_daemon(root.clone(), None, None), None);
+    let status = service.factory(Parameters(serde_json::from_value(serde_json::json!({"action": "worker_status"})).unwrap()))
+        .await.unwrap();
+    let text = status.content.iter().filter_map(|block| block.as_text().map(|text| text.text.as_str())).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("...\nFull: factory action=worker_status full=true"), "{text}");
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("Idle peer capacity: prowl@prowl has no workers and 8 free slots"), "{text}");
+    assert!(flat.contains("epic_split id=<epic> target=prowl@prowl"), "{text}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

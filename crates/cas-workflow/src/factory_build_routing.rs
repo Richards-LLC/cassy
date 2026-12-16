@@ -36,6 +36,12 @@ pub struct BuildCapacity {
     pub live_workers: Option<usize>,
     #[serde(default)]
     pub max_workers: Option<usize>,
+    /// Live workers of this project's own clone (cas-2f10).
+    #[serde(default)]
+    pub project_workers: Option<usize>,
+    /// When `project_workers` last fell to zero, as this daemon saw it.
+    #[serde(default)]
+    pub idle_since: Option<DateTime<Utc>>,
     pub load_1m: Option<f64>,
     pub cpu_count: usize,
     pub cpu_psi_avg10: Option<f64>,
@@ -63,6 +69,8 @@ pub fn publish_capacity(root: &Path, agent: &mut cas_types::Agent) {
     match live_workers(root) {
         Ok(workers) => {
             sample.live_workers = Some(workers.total());
+            sample.project_workers = Some(workers.project_workers);
+            sample.idle_since = idle_since(root, workers.project_workers == 0, sample.observed_at);
             sample.free_slots = sample.free_slots.min(workers.remaining(&config));
         }
         Err(_) => sample.free_slots = 0,
@@ -70,6 +78,19 @@ pub fn publish_capacity(root: &Path, agent: &mut cas_types::Agent) {
     if let Ok(value) = serde_json::to_string(&sample) {
         agent.metadata.insert(CAPACITY_META.into(), value);
     }
+}
+
+/// cas-2f10: when this project's worker count last fell to zero, as this
+/// process saw it. A restart starts a new idle episode.
+fn idle_since(root: &Path, idle: bool, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    static SINCE: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, DateTime<Utc>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut since = SINCE.lock().unwrap_or_else(|error| error.into_inner());
+    if !idle {
+        since.remove(root);
+        return None;
+    }
+    Some(*since.entry(root.to_path_buf()).or_insert(now))
 }
 
 /// Machine-wide live workers, keyed by project so every surface that states

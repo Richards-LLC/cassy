@@ -196,6 +196,8 @@ impl BuildGuardSnapshot {
             memory_psi_avg10: self.pressure.memory_some_avg10,
             live_workers: None,
             max_workers: None,
+            project_workers: None,
+            idle_since: None,
             pulled_at: None,
         }
     }

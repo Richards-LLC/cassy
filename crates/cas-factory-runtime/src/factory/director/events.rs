@@ -58,7 +58,11 @@ pub enum SupervisorActionableState {
     /// changes (cas-979c). It is not part of the delivery re-check
     /// ([`Self::same_step`]): a queue that shifts between detection and
     /// delivery must not drop the wake.
-    IdleFactoryReadyWork { tasks: Vec<String> },
+    ///
+    /// cas-2f10: `crown_holder` names the peer (`name@machine`) that holds the
+    /// project crown. This supervisor then asks it for a share of the work,
+    /// once per idle episode, instead of staying silent.
+    IdleFactoryReadyWork { tasks: Vec<String>, crown_holder: Option<String> },
 }
 
 impl SupervisorActionableState {
@@ -101,7 +105,10 @@ impl SupervisorActionableState {
             Self::AssembleGatePipeline { epic_id } => format!(
                 "Drive to the exit: all children of {epic_id} are terminal -> assemble the epic branch, run the integration gate, and queue the release/PR pipeline."
             ),
-            Self::IdleFactoryReadyWork { .. } => format!(
+            Self::IdleFactoryReadyWork { crown_holder: Some(holder), .. } => format!(
+                "Drive to the exit: no workers are running and ready work waits, but {holder} holds the project crown. Ask it for a share: `{tool_prefix}coordination action=message target={holder} summary=\"idle capacity\" message=\"<free slots; which ready tasks can I staff?>\"`, or request children with `{tool_prefix}factory action=epic_split id=<epic> target={holder} mine=<ids>`. Staff what it grants."
+            ),
+            Self::IdleFactoryReadyWork { crown_holder: None, .. } => format!(
                 "Drive to the exit: no workers are running and ready work waits. Read `{tool_prefix}task action=ready` and spawn a worker per task, or ask the operator what should run."
             ),
         }
@@ -173,8 +180,15 @@ impl SupervisorActionableState {
     fn wake_once_key(&self) -> Option<String> {
         match self {
             Self::MergeCloseBlocked { .. } => self.merged_close_blocked_relay_key(),
+            // cas-2f10: a peer's staffing reshapes the set, so beside a crown
+            // holder the wake comes once per idle episode.
+            Self::IdleFactoryReadyWork { crown_holder: Some(holder), .. } => {
+                Some(format!("{IDLE_READY_WORK_KEY_PREFIX}crown:{holder}"))
+            }
             // cas-979c: ready work wakes again only when the set of tasks changes.
-            Self::IdleFactoryReadyWork { tasks } => Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(","))),
+            Self::IdleFactoryReadyWork { tasks, crown_holder: None } => {
+                Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(",")))
+            }
             _ => None,
         }
     }
@@ -811,7 +825,7 @@ fn idle_factory_ready_work_state(
         .map(|task| task.id.clone())
         .collect();
     tasks.sort();
-    (!tasks.is_empty()).then_some(SupervisorActionableState::IdleFactoryReadyWork { tasks })
+    (!tasks.is_empty()).then_some(SupervisorActionableState::IdleFactoryReadyWork { tasks, crown_holder: None })
 }
 
 /// The focused epic's own exit steps, in priority order: its parked

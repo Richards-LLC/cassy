@@ -110,6 +110,16 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     assert!(retry_route(&root, &sender).await.unwrap().is_none());
     assert_eq!(server.received_requests().await.unwrap().iter().filter(|r| r.method == "POST").count(), 0);
 
+    // cas-2f10: an idle project publishes since when, and the episode holds
+    // until one of its workers lives.
+    publish_capacity(&root, &mut sender);
+    let idle: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
+    publish_capacity(&root, &mut sender);
+    let still: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
+    assert_eq!(idle["project_workers"], 0);
+    assert!(idle["idle_since"].is_string(), "{idle}");
+    assert_eq!(still["idle_since"], idle["idle_since"]);
+
     // Fresh local publication counts quiet live harnesses, excluding dead registry rows.
     let agents = crate::store::open_agent_store(&root).unwrap();
     let mut worker = cas_types::Agent::new("quiet-worker".into(), "quiet-worker".into());
@@ -130,6 +140,8 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     publish_capacity(&root, &mut sender);
     let sample: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     assert_eq!(sample["live_workers"], 1);
+    assert_eq!(sample["project_workers"], 1);
+    assert!(sample["idle_since"].is_null(), "{sample}");
     assert_eq!(sample["max_workers"], 20);
     assert_eq!(sample["free_slots"], 1);
     worker.id = "last-local-slot".into(); worker.name = "last-local-slot".into();
@@ -138,6 +150,66 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     publish_capacity(&root, &mut sender);
     let sample: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     assert_eq!(sample["free_slots"], 0);
+}
+
+/// cas-2f10: Dec 16 the crown holder filled 8/8 workers while its own peer on
+/// prowl sat at 0 workers for 149 minutes, and nothing told it. It hears once
+/// per idle episode, and only while it needs hands.
+#[tokio::test(flavor = "multi_thread")]
+async fn crown_holder_hears_once_per_idle_peer_episode_cas_2f10() {
+    let server = MockServer::start().await;
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (root, _sender) = failed_route_fixture(&server, env.home()).await;
+    let idle_peer = |id: &str, workers: usize, idle_mins: i64| {
+        let mut peer = peer(id, 2, 0.5, 0);
+        let mut capacity: serde_json::Value =
+            serde_json::from_str(peer["metadata"][CAPACITY_META].as_str().unwrap()).unwrap();
+        capacity["live_workers"] = workers.into();
+        capacity["project_workers"] = workers.into();
+        capacity["idle_since"] = (Utc::now() - Duration::minutes(idle_mins)).to_rfc3339().into();
+        peer["metadata"][CAPACITY_META] = capacity.to_string().into();
+        peer
+    };
+    let directory_with = |idle_mins: i64| {
+        directory(vec![idle_peer("prowl", 0, idle_mins), idle_peer("fresh", 0, 2), idle_peer("busy", 3, 0)])
+    };
+    let serve = |body: serde_json::Value| {
+        Mock::given(method("GET")).and(path("/api/agents")).respond_with(ResponseTemplate::new(200).set_body_json(body))
+    };
+    server.reset().await;
+    serve(directory_with(149)).mount(&server).await;
+    let notify = |root: std::path::PathBuf| {
+        tokio::task::spawn_blocking(move || crate::cloud::peers::notify_idle_peer_capacity(&root, "local-sup"))
+    };
+    let notices = |root: &Path| -> Vec<String> {
+        crate::store::open_supervisor_queue_store(root).unwrap().list_pending("local-sup").unwrap()
+            .into_iter().map(|notice| notice.payload).filter(|payload| payload.contains("peer_capacity_idle")).collect()
+    };
+
+    // The ready task waits unstaffed: the idle peer is named once, however often the crown renews.
+    notify(root.clone()).await.unwrap();
+    notify(root.clone()).await.unwrap();
+    let told = notices(&root);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("prowl@prowl has had no workers for 2h"), "{told:?}");
+    let hint_root = root.clone();
+    let hint = tokio::task::spawn_blocking(move || crate::cloud::peers::idle_peer_hint_for(&hint_root, Some("local-sup")))
+        .await.unwrap();
+    assert!(hint.contains("prowl@prowl has no workers"), "{hint}");
+
+    // A new idle episode while nothing waits for hands says nothing.
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut waiting = tasks.get("cas-retry").unwrap();
+    waiting.assignee = Some("local-worker".into());
+    tasks.update(&waiting).unwrap();
+    server.reset().await;
+    serve(directory_with(30)).mount(&server).await;
+    notify(root.clone()).await.unwrap();
+    assert_eq!(notices(&root).len(), 1);
+    // Ready work again: the new episode is told.
+    tasks.add(&cas_types::Task::new("cas-next".into(), "Next ready task".into())).unwrap();
+    notify(root.clone()).await.unwrap();
+    assert_eq!(notices(&root).len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

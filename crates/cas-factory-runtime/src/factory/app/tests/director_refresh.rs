@@ -1660,7 +1660,7 @@ pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     queue.record_terminal_operator_turn(session, &format!(
         "[CAS reply: explicitly acknowledges notification_id={ask}]\nStaff it",
     )).unwrap();
-    assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()] }]);
+    assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()], crown_holder: None }]);
 
     let mut supervisor = cas_types::Agent::new_with_role(
         "local-supervisor".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
@@ -1673,10 +1673,22 @@ pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
         renewed_at: now, expires_at: now + chrono::Duration::minutes(10), epoch: 1, renewal_count: 1,
     };
     crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
+    // cas-2f10: Dec 16 a non-crown peer sat at 0 workers for 149 minutes
+    // beside 20 ready tasks with no wake. It now wakes, sent to the holder.
+    let crowned = stalls(&mut app);
+    assert_eq!(crowned, vec![SupervisorActionableState::IdleFactoryReadyWork {
+        tasks: vec!["cas-backlog".into()], crown_holder: Some("remote@other-machine".into()),
+    }]);
+    assert!(crowned[0].next_step_text().contains("remote@other-machine holds the project crown"));
+    // The operator's standby still holds it.
+    crate::factory_standby::enter(&cas, &crate::factory_standby::Standby {
+        session: session.into(), since: chrono::Utc::now(), handoff: None, workers: Vec::new(),
+    }).unwrap();
     assert!(stalls(&mut app).is_empty());
+    crate::factory_standby::clear(&cas, session).unwrap();
     holder.expires_at = now - chrono::Duration::seconds(1);
     crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
-    assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()] }]);
+    assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()], crown_holder: None }]);
 
     let lane = "epic/retired-train";
     let mut retired = Task::new("cas-retired".into(), "Retired release train".into());
@@ -1691,12 +1703,12 @@ pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     stores.task_store.update(&backlog).unwrap();
     assert!(stalls(&mut app).is_empty());
     stores.task_store.add(&Task::new("cas-live".into(), "Ready on the default branch".into())).unwrap();
-    assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()] }]);
+    assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()], crown_holder: None }]);
 
     // cas-979c: a wake the relay would drop (a full machine, a held
     // project) fails delivery revalidation, so it keeps no key.
     let event = DirectorEvent::SupervisorStalled {
-        next_step: SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()] },
+        next_step: SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()], crown_holder: None },
         occurrence: chrono::Utc::now().to_rfc3339(), actionable_idle_secs: 600,
         operator_page_episode: None,
     };

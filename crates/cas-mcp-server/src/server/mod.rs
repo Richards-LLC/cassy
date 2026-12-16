@@ -192,8 +192,16 @@ impl CasCore {
         let same_process = pinned.pid == row.pid
             && pinned.pid_starttime == row.pid_starttime
             && pinned.ppid == row.ppid;
-        (same_epoch && if repair { local } else { same_process || self.sibling_transport(pinned, row) })
-            || (row.is_alive() && EmbeddedDaemon::owns_current_supervisor(&self.cas_root, row))
+        // A pinned sibling row still names the sibling: re-prove it each time.
+        let sibling = row.pid.is_some_and(|pid| pid != std::process::id())
+            && row.ppid == Some(crate::agent_id::get_cc_pid_for_mcp());
+        (same_epoch && if repair {
+            local
+        } else if sibling {
+            self.sibling_transport(pinned, row)
+        } else {
+            same_process
+        }) || (row.is_alive() && EmbeddedDaemon::owns_current_supervisor(&self.cas_root, row))
     }
 
     /// A Codex native child's first tool call starts another MCP transport
@@ -202,8 +210,7 @@ impl CasCore {
     /// successor: same harness incarnation and conversation, no recorded end.
     fn sibling_transport(&self, pinned: &crate::types::Agent, row: &crate::types::Agent) -> bool {
         use crate::daemon::{LivenessOutcome, PPID_STARTTIME_KEY};
-        row.ppid == Some(crate::agent_id::get_cc_pid_for_mcp())
-            && pinned.ppid == row.ppid
+        pinned.ppid == row.ppid
             && pinned.metadata.get(PPID_STARTTIME_KEY) == row.metadata.get(PPID_STARTTIME_KEY)
             && pinned.cc_session_id == row.cc_session_id
             && matches!(
@@ -1494,23 +1501,6 @@ mod role_registration_tests {
             assert_eq!(owner.agent_id, id);
             assert_eq!(repaired.cc_session_id, corrupted.cc_session_id);
 
-            // cas-df56: a native child's first tool call started a second
-            // transport of this harness, which re-registered the session.
-            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-            let mut sibling = agents.get(&id).unwrap();
-            sibling.pid = Some(child.id());
-            crate::daemon::stamp_pid_fingerprint(&mut sibling, child.id());
-            let mut ended = sibling.clone();
-            ended.status = crate::types::AgentStatus::Shutdown;
-            agents.update(&ended).unwrap();
-            let ended_refused = core.get_agent_id().is_err();
-            agents.update(&sibling).unwrap();
-            let kept = core.get_agent_id().is_ok() && core.registration().is_some();
-            child.kill().unwrap();
-            child.wait().unwrap();
-            assert!(ended_refused, "old core acted for an ended sibling row: {status}");
-            assert!(kept, "a sibling transport ended the live supervisor: {status}");
-
             // A successor under another live harness reused the cached ID.
             let mut successor = agents.get(&id).unwrap();
             successor.pid = Some(i32::MAX as u32);
@@ -1552,6 +1542,23 @@ mod role_registration_tests {
             fresh.bind_agent_identity(id.clone(), AgentIdentitySource::ServerInternal).unwrap();
             assert!(fresh.get_agent_id().is_err(), "repaired another machine's row: {status}");
             assert_eq!(agents.get(&id).unwrap().pid, Some(i32::MAX as u32));
+
+            // cas-df56: a native child's first tool call started a second
+            // transport of this harness, which re-registered the session.
+            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let mut sibling = repaired.clone();
+            sibling.pid = Some(child.id());
+            crate::daemon::stamp_pid_fingerprint(&mut sibling, child.id());
+            agents.update(&sibling).unwrap();
+            let kept = core.get_agent_id().is_ok() && core.registration().is_some();
+            // SessionEnd recorded, its row cleanup failed: the pinned sibling ends too.
+            cas_store::SqliteAgentStore::open(&root).unwrap()
+                .record_session_end(&id, Some("exit")).unwrap();
+            let ended_refused = core.get_agent_id().is_err() && core.current_registration(&id).is_none();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(kept, "a sibling transport ended the live supervisor: {status}");
+            assert!(ended_refused, "old core acted for an ended sibling row: {status}");
         }
     }
 

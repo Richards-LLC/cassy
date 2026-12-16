@@ -309,12 +309,13 @@ pub async fn run_epic_close_fixture_cas_7e91e(
             imported: false,
         };
         cas_store::record_qa_batch_receipt(&cas_dir, &receipt(rev_parse_local(p, "main"), &["cas-74cb-child-00"])).unwrap();
+        let theoretical = serde_json::json!([{"file": "LEDGER.md", "line": 4, "category": "missing_validation", "severity": "warning",
+            "problem": "The mandatory combined epic receipt is for another tip and omits a demo.",
+            "triage": {"reach": "theoretical", "severity": "broken"}}]).to_string();
         let stopped = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": dispatch.id, "status": "rejected",
             "summary": "Epic evidence prerequisite failed: the receipt names another build and covers only cas-74cb-child-00. Review stopped at this prerequisite; no implementation approval is inferred.",
-            "issues": serde_json::json!([{"file": "LEDGER.md", "line": 4, "category": "missing_validation", "severity": "warning",
-                "problem": "The mandatory combined epic receipt is for another tip and omits a demo.",
-                "triage": {"reach": "theoretical", "severity": "broken"}}]).to_string(),
+            "issues": theoretical,
         })).unwrap();
         let held = service.verification(Parameters(stopped)).await.unwrap();
         let stopped = cas_store::get_verification_for_dispatch(&cas_dir, &dispatch.id).unwrap().unwrap();
@@ -351,13 +352,17 @@ pub async fn run_epic_close_fixture_cas_7e91e(
             .unwrap()
             .unwrap();
         assert_ne!(fresh.id, dispatch.id);
+        // With the current-tip receipt the review completed, so the ordinary
+        // finding impact policy approves a rejection holding only a theoretical finding.
         let approve = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": fresh.id,
-            "verification_type": "epic", "status": "approved",
-            "summary": "Fixture: current-tip assembly and epic walk accepted after the recorded stale-walk rejection.",
+            "verification_type": "epic", "status": "rejected", "issues": theoretical,
+            "summary": "Fixture: current-tip assembly and epic walk reviewed after the recorded stale-walk rejection.",
         })).unwrap();
         let verdict = service.verification(Parameters(approve)).await.unwrap();
         assert_ne!(verdict.is_error, Some(true), "{verdict:?}");
+        let approved = cas_store::get_verification_for_dispatch(&cas_dir, &fresh.id).unwrap().unwrap();
+        assert_eq!(approved.status, VerificationStatus::Approved, "{verdict:?}");
         response = service.task(Parameters(request)).await.unwrap();
     }
     let elapsed = started.elapsed();

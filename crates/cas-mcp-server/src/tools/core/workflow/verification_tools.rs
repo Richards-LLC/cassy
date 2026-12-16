@@ -967,10 +967,10 @@ impl CasCore {
             }
         }
 
-        // A rejection that stopped at the epic's owed evidence judged no implementation:
-        // keep the review incomplete on this dispatch instead of approving or rejecting it.
-        let evidence_hold = if VerificationStatus::from_storage(&req.status, None) == VerificationStatus::Rejected
-            && !authored_content.issues.iter().any(blocks_today)
+        // A rejection stopped at the epic's owed evidence judged no implementation, so
+        // the finding impact policy cannot approve it: the review stays incomplete here.
+        let evidence_hold = if status == VerificationStatus::Approved
+            && VerificationStatus::from_storage(&req.status, None) == VerificationStatus::Rejected
         {
             owed_epic_evidence(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?

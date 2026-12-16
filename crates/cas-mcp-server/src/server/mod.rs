@@ -174,8 +174,9 @@ impl CasCore {
 
     /// Whether a supervisor row is still the one this core pinned. A dead row
     /// may be repaired within its epoch on this machine. A live row must name
-    /// the same process, unless an explicit start under this harness rewrote
-    /// it: the proof a daemon needs before it adopts a heartbeat.
+    /// the same process or a live sibling transport of this harness, unless
+    /// an explicit start under this harness rewrote it: the proof a daemon
+    /// needs before it adopts a heartbeat.
     fn still_acts_for(
         &self,
         pinned: Option<&crate::types::Agent>,
@@ -191,8 +192,31 @@ impl CasCore {
         let same_process = pinned.pid == row.pid
             && pinned.pid_starttime == row.pid_starttime
             && pinned.ppid == row.ppid;
-        (same_epoch && if repair { local } else { same_process })
+        (same_epoch && if repair { local } else { same_process || self.sibling_transport(pinned, row) })
             || (row.is_alive() && EmbeddedDaemon::owns_current_supervisor(&self.cas_root, row))
+    }
+
+    /// A Codex native child's first tool call starts another MCP transport
+    /// under the same harness, which re-registers the inherited session
+    /// (cas-df56). Its live backend is a sibling of this core, not a
+    /// successor: same harness incarnation and conversation, no recorded end.
+    fn sibling_transport(&self, pinned: &crate::types::Agent, row: &crate::types::Agent) -> bool {
+        use crate::daemon::{LivenessOutcome, PPID_STARTTIME_KEY};
+        row.ppid == Some(crate::agent_id::get_cc_pid_for_mcp())
+            && pinned.ppid == row.ppid
+            && pinned.metadata.get(PPID_STARTTIME_KEY) == row.metadata.get(PPID_STARTTIME_KEY)
+            && pinned.cc_session_id == row.cc_session_id
+            && matches!(
+                crate::daemon::evaluate_liveness(
+                    row,
+                    crate::daemon::pid_alive,
+                    crate::daemon::pid_matches_fingerprint,
+                ),
+                LivenessOutcome::Alive { fingerprint_checked: true, .. }
+            )
+            && cas_store::SqliteAgentStore::open(&self.cas_root)
+                .and_then(|store| store.current_supervisor_registration(row))
+                .unwrap_or(false)
     }
 
     pub fn has_server_internal_identity(&self, agent_id: &str) -> bool {
@@ -1469,6 +1493,23 @@ mod role_registration_tests {
             ).expect("workers can still resolve the supervisor after its heartbeat");
             assert_eq!(owner.agent_id, id);
             assert_eq!(repaired.cc_session_id, corrupted.cc_session_id);
+
+            // cas-df56: a native child's first tool call started a second
+            // transport of this harness, which re-registered the session.
+            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let mut sibling = agents.get(&id).unwrap();
+            sibling.pid = Some(child.id());
+            crate::daemon::stamp_pid_fingerprint(&mut sibling, child.id());
+            let mut ended = sibling.clone();
+            ended.status = crate::types::AgentStatus::Shutdown;
+            agents.update(&ended).unwrap();
+            let ended_refused = core.get_agent_id().is_err();
+            agents.update(&sibling).unwrap();
+            let kept = core.get_agent_id().is_ok() && core.registration().is_some();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(ended_refused, "old core acted for an ended sibling row: {status}");
+            assert!(kept, "a sibling transport ended the live supervisor: {status}");
 
             // A successor under another live harness reused the cached ID.
             let mut successor = agents.get(&id).unwrap();

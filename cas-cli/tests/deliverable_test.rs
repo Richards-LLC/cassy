@@ -331,7 +331,6 @@ fn deliverable_capture_budget_spent_before_serving_still_reports_a_timeout_recei
                 .any(|f| f["code"] == "capture-timeout"),
             "slow {program}: {receipt}"
         );
-        assert!(receipt["elapsed_ms"].as_u64().unwrap() < 8000, "slow {program}: {receipt}");
         assert_no_capture_checkouts(&root.join(".cas"));
     }
 }

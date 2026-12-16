@@ -6,8 +6,18 @@ pub use cas_factory_runtime::factory::daemon::runtime::queue_and_events::gh_1153
 use cas_factory_runtime::factory::daemon::runtime::queue_and_events::gh_1153_idle_pty_delivery_tests as real;
 
 #[tokio::test]
+async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas_1568() {
+    real::agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas_1568().await;
+}
+
+#[tokio::test]
 async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
     real::cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts().await;
+}
+
+#[tokio::test]
+async fn draft_held_watchdog_nudges_are_never_reported_sent_cas_1568() {
+    real::draft_held_watchdog_nudges_are_never_reported_sent_cas_1568().await;
 }
 
 #[tokio::test]

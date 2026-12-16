@@ -111,6 +111,11 @@ async fn queued_finish_can_be_cancelled_without_typing_then_exit_is_accepted_cas
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b8ab() {
+    real::reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b8ab().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
     real::reload_cassy_requires_a_replacement_live_registry_pid_and_version().await;
 }

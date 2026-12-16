@@ -429,6 +429,7 @@ pub struct PayloadWrite(std::sync::Arc<std::sync::Mutex<InjectWriteState>>);
 struct InjectWriteState {
     payload: Option<std::result::Result<(), String>>,
     submit: Option<std::result::Result<(), String>>,
+    submitted_at: Option<(std::time::Instant, std::time::SystemTime)>,
 }
 
 impl PayloadWrite {
@@ -437,7 +438,17 @@ impl PayloadWrite {
     }
 
     fn submit_finished(&self, result: std::result::Result<(), String>) {
-        self.0.lock().unwrap_or_else(|p| p.into_inner()).submit = Some(result);
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        state.submitted_at = result
+            .is_ok()
+            .then(|| (std::time::Instant::now(), std::time::SystemTime::now()));
+        state.submit = Some(result);
+    }
+
+    /// When the submit CR reached the PTY, on the monotonic and wall clocks; `None` while it is
+    /// pending or after it failed.
+    pub fn submitted_at(&self) -> Option<(std::time::Instant, std::time::SystemTime)> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).submitted_at
     }
 
     /// Pending until both writes finish; either physical failure is reported.
@@ -1992,9 +2003,24 @@ impl Pane {
     }
 
     /// Write one key to a panel the daemon is walking. It is neither a draft nor
-    /// a submitted turn, and it is not attached-client input.
-    pub async fn deliver_panel_key(&self, data: &[u8]) -> Result<()> {
-        self.write(data).await
+    /// a submitted turn, and it is not attached-client input. The key is its own
+    /// submit: the receipt's `submitted_at` is when it reached the PTY.
+    pub async fn deliver_panel_key(&self, data: &[u8]) -> Result<PayloadWrite> {
+        match &self.backend {
+            PaneBackend::Pty(pty) => {
+                let receipt = PayloadWrite::default();
+                receipt.payload_finished(Ok(()));
+                let written = receipt.clone();
+                pty.input().write_then(
+                    data,
+                    Box::new(move |result| {
+                        written.submit_finished(result.map_err(|error| error.to_string()))
+                    }),
+                )?;
+                Ok(receipt)
+            }
+            PaneBackend::None => Err(Error::pty("Pane has no backend")),
+        }
     }
 
     /// Whether a previous CAS injection is still awaiting its delayed submit.

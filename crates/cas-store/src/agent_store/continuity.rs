@@ -38,6 +38,10 @@ pub struct SessionEnd {
     pub tasks: Vec<Value>,
     pub workers: Vec<Value>,
     pub pending: Vec<Value>,
+    /// Every same-session human direction (verified Commander send or
+    /// terminal input), processed or not, newest occurrence first (cas-1dbd).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directions: Vec<Value>,
 }
 
 impl SessionEnd {
@@ -197,6 +201,7 @@ fn snapshot(
         tasks: Vec::new(),
         workers: Vec::new(),
         pending: Vec::new(),
+        directions: Vec::new(),
     };
     if role == "supervisor" {
         handoff.workers = rows(
@@ -313,6 +318,12 @@ fn snapshot(
         }
         handoff.pending.extend(asks);
         handoff.pending.extend(inherited_receipts);
+        handoff.directions = rows(
+            conn,
+            "prompt_queue",
+            "SELECT id,source,prompt,created_at FROM prompt_queue WHERE factory_session IS ?2 AND ((source LIKE 'commander:%' AND operator_verified=1 AND (target=?1 OR (target='supervisor' AND ?2 IS NOT NULL))) OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL)) ORDER BY julianday(created_at) DESC, id DESC",
+            &[&name, &session],
+        )?;
     }
     Ok(Some((handoff, role, machine)))
 }

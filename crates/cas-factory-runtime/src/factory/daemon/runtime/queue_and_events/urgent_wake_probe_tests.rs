@@ -329,7 +329,7 @@ pub fn watchdog_row_records_are_truthful_gh_1153() {
     );
     assert_eq!(attempt, cas_store::WakeAttempt::Failed);
 
-    let flag = normal_delivery_watchdog_flag_detail(NormalDeliveryTurnEvidence::NoTurn, false);
+    let flag = normal_delivery_watchdog_flag_detail(NormalDeliveryTurnEvidence::NoTurn, false, true);
 }
 
 // app-test #[test]

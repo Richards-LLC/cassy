@@ -16,6 +16,11 @@ async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn reexec_refuses_while_spawn_ingress_holds_a_dequeued_batch_cas_c7bf() {
+    real::reexec_refuses_while_spawn_ingress_holds_a_dequeued_batch_cas_c7bf().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn refused_reexec_preflight_leaves_live_session_untouched() {
     real::refused_reexec_preflight_leaves_live_session_untouched().await;
 }

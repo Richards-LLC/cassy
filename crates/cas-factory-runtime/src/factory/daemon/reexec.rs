@@ -30,6 +30,9 @@ pub(super) struct Handoff {
     reply: Option<i32>,
     #[serde(default)]
     reply_pending: Vec<u8>,
+    /// cas-c7bf: cleanup jobs this reexec marked failed past their deadline.
+    #[serde(default)]
+    cleared_jobs: Vec<String>,
     pub(super) app: AppHandoff,
 }
 
@@ -151,7 +154,7 @@ impl FactoryDaemon {
         }
         let crash_occurrences = self.relay_jobs.crash_cleanups.iter()
             .map(|(key, pending)| (pending.worker.as_str(), key.as_str()));
-        self.app.ensure_reexec_jobs_idle(blockers, crash_occurrences)?;
+        let cleared_jobs = self.app.ensure_reexec_jobs_idle(blockers, crash_occurrences)?;
         ensure!(
             self.app.mux.handoff_ready(),
             "Pane injection is still active; retry reexec"
@@ -159,6 +162,14 @@ impl FactoryDaemon {
         self.queue_jobs
             .flush_for_reexec(self.app.cas_dir(), Duration::from_secs(5))
             .await?;
+        // cas-c7bf: checked after the flush, which lets a running poll finish
+        // and deposit its batch.
+        let held = self.queue_jobs.spawn_ingress.undelivered_request_ids();
+        ensure!(
+            held.is_empty(),
+            "Spawn batch in flight (spawn requests {}); retry reexec",
+            held.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
+        );
         let store_worker = runtime::store_worker::global();
         ensure!(
             store_worker.wait_idle(Duration::from_secs(5)),
@@ -186,6 +197,7 @@ impl FactoryDaemon {
             teams_present: self.teams.is_some(),
             reply: reply.as_ref().map(|(fd, _)| *fd),
             reply_pending: reply.map(|(_, pending)| pending).unwrap_or_default(),
+            cleared_jobs,
             app,
         };
         let result = (|| {
@@ -609,6 +621,7 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
         panes_adopted: manifest.app.mux.panes.len(),
         fallback,
         error: fallback.then(|| "Candidate failed before adoption; restored previous image".into()),
+        cleared_stale_jobs: manifest.cleared_jobs.clone(),
         at: chrono::Utc::now(),
     };
     crate::factory::record_daemon_lifecycle(

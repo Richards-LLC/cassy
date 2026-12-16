@@ -47,18 +47,25 @@ pub struct CrashCleanupOutcome {
 
 pub const WORKER_CLEANUP_WARN_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// cas-c7bf: longest an unfinished cleanup may block reexec. Its intent stays
+/// on disk, and the next daemon image adopts and retries it.
+pub const WORKER_CLEANUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 pub struct WorkerCleanupJob {
     pub worker: String,
     pub occurrence: String,
     pub started: Instant,
     pub warned: bool,
+    /// cas-c7bf: unfinished past [`WORKER_CLEANUP_DEADLINE`]; marked failed
+    /// and no longer a reexec blocker.
+    pub expired: bool,
     pub handle: std::thread::JoinHandle<CrashCleanupOutcome>,
     pub recovery_path: Option<PathBuf>,
 }
 
 impl WorkerCleanupJob {
     pub fn new(worker: String, handle: std::thread::JoinHandle<CrashCleanupOutcome>) -> Self {
-        Self { worker, occurrence: uuid::Uuid::new_v4().to_string(), started: Instant::now(), warned: false, handle, recovery_path: None }
+        Self { worker, occurrence: uuid::Uuid::new_v4().to_string(), started: Instant::now(), warned: false, expired: false, handle, recovery_path: None }
     }
 }
 
@@ -665,7 +672,10 @@ impl FactoryApp {
             { continue; }
             // Different registrations/checkouts with one display name
             // serialize through the same existing worker-name reservation.
-            if self.crash_cleanup_pending(&request.agent.name) { retry = true; continue; }
+            if self.crash_cleanup_pending(&request.agent.name) || self.expired_cleanup_holds(&request.agent.name) {
+                retry = true;
+                continue;
+            }
             if incoming {
                 if request.staging_complete.is_none() {
                     // Upgrade an old intent once. Persist a negative result as
@@ -742,6 +752,59 @@ impl FactoryApp {
         }
     }
 
+    /// cas-c7bf: an unfinished cleanup past [`WORKER_CLEANUP_DEADLINE`] is
+    /// marked failed once, releases its name and stops blocking reexec. While
+    /// its thread may still touch the worktree, a same-name spawn, respawn or
+    /// recycle fails at once instead of waiting (cas-58a3 H1). Reexec ends the
+    /// thread, and the next image retries the persisted intent.
+    /// Returns one line per failed job still running.
+    pub fn expire_worker_cleanups_at(&mut self, now: Instant) -> Vec<String> {
+        let mut failed = Vec::new();
+        let mut lines = Vec::new();
+        for job in &mut self.worktree_cleanup_jobs {
+            if job.handle.is_finished()
+                || (!job.expired && now.saturating_duration_since(job.started) < WORKER_CLEANUP_DEADLINE)
+            {
+                continue;
+            }
+            let line = crate::factory::app::handoff::reexec_job_blocker(
+                "worktree_cleanup", &job.worker, &job.occurrence, Some(job.started), now,
+            );
+            if !job.expired {
+                job.expired = true;
+                tracing::warn!(blocker = %line, recovery = ?job.recovery_path,
+                    "worker cleanup missed its deadline; marked failed and no longer blocks reexec");
+                failed.push(job.worker.clone());
+            }
+            lines.push(line);
+        }
+        for worker in failed {
+            self.release_crash_cleanup(&worker);
+            self.set_error(format!(
+                "Worker '{worker}' worktree cleanup did not finish within {} minutes and was marked failed; \
+                 it no longer blocks reexec, and the next daemon start retries it.",
+                WORKER_CLEANUP_DEADLINE.as_secs() / 60,
+            ));
+        }
+        lines
+    }
+
+    /// Held until its late finish is applied, not merely until the thread ends.
+    fn expired_cleanup_holds(&self, name: &str) -> bool {
+        self.worktree_cleanup_jobs.iter().any(|job| job.expired && job.worker == name)
+    }
+
+    /// cas-c7bf: a name whose failed cleanup still runs is refused, not queued.
+    pub fn refuse_expired_cleanup_hold(&self, name: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.expired_cleanup_holds(name),
+            "Worker '{name}' worktree cleanup missed its {}-minute deadline and has not finished; \
+             nothing reuses that name until it does or `cas factory reexec` replaces this daemon",
+            WORKER_CLEANUP_DEADLINE.as_secs() / 60,
+        );
+        Ok(())
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn worker_worktree_cleanups_pending(&self) -> bool {
         !self.worktree_cleanup_jobs.is_empty()
@@ -765,10 +828,13 @@ impl FactoryApp {
     }
 
     fn apply_worker_cleanup(&mut self, job: WorkerCleanupJob) {
+        // An expired job released its name when it expired.
+        if !job.expired {
+            self.release_crash_cleanup(&job.worker);
+        }
         match job.handle.join() {
-            Ok(outcome) => self.apply_crash_cleanup(&job.worker, outcome),
+            Ok(outcome) => self.apply_cleanup_outcome(&job.worker, outcome),
             Err(_) => {
-                self.abandon_crash_cleanup(&job.worker);
                 self.set_error(format!("Worker '{}' worktree cleanup failed: cleanup thread panicked", job.worker));
             }
         }
@@ -855,6 +921,10 @@ impl FactoryApp {
     /// reclaimed worktree, and surface a preserved or failed one.
     pub fn apply_crash_cleanup(&mut self, name: &str, outcome: CrashCleanupOutcome) {
         self.release_crash_cleanup(name);
+        self.apply_cleanup_outcome(name, outcome);
+    }
+
+    fn apply_cleanup_outcome(&mut self, name: &str, outcome: CrashCleanupOutcome) {
         match outcome.worktree {
             None | Some(Ok(RemoveOutcome::NotTracked)) => {}
             Some(Ok(RemoveOutcome::Removed)) => {

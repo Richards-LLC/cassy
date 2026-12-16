@@ -963,11 +963,14 @@ pub fn stage_dead_worker_cleanup(
         }
         // Keep prefix progress if a later registration fails. The file
         // remains pending until the entire captured group is committed.
-        for (_, mut current) in group {
-            current
+        for (_, read) in group {
+            let mut staged = read.clone();
+            staged
                 .metadata
                 .insert(WORKER_CLEANUP_STAGED.into(), "true".into());
-            store.update(&current).map_err(std::io::Error::other)?;
+            store
+                .update_if_current(&read, &staged)
+                .map_err(std::io::Error::other)?;
         }
     }
     // A previous call may have committed its DB marks but failed its final

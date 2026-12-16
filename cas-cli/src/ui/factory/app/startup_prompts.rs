@@ -7,28 +7,37 @@ use super::*;
 /// that exact id to privileged supervisor authority without trusting a request
 /// field or `CAS_AGENT_ROLE`. A later MCP auto-registration is idempotent and
 /// preserves the stored role in `SqliteAgentStore::register`.
+///
+/// The stamp names the supervisor; it never revives one. An ended session
+/// comes back only through its own next SessionStart, and a row replaced
+/// after it was read here is left to the registration that replaced it.
 pub(super) fn stamp_trusted_factory_supervisor(
+    cas_root: &std::path::Path,
     agent_store: &dyn crate::store::AgentStore,
     session_id: &str,
     supervisor_name: &str,
     factory_session: &str,
 ) -> anyhow::Result<()> {
-    use crate::types::{Agent, AgentRole, AgentStatus};
+    use crate::types::{Agent, AgentRole};
 
-    match agent_store.get(session_id) {
-        Ok(mut agent) => {
-            agent.name = supervisor_name.to_string();
-            agent.role = AgentRole::Supervisor;
-            agent.status = AgentStatus::Active;
-            agent.factory_session = Some(factory_session.to_string());
-            agent_store.update(&agent)?;
-        }
-        Err(_) => {
-            let mut agent = Agent::new(session_id.to_string(), supervisor_name.to_string());
-            agent.role = AgentRole::Supervisor;
-            agent.factory_session = Some(factory_session.to_string());
-            agent_store.register(&agent)?;
-        }
+    let read = match agent_store.get(session_id) {
+        Ok(agent) => Some(agent),
+        Err(crate::store::StoreError::NotFound(_)) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let mut next = read
+        .clone()
+        .unwrap_or_else(|| Agent::new(session_id.to_string(), supervisor_name.to_string()));
+    next.name = supervisor_name.to_string();
+    next.role = AgentRole::Supervisor;
+    next.factory_session = Some(factory_session.to_string());
+    if crate::mcp::daemon::supervisor_session_ended(cas_root, &next)? {
+        return Ok(());
+    }
+    match &read {
+        Some(read) if cas_store::same_registration(read, &next) => {}
+        Some(read) => agent_store.update_if_current(read, &next)?,
+        None => agent_store.register(&next)?,
     }
     Ok(())
 }

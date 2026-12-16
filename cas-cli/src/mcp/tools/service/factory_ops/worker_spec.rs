@@ -148,13 +148,20 @@ pub(crate) fn record_reset_registration(
     new_session: &str,
 ) -> ResetRegistration {
     match store.get(&pre_reset.id) {
-        Ok(mut current) => {
-            if current.cc_session_id.as_deref() == Some(new_session) {
+        Ok(read) => {
+            let names_new_session =
+                |row: &cas_types::Agent| row.cc_session_id.as_deref() == Some(new_session);
+            if names_new_session(&read) {
                 return ResetRegistration::Recorded;
             }
-            current.cc_session_id = Some(new_session.to_string());
-            match store.update(&current) {
+            let mut next = read.clone();
+            next.cc_session_id = Some(new_session.to_string());
+            match store.update_if_current(&read, &next) {
                 Ok(()) => ResetRegistration::Recorded,
+                // The new conversation's SessionStart won the row first.
+                Err(_) if store.get(&read.id).is_ok_and(|row| names_new_session(&row)) => {
+                    ResetRegistration::Recorded
+                }
                 Err(error) => ResetRegistration::Unrecorded(error.to_string()),
             }
         }

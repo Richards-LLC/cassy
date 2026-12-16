@@ -916,6 +916,7 @@ impl FactoryApp {
             match crate::store::open_agent_store(&self.cas_dir) {
                 Ok(agent_store) => {
                     if let Err(error) = stamp_trusted_factory_supervisor(
+                        &self.cas_dir,
                         agent_store.as_ref(),
                         &supervisor_session_id,
                         &self.supervisor_name,
@@ -1243,6 +1244,7 @@ mod tests {
         store.register(&standard).unwrap();
 
         stamp_trusted_factory_supervisor(
+            &cas_root,
             store.as_ref(),
             "spawned-session",
             "wise-viper-85",
@@ -1263,6 +1265,23 @@ mod tests {
             store.get("spawned-session").unwrap().role,
             AgentRole::Supervisor
         );
+
+        // cas-7a27: a factory re-exec stamps again after the session ended.
+        // The stamp names a supervisor; it never brings an ended one back.
+        let mut ended = store.get("spawned-session").unwrap();
+        ended.status = crate::types::AgentStatus::Shutdown;
+        store.update(&ended).unwrap();
+        stamp_trusted_factory_supervisor(
+            &cas_root,
+            store.as_ref(),
+            "spawned-session",
+            "wise-viper-85",
+            "factory-next",
+        )
+        .unwrap();
+        let after = store.get("spawned-session").unwrap();
+        assert_eq!(after.status, crate::types::AgentStatus::Shutdown);
+        assert_eq!(after.factory_session, ended.factory_session);
     }
 
     /// cas-0263: the Claude launch surface is the queued intro prompt (Claude has

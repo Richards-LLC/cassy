@@ -425,12 +425,6 @@ open_or_update_pr() {
     if jq -e '.state == "MERGED" or .mergeQueueEntry != null' <<<"$state" >/dev/null; then
         say "PR #$pr_number admission verified; the merge queue proves this tree"
     else
-        local checks
-        checks="$("$gh_bin" pr checks "$pr_number" --required --json name,bucket 2>/dev/null || true)"
-        if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"${checks:-[]}" >/dev/null; then
-            say "PR #$pr_number not admitted: required checks failed; repair and rerun"
-            exit 3
-        fi
         say "PR #$pr_number auto-merge requested; not admitted yet"
     fi
 }

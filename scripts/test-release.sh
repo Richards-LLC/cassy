@@ -82,7 +82,6 @@ case "$1 $2" in
     fi
     [[ "${FAKE_MERGE_EXIT:-0}" == 0 ]] && touch "$state/admitted"
     exit "${FAKE_MERGE_EXIT:-0}" ;;
-  "pr checks") cat "${FAKE_PR_CHECKS_JSON:?}" ;;
   "api graphql")
     [[ "${*: -2:1}" == --jq ]] || exit 1
     jq -n --argjson draft "$(test -f "$state/draft" && echo true || echo false)" \
@@ -116,8 +115,6 @@ export RELEASE_DATE=2026-10-15
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 mkdir -p "$FAKE_GH_STATE"
-export FAKE_PR_CHECKS_JSON="$tmp/checks-green.json"
-echo '[{"name":"Scoped Validation (fast)","bucket":"pass","link":"https://example.test/actions/runs/1/job/11"},{"name":"Scoped Validation (factory/PR)","bucket":"skipping","link":"https://example.test/actions/runs/1/job/12"}]' >"$FAKE_PR_CHECKS_JSON"
 
 crates=(cas-types cas-search cas-store cas-core cas-mcp)
 
@@ -374,6 +371,14 @@ status=0
 FAKE_QUEUE_ENABLED=false FAKE_AUTO_MERGE=true FAKE_UPDATE_RESTRICTED=1 run "$tmp/auto-merge-no-queue" --version 9.99.5 --notes "$tmp/notes.md" >"$tmp/auto-merge-no-queue.log" 2>&1 || status=$?
 auto_head="$(git -C "$tmp/auto-merge-no-queue" rev-parse release/v9.99.5)"
 check '[[ "$status" == 0 && "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $auto_head" ]] && [[ "$(grep -c "^workflow run " "$FAKE_GH_LOG")" == 1 ]]' 'an auto-merge request without a merge queue is not admission: the head merges as admin, with the cut'"'"'s one prebuild dispatch'
+
+# A queue repo whose PR already asks to auto-merge but has no queue entry yet: the
+# cut reports it as requested and never reads, or stops on, its required checks.
+fixture "$tmp/queued-auto-merge"
+echo 77 >"$FAKE_GH_STATE/pr"
+status=0
+FAKE_AUTO_MERGE=true run "$tmp/queued-auto-merge" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/queued-auto-merge.log" 2>&1 || status=$?
+check '[[ "$status" == 0 ]] && grep -q "^release: PR #77 auto-merge requested; not admitted yet" "$tmp/queued-auto-merge.log" && ! grep -q "^pr checks " "$FAKE_GH_LOG"' 'a queued auto-merge request without a queue entry is handed off without reading its required checks'
 
 # cas-ed41 (the Dec 9 cut): main moved after the cut dispatched its prebuild, so the merge
 # commit's tree was one no prebuild had built and Linux compiled cold after the merge.

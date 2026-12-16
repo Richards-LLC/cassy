@@ -8,4 +8,6 @@
   failed, frees its worker name and stops blocking reexec. Until it finishes,
   a spawn, respawn or recycle that reuses that name fails at once instead of
   waiting. The next daemon start retries the cleanup from its saved intent,
-  and the reexec result names every stale cleanup it cleared.
+  and the reexec result names every stale cleanup it cleared. Reexec also
+  refuses, naming the request ids, while the daemon holds spawn requests it
+  took from the queue but has not processed yet; retry once they are.

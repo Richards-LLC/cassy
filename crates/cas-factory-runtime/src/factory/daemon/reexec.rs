@@ -162,6 +162,14 @@ impl FactoryDaemon {
         self.queue_jobs
             .flush_for_reexec(self.app.cas_dir(), Duration::from_secs(5))
             .await?;
+        // cas-c7bf: checked after the flush, which lets a running poll finish
+        // and deposit its batch.
+        let held = self.queue_jobs.spawn_ingress.undelivered_request_ids();
+        ensure!(
+            held.is_empty(),
+            "Spawn batch in flight (spawn requests {}); retry reexec",
+            held.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
+        );
         let store_worker = runtime::store_worker::global();
         ensure!(
             store_worker.wait_idle(Duration::from_secs(5)),

@@ -237,6 +237,40 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     daemon.app.prepare_handoff().await.unwrap();
 }
 
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn reexec_refuses_while_spawn_ingress_holds_a_dequeued_batch_cas_c7bf() {
+    use super::queue_control_jobs::SpawnPollRequest;
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
+    let mut daemon = daemon(&root);
+    let candidate = root.join("candidate");
+    std::fs::write(&candidate, "#!/bin/sh\nprintf '%s\n' '{\"supported_schemas\":[1]}'\n").unwrap();
+    std::fs::set_permissions(&candidate, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let id = crate::store::open_spawn_queue_store(&root).unwrap()
+        .enqueue_spawn(1, &[], false, None, Some("provision-test"), None).unwrap();
+    // The poll marks the row processed; control has not taken the batch yet.
+    let mut ingress = std::mem::take(&mut daemon.queue_jobs.spawn_ingress);
+    ingress.advance(&mut daemon.queue_jobs, || SpawnPollRequest {
+        cas_dir: root.clone(), session: "provision-test".into(), supervisor: "lead".into(),
+        scan_stalls: false, reported: Default::default(),
+    }, std::time::Instant::now());
+    daemon.queue_jobs.spawn_ingress = ingress;
+    let error = daemon.reexec(&candidate, "next", None, "held").await.unwrap_err().to_string();
+    assert_eq!(error, format!("Spawn batch in flight (spawn requests {id}); retry reexec"));
+
+    // Once control has the batch and has run it, reexec passes the guard and
+    // reaches the rollback pin, blocked here so the test image is never replaced.
+    daemon.enqueue_spawn_requests().unwrap();
+    assert_eq!(daemon.pending_spawns.len(), 1);
+    daemon.pending_spawns.clear();
+    let versions = env.home().join(".local/lib/cassy/hub/versions");
+    std::fs::create_dir_all(versions.parent().unwrap()).unwrap();
+    std::fs::write(&versions, "").unwrap();
+    let error = daemon.reexec(&candidate, "next", None, "delivered").await.unwrap_err();
+    let io = error.downcast_ref::<std::io::Error>().unwrap_or_else(|| panic!("{error:#}"));
+    assert_eq!(io.kind(), std::io::ErrorKind::AlreadyExists, "{error:#}");
+}
+
 const EXEC_TEST: &str = "ui::factory::daemon::runtime::reexec_tests::reexec_adopts_two_panes_and_rolls_back_failed_candidate";
 
 // app-test #[test]

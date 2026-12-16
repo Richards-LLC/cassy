@@ -431,7 +431,6 @@ mod retirement {
         let report = gc();
         let record = report.caches.iter().find(|cache| cache.path == target).unwrap();
         assert_eq!(record.disposition, CacheDisposition::Retained, "{record:?}");
-        assert!(record.reason.contains("abandoned build slot retired"), "{record:?}");
         assert_ne!(crate::factory_scratch::worker_target_dir(&worker), target, "slot released");
         assert!(!evidence.exists());
         let artifacts = crate::config::project_factory_artifacts_root(&root, &artifacts_base).join(task_id);

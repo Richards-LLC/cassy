@@ -621,7 +621,7 @@ pub async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silentl
 /// 12:07:10.4, agy turn stamped 12:07:10Z). The transcript is a trimmed real
 /// agy conversation, its Commander prompt moved into the delivery's second.
 /// A lifecycle wake delivered later in that same second, which the turn did
-/// not carry, still gets its nudge.
+/// not carry but quotes in its body, still gets its nudge.
 // app-test #[tokio::test]
 pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas_1568() {
     use chrono::SubsecRound;
@@ -653,6 +653,7 @@ pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas
     let transcript = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
         "/../../cas-cli/tests/fixtures/agy-commander-transcript.jsonl"))
         .replace("#6274 ", &format!("#{answered} "))
+        .replace("\\nhello\\n", &format!("\\n[cas #{unanswered} quoted] hello\\n"))
         .replace("2026-12-10T12:54:29Z", &second.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
     cas_pty::record_agy_conversation_in(&state_dir, "agy-cas1568", "conv-cas1568").unwrap();

@@ -109,8 +109,10 @@ fn agy_input_with_row_envelope_since_delivery_second(
         .take_while(|(at, _)| *at >= delivery_second)
         .find(|(_, step)| {
             mcp().agy_step(step) == AgyStep::TurnStart
-                && step.get("content").and_then(serde_json::Value::as_str)
-                    .is_some_and(|content| content.lines().any(|line| line.starts_with(&envelope)))
+                && step.get("content").and_then(serde_json::Value::as_str).is_some_and(|content| {
+                    content.split_once("<USER_REQUEST>").map_or(content, |(_, body)| body)
+                        .trim_start().starts_with(&envelope)
+                })
         })
         .map(|(at, _)| at)
 }

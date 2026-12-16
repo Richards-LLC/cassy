@@ -703,8 +703,13 @@ pub async fn cas_f265_reminder_keeps_every_pane_veto_and_requires_known_recipien
     }
     assert!(!decide(&data, safe, &WakeSender::Unattributed).allowed);
     data.agents.clear();
+    // cas-1125: with no registry row, only a read transcript proves a session.
+    let no_transcript = PaneWakeState {
+        tool_call: ToolCallEvidence::Unknown,
+        ..safe
+    };
     assert!(
-        !decide(&data, safe, &WakeSender::Daemon).allowed,
+        !decide(&data, no_transcript, &WakeSender::Daemon).allowed,
         "missing registry state is not proof of idle"
     );
 }

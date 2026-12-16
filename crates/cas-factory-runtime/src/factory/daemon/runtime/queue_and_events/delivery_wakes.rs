@@ -908,7 +908,7 @@ impl FactoryDaemon {
         if agent.current_task.is_some() {
             return false;
         }
-        Self::agent_signals_look_quiet(data, target, now)
+        Self::agent_signals_look_quiet(agent, now)
     }
 
     /// The freshness half of [`Self::worker_looks_idle`] (cas-f02b): heartbeat
@@ -923,18 +923,11 @@ impl FactoryDaemon {
     /// it for every session where the supervisor started its epic, which is the
     /// usual case.
     ///
-    /// Conservative on missing data: an unknown agent is NOT quiet, so delivery
-    /// falls back to the plain inbox write rather than guessing.
-    fn agent_signals_look_quiet(
-        data: &crate::factory::director::DirectorData,
-        target: &str,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> bool {
+    /// Takes the registry row itself (cas-1125): a recipient with no row has
+    /// no signals to judge, and each caller says what that absence means.
+    fn agent_signals_look_quiet(agent: &AgentSummary, now: chrono::DateTime<chrono::Utc>) -> bool {
         use crate::factory::director::{FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS};
 
-        let Some(agent) = data.agents.iter().find(|a| a.name == target) else {
-            return false;
-        };
         let has_fresh_heartbeat = agent
             .last_heartbeat
             .map(|hb| {
@@ -1289,13 +1282,14 @@ impl FactoryDaemon {
         if let Some(reason) = pane.veto_for_idle_recipient() {
             return WakeDecision::deny(reason);
         }
+        let Some(agent) = data.agents.iter().find(|agent| agent.name == pane_target) else {
+            return Self::unlisted_supervisor_wake(pane);
+        };
         // cas-f265: a completed checkpoint and continuing heartbeats can
         // outlive the supervisor's turn. A fired reminder uses the pane/tool
         // veto above to judge current work; historical activity must not
-        // postpone it. Missing recipients and other wake classes stay gated.
-        let reminder = class == SupervisorWakeClass::Reminder
-            && data.agents.iter().any(|agent| agent.name == pane_target);
-        if !reminder && !Self::agent_signals_look_quiet(data, pane_target, now) {
+        // postpone it. Other wake classes stay gated.
+        if class != SupervisorWakeClass::Reminder && !Self::agent_signals_look_quiet(agent, now) {
             return WakeDecision::deny("supervisor heartbeat and activity both look live");
         }
         WakeDecision::allow(match class {
@@ -1334,6 +1328,28 @@ impl FactoryDaemon {
                 "supervisor pane is quiet and the row is the operator's verified Commander message"
             }
         })
+    }
+
+    /// cas-1125: the supervisor has no row in the director snapshot, so there
+    /// is no heartbeat to call live. The snapshot drops a stale row unless its
+    /// registered PID is provably running, which it never is off Linux, so a
+    /// stale supervisor whose harness still runs looks the same here as one
+    /// that exited or never registered. The transcript tells them apart: it is
+    /// read only through an active or stale registration, so a read transcript
+    /// with no call in flight is a registered session with no fresh heartbeat,
+    /// the same quiet verdict a listed stale row gets. The caller has already
+    /// applied the typing, tool-call and settle vetoes. Without that evidence
+    /// the row stays queued under a reason that names the missing row.
+    fn unlisted_supervisor_wake(pane: PaneWakeState) -> WakeDecision {
+        if pane.tool_call == ToolCallEvidence::Idle {
+            WakeDecision::allow(
+                "supervisor has no live agent-registry row, but its registered session's transcript shows no call in flight and its pane has settled",
+            )
+        } else {
+            WakeDecision::deny(
+                "supervisor has no live agent-registry row (stale, exited or not registered) and no transcript shows its harness idle",
+            )
+        }
     }
 
     /// Whether this delivery should also PTY-nudge the recipient's pane

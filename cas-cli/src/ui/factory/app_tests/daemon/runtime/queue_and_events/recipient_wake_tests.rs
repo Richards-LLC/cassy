@@ -46,6 +46,11 @@ fn a_supervisor_lifecycle_wake_survives_unreadable_transcript_evidence() {
 }
 
 #[test]
+fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
+    real::a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125();
+}
+
+#[test]
 fn a_supervisors_own_message_does_not_wake_its_own_pane() {
     real::a_supervisors_own_message_does_not_wake_its_own_pane();
 }

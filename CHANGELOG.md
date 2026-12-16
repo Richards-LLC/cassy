@@ -7,6 +7,43 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-16
+
+### Changed — Build
+
+- **MCP server crate** — Was: the MCP server, its embedded daemon and every MCP tool compiled inside the `cas` crate. Now: they compile as the separate `cas-mcp-server` workspace crate, which `cas` re-exports at the same `cas::mcp` paths. Hook context, Commander fleet focus, factory process reaping, verifier launches and reminder CI lookups reach the application through the `McpAppHost` that `cas` installs at load time; the crate refuses a second, different host. Tests that need that host now run from `cas`. Only `cas` may depend on `cas-mcp-server`. Log events that use the default module target now report `cas_mcp_server::` targets.
+- **Test-shape lint and relocated tests** — Was: a test moved to a file in another module tree counted as new text, so its legacy prose assertions failed the test-shape lint. Now: a new file whose leading `//!` lines name the origin file in backticks keeps each test moved there unchanged as legacy text, provided the origin no longer has that test. Undeclared moves, copies and edited assertions are still checked.
+- **Gate audit and relocated tests** — Was: tests relocated into a `*_app_tests` tree of the application were scanned as production code by the gate audit, and the pull-URL source guard scanned them too while no longer scanning the MCP server's own code. Now: the gate audit skips `*_app_tests` trees as it skips `tests.rs` files, and the pull-URL guard scans `crates/cas-mcp-server/src` and skips the directory of any inline `#[cfg(test)]` module.
+- **Factory build identity** — The factory uses Cassy’s application version and the running executable’s build hash for status, daemon handoffs and worker provisioning.
+- **Hooks crate** — Was: the hook handlers (session start and stop, pre- and post-tool guards, prompt capture, the factory inbox, publication and workspace guards, transcripts, tool cards and scoring) compiled inside the `cas` crate. Now: they compile as the separate `cas-hooks` workspace crate, which `cas` re-exports at the same `cas::hooks` paths. Calls back into the CLI, MCP handlers and the factory UI go through the `HooksHost` that `cas` installs at startup. Tests that need that host now run from `cas`. Log events that use the default module target now report `cas_hooks::` targets. Only `cas` may depend on `cas-hooks`, `cas-hooks` refuses a second, different host, and the machine-prompt provenance writer stays private to `cas`.
+- **Factory runtime crate** — Was: the factory daemon, director, factory TUI and the terminal UI components, themes, widgets and markdown rendering (about 286 files) compiled inside the `cas` crate under `cas-cli/src/ui`. Now: they compile as the workspace crate `crates/cas-factory-runtime`, which does not depend on `cas`; `cas` keeps the five adapters that install its hosts and re-exports every module at its old `cas::ui::*` path. Factory tests that drive the application's MCP, hook and hub hosts compile in the crate under its `test-support` feature and run in the `cas` test binary under their old `ui::factory::...` names through wrappers that `scripts/gen-factory-app-tests.py` generates and the `test-targets` gate row checks. The default `qa.terminal_render_paths` and `qa.terminal_interaction_paths` add the new crate so factory deliveries still need terminal QA evidence.
+- **Factory protocol** — The hub and factory now share message, session and
+  receipt types through `cas-delivery`. The hub no longer imports the UI.
+- **Factory runtime host traits** — Was: the factory daemon, app and model catalog reached application services through static traits with associated types and constants, implemented for marker types in the MCP, CLI and factory adapter modules, and the director imported CLI and MCP code directly. Now: each, including the director, uses an object-safe trait installed once at library load, and the factory runtime owns the records that cross it, including worker liveness, so the factory runtime no longer names application types.
+- **MCP and hub version reporting** — MCP and hub now read the Cassy application version directly. MCP also gets the running binary’s Git hash and build date from the application so those values survive the move to separate crates.
+
+### Fixed — Build
+
+- **Commander chunk build coverage** — The hub build-script test checks that the embedded chunk manifest stays fresh across additions, edits and deletions, rejects invalid chunk names and stays cached when inputs are unchanged.
+
+### Fixed — Factory
+
+- **Supervisor handoffs keep respawned workers' tasks and recent decisions** — Was: when a worker respawned under its old name, the automatic supervisor context-clear handoff dropped its in-progress task because an older shut-down record shared that name, and task notes were cut to decision lines that mentioned "operator", so other decisions vanished and the handoff often reported no approvals. Now: a task stays in the handoff while any live worker carries its owner's name or ID, and each task keeps its last three decision notes plus its last three operator approvals, listed with approvals first.
+
+### Fixed — Verification
+
+- **Theoretical findings stay warnings on rejected verdicts** — Was: when a review rejected a delivery for a reproduced `secondary` or `main` finding, every other finding saved as `theoretical` (no runtime repro, or `main` reach on an undeclared journey) also stayed `blocking`, so it counted toward the blocking total and returned to the worker as a required fix in the next delta review. Now: a rated `theoretical` finding is saved as a warning on every verdict, and on a rejected verdict an unrated one is too. On an approved verdict an unrated finding keeps its submitted severity so it still files a follow-up, and it never counts as blocking. Rejected rows already stored with rated `theoretical` blockers no longer count them; unrated stored findings keep their recorded severity.
+
+### Fixed — Worker checks
+
+- **Rust test discovery** — Changed-test checks now find tests loaded through literal `include!` paths and select them under their owning Cargo target and module. Platform gates on the include still apply.
+
+### Fixed — Pre-merge verification
+
+- **Delta review survives a target-branch merge** — Was: after a worker merged an unrelated target-branch advance into its branch, the next request-changes review fell back to a full review, and the target's files filled its delta diff. Now: the delta covers only the delivery's own files, including both sides of a rename and non-ASCII file names, so an unrelated merge keeps the delta review and its prior blocking findings. A new worker module or an overlapping target change still selects a full review.
+- **Consumer search stays inside the verifier's deadline** — Was: the delta review's caller search scanned every file, including docs, plans, lockfiles, release notes and hidden tool state, and could take more than ten minutes. Now: it searches source files only, caps the symbol count and stops after thirty seconds. A capped search tells the verifier to finish the search itself.
+- **A replaced verifier attempt stops** — Was: an expired attempt could adopt its replacement's refreshed deadline and keep spending tokens, and a failure after the deadline left no record. Now: an attempt stops once its claim is released, replaced or retired by a delivery change, and each failed attempt writes its reason to `failure.log` beside its prompt without a second expiry notice.
+
 ## [4.98.3] - 2026-12-16
 
 ### Fixed — Factory

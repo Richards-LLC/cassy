@@ -1500,11 +1500,12 @@ impl EmbeddedDaemon {
                         .into_iter()
                         .map(|l| l.task_id)
                         .collect();
-                    if let Err(e) = agent_store.mark_stale(&agent.id) {
+                    let marked = agent_store.mark_stale_as_listed(&agent);
+                    if let Err(e) = &marked {
                         let msg = format!("Failed to mark stale agent {}: {}", agent.id, e);
                         eprintln!("[Cassy] {msg}");
                         result.errors.push(msg);
-                    } else {
+                    } else if matches!(marked, Ok(true)) {
                         match queue_stale_factory_worker_shutdown(&cas_root, &agent) {
                             Ok(Some(request_id)) => {
                                 tracing::warn!(worker = %agent.name, agent_id = %agent.id, request_id, "heartbeat reap queued factory process-tree teardown")

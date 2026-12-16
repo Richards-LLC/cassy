@@ -407,7 +407,23 @@ impl SqliteAgentStore {
             Ok(())
         }) // with_write_retry
     }
-    pub(crate) fn agent_unregister(&self, id: &str, expected: Option<&Agent>) -> Result<()> {
+    /// The row a reaper listed: the same registration, not heard from since.
+    /// An ended supervisor whose row survived is still reaped, so this does
+    /// not ask whether the session is current.
+    fn as_listed(conn: &Connection, listed: &Agent) -> Result<Option<Agent>> {
+        Ok(Self::get_with_conn(conn, &listed.id)?.filter(|row| {
+            row.last_heartbeat == listed.last_heartbeat
+                && super::continuity::same_registration(listed, row)
+        }))
+    }
+
+    /// True when a row was deleted.
+    pub(crate) fn agent_unregister(
+        &self,
+        id: &str,
+        expected: Option<&Agent>,
+        listed: Option<&Agent>,
+    ) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = ImmediateTx::new(&conn)?;
@@ -417,7 +433,12 @@ impl SqliteAgentStore {
                     row.status == AgentStatus::Shutdown && super::continuity::same_registration(expected, &row)
                 })
             {
-                return Ok(());
+                return Ok(false);
+            }
+            if let Some(listed) = listed
+                && !Self::as_listed(&tx, listed)?.is_some_and(|row| !row.is_alive())
+            {
+                return Ok(false);
             }
             super::continuity::capture_unregister(&tx, id)?;
             let end_reason = super::continuity::end_reason(&tx, id)?;
@@ -452,7 +473,7 @@ impl SqliteAgentStore {
                 // to retire the same identity. Repeating unregister is a
                 // successful no-op and must not emit another activity event.
                 tx.commit()?;
-                return Ok(());
+                return Ok(false);
             }
 
             // Record event for sidecar activity feed (use name if available, else id)
@@ -471,7 +492,7 @@ impl SqliteAgentStore {
             let _ = record_event_with_conn(&tx, &event);
 
             tx.commit()?;
-            Ok(())
+            Ok(true)
         }) // with_write_retry
     }
 
@@ -719,11 +740,21 @@ impl SqliteAgentStore {
             Ok(true)
         }) // with_write_retry
     }
-    pub(crate) fn agent_mark_stale(&self, id: &str, expected: Option<&Agent>) -> Result<bool> {
+    pub(crate) fn agent_mark_stale(
+        &self,
+        id: &str,
+        expected: Option<&Agent>,
+        listed: Option<&Agent>,
+    ) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = ImmediateTx::new(&conn)?;
             if let Some(owner) = expected && !Self::owns_heartbeat(&tx, owner)? {
+                return Ok(false);
+            }
+            if let Some(listed) = listed
+                && !Self::as_listed(&tx, listed)?.is_some_and(|row| row.is_alive())
+            {
                 return Ok(false);
             }
 

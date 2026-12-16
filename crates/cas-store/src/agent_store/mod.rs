@@ -242,6 +242,12 @@ pub trait AgentStore: Send + Sync {
     /// and renews or revokes leases. False means another registration won.
     fn heartbeat_registration(&self, agent: &Agent) -> Result<bool>;
     fn mark_stale_registration(&self, agent: &Agent) -> Result<bool>;
+
+    /// A reaper marks stale, or deletes, only the row it listed: the same
+    /// registration, not heard from since, still alive for the mark and no
+    /// longer alive for the delete. False means the row moved on.
+    fn mark_stale_as_listed(&self, listed: &Agent) -> Result<bool>;
+    fn purge_as_listed(&self, listed: &Agent) -> Result<bool>;
     fn restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool>;
 
     /// Set (or with `None`, remove) one metadata key on the exact

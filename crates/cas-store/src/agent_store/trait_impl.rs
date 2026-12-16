@@ -29,10 +29,13 @@ impl AgentStore for SqliteAgentStore {
         self.agent_update(next, Some(read))
     }
     fn unregister(&self, id: &str) -> Result<()> {
-        self.agent_unregister(id, None)
+        self.agent_unregister(id, None, None).map(drop)
     }
     fn unregister_registration(&self, agent: &Agent) -> Result<()> {
-        self.agent_unregister(&agent.id, Some(agent))
+        self.agent_unregister(&agent.id, Some(agent), None).map(drop)
+    }
+    fn purge_as_listed(&self, listed: &Agent) -> Result<bool> {
+        self.agent_unregister(&listed.id, None, Some(listed))
     }
     fn shutdown_registration(&self, agent: &Agent, reason: Option<&str>) -> Result<Option<Vec<String>>> {
         self.coord_graceful_shutdown(&agent.id, Some(agent), reason)
@@ -53,7 +56,10 @@ impl AgentStore for SqliteAgentStore {
         self.agent_heartbeat(&agent.id, Some(agent))
     }
     fn mark_stale_registration(&self, agent: &Agent) -> Result<bool> {
-        self.agent_mark_stale(&agent.id, Some(agent))
+        self.agent_mark_stale(&agent.id, Some(agent), None)
+    }
+    fn mark_stale_as_listed(&self, listed: &Agent) -> Result<bool> {
+        self.agent_mark_stale(&listed.id, None, Some(listed))
     }
     fn restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool> {
         self.agent_restamp_worker(agent, pid, start)
@@ -67,7 +73,7 @@ impl AgentStore for SqliteAgentStore {
         self.agent_patch_metadata(owner, key, value)
     }
     fn mark_stale(&self, id: &str) -> Result<()> {
-        self.agent_mark_stale(id, None).map(drop)
+        self.agent_mark_stale(id, None, None).map(drop)
     }
     fn revive(&self, id: &str) -> Result<()> {
         self.agent_revive(id)

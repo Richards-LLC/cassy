@@ -140,6 +140,33 @@ fn later_writers_land_only_on_the_registration_they_read_cas_7a27() {
     assert_eq!(store.get("writer").unwrap().status, AgentStatus::Shutdown);
 }
 
+/// A reaper lists rows and acts later: a heartbeat or a resume in between
+/// must leave the row alone.
+#[test]
+fn reapers_act_only_on_the_row_they_listed_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    store.register(&Agent::new("reaped".to_string(), "reaped".to_string())).unwrap();
+    let listed = store.get("reaped").unwrap();
+    store.heartbeat("reaped").unwrap();
+    assert!(!store.mark_stale_as_listed(&listed).unwrap());
+    assert_eq!(store.get("reaped").unwrap().status, AgentStatus::Active);
+
+    let listed = store.get("reaped").unwrap();
+    assert!(store.mark_stale_as_listed(&listed).unwrap());
+    let stale = store.get("reaped").unwrap();
+    assert_eq!(stale.status, AgentStatus::Stale);
+
+    store.revive("reaped").unwrap();
+    assert!(!store.purge_as_listed(&stale).unwrap());
+    let mut ended = store.get("reaped").unwrap();
+    assert!(ended.is_alive());
+    ended.status = AgentStatus::Shutdown;
+    store.update(&ended).unwrap();
+    assert!(store.purge_as_listed(&store.get("reaped").unwrap()).unwrap());
+    assert!(store.get("reaped").is_err());
+}
+
 #[test]
 fn test_agent_factory_session_stamps_from_env_and_survives_absent_reregister() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

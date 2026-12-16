@@ -427,8 +427,10 @@ pub(super) fn reconcile_reused_factory_branch(
     let mut unattributed_commit = factory_tip.clone();
     let mut has_task_commits = false;
     let mut only_released_commits = false;
-    let spawn_import = spawn_parent.and_then(|parent| {
-        let parent = format!("refs/remotes/origin/{}", parent.strip_prefix("origin/").unwrap_or(parent));
+    let published_parent = spawn_parent
+        .map(|parent| format!("refs/remotes/origin/{}", parent.strip_prefix("origin/").unwrap_or(parent)))
+        .filter(|reference| git.resolve_commit(reference).is_some());
+    let spawn_import = published_parent.as_deref().and_then(|parent| {
         let line = crate::git_evidence::git_text(
             worktree_path,
             &["rev-list", "--first-parent", "--parents", "--max-count=201", &factory_tip, &format!("^{target_tip}"), "--"],
@@ -437,7 +439,7 @@ pub(super) fn reconcile_reused_factory_branch(
         let &[merge, first, second] = oldest.as_slice() else {
             return None;
         };
-        (first == target_tip && git.is_ancestor(second, &parent) && git.is_clean_merge_commit(merge))
+        (first == target_tip && git.is_ancestor(second, parent) && git.is_clean_merge_commit(merge))
             .then(|| (merge.to_string(), format!("^{second}")))
     });
     let carries_only_task_commits = task_identity
@@ -510,6 +512,7 @@ pub(super) fn reconcile_reused_factory_branch(
                     || !close_ops::task_attribution::commit_claims_another_task(worktree_path, sha, identity)
                         && (anchors.iter().any(|anchor| git.is_ancestor(sha, anchor))
                             || lane_merge
+                                && !published_parent.as_deref().is_some_and(|parent| git.is_ancestor(sha, parent))
                                 && (identity
                                     .task_id
                                     .as_deref()

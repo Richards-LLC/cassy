@@ -252,7 +252,7 @@ pub fn for_task(root: &Path, task: &str) -> Vec<Value> {
         match evidence {
             Ok(evidence) => serde_json::json!({"ledger_artifact_id":receipt.ledger_artifact_id, "staging_sha":receipt.staging_sha,
                 "delivery_head":receipt.task_heads.get(task), "ledger_path":receipt.ledger_path, "evidence":evidence}),
-            Err(error) => serde_json::json!({"ledger_artifact_id":receipt.ledger_artifact_id, "unavailable":error}),
+            Err(error) => serde_json::json!({"ledger_artifact_id":receipt.ledger_artifact_id, "unavailable":error.problem}),
         }
     }).collect()
 }

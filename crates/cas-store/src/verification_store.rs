@@ -2273,7 +2273,7 @@ pub fn invalidate_verification_dispatch_for_proof_drift(
     Ok(invalidated)
 }
 
-fn invalidate_drifted_dispatch(conn: &Connection, dispatch: &VerificationDispatch) -> Result<VerificationDispatch> {
+pub(crate) fn invalidate_drifted_dispatch(conn: &Connection, dispatch: &VerificationDispatch) -> Result<VerificationDispatch> {
     if dispatch.state == VerificationDispatchState::Invalidated {
         return Ok(dispatch.clone());
     }

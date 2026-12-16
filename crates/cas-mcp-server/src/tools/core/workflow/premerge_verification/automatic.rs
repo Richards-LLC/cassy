@@ -261,11 +261,12 @@ enum LaunchFailure {
     Environment(String),
 }
 
-/// Operator decision #8070 (2026-12-15): the verifier runs on the provider
-/// opposite the delivery's harness, then falls back to the other provider.
+/// Operator decision #597615 (2026-12-16): the verifier runs on the delivery's
+/// own provider and falls back to the other provider only when its own cannot
+/// run it. This reverts the cross-provider order of decision #8070.
 pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 2] {
     use cas_mux::SupervisorCli::{Claude, Codex};
-    if delivery == Codex { [Claude, Codex] } else { [Codex, Claude] }
+    if delivery == Codex { [Codex, Claude] } else { [Claude, Codex] }
 }
 
 /// The harness that wrote the delivery: a supervisor assignee's registered
@@ -1260,8 +1261,11 @@ fn review(
     }
     let recorded = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id)
         .map_err(|e| e.to_string())?.ok_or("recorded verifier verdict missing")?;
+    let evidence_hold = verdict.structured_content.as_ref().and_then(|data| data["evidence_hold"].as_str());
     let held = (recorded.status != VerificationStatus::Approved).then(|| if refused {
         format!("Automatic verifier recorded an infrastructure ERROR, not a code verdict: {}. {}", recorded.summary, direct_verdict(dispatch))
+    } else if let Some(retry) = evidence_hold {
+        format!("Automatic verifier stopped at owed epic QA evidence: {retry}")
     } else {
         format!("Automatic verifier recorded {}: {}. Findings: {}. The close stays held; answer or resolve this exact verdict on dispatch {}.",
             recorded.status, recorded.summary, serde_json::to_string(&recorded.issues).unwrap_or_default(), dispatch.id)

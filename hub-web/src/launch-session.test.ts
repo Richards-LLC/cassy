@@ -765,7 +765,7 @@ describe("accounts (cas-9666)", () => {
     await vi.waitFor(() => expect(machineState(dialog())).toBe("refused"));
     expect(calls.launches.map(({ request }) => request)).toEqual([{ target: { kind: "project", id: "p-first" }, supervisor_cli: "claude", routing: "gateway" }]);
     expect(calls.opened).toEqual([]);
-    expect(q(dialog(), '[data-testid="launch-machine"]').textContent).toContain("Atlas stopped first before it came up. Nothing is running.");
+    expect(q(dialog(), '[data-testid="launch-machine"] [data-launch-action="try-again"]')).not.toBeNull();
     expect(q(dialog(), ".launch-detail pre").textContent).toBe(reason);
   });
 });

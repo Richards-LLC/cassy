@@ -3810,6 +3810,17 @@ bug_families:
     title: Team-only memory writes stay out of the personal push queue, and a team memory revision conflict behind the pull cursor reconciles from one scoped read while omitted rows stay parked
     tasks: [cas-be3b]
     journeys: [FACTORY-SUPERVISE]
+  memory-recent-maintenance-promotion:
+    title: Background memory maintenance does not promote old memories in memory recent, and every store wrapper prints and enforces the same ranking timestamp
+    tasks: [cas-e44d]
+    journeys: [FACTORY-SUPERVISE]
+  worker-publication-evidence:
+    title: Worker publication requires observed delivery evidence
+    statement: A recorded worker branch does not establish publication or successful CI; the Commander trail requires matching branch, delivery SHA, target, cycle and current-start evidence.
+    found: GitHub issue 2928 and owner HTTPS refusal on macOS
+    fixed_by: [cas-0cd59]
+    tasks: [cas-0cd59]
+    journeys: [HUB-J26]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

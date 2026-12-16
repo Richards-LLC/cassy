@@ -1,5 +1,5 @@
 use crate::tools::core::imports::*;
-use cas_types::{FindingReach, IssueSeverity, review_issue_blocks_today as blocks_today};
+use cas_types::{FindingReach, FindingSeverity, IssueSeverity, review_issue_blocks_today as blocks_today};
 
 /// Structured task label marking an Open task that was reopened by a rejected
 /// supervisor review and therefore needs a supervisor recovery decision.
@@ -142,14 +142,68 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
         .map_err(|_| invalid_verification_issues("could not decode issue objects"))
 }
 
-fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -> VerificationStatus {
+/// Balanced single-line `code` and "quoted" spans are mentions, not verdicts.
+/// An unmatched delimiter stays literal.
+fn strip_quoted_spans(line: &str) -> String {
+    let mut kept = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(|c: char| c == '`' || c == '"') {
+        let quote = &rest[at..at + 1];
+        kept.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        match rest.find(quote) {
+            Some(end) => { kept.push(' '); rest = &rest[end + 1..]; }
+            None => kept.push_str(quote),
+        }
+    }
+    kept + rest
+}
+
+/// task-verifier writes one acceptance criterion per summary line (G-172).
+/// Any standalone NOT VERIFIED fails a criterion. A concluding VERIFIED
+/// verdict ends the line, so later prose mentions do not count.
+fn marks_criterion_not_verified(summary: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    summary.lines().map(strip_quoted_spans).any(|line| {
+        for (at, token) in line.match_indices("VERIFIED") {
+            let (before, after) = (&line[..at], &line[at + token.len()..]);
+            if before.ends_with(ident) || after.starts_with(ident) {
+                continue;
+            }
+            let qualified = after.starts_with("::")
+                || after.strip_prefix('.').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()));
+            let negated = before.trim_end_matches(|c: char| c == '*' || c.is_whitespace())
+                .strip_suffix("NOT").is_some_and(|word| !word.ends_with(ident));
+            if negated && !qualified {
+                return true;
+            }
+            let before = before.trim_end_matches('*');
+            let after = after.trim_start_matches('*');
+            let spaced = after.trim_start();
+            let concludes = (before.is_empty() || before.ends_with(char::is_whitespace))
+                && (after.is_empty()
+                    || after.starts_with('—')
+                    || after.starts_with('–')
+                    || (after.starts_with(':') && !after.starts_with("::"))
+                    || after.strip_prefix('.').is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+                    || (spaced.len() < after.len() && ["—", "–", "- ", "--"].iter().any(|dash| spaced.starts_with(dash))));
+            if concludes {
+                return false;
+            }
+        }
+        false
+    })
+}
+
+/// `declared_main[i]` says whether issue `i` names a declared main journey.
+fn apply_review_policy(status: VerificationStatus, content: &mut Verification, declared_main: &[bool]) -> VerificationStatus {
     if !matches!(status, VerificationStatus::Approved | VerificationStatus::Rejected) {
         return status;
     }
-    // cas-a791: a theoretical finding is a warning even when another finding rejects.
+    let theoretical = |issue: &VerificationIssue| issue.triage.reach == FindingReach::Theoretical;
     for issue in &mut content.issues {
         if let Some(impact) = issue.impact {
-            issue.severity = if impact.blocks() && issue.triage.reach != FindingReach::Theoretical {
+            issue.severity = if impact.blocks() && !theoretical(issue) {
                 IssueSeverity::Blocking
             } else {
                 IssueSeverity::Warning
@@ -157,9 +211,15 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
         }
     }
     let issues = &content.issues;
+    // A NOT VERIFIED criterion, or the P2 money/data-loss exception
+    // (docs/qa/triage.md), keeps the verifier's rejection.
+    let rejection_stands = marks_criterion_not_verified(&content.summary)
+        || issues.iter().zip(declared_main).any(|(issue, &main)| {
+            main && theoretical(issue) && matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss)
+        });
     let normalized = if issues.iter().any(blocks_today) {
         VerificationStatus::Rejected
-    } else if status == VerificationStatus::Rejected && !issues.is_empty() {
+    } else if status == VerificationStatus::Rejected && !issues.is_empty() && !rejection_stands {
         VerificationStatus::Approved
     } else {
         status
@@ -167,12 +227,9 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
     // cas-a791: beside a real blocker an unrated theoretical finding is a warning too.
     // On an approved verdict its saved severity stays the follow-up signal.
     if normalized == VerificationStatus::Rejected {
-        for issue in content.issues.iter_mut().filter(|issue| issue.triage.reach == FindingReach::Theoretical) {
+        for issue in content.issues.iter_mut().filter(|issue| theoretical(issue)) {
             issue.severity = IssueSeverity::Warning;
         }
-    }
-    if normalized != status {
-        content.summary = format!("{} (finding impact policy).\n{}", normalized, content.summary);
     }
     normalized
 }
@@ -194,18 +251,22 @@ pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Re
                 .collect()
         })
         .unwrap_or_default();
-    for issue in &mut issues {
-        crate::finding_triage::normalize_finding(&core.cas_root, &mut issue.triage);
-    }
+    let declared_main: Vec<bool> = issues.iter_mut()
+        .map(|issue| crate::finding_triage::normalize_finding(&core.cas_root, &mut issue.triage))
+        .collect();
     let mut authored_content = Verification::new(String::new(), req.task_id.clone());
     authored_content.summary = req.summary.clone();
     authored_content.issues = issues;
     authored_content.files_reviewed = files_reviewed;
+    // Judge the complete submission: sanitizing first can redact a NOT
+    // VERIFIED line or truncate away the finding that holds a rejection.
+    let submitted = VerificationStatus::from_storage(&req.status, None);
+    let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main);
     authored_content.sanitize_verifier_authored_content();
-    let review_status = apply_review_policy(
-        VerificationStatus::from_storage(&req.status, None), &mut authored_content,
-    );
-    authored_content.sanitize_verifier_authored_content();
+    if review_status != submitted {
+        authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
+        authored_content.sanitize_verifier_authored_content();
+    }
 
     authored_content.status = review_status;
     Ok(authored_content)

@@ -204,28 +204,62 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
     let unrated_blocking = serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":112,
         "category":"missing_validation", "severity":"blocking", "triage":reproduced,
         "problem":"A repository Git rejects now resolves as a launch target"});
-    // cas-a791: ver-a09b544c5a16 kept undeclared `main -> theoretical` findings blocking, rated or not.
-    let undeclared_main = |impact: Option<&str>| serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":90,
-        "category":"correctness", "severity":"blocking", "impact":impact,
-        "triage":{"reach":"main", "repro":"code read: the fallback skips the cache"}, "problem":"Fallback skips the cache"});
-    for (issues, expected, blocking) in [
-        (vec![signal(564)], VerificationStatus::Approved, 0),
-        (vec![signal(563), wording.clone()], VerificationStatus::Approved, 0),
-        (vec![unrated_warning], VerificationStatus::Approved, 0),
-        (vec![unrated_blocking], VerificationStatus::Approved, 0),
-        (vec![correctness.clone(), signal(512), wording], VerificationStatus::Rejected, 1),
-        (vec![correctness.clone(), undeclared_main(Some("correctness")), undeclared_main(None)], VerificationStatus::Rejected, 1),
-        (vec![undeclared_main(Some("correctness")), undeclared_main(None)], VerificationStatus::Approved, 0),
+    // cas-91713 + cas-a791: rocketship-template ver-ff7ac598912f approved itself while
+    // AC2 (Stripe replay) was NOT VERIFIED and every finding was a code read;
+    // ver-a09b544c5a16 kept theoretical findings blocking on rejected verdicts.
+    let code_read = |impact: Option<&str>, severity: &str, journey: &str| serde_json::json!({
+        "file":"src/billing/stripe.rs", "category":"missing_validation", "severity":"blocking",
+        "impact":impact, "triage":{"severity":severity, "reach":"main", "journey":journey},
+        "problem":"Webhook replay is never reconciled against the ledger"});
+    let replayed = serde_json::json!({"file":"src/billing/stripe.rs", "category":"missing_validation",
+        "severity":"blocking", "impact":"correctness", "problem":"Webhook replay credits twice",
+        "triage":{"reach":"main", "journey":"stripe-replay", "repro":"replay evt_1 twice; the ledger credits twice"}});
+    let broken = code_read(Some("correctness"), "broken", "stripe-replay");
+    let verified = "Code VERIFIED; regression test shape differs";
+    // The ver-befd2314d4bf summary shape; CRLF used to redact it before the guard read it.
+    let not_verified = "1. VERIFIED — Credit debits are transactional.\r\n2. NOT VERIFIED — Reconciliation can falsely confirm cancellation.";
+    let quoted = "AC1: VERIFIED — the report displays `NOT VERIFIED` for incomplete work";
+    let money_on_main = code_read(Some("correctness"), "money", "checkout");
+    use cas_types::{IssueSeverity::{Blocking, Warning}, VerificationStatus::{Approved, Rejected}};
+    let mut rows = vec![
+        (verified, vec![signal(564)], Approved, 0, vec![Warning]),
+        (verified, vec![signal(563), wording.clone()], Approved, 0, vec![Warning, Warning]),
+        (verified, vec![unrated_warning.clone()], Approved, 0, vec![Warning]),
+        (verified, vec![unrated_blocking], Approved, 0, vec![Blocking]),
+        (verified, vec![correctness.clone(), signal(512), wording], Rejected, 1, vec![Blocking, Warning, Warning]),
+        (not_verified, vec![broken.clone()], Rejected, 0, vec![Warning]),
+        (verified, vec![money_on_main.clone()], Rejected, 0, vec![Warning]),
+        // Sanitizing keeps 128 issues; the 129th still holds the rejection.
+        (verified, [vec![unrated_warning; 128], vec![money_on_main]].concat(), Rejected, 0, vec![Warning; 128]),
+        (verified, vec![code_read(Some("correctness"), "data_loss", "refunds")], Approved, 0, vec![Warning]),
+        (verified, vec![replayed, broken.clone(), code_read(None, "broken", "stripe-replay")], Rejected, 1, vec![Blocking, Warning, Warning]),
+    ];
+    // G-172: identifiers, labels and chained criteria cannot hide a NOT VERIFIED verdict.
+    for summary in [
+        "AC2 EMAIL_VERIFIED gate: NOT VERIFIED — the flag is never set",
+        "AC2 EmailStatus.VERIFIED gate: NOT VERIFIED — the flag is never set",
+        "AC2 `EmailStatus.VERIFIED` gate: NOT VERIFIED — the flag is never set",
+        "AC2 Status::VERIFIED gate: NOT VERIFIED — the flag is never set",
+        "AC2 VERIFIED badge — NOT VERIFIED",
+        "AC1 VERIFIED; AC2 NOT VERIFIED",
+        "AC2: `NOT VERIFIED — the closing backtick is missing",
     ] {
-        let (_dir, core, task, dispatch) = fixture(&mut env);
+        rows.push((summary, vec![broken.clone()], Rejected, 0, vec![Warning]));
+    }
+    for summary in [quoted, "AC1: VERIFIED — the report displays NOT VERIFIED for incomplete work"] {
+        rows.push((summary, vec![broken.clone(), code_read(None, "broken", "stripe-replay")], Approved, 0, vec![Warning, Blocking]));
+    }
+    for (summary, issues, expected, blocking, severities) in rows {
+        let (dir, core, task, dispatch) = fixture(&mut env);
+        std::fs::create_dir_all(dir.path().join("docs/qa")).unwrap();
+        std::fs::write(dir.path().join("docs/qa/journeys.yaml"),
+            "main_journeys: [checkout]\njourneys:\n- id: checkout\n  status: live\n").unwrap();
         let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
-            "summary":"Code VERIFIED; regression test shape differs", "issues":serde_json::to_string(&issues).unwrap()});
+            "summary":summary, "issues":serde_json::to_string(&issues).unwrap()});
         core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
         let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
-        assert_eq!((verdict.status, verdict.blocking_count()), (expected, blocking));
-        assert_eq!(verdict.issues.len(), issues.len());
-        assert!(verdict.issues.iter().filter(|issue| issue.impact.is_some() || verdict.is_rejected())
-            .all(|issue| issue.is_blocking() == verdict.is_blocking_issue(issue)));
+        assert_eq!((verdict.status, verdict.blocking_count()), (expected, blocking), "{summary} {}", issues[0]);
+        assert_eq!(verdict.issues.iter().map(|issue| issue.severity).collect::<Vec<_>>(), severities, "{summary}");
     }
 }
 

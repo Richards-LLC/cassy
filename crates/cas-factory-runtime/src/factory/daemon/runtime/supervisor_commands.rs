@@ -1830,14 +1830,17 @@ pub mod tests {
             store.update(&agent).unwrap();
         }
         async fn observed(daemon: &mut FactoryDaemon, owner: &MessageAttribution) {
-            tokio::time::timeout(Duration::from_secs(5), async {
+            let mut last = String::new();
+            let done = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "reload".into(), owner.clone()).await.unwrap()
                         else { panic!("status returns a receipt") };
                     if receipt.phase == Phase::Observed { break; }
+                    last = format!("{:?}: {}", receipt.phase, receipt.detail);
                     tokio::task::yield_now().await;
                 }
-            }).await.expect("the replacement completes the receipt");
+            }).await;
+            assert!(done.is_ok(), "the replacement completes the receipt; last {last}");
         }
         let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
         let key = ("reload-owner".to_owned(), "reload".to_owned());
@@ -1981,6 +1984,7 @@ pub mod tests {
         let (_root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
         let (cas, session, name) = (daemon.app.cas_dir().to_path_buf(), daemon.session_name.clone(), daemon.app.supervisor_name().to_owned());
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[3;1H  MCP Servers\r\n\r\n  › cas [ready]\r\n  Tab tabs | r refresh | x remove\x1b[20;1H│ ❯ │".as_bytes()).unwrap();
+        daemon.restore_supervisor_commands().unwrap();
         daemon.record_command(key.clone(), Command::ReloadCassy, Vec::new(), Phase::Submitted, "submitted".into()).unwrap();
         let mut menu = Menu::new(daemon.app.mux.get(&name).unwrap());
         menu.acted -= reload_menu::KEY_PACE;

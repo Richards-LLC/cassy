@@ -1253,6 +1253,37 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     expect(jump.hidden).toBe(true);
   });
 
+  // cas-682f (HUB-J22 on main): the same render, in a thread no longer
+  // following its tail. The reader brought a reply below the fold into view
+  // (scrollIntoView) and the render put their old place back before that
+  // scroll's event, so the reply's image never reached the screen. A
+  // re-mount's reset to the top still goes back to the reader's place.
+  it.each([["scrolled into view", 1300, 1300], ["re-mount reset", 0, 500]])("a reader who is not following: render before the event of a %s", (_, to, kept) => {
+    const flush = frames();
+    const { history, view } = longThread();
+    const content = { height: 1400 };
+    layout(view, content);
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === view.element) return rect(0, 200);
+      const index = [...view.element.querySelectorAll("[data-key]")].indexOf(this);
+      return index < 0 ? rect(0, 0) : rect(index * 100 - view.element.scrollTop, 100);
+    });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    for (let turn = 1; turn <= 14; turn += 1) history.reply(reply(turn, "answer", `Build step ${turn} of 14`), at(10, turn));
+    view.update();
+    flush(); flush();
+    view.element.scrollTop = 500;
+    view.element.dispatchEvent(new Event("scroll"));
+    content.height = 1500;
+    history.reply(reply(15, "answer", "The screenshot is attached."), at(10, 15));
+    view.update();
+    expect(view.element.scrollTop).toBe(500);
+    view.element.scrollTop = to;
+    view.update();
+    expect(view.element.scrollTop).toBe(kept);
+  });
+
   // What the guards are for still holds: a layout scroll that leaves the
   // reader at the tail (content shrank and the box clamped) keeps following.
   it("but layout that keeps the reader at the tail keeps following", () => {

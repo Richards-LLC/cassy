@@ -427,10 +427,16 @@ pub(super) fn reconcile_reused_factory_branch(
     let mut unattributed_commit = factory_tip.clone();
     let mut has_task_commits = false;
     let mut only_released_commits = false;
-    let published_parent = spawn_parent
-        .map(|parent| format!("refs/remotes/origin/{}", parent.strip_prefix("origin/").unwrap_or(parent)))
-        .filter(|reference| git.resolve_commit(reference).is_some());
-    let spawn_import = published_parent.as_deref().and_then(|parent| {
+    let parent_tip = spawn_parent
+        .and_then(|parent| git.shared_parent_ref(parent).ok().flatten())
+        .and_then(|reference| git.resolve_commit(&reference));
+    let parent_heads: Vec<_> = spawn_parent
+        .map(|parent| parent.strip_prefix("origin/").unwrap_or(parent))
+        .into_iter()
+        .flat_map(|branch| [format!("refs/heads/{branch}"), format!("refs/remotes/origin/{branch}")])
+        .filter_map(|reference| git.resolve_commit(&reference))
+        .collect();
+    let spawn_import = parent_tip.as_deref().and_then(|parent| {
         let line = crate::git_evidence::git_text(
             worktree_path,
             &["rev-list", "--first-parent", "--parents", "--max-count=201", &factory_tip, &format!("^{target_tip}"), "--"],
@@ -439,7 +445,7 @@ pub(super) fn reconcile_reused_factory_branch(
         let &[merge, first, second] = oldest.as_slice() else {
             return None;
         };
-        (first == target_tip && git.is_ancestor(second, parent) && git.is_clean_merge_commit(merge))
+        (first == target_tip && second == parent && git.is_clean_merge_commit(merge))
             .then(|| (merge.to_string(), format!("^{second}")))
     });
     let carries_only_task_commits = task_identity
@@ -482,6 +488,7 @@ pub(super) fn reconcile_reused_factory_branch(
                 .collect();
             let mut accepted = std::collections::HashSet::<&str>::new();
             let mut owned = std::collections::HashSet::<&str>::new();
+            let mut imported = std::collections::HashSet::<&str>::new();
             for record in records {
                 let (metadata, message) = record.split_once('\u{1f}')?;
                 let mut metadata = metadata.split_whitespace();
@@ -497,9 +504,10 @@ pub(super) fn reconcile_reused_factory_branch(
                 let merge = parents.len() > 1;
                 let spawn = spawn_import.as_ref().is_some_and(|(spawn, _)| spawn == sha);
                 let syncs_target = merge && parents[1..].iter().all(|&parent| upstream(parent));
-                let syncs_owned = syncs_target && owned.contains(parents[0]);
+                let receives = |from: &std::collections::HashSet<&str>| syncs_target && from.contains(parents[0]);
                 let target_merge = spawn
-                    || syncs_owned
+                    || receives(&owned)
+                    || receives(&imported)
                     || syncs_target && upstream(parents[0]) && git.is_clean_merge_commit(sha);
                 // Target-sync subjects often name the target epic. Parent
                 // provenance intentionally wins over that subject here; this
@@ -515,7 +523,7 @@ pub(super) fn reconcile_reused_factory_branch(
                 let named = !claims_another
                     && parents.iter().all(|&parent| lane.contains(parent) || upstream(parent))
                     && (!merge || parents.iter().any(|&parent| owned.contains(parent)))
-                    && !published_parent.as_deref().is_some_and(|parent| git.is_ancestor(sha, parent))
+                    && !parent_heads.iter().any(|parent| git.is_ancestor(sha, parent))
                     && (identity
                         .task_id
                         .as_deref()
@@ -526,9 +534,13 @@ pub(super) fn reconcile_reused_factory_branch(
                     unattributed_commit = format!("{sha} ({subject})");
                     return Some(false);
                 }
-                accepted.insert(sha);
-                if verified || spawn || syncs_owned {
+                if verified || receives(&owned) {
                     owned.insert(sha);
+                }
+                if !verified && (spawn || receives(&imported)) {
+                    imported.insert(sha);
+                } else {
+                    accepted.insert(sha);
                 }
             }
             Some(true)

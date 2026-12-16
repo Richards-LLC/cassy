@@ -419,17 +419,19 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         git(&checkout, &["commit", "-q", "-m", &format!("Merge 'staging' into 'epic/round2' ({})", task.id)]);
         let staged = git(&checkout, &["rev-parse", "HEAD"]);
         let stage = git(&f.repo, &["rev-parse", "staging"]);
-        for parent in ["staging", "main"] {
+        for (parent, tip, named) in [("staging", &merge, &merge), ("staging", &staged, &stage), ("main", &staged, &stage)] {
             epic_parent(parent);
+            git(&checkout, &["reset", "-q", "--hard", tip]);
             for tree in ["dirty", "initial"] {
                 std::fs::write(checkout.join("initial"), tree).unwrap();
-                assert!(refused(&staged).contains(&stage), "{parent} parent, {tree} tree");
+                assert!(refused(tip).contains(named), "{parent} parent, {tip} tip, {tree} tree");
                 assert_eq!(std::fs::read_to_string(checkout.join("initial")).unwrap(), tree);
             }
         }
         assert_eq!(git(&f.origin, &["rev-parse", "epic/round2"]), epic);
         git(&checkout, &["reset", "-q", "--hard", &merge]);
         commit(&checkout, "foreign");
+        git(&checkout, &["commit", "-q", "--amend", "-m", &format!("fix(cas-abcd): follow up on {}", task.id)]);
         let foreign = git(&checkout, &["rev-parse", "HEAD"]);
         assert!(refused(&foreign).contains(&foreign));
         let epic_base = git(&checkout, &["rev-parse", &format!("{epic}^")]);
@@ -464,9 +466,12 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         earlier_start(None);
         git(&checkout, &["reset", "-q", "--hard", &merge]);
 
-        for resume in [false, true] {
+        for (resume, local_only) in [(false, false), (true, false), (true, true)] {
             if resume {
                 reopen();
+            }
+            if local_only {
+                git(&f.repo, &["remote", "remove", "origin"]);
             }
             start().expect("Cassy's own clean merge starts");
             let started = tasks.get(&task.id).unwrap();

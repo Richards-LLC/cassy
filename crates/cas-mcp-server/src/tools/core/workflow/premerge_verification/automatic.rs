@@ -936,7 +936,8 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
     } else {
         let candidate = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten();
         let cause = candidate.as_ref().map_or_else(
-            || "its delivery, target or review context changed".to_string(), Candidate::retirement_cause);
+            || "its delivery, target or review context changed".to_string(),
+            |candidate| candidate.retirement_cause(dispatch));
         let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
             .ok().flatten().filter(|latest| latest.id != *id)
         {

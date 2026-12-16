@@ -314,6 +314,19 @@ enum TargetAdvancePolicy {
     RequireDisjoint,
 }
 
+/// cas-4045: an ordinary approval (not a no-code report, not a transactional
+/// receipt) carries across a target move only when the move leaves its
+/// delivered patch unchanged, even when the merged tree is identical. The
+/// merge gate admits under this policy and a retirement notice measures its
+/// cause under it (cas-e4d3), so the two cannot disagree.
+fn target_advance_policy(approved: bool, report_covered: bool, transactional: bool) -> TargetAdvancePolicy {
+    if approved && !report_covered && !transactional {
+        TargetAdvancePolicy::RequireDisjoint
+    } else {
+        TargetAdvancePolicy::ExistingProof
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Promotion {
     dispatch_id: String,
@@ -1140,10 +1153,11 @@ impl Candidate {
         Ok(())
     }
 
-    /// cas-e4d3: why this candidate's review stopped covering the delivery,
-    /// measured now. A target move that leaves the delivered patch unchanged
-    /// carries the review (cas-4045), so a retirement names what did change.
-    pub fn retirement_cause(&self) -> String {
+    /// cas-e4d3: why `dispatch`'s review of this candidate stopped covering
+    /// the delivery, measured now. A target move that leaves the delivered
+    /// patch unchanged carries the review (cas-4045), so a retirement names
+    /// what did change.
+    pub fn retirement_cause(&self, dispatch: &VerificationDispatch) -> String {
         let short = |sha: &str| sha.get(..12).unwrap_or(sha).to_string();
         let repo = &self.repository;
         match git(repo, &["rev-parse", &self.source_branch]) {
@@ -1152,6 +1166,8 @@ impl Candidate {
                 self.source_branch, short(&self.source_sha), short(&tip)),
             Err(_) => return format!("the delivery changed ({} no longer resolves)", self.source_branch),
         }
+        let task = crate::store::open_task_store(&self.cas_root).ok()
+            .and_then(|tasks| tasks.get(&self.task_id).ok());
         if let Ok(target) = review_target(repo, &self.target_branch)
             && target != self.target_sha
             && git(repo, &["merge-base", "--is-ancestor", &self.source_sha, &target]).is_err()
@@ -1160,13 +1176,21 @@ impl Candidate {
             if git(repo, &["merge-tree", "--write-tree", &target, &self.source_sha]).is_err() {
                 return format!("{moved} and {RETIRED_BY_CONFLICT}");
             }
-            // The same per-hunk check that carries an approval (cas-9888).
-            if self.tree_on_with_policy(&target, TargetAdvancePolicy::ExistingProof).is_err() {
+            // The per-hunk check that carries a review (cas-9888), under the
+            // policy that admitted it: a target that took part of an approved
+            // patch changed that patch, even when the merged tree is the same.
+            use crate::tools::core::task::lifecycle::report_proof::require_report_verdict;
+            let approved = cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id).ok().flatten()
+                .is_some_and(|verdict| verdict.status == VerificationStatus::Approved);
+            let report_covered = task.as_ref()
+                .and_then(|task| require_report_verdict(&self.cas_root, true, task, task).ok())
+                .is_some_and(|gate| gate.covered());
+            let transactional = dispatch.receipt().is_ok_and(|receipt| receipt.transaction().is_some());
+            let policy = target_advance_policy(approved, report_covered, transactional);
+            if self.tree_on_with_policy(&target, policy).is_err() {
                 return format!("{moved} and changed the delivered patch");
             }
         }
-        let task = crate::store::open_task_store(&self.cas_root).ok()
-            .and_then(|tasks| tasks.get(&self.task_id).ok());
         if task.as_ref().and_then(|task| context_digest(&self.cas_root, task).ok())
             .is_some_and(|digest| digest != self.context_digest)
         {
@@ -1941,11 +1965,7 @@ impl CasCore {
                 });
             let approved = dispatch.state == cas_types::VerificationDispatchState::Resolved
                 && verdict.as_ref().is_some_and(|verdict| verdict.status == VerificationStatus::Approved);
-            let target_advance = if approved && !report.covered() && receipt.transaction().is_none() {
-                TargetAdvancePolicy::RequireDisjoint
-            } else {
-                TargetAdvancePolicy::ExistingProof
-            };
+            let target_advance = target_advance_policy(approved, report.covered(), receipt.transaction().is_some());
             if dispatch.state == cas_types::VerificationDispatchState::Resolved
                 && !unbound_report_approval
                 && candidate.repository == repository

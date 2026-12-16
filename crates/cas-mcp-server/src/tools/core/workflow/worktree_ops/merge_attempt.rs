@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// cas-e4d3: an approval checked before this merge waited for the target lock
+/// failed its re-check under the lock: typically another merge moved the
+/// target meanwhile. The caller retries the attempt once, so its conflict
+/// preflight and pre-merge gate decide afresh (retire the review and request a
+/// new one, or return a conflicting delivery) instead of the refusal reading
+/// as an approval that still stands.
+pub(super) const APPROVAL_CHANGED_UNDER_LOCK: &str = "approval_changed_under_lock";
+
 impl CasCore {
     // gate-audit[force]: bypass G-138 Accepts dirty source handling while preserving shared-target safety.
     // gate-audit[dirty_override]: selector Derived accepted dirty handling; external force owns G-138.
@@ -1047,7 +1055,11 @@ impl CasCore {
                 tracing::info!(task_id = %approval.candidate.task_id, lap = delivery_target_lock.lap(),
                     catch_up_ms = catch_up.elapsed().as_millis() as u64, ok = validated.is_ok(),
                     "approved candidate catch-up lap");
-                validated.map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
+                validated.map_err(|error| {
+                    let mut refusal = Self::error(ErrorCode::INVALID_PARAMS, error);
+                    refusal.data = Some(serde_json::json!({"reason": APPROVAL_CHANGED_UNDER_LOCK}));
+                    refusal
+                })?;
             }
             // qa.visual_gate=release: one delivery's merge owes no walk; the release walk does.
             let release_walk_owns = scoped_task.as_deref().is_some_and(|task| task.task_type != cas_types::TaskType::Epic)

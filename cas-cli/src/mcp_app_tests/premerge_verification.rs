@@ -1599,13 +1599,14 @@ fn batch_delivery(id: &str) -> BatchDelivery {
 }
 
 fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
-    let delivery = train_delivery(target);
+    let delivery = train_delivery(target, None);
     record_approval(&delivery.root, &delivery.dispatch);
     delivery
 }
 
-/// A parked train delivery whose review dispatch has no verdict yet.
-fn train_delivery(target: &str) -> ApprovedTrainDelivery {
+/// A parked train delivery whose review dispatch has no verdict yet. It edits
+/// README.md and, when named, also adds `also_delivered`.
+fn train_delivery(target: &str, also_delivered: Option<&str>) -> ApprovedTrainDelivery {
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -1618,6 +1619,9 @@ fn train_delivery(target: &str) -> ApprovedTrainDelivery {
     commit_file(repo, "README.md", &train_readme("heading", "base"), "base");
     let lane = root.join("worktrees/worker");
     run(repo, &["worktree", "add", "-q", "-b", "factory/worker", lane.to_str().unwrap()]);
+    if let Some(path) = also_delivered {
+        std::fs::write(lane.join(path), "delivered too\n").unwrap();
+    }
     let source = commit_file(&lane, "README.md", &train_readme("heading", "delivery"), "delivery");
     env.set("CAS_ROOT", &root);
     env.set("CAS_AGENT_ROLE", "supervisor");
@@ -1660,62 +1664,101 @@ fn record_approval(root: &Path, dispatch: &VerificationDispatch) {
 }
 
 /// cas-e4d3 (AC4): lane A lands on main while lane B's merge is queued on its
-/// review. A move that leaves B's delivered patch unchanged keeps B's review,
-/// whether approved or still pending (AC2), and the queued merge lands on the
-/// moved main with no second review. cas-9888: an edit far from the delivered
-/// lines carries even in the delivered file. Only a move that changes the
-/// delivered patch (an edit inside its three-line context) or conflicts with
-/// it retires the review, and the one notice says which happened (AC3).
+/// review: while that review is still pending (AC2), after its approval queued
+/// the merge, or while B's continuation, its approval already checked against
+/// the old main, waits for the target lock that lane A's merge holds. A move
+/// that leaves B's delivered patch unchanged keeps B's review, and the queued
+/// merge lands on the moved main with no second review. cas-9888: an edit far
+/// from the delivered lines carries even in the delivered file. Only a move
+/// that changes the delivered patch (an edit inside its three-line context,
+/// or main taking part of it) or conflicts with it retires the review, and
+/// the one notice says which happened (AC3).
 #[test]
 fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
-    for (edit, retired_because) in [("sibling", None), ("pending", None), ("far", None),
-        ("near", Some("and changed the delivered patch")), ("conflict", Some("and now conflicts with the delivery"))]
-    {
-        let delivery = train_delivery("main");
-        if edit != "pending" {
+    #[derive(Debug, PartialEq)]
+    enum Lands { BeforeVerdict, Queued, AtTargetLock }
+    use Lands::*;
+    const PATCH: &str = "and changed the delivered patch";
+    const CONFLICT: &str = "and now conflicts with the delivery";
+    for (edit, lands, retired_because) in [
+        ("sibling", AtTargetLock, None), ("sibling", BeforeVerdict, None), ("far", Queued, None),
+        ("near", Queued, Some(PATCH)), ("near", AtTargetLock, Some(PATCH)), ("taken", Queued, Some(PATCH)),
+        ("conflict", AtTargetLock, Some(CONFLICT)),
+    ] {
+        let case = format!("{edit} lands {lands:?}");
+        let delivery = train_delivery("main", (edit == "taken").then_some("CHANGES.md"));
+        if lands != BeforeVerdict {
             record_approval(&delivery.root, &delivery.dispatch);
         }
         let ApprovedTrainDelivery { _env, dir, root, core, task, source, candidate, dispatch } = delivery;
         let parent = core.open_task_store().unwrap().get_parent_epic(&task.id).unwrap();
         review_scope::inputs(&core, &task, parent.as_ref(), &dispatch).unwrap();
         let repo = dir.path();
-        let moved = match edit {
-            "sibling" | "pending" => commit_file(repo, "sibling.txt", "unrelated\n", "lane A lands"),
+        let land = || match edit {
+            "sibling" => commit_file(repo, "sibling.txt", "unrelated\n", "lane A lands"),
             "far" => commit_file(repo, "README.md", &train_readme("new heading", "base"), "edit far from the delivery"),
             "near" => commit_file(repo, "README.md", &train_readme("heading", "base")
                 .replacen("base\nfiller\nfiller\nfiller\n", "base\nfiller\nfiller\nedited\n", 1), "edit beside the delivery"),
+            // Main takes B's README edit but not CHANGES.md: the merged tree is the reviewed one.
+            "taken" => commit_file(repo, "README.md", &train_readme("heading", "delivery"), "take part of the delivery"),
             _ => commit_file(repo, "README.md", &train_readme("heading", "main body"), "edit the delivered line"),
         };
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        if edit == "pending" {
-            // AC2: the review still running when main moves keeps holding the merge.
+        let held_on_review = || {
             let held = runtime.block_on(core.worktree_merge("factory/worker", false, Some(&task.id),
                 true, Some(false), false, None)).unwrap_err();
             let data = held.data.clone().unwrap_or_default();
-            assert_eq!(data["reason"], "manual_verifier_pending", "{held:?}");
-            assert_eq!(data["dispatch_id"], dispatch.id, "{held:?}");
-            record_approval(&root, &dispatch);
+            assert_eq!(data["reason"], "manual_verifier_pending", "{case}: {held:?}");
+            assert_eq!(data["dispatch_id"], dispatch.id, "{case}: {held:?}");
+        };
+        if lands == BeforeVerdict {
+            held_on_review();
         }
         // Lane B's merge queued on its review, as the merge response records it.
         assert!(record_queued_merge(&root, &dispatch.id));
         let held_allow_trunk = root.join("verification-held-allow-trunk");
         std::fs::create_dir_all(&held_allow_trunk).unwrap();
         std::fs::write(held_allow_trunk.join(&task.id), b"").unwrap();
-        let outcome = runtime.block_on(core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved)).unwrap();
+        let mut moved = (lands != AtTargetLock).then(&land);
+        if lands == BeforeVerdict {
+            // AC2: the review still running when main moves keeps holding the merge.
+            held_on_review();
+            record_approval(&root, &dispatch);
+        }
+        let continuation = core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved);
+        let outcome = if lands == AtTargetLock {
+            // Lane A's merge holds main's target lock. B's first poll runs its
+            // approval check against the old main and parks on that lock; A
+            // lands before releasing it.
+            let key = crate::worktree::GitOperations::new(repo.to_path_buf()).canonical_repo_key().unwrap();
+            let lane_a = crate::worktree::target_lock::lock_delivery_target(&root, &key, "main").unwrap();
+            runtime.block_on(async {
+                let mut continuation = std::pin::pin!(continuation);
+                let first = std::future::poll_fn(|cx| std::task::Poll::Ready(
+                    std::future::Future::poll(continuation.as_mut(), cx))).await;
+                assert!(first.is_pending(), "{case}: B waits for the target lock");
+                moved = Some(land());
+                drop(lane_a);
+                continuation.await
+            })
+        } else {
+            runtime.block_on(continuation)
+        };
+        let (outcome, moved) = (outcome.unwrap(), moved.unwrap());
         let latest = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         let audit = candidate.directory().unwrap().join(format!("advance-{moved}.json"));
         if let Some(cause) = retired_because {
             assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
-                cas_types::VerificationDispatchState::Invalidated, "edit={edit}: {outcome}");
-            assert_eq!(run(repo, &["rev-parse", "main"]), moved, "edit={edit}: nothing lands");
+                cas_types::VerificationDispatchState::Invalidated, "{case}: {outcome}");
+            assert_eq!(run(repo, &["rev-parse", "main"]), moved, "{case}: nothing lands");
             assert!(!audit.exists());
             let retired = format!("approved the delivery but was retired because main moved to {} {cause}, so its queued merge was dropped",
                 &moved[..12]);
-            assert!(outcome.contains(&retired), "edit={edit}: {outcome}");
+            assert!(outcome.contains(&retired), "{case}: {outcome}");
             let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
                 "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0",
                 [&dispatch.id, &retired], |row| row.get(0)).unwrap();
-            assert_eq!(told, 1, "edit={edit}: the owner is told once, with the cause");
+            assert_eq!(told, 1, "{case}: the owner is told once, with the cause");
             if edit == "conflict" {
                 assert_eq!(latest.id, dispatch.id, "a conflict returns the delivery; no review can run yet");
                 assert!(outcome.contains("The delivery needs main merged into factory/worker with the conflict resolved"), "{outcome}");
@@ -1731,8 +1774,8 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             assert_eq!(review["mode"], "full");
             assert_eq!(review["reason"], "target_scope_changed", "GH #2930 keeps an overlapping advance full");
         } else {
-            assert!(outcome.contains("the merge continued automatically"), "edit={edit}: {outcome}");
-            assert_eq!(latest.id, dispatch.id, "edit={edit}: no second review");
+            assert!(outcome.contains("the merge continued automatically"), "{case}: {outcome}");
+            assert_eq!(latest.id, dispatch.id, "{case}: no second review");
             let tree = run(repo, &["merge-tree", "--write-tree", &moved, &source]);
             assert_eq!(run(repo, &["rev-parse", "main^{tree}"]), tree);
             run(repo, &["merge-base", "--is-ancestor", &source, "main"]);

@@ -134,6 +134,15 @@ impl WakeChannel {
 #[serde(rename_all = "snake_case")]
 pub enum TurnAction { TaskMutation, FileEdit, Commit, Push, Check, Decision, Assignment, Answer }
 
+/// Why a turn ended in the harness without the model's reply (cas-2589). A
+/// failed turn is not a no-op: the agent never had the chance to act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnFailure {
+    /// The provider's safety filter refused the turn.
+    ProviderPolicy,
+}
+
 /// Largest batch a single Cloud request may carry (client contract).
 pub const QUALITY_EVENT_BATCH_LIMIT: usize = 200;
 
@@ -313,6 +322,8 @@ pub enum QualityPayload {
         supersedes: Option<String>,
         actions: Vec<TurnAction>,
         no_op: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<TurnFailure>,
         input_tokens: Option<u64>,
         output_tokens: Option<u64>,
         minutes: Option<f64>,
@@ -404,7 +415,7 @@ impl QualityPayload {
                 if !is_slug(estimate_id) || !is_slug(subject) || !is_slug(reason) || !actual_minutes.is_finite() || *actual_minutes<0.0
                     || (*below_typical && !inside_range) { return Err("invalid estimate outcome".into()); }
             }
-            Self::Turn { actions, no_op, minutes, notice_kind, supersedes, spend, .. } => {
+            Self::Turn { actions, no_op, failure, minutes, notice_kind, supersedes, spend, .. } => {
                 if notice_kind.as_deref().is_some_and(|kind| !is_slug(kind))
                     || supersedes.as_deref().is_some_and(|id| !is_slug(id)) {
                     return Err("invalid notice kind".into());
@@ -413,7 +424,7 @@ impl QualityPayload {
                     .into_iter().flatten().any(|value| !is_slug(value))) {
                     return Err("invalid turn spend identity".into());
                 }
-                if *no_op != actions.is_empty() || actions.len() > 8
+                if *no_op != (actions.is_empty() && failure.is_none()) || actions.len() > 8
                     || actions.iter().collect::<std::collections::BTreeSet<_>>().len() != actions.len()
                     || minutes.is_some_and(|n| !n.is_finite() || n < 0.0) {
                     return Err("inconsistent turn metrics".into());
@@ -546,6 +557,13 @@ pub struct QualityEventWire {
 
 impl QualityEvent {
     pub fn to_wire(&self) -> QualityEventWire {
+        let mut payload = self.payload.clone();
+        // Cloud's turn whitelist has no failure yet and requires no_op to mean
+        // "no actions", so a failed turn crosses as the no-op Cloud knows.
+        if let QualityPayload::Turn { failure, no_op, actions, .. } = &mut payload {
+            *failure = None;
+            *no_op = actions.is_empty();
+        }
         QualityEventWire {
             id: self.id.clone(),
             kind: self.payload.kind().to_string(),
@@ -555,7 +573,7 @@ impl QualityEvent {
             actor: self.actor.clone(),
             title: self.title.clone(),
             link: self.link.clone(),
-            payload: self.payload.clone(),
+            payload,
             project_id: None,
         }
     }
@@ -1088,7 +1106,7 @@ mod tests {
         drop(guard);
         assert_eq!(quality_events_after(dir.path(), 0, 10).unwrap(), before);
         let mut turn = NewQualityEvent::new("turn", QualityPayload::Turn { supersedes: None, notice_kind: None,
-            woken_by: WakeChannel::Unknown, actions: vec![], no_op: true,
+            woken_by: WakeChannel::Unknown, actions: vec![], no_op: true, failure: None,
             input_tokens: None, output_tokens: None, minutes: Some(0.5), spend: None,
         });
         assert!(record_quality_event(dir.path(), &turn).unwrap());
@@ -1157,7 +1175,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let turn = NewQualityEvent::new("spend-turn", QualityPayload::Turn {
             woken_by: WakeChannel::Worker, notice_kind: Some("merge_ready".into()), supersedes: None,
-            actions: vec![], no_op: true, input_tokens: Some(10), output_tokens: Some(2), minutes: Some(0.5),
+            actions: vec![], no_op: true, failure: None, input_tokens: Some(10), output_tokens: Some(2), minutes: Some(0.5),
             spend: Some(TurnSpend { harness: Some("codex".into()), model: Some("gpt-6.1-sol".into()),
                 effort: Some("high".into()), cached_input_tokens: Some(4),
                 tool_windows_ms: Some(vec![(100, 200)]), ..Default::default() }),

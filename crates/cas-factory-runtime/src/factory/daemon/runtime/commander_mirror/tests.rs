@@ -444,7 +444,7 @@ pub fn a_replay_names_the_checkpoint_wake_of_an_unregistered_worker_cas_95f6() {
     f.append(&f.end("checkpoint", "Done.", 1));
     let mut recorded = cas_store::NewQualityEvent::new("turn|claude|native-ledger-session|checkpoint", cas_store::QualityPayload::Turn {
         supersedes: None, notice_kind: None, woken_by: cas_store::WakeChannel::Unknown,
-        no_op: true, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
+        no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
     });
     recorded.actor = Some(worker.id.clone());
     recorded.occurred_at = DateTime::parse_from_rfc3339("2026-11-02T12:00:01Z").unwrap().with_timezone(&Utc);
@@ -496,7 +496,7 @@ pub fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0
         f.append(&f.end(turn, "Done.", end));
         let mut old = NewQualityEvent::new(format!("turn|codex|native-ledger-session|{turn}"), QualityPayload::Turn {
             supersedes: None, notice_kind: None, woken_by: WakeChannel::Daemon,
-            no_op: true, actions: vec![], input_tokens: None, output_tokens: None,
+            no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None,
             minutes: None, spend: None,
         });
         old.actor = Some(agent.id.clone());
@@ -526,7 +526,7 @@ fn replay_fixture(calls: i64) -> TurnFixture {
     crate::store::open_agent_store(&f.root).unwrap().register(&f.agents[0]).unwrap();
     let mut earlier = cas_store::NewQualityEvent::new("turn|claude|native-ledger-session|earlier", cas_store::QualityPayload::Turn {
         supersedes: None, notice_kind: None, woken_by: cas_store::WakeChannel::Unknown,
-        no_op: true, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
+        no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
     });
     earlier.actor = Some(f.agents[0].id.clone());
     earlier.occurred_at = DateTime::parse_from_rfc3339("2026-11-02T11:00:00Z").unwrap().with_timezone(&Utc);
@@ -695,7 +695,7 @@ pub fn native_turn_reregistration_does_not_duplicate_usage() {
             if legacy {
                 let mut event = cas_store::NewQualityEvent::new("turn|turn-agent|native-ledger-session|first", cas_store::QualityPayload::Turn {
                     supersedes: None, notice_kind: Some("terminal_input".into()), woken_by: cas_store::WakeChannel::Terminal,
-                    no_op: true, actions: vec![], input_tokens: None, output_tokens: None, minutes: Some(1.0 / 60.0), spend: None,
+                    no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None, minutes: Some(1.0 / 60.0), spend: None,
                 });
                 event.actor = Some(f.agents[0].id.clone());
                 event.occurred_at = DateTime::parse_from_rfc3339("2026-11-02T12:00:01Z").unwrap().with_timezone(&Utc);

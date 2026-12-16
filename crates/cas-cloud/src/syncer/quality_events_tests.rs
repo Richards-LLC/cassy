@@ -182,6 +182,7 @@ fn emit_turn_with_spend(root: &Path, key: &str, spend: Option<cas_store::TurnSpe
             woken_by: cas_store::WakeChannel::Director,
             actions: vec![],
             no_op: true,
+            failure: None,
             input_tokens: Some(30),
             output_tokens: Some(5),
             minutes: Some(0.05),

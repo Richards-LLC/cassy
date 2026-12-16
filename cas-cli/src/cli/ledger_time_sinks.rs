@@ -1219,6 +1219,7 @@ mod tests {
                         vec![cas_store::TurnAction::Answer]
                     },
                     no_op,
+                    failure: None,
                     input_tokens: Some(6000),
                     output_tokens: Some(60),
                     minutes: Some(duration),

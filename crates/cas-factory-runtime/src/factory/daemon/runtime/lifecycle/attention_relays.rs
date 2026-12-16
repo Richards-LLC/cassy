@@ -232,6 +232,17 @@ pub(in super::super) fn enqueue_usage_limit_relay(
         |_| detail.to_owned(), occurrence, None, &[], true).0
 }
 
+/// cas-2589: occurrences of a worker turn the provider refused. The worker
+/// sits idle until its supervisor acts, so the wake carries a blocker.
+const TURN_REFUSED_OCCURRENCE: &str = "turn-refused:";
+
+pub(in super::super) fn enqueue_worker_turn_refused_relay(
+    cas_dir: &std::path::Path, worker: &str, task_id: Option<&str>, turn: &str, detail: &str,
+) -> WorkerAttentionRelayOutcome {
+    enqueue_worker_attention_relay_inner(cas_dir, "worker_unavailable", worker, task_id, None,
+        |_| detail.to_owned(), &format!("{TURN_REFUSED_OCCURRENCE}{turn}"), None, &[], true).0
+}
+
 pub(in super::super) fn enqueue_worker_mcp_disconnect_relay(
     cas_dir: &std::path::Path, worker: &str, front_pid: u32, occurrence: &str,
 ) -> WorkerAttentionRelayOutcome {
@@ -799,6 +810,8 @@ fn enqueue_worker_attention_relay_inner(
         body = crate::prompt_revalidation::attach_blocker_envelope(&body, "no factory progress", task_id);
     } else if kind == "pty_write_stalled" {
         body = crate::prompt_revalidation::attach_blocker_envelope(&body, "PTY write blocked", task_id);
+    } else if kind == "worker_unavailable" && occurrence.starts_with(TURN_REFUSED_OCCURRENCE) {
+        body = crate::prompt_revalidation::attach_blocker_envelope(&body, worker, task_id);
     }
     if supervisor.id == "operator" {
         body = match crate::supervisor_notices::operator_prompt(&body, kind) {

@@ -94,13 +94,18 @@ impl Menu {
     }
 }
 
-/// The harness's own MCP panel is on screen: its heading and its own key footer. A heading alone
-/// can be transcript text, which no Escape removes, so it never holds the pane (cas-1837).
+/// The harness's own MCP panel is on screen: its heading and its own key footer, which a narrow pane
+/// wraps onto the rows below it. A heading alone can be transcript text, which no Escape removes, so
+/// it never holds the pane (cas-1837).
 pub(super) fn panel_visible(cli: SupervisorCli, screen: &str) -> bool {
     match cli {
         Grok => { let lower = screen.to_lowercase(); lower.contains("mcp servers") && lower.contains("r refresh") }
-        Agy => screen.lines().any(|line| line.trim() == "MCP Servers")
-            && screen.lines().any(|line| line.trim_start().starts_with("Keyboard:") && line.contains("esc")),
+        Agy => {
+            let lines: Vec<&str> = screen.lines().collect();
+            let footer = |at: usize| lines[at..].iter().take_while(|line| !line.trim().is_empty()).copied().collect::<String>();
+            lines.iter().any(|line| line.trim() == "MCP Servers")
+                && (0..lines.len()).any(|at| lines[at].trim_start().starts_with("Keyboard:") && footer(at).contains("esc"))
+        }
         _ => false,
     }
 }

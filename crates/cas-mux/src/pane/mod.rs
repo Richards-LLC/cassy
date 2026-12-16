@@ -149,7 +149,7 @@ enum CsiEffect {
     Report,
 }
 
-fn csi_effect(params: &[u8], last: u8) -> CsiEffect {
+fn csi_effect(params: &[u8], last: u8, harness: SupervisorCli) -> CsiEffect {
     if let Some(key) = keyboard_protocol_key(params, last) {
         return CsiEffect::Key(key);
     }
@@ -157,6 +157,7 @@ fn csi_effect(params: &[u8], last: u8) -> CsiEffect {
         || matches!(last, b'R' | b'c' | b'n' | b't' | b'y')
         || (params.is_empty() && matches!(last, b'I' | b'O'))
         || sgr_wheel(params, last)
+        || transcript_scroll(params, last, harness)
     {
         CsiEffect::Report
     } else {
@@ -175,6 +176,12 @@ fn sgr_wheel(params: &[u8], last: u8) -> bool {
         .next()
         .and_then(|field| std::str::from_utf8(field).ok()?.parse::<u8>().ok());
     matches!(last, b'M' | b'm') && button.is_some_and(|button| (64..128).contains(&button))
+}
+
+/// agy's key help binds Shift+Up and Shift+Down (`CSI 1;2 A`, `CSI 1;2 B`) to half-page transcript
+/// scrolling, which leaves the composer as it was (cas-1837).
+fn transcript_scroll(params: &[u8], last: u8, harness: SupervisorCli) -> bool {
+    harness == SupervisorCli::Agy && params == b"1;2" && matches!(last, b'A' | b'B')
 }
 
 /// Longer CSI parameters than any key encoding are never decoded as a key.
@@ -223,7 +230,7 @@ impl ComposerParser {
         settled
     }
 
-    /// Feed one attached-client chunk to a composer holding `draft` characters. Returns the draft
+    /// Feed one attached-client chunk to a `harness` composer holding `draft` characters. Returns the draft
     /// after it and whether an Enter outside a paste submitted it. A `whole` chunk ends no earlier
     /// than a key does, so an Esc that ends it is the Esc key.
     ///
@@ -233,7 +240,7 @@ impl ComposerParser {
     /// text (navigation within a draft, meta keys, editing controls, Tab,
     /// paste) makes the length unknown, which stays dirty until a submit or
     /// explicit clear, as before.
-    fn feed(&mut self, mut draft: usize, data: &[u8], whole: bool) -> (usize, bool) {
+    fn feed(&mut self, mut draft: usize, data: &[u8], whole: bool, harness: SupervisorCli) -> (usize, bool) {
         use ComposerEscapeState as State;
         let mut submit = false;
         if self.state == State::SplitEscape {
@@ -313,7 +320,7 @@ impl ComposerParser {
                         // A control or non-ASCII byte cannot continue the sequence: it ends it and acts.
                         raw
                     } else {
-                        match csi_effect(&self.csi, raw) {
+                        match csi_effect(&self.csi, raw, harness) {
                             // An encoded Esc is a whole standalone Esc: it clears.
                             CsiEffect::Key(0x1b) => {
                                 draft = 0;
@@ -2061,7 +2068,7 @@ impl Pane {
         } else {
             0
         };
-        let (draft, marks_submit) = parser.feed(draft, data, whole);
+        let (draft, marks_submit) = parser.feed(draft, data, whole, self.harness);
         if draft == 0 {
             self.clear_composer_dirty();
         } else {

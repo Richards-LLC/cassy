@@ -1977,6 +1977,16 @@ pub mod tests {
         daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
         daemon.advance_reload_menu().await;
         assert!(!held(&daemon), "the closed panel releases the pane");
+
+        // cas-1837: at 46 columns the recorded actions panel's key footer wraps before `esc Cancel`;
+        // it is still the live panel.
+        let actions = include_str!("fixtures/native-models/agy-085218-mcp-actions2.txt");
+        let rows = &actions[actions.find("MCP Servers").unwrap()..actions.find("esc Cancel").unwrap() + "esc Cancel".len()];
+        let pane = daemon.app.mux.get_mut(&name).unwrap();
+        pane.resize(24, 46).unwrap();
+        pane.feed(format!("\x1bc{}", rows.replace('\n', "\r\n")).as_bytes()).unwrap();
+        daemon.advance_reload_menu().await;
+        assert!(held(&daemon), "a wrapped key footer is still the panel's");
     }
     /// cas-cc14: an install leaves a supervisor that is always mid-turn on its old Cassy MCP, and
     /// the front cannot swap it (the tool schemas changed). The daemon reconnects it once per

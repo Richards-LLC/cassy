@@ -82,10 +82,6 @@ pub struct QaBatchReceipt {
     /// sync (cas-6048); its ledger bytes were validated where it was recorded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub imported: bool,
-    /// When an imported receipt first arrived here. `recorded_at` stays the
-    /// peer's time, so only this shows when the receipt became visible locally.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub imported_at: Option<String>,
 }
 
 fn connection(root: &Path) -> Result<std::sync::Arc<std::sync::Mutex<rusqlite::Connection>>> {
@@ -151,7 +147,6 @@ pub fn record_qa_batch_receipt(root: &Path, receipt: &QaBatchReceipt) -> Result<
 pub fn import_qa_batch_receipt(root: &Path, receipt: &QaBatchReceipt) -> Result<()> {
     let receipt = QaBatchReceipt {
         imported: true,
-        imported_at: Some(Utc::now().to_rfc3339()),
         ..receipt.clone()
     };
     let json = check_receipt(&receipt)?;
@@ -420,7 +415,6 @@ mod tests {
             ledger_author_role: None,
             author_overrides: BTreeMap::new(),
             imported: false,
-            imported_at: None,
             task_heads: tasks
                 .iter()
                 .map(|id| ((*id).into(), "c".repeat(40)))

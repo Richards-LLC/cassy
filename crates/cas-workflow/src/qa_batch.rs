@@ -729,6 +729,15 @@ impl From<LedgerRefusal> for String {
     }
 }
 
+fn fetch_refusal(error: anyhow::Error) -> LedgerRefusal {
+    use crate::artifacts::{ArtifactRevoked, IdentityConflict, slack::PostError};
+    let unavailable = error.downcast_ref::<ArtifactRevoked>().is_none()
+        && error.downcast_ref::<IdentityConflict>().is_none()
+        && !error.downcast_ref::<PostError>().is_some_and(|post| matches!(post.code.as_str(),
+            "artifact_revoked" | "artifact_checksum_mismatch" | "artifact_size_mismatch" | "artifact_size_invalid"));
+    LedgerRefusal { unavailable, problem: error.to_string() }
+}
+
 pub fn validate_ledger(
     root: &Path,
     artifact_id: &str,
@@ -760,17 +769,22 @@ pub fn validate_ledger(
         config.factory().artifacts_root.as_deref(),
     );
     let roots = crate::artifacts::paths::PublishRoots::new(root, &paths.base, &artifact.task_id);
-    let path = match crate::artifacts::paths::resolve_publishable_path(path, &roots) {
+    use crate::artifacts::paths::{PathRefusal, resolve_publishable_path};
+    let receiver_copy = roots.task_artifacts_dir.join(format!("{}-{}", artifact.id, artifact.name));
+    let local = match resolve_publishable_path(path, &roots) {
+        Err(PathRefusal::Missing(_)) => resolve_publishable_path(&receiver_copy, &roots),
+        local => local,
+    };
+    let path = match local {
         Ok(path) => path,
-        Err(crate::artifacts::paths::PathRefusal::Missing(_)) => {
+        Err(PathRefusal::Missing(_)) => {
             let (resolved, path) = crate::artifacts::proof::fetch_task(
                 root, &artifact.task_id, artifact_id,
-            ).map_err(|e| LedgerRefusal { unavailable: true, problem: e.to_string() })?;
+            ).map_err(fetch_refusal)?;
             if !crate::artifacts::proof::same_artifact(&artifact, &resolved) {
                 return Err(invalid("ledger metadata changed while resolving its bytes".into()));
             }
-            crate::artifacts::paths::resolve_publishable_path(&path, &roots)
-                .map_err(|e| invalid(e.to_string()))?
+            resolve_publishable_path(&path, &roots).map_err(|e| invalid(e.to_string()))?
         }
         Err(error) => return Err(invalid(error.to_string())),
     };
@@ -798,13 +812,8 @@ pub fn validate_ledger(
 
 /// What this machine holds for a receipt's published ledger.
 pub enum ReceiptLedger {
-    /// The published ledger still has the bytes the receipt attested.
     Intact { artifact: cas_store::PublishedArtifact, path: PathBuf },
-    /// Its metadata, owner task or bytes have not reached this machine. A
-    /// peer's receipt was validated where it was recorded, so its recorded
-    /// SHA-256 and size can stand (cas-6048).
     Unavailable,
-    /// The local copy is revoked, changed or otherwise invalid.
     Invalid,
 }
 
@@ -1162,7 +1171,6 @@ fn prepare_receipt_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
         ledger_author_role: Some(author_role),
         author_overrides: overrides,
         imported: false,
-        imported_at: None,
     };
     if let Some(report) = &batch_report {
         let dir = ledger.parent().ok_or("ledger has no directory")?;
@@ -1240,7 +1248,6 @@ pub fn prepare_release_tag_receipt(
         ledger_author_role: None,
         author_overrides: BTreeMap::new(),
         imported: false,
-        imported_at: None,
     })
 }
 

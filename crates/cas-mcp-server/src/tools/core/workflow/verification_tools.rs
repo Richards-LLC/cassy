@@ -235,16 +235,32 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
 }
 
 const OWED_EPIC_EVIDENCE: &str = "Review incomplete: epic QA evidence is owed";
+const DECLARED_STOP: &str = "QA evidence required";
 
-fn owed_epic_evidence(
-    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task,
-    dispatch: &cas_types::VerificationDispatch, review_started: chrono::DateTime<chrono::Utc>,
-) -> Result<Option<String>, String> {
-    let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str())
-        .filter(|_| task.task_type == cas_types::TaskType::Epic)
-    else {
+/// An epic's QA prerequisite at one head: the batch receipts that cover every
+/// child demo and attest the epic's own published LEDGER.md, intact here.
+pub(crate) struct EpicPrerequisite {
+    demos: Vec<String>,
+    covering: Vec<String>,
+    peer_copy_missing: bool,
+}
+
+impl EpicPrerequisite {
+    pub(crate) fn at_start(&self) -> cas_store::ReviewPrerequisite {
+        match self.covering.first() {
+            Some(receipt_id) => cas_store::ReviewPrerequisite::Covered { receipt_id: receipt_id.clone() },
+            None => cas_store::ReviewPrerequisite::Owed,
+        }
+    }
+}
+
+/// `None` when the task is not an epic with child demos.
+pub(crate) fn epic_prerequisite(
+    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task, head: &str,
+) -> Result<Option<EpicPrerequisite>, String> {
+    if task.task_type != cas_types::TaskType::Epic {
         return Ok(None);
-    };
+    }
     let demos: Vec<String> = tasks.get_subtasks(&task.id).map_err(|e| e.to_string())?
         .into_iter()
         .filter(|child| child.status != TaskStatus::Cancelled && !child.demo_statement.trim().is_empty())
@@ -259,28 +275,46 @@ fn owed_epic_evidence(
     };
     let own_ledger = std::path::Path::new(&task.id).join("LEDGER.md");
     let mut peer_copy_missing = false;
-    let covered = receipts.iter()
+    let covering = receipts.into_iter()
         .filter(|receipt| receipt.schema_version == cas_store::QA_BATCH_RECEIPT_SCHEMA
             && receipt.staging_sha.eq_ignore_ascii_case(head)
             && demos.iter().all(|id| receipt.task_heads.contains_key(id))
-            && chrono::DateTime::parse_from_rfc3339(receipt.imported_at.as_deref().unwrap_or(&receipt.recorded_at))
-                .is_ok_and(|at| at <= review_started))
-        .any(|receipt| match crate::qa_batch::receipt_ledger(root, receipt) {
-            crate::qa_batch::ReceiptLedger::Intact { artifact, path } => artifact.task_id == task.id
-                && std::path::Path::new(&receipt.ledger_path).ends_with(&own_ledger)
-                && std::fs::metadata(&path).and_then(|meta| meta.modified())
-                    .is_ok_and(|at| chrono::DateTime::<chrono::Utc>::from(at) <= review_started),
+            && std::path::Path::new(&receipt.ledger_path).ends_with(&own_ledger))
+        .filter(|receipt| match crate::qa_batch::receipt_ledger(root, receipt) {
+            crate::qa_batch::ReceiptLedger::Intact { artifact, .. } => artifact.task_id == task.id,
             crate::qa_batch::ReceiptLedger::Unavailable => {
                 peer_copy_missing = true;
                 false
             }
             crate::qa_batch::ReceiptLedger::Invalid => false,
-        });
-    Ok((!covered).then(|| format!(
-        "{OWED_EPIC_EVIDENCE}: a fresh review must start after one batch receipt at {head} covering {} attests this epic's own unchanged {}/LEDGER.md.{}",
-        demos.join(", "),
+        })
+        .map(|receipt| receipt.id)
+        .collect();
+    Ok(Some(EpicPrerequisite { demos, covering, peer_copy_missing }))
+}
+
+/// A policy-approved epic rejection is a completed review only when the
+/// receipt that covered the prerequisite as its dispatch was minted still
+/// covers it, and the verifier did not report stopping there.
+fn held_epic_review(
+    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task,
+    dispatch: &cas_types::VerificationDispatch, summary: &str,
+) -> Result<Option<String>, String> {
+    let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str()) else {
+        return Ok(None);
+    };
+    let Some(now) = epic_prerequisite(root, tasks, task, head)? else {
+        return Ok(None);
+    };
+    let started = cas_store::review_prerequisite(root, &dispatch.id).map_err(|e| e.to_string())?;
+    let completed = matches!(&started, Some(cas_store::ReviewPrerequisite::Covered { receipt_id })
+        if now.covering.contains(receipt_id))
+        && !summary.lines().any(|line| line.trim_start().starts_with(DECLARED_STOP));
+    Ok((!completed).then(|| format!(
+        "{OWED_EPIC_EVIDENCE}: this review did not start from it. A fresh review must start from one batch receipt at {head} covering {} that attests this epic's own unchanged {}/LEDGER.md.{}",
+        now.demos.join(", "),
         task.id,
-        if peer_copy_missing { " A covering peer receipt's ledger is not on this machine yet; sync it before the fresh review." } else { "" },
+        if now.peer_copy_missing { " A covering peer receipt's ledger is not on this machine yet; sync it before the fresh review." } else { "" },
     )))
 }
 
@@ -1000,11 +1034,7 @@ impl CasCore {
         let evidence_hold = if status == VerificationStatus::Approved
             && VerificationStatus::from_storage(&req.status, None) == VerificationStatus::Rejected
         {
-            let review_started = req.verifier_capability.as_deref()
-                .and_then(|token| cas_store::inspect_verifier_capability(&self.cas_root, token).ok())
-                .or_else(|| bound_server_handoff.clone())
-                .map_or(proof_dispatch.requested_at, |capability| capability.bound_at.unwrap_or(capability.issued_at));
-            owed_epic_evidence(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch, review_started)
+            held_epic_review(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch, &submitted_summary)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
         } else {
             None
@@ -1543,6 +1573,9 @@ impl CasCore {
             crate::tools::core::task::repeat_review::settle(&self.cas_root, &task.id)
         } else { Ok(None) };
         let repeat_review_held = !matches!(&repeat_hold, Ok(None));
+        let evidence_retry = evidence_hold.as_deref().map(|owed| format!(
+            "{owed} Dispatch {requested_dispatch_id} ended at this head; once that receipt and ledger exist, start a fresh review: retry {}.",
+            super::premerge_verification::automatic::retry_call(&self.cas_root, &proof_dispatch)));
         let close_retry = if let Err(error) = &repeat_hold {
             format!("\nVerdict recorded; repeat-review action incomplete: {error}. Repair remains held; retry this exact verdict.")
         } else if let Ok(Some(hold)) = repeat_hold {
@@ -1552,9 +1585,8 @@ impl CasCore {
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
             self.emit_premerge_review_handoff(&task, &current)?;
             "\nSupervisor answer recorded; verifier continuation scheduled on the same dispatch.".to_string()
-        } else if let Some(owed) = evidence_hold.as_deref() {
-            format!("\n{owed} Dispatch {requested_dispatch_id} ended at this head; once that receipt and ledger exist, start a fresh review: retry {}.",
-                super::premerge_verification::automatic::retry_call(&self.cas_root, &proof_dispatch))
+        } else if let Some(retry) = &evidence_retry {
+            format!("\n{retry}")
         } else if verification.status == VerificationStatus::Error {
             format!("\nReview infrastructure failed; dispatch {} remains pending. Retry the original review request, or its supervisor can record a verdict on this exact dispatch.", requested_dispatch_id)
         } else if candidate.is_some() {
@@ -1640,11 +1672,11 @@ impl CasCore {
             &verification,
             &next,
         ));
-        if repeat_review_held {
-            result.structured_content = Some(serde_json::json!({
-                "repeat_review_held": true,
-            }));
-        }
+        result.structured_content = if repeat_review_held {
+            Some(serde_json::json!({"repeat_review_held": true}))
+        } else {
+            evidence_retry.map(|retry| serde_json::json!({"evidence_hold": retry}))
+        };
         Ok(result)
     }
 

@@ -2678,20 +2678,12 @@ pub fn harness_prompts_never_become_operator_questions_cas_5c89() {
     assert_eq!(replies[0].reply_to, None);
 }
 
-/// A fresh Codex turn that completes without a reply.
-fn fresh_codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
-    let at = at.to_rfc3339();
-    vec![
-        serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_started","turn_id":id}}),
-        serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Continue the task."}]}}),
-        serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete","turn_id":id,"last_agent_message":null}}),
-    ]
-}
-
 /// cas-2589: how Codex ends a turn its provider's safety filter refused, as
-/// in the Dec 15 rollouts: the provider's sentence and no reply.
+/// in the Dec 15 rollouts: the provider's sentence and no reply. Spans
+/// `at` + 0..4 s, like `codex_turn_at`.
 fn refused_codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
-    let mut turn = fresh_codex_turn(id, at);
+    let mut turn = codex_turn_at(id, "Continue the task.", "", at);
+    turn.remove(2); // the reply the provider never let the model write
     turn[2]["payload"]["error"] = serde_json::json!({"codex_error_info":"cyber_policy",
         "message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."});
     turn
@@ -2727,7 +2719,7 @@ pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589()
 
     let now = Utc::now();
     f.append(&refused_codex_turn("refused", now));
-    f.append(&fresh_codex_turn("recovered", now + chrono::Duration::seconds(1)));
+    f.append(&codex_turn_at("recovered", "Continue the task.", "Done.", now + chrono::Duration::seconds(5)));
     f.scan();
     f.scan();
     let rows: Vec<_> = f.rows().into_iter().filter(|row| row["kind"] == "turn").collect();
@@ -2769,14 +2761,14 @@ pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589()
     };
     let now = Utc::now();
     f.append(&refused_codex_turn("refused", now));
-    f.append(&refused_codex_turn("retry-refused", now + chrono::Duration::seconds(1)));
+    f.append(&refused_codex_turn("retry-refused", now + chrono::Duration::seconds(5)));
     f.scan();
     let (retries, pages) = queued(&f);
     assert_eq!((retries, pages.len()), (1, 2), "one retry; the refused retry is not retried: {pages:?}");
     assert!(pages[0].contains("refused by the model provider"), "{pages:?}");
     assert!(pages[1].starts_with("Switch supervisor"), "{pages:?}");
 
-    f.append(&refused_codex_turn("still-refused", now + chrono::Duration::seconds(2)));
+    f.append(&refused_codex_turn("still-refused", now + chrono::Duration::seconds(10)));
     f.scan();
     assert_eq!(queued(&f).0, 1);
     assert_eq!(queued(&f).1.len(), 2, "one switch page per run of refusals");

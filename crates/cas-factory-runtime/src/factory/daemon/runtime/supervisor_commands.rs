@@ -1860,6 +1860,12 @@ pub mod tests {
                             tokio::task::yield_now().await;
                         }
                     }).await.expect("the replacement completes the receipt");
+                    if !duplicated {
+                        // Now the lone live Cassy runs the installed build, so a second reload sends nothing.
+                        let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(run.clone(), "reload-again".into(), owner.clone()).await.unwrap()
+                            else { panic!("reload returns a receipt") };
+                        assert!(receipt.phase == Phase::Observed && receipt.detail.starts_with("Already current"), "{}", receipt.detail);
+                    }
                 }
             }
         }

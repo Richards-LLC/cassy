@@ -920,9 +920,9 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
         return None;
     }
     let id = &dispatch.id;
-    let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, id).ok().flatten()
-        .map(|verdict| verdict.status);
-    let detail = if verdict == Some(VerificationStatus::Rejected) {
+    let recorded = cas_store::get_verification_for_dispatch(&core.cas_root, id).ok().flatten();
+    let verdict = recorded.as_ref().map(|verdict| verdict.status);
+    let detail = if let Some(rejection) = recorded.filter(|verdict| verdict.status == VerificationStatus::Rejected) {
         let repairing = core.open_task_store().ok().and_then(|tasks| tasks.get(&dispatch.task_id).ok())
             .and_then(|task| task.deliverables.premerge_repair)
             .is_some_and(|repair| repair.dispatch_id == *id);
@@ -931,7 +931,16 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
         } else {
             "Its next park gets a new review; no merge retry is needed."
         };
-        format!("Review {id} rejected the delivery, so its queued merge was dropped; nothing landed. {next}")
+        // cas-9402: a rejection can coincide with a real move; say both, then what it found.
+        let moved = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten()
+            .map(|candidate| moved_since_review(&candidate)).unwrap_or_default();
+        let moved = if moved.is_empty() { String::new() } else { format!(" Since the review, {}.", moved.join(" and ")) };
+        let blocking: Vec<String> = rejection.issues.iter()
+            .filter(|issue| issue.severity == cas_types::IssueSeverity::Blocking)
+            .map(|issue| format!("{}: {}", issue.location(), issue.problem)).collect();
+        let blocking = if blocking.is_empty() { String::new() } else { format!("\nBlocking findings: {}", blocking.join("; ")) };
+        format!("Review {id} rejected the delivery, so its queued merge was dropped; nothing landed.{moved} {next}\nVerdict: {}{blocking}",
+            rejection.summary)
     } else {
         let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
             .ok().flatten().filter(|latest| latest.id != *id)
@@ -949,6 +958,18 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
         tracing::warn!(dispatch_id = %id, %error, "retired review notice not recorded");
     }
     Some(detail)
+}
+
+/// The delivery branch and target moves since `candidate` was reviewed.
+fn moved_since_review(candidate: &Candidate) -> Vec<String> {
+    let short = |sha: &str| sha.get(..12).unwrap_or(sha).to_string();
+    let repo = &candidate.repository;
+    let tips = [
+        (&candidate.source_branch, &candidate.source_sha, git(repo, &["rev-parse", &candidate.source_branch])),
+        (&candidate.target_branch, &candidate.target_sha, review_target(repo, &candidate.target_branch)),
+    ];
+    tips.into_iter().filter_map(|(branch, reviewed, now)| now.ok().filter(|now| now != reviewed)
+        .map(|now| format!("{branch} moved from {} to {}", short(reviewed), short(&now)))).collect()
 }
 
 /// A retry is executable only while its recorded owner can launch it.

@@ -258,6 +258,43 @@ async fn capacity_wait_reports_load_measured_at_each_report_cas_243a() {
     assert!(notice.prompt.contains(&format!("load_1m={live:.2}")), "{}", notice.prompt);
 }
 
+/// cas-23114 (cas-2965): CAS_FACTORY_BUILD_GUARD=off admits a supervisor's
+/// capped build under memory PSI, but never a worker's: the worker role, or a
+/// live worker owning the checkout when the role was not inherited, refuses.
+#[cfg(unix)]
+#[test]
+fn worker_builds_ignore_the_guard_override_under_memory_psi_cas_23114() {
+    use crate::store::open_agent_store;
+    use cas_types::{Agent, AgentRole};
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    assert_eq!(std::env::var("CAS_FACTORY_BUILD_GUARD").as_deref(), Ok("off"));
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(".cas");
+    let repo = root.join("worktrees/worker");
+    fixture_commit(&repo);
+    let proc = dir.path().join("proc");
+    std::fs::create_dir_all(proc.join("pressure")).unwrap();
+    std::fs::write(proc.join("pressure/memory"), "some avg10=95.00 avg60=95.00 avg300=0.00 total=1\n").unwrap();
+    let _host = crate::factory_build_guard::host_fixture::HostFixture::new(&root, &proc);
+    let fake = dir.path().join("fake-cargo");
+    fake_cargo(&fake, "exit 0");
+    let args = ["-p", "cas", "--lib"].map(str::to_string);
+
+    execute_at(&root, &args, &repo, &fake).unwrap();
+    env.set("CAS_AGENT_ROLE", "worker");
+    let refused = execute_at(&root, &args, &repo, &fake).unwrap_err().to_string();
+    assert!(refused.contains("memory PSI"), "{refused}");
+    env.remove("CAS_AGENT_ROLE");
+    let agents = open_agent_store(&root).unwrap();
+    agents.init().unwrap();
+    let mut worker = Agent::new_with_role("psi-worker".into(), "worker".into(), AgentRole::Worker);
+    worker.machine_id = Some(Agent::get_or_generate_machine_id());
+    agents.register(&worker).unwrap();
+    let refused = execute_at(&root, &args, &repo, &fake).unwrap_err().to_string();
+    assert!(refused.contains("memory PSI"), "{refused}");
+}
+
 /// cas-39f3: `git status` refreshes a stat-dirty index and rewrites it
 /// under `index.lock`; SIGKILL during that write leaves a zero-byte lock
 /// (reproduced: a kill 0.86 s into status on a 5,450-file checkout). The

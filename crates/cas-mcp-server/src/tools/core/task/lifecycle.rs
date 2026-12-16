@@ -772,7 +772,7 @@ impl CasCore {
                     let resolved = match git_ops.resolve_fresh_base(&trunk) {
                         Ok(resolved) => resolved,
                         Err(error) => {
-                            eprintln!(
+                            serve_stderr!(
                                 "Warning: Failed to resolve a fresh epic base '{trunk}': {error}"
                             );
                             return Ok(Self::success(format!(
@@ -858,7 +858,7 @@ impl CasCore {
                                             updated_task.deliverables.work_target = target;
                                         }
                                         Err(error) => {
-                                            eprintln!(
+                                            serve_stderr!(
                                                 "[Cassy] Warning: Failed to persist epic WorkTarget for {branch_name}: {error}"
                                             );
                                         }
@@ -927,7 +927,7 @@ impl CasCore {
                         }
                         Err(e) => {
                             // Log but continue - branch creation is optional enhancement
-                            eprintln!("Warning: Failed to create epic branch: {e}");
+                            serve_stderr!("Warning: Failed to create epic branch: {e}");
                             None
                         }
                     }
@@ -2273,7 +2273,7 @@ impl CasCore {
                     }
                     Err(e) => {
                         // Log but continue - worktree is optional enhancement
-                        eprintln!("Warning: Failed to create worktree: {e}");
+                        serve_stderr!("Warning: Failed to create worktree: {e}");
                         None
                     }
                 }

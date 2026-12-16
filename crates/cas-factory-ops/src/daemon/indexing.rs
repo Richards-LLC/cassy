@@ -1054,7 +1054,10 @@ pub fn run_code_index_cycle(
             WatchEvent::Modified(_) => {}
             WatchEvent::Deleted(_) => has_deletions = true,
             WatchEvent::Error(message) => {
-                eprintln!("[Cassy] Watcher error: {message}");
+                cas_runtime::logging::write_diagnostic(
+                    std::io::stderr(),
+                    format_args!("[Cassy] Watcher error: {message}"),
+                );
                 result.errors.push(format!("Watcher: {message}"));
             }
         }

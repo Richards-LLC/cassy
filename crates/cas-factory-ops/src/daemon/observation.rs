@@ -77,10 +77,13 @@ pub fn process_observations(
             }
         }
         Err(error) => {
-            eprintln!(
-                "cas: Batch extraction failed for {} observations: {}",
-                batch.len(),
-                error
+            cas_runtime::logging::write_diagnostic(
+                std::io::stderr(),
+                format_args!(
+                    "cas: Batch extraction failed for {} observations: {}",
+                    batch.len(),
+                    error
+                ),
             );
             // Mark all as extracted to avoid retrying forever
             for entry in &batch {

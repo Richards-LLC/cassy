@@ -70,7 +70,7 @@ fn ensure_mcp_schema(cas_root: &std::path::Path) -> anyhow::Result<()> {
     match crate::migration::run_migrations(cas_root, false) {
         Ok(result) => {
             if result.applied_count > 0 {
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Applied {} pending schema migration(s) before MCP startup.",
                     result.applied_count
                 );
@@ -163,7 +163,7 @@ pub async fn prepare_service_with_credentials(
         && match crate::store::detect::guard_implicit_worktree_write(&cas_root, "start cloud sync") {
             Ok(()) => true,
             Err(error) => {
-                eprintln!("[Cassy] Cloud sync disabled: {error}");
+                serve_stderr!("[Cassy] Cloud sync disabled: {error}");
                 false
             }
         };
@@ -206,7 +206,7 @@ pub async fn prepare_service_with_credentials(
             let wt_cfg = sweep_cas_config.worktrees().clone();
             match crate::worktree::sweep::opportunistic::run_if_due(&wt_cfg) {
                 Ok(Some(summary)) => {
-                    eprintln!(
+                    serve_stderr!(
                         "[Cassy] opportunistic sweep: visited {} repo(s), reclaimed {}, preserved {}",
                         summary.repos_visited, summary.reclaimed, summary.preserved,
                     );
@@ -232,17 +232,17 @@ pub async fn prepare_service_with_credentials(
                 std::time::Duration::from_secs(5),
                 tokio::task::spawn_blocking(move || match startup_cloud_pull(&cas_root_bg) {
                     Ok(result) if result.total_pulled() > 0 => {
-                        eprintln!("[Cassy] Synced {} items from cloud", result.total_pulled());
+                        serve_stderr!("[Cassy] Synced {} items from cloud", result.total_pulled());
                     }
                     Err(e) => {
-                        eprintln!("[Cassy] Cloud sync failed (continuing): {e}");
+                        serve_stderr!("[Cassy] Cloud sync failed (continuing): {e}");
                     }
                     _ => {}
                 }),
             )
             .await;
             if result.is_err() {
-                eprintln!("[Cassy] Cloud sync timed out (continuing without sync)");
+                serve_stderr!("[Cassy] Cloud sync timed out (continuing without sync)");
             }
         })
     });
@@ -260,7 +260,7 @@ pub async fn prepare_service_with_credentials(
         match &code_role {
             cas_factory_ops::daemon::canonical_code_index::CodeIndexRole::Reader(reason) => {
                 if code_config.enabled {
-                    eprintln!(
+                    serve_stderr!(
                         "[Cassy] Code indexing off in this process: {reason}; \
                          code search reads the canonical index"
                     );
@@ -278,10 +278,10 @@ pub async fn prepare_service_with_credentials(
                                 || outcome.deferred
                                 || !outcome.errors.is_empty() =>
                         {
-                            eprintln!("[Cassy] Code index copies: {}", outcome.summary());
+                            serve_stderr!("[Cassy] Code index copies: {}", outcome.summary());
                         }
                         Ok(_) => {}
-                        Err(error) => eprintln!("[Cassy] Code index copy purge failed: {error}"),
+                        Err(error) => serve_stderr!("[Cassy] Code index copy purge failed: {error}"),
                     }
                 });
             }
@@ -345,7 +345,7 @@ pub async fn prepare_service_with_credentials(
         if !session_id.is_empty() {
             let agent_name =
                 std::env::var("CAS_AGENT_NAME").unwrap_or_else(|_| "worker".to_string());
-            eprintln!(
+            serve_stderr!(
                 "[Cassy] Eager registration: {} ({})",
                 agent_name,
                 &session_id[..8.min(session_id.len())]
@@ -359,7 +359,7 @@ pub async fn prepare_service_with_credentials(
                     }
                 }
                 Err(e) => {
-                    eprintln!("[Cassy] Eager registration failed: {e}");
+                    serve_stderr!("[Cassy] Eager registration failed: {e}");
                 }
             }
         }
@@ -373,7 +373,7 @@ pub async fn prepare_service_with_credentials(
         && let Ok(path) = cmcp_core::config::Scope::User.config_path()
         && let Err(error) = cmcp_core::config::Config::refresh_violet_managed_default(&path)
     {
-        eprintln!("[Cassy] Failed to refresh managed Violet proxy config: {error}");
+        serve_stderr!("[Cassy] Failed to refresh managed Violet proxy config: {error}");
     }
 
     // cas-1a9d: drop upstreams a `cas mcp add <name> --help` once registered
@@ -388,13 +388,13 @@ pub async fn prepare_service_with_credentials(
     {
         match cmcp_core::config::Config::purge_unspawnable_servers_file(&path) {
             Ok(removed) if removed.is_empty() => {}
-            Ok(removed) => eprintln!(
+            Ok(removed) => serve_stderr!(
                 "[Cassy] Removed {} upstream(s) whose command is a flag or URL scheme from {}: {}",
                 removed.len(),
                 path.display(),
                 removed.join(", ")
             ),
-            Err(error) => eprintln!("[Cassy] Failed to clean {}: {error}", path.display()),
+            Err(error) => serve_stderr!("[Cassy] Failed to clean {}: {error}", path.display()),
         }
     }
 
@@ -407,9 +407,9 @@ pub async fn prepare_service_with_credentials(
                 if let Err(error) = load_proxy_credentials(
                     &worker_proxy_policy(&cas_root)?.unwrap_or_default().supervisor_only_env,
                 ) {
-                    eprintln!("[Cassy] Failed to load machine-scoped proxy credentials: {error}");
+                    serve_stderr!("[Cassy] Failed to load machine-scoped proxy credentials: {error}");
                 }
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Connecting to {} upstream MCP server(s)...",
                     cfg.servers.len()
                 );
@@ -428,11 +428,11 @@ pub async fn prepare_service_with_credentials(
                         crate::coordination::stakeholder_contacts::install(&engine, &cas_root)
                             .await;
                         let count = engine.tool_count().await;
-                        eprintln!(
+                        serve_stderr!(
                             "[Cassy] MCP proxy ready ({count} upstream tools; {})",
                             proxy_boot_reachability_receipt(&engine).await
                         );
-                        eprintln!("[Cassy] {}", engine.callable_tools_banner().await);
+                        serve_stderr!("[Cassy] {}", engine.callable_tools_banner().await);
                         if let Err(error) = write_proxy_snapshot_cache_for_config(
                             &cas_root,
                             &engine,
@@ -440,20 +440,20 @@ pub async fn prepare_service_with_credentials(
                         )
                         .await
                         {
-                            eprintln!("[Cassy] Failed to publish MCP proxy state: {error}");
+                            serve_stderr!("[Cassy] Failed to publish MCP proxy state: {error}");
                         }
                         let engine = std::sync::Arc::new(engine);
                         spawn_idle_upstream_sweeper(&engine, idle_timeout);
                         Some(engine)
                     }
                     Err(e) => {
-                        eprintln!("[Cassy] MCP proxy init failed (continuing without proxy): {e}");
+                        serve_stderr!("[Cassy] MCP proxy init failed (continuing without proxy): {e}");
                         if let Err(error) = write_unavailable_proxy_snapshot_cache(
                             &cas_root,
                             Some(&snapshot_config),
                             ProxySnapshotFailure::EngineStartFailed,
                         ) {
-                            eprintln!("[Cassy] Failed to publish MCP proxy failure state: {error}");
+                            serve_stderr!("[Cassy] Failed to publish MCP proxy failure state: {error}");
                         }
                         None
                     }
@@ -466,12 +466,12 @@ pub async fn prepare_service_with_credentials(
                     ProxySnapshotState::Empty,
                     None,
                 ) {
-                    eprintln!("[Cassy] Failed to publish empty MCP proxy state: {error}");
+                    serve_stderr!("[Cassy] Failed to publish empty MCP proxy state: {error}");
                 }
                 None
             }
             Err(error) => {
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Failed to load MCP proxy config (continuing without proxy): {error}"
                 );
                 if let Err(error) = write_unavailable_proxy_snapshot_cache(
@@ -479,7 +479,7 @@ pub async fn prepare_service_with_credentials(
                     None,
                     ProxySnapshotFailure::ConfigInvalid,
                 ) {
-                    eprintln!("[Cassy] Failed to publish MCP proxy failure state: {error}");
+                    serve_stderr!("[Cassy] Failed to publish MCP proxy failure state: {error}");
                 }
                 None
             }
@@ -516,7 +516,7 @@ pub async fn prepare_service_with_credentials(
              Rebuild Cassy and retry."
         );
     }
-    eprintln!(
+    serve_stderr!(
         "[Cassy] Starting MCP server ({} tools: {}{})",
         tool_names.len(),
         tool_names.join(", "),
@@ -562,19 +562,19 @@ async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
     let end_reason = tokio::select! {
         result = &mut waiting => {
             if let Err(e) = result {
-                eprintln!("[Cassy] MCP server terminated with error: {e}");
+                serve_stderr!("[Cassy] MCP server terminated with error: {e}");
             }
             "transport_eof"
         }
         () = parent_watchdog.tripped() => "parent_watchdog",
     };
 
-    eprintln!("[Cassy] Shutting down, releasing tasks...");
+    serve_stderr!("[Cassy] Shutting down, releasing tasks...");
     {
         use crate::agent_id::read_session_for_mcp;
         if let Ok(agent_id) = read_session_for_mcp(&cas_root) {
             if let Err(e) = release_agent_tasks(&cas_root, &agent_id, end_reason) {
-                eprintln!("[Cassy] Failed to release agent tasks for {agent_id}: {e}");
+                serve_stderr!("[Cassy] Failed to release agent tasks for {agent_id}: {e}");
             }
         }
     }
@@ -798,7 +798,7 @@ fn eager_init_stores(core: &CasCore, cas_root: &std::path::Path) -> anyhow::Resu
     // failure, so it cannot signal anything actionable to surface here. It
     // gets called lazily via the OnceLock cache on first tool dispatch.
 
-    eprintln!(
+    serve_stderr!(
         "[Cassy] Stores initialized in {}ms",
         start.elapsed().as_millis()
     );
@@ -821,7 +821,7 @@ fn install_serve_panic_hook(cas_root: &std::path::Path) {
 
     let log_dir = cas_root.join("logs");
     if let Err(e) = std::fs::create_dir_all(&log_dir) {
-        eprintln!(
+        serve_stderr!(
             "[Cassy] Warning: could not create serve log dir {}: {e}",
             log_dir.display()
         );
@@ -829,7 +829,7 @@ fn install_serve_panic_hook(cas_root: &std::path::Path) {
     }
     let today = chrono::Local::now().format("%Y-%m-%d");
     let log_path = log_dir.join(format!("cas-serve-{today}.log"));
-    eprintln!("[Cassy] Serve panic log: {}", log_path.display());
+    serve_stderr!("[Cassy] Serve panic log: {}", log_path.display());
 
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -958,7 +958,7 @@ pub async fn write_proxy_catalog_cache(
     engine: &cmcp_core::ProxyEngine,
 ) {
     if let Err(error) = write_proxy_snapshot_cache(cas_root, engine).await {
-        eprintln!("[Cassy] Failed to write proxy snapshot cache: {error}");
+        serve_stderr!("[Cassy] Failed to write proxy snapshot cache: {error}");
     }
 }
 
@@ -1561,6 +1561,18 @@ pub async fn write_proxy_health_cache(cas_root: &std::path::Path, engine: &cmcp_
 // =============================================================================
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn serve_diagnostics_survive_a_disconnected_stderr_pipe() {
+        use cas_runtime::logging::write_diagnostic;
+        let mut bytes = Vec::new();
+        write_diagnostic(&mut bytes, format_args!("backend {}", 42));
+        assert_eq!(bytes, b"backend 42\n");
+
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        write_diagnostic(writer, format_args!("shutting down"));
+    }
+
     #[tokio::test]
     async fn cas_8095_team_only_startup_without_team_refuses_before_network() {
         let server = wiremock::MockServer::start().await;

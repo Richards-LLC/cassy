@@ -89,6 +89,18 @@ fn reclaims_old_clean_worktree() {
         let wt = add_worktree_aged(&repo, "old-clean", Duration::from_secs(48 * 3600));
         register(&repo);
 
+        #[cfg(target_os = "macos")]
+        {
+            let db = repo.join(".cas/cas.db");
+            let target = home.join("Documents/cas.db");
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &db).unwrap();
+            let guarded = run_forced(&ttl_zero()).unwrap();
+            assert!(guarded.per_repo[0].repo_error.as_deref().unwrap().contains("privacy-protected"));
+            assert!(wt.exists() && !target.exists());
+            fs::remove_file(db).unwrap();
+        }
+
         let s = run_forced(&ttl_zero()).unwrap();
         assert_eq!(s.reclaimed, 1);
         assert_eq!(s.young_preserved, 0);
@@ -332,26 +344,27 @@ fn symlink_worktree_is_refused() {
         ensure_host_schema().unwrap();
         let repo = bootstrap_repo(home, "repo");
         let real = add_worktree_aged(&repo, "real", Duration::from_secs(48 * 3600));
-        // Place a symlink next to it pointing at itself-ish external target.
-        let external = home.join("external");
-        fs::create_dir_all(external.join(".git")).unwrap();
-        set_mtime_back(&external, Duration::from_secs(48 * 3600));
+        let external = home.join("Documents/external");
+        fs::create_dir_all(external.join("nested/.git")).unwrap();
         let link = repo.join(".cas/worktrees/linky");
         symlink(&external, &link).unwrap();
         register(&repo);
+        let alias = bootstrap_repo(home, "alias");
+        let root = alias.join(".cas/worktrees");
+        symlink(&external, &root).unwrap();
+        register(&alias);
+        assert!(super::list_worktree_dirs(&root, true).is_empty());
 
         let s = run_forced(&ttl_zero()).unwrap();
+        #[cfg(target_os = "macos")]
+        assert!(!s.per_repo.iter().any(|out| out.repo_root == alias));
         let linky = s
             .per_repo
             .iter()
             .flat_map(|r| r.entries.iter())
             .find(|(p, _)| p == &link);
-        if let Some((_, outcome)) = linky {
-            assert!(matches!(outcome, OpportunisticOutcome::RefusedSymlink));
-        }
-        // External target must be untouched.
-        assert!(external.join(".git").exists());
-        // Real worktree DID get reclaimed (it's not a symlink).
+        assert!(matches!(linky, Some((_, OpportunisticOutcome::RefusedSymlink))));
+        assert!(external.join("nested/.git").exists());
         assert!(!real.exists());
     });
 }

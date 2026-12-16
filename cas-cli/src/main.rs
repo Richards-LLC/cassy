@@ -481,7 +481,7 @@ fn init_logging(cli: &cli::Cli) {
     if let Err(e) = logging::init(cas_root.as_deref(), cli.verbose, &logging_config) {
         // Don't fail the command, just warn if verbose
         if cli.verbose {
-            eprintln!("Warning: Failed to initialize logging: {e}");
+            logging::write_diagnostic(std::io::stderr(), format_args!("Warning: Failed to initialize logging: {e}"));
         }
     }
 

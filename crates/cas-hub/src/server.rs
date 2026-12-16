@@ -1028,7 +1028,7 @@ async fn projects<R: SessionReadModel>(
     let sessions = if context.as_ref().is_none_or(|context| context.has(Scope::SessionRead)) {
         match state.catalog.list().await {
             Ok(sessions) => sessions,
-            Err(error) => return internal_error(error),
+            Err(error) => return with_cors(internal_error(error), &headers),
         }
     } else {
         Vec::new()
@@ -1042,8 +1042,8 @@ async fn projects<R: SessionReadModel>(
     .await
     {
         Ok(Ok(result)) => with_cors(Json(result).into_response(), &headers),
-        Ok(Err(error)) => internal_error(error),
-        Err(error) => internal_error(error.into()),
+        Ok(Err(error)) => with_cors(internal_error(error), &headers),
+        Err(error) => with_cors(internal_error(error.into()), &headers),
     }
 }
 
@@ -1074,7 +1074,7 @@ async fn projects_browse<R: SessionReadModel>(
     {
         Ok(Ok(result)) => with_cors(Json(result).into_response(), &headers),
         Ok(Err(_)) => with_cors(StatusCode::BAD_REQUEST.into_response(), &headers),
-        Err(error) => internal_error(error.into()),
+        Err(error) => with_cors(internal_error(error.into()), &headers),
     }
 }
 
@@ -1099,7 +1099,7 @@ async fn sessions<R: SessionReadModel>(
                 for session in &mut sessions {
                     match dismissed_sessions::is_dismissed(auth.root(), session) {
                         Ok(dismissed) => session.dismissed = dismissed,
-                        Err(error) => return internal_error(error),
+                        Err(error) => return with_cors(internal_error(error), &headers),
                     }
                 }
             }
@@ -1119,7 +1119,7 @@ async fn sessions<R: SessionReadModel>(
             &headers,
         )
         },
-        Err(error) => internal_error(error),
+        Err(error) => with_cors(internal_error(error), &headers),
     }
 }
 

@@ -28,7 +28,7 @@ use cas_types::Agent;
 use tracing::{debug, info, warn};
 
 use crate::config::WorktreesConfig;
-use crate::store::known_repos::host_cas_dir;
+use crate::store::known_repos::{host_cas_dir, privacy_protected};
 use crate::worktree::discovery::list_tracked_repos;
 use crate::worktree::integration;
 use crate::worktree::sweep::{
@@ -222,7 +222,12 @@ fn sweep_repo(repo_root: &Path, config: &WorktreesConfig) -> RepoOutcome {
     let ttl = Duration::from_secs(config.abandon_ttl_hours as u64 * 3600);
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    let cas_wt_root = repo_root.join(".cas").join("worktrees");
+    let cas = repo_root.join(".cas");
+    if privacy_protected(&cas) || privacy_protected(&cas.join("cas.db")) {
+        out.repo_error = Some("privacy-protected agent registry; no worktrees reclaimed".into());
+        return out;
+    }
+    let cas_wt_root = cas.join("worktrees");
     candidates.extend(list_worktree_dirs(&cas_wt_root, true));
     if config.sweep_claude_agent_dirs {
         let claude_wt_root = repo_root.join(".claude").join("worktrees");
@@ -254,13 +259,13 @@ fn sweep_repo(repo_root: &Path, config: &WorktreesConfig) -> RepoOutcome {
 
     let mut touched_any = false;
     for path in candidates {
-        touched_any = true;
         let outcome = match classify_and_act(repo_root, &path, ttl, &agents) {
             Ok(o) => o,
             Err(e) => OpportunisticOutcome::Error {
                 reason: e.to_string(),
             },
         };
+        touched_any |= !matches!(outcome, OpportunisticOutcome::RefusedSymlink);
         out.entries.push((path, outcome));
     }
 
@@ -273,17 +278,30 @@ fn sweep_repo(repo_root: &Path, config: &WorktreesConfig) -> RepoOutcome {
 }
 
 fn list_worktree_dirs(root: &Path, require_git_marker: bool) -> Vec<PathBuf> {
+    if privacy_protected(root) || !fs::symlink_metadata(root).is_ok_and(|md| md.is_dir()) {
+        return Vec::new();
+    }
     let Ok(rd) = fs::read_dir(root) else {
         return Vec::new();
     };
     rd.flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            if !path.is_dir() {
+            let kind = entry.file_type().ok()?;
+            if kind.is_symlink() {
+                return Some(path);
+            }
+            if !kind.is_dir() || privacy_protected(&path) {
                 return None;
             }
-            if require_git_marker && !path.join(".git").exists() {
+            let marker = path.join(".git");
+            if privacy_protected(&marker) {
                 return None;
+            }
+            match fs::symlink_metadata(marker) {
+                Ok(md) if md.is_symlink() => return None,
+                Err(error) if require_git_marker || error.kind() != std::io::ErrorKind::NotFound => return None,
+                _ => {}
             }
             Some(path)
         })
@@ -297,7 +315,7 @@ fn classify_and_act(
     agents: &[Agent],
 ) -> std::io::Result<OpportunisticOutcome> {
     let md = fs::symlink_metadata(worktree_path)?;
-    if md.file_type().is_symlink() {
+    if md.file_type().is_symlink() || privacy_protected(worktree_path) {
         return Ok(OpportunisticOutcome::RefusedSymlink);
     }
     let age = SystemTime::now()

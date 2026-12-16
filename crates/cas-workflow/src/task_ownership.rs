@@ -103,16 +103,27 @@ fn read_stores(cas_root: &Path, specs: Vec<StoreSpec>, between: &dyn Fn()) -> St
     let mut stores = Vec::new();
     let mut unreadable = Vec::new();
     for spec in specs {
-        if std::fs::canonicalize(&spec.cas_dir).is_ok_and(|other| other == this) {
+        if spec.cas_dir == cas_root || spec.cas_dir == this {
             continue;
         }
         let db = spec.cas_dir.join("cas.db");
-        // cas-69b5: only a store that is not there is absent; one that
-        // cannot be looked at (permission denied) is unreadable, not empty.
-        if !spec.required
-            && std::fs::metadata(&db).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        {
-            continue;
+        let current = this.clone();
+        let required = spec.required;
+        // Screen the whole path, including a redirected cas.db, before even
+        // canonicalizing the store. Only the exec child opens the database.
+        let deadline = std::time::Instant::now() + Duration::from_millis(100);
+        let skip = crate::store::known_repos::bounded_registry_read(&db, deadline, move |db| {
+            db.parent().is_some_and(|dir| dir.canonicalize().is_ok_and(|other| other == current))
+                || (!required && std::fs::metadata(db)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
+        });
+        match skip {
+            Some(true) => continue,
+            Some(false) => {}
+            None => {
+                unreadable.push(format!("{} (store path unavailable)", spec.label));
+                continue;
+            }
         }
         match store_task_ids_retrying(&db, between) {
             Ok(ids) => stores.push((spec.label, ids)),
@@ -887,6 +898,21 @@ with open(sys.argv[1], 'r+b') as shm:
             .unwrap()
             .add(&cas_types::Task::new("cas-abcd".into(), "a global-scope task".into()))
             .unwrap();
+        crate::store::known_repos::with_stalled_registry_reads([global.join("cas.db")], || {
+            let other = KnownProjects::from_roots(this.path(), [home.to_owned()]);
+            assert!(other.holders("cas-abcd").is_err());
+            let own = KnownProjects::from_roots(&global, [home.to_owned()]);
+            assert!(own.holders("cas-abcd").unwrap().is_empty());
+        });
+        #[cfg(target_os = "macos")]
+        {
+            let sibling = home.join("sibling/.cas");
+            std::fs::create_dir_all(&sibling).unwrap();
+            std::os::unix::fs::symlink(home.join("Documents/cas.db"), sibling.join("cas.db")).unwrap();
+            let spec = StoreSpec { label: "protected".into(), cas_dir: sibling, required: false };
+            let protected = KnownProjects::from_specs_with(this.path(), vec![spec], &|| {});
+            assert!(protected.holders("cas-abcd").is_err());
+        }
         let projects = KnownProjects::load(&this.path().join(".cas"));
         assert_eq!(projects.holders("cas-abcd").unwrap(), vec!["global store".to_string()]);
         assert!(projects.holders("cas-dcba").unwrap().is_empty());

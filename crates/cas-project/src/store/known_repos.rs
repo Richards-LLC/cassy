@@ -22,6 +22,7 @@
 //! root per `ui/factory/session.rs:22-26`.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use crate::bounded_process::Command;
 
 use rusqlite::params;
@@ -468,6 +469,236 @@ fn canonical_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+const REGISTRY_SCAN_BUDGET: Duration = Duration::from_secs(1);
+const REGISTRY_ROW_BUDGET: Duration = Duration::from_millis(100);
+
+/// Check every prefix before touching it, including the target of each
+/// symlink. Call inside the read deadline: even lstat can block on a mount.
+pub fn privacy_protected(path: &Path) -> bool {
+    privacy_decision(path).unwrap_or(true)
+}
+
+// Only an affirmative policy decision permits skipping a sibling config.
+// Failed metadata reads and unresolved link chains leave ownership unknown.
+fn privacy_decision(path: &Path) -> Option<bool> {
+    use std::path::Component;
+
+    if !cfg!(target_os = "macos") {
+        return Some(false);
+    }
+    let home = dirs::home_dir()?;
+    let mut pending = std::path::absolute(path).ok()?;
+    let homes: Vec<_> = path_spellings(&home)
+        .iter()
+        .map(|home| PathBuf::from(home.as_os_str().to_ascii_lowercase()))
+        .collect();
+    let protected = |path: &Path| {
+        let path = path.as_os_str().to_ascii_lowercase();
+        homes.iter().any(|home| {
+            let Ok(relative) = Path::new(&path).strip_prefix(home) else {
+                return false;
+            };
+            [
+                "documents",
+                "desktop",
+                "downloads",
+                "library/mobile documents",
+                "library/cloudstorage",
+                "library/mail",
+                "library/messages",
+                ".trash",
+            ]
+            .iter()
+            .any(|folder| relative.starts_with(folder))
+        })
+    };
+
+    'links: for _ in 0..=32 {
+        if protected(&pending) {
+            return Some(true);
+        }
+        let mut prefix = PathBuf::new();
+        let mut components = pending.components();
+        while let Some(component) = components.next() {
+            match component {
+                Component::ParentDir => {
+                    prefix.pop();
+                }
+                Component::Normal(name) => {
+                    prefix.push(name);
+                    if protected(&prefix) {
+                        return Some(true);
+                    }
+                    match std::fs::symlink_metadata(&prefix) {
+                        Ok(meta) if meta.is_symlink() => {
+                            let target = std::fs::read_link(&prefix).ok()?;
+                            prefix.pop();
+                            pending = prefix.join(target).join(components.as_path());
+                            continue 'links;
+                        }
+                        Ok(_) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(_) => return None,
+                    }
+                }
+                _ => prefix.push(component),
+            }
+        }
+        return Some(false);
+    }
+    None
+}
+
+enum RegistryProbe<T> {
+    Protected,
+    Read(T),
+}
+
+impl<T> RegistryProbe<T> {
+    fn value(self) -> Option<T> {
+        match self {
+            Self::Read(value) => Some(value),
+            Self::Protected => None,
+        }
+    }
+}
+
+/// Bound read-only filesystem work, including the first syscall. Each
+/// expired path stays quarantined until its uncancellable reader exits.
+pub fn bounded_registry_read<T: Send + 'static>(
+    path: &Path,
+    deadline: Instant,
+    read: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Option<T> {
+    bounded_registry_probe(path, deadline, read)?.value()
+}
+
+fn bounded_registry_probe<T: Send + 'static>(
+    path: &Path,
+    deadline: Instant,
+    read: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Option<RegistryProbe<T>> {
+    use std::collections::BTreeMap;
+    use std::sync::{Condvar, Mutex, mpsc};
+
+    const MAX_ACTIVE: usize = 16;
+    static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
+    static FINISHED: Condvar = Condvar::new();
+    struct Slot(PathBuf);
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            if let Ok(mut reads) = READS.lock() {
+                reads.remove(&self.0);
+                FINISHED.notify_all();
+            }
+        }
+    }
+
+    let slot = {
+        let mut reads = READS.lock().ok()?;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let Some(&until) = reads.get(path) else {
+                if reads.values().filter(|&&end| end > now).count() >= MAX_ACTIVE {
+                    return None;
+                }
+                break;
+            };
+            if until <= now {
+                return None;
+            }
+            let wait = until.min(deadline).saturating_duration_since(now);
+            (reads, _) = FINISHED.wait_timeout(reads, wait).ok()?;
+        }
+        reads.insert(path.to_owned(), deadline);
+        Slot(path.to_owned())
+    };
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let value = match privacy_decision(&slot.0) {
+                Some(true) => RegistryProbe::Protected,
+                Some(false) => RegistryProbe::Read(read(&slot.0)),
+                None => return,
+            };
+            drop(slot);
+            let _ = tx.send(value);
+        })
+        .ok()?;
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+}
+
+/// Probe independent paths in registry order. Limit each wait to a share of
+/// the remaining scan so a run of stalled paths cannot spend the whole budget.
+pub fn scan_registry_paths<T: Send + 'static>(
+    paths: &[PathBuf],
+    deadline: Instant,
+    read: impl Fn(&Path) -> T + Copy + Send + Sync + 'static,
+) -> Vec<Option<T>> {
+    scan_registry_probes(paths, deadline, read)
+        .into_iter()
+        .map(|probe| probe.and_then(RegistryProbe::value))
+        .collect()
+}
+
+fn scan_registry_probes<T: Send + 'static>(
+    paths: &[PathBuf],
+    deadline: Instant,
+    read: impl Fn(&Path) -> T + Copy + Send + Sync + 'static,
+) -> Vec<Option<RegistryProbe<T>>> {
+    use rayon::prelude::*;
+
+    const READERS: usize = 8;
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let batches = paths.len().div_ceil(READERS) as u32;
+    let budget = REGISTRY_ROW_BUDGET.min(
+        deadline.saturating_duration_since(Instant::now()) / (batches + 1),
+    );
+    let probe = |path: &PathBuf| {
+        bounded_registry_probe(path, deadline.min(Instant::now() + budget), read)
+    };
+    if paths.len() == 1 {
+        return vec![probe(&paths[0])];
+    }
+    match rayon::ThreadPoolBuilder::new()
+        .num_threads(paths.len().min(READERS))
+        .build()
+    {
+        Ok(pool) => pool.install(|| paths.par_iter().map(probe).collect()),
+        Err(_) => paths.iter().map(|_| None).collect(),
+    }
+}
+
+/// Hold real read slots until the test has exercised the competing scan.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_stalled_registry_reads(paths: impl IntoIterator<Item = PathBuf>, test: impl FnOnce()) {
+    std::thread::scope(|scope| {
+        let mut releases = Vec::new();
+        for path in paths {
+            let (started, ready) = std::sync::mpsc::channel();
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            releases.push(release);
+            scope.spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                bounded_registry_read(&path, deadline, move |_| {
+                    started.send(()).unwrap();
+                    let _ = blocked.recv();
+                })
+                .unwrap();
+            });
+            ready.recv().unwrap();
+        }
+        test();
+        drop(releases);
+    });
+}
+
 /// Register `repo_path` in the host registry.
 ///
 /// **Non-fatal by design.** Every known call site is a best-effort upsert on
@@ -517,10 +748,14 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     );
     let store = open_host_known_repo_store()?;
     let rows = store.list()?;
-    let scratch = host_scratch_roots(&rows);
-    let (stale, rows): (Vec<_>, Vec<_>) = rows
-        .into_iter()
-        .partition(|row| scratch_root_of(&scratch, &row.path).is_some());
+    let scratch = host_scratch_roots(&rows)?;
+    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
+    let (stale, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
+        let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
+        scratch.iter().any(|base| row.path.starts_with(base))
+            && (!cfg!(target_os = "macos")
+                || bounded_registry_read(&row.path, until, |_| ()).is_some())
+    });
     for row in &stale {
         forget_known_repo_row_exact(&row.path)?;
     }
@@ -536,17 +771,38 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     Ok(Registration::Registered)
 }
 
-pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
+/// Registry writes need every applicable scratch root to rule out disposable checkouts.
+pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> anyhow::Result<Vec<PathBuf>> {
+    let (roots, complete) = scratch_inventory(registered);
+    anyhow::ensure!(complete, "scratch root inventory incomplete; registry unchanged");
+    Ok(roots)
+}
+
+fn scratch_inventory(registered: &[cas_store::KnownRepo]) -> (Vec<PathBuf>, bool) {
+    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
     let home = dirs::home_dir();
     let mut roots = vec![scratch_root_base()];
-    let stores =
-        std::iter::once(host_cas_dir()).chain(registered.iter().map(|repo| repo.path.join(".cas")));
-    for store in stores {
-        let Some(config) = std::fs::read_to_string(store.join("config.toml"))
-            .ok()
-            .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
-        else {
-            continue;
+    let mut complete = true;
+    let configs: Vec<_> = std::iter::once(host_cas_dir().join("config.toml"))
+        .chain(registered.iter().map(|repo| repo.path.join(".cas/config.toml")))
+        .collect();
+    let probes = scan_registry_probes(&configs, deadline, |path| {
+        match std::fs::metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(toml::Table::new()),
+            Ok(md) if md.is_file() => {}
+            _ => return None,
+        }
+        let text = std::fs::read_to_string(path).ok()?;
+        toml::from_str::<toml::Table>(&text).ok()
+    });
+    for (index, result) in probes.into_iter().enumerate() {
+        let config = match result {
+            Some(RegistryProbe::Protected) if index != 0 => continue, // sibling, never host
+            Some(RegistryProbe::Read(Some(config))) => config,
+            _ => {
+                complete = false;
+                continue;
+            }
         };
         for section in ["factory", "staging"] {
             let root = cas_types::factory_scratch::parse_scratch_root(
@@ -563,28 +819,52 @@ pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
             }
         }
     }
-    roots
+    for result in scan_registry_paths(&roots, deadline, |path| match path.canonicalize() {
+        Ok(path) => Some(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(path.to_owned()),
+        Err(_) => None,
+    }) {
+        let Some(canonical) = result.flatten() else {
+            complete = false;
+            continue;
+        };
+        if !home.as_deref().is_some_and(|home| home.starts_with(&canonical))
+            && !roots.contains(&canonical)
+        {
+            roots.push(canonical);
+        }
+    }
+    (roots, complete)
 }
 
 pub fn scratch_root_of(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
     let candidates = path_spellings(path);
     roots
         .iter()
-        .find_map(|root| matching_base(&candidates, root))
+        .find(|base| candidates.iter().any(|c| c.starts_with(base)))
+        .cloned()
 }
 
 /// Retain the first registered spelling of a directory when bind mounts give
 /// one inode multiple real paths. Symlinks already collapse via canonicalize.
 pub fn registered_path_for_inode(path: &Path, registered: &[cas_store::KnownRepo]) -> PathBuf {
     let canonical = canonical_path(path);
-    if let Some(inode) = project_inode_key(&canonical) {
-        if let Some(existing) = registered.iter().find(|repo| {
-            project_inode_key(&repo.path) == Some(inode) && is_project_root(&repo.path)
-        }) {
-            return existing.path.clone();
-        }
+    if registered.iter().any(|repo| repo.path == canonical) {
+        return canonical;
     }
-    canonical
+    let Some(inode) = project_inode_key(&canonical) else {
+        return canonical;
+    };
+    let paths: Vec<_> = registered.iter().map(|repo| repo.path.clone()).collect();
+    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
+    let matches = scan_registry_paths(&paths, deadline, move |path| {
+        project_inode_key(path) == Some(inode)
+            && !privacy_protected(&path.join(".cas/config.toml"))
+            && is_project_root(path)
+    });
+    paths.into_iter().zip(matches)
+        .find_map(|(path, same)| (same == Some(true)).then_some(path))
+        .unwrap_or(canonical)
 }
 
 /// Filesystem identity for real-path deduplication across bind mounts.
@@ -957,6 +1237,66 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_registry_read_does_not_block_a_healthy_sibling() {
+        let env = TestEnvGuard::temp_home();
+        let dir = env.home();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let stalled = dir.join("stalled");
+        std::fs::create_dir(&stalled).unwrap();
+        let until = Instant::now() + Duration::from_millis(20);
+        assert_eq!(bounded_registry_read(&stalled, until, move |_| blocked.recv().ok()), None);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert_eq!(bounded_registry_read(&stalled, deadline, |_| ()), None);
+        assert_eq!(bounded_registry_read(dir, deadline, Path::is_dir), Some(true));
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn registration_respects_host_privacy_without_pruning_siblings() {
+        TestEnvGuard::run_with_temp_home(|home| {
+            ensure_host_schema().unwrap();
+            let store = open_host_known_repo_store().unwrap();
+            let project = registration_fixture();
+            let target = project.path().canonicalize().unwrap();
+            for folder in ["Documents", "Desktop", "Downloads"] {
+                let sibling = home.join(folder).join("old");
+                std::fs::create_dir_all(sibling.join(".cas")).unwrap();
+                std::fs::write(
+                    sibling.join(".cas/config.toml"),
+                    format!("[factory]\nscratch_root = {target:?}\n"),
+                )
+                .unwrap();
+                store.upsert(&sibling).unwrap();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                use std::os::unix::fs::symlink;
+
+                let alias = home.join("work/alias");
+                let repo = home.join("work/repo");
+                std::fs::create_dir_all(repo.join(".cas")).unwrap();
+                store.upsert(&alias).unwrap();
+                store.upsert(&repo).unwrap();
+                symlink("./../Documents/old", &alias).unwrap();
+                symlink(
+                    home.join("Documents/old/.cas/config.toml"),
+                    repo.join(".cas/config.toml"),
+                ).unwrap();
+                symlink("./repo", home.join("work/accessible")).unwrap();
+                assert!(!privacy_protected(&home.join("work/accessible")));
+                assert!(privacy_protected(&alias));
+                assert!(privacy_protected(&repo.join(".cas/config.toml")));
+            }
+            register_repo(&target);
+            let rows = store.list().unwrap();
+            let protected = cfg!(target_os = "macos");
+            assert_eq!(rows.len(), if protected { 6 } else { 3 });
+            assert_eq!(rows.iter().any(|row| row.path == target), protected);
+            assert_eq!(host_scratch_roots(&rows).unwrap().contains(&target), !protected);
+        });
+    }
+
+    #[test]
     fn registration_skips_scratch_roots_and_forgets_recorded_rows_cas_ad27() {
         TestEnvGuard::run_with_temp_home(|_| {
             ensure_host_schema().unwrap();
@@ -994,6 +1334,46 @@ mod tests {
             assert_eq!(recorded().len(), 2);
             register_repo_strict(&real).unwrap();
             assert_eq!(recorded(), [real.canonicalize().unwrap()]);
+
+            let store = open_host_known_repo_store().unwrap();
+            let mut stalled = Vec::new();
+            for i in 0..10 {
+                let repo = fixtures.path().join(format!("slow-{i}"));
+                store.upsert(&repo).unwrap();
+                stalled.push(repo.join(".cas/config.toml"));
+            }
+            let rows = store.list().unwrap();
+            let unknown = registration_fixture();
+            let expect_incomplete = || {
+                assert!(register_repo_strict(unknown.path()).is_err());
+                let after = recorded();
+                assert_eq!(after.len(), rows.len());
+                assert!(!after.contains(&unknown.path().canonicalize().unwrap()));
+            };
+            #[cfg(unix)]
+            {
+                let alias = fixtures.path().join("alias");
+                std::os::unix::fs::symlink(&real, &alias).unwrap();
+                let mut spellings = rows.clone();
+                spellings.last_mut().unwrap().path = alias.clone();
+                let slow = spellings.iter().take(10).map(|row| row.path.clone());
+                with_stalled_registry_reads(slow, || {
+                    assert_eq!(registered_path_for_inode(&real, &spellings), alias);
+                });
+            }
+            let config = stalled[0].clone();
+            with_stalled_registry_reads(stalled, || {
+                assert!(scratch_inventory(&rows).0.contains(&scratch));
+                expect_incomplete();
+            });
+            let cas = config.parent().unwrap();
+            std::fs::create_dir_all(cas).unwrap();
+            std::fs::write(&config, "[factory").unwrap();
+            expect_incomplete();
+            std::fs::remove_file(&config).unwrap();
+            std::fs::remove_dir(cas).unwrap();
+            std::fs::write(cas, "not a directory").unwrap();
+            expect_incomplete();
         });
     }
 

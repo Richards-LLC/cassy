@@ -212,7 +212,7 @@ fn execute_bind(repo: &std::path::Path) -> Result<()> {
         crate::mcp::tools::core::task::repo_context::binding_identity_for_path(repo)
             .map_err(anyhow::Error::msg)?;
     let store = open_host_known_repo_store()?;
-    let scratch = host_scratch_roots(&store.list()?);
+    let scratch = host_scratch_roots(&store.list()?)?;
     if let Some(base) = scratch_root_of(&scratch, &repo_root) {
         anyhow::bail!(
             "refusing to bind {}: it is below the scratch root {}, a throwaway checkout",
@@ -686,6 +686,11 @@ mod tests {
             make_repo(&throwaway, "p1");
             let store = open_host_known_repo_store().unwrap();
 
+            crate::store::known_repos::with_stalled_registry_reads([home.join(".cas/config.toml")], || {
+                assert!(execute_bind(&throwaway).is_err());
+                assert_eq!(store.count().unwrap(), 0);
+                assert!(store.list_bindings().unwrap().is_empty());
+            });
             execute_bind(&real).unwrap();
             assert_eq!(store.count().unwrap(), 1);
             assert_eq!(store.list_bindings().unwrap().len(), 1);

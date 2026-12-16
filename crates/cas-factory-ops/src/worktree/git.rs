@@ -1092,12 +1092,15 @@ impl GitOperations {
                 path.display(),
                 stderr
             );
-            eprintln!(
-                "[Cassy] Warning: Failed to initialize git submodules in worktree.\n\
-                 [Cassy] If you need to build components that depend on vendor/ghostty,\n\
-                 [Cassy] run: git submodule update --init --recursive\n\
-                 [Cassy] Error: {}",
-                stderr.trim()
+            cas_runtime::logging::write_diagnostic(
+                std::io::stderr(),
+                format_args!(
+                    "[Cassy] Warning: Failed to initialize git submodules in worktree.\n\
+                     [Cassy] If you need to build components that depend on vendor/ghostty,\n\
+                     [Cassy] run: git submodule update --init --recursive\n\
+                     [Cassy] Error: {}",
+                    stderr.trim()
+                ),
             );
         } else {
             tracing::info!("Submodules initialized successfully");

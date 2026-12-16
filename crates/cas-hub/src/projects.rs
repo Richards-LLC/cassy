@@ -3,18 +3,24 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use crate::bounded_process::Command;
+use std::time::{Duration, Instant};
+use crate::bounded_process::{Command, Deadline, run_command};
 
 use anyhow::{Context, Result, bail, ensure};
 use cas_store::{KnownRepo, KnownRepoStore};
 use chrono::{DateTime, Utc};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{DaemonLiveness, HubSession};
 use crate::config::Config;
-use crate::store::known_repos::{host_cas_dir, open_host_known_repo_store, registry_skip};
+use crate::store::known_repos::{
+    bounded_registry_read, host_cas_dir, open_host_known_repo_store, privacy_protected, registry_skip,
+};
 
+const LIST_BUDGET: Duration = Duration::from_secs(4);
+const ROW_BUDGET: Duration = Duration::from_millis(500);
 const MAX_BROWSE_DEPTH: usize = 6;
 const MAX_BROWSE_ENTRIES: usize = 100;
 
@@ -90,12 +96,12 @@ fn stable_id(prefix: &str, path: &Path) -> String {
 }
 
 fn git_output(path: &Path, args: &[&str]) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .output()
-        .ok()?;
+    let output = run_command(
+        Command::new("git").arg("-C").arg(path).args(args),
+        Deadline::after(ROW_BUDGET),
+        ROW_BUDGET,
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -157,19 +163,41 @@ fn known_project_path(id: &str) -> Result<PathBuf> {
     find_known_project(&registry_rows()?, id, |main| !is_disposable(main))
 }
 
+fn registry_pool(rows: usize, sessions: usize) -> Result<(rayon::ThreadPool, Duration)> {
+    const READERS: usize = 8;
+    let parallelism = (rows + sessions).clamp(1, READERS);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(parallelism)
+        .build()?;
+    let batches = rows.div_ceil(READERS - 1).max(1) as u32;
+    Ok((pool, ROW_BUDGET.min((LIST_BUDGET - ROW_BUDGET) / batches)))
+}
+
 fn find_known_project(
     rows: &[KnownRepo],
     id: &str,
     mut listed: impl FnMut(&Path) -> bool,
 ) -> Result<PathBuf> {
-    rows.iter()
-        .filter_map(|row| main_checkout_from_git_entries(&row.path))
-        .find(|main| stable_id("project", main) == id)
-        .filter(|main| listed(main.as_path()))
-        .context("project is not available")
+    let (pool, budget) = registry_pool(rows.len(), 0)?;
+    let deadline = Instant::now() + LIST_BUDGET;
+    pool.install(|| {
+        rows.par_iter()
+            .filter_map(|row| {
+                let until = deadline.min(Instant::now() + budget);
+                bounded_registry_read(&row.path, until, main_checkout_from_git_entries)?
+            })
+            .find_any(|main| stable_id("project", main) == id)
+    })
+    .filter(|main| listed(main.as_path()))
+    .context("project is not available")
 }
 
 fn is_disposable(main: &Path) -> bool {
+    if privacy_protected(&main.join(".cas/config.toml"))
+        || privacy_protected(&main.join(".cas/config.yaml"))
+    {
+        return true;
+    }
     registry_skip(main).is_some_and(|skip| {
         !matches!(
             skip,
@@ -186,7 +214,7 @@ fn registry_rows() -> Result<Vec<KnownRepo>> {
 }
 
 pub fn list_projects(sessions: &[HubSession]) -> Result<Vec<ProjectEntry>> {
-    Ok(projects_from_rows(registry_rows()?, sessions, true))
+    projects_from_rows(registry_rows()?, sessions, true)
 }
 
 fn project_entry(main: &Path, last_touched_at: DateTime<Utc>) -> ProjectEntry {
@@ -211,35 +239,40 @@ fn projects_from_rows(
     rows: Vec<KnownRepo>,
     sessions: &[HubSession],
     skip_disposable: bool,
-) -> Vec<ProjectEntry> {
-    let mut projects: BTreeMap<PathBuf, ProjectEntry> = BTreeMap::new();
-    for row in rows {
-        let Some(main) = canonical_main_repo(&row.path) else {
-            continue;
-        };
-        if skip_disposable && is_disposable(&main) {
-            continue;
-        }
+) -> Result<Vec<ProjectEntry>> {
+    let (pool, registry_budget) = registry_pool(rows.len(), sessions.len())?;
+    let deadline = Instant::now() + LIST_BUDGET;
+    let until = |budget| deadline.min(Instant::now() + budget);
+    let (live, registered) = pool.install(|| rayon::join(
+        || sessions.par_iter()
+            .filter(|session| session.liveness == DaemonLiveness::Live)
+            .filter_map(|session| {
+                let path = Path::new(session.project_dir.as_deref()?);
+                let main = bounded_registry_read(path, until(ROW_BUDGET), |path| {
+                    canonical_main_repo(path).or_else(|| path.canonicalize().ok())
+                })??;
+                Some((session, main))
+            })
+            .collect::<Vec<_>>(),
+        || rows.into_par_iter()
+            .filter_map(|row| {
+                let main = bounded_registry_read(&row.path, until(registry_budget), move |path| {
+                    canonical_main_repo(path).filter(|main| !skip_disposable || !is_disposable(main))
+                })??;
+                Some((row, main))
+            })
+            .collect::<Vec<_>>(),
+    ));
+
+    let mut projects = BTreeMap::new();
+    for (row, main) in registered {
         let entry = projects
             .entry(main.clone())
             .or_insert_with(|| project_entry(&main, row.last_touched_at));
         entry.last_touched_at = entry.last_touched_at.max(row.last_touched_at);
         entry.touch_count = entry.touch_count.saturating_add(row.touch_count);
     }
-    for session in sessions
-        .iter()
-        .filter(|s| s.liveness == DaemonLiveness::Live)
-    {
-        let Some(project_dir) = session.project_dir.as_deref() else {
-            continue;
-        };
-        // cas-0273: a running project is listed for Attach whether or not the
-        // host registry ever recorded it; Conversations already shows it.
-        let Some(main) = canonical_main_repo(Path::new(project_dir))
-            .or_else(|| Path::new(project_dir).canonicalize().ok())
-        else {
-            continue;
-        };
+    for (session, main) in live {
         let touched = [&session.last_activity_at, &session.started_at]
             .into_iter()
             .flatten()
@@ -259,7 +292,7 @@ fn projects_from_rows(
             .then_with(|| b.touch_count.cmp(&a.touch_count))
             .then_with(|| a.name.cmp(&b.name))
     });
-    result
+    Ok(result)
 }
 
 /// Host-scoped configuration. An absent key defaults to ~/Petrastella only
@@ -273,20 +306,14 @@ pub fn configured_launch_roots() -> Result<Vec<BrowseRoot>> {
             return Ok(Vec::new());
         }
     };
-    let configured = config.hub.and_then(|hub| hub.launch_roots);
-    let paths = configured.unwrap_or_else(|| {
-        let default = home.join("Petrastella");
-        if default.is_dir() {
-            vec![default.to_string_lossy().into_owned()]
-        } else {
-            vec![]
-        }
-    });
+    let paths = config.hub.and_then(|hub| hub.launch_roots)
+        .unwrap_or_else(|| vec!["~/Petrastella".into()]);
     Ok(launch_roots_from_paths(&home, paths))
 }
 
 fn launch_roots_from_paths(home: &Path, paths: Vec<String>) -> Vec<BrowseRoot> {
     let mut roots = BTreeMap::new();
+    let deadline = Instant::now() + LIST_BUDGET;
     for raw in paths {
         let path = if raw == "~" {
             home.to_path_buf()
@@ -295,16 +322,13 @@ fn launch_roots_from_paths(home: &Path, paths: Vec<String>) -> Vec<BrowseRoot> {
         } else {
             PathBuf::from(raw)
         };
-        let path = match path.canonicalize() {
-            Ok(path) if path.is_dir() => path,
-            Ok(path) => {
-                tracing::warn!(path = %path.display(), "configured launch root is not a directory");
-                continue;
-            }
-            Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "configured launch root is unavailable");
-                continue;
-            }
+        let until = deadline.min(Instant::now() + ROW_BUDGET);
+        let Some(Some(path)) = bounded_registry_read(&path, until, |path| {
+            let canonical = path.canonicalize().ok()?;
+            (!privacy_protected(&canonical) && canonical.is_dir()).then_some(canonical)
+        }) else {
+            tracing::debug!(path = %path.display(), "launch root unavailable");
+            continue;
         };
         roots.entry(path.clone()).or_insert_with(|| BrowseRoot {
             id: stable_id("root", &path),
@@ -461,9 +485,10 @@ mod tests {
 
     #[test]
     fn registered_worktrees_collapse_to_one_main_project_and_bind_live_session() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, main, linked) = fixture();
         let now = Utc::now();
-        let rows = vec![
+        let mut rows = vec![
             KnownRepo {
                 path: linked.clone(),
                 first_seen_at: now,
@@ -483,42 +508,26 @@ mod tests {
                 touch_count: 99,
             },
         ];
+        if cfg!(target_os = "macos") {
+            let protected = env.home().join("Documents/old");
+            fs::create_dir_all(&protected).unwrap();
+            git(&protected, &["init"]);
+            rows.insert(0, KnownRepo { path: protected, ..rows[0].clone() });
+        }
         let sessions = vec![HubSession {
-            name: "factory-main".into(),
-            mcp_version: None,
-            mcp_loaded_at: None,
-            installed_version: None,
-            installed_at: None,
-            mcp_reload_needed: false,
-            supervisor_build: None,
-            crown: None,
-            harness: None,
-            model: None,
-            effort: None,
-            agents: Vec::new(),
-            account_email: None,
-            account: None,
-            usage: None,
-            project: None,
-            project_name: None,
-            machine_online: None,
             project_dir: Some(linked.to_string_lossy().into_owned()),
-            supervisor: "supervisor".into(),
-            workers: vec![],
-            epic_id: None,
-            ws_port: Some(1),
-            liveness: DaemonLiveness::Live,
-            dormant: false,
-            standby: false,
-            ended: None,
-            dismissed: false,
-            last_activity_at: None,
-            last_activity: None,
-            started_at: None,
-            cloud_project_id: None,
-            daemon_identity: None,
+            ..crate::hub::fixture_session("factory-main")
         }];
-        let projects = projects_from_rows(rows, &sessions, false);
+        let mut releases = Vec::new();
+        for n in 0..24 {
+            let stalled = temp.path().join(format!("stalled-{n}"));
+            fs::create_dir(&stalled).unwrap();
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let until = Instant::now() + std::time::Duration::from_millis(20);
+            assert_eq!(bounded_registry_read(&stalled, until, move |_| blocked.recv().ok()), None);
+            releases.push(release);
+        }
+        let projects = projects_from_rows(rows, &sessions, false).unwrap();
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[0].path, main);
         assert_eq!(projects[0].touch_count, 5);
@@ -535,9 +544,43 @@ mod tests {
         sessions[1].name = "stale-unregistered".into();
         sessions[1].project_dir = Some(unregistered.join("..").join("main").to_string_lossy().into_owned());
         sessions[1].liveness = DaemonLiveness::StaleMetadata;
-        let projects = projects_from_rows(Vec::new(), &sessions, true);
+        let projects = projects_from_rows(Vec::new(), &sessions, true).unwrap();
         let listed: Vec<_> = projects.iter().map(|p| (p.path.clone(), p.running_session.as_deref())).collect();
         assert_eq!(listed, vec![(unregistered.canonicalize().unwrap(), Some("live-unregistered"))]);
+        let roots = launch_roots_from_paths(env.home(), vec![main.to_string_lossy().into_owned()]);
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].path, main);
+        for release in releases {
+            release.send(()).expect("every stalled reader was admitted");
+        }
+    }
+
+    #[test]
+    fn slow_first_rows_do_not_hide_healthy_projects_or_live_sessions_on_repeat() {
+        use crate::store::known_repos::with_stalled_registry_reads;
+
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (temp, main, _) = fixture();
+        let live = temp.path().join("unregistered");
+        fs::create_dir(&live).unwrap();
+        let sessions = [HubSession {
+            project_dir: Some(live.to_string_lossy().into_owned()),
+            ..crate::hub::fixture_session("live-only")
+        }];
+        let now = Utc::now();
+        let row = |path| KnownRepo { path, first_seen_at: now, last_touched_at: now, touch_count: 1 };
+        let mut rows: Vec<_> = (0..8).map(|i| row(temp.path().join(format!("slow-{i}")))).collect();
+        rows.push(row(main.clone()));
+
+        for _ in 0..2 {
+            with_stalled_registry_reads(rows[..8].iter().map(|row| row.path.clone()), || {
+                let list = projects_from_rows(rows.clone(), &sessions, false).unwrap();
+                let selected = find_known_project(&rows, &stable_id("project", &main), |_| true);
+                assert_eq!(selected.unwrap(), main);
+                assert!(list.iter().any(|p| p.path == main && p.touch_count == 1));
+                assert!(list.iter().any(|p| p.path == live && p.running_session.as_deref() == Some("live-only")));
+            });
+        }
     }
 
     #[test]
@@ -672,17 +715,27 @@ mod tests {
 
     #[test]
     fn missing_configured_root_is_skipped_and_known_projects_remain() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, main, _linked) = fixture();
+        let protected = env.home().join("Documents/old");
+        fs::create_dir_all(&protected).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&protected, env.home().join("Petrastella")).unwrap();
+            assert_eq!(configured_launch_roots().unwrap().is_empty(), cfg!(target_os = "macos"));
+        }
         let missing = temp.path().join("MISSING");
         let roots = launch_roots_from_paths(
-            temp.path(),
+            env.home(),
             vec![
+                "~/Documents/old".into(),
                 missing.to_string_lossy().into_owned(),
                 temp.path().to_string_lossy().into_owned(),
             ],
         );
-        assert_eq!(roots.len(), 1);
-        assert_eq!(roots[0].path, temp.path());
+        assert_eq!(roots.iter().any(|root| root.path == protected), !cfg!(target_os = "macos"));
+        assert!(roots.iter().any(|root| root.path == temp.path()));
+        assert!(!roots.iter().any(|root| root.path == missing));
         let now = Utc::now();
         let projects = projects_from_rows(
             vec![KnownRepo {
@@ -693,7 +746,7 @@ mod tests {
             }],
             &[],
             false,
-        );
+        ).unwrap();
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[0].path, main);
     }

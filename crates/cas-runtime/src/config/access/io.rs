@@ -222,10 +222,10 @@ fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>, Option<u8
     if let (Some(value), None) = (raw, max_workers) {
         // An invalid limit must not also discard the user's valid [qa] defaults.
         static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| eprintln!(
+        WARNED.call_once(|| crate::logging::write_diagnostic(std::io::stderr(), format_args!(
             "Warning: invalid factory.max_workers = {value} in {}; using the machine default of 8.",
             dir.display()
-        ));
+        )));
     }
     let budget_percent = document.get("factory")
         .and_then(|factory| factory.get("supervisor_context_budget_percent"))
@@ -355,7 +355,7 @@ impl Config {
                     let path = if host.join("config.toml").exists() {
                         host.join("config.toml")
                     } else { host.join("config.yaml") };
-                    eprintln!("Warning: unreadable or invalid user QA defaults in {}\n  User defaults ignored; project and built-in settings apply.\n  Repair this file to restore inheritance.", path.display());
+                    crate::logging::write_diagnostic(std::io::stderr(), format_args!("Warning: unreadable or invalid user QA defaults in {}\n  User defaults ignored; project and built-in settings apply.\n  Repair this file to restore inheritance.", path.display()));
                 });
                 (empty_qa_table(), None, None)
             })
@@ -445,12 +445,12 @@ impl Config {
 
             // Auto-migrate to TOML
             if let Err(e) = config.save_toml(cas_dir) {
-                eprintln!("Warning: Failed to migrate config to TOML: {e}");
+                crate::logging::write_diagnostic(std::io::stderr(), format_args!("Warning: Failed to migrate config to TOML: {e}"));
             } else {
                 // Rename old YAML to backup
                 let backup_path = cas_dir.join("config.yaml.bak");
                 if let Err(e) = std::fs::rename(&yaml_path, &backup_path) {
-                    eprintln!("Warning: Failed to backup config.yaml: {e}");
+                    crate::logging::write_diagnostic(std::io::stderr(), format_args!("Warning: Failed to backup config.yaml: {e}"));
                 }
             }
 
@@ -476,10 +476,10 @@ impl Config {
             .unwrap_or_default();
         if !retired.is_empty() {
             NOTED_FACTORY.call_once(|| {
-                eprintln!(
+                crate::logging::write_diagnostic(std::io::stderr(), format_args!(
                     "note: config.toml [factory] {} retired (the daemon no longer sweeps after merges; the merge queue is the integration proof); ignored and dropped on the next save.",
                     retired.join(", ")
-                )
+                ))
             });
         }
         static NOTED_NOTIFICATIONS: std::sync::Once = std::sync::Once::new();
@@ -490,10 +490,10 @@ impl Config {
             .unwrap_or_default();
         if !retired.is_empty() {
             NOTED_NOTIFICATIONS.call_once(|| {
-                eprintln!(
+                crate::logging::write_diagnostic(std::io::stderr(), format_args!(
                     "note: config.toml [notifications] {} retired (the TUI pop-up notifications they configured were removed); ignored and dropped on the next save.",
                     retired.join(", ")
-                )
+                ))
             });
         }
     }

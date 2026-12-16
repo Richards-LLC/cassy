@@ -433,8 +433,12 @@ fn prompt_shown(text: &str, native_idle: bool, glyphs: &[char], codex: impl Fn(&
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
     let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
     let lines: Vec<&str> = text.lines().collect();
-    // Grok draws its prompt inside a box.
-    let unboxed = |line: &str| line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()).to_owned();
+    // Grok draws its prompt inside a box, a `│` at each end. A `│` that is only typed text,
+    // as in a recalled `› │`, is the draft's own.
+    let unboxed = |line: &str| {
+        let line = line.trim();
+        line.strip_prefix('│').and_then(|inner| inner.strip_suffix('│')).map_or(line, str::trim).to_owned()
+    };
     let composer = (lines.len().saturating_sub(12)..lines.len()).rev().find(|&at| unboxed(lines[at]).starts_with(glyphs));
     (native_idle || !turn_running(text)) && !lower.contains("select model")
         && !lower.contains("select a model") && !lower.contains("select effort")
@@ -2314,6 +2318,18 @@ pub mod tests {
         let held = codex.dispatch_supervisor_command(Request::Status, "cmd-held".into(), owner.clone()).await.unwrap();
         let hold = "/finish is queued: the supervisor's empty prompt is not on screen. Nothing has been typed yet.";
         assert!(matches!(held, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Queued && receipt.detail == hold), "{held:?}");
+        // A recalled `› │` is a draft, not Grok's boxed prompt: no keystroke marked the composer
+        // dirty, and still nothing is typed.
+        codex.app.mux.get_mut(&name).unwrap().feed(composer("› │").as_bytes()).unwrap();
+        assert!(!codex.app.mux.get(&name).unwrap().is_composer_dirty());
+        codex.supervisor_commands.readiness_polled = None;
+        codex.advance_queued_command();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !codex.supervisor_commands.readiness.as_ref().is_some_and(|job| job.is_finished()) { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let held = codex.dispatch_supervisor_command(Request::Status, "cmd-held".into(), owner.clone()).await.unwrap();
+        assert!(matches!(held, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Queued && receipt.detail == hold), "{held:?}");
+        assert!(typed(from).is_empty() && !codex.app.mux.pane_inject_busy(&name), "nothing is sent behind a recalled `› │`");
         // An Exit whose own receipt cannot be reserved leaves the held Finish queued, whether it
         // would be typed now or queued behind a turn.
         let taken = serde_json::json!({"receipt": {"device_id": "device-a", "client_ref": "cmd-exit-taken"}});

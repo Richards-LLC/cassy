@@ -787,6 +787,7 @@ pub(super) fn unfiltered_snapshot_from(data: &DirectorData) -> DirectorData {
 }
 
 /// The pane observed by a snapshot, never a name to resolve after a relaunch.
+/// A retirement names only its launch's session, with no process group.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhantomWorkerTarget {

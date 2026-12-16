@@ -908,7 +908,7 @@ impl FactoryDaemon {
         if agent.current_task.is_some() {
             return false;
         }
-        Self::agent_signals_look_quiet(data, target, now)
+        Self::agent_signals_look_quiet(agent, now)
     }
 
     /// The freshness half of [`Self::worker_looks_idle`] (cas-f02b): heartbeat
@@ -923,18 +923,11 @@ impl FactoryDaemon {
     /// it for every session where the supervisor started its epic, which is the
     /// usual case.
     ///
-    /// Conservative on missing data: an unknown agent is NOT quiet, so delivery
-    /// falls back to the plain inbox write rather than guessing.
-    fn agent_signals_look_quiet(
-        data: &crate::factory::director::DirectorData,
-        target: &str,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> bool {
+    /// Takes the registry row itself (cas-1125): a recipient with no row has
+    /// no signals to judge, and each caller says what that absence means.
+    fn agent_signals_look_quiet(agent: &AgentSummary, now: chrono::DateTime<chrono::Utc>) -> bool {
         use crate::factory::director::{FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS};
 
-        let Some(agent) = data.agents.iter().find(|a| a.name == target) else {
-            return false;
-        };
         let has_fresh_heartbeat = agent
             .last_heartbeat
             .map(|hb| {
@@ -1289,13 +1282,22 @@ impl FactoryDaemon {
         if let Some(reason) = pane.veto_for_idle_recipient() {
             return WakeDecision::deny(reason);
         }
+        // cas-1125: a stale supervisor leaves the director snapshot, so there
+        // is no heartbeat to call live or quiet. `ToolCallEvidence::Idle` is
+        // not proof of an ended turn (an unopenable transcript and a turn
+        // between calls both read as Idle), so the row is held under its own
+        // reason. A positively recorded turn end wakes it earlier, through
+        // `supervisor_self_reminder_wake`, which needs no registry row.
+        let Some(agent) = data.agents.iter().find(|agent| agent.name == pane_target) else {
+            return WakeDecision::deny(
+                "supervisor has no live agent-registry row (stale, exited or not registered), so nothing here shows it idle",
+            );
+        };
         // cas-f265: a completed checkpoint and continuing heartbeats can
         // outlive the supervisor's turn. A fired reminder uses the pane/tool
         // veto above to judge current work; historical activity must not
-        // postpone it. Missing recipients and other wake classes stay gated.
-        let reminder = class == SupervisorWakeClass::Reminder
-            && data.agents.iter().any(|agent| agent.name == pane_target);
-        if !reminder && !Self::agent_signals_look_quiet(data, pane_target, now) {
+        // postpone it. Other wake classes stay gated.
+        if class != SupervisorWakeClass::Reminder && !Self::agent_signals_look_quiet(agent, now) {
             return WakeDecision::deny("supervisor heartbeat and activity both look live");
         }
         WakeDecision::allow(match class {

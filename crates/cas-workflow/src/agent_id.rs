@@ -286,8 +286,12 @@ pub fn get_harness_pid_for_cli() -> u32 {
 /// process was mid-turn — worker_status showed "None active".
 #[cfg(unix)]
 pub fn get_cc_pid_for_hook() -> u32 {
-    let ppid = std::os::unix::process::parent_id();
+    harness_pid_for_hook_parent(std::os::unix::process::parent_id())
+}
 
+/// The harness that owns a hook whose parent process is `ppid`.
+#[cfg(unix)]
+pub fn harness_pid_for_hook_parent(ppid: u32) -> u32 {
     // Parent is the harness itself (direct hook spawn).
     if is_harness_process(ppid) {
         return ppid;

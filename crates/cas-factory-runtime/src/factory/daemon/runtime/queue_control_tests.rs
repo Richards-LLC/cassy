@@ -1,11 +1,34 @@
 use super::*;
 use cas_store::wait_budget;
 
-// app-test #[test]
-pub fn codex_supervisor_rollout_releases_idle_wake_and_keeps_tool_calls_busy() {
+/// Prepare one wake for `name` and check its supervisor transcript decides it.
+fn assert_supervisor_transcript_decides_wake(
+    root: &std::path::Path, daemon: &mut FactoryDaemon, name: &str, row: cas_store::QueuedPrompt, busy: bool,
+) {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut raw = Some(QueueSelection { rows: vec![row], ..Default::default() });
+    let mut preparation = PromptPreparation::default();
+    let mut jobs = QueueJobs::inline();
+    let start = Instant::now();
+    let mut prepared = None;
+    for n in 0..3 {
+        prepared = preparation.advance(&mut jobs, raw.take(), root.to_path_buf(), name.to_string(), vec![], start + Duration::from_millis(n * 101));
+        if prepared.is_some() { break; }
+    }
+    assert!(prepared.is_some());
+    daemon.queue_jobs.prompt_preparation = preparation;
+    let tool_call = daemon.prepared_tool_call_evidence(name);
+    assert_eq!(tool_call, if busy { ToolCallEvidence::InFlight } else { ToolCallEvidence::Idle });
+    let decision = FactoryDaemon::supervisor_self_reminder_wake(name, name, daemon.prepared_turn_completed(name), PaneWakeState {
+        composer_dirty: false, ready_for_injection: true, silent_for: Some(Duration::from_secs(2)), tool_call,
+    });
+    assert_eq!(decision.is_some_and(|decision| decision.allowed), !busy);
+}
+
+// app-test #[test]
+pub fn codex_and_agy_supervisor_transcripts_release_idle_wake_and_keep_tool_calls_busy() {
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (busy, synthetic) in [(false, false), (true, false), (false, true), (true, true)] {
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -49,23 +72,46 @@ pub fn codex_supervisor_rollout_releases_idle_wake_and_keeps_tool_calls_busy() {
             ]);
         }
         std::fs::write(path, records.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
-        let mut raw = Some(QueueSelection { rows: vec![queue.queued_prompt(id).unwrap().unwrap()], ..Default::default() });
-        let mut preparation = PromptPreparation::default();
-        let mut jobs = QueueJobs::inline();
-        let start = Instant::now();
-        let mut prepared = None;
-        for n in 0..3 {
-            prepared = preparation.advance(&mut jobs, raw.take(), root.clone(), name.clone(), vec![], start + Duration::from_millis(n * 101));
-            if prepared.is_some() { break; }
+        assert_supervisor_transcript_decides_wake(&root, &mut daemon, &name, queue.queued_prompt(id).unwrap().unwrap(), busy);
+    }
+    // cas-92f3: an agy supervisor's step log decides the same wake. The
+    // worker resolver read it as Claude, so every agy wake had no evidence.
+    for busy in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let mut daemon = super::super::provisioning_tests::daemon(&root);
+        let name = daemon.app.supervisor_name().to_string();
+        let mut supervisor = cas_types::Agent::new_with_role("sup-92f3".into(), name.clone(), cas_types::AgentRole::Supervisor);
+        supervisor.cc_session_id = Some("agy-supervisor-92f3".into());
+        supervisor.factory_session = Some(daemon.session_name.clone());
+        supervisor.metadata.insert("supervisor_cli".into(), "agy".into());
+        crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let id = queue.enqueue_urgent_with_outcome(
+            super::SUPERVISOR_STARTUP_SOURCE, &name, "payload-wake", Some(&daemon.session_name),
+            None, None, false, Some(&cas_store::QueueOrigin::Daemon),
+        ).unwrap().id();
+        // agy stamps whole seconds and records which conversation runs this session.
+        let now = chrono::Utc::now();
+        let at = |ago| (now - chrono::Duration::seconds(ago)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mut steps = vec![
+            serde_json::json!({"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":at(10),
+                "content":format!("<USER_REQUEST>\n[cas #{id} director-generated 0s first]\npayload-wake\n</USER_REQUEST>")}),
+            serde_json::json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":at(10),
+                "tool_calls":[{"name":"run_command","args":{}}]}),
+        ];
+        if !busy {
+            steps.extend([
+                serde_json::json!({"step_index":2,"type":"GENERIC","status":"DONE","created_at":at(9),"content":"ok"}),
+                serde_json::json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":at(9),"content":"Done."}),
+            ]);
         }
-        assert!(prepared.is_some());
-        daemon.queue_jobs.prompt_preparation = preparation;
-        let tool_call = daemon.prepared_tool_call_evidence(&name);
-        assert_eq!(tool_call, if busy { ToolCallEvidence::InFlight } else { ToolCallEvidence::Idle });
-        let decision = FactoryDaemon::supervisor_self_reminder_wake(&name, &name, daemon.prepared_turn_completed(&name), PaneWakeState {
-            composer_dirty: false, ready_for_injection: true, silent_for: Some(Duration::from_secs(2)), tool_call,
-        });
-        assert_eq!(decision.is_some_and(|decision| decision.allowed), !busy);
+        let state = env.home().join(".gemini/antigravity-cli");
+        let logs = state.join("brain/conv-92f3/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("transcript.jsonl"), steps.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+        cas_pty::record_agy_conversation_in(&state, "agy-supervisor-92f3", "conv-92f3").unwrap();
+        assert_supervisor_transcript_decides_wake(&root, &mut daemon, &name, queue.queued_prompt(id).unwrap().unwrap(), busy);
     }
 }
 

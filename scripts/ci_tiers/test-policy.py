@@ -858,12 +858,16 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertEqual(heavy['env']['CARGO_INCREMENTAL'], '1')
         self.assertLess(int(heavy['env']['CARGO_BUILD_JOBS']), 32)
         self.assertEqual(heavy['runs-on'], ['self-hosted', 'Linux', 'X64', 'cas-ci-32core'])
-        # One slot-wide group per class, never one per run; a factory build
-        # waits apart so it never replaces a waiting main build.
+        # One slot: one slot-wide group per class, never one per run; a factory
+        # build waits apart so it never replaces a waiting main build.
+        # cas-4939: more slots (route's heavy-slots) give each run its own group.
         for ref, group in (('refs/heads/main', 'soundwave-suite-archive'),
                            ('refs/heads/gh-readonly-queue/main/pr-1', 'soundwave-suite-archive'),
                            ('refs/heads/factory/w', 'soundwave-suite-archive-branch')):
             self.assertEqual(self.gh_value(heavy['concurrency']['group'], {'github.ref': ref, 'github.run_id': '1'}), group)
+            self.assertEqual(self.gh_value(heavy['concurrency']['group'], {'github.ref': ref, 'github.run_id': '1',
+                                                                          'needs.ci-diff.outputs.heavy-slots': '2'}), 'soundwave-suite-archive-run-1')
+        self.assertEqual(jobs['ci-diff']['outputs']['heavy-slots'], '${{ steps.route.outputs.heavy-slots }}')
         self.assertIs(heavy['concurrency']['cancel-in-progress'], False)
         self.assertNotIn('suite-archive-heavy', jobs['fast-validation']['needs'])
         # Deleted jobs (cas-3222: 0 unique catches) stay deleted.

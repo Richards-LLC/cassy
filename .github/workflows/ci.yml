@@ -109,6 +109,7 @@ jobs:
       fast-admission-reason: ${{ steps.classify-diff.outputs.fast-admission-reason }}
       archive-mode: ${{ steps.route.outputs.archive-mode }}
       heavy-pickup-seconds: ${{ steps.route.outputs.heavy-pickup-seconds }}
+      heavy-slots: ${{ steps.route.outputs.heavy-slots }}
       run-fast-validation: ${{ steps.tree-dedupe.outputs.run-fast-validation }}
       validating-run-id: ${{ steps.tree-dedupe.outputs.validating-run-id }}
       prior-run-url: ${{ steps.tree-dedupe.outputs.prior-run-url }}
@@ -158,6 +159,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
           CI_HEAVY_SLOTS: ${{ vars.CI_HEAVY_SLOTS }}
+          CI_RUNNER_READ_TOKEN: ${{ secrets.CI_RUNNER_READ_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         # cas-dab7: only the suite archive and, once the archive build probes
         # free slots (cas-2759), the suite shards may use the soundwave heavy
@@ -167,8 +169,9 @@ jobs:
         # factory push routes there only while no run holds it, and a main
         # push waits out a factory build, which yields to it. cas-3daae: a
         # main push or queue entry also waits up to four minutes for a slot
-        # that suite shards hold. cas-4939: vars.CI_HEAVY_SLOTS (default 1)
-        # counts the online heavy slots.
+        # that suite shards hold. cas-4939: the slot count is the online
+        # cas-ci-32core org runners (secrets.CI_RUNNER_READ_TOKEN), else
+        # vars.CI_HEAVY_SLOTS, else 1.
         run: |
           if [[ ( "$EVENT_NAME:$REF" == push:refs/heads/main || "$EVENT_NAME:$REF" == push:refs/heads/factory/* ) \
                 && "$REPOSITORY" == Richards-LLC/cassy ]] \
@@ -1332,6 +1335,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
           CI_HEAVY_SLOTS: ${{ vars.CI_HEAVY_SLOTS }}
+          CI_RUNNER_READ_TOKEN: ${{ secrets.CI_RUNNER_READ_TOKEN }}
           SHARDS: ${{ steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
         run: ./scripts/heavy-suite-archive.sh slots
 
@@ -1375,8 +1379,11 @@ jobs:
     runs-on: [self-hosted, Linux, X64, cas-ci-32core]
     # cas-ceca: factory runs wait in their own group, so a pending factory
     # build never replaces a pending main build (one pending job per group).
+    # cas-4939: with more than one heavy slot a slot-wide group would run one
+    # build at a time, so each run gets its own; route's holder count admits
+    # builds and the late skip and hosted takeover cover a race.
     concurrency:
-      group: ${{ startsWith(github.ref, 'refs/heads/factory/') && 'soundwave-suite-archive-branch' || 'soundwave-suite-archive' }}
+      group: ${{ needs.ci-diff.outputs.heavy-slots != '' && format('soundwave-suite-archive-run-{0}', github.run_id) || startsWith(github.ref, 'refs/heads/factory/') && 'soundwave-suite-archive-branch' || 'soundwave-suite-archive' }}
       cancel-in-progress: false
     timeout-minutes: 10
     continue-on-error: true

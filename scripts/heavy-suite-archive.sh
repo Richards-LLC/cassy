@@ -5,7 +5,7 @@
 # waits on the slot.
 #
 #   route  ci-diff: print archive-mode=self-hosted only while fewer than
-#          CI_HEAVY_SLOTS (default 1) heavy jobs and suite shards of other
+#          the heavy slot count (count_slots) heavy jobs and suite shards of other
 #          main-push, factory-push (or, with SELF_HOSTED_ENABLED=local,
 #          merge-queue) runs are queued, waiting or running on the slots
 #          (cas-4939). Full slots or an unreadable API route this run hosted,
@@ -27,9 +27,10 @@
 #          HEAVY_TOTAL_SECONDS (both from its creation), or ending any other
 #          way prints adopted=false and the hosted job builds the archive.
 #   slots  hosted archive job, last step: print the shards that run on the
-#          slots, one per slot that starts a probe job, at most two. Each
+#          slots, one per slot that starts a probe job, at most two and at
+#          most the slot count less the other active runs. Each
 #          other active main-push, factory-push or opted-in merge-queue run
-#          keeps one of the CI_HEAVY_SLOTS slots for its archive, and an
+#          keeps one of the slots for its archive, and an
 #          unreadable API keeps every shard hosted (cas-3daae, cas-4939): two
 #          slot shards save half a minute over six hosted ones, and a slot
 #          they hold costs the next archive ten minutes of hosted build.
@@ -49,10 +50,23 @@ yield_pickup_seconds=60
 # behind suite shards and lost the slot at 15. 240 covers them and leaves 360
 # of total_seconds for a build that took 172 to 346.
 shard_pickup_seconds=240
-# cas-4939: the repo variable CI_HEAVY_SLOTS counts the online heavy slots;
-# GITHUB_TOKEN cannot list org runners. Anything but a positive count is 1.
-heavy_slots="${CI_HEAVY_SLOTS:-1}"
-[[ "$heavy_slots" =~ ^[1-9][0-9]{0,2}$ ]] || heavy_slots=1
+# cas-4939: the heavy slots are the org's online cas-ci-32core runners, read
+# with CI_RUNNER_READ_TOKEN (fine-grained, org "Self-hosted runners: read"),
+# because GITHUB_TOKEN cannot list org runners. Without the token, or when the
+# list is unreadable, the repo variable CI_HEAVY_SLOTS, then 1.
+heavy_slots=1
+count_slots() {
+    local ids
+    if [[ -n "${CI_RUNNER_READ_TOKEN:-}" ]] && ids="$(GH_TOKEN="$CI_RUNNER_READ_TOKEN" gh api --paginate \
+            "orgs/${GITHUB_REPOSITORY%%/*}/actions/runners?per_page=100" \
+            --jq '.runners[] | select(.status == "online" and any(.labels[]; .name == "cas-ci-32core")) | .id')"; then
+        heavy_slots="$(grep -c . <<<"$ids" || true)"
+        echo "$heavy_slots heavy slot(s) online"
+    elif [[ "${CI_HEAVY_SLOTS:-}" =~ ^[1-9][0-9]{0,2}$ ]]; then
+        heavy_slots="$CI_HEAVY_SLOTS"
+        echo "runner list unread; CI_HEAVY_SLOTS=$heavy_slots heavy slot(s)"
+    fi
+}
 
 # Selects the heavy job; a merge-queue run calls ci.yml, which prefixes the
 # name ("Merge queue proof / ").
@@ -111,6 +125,10 @@ case "$mode" in
     route)
         factory=false
         [[ "${GITHUB_REF:-}" == refs/heads/factory/* ]] && factory=true
+        count_slots
+        # With more than one slot the heavy job leaves the slot-wide
+        # concurrency group (ci.yml), so this count is the only admission.
+        (( heavy_slots == 1 )) || echo "heavy-slots=$heavy_slots" >>"$GITHUB_OUTPUT"
         busy=''
         if ! holders="$(slot_holders)"; then
             busy='active runs unreadable'
@@ -218,14 +236,14 @@ case "$mode" in
         ;;
     slots)
         : "${SHARDS:?}"
+        count_slots
         if ! others="$(active_runs)"; then
             echo "::notice title=heavy slots::active runs unreadable; the suite shards run hosted and leave the slots to archive builds"
             exit 0
         fi
-        # The probe run has two Linux jobs; each other active run keeps a slot.
-        cap=2
+        # Each other active run keeps a slot; the probe run has two Linux jobs.
         active="$(grep -c . <<<"$others" || true)"
-        (( active == 0 || heavy_slots - active >= cap )) || cap=$(( heavy_slots - active ))
+        cap=$(( heavy_slots - active < 2 ? heavy_slots - active : 2 ))
         if (( cap <= 0 )); then
             echo "::notice title=heavy slots::$active other run(s) active for $heavy_slots heavy slot(s) ($(head -n 1 <<<"$others")); the suite shards run hosted and leave the slots to archive builds"
             exit 0

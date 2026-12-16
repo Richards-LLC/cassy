@@ -155,10 +155,15 @@ The ruleset in `docs/branch-protection/main-ruleset.json` requires only the
 `local`, every Fast Validation component runs hosted. Only the suite archive
 build and the suite shards may use the box.
 
-The repository variable `CI_HEAVY_SLOTS` (default 1) counts the online heavy
-slots, because `GITHUB_TOKEN` cannot list organization runners (cas-4939). An
+The heavy slot count is the organization's online `cas-ci-32core` runners,
+read with the `CI_RUNNER_READ_TOKEN` secret (a fine-grained token with only
+organization "Self-hosted runners: read"), because `GITHUB_TOKEN` cannot list
+organization runners (cas-4939). Without the secret, or when the list is
+unreadable, the repository variable `CI_HEAVY_SLOTS` sets it, then 1. An
 archive build routes to the slots while fewer heavy jobs and slot shards of
-other runs than that count hold them. Each other active `main`, `factory/**` or
+other runs than that count hold them. With more than one slot each run's heavy
+job gets its own concurrency group, so the route's count is the admission and
+the late skip and hosted takeover cover a race. Each other active `main`, `factory/**` or
 opted-in merge-queue CI run keeps one slot for its archive, so with one slot
 the shards (cas-2759) use it only while no such run is active (cas-3daae), and
 then only when a free slot proves itself at the archive
@@ -370,8 +375,8 @@ Enable required merge-queue archive routing only after that online check:
 gh variable set CI_RUNNER_ROUTE --repo Richards-LLC/cassy --body local
 ```
 
-Set the slot count to the number of online heavy listeners, and back to 1 when
-a listener stops for long:
+Without `CI_RUNNER_READ_TOKEN`, set the fallback slot count to the number of
+online heavy listeners, and back to 1 when a listener stops for long:
 
 ```bash
 gh variable set CI_HEAVY_SLOTS --repo Richards-LLC/cassy --body 2

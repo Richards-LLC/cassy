@@ -1,57 +1,60 @@
+# Template for every heavy (cas-ci-32core) slot. scripts/install-cassy-actions-runner.sh
+# renders it with the slot's paths, port and HEAVY_SLOTS-derived Cargo job cap.
 [Unit]
-Description=Cassy trusted-branch GitHub Actions runner
+Description=Cassy trusted-branch GitHub Actions runner (heavy slot @SLOT@ of @HEAVY_SLOTS@)
 Documentation=https://github.com/Richards-LLC/cassy/blob/main/docs/ci/self-hosted-runner-pilot.md
 Wants=network-online.target
 After=network-online.target
 RequiresMountsFor=/home /var/lib/cassy-actions/cache
+# Stop the listener when the cache bind mount goes away instead of compiling
+# into the root filesystem underneath it.
+BindsTo=var-lib-cassy\x2dactions-cache.mount
+After=var-lib-cassy\x2dactions-cache.mount
 
 [Service]
 Type=simple
 User=cassy-actions
 Group=cassy-actions
-WorkingDirectory=/var/lib/cassy-actions/runner
+WorkingDirectory=@RUNNER_DIR@
 ExecStartPre=/var/lib/cassy-actions/check-cache-mount.sh
-ExecStart=/usr/bin/ionice -c 2 -n 7 /var/lib/cassy-actions/run-service.sh
+ExecStart=/usr/bin/ionice -c 2 -n 7 /var/lib/cassy-actions/run-service-heavy.sh @RUNNER_DIR@
 Restart=always
 RestartSec=10s
 TimeoutStopSec=2min
 KillMode=mixed
 
-# Keep the pilot below the five-worker fleet's scheduling priority and prevent
-# one archive compile from treating all 32 logical CPUs as exclusively its own.
+# Heavy slots split 32 logical CPUs: each gets floor(32 / @HEAVY_SLOTS@) Cargo
+# jobs. Each slot has its own Cargo target and sccache server, so concurrent
+# jobs never share a Cargo lock or compiler-cache process. Stay below the
+# worker fleet's scheduling priority.
 Nice=10
 CPUWeight=25
 IOWeight=25
-# A 12-way cold Rust compile uses the sccache server plus enough rustc/linker
-# threads to exhaust the distro's 512-task default. Keep the CPU cap below,
-# but leave four times that many cgroup task slots so sccache can spawn rustc
-# during the archive's parallel fan-out (cas-aada).
+# sccache plus a parallel rustc/linker fan-out exhausts the distro's 512-task
+# default; keep four times that many cgroup task slots (cas-aada).
 TasksMax=2048
 Environment=HOME=/var/lib/cassy-actions
 Environment=TMPDIR=/var/tmp
 Environment=CARGO_HOME=/var/lib/cassy-actions/.cargo
 Environment=RUSTUP_HOME=/var/lib/cassy-actions/.rustup
-Environment=CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target
-Environment=SCCACHE_DIR=/var/lib/cassy-actions/cache/sccache
+Environment=CARGO_TARGET_DIR=@CARGO_TARGET_DIR@
+Environment=SCCACHE_DIR=@SCCACHE_DIR@
 Environment=CARGO_INCREMENTAL=0
-Environment=CASSY_ACTIONS_RUNNER_SLOT=1
+Environment=CASSY_ACTIONS_RUNNER_SLOT=@SLOT@
+Environment=CASSY_ACTIONS_HEAVY_SLOTS=@HEAVY_SLOTS@
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/var/lib/cassy-actions/cache-job-started.sh
 Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/var/lib/cassy-actions/job-completed.sh
-# sccache otherwise discovers the operator's machine-global server on its
-# default port and crosses Unix-user/cache boundaries. A dedicated port keeps
-# runner traffic and statistics inside this service account.
-Environment=SCCACHE_SERVER_PORT=4227
-# sccache's G suffix is binary: 8G = 8,589,934,592 bytes. Together with the
-# 50,000,000,000-byte target cap this totals 58,589,934,592 bytes per slot.
+# A dedicated port per slot keeps runner traffic away from the operator's
+# default-port server and from every other slot's server.
+Environment=SCCACHE_SERVER_PORT=@SCCACHE_PORT@
+# 8G is 8,589,934,592 bytes; target+sccache is capped below 60,000,000,000.
 Environment=SCCACHE_CACHE_SIZE=8G
 # Keep the private server alive across idle merge-queue periods.
 Environment=SCCACHE_IDLE_TIMEOUT=0
 # Cargo otherwise persists a failed sccache rustc probe in
-# CARGO_TARGET_DIR/.rustc_info.json and replays it in later jobs without
-# contacting the now-healthy server. The saved target artifacts remain shared;
-# this only repeats Cargo's inexpensive rustc version probe per invocation.
+# CARGO_TARGET_DIR/.rustc_info.json and replays it in later jobs.
 Environment=CARGO_CACHE_RUSTC_INFO=0
-Environment=CARGO_BUILD_JOBS=12
+Environment=CARGO_BUILD_JOBS=@CARGO_BUILD_JOBS@
 Environment=RUSTC_WRAPPER=sccache
 Environment=PATH=/var/lib/cassy-actions/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 

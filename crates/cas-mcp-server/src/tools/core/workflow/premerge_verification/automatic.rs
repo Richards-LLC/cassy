@@ -261,11 +261,12 @@ enum LaunchFailure {
     Environment(String),
 }
 
-/// Operator decision #8070 (2026-12-15): the verifier runs on the provider
-/// opposite the delivery's harness, then falls back to the other provider.
+/// Operator decision #597615 (2026-12-16): the verifier runs on the delivery's
+/// own provider and falls back to the other provider only when its own cannot
+/// run it. This reverts the cross-provider order of decision #8070.
 pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 2] {
     use cas_mux::SupervisorCli::{Claude, Codex};
-    if delivery == Codex { [Claude, Codex] } else { [Codex, Claude] }
+    if delivery == Codex { [Codex, Claude] } else { [Claude, Codex] }
 }
 
 /// The harness that wrote the delivery: a supervisor assignee's registered
@@ -909,11 +910,9 @@ pub fn launch_with_runner(
     Ok(Some(handle))
 }
 
-/// One notice per retired review, naming what retired it (cas-e4d3). A
-/// rejection reads as a rejection, and a retirement names the measured change:
-/// the delivery, a target move that conflicts or changes the delivered patch,
-/// or the review context. A target move that leaves the patch unchanged
-/// carries the review instead. `None` while the review is not retired.
+/// One notice per retired review (cas-e4d3). A rejection reads as a
+/// rejection; any other retirement says its delivery, target or review
+/// context changed. `None` while the review is not retired.
 pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option<String> {
     let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
@@ -943,22 +942,14 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
         format!("Review {id} rejected the delivery, so its queued merge was dropped; nothing landed.{moved} {next}\nVerdict: {}{blocking}",
             rejection.summary)
     } else {
-        let candidate = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten();
-        let cause = candidate.as_ref().map_or_else(
-            || "its delivery, target or review context changed".to_string(), Candidate::retirement_cause);
         let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
             .ok().flatten().filter(|latest| latest.id != *id)
         {
             Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
-            None => match candidate.filter(|_| cause.ends_with(RETIRED_BY_CONFLICT)) {
-                Some(candidate) => format!(
-                    "The delivery needs {} merged into {} with the conflict resolved; its next park gets a new review.",
-                    candidate.target_branch, candidate.source_branch),
-                None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
-            },
+            None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
         };
         let approved = if verdict == Some(VerificationStatus::Approved) { " approved the delivery but" } else { "" };
-        format!("Review {id}{approved} was retired because {cause}, so its queued merge was dropped; nothing landed. {next}")
+        format!("Review {id}{approved} was retired because its delivery, target or review context changed, so its queued merge was dropped; nothing landed. {next}")
     };
     let detail = format!("Task {} dispatch {id}: {detail}", dispatch.task_id);
     if let Err(error) = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,
@@ -1310,8 +1301,11 @@ fn review(
     }
     let recorded = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id)
         .map_err(|e| e.to_string())?.ok_or("recorded verifier verdict missing")?;
+    let evidence_hold = verdict.structured_content.as_ref().and_then(|data| data["evidence_hold"].as_str());
     let held = (recorded.status != VerificationStatus::Approved).then(|| if refused {
         format!("Automatic verifier recorded an infrastructure ERROR, not a code verdict: {}. {}", recorded.summary, direct_verdict(dispatch))
+    } else if let Some(retry) = evidence_hold {
+        format!("Automatic verifier stopped at owed epic QA evidence: {retry}")
     } else {
         format!("Automatic verifier recorded {}: {}. Findings: {}. The close stays held; answer or resolve this exact verdict on dispatch {}.",
             recorded.status, recorded.summary, serde_json::to_string(&recorded.issues).unwrap_or_default(), dispatch.id)

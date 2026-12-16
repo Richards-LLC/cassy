@@ -210,8 +210,7 @@ impl CasService {
             Config::load(&self.inner.cas_root)
                 .unwrap_or_default()
                 .factory()
-                .context_recycle_threshold_percent
-                .min(100)
+                .worker_context_checkpoint_percent()
         };
 
         // cas-86c5: wider activity window (10 min) for the per-worker "last

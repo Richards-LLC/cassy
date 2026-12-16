@@ -566,10 +566,23 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let mut accepted_override_codes = Vec::new();
         let mut refresh_task = None;
-        let result = crate::async_runtime::heap_future(|| self.worktree_merge_attempt(
+        let mut result = crate::async_runtime::heap_future(|| self.worktree_merge_attempt(
             id, force, task_id, allow_trunk, cleanup, expected_delivery,
             override_reason, gate_released, &mut accepted_override_codes, &mut refresh_task,
         )).await;
+        // cas-e4d3: the approval failed its re-check under the target lock,
+        // typically because the target moved while this merge waited. The
+        // attempt released the lock; exactly one more decides afresh.
+        if result.as_ref().err().and_then(|refusal| refusal.data.as_ref())
+            .is_some_and(|data| data["reason"] == super::merge_attempt::APPROVAL_CHANGED_UNDER_LOCK)
+        {
+            accepted_override_codes.clear();
+            refresh_task = None;
+            result = crate::async_runtime::heap_future(|| self.worktree_merge_attempt(
+                id, force, task_id, allow_trunk, cleanup, expected_delivery,
+                override_reason, gate_released, &mut accepted_override_codes, &mut refresh_task,
+            )).await;
+        }
         let mut result = match (result, refresh_task) {
             (Ok(result), _) => result,
             (Err(refusal), Some(task_id)) if self.peer_merge_task(&task_id) => {

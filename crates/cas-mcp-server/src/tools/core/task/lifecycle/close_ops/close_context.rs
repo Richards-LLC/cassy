@@ -32,6 +32,16 @@ pub(super) fn request_close_verification_dispatch(
     no_code_close: Option<(&Task, &Task)>,
     reviewed_proof: Option<&str>,
 ) -> Result<CloseVerificationDispatch, McpError> {
+    let prerequisite = boundary.repository.as_ref().and_then(|proof| {
+        crate::store::open_task_store(cas_root).map_err(|e| e.to_string())
+            .and_then(|tasks| {
+                let task = tasks.get(task_id).map_err(|e| e.to_string())?;
+                crate::tools::core::workflow::verification_tools::epic_prerequisite(
+                    cas_root, tasks.as_ref(), &task, &proof.head_commit,
+                )
+            })
+            .map_or(Some(cas_store::ReviewPrerequisite::Owed), |found| found.map(|now| now.at_start()))
+    });
     let persist = || -> cas_store::Result<CloseVerificationDispatch> {
         let conn = rusqlite::Connection::open(cas_root.join("cas.db"))?;
         cas_store::shared_db::install_busy_handler(&conn)?;
@@ -55,6 +65,9 @@ pub(super) fn request_close_verification_dispatch(
             Err(cas_store::StoreError::VerificationDispatchConflict { dispatch }) => (*dispatch, true),
             Err(error) => return Err(error),
         };
+        if !already_active && let Some(prerequisite) = &prerequisite {
+            cas_store::record_review_prerequisite_with_conn(&tx, &dispatch.id, prerequisite)?;
+        }
         // An existing cycle keeps its requester, owner and proof immutable.
         // Matching proof may still acquire this assignee's close declaration.
         let matching_proof = dispatch.owner_agent_id == owner_id

@@ -37,8 +37,17 @@ slot_budget_bytes="${CASSY_ACTIONS_SLOT_BUDGET_BYTES:-60000000000}"
 max_age_days="${CASSY_ACTIONS_CACHE_MAX_AGE_DAYS:-7}"
 runner_services=(cassy-actions-runner.service)
 for slot in {2..8}; do runner_services+=("cassy-actions-runner-$slot.service"); done
+# Slots 1 and 2 are always heavy. A heavy slot 3..8 (HEAVY_SLOTS in
+# scripts/install-cassy-actions-runner.sh) is budgeted once its target exists.
+heavy_slot_numbers=(1 2)
 target_dirs=("$cache_root/cargo-target" "$cache_root/cargo-target-2")
 sccache_dirs=("$cache_root/sccache" "$cache_root/sccache-2")
+for slot in {3..8}; do
+    [[ -e "$cache_root/cargo-target-$slot" || -L "$cache_root/cargo-target-$slot" ]] || continue
+    heavy_slot_numbers+=("$slot")
+    target_dirs+=("$cache_root/cargo-target-$slot")
+    sccache_dirs+=("$cache_root/sccache-$slot")
+done
 
 usage() {
     printf 'Usage: %s {--check-idle|--now|--scheduled}\n' "$0"
@@ -172,6 +181,7 @@ remove_stale() {
 
 prune_slot() {
     local index="$1" target="${target_dirs[$1]}" sccache="${sccache_dirs[$1]}"
+    local slot="${heavy_slot_numbers[$1]}"
     local target_bytes initial_target_bytes sccache_bytes allowed_target profile
     [[ -d "$target" && ! -L "$target" ]] || fail "target directory is unsafe or missing: $target"
     [[ -d "$sccache" && ! -L "$sccache" ]] || fail "sccache directory is unsafe or missing: $sccache"
@@ -180,7 +190,7 @@ prune_slot() {
     remove_stale "$target"
     sccache_bytes="$(bytes_for "$sccache")"
     (( sccache_bytes <= sccache_budget_bytes )) ||
-        fail "slot $((index + 1)) sccache exceeds its configured 8G ceiling: $sccache_bytes > $sccache_budget_bytes"
+        fail "slot $slot sccache exceeds its configured 8G ceiling: $sccache_bytes > $sccache_budget_bytes"
     allowed_target=$((slot_budget_bytes - sccache_bytes))
     (( allowed_target > target_budget_bytes )) && allowed_target="$target_budget_bytes"
     target_bytes="$(bytes_for "$target")"
@@ -199,11 +209,11 @@ prune_slot() {
     fi
     target_bytes="$(bytes_for "$target")"
     (( target_bytes <= allowed_target )) ||
-        fail "slot $((index + 1)) target remains above its safe budget: $target_bytes > $allowed_target"
+        fail "slot $slot target remains above its safe budget: $target_bytes > $allowed_target"
     (( target_bytes + sccache_bytes <= slot_budget_bytes )) ||
-        fail "slot $((index + 1)) total exceeds $slot_budget_bytes bytes"
+        fail "slot $slot total exceeds $slot_budget_bytes bytes"
     bytes_freed=$((bytes_freed + initial_target_bytes - target_bytes))
-    log "slot=$((index + 1)) target=$target_bytes sccache=$sccache_bytes total=$((target_bytes + sccache_bytes)) cap=$slot_budget_bytes"
+    log "slot=$slot target=$target_bytes sccache=$sccache_bytes total=$((target_bytes + sccache_bytes)) cap=$slot_budget_bytes"
 }
 
 # gate[W-65 watchdog]: Scheduled Actions cache prune when runners are idle
@@ -233,7 +243,7 @@ prune_all() {
         fail 'cannot resolve cache device'
     cache_mount="$("$findmnt_bin" -f -r -n -o TARGET -T "$cache_root")" ||
         fail 'cannot resolve cache mount'
-    for index in 0 1; do prune_slot "$index"; done
+    for index in "${!target_dirs[@]}"; do prune_slot "$index"; done
     log "bytes_freed=$bytes_freed entries_removed=$entries_removed"
 }
 

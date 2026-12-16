@@ -10,7 +10,7 @@ mod spawn_base;
 mod task_assignments;
 
 pub use shutdown::{CrashCleanup, CrashCleanupOutcome, crash_cleanup_io};
-pub use shutdown::{ShutdownReport, WORKER_CLEANUP_WARN_AFTER, WorkerCleanupJob};
+pub use shutdown::{ShutdownReport, WORKER_CLEANUP_DEADLINE, WORKER_CLEANUP_WARN_AFTER, WorkerCleanupJob};
 pub use spawn::{load_spawn_name_registry, spawn_provision_receipt, target_seed_receipt};
 pub use spawn_base::{
     SpawnBaseSource, TaskBase, base_diverges_from_focus, preflight_spawn_base, resolve_spawn_base,

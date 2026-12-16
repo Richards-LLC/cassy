@@ -30,6 +30,9 @@ pub(super) struct Handoff {
     reply: Option<i32>,
     #[serde(default)]
     reply_pending: Vec<u8>,
+    /// cas-c7bf: cleanup jobs this reexec marked failed past their deadline.
+    #[serde(default)]
+    cleared_jobs: Vec<String>,
     pub(super) app: AppHandoff,
 }
 
@@ -151,7 +154,7 @@ impl FactoryDaemon {
         }
         let crash_occurrences = self.relay_jobs.crash_cleanups.iter()
             .map(|(key, pending)| (pending.worker.as_str(), key.as_str()));
-        self.app.ensure_reexec_jobs_idle(blockers, crash_occurrences)?;
+        let cleared_jobs = self.app.ensure_reexec_jobs_idle(blockers, crash_occurrences)?;
         ensure!(
             self.app.mux.handoff_ready(),
             "Pane injection is still active; retry reexec"
@@ -186,6 +189,7 @@ impl FactoryDaemon {
             teams_present: self.teams.is_some(),
             reply: reply.as_ref().map(|(fd, _)| *fd),
             reply_pending: reply.map(|(_, pending)| pending).unwrap_or_default(),
+            cleared_jobs,
             app,
         };
         let result = (|| {
@@ -609,6 +613,7 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
         panes_adopted: manifest.app.mux.panes.len(),
         fallback,
         error: fallback.then(|| "Candidate failed before adoption; restored previous image".into()),
+        cleared_stale_jobs: manifest.cleared_jobs.clone(),
         at: chrono::Utc::now(),
     };
     crate::factory::record_daemon_lifecycle(

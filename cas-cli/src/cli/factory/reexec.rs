@@ -150,7 +150,7 @@ pub(super) fn execute(session: Option<&str>, cli: &Cli) -> Result<()> {
         println!("{}", serde_json::to_string(&receipt)?);
     } else {
         println!(
-            "Factory {}: {} -> {}; PID {}; {} panes adopted{}",
+            "Factory {}: {} -> {}; PID {}; {} panes adopted{}{}",
             receipt.session,
             receipt.old_version,
             receipt.version,
@@ -160,7 +160,8 @@ pub(super) fn execute(session: Option<&str>, cli: &Cli) -> Result<()> {
                 "; previous build restored"
             } else {
                 ""
-            }
+            },
+            cleared_stale_jobs_suffix(&receipt),
         );
     }
     ensure!(
@@ -168,6 +169,18 @@ pub(super) fn execute(session: Option<&str>, cli: &Cli) -> Result<()> {
         "Candidate failed before adoption; previous daemon restored"
     );
     Ok(())
+}
+
+/// cas-c7bf: names the stale cleanup jobs the reexec cleared.
+fn cleared_stale_jobs_suffix(receipt: &ReexecReceipt) -> String {
+    if receipt.cleared_stale_jobs.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; cleared {} stale cleanup job(s), retried at the next daemon start: {}",
+        receipt.cleared_stale_jobs.len(),
+        receipt.cleared_stale_jobs.join("; ")
+    )
 }
 
 fn reexec_binary() -> Result<PathBuf> {
@@ -394,6 +407,7 @@ mod tests {
             panes_adopted: 2,
             fallback: false,
             error: None,
+            cleared_stale_jobs: Vec::new(),
             at: chrono::Utc::now(),
         };
         let frame = encode_message(&DaemonMessage::ReexecResult { receipt }).unwrap();

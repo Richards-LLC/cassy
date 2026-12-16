@@ -134,7 +134,7 @@ pub fn pinned_provisioner_build_hash(session_name: &str) -> Option<anyhow::Resul
 /// launch. A factory daemon can outlive an atomic binary update, so its own
 /// compile-time hash is not sufficient on platforms where the executable path
 /// now resolves to the replacement binary.
-fn probe_build_hash_from_executable(executable: &Path) -> anyhow::Result<String> {
+pub fn probe_build_hash_from_executable(executable: &Path) -> anyhow::Result<String> {
     let output = Command::new(executable)
         .arg("--internal-factory-build-id")
         .output()

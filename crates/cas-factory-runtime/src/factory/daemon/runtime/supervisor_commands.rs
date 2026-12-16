@@ -1822,6 +1822,9 @@ pub mod tests {
         let panel = "\x1bc\x1b[3;1HMCP Servers\r\n\r\n>  ✓ cas\r\n\r\nKeyboard: ↑/↓ Navigate  enter Actions  esc Exit\x1b[20;1H│ ❯ │";
         let idle = "\x1bc\x1b[20;1H│ ❯ │";
         let held = |daemon: &FactoryDaemon| daemon.app.mux.get(&name).unwrap().is_composer_dirty();
+        daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[3;1H● The agy panel lists:\r\nMCP Servers\r\n  cas, violet\x1b[20;1H│ ❯ │".as_bytes()).unwrap();
+        daemon.advance_reload_menu().await;
+        assert!(!held(&daemon), "the heading as transcript text is not a panel (cas-1837)");
         daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
         daemon.advance_reload_menu().await;
         assert!(held(&daemon), "a panel no record knows of, as after a daemon reexec");

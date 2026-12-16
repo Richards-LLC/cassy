@@ -624,6 +624,32 @@ mod cases {
                 .await;
         });
         assert!(!pane.is_composer_dirty(), "standalone Esc still clears");
+
+        // cas-1837: agy turns on the kitty keyboard protocol and modifyOtherKeys,
+        // so a terminal attached over the GUI or WebSocket sends its clear keys
+        // encoded. Each one clears a draft; Shift+Up still keeps one, and an
+        // encoded Ctrl+Y (yank) can insert text into an empty composer.
+        let send = |bytes: &[u8]| {
+            rt.block_on(async {
+                let _ = pane.deliver_user_input(bytes, UserInputKind::KeyStream).await;
+            })
+        };
+        for clear in [
+            b"\x1b[27u".as_slice(),
+            b"\x1b[117;5u",
+            b"\x1b[99;5u",
+            b"\x1b[27;5;117~",
+            b"\x1b[57414u",
+        ] {
+            send(b"draft");
+            send(b"\x1b[1;2A");
+            assert!(pane.is_composer_dirty(), "Shift+Up keeps the draft");
+            send(clear);
+            assert!(!pane.is_composer_dirty(), "{clear:?} clears the draft");
+        }
+        send(b"\x1b[121;5u");
+        assert!(pane.is_composer_dirty(), "an encoded yank is a draft");
+        send(b"\x1b[117;5u");
     }
 
     /// cas-062b: a draft typed and then erased with Backspace is an empty
@@ -709,6 +735,27 @@ mod cases {
         assert!(pane.is_composer_dirty(), "an unterminated string stays protected");
         send(b"\r");
         assert!(!pane.is_composer_dirty(), "Enter submits and clears");
+
+        // cas-1837: a reply split across packets is still a reply, whether the
+        // split falls inside a CSI (DECRQM) or an OSC, and a draft keeps its length.
+        for (head, tail) in [
+            (b"\x1b[?2026;2".as_slice(), b"$y".as_slice()),
+            (b"\x1b]11;rgb:1e1e".as_slice(), b"/1e1e/2e2e\x1b\\".as_slice()),
+        ] {
+            send(head);
+            send(tail);
+            assert!(!pane.is_composer_dirty(), "{head:?} then {tail:?} typed nothing");
+            send(b"hi");
+            send(head);
+            send(tail);
+            assert!(pane.is_composer_dirty(), "the draft is still protected");
+            send(b"\x15");
+        }
+        send(b"hi");
+        send(b"\x1b]11;rgb:1e1e");
+        send(b"/1e1e/2e2e\x07");
+        send(b"\x7f\x7f");
+        assert!(!pane.is_composer_dirty(), "a split string reply did not change the draft length");
     }
 
     /// Regression (cas-ebc1 final review): the OSC 8 feed-time gate must detect

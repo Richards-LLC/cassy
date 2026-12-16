@@ -32,7 +32,7 @@ jq -s 'group_by(.name) | map({name: .[0].name, n: length,
 jq -s '[.[] | select(.hosted) | {t: .s, d: 1}, {t: .e, d: -1}] | sort_by(.t, .d)
   | reduce .[] as $x ({c: 0, m: 0}; .c += $x.d | .m = ([.m, .c] | max)) | .m' jobs.jsonl
 jq 'group_by(.createdAt[:13]) | map(length) | max' runs.json          # pushes per busiest hour
-git rev-list --first-parent --count --since="$SINCE" "origin/$MAIN"   # landed changes
+git rev-list --first-parent --count --since="${SINCE}T00:00:00Z" "origin/$MAIN"   # landed changes
 ```
 
 Record: queue vs run seconds per job; peak concurrent hosted jobs against the plan's concurrent-job limit (look it up for `gh api orgs/<org> --jq .plan.name`); jobs per run × runs per busiest hour; and CI runs of the branch workflow divided by landed changes. Done when all four numbers and the sampled run IDs are in the report.

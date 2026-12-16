@@ -65,7 +65,7 @@ gh pr list -R "$R" --state merged --search "merged:>=$SINCE" --limit 200 --json 
 gh api "repos/$R/commits/<headRefOid>/check-runs" --paginate --jq '.check_runs[] | [.name, .conclusion, .completed_at] | @tsv'
 ```
 
-For a merge pushed without a pull request, the delivered tip is the merge's second parent: `git log --first-parent --merges --since="$SINCE" --format='%H %P %cI' "origin/$MAIN"`.
+For a merge pushed without a pull request, the delivered tip is the merge's second parent: `git log --first-parent --merges --since="${SINCE}T00:00:00Z" --format='%H %P %cI' "origin/$MAIN"`.
 
 Flag every landing where a required check on the head SHA has no conclusion, is not `success`, or completed after `mergedAt`: that path lands with CI pending. Done when each landing in the window is proven or flagged with its PR number and check name.
 

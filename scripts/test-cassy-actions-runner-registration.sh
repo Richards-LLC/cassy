@@ -127,7 +127,7 @@ while (($#)); do
         *) shift ;;
     esac
 done
-printf '\xef\xbb\xbf{"agentName": "%s"}\n' "$name" >.runner
+printf '\xef\xbb\xbf{"agentName": "%s", "gitHubUrl": "%s"}\n' "$name" "$url" >.runner
 printf '%s %s %s %s %s\n' "$RUNNER_SLOT" "$name" "$labels" "$url" "${group:-none}" >>"$TEST_ROOT/configured"
 STUB
 chmod +x "$fixture/config.sh"
@@ -280,6 +280,28 @@ for case in "RUNNER_REGISTRATION=repo|must use RUNNER_REGISTRATION=org" \
     test -d "$root/runner-3" && test ! -e "$fixture/unit-calls"
 done
 printf 'PASS heavy preflight refuses repo registration and a directory as sccache before any stop or move\n'
+
+# A heavy slot already registered under its name but to the repository is
+# refused, not silently re-rendered outside the org runner group.
+cp "$root/runner-3/.runner" "$fixture/org-runner"
+printf '{"agentName": "soundwave-cas-ci-3", "gitHubUrl": "https://github.com/Richards-LLC/cassy"}\n' >"$root/runner-3/.runner"
+rm -f "$fixture/unit-calls"
+if run_installer RUNNER_SLOT=3 HEAVY_SLOTS=3 SCCACHE_SOURCE="$fixture/id" >"$fixture/repo-scoped-output" 2>&1; then
+    printf 'FAIL heavy slot 3 re-rendered a repository-scoped registration\n' >&2
+    exit 1
+fi
+grep -Fq 'not https://github.com/Richards-LLC; retire it' "$fixture/repo-scoped-output"
+test -d "$root/runner-3" && test ! -e "$fixture/unit-calls"
+cp "$fixture/org-runner" "$root/runner-3/.runner"
+# The same slot registered to the org re-renders without registering again.
+configured_before="$(cat "$fixture/configured")"
+if ! run_installer RUNNER_SLOT=3 HEAVY_SLOTS=3 SCCACHE_SOURCE="$fixture/id" >"$fixture/repo-scoped-output" 2>&1; then
+    cat "$fixture/repo-scoped-output" >&2
+    exit 1
+fi
+test "$(cat "$fixture/configured")" = "$configured_before"
+grep -Fxq 'restart cassy-actions-runner-3.service' "$fixture/unit-calls"
+printf 'PASS heavy slot refuses to re-render a repository-scoped registration and re-renders an org one\n'
 
 # Lowering the heavy count never stops or moves a heavy listener implicitly.
 rm -f "$fixture/unit-calls"

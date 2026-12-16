@@ -148,12 +148,20 @@ fi
 # light lane slot becoming heavy, or the reverse) is retired before config.sh,
 # which refuses an already-configured directory even with --replace.
 registered_name=''
+registered_url=''
 if [[ -f "$runner_dir/.runner" ]]; then
-    registered_name="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig"))["agentName"])' \
+    registration_record="$(python3 -c 'import json, sys; r = json.load(open(sys.argv[1], encoding="utf-8-sig")); print(r["agentName"] + "\t" + r.get("gitHubUrl", "").rstrip("/"))' \
         "$runner_dir/.runner")" || { echo "cannot read the registration in $runner_dir/.runner" >&2; exit 1; }
+    IFS=$'\t' read -r registered_name registered_url <<<"$registration_record"
 fi
 register=true
 [[ "$registered_name" != "$runner_name" ]] || register=false
+# Re-rendering keeps the existing registration, so a heavy slot already
+# registered to the repository would never join the org runner group.
+if ! "$light" && ! "$register" && [[ "$registered_url" != "$runner_url" ]]; then
+    echo "$runner_dir is registered as $registered_name at ${registered_url:-an unknown URL}, not $runner_url; retire it (stop $service_name, move the directory aside, delete the runner on GitHub) and rerun with an organization token" >&2
+    exit 1
+fi
 if "$register" && [[ -z "${RUNNER_TOKEN:-}" ]]; then
     echo "RUNNER_TOKEN must contain a short-lived Richards-LLC organization or repository runner registration token" >&2
     exit 1

@@ -1895,6 +1895,11 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     // cas-1837: Shift+Up and Home from the TUI scroll and move; they type nothing.
     daemon.process_input(b"\x1b[1;2A\x1b[H").await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "a navigation key is not a draft");
+    // agy's encoded Ctrl+Y yanks text into the empty composer; its encoded Ctrl+U clears it.
+    daemon.process_input(b"\x1b[121;5u").await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded yank is a draft");
+    daemon.process_input(b"\x1b[117;5u").await.unwrap();
+    assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded Ctrl+U clears it");
     typed_once(&root, &mut daemon, body).await;
     assert!(!daemon.app.operator_draft_hold, "the notice ends with the draft");
 }

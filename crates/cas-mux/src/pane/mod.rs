@@ -1937,15 +1937,19 @@ impl Pane {
     pub(crate) fn observe_raw_client_input(&self, data: &[u8]) {
         self.input_seq
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        let key = match data {
+        let encoded = match data {
             [0x1b, b'[', rest @ ..] => rest
                 .split_last()
-                .and_then(|(last, params)| keyboard_protocol_key(params, *last)),
-            _ => None,
+                .and_then(|(last, params)| keyboard_protocol_key(params, *last))
+                .is_some(),
+            _ => false,
         };
-        if matches!(data, b"\x1b" | b"\x03" | b"\x15")
-            || matches!(key, Some(0x1b | 0x03 | 0x15 | b'\r'))
-        {
+        if encoded {
+            // An encoded key is typing: a yank makes a draft, Ctrl+U clears one (cas-1837).
+            if self.observe_key_stream_composer_input(data) {
+                self.mark_turn_in_flight();
+            }
+        } else if matches!(data, b"\x1b" | b"\x03" | b"\x15") {
             self.clear_composer_dirty();
         } else if self.has_draft() {
             // A raw navigation key can move the cursor off the draft's end,

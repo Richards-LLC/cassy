@@ -371,10 +371,13 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
         let mut f = TurnFixture::new(cli);
         let startup = f.queue.enqueue_urgent_with_outcome("cas-startup", "turn-worker", "You are a worker.", None,
             None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
-        // cas-08a5: the context checkpoint's urgent row carries no origin.
+        // cas-08a5: a context checkpoint's urgent row written before cas-f030 carries no origin.
         let checkpoint_text = "Cassy measured 202838 latest-call input tokens (worker limit 200000). Checkpoint task cas-27dc now: commit your work, push unless local_merge, write the current state and next steps to /artifacts/cas-27dc/HANDOFF.md, then send mcp__cas__coordination action=message target=supervisor kind=respawn task_id=cas-27dc summary=Checkpoint message=<return-contract>. End the turn.";
         let checkpoint = f.queue.enqueue_urgent("director", "turn-worker", checkpoint_text, Some("factory-1"),
             Some("Worker context checkpoint"), Some(cas_store::NotificationPriority::High), true).unwrap();
+        let checkpoint_stamped = f.queue.enqueue_urgent_with_outcome("director", "turn-worker", checkpoint_text,
+            Some("factory-1"), Some("Worker context checkpoint"), Some(cas_store::NotificationPriority::High), true,
+            Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
         // The candidate runner's result: stamped now, unstamped on rows written before.
         let ready = |task: &str| format!("Candidate ready for {task}.\nPath: /cache/cas\nVersion: 9.99.0\nRevision: abc123\nBuilt in 90s; 95s from your request.");
         let (ready, ready_old) = (ready("cas-1234"), ready("cas-5678"));
@@ -390,6 +393,7 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
                 super::super::queue_and_events::DELIVERY_WATCHDOG_NUDGE), "daemon"),
             ("startup", format!("[cas #{startup} agent-authored 0s first]\nYou are a worker."), "daemon"),
             ("checkpoint", format!("[cas #{checkpoint} director-generated 0s first] [11:03 PM ET]\n\n{checkpoint_text}"), "daemon"),
+            ("checkpoint-stamped", format!("[cas #{checkpoint_stamped} director-generated 0s first] [11:03 PM ET]\n\n{checkpoint_text}"), "director"),
             ("candidate", format!("[cas #{candidate} director-generated 0s first] [11:03 PM ET]\n\n{ready}"), "director"),
             ("candidate-old", format!("[cas #{candidate_old} director-generated 0s first] [11:03 PM ET]\n\n{ready_old}"), "daemon"),
         ];
@@ -413,7 +417,7 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
                 "startup" => Some("cas_startup"),
                 "notification" => Some("harness_notification"),
                 "watchdog" => Some("delivery_watchdog"),
-                "checkpoint" => Some("context_checkpoint"),
+                "checkpoint" | "checkpoint-stamped" => Some("context_checkpoint"),
                 "candidate" | "candidate-old" => Some("candidate_ready"),
                 _ => None,
             };
@@ -444,7 +448,7 @@ pub fn a_replay_names_the_checkpoint_wake_of_an_unregistered_worker_cas_95f6() {
     f.append(&f.end("checkpoint", "Done.", 1));
     let mut recorded = cas_store::NewQualityEvent::new("turn|claude|native-ledger-session|checkpoint", cas_store::QualityPayload::Turn {
         supersedes: None, notice_kind: None, woken_by: cas_store::WakeChannel::Unknown,
-        no_op: true, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
+        no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
     });
     recorded.actor = Some(worker.id.clone());
     recorded.occurred_at = DateTime::parse_from_rfc3339("2026-11-02T12:00:01Z").unwrap().with_timezone(&Utc);
@@ -496,7 +500,7 @@ pub fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0
         f.append(&f.end(turn, "Done.", end));
         let mut old = NewQualityEvent::new(format!("turn|codex|native-ledger-session|{turn}"), QualityPayload::Turn {
             supersedes: None, notice_kind: None, woken_by: WakeChannel::Daemon,
-            no_op: true, actions: vec![], input_tokens: None, output_tokens: None,
+            no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None,
             minutes: None, spend: None,
         });
         old.actor = Some(agent.id.clone());
@@ -526,7 +530,7 @@ fn replay_fixture(calls: i64) -> TurnFixture {
     crate::store::open_agent_store(&f.root).unwrap().register(&f.agents[0]).unwrap();
     let mut earlier = cas_store::NewQualityEvent::new("turn|claude|native-ledger-session|earlier", cas_store::QualityPayload::Turn {
         supersedes: None, notice_kind: None, woken_by: cas_store::WakeChannel::Unknown,
-        no_op: true, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
+        no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
     });
     earlier.actor = Some(f.agents[0].id.clone());
     earlier.occurred_at = DateTime::parse_from_rfc3339("2026-11-02T11:00:00Z").unwrap().with_timezone(&Utc);
@@ -695,7 +699,7 @@ pub fn native_turn_reregistration_does_not_duplicate_usage() {
             if legacy {
                 let mut event = cas_store::NewQualityEvent::new("turn|turn-agent|native-ledger-session|first", cas_store::QualityPayload::Turn {
                     supersedes: None, notice_kind: Some("terminal_input".into()), woken_by: cas_store::WakeChannel::Terminal,
-                    no_op: true, actions: vec![], input_tokens: None, output_tokens: None, minutes: Some(1.0 / 60.0), spend: None,
+                    no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None, minutes: Some(1.0 / 60.0), spend: None,
                 });
                 event.actor = Some(f.agents[0].id.clone());
                 event.occurred_at = DateTime::parse_from_rfc3339("2026-11-02T12:00:01Z").unwrap().with_timezone(&Utc);
@@ -2676,4 +2680,151 @@ pub fn harness_prompts_never_become_operator_questions_cas_5c89() {
         crate::factory::OperatorTurnKind::Status
     );
     assert_eq!(replies[0].reply_to, None);
+}
+
+/// cas-2589: how Codex ends a turn its provider's safety filter refused, as
+/// in the Dec 15 rollouts: the provider's sentence and no reply. Spans
+/// `at` + 0..4 s, like `codex_turn_at`.
+fn refused_codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
+    let mut turn = codex_turn_at(id, "Continue the task.", "", at);
+    turn.remove(2); // the reply the provider never let the model write
+    turn[2]["payload"]["error"] = serde_json::json!({"codex_error_info":"cyber_policy",
+        "message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."});
+    turn
+}
+
+use crate::factory::daemon::runtime::queue_and_events::SupervisorWakeClass;
+
+/// The daemon gate's verdict on a queued row: `None` never types into an idle pane.
+fn wake_class(row: &cas_store::QueuedPrompt) -> Option<SupervisorWakeClass> {
+    use crate::factory::daemon::FactoryDaemon;
+    FactoryDaemon::supervisor_wake_class(&FactoryDaemon::wake_sender_from_origin(row.origin.as_ref(), None),
+        &row.target, &row.source, &row.prompt)
+}
+
+/// cas-2589: `cas ledger backfill` records the fixture's transcript before
+/// the live scan reads it, as it does for an actor whose ledger already holds
+/// a turn in the window. Returns the turns it recorded.
+fn backfill_first(f: &TurnFixture, now: DateTime<Utc>) -> usize {
+    crate::store::open_event_store(&f.root).unwrap();
+    crate::store::open_agent_store(&f.root).unwrap().register(&f.agents[0]).unwrap();
+    let mut earlier = cas_store::NewQualityEvent::new("turn|codex|native-ledger-session|earlier", cas_store::QualityPayload::Turn {
+        supersedes: None, notice_kind: None, woken_by: cas_store::WakeChannel::Unknown,
+        no_op: true, failure: None, actions: vec![], input_tokens: None, output_tokens: None, minutes: None, spend: None,
+    });
+    earlier.actor = Some(f.agents[0].id.clone());
+    earlier.occurred_at = now - chrono::Duration::minutes(10);
+    crate::quality_ledger::emit_checked(&f.root, &earlier).unwrap();
+    super::super::backfill_quality_turns(&f.root, now - chrono::Duration::hours(1)).unwrap()
+}
+
+/// cas-2589 (FLOW.md rows W1-W17): seven refused Codex turns were recorded as
+/// no-ops and nobody was told for 103 minutes. Every refused worker turn is
+/// recorded failed and wakes the supervisor once, naming the worker, the task
+/// it holds (working, blocked or preassigned) and the error. That holds when a
+/// backfill recorded the turn first, which alone alerts nobody, and when a
+/// later turn completes before the scan.
+// app-test #[test]
+pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589() {
+    use cas_types::TaskStatus;
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_SESSION", "factory-1");
+    for backfill in [false, true] {
+        for held in [Some(TaskStatus::InProgress), Some(TaskStatus::Blocked), Some(TaskStatus::Open), None] {
+            for refusals in [1i64, 2] {
+                let case = format!("backfill first: {backfill}, task: {held:?}, refusals: {refusals}");
+                let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+                let mut supervisor = Agent::new_with_role("supervisor-id".into(), "supervisor".into(), AgentRole::Supervisor);
+                supervisor.factory_session = Some("factory-1".into());
+                crate::store::open_agent_store(&f.root).unwrap().register(&supervisor).unwrap();
+                if let Some(status) = held {
+                    let mut task = cas_types::Task::new("cas-held".into(), "held".into());
+                    task.status = status;
+                    task.assignee = Some(f.agents[0].name.clone());
+                    crate::store::open_task_store_local(&f.root).unwrap().add(&task).unwrap();
+                }
+                let now = Utc::now();
+                for n in 0..refusals {
+                    f.append(&refused_codex_turn(&format!("refused-{n}"), now + chrono::Duration::seconds(5 * n)));
+                }
+                f.append(&codex_turn_at("recovered", "Continue the task.", "Done.", now + chrono::Duration::seconds(10)));
+                let wakes = |f: &TurnFixture| f.queue.peek_all(20).unwrap().into_iter()
+                    .filter(|row| row.target == "supervisor").collect::<Vec<_>>();
+                if backfill {
+                    assert_eq!(backfill_first(&f, now), refusals as usize + 1, "{case}");
+                    assert!(wakes(&f).is_empty(), "{case}: a backfill alone alerts nobody");
+                }
+                f.scan();
+                f.scan();
+                let refused: Vec<_> = f.rows().into_iter().filter(|turn| turn["failure"] == "provider_policy").collect();
+                assert_eq!(refused.len(), refusals as usize, "{case}");
+                assert!(refused.iter().all(|turn| turn["no_op"] == false), "{case}: {refused:?}");
+                let wakes = wakes(&f);
+                assert_eq!(wakes.len(), refusals as usize, "{case}: {wakes:?}");
+                for wake in &wakes {
+                    for named in ["turn-worker", "flagged for possible cybersecurity risk"] {
+                        assert!(wake.prompt.contains(named), "{case}: {named}: {}", wake.prompt);
+                    }
+                    assert_eq!(wake.prompt.contains("cas-held"), held.is_some(), "{case}: {}", wake.prompt);
+                    assert!(crate::prompt_revalidation::parse_blocker_envelope(&wake.prompt).is_some(), "{case}: {}", wake.prompt);
+                    assert_eq!(wake_class(wake), Some(SupervisorWakeClass::Blocker), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// cas-2589 (FLOW.md rows S1-S7): the refused supervisor's turns were never
+/// retried and the operator was not told. One retry, through a notice that
+/// wakes the pane, and one operator page; a refused retry asks the operator
+/// to switch harness, and further refusals in the run add nothing. Both
+/// refusals may reach the scanner in one read, and a backfill may have
+/// recorded them first, which alone retries and pages nothing. The pane
+/// re-registered under a new agent id, read by a new scanner, is not
+/// retried or paged again.
+// app-test #[test]
+pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for backfill in [false, true] {
+        let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+        let account = f.temp.path().join("account").to_string_lossy().into_owned();
+        let supervisor = &mut f.agents[0];
+        supervisor.role = AgentRole::Supervisor;
+        supervisor.metadata.insert("supervisor_cli".into(), "codex".into());
+        supervisor.metadata.insert("supervisor_account_dir".into(), account);
+        let name = supervisor.name.clone();
+        let queued = |f: &TurnFixture| {
+            let rows = f.queue.peek_all(50).unwrap();
+            let retries: Vec<_> = rows.iter().filter(|row| row.target == name).collect();
+            assert!(retries.iter().all(|row| row.prompt.contains(super::super::provider_refusal::RETRY_KIND)
+                && wake_class(row) == Some(SupervisorWakeClass::Blocker)), "{retries:?}");
+            let pages = rows.iter().filter(|row| row.target == "operator")
+                .map(|row| row.summary.clone().unwrap_or_default()).collect::<Vec<_>>();
+            (retries.len(), pages)
+        };
+        let now = Utc::now();
+        f.append(&refused_codex_turn("refused", now));
+        f.append(&refused_codex_turn("retry-refused", now + chrono::Duration::seconds(5)));
+        if backfill {
+            assert_eq!(backfill_first(&f, now), 2);
+            assert_eq!(queued(&f), (0, Vec::new()), "a backfill alone retries and pages nothing");
+        }
+        f.scan();
+        let (retries, pages) = queued(&f);
+        assert_eq!((retries, pages.len()), (1, 2), "backfill first: {backfill}; one retry, the refused retry is not retried: {pages:?}");
+        assert!(pages[0].contains("refused by the model provider"), "{pages:?}");
+        assert!(pages[1].starts_with("Switch supervisor"), "{pages:?}");
+
+        f.append(&refused_codex_turn("still-refused", now + chrono::Duration::seconds(10)));
+        f.scan();
+        assert_eq!(queued(&f).0, 1, "backfill first: {backfill}");
+        assert_eq!(queued(&f).1.len(), 2, "backfill first: {backfill}: one switch page per run of refusals");
+        assert_eq!(f.rows().iter().filter(|turn| turn["failure"] == "provider_policy").count(), 3, "backfill first: {backfill}");
+
+        f.agents[0].id = "turn-agent-reregistered".into();
+        f.state = MirrorScanState::default();
+        f.scan();
+        let (retries, pages) = queued(&f);
+        assert_eq!((retries, pages.len()), (1, 2), "backfill first: {backfill}: a re-registered pane is alerted again: {pages:?}");
+    }
 }

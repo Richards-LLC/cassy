@@ -216,8 +216,9 @@ pub fn execute(args: &StatusLineArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
     };
 
     // cas-27e3: supervisor auto-clear needs the real window to clear at 80%,
-    // before Claude compacts; only this input reports it.
-    if std::env::var("CAS_AGENT_ROLE").ok().as_deref() == Some("supervisor")
+    // before Claude compacts; only this input reports it. cas-f030: a worker's
+    // context checkpoint is a percent of the same window.
+    if matches!(std::env::var("CAS_AGENT_ROLE").ok().as_deref(), Some("supervisor" | "worker"))
         && let Some(info) = &session_info
         && let (Some(session), Some(window)) = (&info.session_id, info.context_window_size)
     {

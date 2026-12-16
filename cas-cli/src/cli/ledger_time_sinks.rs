@@ -1200,25 +1200,28 @@ mod tests {
                          duration: f64,
                          no_op: bool,
                          supersedes: Option<String>| {
+            // cas-2589: a turn the provider refused never ran.
+            let failure = key.ends_with("-refused").then_some(cas_store::TurnFailure::ProviderPolicy);
             let mut event = NewQualityEvent::new(
                 key,
                 QualityPayload::Turn {
                     woken_by: WakeChannel::Unknown,
                     notice_kind: Some(
                         match key {
-                            "reminder-wake" => "reminder_fired",
-                            "lead-action" => "peer_message",
+                            "reminder-wake" | "reminder-refused" => "reminder_fired",
+                            "lead-action" | "peer-refused" => "peer_message",
                             _ => "task_lifecycle",
                         }
                         .into(),
                     ),
                     supersedes,
-                    actions: if no_op {
+                    actions: if no_op || failure.is_some() {
                         vec![]
                     } else {
                         vec![cas_store::TurnAction::Answer]
                     },
                     no_op,
+                    failure,
                     input_tokens: Some(6000),
                     output_tokens: Some(60),
                     minutes: Some(duration),
@@ -1289,6 +1292,11 @@ mod tests {
             false,
             None,
         );
+        // Refused turns answer the lead's reminder and first peer message as
+        // failed; the later acted turn answers the second admission only.
+        for key in ["reminder-refused", "peer-refused"] {
+            emit_turn(key, &lead.id, None, at + Duration::minutes(5), 0.1, false, None);
+        }
         emit_turn("outside", &lead.id, None, window.1, 1.0, true, None);
         let mut verdict = cas_types::Verification::new("ver-time".into(), task.id.clone());
         verdict.status = cas_types::VerificationStatus::Approved;
@@ -1343,10 +1351,13 @@ mod tests {
             Some(&task.id),
             refusal.created_at + Duration::minutes(20),
         );
-        let message=serde_json::from_value(json!({"id":"peer-1","project_id":"project","recipient_agent_id":lead.id,
-            "sender_agent_id":"remote","sender_name":"peer","sender_label":"other-machine","body":"fixture","created_at":at.to_rfc3339()})).unwrap();
-        crate::efficiency_facts::peer_admitted(&root, &message, at + Duration::minutes(4));
-        crate::efficiency_facts::peer_admitted(&root, &message, at + Duration::minutes(9));
+        // peer-1 is admitted twice and counts once. peer-2 is the second
+        // admission, which the lead's acted turn answers (cas-2589).
+        for (id, admitted) in [("peer-1", 4), ("peer-1", 9), ("peer-2", 9)] {
+            let message=serde_json::from_value(json!({"id":id,"project_id":"project","recipient_agent_id":lead.id,
+                "sender_agent_id":"remote","sender_name":"peer","sender_label":"other-machine","body":"fixture","created_at":at.to_rfc3339()})).unwrap();
+            crate::efficiency_facts::peer_admitted(&root, &message, at + Duration::minutes(admitted));
+        }
         crate::efficiency_facts::issue_closed(&root, "org/repo#42", at + Duration::minutes(2));
         crate::efficiency_facts::issue_closed(&root, "org/repo#43", window.1);
         let mut fixed = Task::new("cas-shipped".into(), "Shipped bug".into());
@@ -1588,10 +1599,10 @@ mod tests {
             s["worker_minutes"]["fleet"],
             s["worker_minutes"]["by_worker"][&worker.id]
         );
-        assert_eq!(s["supervisor"]["turns"], 2);
-        assert_eq!(s["supervisor"]["no_op_rate"], 0.5);
+        assert_eq!(s["supervisor"]["turns"], 4);
+        assert_eq!(s["supervisor"]["no_op_rate"], 0.25);
         assert_eq!(s["supervisor"]["by_wake_reason"]["task_lifecycle"], 1);
-        assert_eq!(s["supervisor"]["by_wake_reason"]["peer_message"], 1);
+        assert_eq!(s["supervisor"]["by_wake_reason"]["peer_message"], 2);
         assert_eq!(s["reviews"]["rounds_by_task"][&task.id], 1);
         assert_eq!(s["reviews"]["minutes"]["total"], 5.0);
         assert_eq!(
@@ -1605,11 +1616,11 @@ mod tests {
         assert_eq!(s["refusal_recovery_by_code"]["G-61"]["recovered"], 1);
         assert_eq!(
             s["peer_latency"]["cloud_created_to_admitted_minutes"]["total"],
-            4.0
+            13.0
         );
         assert_eq!(
             s["peer_latency"]["cloud_created_to_admitted_minutes"]["samples"],
-            1
+            2
         );
         assert_eq!(s["tokens_per_shipped_fix"]["shipped_fixes"], 2);
         assert_eq!(s["tokens_per_shipped_fix"]["input_per_fix"], 6000.0);
@@ -1730,7 +1741,8 @@ mod tests {
         let sum: f64 = states.as_object().unwrap().iter().filter(|(k, _)| *k != "observed_alive").map(|(_, v)| v.as_f64().unwrap()).sum();
         near(&states["observed_alive"], sum);
         assert_eq!(s["reminders"]["by_recipient_role"]["worker"]["acted"], 1);
-        assert_eq!(s["reminders"]["by_recipient_role"]["supervisor"]["no_turn"], 1);
+        let lead_reminders = &s["reminders"]["by_recipient_role"]["supervisor"];
+        assert_eq!((&lead_reminders["failed"], &lead_reminders["acted"], &lead_reminders["no_turn"]), (&json!(1), &json!(0), &json!(0)));
         assert_eq!(s["ci_load"]["jobs"], 4);
         assert_eq!(s["ci_load"]["rerun_attempts"], 1);
         assert_eq!(s["ci_load"]["rerun_jobs"], 1);
@@ -1747,8 +1759,8 @@ mod tests {
         assert_eq!(s["review_deliveries"]["findings"]["judged_theoretical"], 1);
         assert_eq!(s["review_deliveries"]["findings"]["by_reach"]["secondary"], 1);
         assert_eq!(s["review_deliveries"]["findings"]["by_delivery_task"][&task.id], 1);
-        assert_eq!(s["peer_action"]["acted"], 1);
-        near(&s["peer_action"]["admitted_to_action_minutes"]["total"], 16.0);
+        assert_eq!((&s["peer_action"]["acted"], &s["peer_action"]["failed"], &s["peer_action"]["no_turn"]), (&json!(1), &json!(1), &json!(0)));
+        near(&s["peer_action"]["admitted_to_action_minutes"]["total"], 11.0);
         near(&s["peer_action"]["created_to_action_minutes"]["total"], 20.0);
         assert_eq!(s["peer_action"]["capped_capacity"]["samples_with_free_peer_slots"], 1);
         assert_eq!(s["peer_action"]["capped_capacity"]["peer_observations_without_sample"], 1);
@@ -1769,6 +1781,6 @@ mod tests {
         assert!(missing["worker_states"]["unknown"].is_string());
         assert!(missing["phase_boundaries"]["unavailable_sources"]["queue_enter"].is_string());
         assert!(missing["phase_boundaries"]["unavailable_sources"]["first_commit"].is_string());
-        assert_eq!(missing["supervisor"]["turns"], 2);
+        assert_eq!(missing["supervisor"]["turns"], 4);
     }
 }

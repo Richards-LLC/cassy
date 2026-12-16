@@ -2197,7 +2197,7 @@ mod tests {
         ] {
             let mut event = NewQualityEvent::new(key, QualityPayload::Turn { supersedes: None, notice_kind: None,
                 woken_by: channel, actions: if no_op { vec![] } else { vec![cas_store::TurnAction::TaskMutation] },
-                no_op, input_tokens: usage, output_tokens: usage.map(|_| 5), minutes: usage.map(|_| 0.5), spend: None,
+                no_op, failure: None, input_tokens: usage, output_tokens: usage.map(|_| 5), minutes: usage.map(|_| 0.5), spend: None,
             });
             event.occurred_at = occurred_at;
             event.actor = Some("sup-a".into());
@@ -2406,7 +2406,7 @@ mod tests {
             link: None,
             payload: QualityPayload::Turn {
                 woken_by: cas_store::WakeChannel::Worker, notice_kind: notice.map(str::to_owned), supersedes: None,
-                actions: vec![], no_op: true, input_tokens: Some(input), output_tokens: Some(10), minutes: Some(1.0), spend,
+                actions: vec![], no_op: true, failure: None, input_tokens: Some(input), output_tokens: Some(10), minutes: Some(1.0), spend,
             },
             local_note: None,
             from_cloud: false,

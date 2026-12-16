@@ -89,6 +89,7 @@ mod surfaced_artifact_store;
 mod task_store;
 pub mod trace_archive;
 pub mod tracing;
+mod verification_hold;
 mod verification_store;
 mod version_store;
 mod worktree_store;
@@ -203,7 +204,7 @@ pub use qa_pass_store::{
 pub use quality_event_store::{
     CheckOutcome, CheckStage, FeedbackSource, FeedbackVerdict, InterventionKind, NewQualityEvent,
     QUALITY_EVENT_BATCH_LIMIT, QUALITY_EVENT_SCHEMA_STATEMENTS, QualityEvent, QualityEventWire,
-    EstimateReference, ReviewEvidence, TurnSpend, is_slug, QualityPayload, WakeChannel, TurnAction, QUALITY_EVENT_TURN_UPGRADE_STATEMENTS, QUALITY_EVENT_FRICTION_UPGRADE_STATEMENTS, QUALITY_EVENT_ESTIMATE_UPGRADE_STATEMENTS, FrictionSource, ensure_quality_event_schema, import_quality_events,
+    EstimateReference, ReviewEvidence, TurnSpend, is_slug, QualityPayload, WakeChannel, TurnAction, TurnFailure, QUALITY_EVENT_TURN_UPGRADE_STATEMENTS, QUALITY_EVENT_FRICTION_UPGRADE_STATEMENTS, QUALITY_EVENT_ESTIMATE_UPGRADE_STATEMENTS, FrictionSource, ensure_quality_event_schema, import_quality_events,
     normalize_release_version, quality_event_by_id, quality_events_after, quality_events_between, quality_report_history,
     quality_open_estimates, quality_check_samples, quality_check_samples_since, quality_checks_between, quality_events_for_task, quality_interventions_since, quality_release_events,
     record_quality_event, quality_event_recorded, sanitize_quality_link, sanitize_quality_title,
@@ -298,6 +299,9 @@ pub use verification_store::{
     resolve_verification_dispatch_for_add_with_conn, resolve_verification_dispatch_with_conn,
     retry_verification_dispatch_after_error_with_conn, recover_errored_verification_dispatch_with_conn,
     save_verification_issues_with_conn, timeout_verification_dispatch, update_system_verification,
+};
+pub use verification_hold::{
+    ReviewPrerequisite, end_held_verification_dispatch_with_conn, record_review_prerequisite_with_conn, review_prerequisite,
 };
 
 // Worktree store for git worktree tracking

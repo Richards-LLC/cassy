@@ -234,6 +234,112 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     normalized
 }
 
+const OWED_EPIC_EVIDENCE: &str = "Review incomplete: epic QA evidence is owed";
+const DECLARED_STOP: &str = "QA evidence required";
+
+/// An epic's QA prerequisite at one head: the batch receipts that cover every
+/// child demo and attest the epic's own published LEDGER.md, intact here.
+pub(crate) struct EpicPrerequisite {
+    demos: Vec<String>,
+    covering: Vec<String>,
+    peer_copy_missing: bool,
+}
+
+impl EpicPrerequisite {
+    pub(crate) fn at_start(&self) -> cas_store::ReviewPrerequisite {
+        match self.covering.first() {
+            Some(receipt_id) => cas_store::ReviewPrerequisite::Covered { receipt_id: receipt_id.clone() },
+            None => cas_store::ReviewPrerequisite::Owed,
+        }
+    }
+}
+
+/// `None` when the task is not an epic with child demos.
+pub(crate) fn epic_prerequisite(
+    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task, head: &str,
+) -> Result<Option<EpicPrerequisite>, String> {
+    if task.task_type != cas_types::TaskType::Epic {
+        return Ok(None);
+    }
+    let demos: Vec<String> = tasks.get_subtasks(&task.id).map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|child| child.status != TaskStatus::Cancelled && !child.demo_statement.trim().is_empty())
+        .map(|child| child.id)
+        .collect();
+    if demos.is_empty() {
+        return Ok(None);
+    }
+    let receipts = match crate::cloud::resolve_canonical_id(root) {
+        Some(project) => cas_store::list_qa_batch_receipts(root, &project).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    // The writer stores the path it validated: the publisher's LEDGER.md or
+    // this receiver's fetched `<artifact-id>-LEDGER.md` copy.
+    let own_ledger = |receipt: &cas_store::QaBatchReceipt| {
+        let path = std::path::Path::new(&receipt.ledger_path);
+        path.parent().and_then(|dir| dir.file_name()).is_some_and(|dir| dir == task.id.as_str())
+            && path.file_name().is_some_and(|name| name == "LEDGER.md"
+                || name.to_str() == Some(format!("{}-LEDGER.md", receipt.ledger_artifact_id).as_str()))
+    };
+    let mut peer_copy_missing = false;
+    let covering = receipts.into_iter()
+        .filter(|receipt| receipt.schema_version == cas_store::QA_BATCH_RECEIPT_SCHEMA
+            && receipt.staging_sha.eq_ignore_ascii_case(head)
+            && demos.iter().all(|id| receipt.task_heads.contains_key(id))
+            && own_ledger(receipt))
+        .filter(|receipt| match crate::qa_batch::receipt_ledger(root, receipt) {
+            crate::qa_batch::ReceiptLedger::Intact { artifact, .. } => artifact.task_id == task.id && artifact.name == "LEDGER.md",
+            crate::qa_batch::ReceiptLedger::Unavailable => {
+                peer_copy_missing = true;
+                false
+            }
+            crate::qa_batch::ReceiptLedger::Invalid => false,
+        })
+        .map(|receipt| receipt.id)
+        .collect();
+    Ok(Some(EpicPrerequisite { demos, covering, peer_copy_missing }))
+}
+
+/// A policy-approved epic rejection is a completed review only when the
+/// receipt that covered the prerequisite as its dispatch was minted still
+/// covers it, and the verifier did not report stopping there. The outcome
+/// recorded at mint stands for this attempt even if child demos change since.
+fn held_epic_review(
+    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task,
+    dispatch: &cas_types::VerificationDispatch, declared_stop: bool,
+) -> Result<Option<String>, String> {
+    let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str())
+        .filter(|_| task.task_type == cas_types::TaskType::Epic)
+    else {
+        return Ok(None);
+    };
+    let started = cas_store::review_prerequisite(root, &dispatch.id).map_err(|e| e.to_string())?;
+    let now = epic_prerequisite(root, tasks, task, head)?;
+    let started_covered = match (&started, &now) {
+        (None, None) => return Ok(None),
+        (Some(cas_store::ReviewPrerequisite::Covered { receipt_id }), Some(now)) => now.covering.contains(receipt_id),
+        (Some(cas_store::ReviewPrerequisite::Covered { .. }), None) => true,
+        _ => false,
+    };
+    let reason = if !started_covered {
+        "this review did not start from it"
+    } else if declared_stop {
+        "the verifier reported stopping at it"
+    } else {
+        return Ok(None);
+    };
+    let fresh = match &now {
+        Some(now) => format!(
+            "A fresh review must start from one batch receipt at {head} covering {} that attests this epic's own unchanged {}/LEDGER.md.{}",
+            now.demos.join(", "),
+            task.id,
+            if now.peer_copy_missing { " A covering peer receipt's ledger is not on this machine yet; sync it before the fresh review." } else { "" },
+        ),
+        None => "No child demo requires it now; a fresh review evaluates the current children.".to_string(),
+    };
+    Ok(Some(format!("{OWED_EPIC_EVIDENCE}: {reason}. {fresh}")))
+}
+
 pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Result<Verification, String> {
     let mut issues: Vec<VerificationIssue> = if let Some(issues_json) = &req.issues {
         parse_verification_issues(issues_json)?
@@ -378,6 +484,9 @@ impl CasCore {
         // inspecting one-time authority, or applying expiry transitions.
         // This makes malformed issues failure-atomic even when the named
         // capability or dispatch is expired.
+        // The stop declaration is read from the verifier's own words, because
+        // sanitizing can replace or redact the line that declares it.
+        let declared_stop = req.summary.lines().any(|line| line.trim_start().starts_with(DECLARED_STOP));
         let submitted_summary = {
             let mut content = Verification::new(String::new(), req.task_id.clone());
             content.summary = req.summary.clone();
@@ -843,6 +952,18 @@ impl CasCore {
             ).map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))? {
                 return Ok(Self::success(receipt));
             }
+            if cas_store::get_verification_for_dispatch(&self.cas_root, &requested_dispatch_id)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+                .is_some_and(|prior| prior.status == VerificationStatus::Error && prior.summary.starts_with(OWED_EPIC_EVIDENCE))
+            {
+                let ended = cas_store::get_verification_dispatch(&self.cas_root, &requested_dispatch_id)
+                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+                // gate[G-183 verification]: Replay of an epic review held at owed QA evidence
+                return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-183", format!(
+                    "Supervisor-direct verification refused: dispatch {requested_dispatch_id} stopped at owed epic QA evidence and ended; its review cannot be replayed. Start a fresh review: {}",
+                    super::premerge_verification::automatic::retry_call(&self.cas_root, &ended),
+                ))));
+            }
             requested_dispatch_id = cas_store::resolve_verification_dispatch_for_add(
                 &self.cas_root, &requested_dispatch_id,
             ).map_err(|_| Self::error(ErrorCode::INVALID_PARAMS,
@@ -934,6 +1055,24 @@ impl CasCore {
                 }
             }
         }
+
+        let evidence_hold = if status == VerificationStatus::Approved
+            && VerificationStatus::from_storage(&req.status, None) == VerificationStatus::Rejected
+        {
+            held_epic_review(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch, declared_stop)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
+        } else {
+            None
+        };
+        let (status, authored_content) = match evidence_hold.as_deref() {
+            Some(owed) => {
+                let mut held = authored_content;
+                held.summary = format!("{owed}\n{submitted_summary}");
+                held.sanitize_verifier_authored_content();
+                (VerificationStatus::Error, held)
+            }
+            None => (status, authored_content),
+        };
 
         let id = verification_store.generate_id().map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
@@ -1298,7 +1437,12 @@ impl CasCore {
             // A question transfers the decision to the supervisor. The child
             // authority is spent, but the dispatch, delivery and pending task
             // remain unchanged until the supervisor records the answer/verdict.
-            if verification.status == VerificationStatus::Error {
+            if verification.status == VerificationStatus::Error && evidence_hold.is_some() && is_current_dispatch {
+                cas_store::end_held_verification_dispatch_with_conn(
+                    &tx, &dispatch.id, &caller_id, verification.capability_id.as_deref(), supervisor_direct,
+                ).map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
+                task_row_changed = true;
+            } else if verification.status == VerificationStatus::Error {
                 cas_store::retry_verification_dispatch_after_error_with_conn(
                     &tx, &dispatch.id, &caller_id, verification.capability_id.as_deref(), supervisor_direct,
                 ).map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
@@ -1454,6 +1598,9 @@ impl CasCore {
             crate::tools::core::task::repeat_review::settle(&self.cas_root, &task.id)
         } else { Ok(None) };
         let repeat_review_held = !matches!(&repeat_hold, Ok(None));
+        let evidence_retry = evidence_hold.as_deref().map(|owed| format!(
+            "{owed} Dispatch {requested_dispatch_id} ended at this head; start the fresh review when it is ready: retry {}.",
+            super::premerge_verification::automatic::retry_call(&self.cas_root, &proof_dispatch)));
         let close_retry = if let Err(error) = &repeat_hold {
             format!("\nVerdict recorded; repeat-review action incomplete: {error}. Repair remains held; retry this exact verdict.")
         } else if let Ok(Some(hold)) = repeat_hold {
@@ -1463,6 +1610,8 @@ impl CasCore {
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
             self.emit_premerge_review_handoff(&task, &current)?;
             "\nSupervisor answer recorded; verifier continuation scheduled on the same dispatch.".to_string()
+        } else if let Some(retry) = &evidence_retry {
+            format!("\n{retry}")
         } else if verification.status == VerificationStatus::Error {
             format!("\nReview infrastructure failed; dispatch {} remains pending. Retry the original review request, or its supervisor can record a verdict on this exact dispatch.", requested_dispatch_id)
         } else if candidate.is_some() {
@@ -1548,11 +1697,11 @@ impl CasCore {
             &verification,
             &next,
         ));
-        if repeat_review_held {
-            result.structured_content = Some(serde_json::json!({
-                "repeat_review_held": true,
-            }));
-        }
+        result.structured_content = if repeat_review_held {
+            Some(serde_json::json!({"repeat_review_held": true}))
+        } else {
+            evidence_retry.map(|retry| serde_json::json!({"evidence_hold": retry}))
+        };
         Ok(result)
     }
 

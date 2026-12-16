@@ -410,16 +410,30 @@ fn command_prompt(text: &str, native_idle: bool) -> bool {
     let lower = text.to_lowercase();
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
     let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
+    let lines: Vec<&str> = text.lines().collect();
     (native_idle || !turn_running(text)) && !lower.contains("select model")
         && !lower.contains("select a model") && !lower.contains("select effort")
         && !compacting && !lower.contains("esc to cancel")
-        && text.lines().rev().take(12).any(|line| {
-            let line = line.trim();
+        && (lines.len().saturating_sub(12)..lines.len()).any(|at| {
+            let line = lines[at].trim();
             // Grok draws its prompt inside a box.
             matches!(line, "❯" | "›" | ">") || line.starts_with("❯ Try \"")
-                || line == "› Ask Codex to do anything"
+                || codex_placeholder(line, lines.get(at + 1).copied())
                 || line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()) == "❯"
         })
+}
+
+/// Codex's empty composer. A pane narrower than its placeholder cuts it short: 22 columns
+/// show `› Ask Codex to do any` (codex-cli 0.177.3, cas-47995). A wrapped draft that starts
+/// the same way continues on an indented line with words the placeholder does not have.
+fn codex_placeholder(line: &str, next: Option<&str>) -> bool {
+    const PLACEHOLDER: &str = "Ask Codex to do anything";
+    let Some(shown) = line.strip_prefix("› ") else { return false };
+    let more = next.filter(|next| next.starts_with("  ") && !next.trim().is_empty()).map(str::trim);
+    shown == PLACEHOLDER || (shown.len() >= "Ask Codex".len() && match more {
+        None => PLACEHOLDER.starts_with(shown),
+        Some(more) => PLACEHOLDER == format!("{shown} {more}"),
+    })
 }
 
 /// `output` is what the pane emitted since the command was typed. A repeat command can leave the

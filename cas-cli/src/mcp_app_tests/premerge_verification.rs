@@ -1842,13 +1842,21 @@ fn approved_default_branch_delivery_asks_the_crown_holder_cas_fc18() {
     assert_eq!(approval_receipt(&root, "approved", &dispatch), None);
 }
 
+const CLOUD_PROJECT: &str = "[project]\ncanonical_id='fixture'\n";
+
 fn crown_held_elsewhere(root: &Path) {
     use crate::cloud::crown::{Supervisor, test_cloud};
     let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
-    std::fs::write(root.join("config.toml"), format!("{config}[project]\ncanonical_id='fixture'\n")).unwrap();
+    std::fs::write(root.join("config.toml"), format!("{config}{CLOUD_PROJECT}")).unwrap();
     crate::cloud::CloudConfig { endpoint: "http://127.0.0.1:9".into(), token: Some("token".into()), ..Default::default() }
         .save_to_cas_dir(root).unwrap();
     test_cloud::occupy(root, Supervisor { agent_id: "holder".into(), name: "soundwave".into(), machine: "soundwave".into() });
+}
+
+fn unlink_cloud(root: &Path) {
+    let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+    std::fs::write(root.join("config.toml"), config.replace(CLOUD_PROJECT, "")).unwrap();
+    std::fs::remove_file(root.join("cloud.json")).unwrap();
 }
 
 fn merge_asks(root: &Path) -> Vec<String> {
@@ -1951,7 +1959,7 @@ fn crown_handoff_replay_asks_once_and_a_later_local_merge_credits_its_executor_c
         };
         runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert_eq!(merge_asks(&root).len(), 1, "respawn={respawn:?}");
-        std::fs::remove_file(root.join("cloud.json")).unwrap();
+        unlink_cloud(&root);
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert!(landed(dir.path(), &source, "main"), "respawn={respawn:?}: {detail}");
         let receipt = |step| approval_receipt(&root, step, &dispatch).unwrap_or_default();

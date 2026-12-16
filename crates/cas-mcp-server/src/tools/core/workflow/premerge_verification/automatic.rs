@@ -1260,8 +1260,11 @@ fn review(
     }
     let recorded = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id)
         .map_err(|e| e.to_string())?.ok_or("recorded verifier verdict missing")?;
+    let evidence_hold = verdict.structured_content.as_ref().and_then(|data| data["evidence_hold"].as_str());
     let held = (recorded.status != VerificationStatus::Approved).then(|| if refused {
         format!("Automatic verifier recorded an infrastructure ERROR, not a code verdict: {}. {}", recorded.summary, direct_verdict(dispatch))
+    } else if let Some(retry) = evidence_hold {
+        format!("Automatic verifier stopped at owed epic QA evidence: {retry}")
     } else {
         format!("Automatic verifier recorded {}: {}. Findings: {}. The close stays held; answer or resolve this exact verdict on dispatch {}.",
             recorded.status, recorded.summary, serde_json::to_string(&recorded.issues).unwrap_or_default(), dispatch.id)

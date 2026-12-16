@@ -25,6 +25,11 @@ pub struct MetadataUnavailable {
     pub reason: &'static str,
 }
 
+/// Records that name one artifact id disagree about what it is.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct IdentityConflict(pub String);
+
 /// Local records and synced references cannot establish an exhaustive Cloud
 /// inventory. Keep that boundary explicit even when this receiver knows none.
 #[derive(serde::Serialize)]
@@ -160,14 +165,14 @@ pub fn lookup_metadata_with_policy(
         if let (Some(reference), Some(local)) = (&found, &local) {
             anyhow::ensure!(
                 same_artifact(reference, local),
-                "artifact ledger conflicts with proof reference"
+                IdentityConflict("artifact ledger conflicts with proof reference".into())
             );
         }
         found = found.or(local);
         if let Some(artifact) = &found {
             anyhow::ensure!(
                 artifact.task_id == task_id,
-                "artifact belongs to another task"
+                IdentityConflict("artifact belongs to another task".into())
             );
         }
     } else {
@@ -436,7 +441,7 @@ fn fetch(
         super::require_available(existing)?;
         anyhow::ensure!(
             same_artifact(existing, &artifact),
-            "artifact ledger conflicts with proof reference"
+            IdentityConflict("artifact ledger conflicts with proof reference".into())
         );
     }
     let cloud_id = artifact
@@ -464,7 +469,7 @@ fn fetch(
     };
     anyhow::ensure!(
         view.artifact_id == cloud_id,
-        "Cloud returned another artifact id"
+        IdentityConflict("Cloud returned another artifact id".into())
     );
     let signed = SignedView {
         artifact: artifact.clone(),
@@ -531,7 +536,7 @@ pub fn fetch_task(
                 if let Some(proof) = from_notes(&scoped.notes, id, task_id)? {
                     anyhow::ensure!(
                         selected.is_none(),
-                        "conflicting proof artifact references for {id} across visible Cloud scopes"
+                        IdentityConflict(format!("conflicting proof artifact references for {id} across visible Cloud scopes"))
                     );
                     // Retain the authenticated owner scope with the proof until
                     // every scope has been checked for conflicting matches.

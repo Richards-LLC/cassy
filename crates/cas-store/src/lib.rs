@@ -89,6 +89,7 @@ mod surfaced_artifact_store;
 mod task_store;
 pub mod trace_archive;
 pub mod tracing;
+mod verification_hold;
 mod verification_store;
 mod version_store;
 mod worktree_store;
@@ -298,6 +299,9 @@ pub use verification_store::{
     resolve_verification_dispatch_for_add_with_conn, resolve_verification_dispatch_with_conn,
     retry_verification_dispatch_after_error_with_conn, recover_errored_verification_dispatch_with_conn,
     save_verification_issues_with_conn, timeout_verification_dispatch, update_system_verification,
+};
+pub use verification_hold::{
+    ReviewPrerequisite, end_held_verification_dispatch_with_conn, record_review_prerequisite_with_conn, review_prerequisite,
 };
 
 // Worktree store for git worktree tracking

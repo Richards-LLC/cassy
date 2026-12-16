@@ -65,7 +65,7 @@ pub use opencode::{
     valid_opencode_session_id,
 };
 pub use pane::TerminalSnapshot;
-pub use pane::{Pane, PaneBackend, PaneId, PaneKind, UserInputKind};
+pub use pane::{Pane, PaneBackend, PaneId, PaneKind, PayloadWrite, UserInputKind};
 pub use pty::{
     ContractRole, agy_supervisor_contract, agy_worker_contract, claude_supervisor_contract,
     claude_worker_contract, rendered_contract_surface,

@@ -161,8 +161,8 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
 
 /// cas-2f10: Dec 16 the crown holder filled 8/8 workers while its own peer on
 /// prowl sat at 0 workers for 149 minutes, and nothing told it. It hears once
-/// per idle episode, only while staffable work waits, and default status keeps
-/// the split hint however many stale peers follow it.
+/// per idle episode, only while work this project can staff waits, and default
+/// status keeps the split hint however many stale peers follow it.
 #[tokio::test(flavor = "multi_thread")]
 async fn crown_holder_hears_once_per_idle_peer_episode_cas_2f10() {
     use rmcp::handler::server::wrapper::Parameters;
@@ -217,11 +217,27 @@ async fn crown_holder_hears_once_per_idle_peer_episode_cas_2f10() {
             .into_iter().map(|notice| notice.payload).filter(|payload| payload.contains("peer_capacity_idle")).collect()
     };
 
-    // The only ready task is already on main: it waits on nobody, so no notice is spent.
+    // Ready work no worker here can start spends no notice: already on main,
+    // another project's, held on a blocker, or under a backlog epic.
     let tasks = crate::store::open_task_store(&root).unwrap();
     let mut delivered = tasks.get("cas-retry").unwrap();
     delivered.deliverables.commit_hash = Some(git(&["rev-parse", "HEAD"]));
     tasks.update(&delivered).unwrap();
+    let add = |id: &str, edit: &dyn Fn(&mut cas_types::Task)| {
+        let mut task = cas_types::Task::new(id.into(), id.into());
+        edit(&mut task);
+        tasks.add(&task).unwrap();
+    };
+    add("cas-foreign", &|task| task.origin_project = Some("github.com/acme/other".into()));
+    add("cas-held", &|task| task.notes = "[2026-12-16 09:00] 🚫 BLOCKER Needs the operator's call".into());
+    add("cas-backlog", &|task| {
+        task.task_type = cas_types::TaskType::Epic;
+        task.labels = vec!["backlog".into()];
+    });
+    add("cas-parked", &|_| {});
+    tasks.add_dependency(&cas_types::Dependency::new(
+        "cas-parked".into(), "cas-backlog".into(), cas_types::DependencyType::ParentChild,
+    )).unwrap();
     notify(root.clone()).await.unwrap();
     assert_eq!(notices(&root), Vec::<String>::new());
 

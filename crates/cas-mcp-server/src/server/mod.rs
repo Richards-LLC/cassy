@@ -196,7 +196,9 @@ impl CasCore {
         let sibling = row.pid.is_some_and(|pid| pid != std::process::id())
             && row.ppid == Some(crate::agent_id::get_cc_pid_for_mcp());
         (same_epoch && if repair {
-            local
+            // A sibling that exited leaves a dead row; an end recorded on it still holds.
+            local && !(sibling
+                && crate::daemon::supervisor_session_ended(&self.cas_root, row).unwrap_or(true))
         } else if sibling {
             self.sibling_transport(pinned, row)
         } else {
@@ -1537,10 +1539,13 @@ mod role_registration_tests {
             cas_store::SqliteAgentStore::open(&root).unwrap()
                 .record_session_end(&id, Some("exit")).unwrap();
             let ended_refused = core.get_agent_id().is_err() && core.current_registration(&id).is_none();
+            // The sibling then exits without releasing its row: the end still holds.
             child.kill().unwrap();
             child.wait().unwrap();
+            let exit_refused = core.get_agent_id().is_err();
             assert!(kept, "a sibling transport ended the live supervisor: {status}");
             assert!(ended_refused, "old core acted for an ended sibling row: {status}");
+            assert!(exit_refused, "old core repaired an ended sibling row after it exited: {status}");
 
             // A successor that took a new epoch and died is not revived.
             let mut ended = agents.get(&id).unwrap();

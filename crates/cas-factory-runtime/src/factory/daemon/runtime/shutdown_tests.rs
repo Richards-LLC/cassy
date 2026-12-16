@@ -642,6 +642,7 @@ fn processed_shutdown_fixture(include_dead: bool, finish_tasks: bool, force: boo
             let mut worker = agents.get(&format!("agent-{name}")).unwrap();
             worker.factory_session = Some(SESSION.into());
             agents.update(&worker).unwrap();
+            daemon.app.mux.get(name).unwrap().set_harness_session_id(&worker.id);
             let mut task = cas_types::Task::new(format!("cas-retire-{index}"), "Finished work".into());
             task.assignee = Some(name.clone());
             task.status = if index == 0 { cas_types::TaskStatus::Closed } else { cas_types::TaskStatus::Cancelled };
@@ -687,23 +688,36 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let mut daemon = daemon(&root);
         let name = "retiring-worker";
-        register_idle_worker(&root, name);
         let agents = open_agent_store(&root).unwrap();
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let queue = open_spawn_queue_store(&root).unwrap();
+        let mut predecessor = cas_types::Agent::new(format!("agent-{name}-earlier"), name.into());
+        predecessor.role = cas_types::AgentRole::Worker;
+        predecessor.agent_type = cas_types::AgentType::Worker;
+        predecessor.factory_session = Some(SESSION.into());
+        predecessor.registered_at = chrono::Utc::now() - chrono::Duration::days(121);
+        agents.register(&predecessor).unwrap();
+        let mut earlier = cas_types::Task::new("cas-earlier".into(), "Earlier delivery".into());
+        earlier.assignee = Some(name.into());
+        earlier.status = cas_types::TaskStatus::Closed;
+        earlier.closed_at = Some(chrono::Utc::now() - chrono::Duration::days(120));
+        tasks.add(&earlier).unwrap();
+        crate::worker_lifecycle::retire_after_delivery(&root, &earlier.id).unwrap();
+        let stale = queue.peek(10).unwrap();
+        assert_eq!(stale.len(), 1, "the still-active predecessor retires for its own delivery");
+
+        register_idle_worker(&root, name);
         let mut worker = agents.get(&format!("agent-{name}")).unwrap();
         worker.factory_session = Some(SESSION.into());
         agents.update(&worker).unwrap();
         let pane = idle_worker_pane(name, cas_mux::SupervisorCli::Codex);
+        pane.set_harness_session_id(&worker.id);
         let pid = pane.process_group_id().unwrap();
         daemon.app.adopt_worker_pane_for_test(pane);
-        let tasks = crate::store::open_task_store(&root).unwrap();
-        let queue = open_spawn_queue_store(&root).unwrap();
-        // cas-fe39: earlier workers with this name closed tasks months ago; one
-        // is undated. This worker's task predates it and closes through update.
-        let mut earlier = cas_types::Task::new("cas-earlier".into(), "Earlier delivery".into());
-        earlier.assignee = Some(name.into());
-        earlier.status = cas_types::TaskStatus::Closed;
-        earlier.closed_at = Some(worker.registered_at - chrono::Duration::days(120));
-        tasks.add(&earlier).unwrap();
+        daemon.enqueue_spawn_requests().unwrap();
+        daemon.process_pending_spawns().await;
+        assert!(alive(pid), "the predecessor's retirement stopped the successor that reused its name");
+
         let mut legacy = earlier.clone();
         legacy.id = "cas-legacy".into();
         legacy.created_at = worker.registered_at - chrono::Duration::days(120);
@@ -714,9 +728,7 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         task.created_at = worker.registered_at - chrono::Duration::days(1);
         tasks.add(&task).unwrap();
         tasks.append_note(&legacy.id, "A later note on the earlier delivery").unwrap();
-        for id in [&earlier.id, &legacy.id] {
-            crate::worker_lifecycle::retire_after_delivery(&root, id).unwrap();
-        }
+        crate::worker_lifecycle::retire_after_delivery(&root, &legacy.id).unwrap();
         crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
         crate::worker_lifecycle::ensure_assignment(tasks.as_ref(), &worker, &task).unwrap();
         task.status = cas_types::TaskStatus::InProgress;
@@ -733,6 +745,7 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
             agents.update(&worker).unwrap();
         }
         task.status = cas_types::TaskStatus::Closed;
+        tasks.update(&task).unwrap();
         tasks.update(&task).unwrap();
         let close = test_hooks().shutdown_guards(
             &root, [worker.id.as_str()],
@@ -785,7 +798,9 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         assert_eq!(shutdown_row_state(&root, request_id).0.as_deref(), Some(expected.as_str()));
         let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
         let attempts: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM spawn_queue WHERE action = 'shutdown'", [], |row| row.get(0),
+            "SELECT COUNT(*) FROM spawn_queue WHERE action = 'shutdown' AND id != ?1",
+            [stale[0].id],
+            |row| row.get(0),
         ).unwrap();
         assert_eq!(attempts, 1);
         assert_eq!(prompts.peek_all(10).unwrap().len(), usize::from(fail));

@@ -787,6 +787,7 @@ pub(super) fn unfiltered_snapshot_from(data: &DirectorData) -> DirectorData {
 }
 
 /// The pane observed by a snapshot, never a name to resolve after a relaunch.
+/// A retirement names only its launch's session, with no process group.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhantomWorkerTarget {
@@ -846,7 +847,7 @@ pub fn queue_phantom_worker_teardowns(
         let Ok(generation) = serde_json::to_string(target) else {
             continue;
         };
-        match queue.enqueue_scoped_shutdown(name, &generation, Some(factory_session)) {
+        match queue.enqueue_scoped_shutdown(name, &generation, true, Some(factory_session)) {
             Ok(request_id) => {
                 tracing::warn!(worker = %name, request_id, "cas-ca69: non-live worker pane retained until forced shutdown reaps its process tree")
             }

@@ -426,16 +426,18 @@ impl SqliteTaskStore {
             });
             let mut persisted_deliverables = task.deliverables.clone();
             let mut stored_anchor = None;
+            let mut stored_closed_at = None;
             // cas-faa9: every retarget keeps the target it left, whichever
             // writer moved it. A stale in-memory copy cannot drop entries.
-            if let Some(stored) = tx
+            if let Some((stored, closed_at)) = tx
                 .query_row(
-                    "SELECT deliverables FROM tasks WHERE id = ?1",
+                    "SELECT deliverables, closed_at FROM tasks WHERE id = ?1",
                     params![task.id],
-                    |row| row.get::<_, String>(0),
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
                 )
                 .optional()?
             {
+                stored_closed_at = closed_at.as_deref().and_then(Self::parse_datetime);
                 let stored = Self::parse_deliverables(&stored);
                 for previous in stored.prior_work_targets.iter()
                     .chain(stored.work_target.as_ref())
@@ -447,9 +449,13 @@ impl SqliteTaskStore {
             let mut persisted_terminal_outcome = task.terminal_outcome.clone();
             let reopening_terminal = matches!(prev_status.as_deref(), Some("closed" | "cancelled"))
                 && !task.is_terminal();
-            let closing = !from_sync && task.is_terminal() && task.closed_at.is_none()
-                && prev_status.as_deref().is_some_and(|previous| !matches!(previous, "closed" | "cancelled"));
-            let persisted_closed_at = if closing { Some(now) } else { task.closed_at };
+            let persisted_closed_at = match task.closed_at {
+                None if !from_sync && task.is_terminal() => match prev_status.as_deref() {
+                    None | Some("closed" | "cancelled") => stored_closed_at,
+                    Some(_) => Some(now),
+                },
+                closed_at => closed_at,
+            };
             let resuming_merge_conflict = prev_status.as_deref() == Some("awaiting_merge")
                 && task.status == TaskStatus::InProgress;
             // A park synced from a machine that went on past this close

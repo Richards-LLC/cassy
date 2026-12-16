@@ -363,13 +363,14 @@ pub trait SpawnQueueStore: Send + Sync {
         factory_session: Option<&str>,
     ) -> Result<i64>;
 
-    /// Queue a daemon teardown bound to one observed process generation.
+    /// Queue a daemon teardown bound to one observed launch generation.
     /// The daemon owns this opaque JSON, stored in the otherwise-unused
     /// shutdown `worker_spec` column. Ordinary operator shutdowns stay unscoped.
     fn enqueue_scoped_shutdown(
         &self,
         worker_name: &str,
         generation_json: &str,
+        force: bool,
         factory_session: Option<&str>,
     ) -> Result<i64>;
 
@@ -856,13 +857,14 @@ impl SpawnQueueStore for SqliteSpawnQueueStore {
         &self,
         worker_name: &str,
         generation_json: &str,
+        force: bool,
         factory_session: Option<&str>,
     ) -> Result<i64> {
         self.enqueue(
             SpawnAction::Shutdown,
             None,
             &[worker_name.to_string()],
-            true,
+            force,
             false,
             Some(generation_json),
             factory_session,

@@ -85,17 +85,16 @@ pub fn ensure_assignment(
     Ok(())
 }
 
-/// A bound worker owns only its bound task. A display-name match on a task that
-/// ended before this worker registered belongs to an earlier worker (cas-fe39).
-/// Local closes record `closed_at`; an undated terminal row dates from creation.
 fn owns(worker: &Agent, task: &Task) -> bool {
     if let Some(bound) = worker.metadata.get(TASK_BINDING) {
         return bound == &task.id;
     }
+    let ended_before_registration =
+        task.is_terminal() && task.closed_at.unwrap_or(task.created_at) < worker.registered_at;
     task.assignee
         .as_deref()
         .is_some_and(|a| a == worker.name || a == worker.id)
-        && !(task.is_terminal() && task.closed_at.unwrap_or(task.created_at) < worker.registered_at)
+        && !ended_before_registration
 }
 
 pub fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::Result<()> {
@@ -157,24 +156,18 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
     }
     let Some(_close_guard) = Application.try_shutdown_guard(root, &worker.id)
         .map_err(crate::error::CasError::Other)? else { return Ok(()) };
-    let queue = crate::store::open_spawn_queue_store(root)?;
-    let pending = queue.peek(1000)?.into_iter().find(|request| {
-        request.action == cas_store::SpawnAction::Shutdown
-            && request.factory_session.as_deref() == Some(session)
-            && (request.worker_names.contains(&worker.name) || request.worker_names.is_empty())
+    let launch = serde_json::json!({
+        "name": worker.name,
+        "process_group_id": null,
+        "harness_session_id": worker.id,
     });
-    let request_id = if let Some(request) = pending {
-        request.id
-    } else {
-        let id = queue.enqueue_shutdown(
-            None,
-            std::slice::from_ref(&worker.name),
-            false,
-            Some(session),
-        )?;
-        let _ = cas_factory::notify_daemon(root);
-        id
-    };
+    let request_id = crate::store::open_spawn_queue_store(root)?.enqueue_scoped_shutdown(
+        &worker.name,
+        &launch.to_string(),
+        false,
+        Some(session),
+    )?;
+    let _ = cas_factory::notify_daemon(root);
     current.metadata.insert("worker_retirement_request".into(), request_id.to_string());
     agents.update_if_current(&read, &current)?;
     Ok(())

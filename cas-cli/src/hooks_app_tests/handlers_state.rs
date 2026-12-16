@@ -107,7 +107,12 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         let typed = |turn, text, at| (queue.record_terminal_transcript_turn("old-session", "pane", turn, text, at).unwrap(), text);
         let hold = typed("2", "Hold the release until I confirm.", chrono::Utc::now());
         let stale = typed("1", "Go live with the old build.", before - chrono::Duration::minutes(1));
-        let directions = [hold, meeting, ship, (phone, "Go"), stale];
+        // cas-131a: two asks sharing a first line stay two, a two-word ask
+        // counts, and a bare acknowledgement does not.
+        let [orders, refunds, zaprite, thanks] = ["For the finance meeting:\nMatch the outstanding orders.",
+            "For the finance meeting:\nExport the refund list.", "Reconcile Zaprite", "thanks"]
+            .map(|text| typed(text, text, chrono::Utc::now()));
+        let directions = [thanks, zaprite, refunds, orders, hold, meeting, ship, (phone, "Go"), stale];
         // cas-131a: the ending supervisor answered the ship-now in its pane.
         let now = chrono::Utc::now();
         let answer = serde_json::json!({"schema_version": 2, "reply_to": ship.0, "message": "Shipping.",
@@ -124,15 +129,16 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         handle_session_start(&start, Some(&root)).unwrap();
         handle_session_start(&start, Some(&root)).unwrap();
         // The successor reconciles every direction, newest occurrence first.
-        // Each ask leads once, oldest first, with its answer status and next
-        // step; the one-word go stays an id-only direction.
+        // Each ask leads once, oldest first, whitespace collapsed, with its
+        // answer status and next step; go and thanks stay id-only directions.
         let handoff: String = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
             "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = ?1",
             [successor], |row| row.get(0)).unwrap();
         assert!(handoff.contains("Before acting, read each in the receipt and reconcile"), "{handoff}");
-        assert!(handoff.contains("OPEN OPERATOR ASKS (4)"), "{handoff}");
-        let asks: Vec<_> = [stale, ship, meeting, hold].iter().enumerate().map(|(index, (_, text))| {
-            assert_eq!(handoff.matches(text).count(), 1, "{handoff}");
+        assert!(handoff.contains("OPEN OPERATOR ASKS (7)"), "{handoff}");
+        let open = [stale, ship, meeting, hold, orders, refunds, zaprite];
+        let asks: Vec<_> = open.map(|(_, text)| text.replace('\n', " ")).iter().enumerate().map(|(index, text)| {
+            assert_eq!(handoff.matches(text.as_str()).count(), 1, "{handoff}");
             let at = handoff.find(&format!("{}. \"{text}\" at ", index + 1)).unwrap_or_else(|| panic!("ask {text} missing: {handoff}"));
             handoff[at..].lines().next().unwrap()
         }).collect();
@@ -149,7 +155,7 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         assert_eq!(rows, directions, "{receipt}");
         let asks: Vec<_> = receipt["operator_asks"].as_array().unwrap().iter()
             .map(|ask| (ask["id"].as_i64().unwrap(), ask["status"].as_str().unwrap(), ask["at"].is_string())).collect();
-        assert_eq!(asks, [(stale.0, "unanswered", true), (ship.0, "answered", true), (meeting.0, "unanswered", true), (hold.0, "unanswered", true)]);
+        assert_eq!(asks, open.map(|(id, _)| (id, if id == ship.0 { "answered" } else { "unanswered" }, true)));
         for (id, body) in &carried {
             let row = queue.queued_prompt(*id).unwrap().unwrap();
             assert_eq!((row.target.as_str(), row.factory_session.as_deref()),

@@ -1903,6 +1903,58 @@ fn cas_8063_unregister_retains_minimal_peer_identity_once() {
 
 }
 
+/// cas-131a: an ask nobody answered rides a chain of supervisor restarts with
+/// its original id and time. An answered ask is reported once, then drops; the
+/// operator repeating an ask keeps one row, at the repeat.
+#[test]
+fn unanswered_operator_asks_survive_a_chain_of_restarts_cas_131a() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (temp, store) = create_test_store(&mut env);
+    let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
+    queue.init().unwrap();
+    let start = Utc::now() - Duration::hours(1);
+    let at = |minute: i64| (start + Duration::minutes(minute)).to_rfc3339();
+    let say = |session: &str, text: &str, minute: i64| {
+        queue.record_terminal_transcript_turn(session, "pane", text, text, start + Duration::minutes(minute)).unwrap()
+    };
+    let register = |name: &str| {
+        let mut supervisor = Agent::new(name.into(), name.into());
+        supervisor.role = AgentRole::Supervisor;
+        supervisor.machine_id = Some("machine-131a".into());
+        supervisor.factory_session = Some(name.into());
+        store.register(&supervisor).unwrap();
+        supervisor
+    };
+    // The supervisor exits; its successor, in a new factory session, claims
+    // and publishes the receipt as supervisor_continuity::resume does.
+    let hand_over = |name: &str, next: &str| {
+        store.record_session_end(name, Some("prompt_input_exit")).unwrap();
+        store.unregister(name).unwrap();
+        let successor = register(next);
+        for receipt in store.claim_supervisor_handoffs(&successor).unwrap() {
+            store.mark_supervisor_handoff_queued(&receipt.id, &successor).unwrap();
+        }
+        store.last_supervisor_end(name).unwrap().unwrap().1.operator_asks.iter()
+            .map(|ask| (ask["id"].as_i64().unwrap(), ask["status"].as_str().unwrap().to_owned(), ask["at"].as_str().unwrap().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let row = |id: i64, status: &str, minute: i64| (id, status.to_owned(), at(minute));
+    register("first");
+    let zaprite = say("first", "Reconcile Zaprite", 0);
+    let refunds = say("first", "Export the refund list.", 1);
+    let orders = say("first", "Match the outstanding orders.", 2);
+    assert_eq!(hand_over("first", "second"),
+        [row(zaprite, "unanswered", 0), row(refunds, "unanswered", 1), row(orders, "unanswered", 2)]);
+    let reply = serde_json::json!({"reply_to": zaprite, "message": "Reconciled."}).to_string();
+    let now = Utc::now();
+    queue.mirror_supervisor_turn("second", "second:zaprite", now, now, &reply, "Reconciled.", "*", "answer").unwrap();
+    let repeated = say("second", "match the  outstanding\norders.", 5);
+    assert_eq!(hand_over("second", "third"),
+        [row(zaprite, "answered", 0), row(refunds, "unanswered", 1), row(repeated, "unanswered", 5)]);
+    assert_eq!(hand_over("third", "fourth"), [row(refunds, "unanswered", 1), row(repeated, "unanswered", 5)],
+        "an answered ask is not carried again");
+}
+
 #[test]
 fn cas_4ac8_round3_registration_time_changes_only_for_real_start_after_shutdown() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

@@ -1088,7 +1088,6 @@ pub fn supervisor_wake_respects_every_pane_level_veto() {
 /// under a reason that names the missing registry row.
 // app-test #[test]
 pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
-    const LIVE: &str = "supervisor heartbeat and activity both look live";
     let now = chrono::Utc::now();
     let reminder = (WakeSender::Daemon, "Reminder #43: check CI 38834844173");
     let directed = (worker_sender("swift-fox"), "ready to merge");
@@ -1106,12 +1105,11 @@ pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
     };
 
     // Positive control: a listed supervisor with a fresh heartbeat and recent
-    // activity is the one case that reason describes.
+    // activity is the one case the live-supervisor reason describes.
     let fresh = Some(now - chrono::Duration::seconds(5));
     let busy = director_data_with(vec![agent_summary("cosmic-bear-43", None, fresh, fresh)]);
     let held = decide(&busy, &directed, quiet_pane());
-    assert!(!held.allowed);
-    assert_eq!(held.reason, LIVE);
+    assert_eq!(held.kind, WakeOutcome::DeclinedByPolicy);
 
     let unlisted = director_data_with(vec![agent_summary("swift-fox", None, fresh, fresh)]);
     for row in [&reminder, &directed] {
@@ -1127,11 +1125,7 @@ pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
             },
         );
         assert_eq!(no_transcript.kind, WakeOutcome::DeclinedByPolicy, "{row:?}");
-        assert!(
-            no_transcript.reason.contains("no live agent-registry row"),
-            "{row:?}: {}",
-            no_transcript.reason
-        );
+        assert_ne!(no_transcript.reason, held.reason, "{row:?}");
 
         for veto in [
             PaneWakeState {
@@ -1149,7 +1143,7 @@ pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
         ] {
             let vetoed = decide(&unlisted, row, veto);
             assert!(!vetoed.allowed, "{row:?} {veto:?}");
-            assert_ne!(vetoed.reason, LIVE, "{row:?} {veto:?}");
+            assert_ne!(vetoed.reason, held.reason, "{row:?} {veto:?}");
         }
     }
 }

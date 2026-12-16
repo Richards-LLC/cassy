@@ -118,8 +118,36 @@ struct ComposerCarry {
     state: ComposerEscapeState,
     /// The draft before the open string began; the string's end restores it.
     before: usize,
-    /// The open CSI's parameter and intermediate bytes, for keyboard-protocol keys.
+    /// The open CSI's parameter and intermediate bytes.
     csi: Vec<u8>,
+    /// The draft before the open bracketed paste began; an empty paste restores it.
+    before_paste: usize,
+    /// Bytes inside the open paste so far, its end delimiter included.
+    pasted: usize,
+}
+
+/// What one complete CSI or SS3 sequence from an attached client does to the composer.
+enum CsiEffect {
+    /// A keyboard-protocol key, which acts as its legacy byte.
+    Key(u8),
+    /// A key that can move the cursor: arrows, Home, End, editing keys, mouse.
+    Moves,
+    /// A focus change or a reply to a terminal query, which types and moves nothing.
+    Report,
+}
+
+fn csi_effect(params: &[u8], last: u8) -> CsiEffect {
+    if let Some(key) = keyboard_protocol_key(params, last) {
+        return CsiEffect::Key(key);
+    }
+    if matches!(params.first(), Some(b'?' | b'>' | b'='))
+        || matches!(last, b'R' | b'c' | b'n' | b't' | b'y')
+        || (params.is_empty() && matches!(last, b'I' | b'O'))
+    {
+        CsiEffect::Report
+    } else {
+        CsiEffect::Moves
+    }
 }
 
 /// Longer CSI parameters than any key encoding are never decoded as a key.
@@ -1615,7 +1643,7 @@ impl Pane {
                         report(error.to_string());
                     }
                 });
-                self.clear_composer_dirty();
+                self.reset_composer();
                 // Inject submits a prompt → turn is in flight (cas-7f6f).
                 self.mark_turn_in_flight();
                 Ok(receipt)
@@ -1677,7 +1705,11 @@ impl Pane {
         let marks_submit = match kind {
             UserInputKind::KeyStream => self.observe_key_stream_composer_input(data),
             UserInputKind::StructuredPaste => {
-                if !data.is_empty() {
+                let pasted = data
+                    .strip_prefix(crate::input_stream::PASTE_START)
+                    .and_then(|rest| rest.strip_suffix(crate::input_stream::PASTE_END))
+                    .unwrap_or(data);
+                if !pasted.is_empty() {
                     self.mark_composer_dirty();
                 }
                 false
@@ -1750,6 +1782,18 @@ impl Pane {
         self.draft_chars.store(0, std::sync::atomic::Ordering::Release);
     }
 
+    /// An inject, a turn cancel or an interrupt empties the composer and ends
+    /// any sequence the keystream left open, so the next key typed counts.
+    fn reset_composer(&self) {
+        let mut carry = match self.composer_carry.lock() {
+            Ok(carry) => carry,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *carry = ComposerCarry::default();
+        drop(carry);
+        self.clear_composer_dirty();
+    }
+
     /// Track the final composer state after one attached-client keystream
     /// chunk. The same streaming paste tracker that recognizes true submits
     /// also keeps embedded paste newlines from looking like Enter.
@@ -1778,10 +1822,19 @@ impl Pane {
         let mut escape_state = carry.state;
 
         for &raw in data {
+            let was_in_paste = tracker.in_paste();
             let class = tracker.feed_byte(raw);
             if class == crate::input_stream::StreamByteClass::Paste {
-                draft = DRAFT_UNKNOWN;
                 escape_state = ComposerEscapeState::Normal;
+                if !was_in_paste {
+                    carry.before_paste = draft;
+                    carry.pasted = 0;
+                    draft = DRAFT_UNKNOWN;
+                } else if tracker.in_paste() {
+                    carry.pasted += 1;
+                } else if carry.pasted + 1 == crate::input_stream::PASTE_END.len() {
+                    draft = carry.before_paste;
+                }
                 continue;
             }
 
@@ -1821,27 +1874,33 @@ impl Pane {
                     }
                 },
                 ComposerEscapeState::ControlSequence => {
-                    if !(0x40..=0x7e).contains(&raw) {
+                    if (0x20..=0x3f).contains(&raw) {
                         if carry.csi.len() < CSI_KEY_MAX {
                             carry.csi.push(raw);
                         }
                         continue;
                     }
                     escape_state = ComposerEscapeState::Normal;
-                    match keyboard_protocol_key(&carry.csi, raw) {
-                        // An encoded Esc is a whole standalone Esc: it clears.
-                        Some(0x1b) => {
-                            draft = 0;
-                            continue;
-                        }
-                        Some(key) => key,
-                        None => {
+                    if !(0x40..=0x7e).contains(&raw) {
+                        // Enter, a clear, a new Esc or text ends an unfinished sequence and acts.
+                        raw
+                    } else {
+                        match csi_effect(&carry.csi, raw) {
+                            // An encoded Esc is a whole standalone Esc: it clears.
+                            CsiEffect::Key(0x1b) => {
+                                draft = 0;
+                                continue;
+                            }
+                            CsiEffect::Key(key) => key,
                             // Navigation never creates a draft (cas-0b64), but
                             // inside one it moves the cursor off the end.
-                            if draft != 0 {
-                                draft = DRAFT_UNKNOWN;
+                            CsiEffect::Moves => {
+                                if draft != 0 {
+                                    draft = DRAFT_UNKNOWN;
+                                }
+                                continue;
                             }
-                            continue;
+                            CsiEffect::Report => continue,
                         }
                     }
                 }
@@ -1931,30 +1990,15 @@ impl Pane {
         marks_submit
     }
 
-    /// Observe a raw control write from an attached client. Raw writes are
-    /// used for standalone Esc and navigation/SGR sequences; only exact clear
-    /// controls reset state so arrow/mouse escape sequences do not.
+    /// Observe a raw write from an attached client: a whole key, a mouse or
+    /// scroll report, or a lone Esc. It counts exactly as the same bytes typed
+    /// do, so a focus report keeps a draft's length and an encoded yank makes
+    /// one (cas-1837).
     pub(crate) fn observe_raw_client_input(&self, data: &[u8]) {
         self.input_seq
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        let encoded = match data {
-            [0x1b, b'[', rest @ ..] => rest
-                .split_last()
-                .and_then(|(last, params)| keyboard_protocol_key(params, *last))
-                .is_some(),
-            _ => false,
-        };
-        if encoded {
-            // An encoded key is typing: a yank makes a draft, Ctrl+U clears one (cas-1837).
-            if self.observe_key_stream_composer_input(data) {
-                self.mark_turn_in_flight();
-            }
-        } else if matches!(data, b"\x1b" | b"\x03" | b"\x15") {
-            self.clear_composer_dirty();
-        } else if self.has_draft() {
-            // A raw navigation key can move the cursor off the draft's end,
-            // so its length is no longer known (cas-062b).
-            self.mark_composer_dirty();
+        if self.observe_key_stream_composer_input(data) {
+            self.mark_turn_in_flight();
         }
     }
 
@@ -1978,7 +2022,7 @@ impl Pane {
                 pty.write(self.harness.backend().turn_cancel_bytes())
                     .await?;
                 self.clear_turn_in_flight();
-                self.clear_composer_dirty();
+                self.reset_composer();
                 Ok(())
             }
             PaneBackend::None => Err(Error::pty("Pane has no backend")),
@@ -1991,7 +2035,7 @@ impl Pane {
                 pty.interrupt().await?;
                 // Ctrl+C is also a cancel path for Grok mid-turn.
                 self.clear_turn_in_flight();
-                self.clear_composer_dirty();
+                self.reset_composer();
                 Ok(())
             }
             PaneBackend::None => Err(Error::pty("Pane has no backend")),

@@ -575,6 +575,25 @@ mod cases {
             "Enter submits and clears the draft"
         );
         assert!(pane.is_turn_in_flight(), "Enter still starts a turn");
+
+        // cas-1837: paste framing is not content. An empty paste, whole or
+        // split, leaves the composer as it was; an open paste protects it.
+        let send = |bytes: &[u8], kind| {
+            rt.block_on(async {
+                let _ = pane.deliver_user_input(bytes, kind).await;
+            })
+        };
+        send(b"\x1b[200~\x1b[201~", UserInputKind::StructuredPaste);
+        assert!(!pane.is_composer_dirty(), "an empty structured paste is no draft");
+        send(b"hi", UserInputKind::KeyStream);
+        send(b"\x1b[200~", UserInputKind::KeyStream);
+        assert!(pane.is_composer_dirty(), "an open paste protects the composer");
+        send(b"\x1b[20", UserInputKind::KeyStream);
+        send(b"1~", UserInputKind::KeyStream);
+        send(b"\x7f\x7f", UserInputKind::KeyStream);
+        assert!(!pane.is_composer_dirty(), "a split empty paste kept the draft length");
+        send(b"\x1b[200~x\x1b[201~", UserInputKind::KeyStream);
+        assert!(pane.is_composer_dirty(), "pasted text is a draft");
     }
 
     /// cas-0b64: CSI/SS3 cursor navigation is control input, not draft text.
@@ -650,6 +669,17 @@ mod cases {
         send(b"\x1b[121;5u");
         assert!(pane.is_composer_dirty(), "an encoded yank is a draft");
         send(b"\x1b[117;5u");
+
+        // cas-1837: Ctrl+U or Enter after an unfinished sequence still acts,
+        // and the next character typed is a draft, not that sequence's end.
+        for act in [b"\x15".as_slice(), b"\r"] {
+            send(b"draft\x1b[1;");
+            send(act);
+            assert!(!pane.is_composer_dirty(), "{act:?} ends the sequence and clears");
+            send(b"a");
+            assert!(pane.is_composer_dirty(), "the next character is a draft");
+            send(b"\x15");
+        }
     }
 
     /// cas-062b: a draft typed and then erased with Backspace is an empty
@@ -756,6 +786,18 @@ mod cases {
         send(b"/1e1e/2e2e\x07");
         send(b"\x7f\x7f");
         assert!(!pane.is_composer_dirty(), "a split string reply did not change the draft length");
+
+        // cas-1837: focus changes and position replies, typed or raw, keep it too.
+        send(b"hi\x1b[O");
+        pane.observe_raw_client_input(b"\x1b[I");
+        send(b"\x1b[24;80R");
+        send(b"\x7f\x7f");
+        assert!(!pane.is_composer_dirty(), "focus and position reports kept the draft length");
+        send(b"hi");
+        pane.observe_raw_client_input(b"\x1b[D");
+        send(b"\x7f\x7f");
+        assert!(pane.is_composer_dirty(), "a raw cursor move still makes the length unknown");
+        send(b"\x15");
     }
 
     /// Regression (cas-ebc1 final review): the OSC 8 feed-time gate must detect

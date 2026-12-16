@@ -489,6 +489,8 @@ impl FactoryDaemon {
         }
 
         buf.clear();
+        let complete = input_data.len() - unfinished_key_len(&input_data);
+        buf.extend(input_data.drain(complete..));
         (input_data, events)
     }
 
@@ -1108,6 +1110,19 @@ fn key_sequence_len(input: &[u8]) -> Option<usize> {
             rest.get(params + intermediates).filter(|byte| (0x40..=0x7e).contains(*byte)).map(|_| 3 + params + intermediates)
         }
         _ => None,
+    }
+}
+
+/// The length of the unfinished CSI (`ESC [` and parameter or intermediate bytes) or SS3 (`ESC O`)
+/// that `input` ends with, which the next read completes (cas-1837). A lone Esc is the Esc key.
+fn unfinished_key_len(input: &[u8]) -> usize {
+    let Some(start) = input.iter().rposition(|&byte| byte == 0x1b) else {
+        return 0;
+    };
+    match &input[start..] {
+        [0x1b, b'O'] => 2,
+        [0x1b, b'[', rest @ ..] if rest.len() < 32 && rest.iter().all(|byte| (0x20..=0x3f).contains(byte)) => 2 + rest.len(),
+        _ => 0,
     }
 }
 

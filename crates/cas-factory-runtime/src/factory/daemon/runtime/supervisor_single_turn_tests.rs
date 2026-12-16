@@ -1875,6 +1875,10 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     daemon.pane_silent_since.insert(supervisor.clone(), Instant::now() - Duration::from_secs(600));
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"you ar", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    // cas-1837: focus out and in, and an empty paste, leave the draft's length known.
+    daemon.process_input(b"\x1b[O\x1b[I").await.unwrap();
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x1b[200~\x1b[201~", cas_mux::UserInputKind::StructuredPaste).await.unwrap();
     let id = enqueue(&daemon, "commander:Daniel@Chrome-Soundwave", body,
         cas_store::QueueOrigin::PairedDevice { device_id: "chrome".into() });
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -1892,16 +1896,27 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
         "a live draft is never typed over");
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x7f\x7f\x7f\x7f\x7f\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
-    // cas-1837: Shift+Up and Home from the TUI scroll and move; they type nothing.
-    daemon.process_input(b"\x1b[1;2A\x1b[H").await.unwrap();
+    // cas-1837: Shift+Up split across two TUI reads still arrives whole; it and Home type nothing.
+    let mut read = b"\x1b[1;2".to_vec();
+    assert!(FactoryDaemon::parse_client_input(&mut read).0.is_empty(), "an unfinished key waits for the next read");
+    read.extend_from_slice(b"A\x1b[H");
+    let (keys, _) = FactoryDaemon::parse_client_input(&mut read);
+    assert_eq!(keys, b"\x1b[1;2A\x1b[H");
+    daemon.process_input(&keys).await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "a navigation key is not a draft");
     // agy's encoded Ctrl+Y yanks text into the empty composer; its encoded Ctrl+U clears it.
     daemon.process_input(b"\x1b[121;5u").await.unwrap();
     assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded yank is a draft");
     daemon.process_input(b"\x1b[117;5u").await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded Ctrl+U clears it");
+    // A sequence a client left unfinished ends with the wake, so the next draft still holds.
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x1b[1;", cas_mux::UserInputKind::KeyStream).await.unwrap();
     typed_once(&root, &mut daemon, body).await;
     assert!(!daemon.app.operator_draft_hold, "the notice ends with the draft");
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"n", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the next character is a draft");
 }
 
 /// A store writer that holds every `ClaimForInject` job until the test grants

@@ -910,26 +910,45 @@ pub fn launch_with_runner(
     Ok(Some(handle))
 }
 
-pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
+/// One notice per retired review (cas-e4d3). A rejection reads as a
+/// rejection; any other retirement says its delivery, target or review
+/// context changed. `None` while the review is not retired.
+pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option<String> {
     let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
     if !retired {
-        return;
+        return None;
     }
-    let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
-        .ok().flatten().filter(|latest| latest.id != dispatch.id)
-    {
-        Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
-        None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
+    let id = &dispatch.id;
+    let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, id).ok().flatten()
+        .map(|verdict| verdict.status);
+    let detail = if verdict == Some(VerificationStatus::Rejected) {
+        let repairing = core.open_task_store().ok().and_then(|tasks| tasks.get(&dispatch.task_id).ok())
+            .and_then(|task| task.deliverables.premerge_repair)
+            .is_some_and(|repair| repair.dispatch_id == *id);
+        let next = if repairing {
+            "Cassy returned it to its worker for one automatic repair; its next park gets a new review, so no merge retry is needed."
+        } else {
+            "Its next park gets a new review; no merge retry is needed."
+        };
+        format!("Review {id} rejected the delivery, so its queued merge was dropped; nothing landed. {next}")
+    } else {
+        let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
+            .ok().flatten().filter(|latest| latest.id != *id)
+        {
+            Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
+            None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
+        };
+        let approved = if verdict == Some(VerificationStatus::Approved) { " approved the delivery but" } else { "" };
+        format!("Review {id}{approved} was retired because its delivery, target or review context changed, so its queued merge was dropped; nothing landed. {next}")
     };
-    let detail = format!(
-        "Task {} dispatch {}: The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. {next}",
-        dispatch.task_id, dispatch.id, dispatch.id);
+    let detail = format!("Task {} dispatch {id}: {detail}", dispatch.task_id);
     if let Err(error) = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,
-        &format!("{}:retired", dispatch.id), serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id}))
+        &format!("{id}:retired"), serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":id}))
     {
-        tracing::warn!(dispatch_id = %dispatch.id, %error, "retired review notice not recorded");
+        tracing::warn!(dispatch_id = %id, %error, "retired review notice not recorded");
     }
+    Some(detail)
 }
 
 /// A retry is executable only while its recorded owner can launch it.
@@ -1455,13 +1474,15 @@ pub async fn approved(
             "Approved; the train queue continues this merge.".to_string()
         }
         other => {
-            let mut detail = format!("Approved; automatic merge held: {other:?}");
-            let held = other.as_ref().err().and_then(|error| error.data.as_ref());
-            let reason = held.and_then(|data| data["reason"].as_str());
-            if reason == Some("automatic_verifier_scheduled") {
-                detail = format!("Approved, but the candidate changed after approval, so the queued merge was dropped and nothing landed. New review dispatch {} re-queues it; its approval continues the merge.",
-                    held.map_or("", |data| data["dispatch_id"].as_str().unwrap_or("")));
+            // cas-e4d3: this merge attempt retired the approval (a replacement
+            // review, or a conflict that returned the delivery to its worker).
+            // The approval no longer stands; say what retired it.
+            if let Some(retired) = notify_retired(core, dispatch) {
+                return Ok(retired);
             }
+            let detail = format!("Approved; automatic merge held: {other:?}");
+            let reason = other.as_ref().err().and_then(|error| error.data.as_ref())
+                .and_then(|data| data["reason"].as_str());
             if let Some(reason) = reason.filter(|reason| crate::supervisor_notices::hold_continues_automatically(reason)) {
                 notice(core, dispatch, &detail, &format!("{}:approved", dispatch.id), "approved", Some(reason)).map_err(fail)?;
                 return Ok(detail);

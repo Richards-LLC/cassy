@@ -1669,6 +1669,7 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             repaired.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
             let review = review_scope::inputs(&core, &repaired, parent.as_ref(), &latest).unwrap();
             assert_eq!(review["mode"], "full");
+            assert_eq!(review["reason"], "target_scope_changed", "GH #2930 keeps an overlapping advance full");
         } else {
             let result = result.unwrap();
             assert_ne!(result.is_error, Some(true), "{result:?}");
@@ -1682,6 +1683,81 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             assert_eq!(run(repo, &["show", "-s", "--format=%T %P", &receipt.rebuilt_candidate_sha]),
                 format!("{tree} {moved} {source}"));
         }
+    }
+}
+
+/// GH #2930 (cas-ac74 R3): the worker merged a disjoint main advance between
+/// review rounds, and the request-changes review fell back to a full review
+/// with main's files in its delta. The delta now covers only the delivery's
+/// own paths and its consumer search reads only source code; a new worker
+/// module still needs a full review.
+#[test]
+fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
+    for new_module in [false, true] {
+        let mut env = TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        run(repo, &["init", "-q", "-b", "main"]);
+        let root = crate::store::init_cas_dir(repo).unwrap();
+        std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n").unwrap();
+        // Only src/consumer.rs calls the delivered symbol; the rest mention it.
+        for (path, body) in [("docs/plan.md", "Call apply_policy.\n"), ("docs/snippet.rs", "apply_policy();\n"),
+            ("notes.txt", "apply_policy\n"), ("Cargo.lock", "# apply_policy\n"),
+            (".claude/hooks/guard.sh", "apply_policy\n")]
+        {
+            let file = repo.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, body).unwrap();
+        }
+        commit_file(repo, "src/consumer.rs", "fn run() { apply_policy(); }\n", "base");
+        run(repo, &["checkout", "-q", "-b", "factory/worker"]);
+        commit_file(repo, "src/review/policy.rs", "pub fn apply_policy() -> u8 {\n    1\n}\n", "delivery");
+        run(repo, &["checkout", "-q", "main"]);
+        env.set("CAS_ROOT", &root);
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
+        core.open_agent_store().unwrap().register(&owner).unwrap();
+        core.set_agent_id_for_testing(owner.id.clone());
+        let mut task = Task::new("cas-2930".into(), "Delta review".into());
+        task.status = cas_types::TaskStatus::AwaitingMerge;
+        core.open_task_store().unwrap().add(&task).unwrap();
+        // Review the branch tip and request changes.
+        let round = |task: &Task, name: &str| {
+            let candidate = core.build_verification_candidate_sync(task, repo, "factory/worker", "main",
+                context_digest(&root, task).unwrap(), None).unwrap();
+            let dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, &owner.id, &owner.id,
+                &cas_types::VerificationProofBoundary::task_at(candidate.proof),
+                chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+            let review = review_scope::inputs(&core, task, None, &dispatch).unwrap();
+            let mut verdict = Verification::new(format!("ver-{name}"), task.id.clone());
+            verdict.status = VerificationStatus::Rejected;
+            verdict.provenance = VerificationProvenance::SupervisorDirect;
+            verdict.agent_id = Some(owner.id.clone());
+            verdict.issuer_agent_id = Some(owner.id.clone());
+            verdict.dispatch_id = Some(dispatch.id.clone());
+            record_supervisor_rejection(&root, &verdict, &dispatch);
+            review
+        };
+        round(&task, "first");
+        commit_file(repo, "other/module.rs", "pub fn unrelated() {}\n", "another delivery lands");
+        run(repo, &["checkout", "-q", "factory/worker"]);
+        run(repo, &["merge", "-q", "--no-edit", "main"]);
+        if new_module {
+            commit_file(repo, "src/extra/new.rs", "pub fn added() {}\n", "new module");
+        }
+        commit_file(repo, "src/review/policy.rs", "pub fn apply_policy() -> u8 {\n    2\n}\n", "requested change");
+        run(repo, &["checkout", "-q", "main"]);
+        task.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
+        let review = round(&task, "second");
+        if new_module {
+            assert_eq!(review["reason"], "modules_changed", "{review}");
+            continue;
+        }
+        assert_eq!(review["mode"], "delta", "{review}");
+        let diff = review["diff"].as_str().unwrap();
+        assert!(diff.contains("src/review/policy.rs") && !diff.contains("other/module.rs"), "{diff}");
+        assert_eq!(review["consumer_candidates"], serde_json::json!(["src/consumer.rs"]));
     }
 }
 

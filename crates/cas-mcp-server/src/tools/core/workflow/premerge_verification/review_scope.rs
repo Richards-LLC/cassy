@@ -131,7 +131,8 @@ fn find_consumers(current: &Scope, symbols: &std::collections::BTreeSet<String>,
     command.arg(&current.head).arg("--")
         .args(SOURCE_EXTENSIONS.iter().map(|ext| format!(":(glob)**/*.{ext}")))
         .args([":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**", ":(exclude,glob)**/docs/**"])
-        .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("GIT_COMMON_DIR");
+        .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_LITERAL_PATHSPECS");
     let output = match crate::bounded_process::run_command(&mut command,
         crate::bounded_process::Deadline::after(CONSUMER_SEARCH_TIMEOUT), CONSUMER_SEARCH_TIMEOUT)
     {

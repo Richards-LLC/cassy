@@ -317,7 +317,12 @@ pub async fn run_epic_close_fixture_cas_7e91e(
             let roots = crate::artifacts::paths::PublishRoots::new(&cas_dir, &base, owner);
             let path = roots.task_artifacts_dir.join("LEDGER.md");
             std::fs::create_dir_all(&roots.task_artifacts_dir).unwrap();
-            std::fs::write(&path, format!("# QA evidence: {owner}\n")).unwrap();
+            std::fs::write(&path, format!(concat!(
+                "# QA evidence: {}\n\ncells=1; PASS=0; FAIL=0; NOT EXERCISED=1; NOT A ROUTE=0\nlabels: fixture=1\n\n",
+                "| id | cell | expected | observed | verdict | label | evidence path | defect task |\n",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |\n",
+                "| E01 | epic flow walk | Synced decision renders | terminal: not walked | NOT EXERCISED: fixture | fixture | - | - |\n",
+            ), owner)).unwrap();
             let context = crate::artifacts::PublishContext { store: &artifacts, roots, task_id: owner.into(), cloud: None };
             let artifact = crate::artifacts::publish(&context, &path).unwrap().artifact;
             let attested = cas_store::QaBatchReceipt {
@@ -383,7 +388,7 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         let fresh = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
             .unwrap()
             .unwrap();
-        assert_ne!(fresh.id, dispatch.id);
+        assert_ne!(fresh.id, dispatch.id, "{response:?}");
         let approve = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": fresh.id,
             "verification_type": "epic", "status": "rejected", "issues": theoretical,

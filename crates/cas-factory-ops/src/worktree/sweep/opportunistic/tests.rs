@@ -89,6 +89,18 @@ fn reclaims_old_clean_worktree() {
         let wt = add_worktree_aged(&repo, "old-clean", Duration::from_secs(48 * 3600));
         register(&repo);
 
+        #[cfg(target_os = "macos")]
+        {
+            let db = repo.join(".cas/cas.db");
+            let target = home.join("Documents/cas.db");
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &db).unwrap();
+            let guarded = run_forced(&ttl_zero()).unwrap();
+            assert!(guarded.per_repo[0].repo_error.as_deref().unwrap().contains("privacy-protected"));
+            assert!(wt.exists() && !target.exists());
+            fs::remove_file(db).unwrap();
+        }
+
         let s = run_forced(&ttl_zero()).unwrap();
         assert_eq!(s.reclaimed, 1);
         assert_eq!(s.young_preserved, 0);

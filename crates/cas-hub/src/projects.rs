@@ -163,20 +163,33 @@ fn known_project_path(id: &str) -> Result<PathBuf> {
     find_known_project(&registry_rows()?, id, |main| !is_disposable(main))
 }
 
+fn registry_pool(rows: usize, sessions: usize) -> Result<(rayon::ThreadPool, Duration)> {
+    const READERS: usize = 8;
+    let parallelism = (rows + sessions).clamp(1, READERS);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(parallelism)
+        .build()?;
+    let batches = rows.div_ceil(READERS - 1).max(1) as u32;
+    Ok((pool, ROW_BUDGET.min((LIST_BUDGET - ROW_BUDGET) / batches)))
+}
+
 fn find_known_project(
     rows: &[KnownRepo],
     id: &str,
     mut listed: impl FnMut(&Path) -> bool,
 ) -> Result<PathBuf> {
+    let (pool, budget) = registry_pool(rows.len(), 0)?;
     let deadline = Instant::now() + LIST_BUDGET;
-    rows.iter()
-        .filter_map(|row| {
-            let until = deadline.min(Instant::now() + ROW_BUDGET);
-            bounded_registry_read(&row.path, until, main_checkout_from_git_entries)?
-        })
-        .find(|main| stable_id("project", main) == id)
-        .filter(|main| listed(main.as_path()))
-        .context("project is not available")
+    pool.install(|| {
+        rows.par_iter()
+            .filter_map(|row| {
+                let until = deadline.min(Instant::now() + budget);
+                bounded_registry_read(&row.path, until, main_checkout_from_git_entries)?
+            })
+            .find_any(|main| stable_id("project", main) == id)
+    })
+    .filter(|main| listed(main.as_path()))
+    .context("project is not available")
 }
 
 fn is_disposable(main: &Path) -> bool {
@@ -227,12 +240,8 @@ fn projects_from_rows(
     sessions: &[HubSession],
     skip_disposable: bool,
 ) -> Result<Vec<ProjectEntry>> {
-    const READERS: usize = 8;
-    let parallelism = (rows.len() + sessions.len()).clamp(1, READERS);
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(parallelism).build()?;
+    let (pool, registry_budget) = registry_pool(rows.len(), sessions.len())?;
     let deadline = Instant::now() + LIST_BUDGET;
-    let batches = rows.len().div_ceil(READERS - 1).max(1) as u32;
-    let registry_budget = ROW_BUDGET.min((LIST_BUDGET - ROW_BUDGET) / batches);
     let until = |budget| deadline.min(Instant::now() + budget);
     let (live, registered) = pool.install(|| rayon::join(
         || sessions.par_iter()
@@ -548,7 +557,7 @@ mod tests {
 
     #[test]
     fn slow_first_rows_do_not_hide_healthy_projects_or_live_sessions_on_repeat() {
-        use std::sync::mpsc;
+        use crate::store::known_repos::with_stalled_registry_reads;
 
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, main, _) = fixture();
@@ -564,23 +573,10 @@ mod tests {
         rows.push(row(main.clone()));
 
         for _ in 0..2 {
-            std::thread::scope(|scope| {
-                let mut release = Vec::new();
-                for slow in &rows[..8] {
-                    let (started, ready) = mpsc::channel();
-                    let (hold, blocked) = mpsc::channel::<()>();
-                    release.push(hold);
-                    scope.spawn(move || {
-                        let deadline = Instant::now() + LIST_BUDGET * 2;
-                        bounded_registry_read(&slow.path, deadline, move |_| {
-                            started.send(()).unwrap();
-                            let _ = blocked.recv();
-                        }).unwrap();
-                    });
-                    ready.recv().unwrap();
-                }
+            with_stalled_registry_reads(rows[..8].iter().map(|row| row.path.clone()), || {
                 let list = projects_from_rows(rows.clone(), &sessions, false).unwrap();
-                drop(release);
+                let selected = find_known_project(&rows, &stable_id("project", &main), |_| true);
+                assert_eq!(selected.unwrap(), main);
                 assert!(list.iter().any(|p| p.path == main && p.touch_count == 1));
                 assert!(list.iter().any(|p| p.path == live && p.running_session.as_deref() == Some("live-only")));
             });

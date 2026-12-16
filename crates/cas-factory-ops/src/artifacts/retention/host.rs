@@ -296,7 +296,9 @@ fn cited(candidate: &Candidate, refs: &References) -> bool {
         && (refs.cites(&candidate.path.to_string_lossy()) || candidate.keys.iter().any(|key| refs.cites(key)))
 }
 
-fn checked_exists(path: &Path) -> Result<bool> {
+/// Validate a retention path before traversal. Missing prefixes are safe to
+/// skip. Links, protected paths and inaccessible prefixes invalidate the scan.
+pub fn checked_exists(path: &Path) -> Result<bool> {
     ensure!(path.is_absolute() && !path.components().any(|part| matches!(part, std::path::Component::ParentDir)), "non-canonical retention path");
     ensure!(!privacy_protected(path), "privacy-protected retention path: {}", path.display());
     let mut prefix = PathBuf::new();
@@ -409,12 +411,13 @@ fn candidates(
     }
     for path in &project.worktrees {
         if Instant::now() >= deadline { break; }
-        if fs::symlink_metadata(path)?.is_symlink() {
+        let md = fs::symlink_metadata(path)?;
+        if md.is_symlink() {
             found.push((Candidate { project: project.root.clone(), category: "worktrees".into(),
                 path: path.clone(), keys: Vec::new(), preserve: Some("symlinked worktree".into()) }, Duration::ZERO));
             continue;
         }
-        if !checked_exists(&path.join(".git"))? { continue; }
+        if !md.is_dir() || !checked_exists(&path.join(".git"))? { continue; }
         let worker = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
         let branch = git(path, &["branch", "--show-current"], deadline)?;
         let owners: Vec<_> = project.agents.iter().filter(|agent| agent.name == worker

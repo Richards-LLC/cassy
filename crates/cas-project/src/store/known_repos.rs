@@ -606,6 +606,62 @@ pub fn bounded_registry_read<T: Send + 'static>(
         .ok()
 }
 
+/// Probe independent paths in registry order. Limit each wait to a share of
+/// the remaining scan so a run of stalled paths cannot spend the whole budget.
+pub fn scan_registry_paths<T: Send + 'static>(
+    paths: &[PathBuf],
+    deadline: Instant,
+    read: fn(&Path) -> T,
+) -> Vec<Option<T>> {
+    use rayon::prelude::*;
+
+    const READERS: usize = 8;
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let batches = paths.len().div_ceil(READERS) as u32;
+    let budget = REGISTRY_ROW_BUDGET.min(
+        deadline.saturating_duration_since(Instant::now()) / (batches + 1),
+    );
+    let probe = |path: &PathBuf| {
+        bounded_registry_read(path, deadline.min(Instant::now() + budget), read)
+    };
+    if paths.len() == 1 {
+        return vec![probe(&paths[0])];
+    }
+    match rayon::ThreadPoolBuilder::new()
+        .num_threads(paths.len().min(READERS))
+        .build()
+    {
+        Ok(pool) => pool.install(|| paths.par_iter().map(probe).collect()),
+        Err(_) => paths.iter().map(|_| None).collect(),
+    }
+}
+
+/// Hold real read slots until the test has exercised the competing scan.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_stalled_registry_reads(paths: impl IntoIterator<Item = PathBuf>, test: impl FnOnce()) {
+    std::thread::scope(|scope| {
+        let mut releases = Vec::new();
+        for path in paths {
+            let (started, ready) = std::sync::mpsc::channel();
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            releases.push(release);
+            scope.spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                bounded_registry_read(&path, deadline, move |_| {
+                    started.send(()).unwrap();
+                    let _ = blocked.recv();
+                })
+                .unwrap();
+            });
+            ready.recv().unwrap();
+        }
+        test();
+        drop(releases);
+    });
+}
+
 /// Register `repo_path` in the host registry.
 ///
 /// **Non-fatal by design.** Every known call site is a best-effort upsert on
@@ -655,7 +711,11 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     );
     let store = open_host_known_repo_store()?;
     let rows = store.list()?;
-    let scratch = host_scratch_roots(&rows);
+    let (scratch, complete) = scratch_inventory(&rows);
+    anyhow::ensure!(
+        complete,
+        "scratch root inventory incomplete; repository not registered"
+    );
     let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
     let (stale, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
         let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
@@ -679,20 +739,28 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
 }
 
 pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
+    scratch_inventory(registered).0
+}
+
+fn scratch_inventory(registered: &[cas_store::KnownRepo]) -> (Vec<PathBuf>, bool) {
     let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
     let home = dirs::home_dir();
     let mut roots = vec![scratch_root_base()];
-    let stores =
-        std::iter::once(host_cas_dir()).chain(registered.iter().map(|repo| repo.path.join(".cas")));
-    for store in stores {
-        let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
-        let path = store.join("config.toml");
-        let Some(Some(config)) = bounded_registry_read(&path, until, |path| {
-            if !path.is_file() {
-                return None;
-            }
-            toml::from_str::<toml::Value>(&std::fs::read_to_string(path).ok()?).ok()
-        }) else {
+    let mut complete = true;
+    let configs: Vec<_> = std::iter::once(host_cas_dir().join("config.toml"))
+        .chain(registered.iter().map(|repo| repo.path.join(".cas/config.toml")))
+        .collect();
+    for result in scan_registry_paths(&configs, deadline, |path| {
+        match std::fs::metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(toml::Table::new()),
+            Ok(md) if md.is_file() => {}
+            _ => return None,
+        }
+        let text = std::fs::read_to_string(path).ok()?;
+        toml::from_str::<toml::Table>(&text).ok()
+    }) {
+        let Some(config) = result.flatten() else {
+            complete = false;
             continue;
         };
         for section in ["factory", "staging"] {
@@ -710,18 +778,22 @@ pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
             }
         }
     }
-    for i in 0..roots.len() {
-        let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
-        if let Some(canonical) = bounded_registry_read(&roots[i], until, canonical_path)
-            && !home
-                .as_deref()
-                .is_some_and(|home| home.starts_with(&canonical))
+    for result in scan_registry_paths(&roots, deadline, |path| match path.canonicalize() {
+        Ok(path) => Some(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(path.to_owned()),
+        Err(_) => None,
+    }) {
+        let Some(canonical) = result.flatten() else {
+            complete = false;
+            continue;
+        };
+        if !home.as_deref().is_some_and(|home| home.starts_with(&canonical))
             && !roots.contains(&canonical)
         {
             roots.push(canonical);
         }
     }
-    roots
+    (roots, complete)
 }
 
 pub fn scratch_root_of(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
@@ -1176,7 +1248,7 @@ mod tests {
             register_repo(&target);
             let rows = store.list().unwrap();
             let protected = cfg!(target_os = "macos");
-            assert_eq!(rows.len(), if protected { 6 } else { 3 });
+            assert_eq!(rows.len(), if protected { 5 } else { 3 });
             assert_eq!(host_scratch_roots(&rows).contains(&target), !protected);
         });
     }
@@ -1219,6 +1291,21 @@ mod tests {
             assert_eq!(recorded().len(), 2);
             register_repo_strict(&real).unwrap();
             assert_eq!(recorded(), [real.canonicalize().unwrap()]);
+
+            let store = open_host_known_repo_store().unwrap();
+            let mut stalled = Vec::new();
+            for i in 0..10 {
+                let repo = fixtures.path().join(format!("slow-{i}"));
+                store.upsert(&repo).unwrap();
+                stalled.push(repo.join(".cas/config.toml"));
+            }
+            let rows = store.list().unwrap();
+            with_stalled_registry_reads(stalled, || {
+                assert!(host_scratch_roots(&rows).contains(&scratch));
+                let unknown = registration_fixture();
+                assert!(register_repo_strict(unknown.path()).is_err());
+                assert_eq!(recorded().len(), rows.len());
+            });
         });
     }
 

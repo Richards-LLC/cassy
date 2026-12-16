@@ -1307,6 +1307,7 @@ dependencies = [
  "ignore",
  "libc",
  "ratatui",
+ "rayon",
  "regex",
  "rusqlite",
  "serde",

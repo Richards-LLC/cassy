@@ -15,7 +15,7 @@ use tracing::debug;
 
 use crate::store::KnownRepoStore;
 use crate::store::known_repos::{
-    KnownRepoState, bounded_registry_read, classify_known_repo, host_cas_dir, open_host_known_repo_store,
+    KnownRepoState, classify_known_repo, host_cas_dir, open_host_known_repo_store, scan_registry_paths,
 };
 
 /// A repository discovered via the host registry.
@@ -38,13 +38,15 @@ pub fn list_tracked_repos() -> Result<Vec<DiscoveredRepo>> {
     let store = open_host_known_repo_store()?;
     let records = store.list()?;
     let deadline = Instant::now() + Duration::from_secs(1);
+    let paths: Vec<_> = records.iter().map(|r| r.path.join(".cas/worktrees")).collect();
+    let states = scan_registry_paths(&paths, deadline, |root| {
+        root.parent()?.parent().map(classify_known_repo)
+    });
     Ok(records
         .into_iter()
-        .filter_map(|r| {
-            let until = deadline.min(Instant::now() + Duration::from_millis(100));
-            let state = bounded_registry_read(&r.path.join(".cas/worktrees"), until, |root| {
-                root.parent()?.parent().map(classify_known_repo)
-            })??;
+        .zip(states)
+        .filter_map(|(r, state)| {
+            let state = state??;
             Some(DiscoveredRepo {
                 healthy: state == KnownRepoState::Ready,
                 path: r.path,
@@ -283,13 +285,19 @@ mod tests {
             std::fs::create_dir_all(protected.join(".cas")).unwrap();
             store.upsert(&protected).unwrap();
 
-            let list = list_tracked_repos().unwrap();
-            assert_eq!(list.iter().any(|r| r.path == protected), !cfg!(target_os = "macos"));
-            assert_eq!(store.count().unwrap(), 3, "discovery must never prune a skipped row");
-            let healthy_entry = list.iter().find(|r| r.path.ends_with("healthy")).unwrap();
-            let moved_entry = list.iter().find(|r| r.path.ends_with("moved")).unwrap();
-            assert!(healthy_entry.healthy);
-            assert!(!moved_entry.healthy);
+            let mut stalled = Vec::new();
+            for i in 0..10 {
+                let repo = home.join(format!("slow-{i}"));
+                store.upsert(&repo).unwrap();
+                stalled.push(repo.join(".cas/worktrees"));
+            }
+            crate::store::known_repos::with_stalled_registry_reads(stalled, || {
+                let list = list_tracked_repos().unwrap();
+                assert_eq!(list.iter().any(|r| r.path == protected), !cfg!(target_os = "macos"));
+                assert_eq!(store.count().unwrap(), 13, "discovery must never prune a skipped row");
+                assert!(list.iter().find(|r| r.path.ends_with("healthy")).unwrap().healthy);
+                assert!(!list.iter().find(|r| r.path.ends_with("moved")).unwrap().healthy);
+            });
         });
     }
 

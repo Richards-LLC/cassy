@@ -100,6 +100,8 @@ fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
     };
 
     fs::remove_dir_all(&gone).unwrap();
+    fs::create_dir_all(healthy.join("worktrees")).unwrap();
+    fs::write(healthy.join("worktrees/.DS_Store"), b"metadata").unwrap();
     let (first, second) = (expired("first"), expired("second"));
     let reclaims = cfg!(target_os = "linux");
     assert_eq!(reclaimable_by_size(&healthy, BUDGET).len(), if reclaims { 2 } else { 0 });
@@ -122,6 +124,17 @@ fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
     {
         let protected = env.home().join("Documents/old");
         fs::create_dir_all(&protected).unwrap();
+        let alias = env.home().join("scratch-link");
+        std::os::unix::fs::symlink(&protected, &alias).unwrap();
+        let config = broken_root.join("config.toml");
+        let original = fs::read_to_string(&config).unwrap();
+        for scratch in [&alias, &protected] {
+            if scratch == &protected && !cfg!(target_os = "macos") { continue; }
+            fs::write(&config, format!("{original}\n[factory]\nscratch_root = {scratch:?}\n")).unwrap();
+            let report = crate::artifacts::retention::host::preview(&healthy, Instant::now() + BUDGET).unwrap();
+            assert!(report.incomplete && report.reclaimed_bytes() == 0, "{report:?}");
+        }
+        fs::write(config, original).unwrap();
         let root = broken_root.join("worktrees");
         if root.exists() { fs::remove_dir(&root).unwrap(); }
         for link in [root.clone(), root.join("worker")] {

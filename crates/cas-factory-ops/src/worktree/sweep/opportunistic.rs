@@ -222,7 +222,12 @@ fn sweep_repo(repo_root: &Path, config: &WorktreesConfig) -> RepoOutcome {
     let ttl = Duration::from_secs(config.abandon_ttl_hours as u64 * 3600);
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    let cas_wt_root = repo_root.join(".cas").join("worktrees");
+    let cas = repo_root.join(".cas");
+    if privacy_protected(&cas) || privacy_protected(&cas.join("cas.db")) {
+        out.repo_error = Some("privacy-protected agent registry; no worktrees reclaimed".into());
+        return out;
+    }
+    let cas_wt_root = cas.join("worktrees");
     candidates.extend(list_worktree_dirs(&cas_wt_root, true));
     if config.sweep_claude_agent_dirs {
         let claude_wt_root = repo_root.join(".claude").join("worktrees");

@@ -1232,10 +1232,26 @@ pub fn collect_until(
     clean: bool,
     deadline: Option<std::time::Instant>,
 ) -> ReviewReport {
+    use crate::artifacts::retention::host::checked_exists;
+    use crate::store::known_repos::privacy_protected;
+
+    let mut report = ReviewReport { schema_version: 1, dry_run: !clean, ..Default::default() };
+    if privacy_protected(cas)
+        || privacy_protected(&cas.join("config.toml"))
+        || privacy_protected(&cas.join("config.yaml"))
+        || cas.is_symlink()
+    {
+        report.incomplete = true;
+        return report;
+    }
     let cas = cas.canonicalize().unwrap_or_else(|_| cas.to_path_buf());
     let cas = cas.as_path();
     let base = base(cas);
-    let mut report = ReviewReport { schema_version: 1, dry_run: !clean, ..Default::default() };
+    // A configured scratch drive can redirect enumeration outside the store.
+    if checked_exists(&base).is_err() {
+        report.incomplete = true;
+        return report;
+    }
     let mut cleaned = 0usize;
     let collector = clean
         .then(|| collector_lock(cas, false).ok().flatten())

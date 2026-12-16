@@ -226,11 +226,16 @@ async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
     let mut env = TestEnvGuard::temp_home();
     let (root, worker, task) = fixture(&mut env, "claude");
     let agents = crate::store::open_agent_store(&root).unwrap();
-    // The daemon's pass reads the worker's own transcript.
-    let transcript = crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(&root, &worker).unwrap();
-    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-    std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
+    // The daemon's pass reads the worker's own transcript, found only once
+    // Claude has written it under HOME's projects folder.
+    let slug = crate::factory_context_reset::claude_project_slug(&worker.metadata["clone_path"]);
+    let session = worker.cc_session_id.as_deref().unwrap_or(&worker.id);
+    let written = env.home().join(".claude/projects").join(slug).join(format!("{session}.jsonl"));
+    std::fs::create_dir_all(written.parent().unwrap()).unwrap();
+    std::fs::write(&written, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
         "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
+    let transcript = crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(&root, &worker).unwrap();
+    assert_eq!(transcript, written);
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
     // cas-f030: unrecorded, the next agent on the task would be asked at once,
     // so a checkpoint record that cannot be written asks nothing, and the

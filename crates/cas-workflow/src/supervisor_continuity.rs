@@ -17,8 +17,8 @@ const SOURCE: &str = "supervisor-handoff";
 const RECOVERY_SOURCE: &str = "integrated-delivery-recovery";
 /// Prefix of the one-line pointer to an older unread handoff receipt.
 const EARLIER_RECEIPT: &str = "- Earlier receipt: ";
-/// cas-1dbd: the predecessor's newest verified operator directions.
-const DIRECTIONS: &str = "Operator directions, newest first (read each in the receipt; a newer direction, correction or hold supersedes older ones)";
+/// cas-1dbd: the predecessor's same-session human directions.
+const DIRECTIONS: &str = "Operator directions this session, newest first. Before acting, read each in the receipt and reconcile: the newest direction, correction or hold supersedes older ones and any plan built on them";
 
 /// cas-27e3: each parked delivery costs a git integration check plus the
 /// close merge/content guard, 2-21 s apiece on a 202-delivery store, which held
@@ -339,7 +339,6 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                         dir.join(format!("{inherited}.json")).display()
                     )
                 } else if label == DIRECTIONS {
-                    // The text stays in the private receipt, not this prompt.
                     format!("- #{} at {} from {}\n", row["id"],
                         row["created_at"].as_str().unwrap_or_default(), row["source"].as_str().unwrap_or_default())
                 } else if codex {

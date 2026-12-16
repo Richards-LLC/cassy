@@ -21,7 +21,8 @@
   live or sends the operator to finish a draft.
 - **A successor supervisor sees the latest operator directions** — Was: a
   handoff carried only unread messages, so a direction, correction or hold the
-  ending supervisor had already read was missing and its older reading of the
-  request survived. Now: the handoff lists the newest verified operator
-  directions, newest first, by message number and time. Their text stays in
-  the local handoff receipt.
+  ending supervisor had already read, or one typed in the supervisor pane, was
+  missing and an older "go" could look current. Now: the handoff lists every
+  verified phone or pane direction from that session, newest first by when it
+  happened, and tells the successor to reconcile them before acting. Their
+  text stays in the local handoff receipt.

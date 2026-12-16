@@ -38,8 +38,8 @@ pub struct SessionEnd {
     pub tasks: Vec<Value>,
     pub workers: Vec<Value>,
     pub pending: Vec<Value>,
-    /// Newest verified operator directions to this supervisor, processed or
-    /// not, newest first (cas-1dbd).
+    /// Every same-session human direction (verified Commander send or
+    /// terminal input), processed or not, newest occurrence first (cas-1dbd).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directions: Vec<Value>,
 }
@@ -318,13 +318,10 @@ fn snapshot(
         }
         handoff.pending.extend(asks);
         handoff.pending.extend(inherited_receipts);
-        // cas-1dbd: a direction the supervisor already processed is absent
-        // from `pending`. Keep the newest verified ones so a successor follows
-        // the latest instruction, correction or hold, not an older reading.
         handoff.directions = rows(
             conn,
             "prompt_queue",
-            "SELECT id,source,prompt,created_at FROM prompt_queue WHERE source LIKE 'commander:%' AND operator_verified=1 AND (target=?1 OR (target='supervisor' AND ?2 IS NOT NULL)) AND factory_session IS ?2 ORDER BY id DESC LIMIT 5",
+            "SELECT id,source,prompt,created_at FROM prompt_queue WHERE factory_session IS ?2 AND ((source LIKE 'commander:%' AND operator_verified=1 AND (target=?1 OR (target='supervisor' AND ?2 IS NOT NULL))) OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL)) ORDER BY julianday(created_at) DESC, id DESC",
             &[&name, &session],
         )?;
     }

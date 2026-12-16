@@ -94,15 +94,20 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
             let report = queue.message_delivery_report(*id).unwrap().unwrap();
             assert_eq!(report.stage, cas_store::DeliveryStage::Gated);
         }
-        // cas-1dbd: the ending supervisor already read a ship-now, a passing
-        // meeting mention and a later hold, so none of them is pending.
-        let directions: Vec<_> = ["Ship it to production now.", "FYI: review meeting at 2 PM.", "Hold the release until I confirm."]
-            .map(|text| {
-                let id = queue.enqueue_operator_message("commander:fixture@Phone", "ending", text,
-                    Some("old-session"), None, None, false, None, &stamp).unwrap().id();
-                queue.mark_processed(id).unwrap();
-                (id, text)
-            }).into_iter().rev().collect();
+        // cas-1dbd: the ending supervisor already read a phone ship-now and a
+        // passing meeting mention; the operator then typed a hold in the pane,
+        // and an older pane go is captured last.
+        let before = chrono::Utc::now();
+        let [ship, meeting] = ["Ship it to production now.", "FYI: review meeting at 2 PM."].map(|text| {
+            let id = queue.enqueue_operator_message("commander:fixture@Phone", "ending", text,
+                Some("old-session"), None, None, false, None, &stamp).unwrap().id();
+            queue.mark_processed(id).unwrap();
+            (id, text)
+        });
+        let typed = |turn, text, at| (queue.record_terminal_transcript_turn("old-session", "pane", turn, text, at).unwrap(), text);
+        let hold = typed("2", "Hold the release until I confirm.", chrono::Utc::now());
+        let stale = typed("1", "Go live with the old build.", before - chrono::Duration::minutes(1));
+        let directions = [hold, meeting, ship, (phone, "Go"), stale];
         handle_session_end(&HookInput { session_id: ending.id.clone(),
             reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
         env.set("CAS_AGENT_ROLE", "supervisor");
@@ -112,20 +117,22 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         let start = HookInput { session_id: "successor-id".into(), ..Default::default() };
         handle_session_start(&start, Some(&root)).unwrap();
         handle_session_start(&start, Some(&root)).unwrap();
-        // The successor's handoff lists every direction newest first; their
-        // text stays in the private receipt.
+        // The successor reconciles every direction, newest occurrence first;
+        // their text stays in the private receipt.
         let handoff: String = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
             "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = ?1",
             [successor], |row| row.get(0)).unwrap();
+        assert!(handoff.contains("Before acting, read each in the receipt and reconcile"), "{handoff}");
         let listed: Vec<_> = directions.iter().map(|(id, text)| {
-            assert!(!handoff.contains(text), "{handoff}");
+            assert!(*id == phone || !handoff.contains(text), "{handoff}");
             handoff.find(&format!("- #{id} at ")).unwrap_or_else(|| panic!("direction #{id} missing: {handoff}"))
         }).collect();
         assert!(listed.is_sorted(), "newest direction first: {handoff}");
         let receipt = handoff.lines().find_map(|line| line.strip_prefix("Receipt: ")).unwrap();
         let receipt: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(receipt).unwrap()).unwrap();
-        let texts: Vec<_> = receipt["directions"].as_array().unwrap().iter().map(|row| row["prompt"].as_str().unwrap()).collect();
-        assert_eq!(texts[..3], directions.iter().map(|(_, text)| *text).collect::<Vec<_>>()[..], "{receipt}");
+        let rows: Vec<_> = receipt["directions"].as_array().unwrap().iter()
+            .map(|row| (row["id"].as_i64().unwrap(), row["prompt"].as_str().unwrap())).collect();
+        assert_eq!(rows, directions, "{receipt}");
         for (id, body) in &carried {
             let row = queue.queued_prompt(*id).unwrap().unwrap();
             assert_eq!((row.target.as_str(), row.factory_session.as_deref()),

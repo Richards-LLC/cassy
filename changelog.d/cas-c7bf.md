@@ -19,8 +19,8 @@
   With no live worker the daemon re-executes onto the installed build at
   once. Its build check gives up after 5 seconds and never blocks the
   daemon. Otherwise the notice gives the `cas factory reexec` command to run.
-- **Reexec no longer drops spawn requests already taken from the queue** —
-  Was: a reexec could start while spawn requests it had just taken from the
+- **Reexec no longer drops spawn requests already taken from the queue** — Was:
+  a reexec could start while spawn requests it had just taken from the
   queue were still waiting to start, and the new daemon never saw them. Now:
   a manual reexec refuses and names those requests. The automatic reexec
   cancels them and tells the supervisor to re-issue them.

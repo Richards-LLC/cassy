@@ -790,7 +790,7 @@ pub async fn reexec_settles_dequeued_spawn_requests_cas_c7bf() {
     // It deletes itself once its preflight passes, so no exec can succeed.
     let candidate = script("candidate", r#"printf '%s\n' '{"supported_schemas":[1]}'; rm -f "$0""#);
     let error = daemon.reexec(&candidate, "next", None, "held").await.unwrap_err().to_string();
-    assert!(error.contains(&format!("spawn_request:{id}")), "{error}");
+    assert!(error.contains(&format!("{}:{id}", "spawn_request")), "{error}");
     daemon.enqueue_spawn_requests().unwrap();
     assert_eq!(daemon.pending_spawns.len(), 1, "the refused reexec kept the dequeued row");
 

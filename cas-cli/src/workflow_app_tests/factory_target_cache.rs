@@ -486,11 +486,18 @@ mod retirement {
         task.status = cas_types::TaskStatus::Closed;
         tasks.update(&task).unwrap();
 
-        let mut unknown: serde_json::Value = serde_json::from_slice(&released).unwrap();
-        unknown["task_id"] = "cas-unknown".into();
-        fs::write(&record_path, serde_json::to_vec(&unknown).unwrap()).unwrap();
-        admission_gc(&root, policy);
-        assert_eq!(fs::read(&output).unwrap(), b"regenerable", "a task unknown to the store keeps the output");
+        for (guard, task_id) in [("a task unknown to the store", Some("cas-unknown")), ("a slot with no task", None)] {
+            let mut record: serde_json::Value = serde_json::from_slice(&released).unwrap();
+            match task_id {
+                Some(id) => record["task_id"] = id.into(),
+                None => { record.as_object_mut().unwrap().remove("task_id"); }
+            }
+            fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+            let report = admission_gc(&root, policy);
+            let kept = report.caches.iter().find(|cache| cache.path == target).unwrap();
+            assert_eq!(kept.disposition, CacheDisposition::Indeterminate, "{guard}: {kept:?}");
+            assert_eq!(fs::read(&output).unwrap(), b"regenerable", "{guard} keeps the output");
+        }
         fs::write(&record_path, &released).unwrap();
 
         let report = admission_gc(&root, policy);

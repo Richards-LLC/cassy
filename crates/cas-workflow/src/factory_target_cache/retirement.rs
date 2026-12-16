@@ -212,7 +212,7 @@ pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
 pub(super) fn released_slot_owner_terminal(cas_root: &Path, target: &Path) -> Option<bool> {
     #[cfg(unix)]
     if let Some((worktree, task_id)) = super::owner::released_removed_slot(cas_root, target) {
-        return Some(!abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true));
+        return Some(task_id.is_some_and(|task_id| !abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true)));
     }
     let _ = (cas_root, target);
     None

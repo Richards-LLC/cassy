@@ -332,14 +332,14 @@ pub(super) fn abandoned_slots(cas_root: &Path) -> Vec<(PathBuf, String, PathBuf)
     }).collect()
 }
 
-pub(super) fn released_removed_slot(cas_root: &Path, target: &Path) -> Option<(PathBuf, String)> {
+pub(super) fn released_removed_slot(cas_root: &Path, target: &Path) -> Option<(PathBuf, Option<String>)> {
     if target.parent()? != slot_directory(cas_root) { return None; }
     let record = read_record(&cas_root.join(WORKER_TARGET_OWNERS)
         .join(format!("{}.json", slot_key(target)?))).ok()?;
     if !record.released || !crate::factory_scratch::removed_worker(cas_root, &record.worktree) {
         return None;
     }
-    Some((record.worktree, record.task_id?))
+    Some((record.worktree, record.task_id))
 }
 
 fn lock_allocation(cas_root: &Path, worktree: &Path) -> io::Result<fs::File> {

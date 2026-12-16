@@ -55,12 +55,12 @@ pub mod registration;
 pub use registration::register_session_start_agent;
 pub use registration::{
     apply_factory_worker_metadata, ensure_factory_process_owner, parse_agent_role_hint,
-    prepare_registration, register_with_role_reconciliation, same_factory_session,
-    stamp_harness_parent_fingerprint, supervisor_session_ended,
+    register_with_role_reconciliation, stamp_harness_parent_fingerprint,
+    supervisor_session_ended,
 };
 pub(crate) use registration::{
-    WORKER_LAUNCH_SPEC, queue_stale_factory_worker_shutdown,
-    recover_supervisor_verification_dispatches,
+    WORKER_LAUNCH_SPEC, prepare_registration, queue_stale_factory_worker_shutdown,
+    recover_supervisor_verification_dispatches, same_factory_session,
 };
 
 /// Longest the symbol index may go un-refreshed before the daemon stops waiting for an idle
@@ -266,6 +266,7 @@ impl EmbeddedDaemon {
     }
 
     /// The registration this daemon heartbeats for, as it was committed.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn heartbeat_owner(&self) -> Option<Arc<Agent>> {
         self.owner().clone()
     }
@@ -1645,12 +1646,8 @@ impl EmbeddedDaemon {
                     agent_role,
                     cc_pid
                 );
-                // Store PID → session mapping
-                {
-                    let mut pid_sessions = self.pid_sessions.write().await;
-                    pid_sessions.insert(cc_pid, session_id.clone());
-                }
-                // Register agent immediately with name, role, and PID from hook's environment
+                // Register agent immediately with name, role, and PID from hook's
+                // environment. It maps the PID only to a registration it accepts.
                 self.register_agent(session_id, agent_name, agent_role, cc_pid, clone_path)
                     .await;
                 DaemonResponse::Ok
@@ -1759,6 +1756,7 @@ impl EmbeddedDaemon {
                 && agent.cc_session_id.as_deref() == Some(session_id.as_str())
                 && self.can_adopt_heartbeat(agent))
         {
+            self.pid_sessions.write().await.insert(cc_pid, session_id);
             return;
         }
 
@@ -1796,16 +1794,6 @@ impl EmbeddedDaemon {
                     is_our_agent,
                 );
 
-                // The socket's in-memory PID mapping must agree with the
-                // canonical durable identity; otherwise GetSession would
-                // immediately feed the discarded fresh id back into MCP.
-                if reused {
-                    self.pid_sessions
-                        .write()
-                        .await
-                        .insert(cc_pid, agent.id.clone());
-                }
-
                 // Force an immediate heartbeat so the agent doesn't start the
                 // stale countdown waiting for the next 30s daemon tick.
                 match store.heartbeat_registration(&agent) {
@@ -1814,6 +1802,14 @@ impl EmbeddedDaemon {
                         "Immediate post-registration heartbeat failed"),
                     Ok(true) => {}
                 }
+                // Map the PID only to the canonical durable identity of a
+                // registration that is still current. A refused notice leaves
+                // the mapping as it was, so GetSession never feeds a discarded
+                // or ended id back into MCP.
+                self.pid_sessions
+                    .write()
+                    .await
+                    .insert(cc_pid, agent.id.clone());
                 let agent = Arc::new(agent);
                 if is_our_agent {
                     *self.owner() = Some(agent.clone());
@@ -1859,7 +1855,7 @@ impl EmbeddedDaemon {
 
     /// This process is the live supervisor row's backend or harness, on this
     /// machine, and the row is the current registration with no recorded end.
-    pub fn owns_current_supervisor(cas_root: &std::path::Path, agent: &Agent) -> bool {
+    pub(crate) fn owns_current_supervisor(cas_root: &std::path::Path, agent: &Agent) -> bool {
         Self::owns_supervisor_process(agent)
             && cas_store::SqliteAgentStore::open(cas_root)
                 .and_then(|store| store.current_supervisor_registration(agent)).unwrap_or(false)

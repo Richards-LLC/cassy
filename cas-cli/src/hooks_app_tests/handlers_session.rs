@@ -240,6 +240,75 @@ fn supervisor_session_start_warns_and_repairs_registered_role_mismatch() {
     assert_eq!(repaired.agent_type, crate::types::AgentType::Primary);
 }
 
+/// The start hook commits a supervisor once, before it notifies the daemon.
+/// A session that ends while the hook is still running stays ended.
+#[cfg(unix)]
+#[test]
+fn supervisor_session_start_registers_once_cas_7a27() {
+    use crate::mcp::socket::{DaemonEvent, DaemonResponse, socket_path};
+    use std::io::{BufRead, Write};
+
+    let id = "staging-session";
+    let tmp = tempfile::tempdir().unwrap();
+    let agent_store = crate::store::open_agent_store(tmp.path()).unwrap();
+    agent_store.init().unwrap();
+    let mut env = staging_env("supervisor");
+    env.set("CAS_AGENT_NAME", "ends-mid-start");
+    env.set("CAS_FACTORY_SESSION", "factory-ends-mid-start");
+    let input = session_input(tmp.path().to_str().unwrap());
+
+    // Stands in for the daemon: the session ends before the start is answered.
+    let listener = std::os::unix::net::UnixListener::bind(socket_path(tmp.path())).unwrap();
+    let root = tmp.path().to_path_buf();
+    let (ended, committed) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let reply = serde_json::to_string(&DaemonResponse::Ok).unwrap();
+        loop {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&stream).read_line(&mut line).unwrap();
+            if matches!(
+                serde_json::from_str::<DaemonEvent>(&line),
+                Ok(DaemonEvent::SessionStart { .. })
+            ) {
+                // Closed first, so the end hook's own notice fails at once.
+                drop(listener);
+                let row = crate::store::open_agent_store(&root).unwrap().get(id).unwrap();
+                let end = HookInput {
+                    session_id: id.into(),
+                    reason: Some("exit".into()),
+                    ..HookInput::default()
+                };
+                let _ = handle_session_end(&end, Some(&root));
+                ended.send(row).unwrap();
+                let _ = writeln!(stream, "{reply}");
+                return;
+            }
+            let _ = writeln!(stream, "{reply}");
+        }
+    });
+    let _ = handle_session_start(&input, Some(tmp.path()));
+
+    let committed = committed
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the start hook notifies the daemon after it commits");
+    assert_eq!(committed.role, AgentRole::Supervisor);
+    assert!(
+        cas_store::SqliteAgentStore::open(tmp.path())
+            .unwrap()
+            .last_supervisor_end(id)
+            .unwrap()
+            .is_some(),
+        "the session ended inside its start hook"
+    );
+    if let Ok(row) = agent_store.get(id) {
+        assert_eq!(
+            row.registered_at, committed.registered_at,
+            "the start hook began a second epoch after the end"
+        );
+    }
+}
+
 /// cas-8563b (D4): every factory SessionStart leaves a
 /// `session_start_fired` record naming its role, so a role whose hook
 /// never fires shows up as missing rows.

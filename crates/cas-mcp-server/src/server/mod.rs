@@ -1334,6 +1334,15 @@ pub mod backend;
 pub(crate) use backend::run as run_backend;
 pub use front::serving_state;
 
+/// The front's release when its transport closes, for tests in the
+/// application crate.
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub fn release_front_session(
+    root: &std::path::Path, id: &str, backend: u32, start: Option<u64>,
+) -> anyhow::Result<()> {
+    front::release_front_session(root, id, backend, start)
+}
+
 /// Application callbacks the server runtime uses.
 pub struct ServerHooks {
     pub classify_parent: fn(u32) -> parent_watchdog::ParentState,

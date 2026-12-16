@@ -165,7 +165,7 @@ fn apply_agent_role(agent: &mut Agent, role: AgentRole) {
 
 pub use crate::supervisor_continuity::supervisor_session_ended;
 
-pub fn same_factory_session(factory: Option<&str>) -> bool {
+pub(crate) fn same_factory_session(factory: Option<&str>) -> bool {
     factory == std::env::var("CAS_FACTORY_SESSION").ok().as_deref()
 }
 
@@ -264,7 +264,7 @@ pub fn ensure_factory_process_owner(
     )))
 }
 
-pub fn prepare_registration(
+pub(crate) fn prepare_registration(
     store: &dyn crate::store::AgentStore,
     agent: &Agent,
 ) -> crate::store::Result<Agent> {
@@ -491,8 +491,15 @@ pub(super) fn register_session_start_identity(
             Err(crate::store::StoreError::NotFound(_)) => None,
             Err(error) => return Err(error),
         };
+        // A stamped supervisor's start carries no role, and its end deletes
+        // the row: the end receipt is then the only record of what it was.
         let supervisor = configured_role == Some(AgentRole::Supervisor)
-            || committed.as_ref().is_some_and(|row| row.role == AgentRole::Supervisor);
+            || match &committed {
+                Some(row) => row.role == AgentRole::Supervisor,
+                None => cas_store::SqliteAgentStore::open(cas_root)?
+                    .last_supervisor_end(id)?
+                    .is_some(),
+            };
         if supervisor || !caller_env {
             if let Some(row) = committed
                 && row.is_alive()

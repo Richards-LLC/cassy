@@ -532,7 +532,7 @@ async fn watch_updates(
 pub(super) const TRANSPORT_CLOSED: &str = "front_transport_closed";
 
 #[cfg(unix)]
-pub fn release_front_session(
+pub(super) fn release_front_session(
     root: &std::path::Path, id: &str, backend: u32, start: Option<u64>,
 ) -> Result<()> {
     super::runtime::release_backend_tasks(root, id, TRANSPORT_CLOSED, backend, start)

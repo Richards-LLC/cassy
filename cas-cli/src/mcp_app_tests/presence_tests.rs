@@ -410,7 +410,7 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
     #[cfg(unix)]
     {
         use crate::hooks::handlers::cleanup_agent_leases_for_end;
-        use cas_mcp_server::server::front::release_front_session;
+        use cas_mcp_server::server::release_front_session;
         use crate::supervisor_continuity::record_harness_end;
 
         let exit_reason = "exit";
@@ -2013,6 +2013,12 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
             })
             .await;
         daemon.await_cloud_presence().await;
+        // The refused start leaves the PID on the registration it had.
+        assert!(
+            matches!(daemon.handle_socket_event(DaemonEvent::GetSession { cc_pid: pid }).await,
+            DaemonResponse::Session { session_id } if session_id == hook.id),
+            "{session}"
+        );
     }
 
     let after = store.get(&hook.id).unwrap();
@@ -2031,6 +2037,7 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
     let recycled = store.get(&hook.id).unwrap();
     assert_ne!(recycled.pid_starttime, after.pid_starttime);
     fx.cloud.state().agents.clear();
+    daemon.pid_sessions.write().await.remove(&pid);
     daemon
         .handle_socket_event(DaemonEvent::SessionStart {
             session_id: hook.id.clone(),
@@ -2043,6 +2050,10 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
     daemon.await_cloud_presence().await;
     assert_eq!(store.get(&hook.id).unwrap().last_heartbeat, recycled.last_heartbeat);
     assert!(!fx.cloud.state().agents.contains_key(&hook.id));
+    assert!(matches!(
+        daemon.handle_socket_event(DaemonEvent::GetSession { cc_pid: pid }).await,
+        DaemonResponse::NoSession
+    ));
 }
 
 /// The hook commits a start before it notifies the socket. A notification
@@ -2066,26 +2077,37 @@ async fn start_notice_after_a_terminal_end_starts_nothing_cas_7a27() {
                     ..Default::default()
                 }, Some(&root))).await.unwrap().unwrap();
             assert!(agents.get(id).is_err());
+            assert!(registry.last_supervisor_end(id).unwrap().is_some());
         }
-        daemon
-            .handle_socket_event(DaemonEvent::SessionStart {
-                session_id: id.into(),
-                agent_name: Some(id.into()),
-                agent_role: Some("supervisor".into()),
-                cc_pid: our_cc_pid(),
-                clone_path: None,
-            })
-            .await;
-        daemon.await_cloud_presence().await;
-        assert!(daemon.heartbeat_id().is_none(), "{id}");
-        assert!(!fx.cloud.state().agents.contains_key(id), "{id}");
-        match agents.get(id) {
-            Ok(row) => {
-                assert_eq!(id, "late-notice-retained");
-                assert_eq!(row.registered_at, committed.registered_at);
-                assert!(registry.session_end_recorded(id).unwrap());
+        // A stamped supervisor's own start named no role.
+        for role in [Some("supervisor"), None] {
+            daemon
+                .handle_socket_event(DaemonEvent::SessionStart {
+                    session_id: id.into(),
+                    agent_name: Some(id.into()),
+                    agent_role: role.map(Into::into),
+                    cc_pid: our_cc_pid(),
+                    clone_path: None,
+                })
+                .await;
+            daemon.await_cloud_presence().await;
+            assert!(daemon.heartbeat_id().is_none(), "{id} {role:?}");
+            assert!(!fx.cloud.state().agents.contains_key(id), "{id} {role:?}");
+            assert!(
+                matches!(
+                    daemon.handle_socket_event(DaemonEvent::GetSession { cc_pid: our_cc_pid() }).await,
+                    DaemonResponse::NoSession
+                ),
+                "{id} {role:?}"
+            );
+            match agents.get(id) {
+                Ok(row) => {
+                    assert_eq!(id, "late-notice-retained", "{role:?}");
+                    assert_eq!(row.registered_at, committed.registered_at);
+                    assert!(registry.session_end_recorded(id).unwrap());
+                }
+                Err(_) => assert_eq!(id, "late-notice-deleted", "{role:?}"),
             }
-            Err(_) => assert_eq!(id, "late-notice-deleted"),
         }
     }
 
@@ -2095,4 +2117,19 @@ async fn start_notice_after_a_terminal_end_starts_nothing_cas_7a27() {
     session_start(&resumed, id, id).await;
     assert_eq!(resumed.heartbeat_id().as_deref(), Some(id));
     assert!(fx.cloud.state().agents.contains_key(id));
+
+    // An ended session's late notice does not take the live session's PID.
+    resumed
+        .handle_socket_event(DaemonEvent::SessionStart {
+            session_id: "late-notice-retained".into(),
+            agent_name: Some("late-notice-retained".into()),
+            agent_role: Some("supervisor".into()),
+            cc_pid: our_cc_pid(),
+            clone_path: None,
+        })
+        .await;
+    assert!(
+        matches!(resumed.handle_socket_event(DaemonEvent::GetSession { cc_pid: our_cc_pid() }).await,
+        DaemonResponse::Session { session_id } if session_id == id)
+    );
 }

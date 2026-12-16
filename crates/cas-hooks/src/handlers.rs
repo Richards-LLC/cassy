@@ -289,8 +289,9 @@ pub(crate) use handlers_session::{
 };
 pub use handlers_session::{generate_session_title_sync, handle_session_end, handle_session_start};
 #[cfg(any(test, feature = "test-support"))]
-pub use handlers_state::cleanup_observed_agent_leases;
-pub use handlers_state::cleanup_agent_leases_for_end;
+pub use handlers_state::{cleanup_agent_leases_for_end, cleanup_observed_agent_leases};
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) use handlers_state::cleanup_agent_leases_for_end;
 pub(crate) use handlers_state::{
     clear_session_files,
     current_agent_id, owns_native_subagent,

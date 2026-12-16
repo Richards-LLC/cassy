@@ -1290,6 +1290,15 @@ impl FactoryConfig {
         self.max_workers.unwrap_or_else(default_max_workers)
     }
 
+    /// cas-f030: effective worker checkpoint percentage. 0 would checkpoint a
+    /// restarted worker on its first measurement, so an out-of-range stored
+    /// value reads as the default.
+    pub fn worker_context_checkpoint_percent(&self) -> u8 {
+        Some(self.context_recycle_threshold_percent)
+            .filter(|percent| (1..=100).contains(percent))
+            .unwrap_or_else(default_context_recycle_threshold_percent)
+    }
+
     /// Effective clear percentage; an out-of-range stored value reads as the default.
     pub fn supervisor_context_budget_percent(&self) -> u8 {
         self.supervisor_context_budget_percent

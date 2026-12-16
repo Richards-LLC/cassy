@@ -230,8 +230,15 @@ async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
     std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
         "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
-    reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
+    // cas-f030: an unwritable checkpoint record never repeats the urgent request.
+    std::fs::write(root.join("worker-checkpoints"), "not a directory").unwrap();
+    for _ in 0..2 {
+        reconcile_context(&root, &agents.get(&worker.id).unwrap(), &task, Some(&transcript)).unwrap();
+    }
     assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
+    let asked = crate::store::open_prompt_queue_store(&root).unwrap()
+        .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 100).unwrap();
+    assert_eq!(asked.len(), 1);
 
     // The worker follows its checkpoint with a close.
     let core = Application.test_core(&root, &worker.id);
@@ -467,17 +474,26 @@ fn latest_call_requests_checkpoint_then_recycles_same_task_cas_8d7a() {
 #[test]
 fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_cas_f030() {
     let mut env = TestEnvGuard::temp_home();
-    let (root, worker, task) = fixture(&mut env, "claude");
+    let (root, mut worker, task) = fixture(&mut env, "claude");
+    // 0% would checkpoint every restart on its first measurement; it reads as the default 80%.
+    let config = root.join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap()
+        .replacen("[factory]\n", "[factory]\ncontext_recycle_threshold_percent = 0\n", 1);
+    std::fs::write(&config, text).unwrap();
     let transcript = root.join("usage.jsonl");
+    let name = worker.name.clone();
     let measure = |agent: &Agent, input: u64| {
         std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
             "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":input - 200}}}))).unwrap();
         reconcile_context(&root, agent, &task, Some(&transcript)).unwrap();
         crate::store::open_prompt_queue_store(&root).unwrap()
-            .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 100).unwrap()
+            .peek_for_targets(&[&name], Some("lifecycle-factory"), 100).unwrap()
     };
-    // Claude's statusline reports the window; the limit is 80% (the default) of it.
-    crate::supervisor_auto_clear::record_harness_window(&root, &worker.id, 1_000_000);
+    // A confirmed clear keeps the agent ID and moves the Claude session, whose
+    // statusline reports the window; the limit is 80% of it.
+    worker.cc_session_id = Some("claude-session-cleared".into());
+    crate::store::open_agent_store(&root).unwrap().update(&worker).unwrap();
+    crate::supervisor_auto_clear::record_harness_window(&root, "claude-session-cleared", 1_000_000);
     assert!(measure(&worker, 799_999).is_empty());
     let rows = measure(&worker, 800_000);
     assert_eq!(rows.len(), 1);
@@ -543,8 +559,11 @@ fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() 
         assert!(spawns.peek(100).unwrap().is_empty(), "no recycle while the run owns the build");
     }
     crate::factory_worker_runs::finish(&root, &run, 0, chrono::Utc::now()).unwrap();
+    // cas-f030: a window reported after the request raises the limit past this
+    // context; the requested checkpoint still ends in its restart.
+    crate::supervisor_auto_clear::record_harness_window(&root, &worker.id, 1_000_000);
     for _ in 0..3 {
-        reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
+        reconcile_context(&root, &agents.get(&worker.id).unwrap(), &task, Some(&transcript)).unwrap();
     }
     let requests = spawns.peek(100).unwrap();
     assert_eq!(requests.len(), 1, "one recycle once the run has exited");

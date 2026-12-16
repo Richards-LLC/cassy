@@ -55,7 +55,7 @@ pub(crate) fn worker_context_notice(
 ) -> Option<String> {
     if agent.role != cas_types::AgentRole::Worker { return None; }
     let threshold = crate::config::Config::load(root).ok()?.factory()
-        .context_recycle_threshold_percent;
+        .worker_context_checkpoint_percent();
     let usage = transcript.and_then(|path| worker_context_usage(root, agent, path));
     let (bucket, text) = match usage {
         Some(ContextUsage { input_tokens, model_context_window: Some(window) }) if window > 0 => {
@@ -104,8 +104,10 @@ pub fn worker_context_usage(
     // cas-f030: Claude transcripts carry no window; its statusline input
     // reports one per session, which the checkpoint limit is a percent of.
     if usage.model_context_window.is_none() {
+        // A confirmed clear keeps the agent ID and moves cc_session_id.
+        let session = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
         usage.model_context_window =
-            cas_workflow::supervisor_auto_clear::harness_window(root, &agent.id);
+            cas_workflow::supervisor_auto_clear::harness_window(root, session);
     }
     Some(usage)
 }

@@ -263,7 +263,7 @@ pub fn reconcile_context(
         return Ok(());
     };
     let config = crate::config::Config::load(root)?;
-    let percent = config.factory().context_recycle_threshold_percent;
+    let percent = config.factory().worker_context_checkpoint_percent();
     let window = usage.model_context_window.filter(|window| *window > 0);
     let limit = checkpoint_limit(percent, window);
     let record_path = checkpoint_record_path(root, session, &task.id);
@@ -274,13 +274,19 @@ pub fn reconcile_context(
             if record.baseline_agent.as_deref() != Some(worker.id.as_str()) {
                 record.baseline_agent = Some(worker.id.clone());
                 record.baseline = input_tokens;
-                write_checkpoint_record(&record_path, &record)?;
+                // Unsaved, the next tick measures the baseline again: later, so higher.
+                if let Err(error) = write_checkpoint_record(&record_path, &record) {
+                    tracing::warn!(%error, task = %task.id, "cannot record the restart's context baseline");
+                }
             }
             rearm_threshold(limit, record.baseline)
         }
         _ => limit,
     };
-    if input_tokens < threshold {
+    let over = input_tokens >= threshold;
+    // A requested checkpoint runs to its handoff and restart whatever a later
+    // window report does to the limit.
+    if !over && !worker.metadata.contains_key(CHECKPOINT_REQUEST) {
         return Ok(());
     }
     let _lock = crate::worker_task_queue::worker_lock(root, worker, "lifecycle")
@@ -338,6 +344,9 @@ pub fn reconcile_context(
         }
         return Ok(());
     }
+    if !over {
+        return Ok(());
+    }
     let prefix = cli.backend().capabilities().tool_prefix;
     let basis = match window {
         Some(window) => format!("; {percent}% of the {window}-token model window"),
@@ -350,25 +359,36 @@ pub fn reconcile_context(
         handoffs[0].display(),
         task.id,
     );
-    // cas-f030: stamped, so the turn ledger attributes the wake to this row.
-    crate::store::open_prompt_queue_store(root)?.enqueue_urgent_with_outcome(
-        "director",
-        &worker.name,
-        &prompt,
-        Some(session),
-        Some("Worker context checkpoint"),
-        Some(cas_store::NotificationPriority::High),
-        true,
-        Some(&cas_store::QueueOrigin::Daemon),
-    )?;
-    write_checkpoint_record(
-        &record_path,
-        &CheckpointRecord { nudged_agent: worker.id.clone(), ..CheckpointRecord::default() },
-    )?;
+    // cas-f030: the in-flight marker is saved before the urgent row, so a
+    // failure after it can never queue a second request for this agent.
     current
         .metadata
         .insert(CHECKPOINT_REQUEST.into(), chrono::Utc::now().to_rfc3339());
     agents.update(&current)?;
+    // Stamped, so the turn ledger attributes the wake to this row.
+    let queued: crate::Result<_> = crate::store::open_prompt_queue_store(root).and_then(|queue| {
+        Ok(queue.enqueue_urgent_with_outcome(
+            "director",
+            &worker.name,
+            &prompt,
+            Some(session),
+            Some("Worker context checkpoint"),
+            Some(cas_store::NotificationPriority::High),
+            true,
+            Some(&cas_store::QueueOrigin::Daemon),
+        )?)
+    });
+    if let Err(error) = queued {
+        // Nothing was asked: drop the marker so the next tick asks.
+        current.metadata.remove(CHECKPOINT_REQUEST);
+        let _ = agents.update(&current);
+        return Err(error);
+    }
+    // Unsaved, the next agent on the task loses only the restart margin.
+    let record = CheckpointRecord { nudged_agent: worker.id.clone(), ..CheckpointRecord::default() };
+    if let Err(error) = write_checkpoint_record(&record_path, &record) {
+        tracing::warn!(%error, task = %task.id, "cannot record the context checkpoint");
+    }
     let _ = cas_factory::notify_daemon(root);
     Ok(())
 }

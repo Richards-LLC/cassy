@@ -445,7 +445,7 @@ fn kill_verdict(pid: u32, expected_starttime: Option<u64>, force: bool) -> KillV
     match expected_starttime {
         None => KillVerdict::RefuseNoFingerprint,
         Some(expected) => {
-            if crate::mcp::daemon::pid_matches_fingerprint(pid, expected) {
+            if crate::mcp::daemon::read_pid_starttime(pid) == Some(expected) {
                 KillVerdict::Go
             } else {
                 KillVerdict::RefuseFingerprintMismatch

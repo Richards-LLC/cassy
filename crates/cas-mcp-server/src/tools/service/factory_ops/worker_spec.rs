@@ -137,24 +137,42 @@ pub(crate) enum ResetRegistration {
     RestoreFailed(String),
 }
 
-/// Record a confirmed context reset on the worker's row as it is now, never
-/// from the pre-reset copy: the new conversation's SessionStart may have
-/// rebound the row already. If the row is gone (the process kept running but
-/// its registration did not survive), re-register the worker under the same
-/// name so messages and shutdown_workers reach it again (cas-e9fc AC3).
+/// Record a confirmed context reset on the row as it is now, never from the
+/// pre-reset copy: the new conversation's SessionStart may have rebound the
+/// row already. The write lands only on the incarnation the reset was
+/// requested on, still alive. If the row is gone (the process kept running
+/// but its registration did not survive), re-register the worker under the
+/// same name so messages and shutdown_workers reach it again (cas-e9fc AC3),
+/// unless a SessionStart registered it first or it is an ended supervisor.
 pub(crate) fn record_reset_registration(
     store: &dyn crate::store::AgentStore,
     pre_reset: &cas_types::Agent,
     new_session: &str,
 ) -> ResetRegistration {
+    let names_new_session =
+        |row: &cas_types::Agent| row.cc_session_id.as_deref() == Some(new_session);
+    let rebound = || store.get(&pre_reset.id).is_ok_and(|row| names_new_session(&row));
     match store.get(&pre_reset.id) {
-        Ok(mut current) => {
-            if current.cc_session_id.as_deref() == Some(new_session) {
+        Ok(read) => {
+            if names_new_session(&read) {
                 return ResetRegistration::Recorded;
             }
-            current.cc_session_id = Some(new_session.to_string());
-            match store.update(&current) {
+            if !read.is_alive()
+                || read.registered_at != pre_reset.registered_at
+                || read.factory_session != pre_reset.factory_session
+                || read.machine_id != pre_reset.machine_id
+            {
+                return ResetRegistration::Unrecorded(format!(
+                    "Registration changed for {}",
+                    read.id
+                ));
+            }
+            let mut next = read.clone();
+            next.cc_session_id = Some(new_session.to_string());
+            match store.update_if_current(&read, &next) {
                 Ok(()) => ResetRegistration::Recorded,
+                // The new conversation's SessionStart won the row first.
+                Err(_) if rebound() => ResetRegistration::Recorded,
                 Err(error) => ResetRegistration::Unrecorded(error.to_string()),
             }
         }
@@ -163,8 +181,13 @@ pub(crate) fn record_reset_registration(
             restored.cc_session_id = Some(new_session.to_string());
             restored.status = cas_types::AgentStatus::Active;
             restored.last_heartbeat = chrono::Utc::now();
-            match store.register(&restored) {
-                Ok(()) => ResetRegistration::Restored,
+            match store.register_absent(&restored) {
+                Ok(true) => ResetRegistration::Restored,
+                Ok(false) if rebound() => ResetRegistration::Recorded,
+                Ok(false) => ResetRegistration::RestoreFailed(format!(
+                    "Registration changed for {}",
+                    restored.id
+                )),
                 Err(error) => ResetRegistration::RestoreFailed(error.to_string()),
             }
         }

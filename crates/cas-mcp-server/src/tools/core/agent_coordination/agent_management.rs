@@ -257,7 +257,7 @@ impl CasCore {
                 .into_iter()
                 .map(|l| l.task_id)
                 .collect();
-            if store.mark_stale(&agent.id).is_ok() {
+            if matches!(store.mark_stale_as_listed(agent), Ok(true)) {
                 marked_stale += 1;
                 let summary = crate::tools::service::orphan_recovery::recover_worker_vanished(
                     &self.cas_root,

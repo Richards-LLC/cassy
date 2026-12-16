@@ -20,10 +20,24 @@ impl SqliteAgentStore {
 
         Ok(agents)
     }
-    pub(crate) fn coord_graceful_shutdown(&self, agent_id: &str) -> Result<Vec<String>> {
+    pub(crate) fn coord_graceful_shutdown(
+        &self,
+        agent_id: &str,
+        expected: Option<&Agent>,
+        reason: Option<&str>,
+    ) -> Result<Option<Vec<String>>> {
         let tx = crate::shared_db::begin_immediate_pooled(&self.conn)?;
 
-        super::continuity::capture(&tx, agent_id, None)?;
+        if let Some(expected) = expected
+            && !Self::get_with_conn(&tx, agent_id)?
+                .is_some_and(|row| super::continuity::same_registration(expected, &row))
+        {
+            return Ok(None);
+        }
+        super::continuity::capture(&tx, agent_id, reason)?;
+        if expected.is_some() {
+            tx.execute("DELETE FROM working_epics WHERE agent_id = ?", [agent_id])?;
+        }
 
         // Get all active task leases for this agent
         let mut stmt = tx.prepare_cached(
@@ -73,7 +87,7 @@ impl SqliteAgentStore {
         )?;
 
         tx.commit()?;
-        Ok(task_ids)
+        Ok(Some(task_ids))
     }
     pub(crate) fn coord_add_working_epic(&self, agent_id: &str, epic_id: &str) -> Result<()> {
         let conn = self.lock_conn()?;

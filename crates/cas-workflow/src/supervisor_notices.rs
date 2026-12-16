@@ -312,8 +312,9 @@ pub fn orphan_epics(root: &Path, ending: &Agent) -> Result<(), crate::error::Cas
     if ending.role != AgentRole::Supervisor {
         return Ok(());
     }
-    crate::supervisor_continuity::record_end(root, &ending.id, None)
-        .map_err(|error| crate::error::CasError::Other(error.to_string()))?;
+    if !cas_store::SqliteAgentStore::open(root)?.record_registration_end(ending)? {
+        return Ok(());
+    }
     let tasks = open_task_store(root)?;
     let agents = open_agent_store(root)?.list(None)?;
     let named_owner = agents
@@ -364,7 +365,40 @@ pub fn orphan_epics(root: &Path, ending: &Agent) -> Result<(), crate::error::Cas
         &detail,
         &occurrence,
     )?;
-    for task in &mut owned {
+    for task in &owned {
+        clear_orphaned_owner(root, ending, task, &detail)?;
+    }
+    Ok(())
+}
+
+/// Clear the ended supervisor's ownership of one epic as `snapshot` showed
+/// it. A successor can register and adopt the epic between that read and
+/// this write; the epic is then the successor's and is left exactly as it
+/// is. Returns whether ownership was cleared.
+pub fn clear_orphaned_owner(
+    root: &Path,
+    ending: &Agent,
+    snapshot: &cas_types::Task,
+    detail: &str,
+) -> Result<bool, crate::error::CasError> {
+    let tasks = open_task_store(root)?;
+    let epoch = ending.registered_at.to_rfc3339();
+    let mut expected = snapshot.clone();
+    for _ in 0..3 {
+        // An owner recorded by name passes to a newer supervisor of that name.
+        let by_name = expected.epic_verification_owner.as_deref() != Some(ending.id.as_str());
+        let unclaimed = |conn: &rusqlite::Connection| -> Result<(), String> {
+            let claimed: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agents WHERE (id=?1 AND registered_at<>?2)
+                        OR (?3 AND role='supervisor' AND name=?4 AND id<>?1 AND registered_at>?2))",
+                    rusqlite::params![ending.id, epoch, by_name, ending.name],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if claimed { Err(format!("{} has a successor", ending.id)) } else { Ok(()) }
+        };
+        let mut task = expected.clone();
         task.epic_verification_owner = None;
         task.notes = format!(
             "{}\n\n[{}] ⚠️ {detail}",
@@ -372,9 +406,26 @@ pub fn orphan_epics(root: &Path, ending: &Agent) -> Result<(), crate::error::Cas
             chrono::Utc::now().format("%Y-%m-%d %H:%M")
         );
         task.updated_at = chrono::Utc::now();
-        tasks.update(task)?;
+        match tasks.update_if_current_guarded(&task, &expected, &unclaimed) {
+            Ok(_) => return Ok(true),
+            Err(cas_store::StoreError::WriteGuardRefused(_)) => return Ok(false),
+            Err(error) => {
+                // The epic changed under this cleanup. Retry only while it
+                // still names the ended owner; any other owner adopted it.
+                let current = tasks.get(&expected.id)?;
+                if current.updated_at == expected.updated_at && current.status == expected.status {
+                    return Err(error.into());
+                }
+                if current.is_terminal()
+                    || current.epic_verification_owner != expected.epic_verification_owner
+                {
+                    return Ok(false);
+                }
+                expected = current;
+            }
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

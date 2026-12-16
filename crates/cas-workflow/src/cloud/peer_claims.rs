@@ -110,29 +110,35 @@ pub fn github_source_key(source: &str) -> Option<String> {
 }
 
 /// Serialize concurrent source additions using the existing local claim fence.
-pub fn remember_source_claim(root: &Path, agent_id: &str, key: &str) -> Result<(), String> {
-    let _fence = lock_task_claim_release(root, &format!("source-owner-{agent_id}")).map_err(|error| error.to_string())?;
-    let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
-    let mut agent = agents.get(agent_id).map_err(|error| error.to_string())?;
-    let mut keys: Vec<String> = agent.metadata.get(META_SOURCE_CLAIMS)
-        .and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default();
-    if !keys.iter().any(|known| known == key) {
-        keys.push(key.to_string());
-        agent.metadata.insert(META_SOURCE_CLAIMS.into(), serde_json::to_string(&keys).map_err(|error| error.to_string())?);
-        agents.update(&agent).map_err(|error| error.to_string())?;
-    }
-    Ok(())
+pub fn remember_source_claim(root: &Path, owner: &crate::types::Agent, key: &str) -> Result<(), String> {
+    edit_source_claims(root, owner, |keys| {
+        if !keys.iter().any(|known| known == key) {
+            keys.push(key.to_string());
+        }
+    })
 }
 
-fn forget_source_claim(root: &Path, agent_id: &str, key: &str) -> Result<(), String> {
-    let _fence = lock_task_claim_release(root, &format!("source-owner-{agent_id}")).map_err(|error| error.to_string())?;
+fn forget_source_claim(root: &Path, owner: &crate::types::Agent, key: &str) -> Result<(), String> {
+    edit_source_claims(root, owner, |keys| keys.retain(|known| known != key))
+}
+
+/// Source registrations belong to the registration that made them. A row
+/// replaced or ended since `owner` was read is left as its new owner has it.
+fn edit_source_claims(
+    root: &Path,
+    owner: &crate::types::Agent,
+    edit: impl FnOnce(&mut Vec<String>),
+) -> Result<(), String> {
+    let _fence = lock_task_claim_release(root, &format!("source-owner-{}", owner.id)).map_err(|error| error.to_string())?;
     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
-    let mut agent = agents.get(agent_id).map_err(|error| error.to_string())?;
-    let mut keys: Vec<String> = agent.metadata.get(META_SOURCE_CLAIMS)
+    let stored = agents.get(&owner.id).map_err(|error| error.to_string())?;
+    let mut keys: Vec<String> = stored.metadata.get(META_SOURCE_CLAIMS)
         .and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default();
-    keys.retain(|known| known != key);
-    agent.metadata.insert(META_SOURCE_CLAIMS.into(), serde_json::to_string(&keys).map_err(|error| error.to_string())?);
-    agents.update(&agent).map_err(|error| error.to_string())
+    edit(&mut keys);
+    // Written even when unchanged: the write is the ownership check.
+    let keys = serde_json::to_string(&keys).map_err(|error| error.to_string())?;
+    agents.patch_metadata(owner, META_SOURCE_CLAIMS, Some(&keys)).map_err(|error| error.to_string())?
+        .map(drop).ok_or_else(|| format!("Registration changed for {}", owner.id))
 }
 
 /// An unreadable local task store cannot authorize release of a source claim.
@@ -1004,13 +1010,14 @@ impl PeerClaims {
 
     /// Explicitly hand back a GitHub source, including its heartbeat registration.
     pub fn release_source_for_handoff(
-        &self, root: &Path, agent_id: &str, key: &str,
+        &self, root: &Path, owner: &crate::types::Agent, key: &str,
     ) -> Result<bool, String> {
         let _fence = lock_task_claim_release(root, key).map_err(|error| error.to_string())?;
         self.remaining().map_err(|error| error.to_string())?;
-        let released = self.release_own(key, agent_id).map_err(|error| error.to_string())?;
-        forget_source_claim(root, agent_id, key)?;
-        Ok(released)
+        // Before the Cloud is asked: an ended or replaced registration must
+        // not drop a lock its successor holds under the same ID.
+        forget_source_claim(root, owner, key)?;
+        self.release_own(key, &owner.id).map_err(|error| error.to_string())
     }
 
     /// The holder as Cassy Cloud lists it: whether it is live, and its
@@ -1205,6 +1212,15 @@ pub struct RenewReport {
 /// expired in the cloud) is claimed again. When a peer took it meanwhile, the
 /// report names the peer as a conflict instead.
 pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
+    renew_current_claims(cas_root, agent_id, None, || true)
+}
+
+fn renew_current_claims(
+    cas_root: &Path,
+    agent_id: &str,
+    owner: Option<&crate::types::Agent>,
+    owns: impl Fn() -> bool,
+) -> RenewReport {
     let mut report = RenewReport::default();
     super::crown::observe(cas_root, agent_id);
     let Some(claims) = PeerClaims::for_project(cas_root) else {
@@ -1217,6 +1233,8 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
         return report;
     };
     let me = agents.get(agent_id).ok();
+    // The registration whose source list this pass may edit.
+    let owner = owner.or(me.as_ref());
     let name = me
         .as_ref()
         .map(|agent| agent.name.clone())
@@ -1277,17 +1295,20 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
                 .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
                 .is_some_and(|keys| keys.contains(&task_id))
             { continue; }
+            if !owns() { return report; }
             match active_source_task(cas_root, &task_id) {
                 Ok(Some(task)) => source_task = Some(task),
                 Ok(None) => {
-                    if claims.release_own(&task_id, agent_id).is_ok() { let _ = forget_source_claim(cas_root, agent_id, &task_id); }
-                    else { report.failed += 1; }
+                    if claims.release_own(&task_id, agent_id).is_err() { report.failed += 1; continue; }
+                    if !owns() { return report; }
+                    if let Some(owner) = owner { let _ = forget_source_claim(cas_root, owner, &task_id); }
                     continue;
                 }
                 Err(_) => { report.failed += 1; continue; }
             }
             Some(fence)
         } else { None };
+        if !owns() { return report; }
         match claims.renew(&task_id, agent_id, duration) {
             Ok(()) => {
                 report.renewed += 1;
@@ -1299,11 +1320,16 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
         }
         let kind = kind_of(&task_id);
         let holder_name = source_task.as_ref().map(|task| format!("{name} (task {})", task.id)).unwrap_or_else(|| name.clone());
+        if !owns() { return report; }
         let mut answer = claims.acquire(&task_id, kind, agent_id, &holder_name, duration, &is_local);
         // This agent's local lease already won, so the claim belongs here.
         if lease_backed && let Acquire::LocalHolder(from) = &answer {
+            if !owns() { return report; }
             answer = claims.take_from_local(&task_id, kind, from, agent_id, &name, duration);
         }
+        // The registration can be replaced while the Cloud answers. What
+        // follows changes local state, which is then the successor's.
+        if !owns() { return report; }
         match answer {
             Acquire::Claimed => report.reacquired += 1,
             // A focus another agent of this database also claims: the epic is
@@ -1314,15 +1340,16 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
                 report.failed += 1;
             }
             Acquire::PeerHolds(hold) => {
-                if source_task.as_ref().is_some_and(|task|
+                let staffed = source_task.as_ref().is_some_and(|task|
                     claims.read_lock(&claims.key(&task_id), agent_id).ok().flatten()
                         .is_some_and(|lock| !lock.foreign_account && lock.agent_id == hold.agent_id
                             && ClaimHolder::from_reason(lock.claim_reason.as_deref())
-                                .is_some_and(|holder| holder.is_source_task(&claims.project, &task.id))))
-                {
+                                .is_some_and(|holder| holder.is_source_task(&claims.project, &task.id))));
+                if !owns() { return report; }
+                if staffed {
                     // The same card was staffed by a peer. Retire this old
                     // heartbeat registration instead of reclaiming or alarming.
-                    let _ = forget_source_claim(cas_root, agent_id, &task_id);
+                    if let Some(owner) = owner { let _ = forget_source_claim(cas_root, owner, &task_id); }
                     continue;
                 }
                 notify_claim_lost(cas_root, agents.as_ref(), me.as_ref(), agent_id, &task_id, &hold);
@@ -1336,7 +1363,8 @@ pub fn renew_agent_claims(cas_root: &Path, agent_id: &str) -> RenewReport {
     }
     // cas-4736: a supervisor's share of a binding epic split is claimed by
     // the supervisor itself, without a local lease.
-    report.renewed += crate::cloud::epic_split::renew_split_claims(cas_root, &claims, agent_id, duration);
+    if !owns() { return report; }
+    report.renewed += crate::cloud::epic_split::renew_split_claims_while(cas_root, &claims, agent_id, duration, &owns);
     report
 }
 
@@ -1422,11 +1450,25 @@ fn notify_claim_lost(
 pub const RENEW_EVERY: Duration = Duration::from_secs(120);
 
 /// [`renew_agent_claims`] at most once per [`RENEW_EVERY`] per agent.
-pub fn renew_agent_claims_if_due(cas_root: &Path, agent_id: &str) -> Option<RenewReport> {
+pub fn renew_agent_claims_if_due(cas_root: &Path, owner: &crate::types::Agent) -> Option<RenewReport> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::Instant;
     static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let agent_id = &owner.id;
+    // The queued pass can run after another backend has reused the ID, or
+    // lose ownership while waiting on a claim fence or a Cloud response.
+    let store = cas_store::SqliteAgentStore::open(cas_root).ok()?;
+    let owns = || {
+        if owner.role == crate::types::AgentRole::Supervisor {
+            store.current_supervisor_registration(owner).unwrap_or(false)
+                && !super::shutdown::is_ended(cas_root, owner).unwrap_or(true)
+        } else {
+            cas_store::AgentStore::get(&store, agent_id)
+                .is_ok_and(|row| row.is_alive() && cas_store::same_registration(owner, &row))
+        }
+    };
+    if !owns() { return None; }
     {
         let mut last = LAST.get_or_init(Default::default).lock().ok()?;
         let now = Instant::now();
@@ -1438,7 +1480,7 @@ pub fn renew_agent_claims_if_due(cas_root: &Path, agent_id: &str) -> Option<Rene
         }
         last.insert(agent_id.to_string(), now);
     }
-    Some(renew_agent_claims(cas_root, agent_id))
+    Some(renew_current_claims(cas_root, agent_id, Some(owner), owns))
 }
 
 /// Release the cloud claim on `task_id` held by any agent of this database.
@@ -1767,25 +1809,24 @@ pub fn spawn_peer_check(
     Some(check)
 }
 
-/// Claim the focus on `epic_id` for `agent_id` (a supervisor's
-/// `focus_epic`), and record it on the agent so renewal keeps the claim
-/// alive while the focus stands. A previous focus's claim is released. The
-/// answer says whether a peer already works the epic; the focus is never
-/// refused. `None` when the project is not logged in.
-pub fn claim_epic_focus(cas_root: &Path, epic_id: &str, agent_id: &str) -> Option<Acquire> {
+/// Claim the focus on `epic_id` for `owner` (a supervisor's `focus_epic`),
+/// and record it on the agent so renewal keeps the claim alive while the
+/// focus stands. A previous focus's claim is released. The answer says
+/// whether a peer already works the epic; the focus is never refused.
+/// `owner` is the row the caller was authenticated as. `None` when the
+/// project is not logged in, or when that registration was replaced or
+/// ended before the claim could be recorded: nothing is then claimed.
+pub fn claim_epic_focus(cas_root: &Path, epic_id: &str, owner: &crate::types::Agent) -> Option<Acquire> {
     let claims = PeerClaims::for_project(cas_root)?;
     let Ok(agents) = crate::store::open_agent_store(cas_root) else {
         return Some(Acquire::Unavailable("the agent registry could not be opened".into()));
     };
-    if let Some(previous) = remember_focus(agents.as_ref(), agent_id, Some(epic_id))
-        .filter(|previous| previous != epic_id)
-    {
+    let agent_id = owner.id.as_str();
+    let previous = remember_focus(agents.as_ref(), owner, Some(epic_id))?;
+    if let Some(previous) = previous.filter(|previous| previous != epic_id) {
         release_focus_claim(&claims, agents.as_ref(), &previous, agent_id);
     }
-    let name = agents
-        .get(agent_id)
-        .map(|agent| agent.name)
-        .unwrap_or_else(|_| agent_id.to_string());
+    let name = owner.name.clone();
     let is_local = |id: &str| agents.get(id).is_ok();
     let duration = lease_duration_secs(cas_root);
     let answer = claims.acquire(epic_id, ClaimKind::Epic, agent_id, &name, duration, &is_local);
@@ -1801,39 +1842,29 @@ pub fn claim_epic_focus(cas_root: &Path, epic_id: &str, agent_id: &str) -> Optio
 }
 
 
-/// Forget `agent_id`'s focus claim and release it in the cloud. Returns the
+/// Forget `owner`'s focus claim and release it in the cloud. Returns the
 /// epic it was on, if any.
-pub fn release_epic_focus(cas_root: &Path, agent_id: &str) -> Option<String> {
+pub fn release_epic_focus(cas_root: &Path, owner: &crate::types::Agent) -> Option<String> {
     let agents = crate::store::open_agent_store(cas_root).ok()?;
-    let previous = remember_focus(agents.as_ref(), agent_id, None)?;
+    let previous = remember_focus(agents.as_ref(), owner, None)??;
     if let Some(claims) = PeerClaims::for_project(cas_root) {
-        release_focus_claim(&claims, agents.as_ref(), &previous, agent_id);
+        release_focus_claim(&claims, agents.as_ref(), &previous, &owner.id);
     }
     Some(previous)
 }
 
-/// Set (or with `None`, clear) the agent's focus claim; returns the old one.
+/// Set (or with `None`, clear) the focus claim on the exact registration
+/// `owner` was read as; returns the old one. The outer `None` means that
+/// registration was replaced or ended, and nothing was written.
 fn remember_focus(
     agents: &dyn crate::store::AgentStore,
-    agent_id: &str,
+    owner: &crate::types::Agent,
     epic_id: Option<&str>,
-) -> Option<String> {
-    let mut agent = agents.get(agent_id).ok()?;
-    let previous = agent.metadata.get(META_FOCUS_CLAIM).cloned();
-    if previous.as_deref() != epic_id {
-        match epic_id {
-            Some(epic_id) => {
-                agent.metadata.insert(META_FOCUS_CLAIM.to_string(), epic_id.to_string());
-            }
-            None => {
-                agent.metadata.remove(META_FOCUS_CLAIM);
-            }
-        }
-        if let Err(error) = agents.update(&agent) {
-            tracing::debug!(%error, "could not record the focus claim");
-        }
-    }
-    previous
+) -> Option<Option<String>> {
+    agents.patch_metadata(owner, META_FOCUS_CLAIM, epic_id).unwrap_or_else(|error| {
+        tracing::debug!(%error, "could not record the focus claim");
+        None
+    })
 }
 
 /// Release the focus claim on `epic_id`, unless `agent_id` also holds a

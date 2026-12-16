@@ -666,9 +666,10 @@ impl CasCore {
                         task_store.as_ref(),
                     ) {
                         Ok(true) => {
+                            let read = agent.clone();
                             let previous_metadata = agent.metadata.clone();
                             agent.metadata = cleared_metadata;
-                            if let Err(error) = agent_store.update(&agent) {
+                            if let Err(error) = agent_store.update_if_current(&read, &agent) {
                                 agent.metadata = previous_metadata;
                                 tracing::warn!(
                                     agent_id = %agent_id,

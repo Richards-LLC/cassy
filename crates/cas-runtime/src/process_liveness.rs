@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 pub use crate::server_signals::read_pid_taskallinfo;
 pub use crate::server_signals::{
-    PID_STARTTIME_KEY, pid_alive, pid_matches_fingerprint, read_pid_starttime,
+    PID_STARTTIME_KEY, pid_alive, pid_is_zombie, pid_matches_fingerprint, read_pid_starttime,
     stamp_pid_fingerprint,
 };
 #[cfg(target_os = "linux")]

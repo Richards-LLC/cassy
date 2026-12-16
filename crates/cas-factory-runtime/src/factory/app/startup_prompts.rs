@@ -7,29 +7,29 @@ use super::*;
 /// that exact id to privileged supervisor authority without trusting a request
 /// field or `CAS_AGENT_ROLE`. A later MCP auto-registration is idempotent and
 /// preserves the stored role in `SqliteAgentStore::register`.
+///
+/// The stamp names the supervisor; it never revives one. An ended session
+/// comes back only through its own next SessionStart, whether its row was
+/// kept or deleted, and the store decides that in the write that stamps.
 pub(super) fn stamp_trusted_factory_supervisor(
+    cas_root: &std::path::Path,
     agent_store: &dyn crate::store::AgentStore,
     session_id: &str,
     supervisor_name: &str,
     factory_session: &str,
 ) -> anyhow::Result<()> {
-    use crate::types::{Agent, AgentRole, AgentStatus};
-
+    // An end only the Cloud queue knows is not in the store's own check.
     match agent_store.get(session_id) {
-        Ok(mut agent) => {
-            agent.name = supervisor_name.to_string();
-            agent.role = AgentRole::Supervisor;
-            agent.status = AgentStatus::Active;
-            agent.factory_session = Some(factory_session.to_string());
-            agent_store.update(&agent)?;
+        Ok(mut row) => {
+            row.role = crate::types::AgentRole::Supervisor;
+            if cas_workflow::supervisor_continuity::supervisor_session_ended(cas_root, &row)? {
+                return Ok(());
+            }
         }
-        Err(_) => {
-            let mut agent = Agent::new(session_id.to_string(), supervisor_name.to_string());
-            agent.role = AgentRole::Supervisor;
-            agent.factory_session = Some(factory_session.to_string());
-            agent_store.register(&agent)?;
-        }
+        Err(crate::store::StoreError::NotFound(_)) => {}
+        Err(error) => return Err(error.into()),
     }
+    agent_store.stamp_supervisor(session_id, supervisor_name, factory_session)?;
     Ok(())
 }
 

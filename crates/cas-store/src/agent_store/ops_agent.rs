@@ -4,7 +4,7 @@ use crate::error::StoreError;
 use crate::event_store::record_event_with_conn;
 use crate::shared_db::ImmediateTx;
 use cas_types::{
-    Agent, AgentStatus, DEFAULT_LEASE_DURATION_SECS, Event, EventEntityType, EventType,
+    Agent, AgentRole, AgentStatus, DEFAULT_LEASE_DURATION_SECS, Event, EventEntityType, EventType,
 };
 use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -171,6 +171,37 @@ fn ensure_factory_namespace_free(conn: &Connection, id: &str, name: &str, role: 
 }
 
 pub(crate) fn register_agent_with_conn(conn: &Connection, agent: &Agent) -> Result<()> {
+    upsert_agent(conn, agent, agent.is_alive())
+}
+
+/// Whether the row's current incarnation already recorded a session end.
+fn ended_at_epoch(conn: &Connection, id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_session_ends e JOIN agents a
+           ON a.id=e.agent_id AND a.registered_at=e.registered_at WHERE a.id=?)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Register an ID that has no row, inside the caller's write transaction.
+/// False when a row exists, which is left as it is, or when the ID is a
+/// supervisor's that recorded a session end: that one returns only through
+/// its own next start.
+fn insert_absent(conn: &Connection, agent: &Agent) -> Result<bool> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1) OR EXISTS(SELECT 1
+           FROM agent_session_ends WHERE agent_id=?1 AND role='supervisor')",
+        [&agent.id],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(false);
+    }
+    register_agent_with_conn(conn, agent)?;
+    Ok(true)
+}
+
+fn upsert_agent(conn: &Connection, agent: &Agent, reconcile: bool) -> Result<()> {
     let effective_role: String = conn
         .query_row("SELECT role FROM agents WHERE id = ?1", params![agent.id], |row| row.get(0))
         .optional()?
@@ -182,14 +213,25 @@ pub(crate) fn register_agent_with_conn(conn: &Connection, agent: &Agent) -> Resu
         .factory_session
         .as_deref()
         .or(env_factory_session.as_deref());
-    let existed = conn
-        .query_row(
-            "SELECT 1 FROM agents WHERE id = ?1",
-            params![agent.id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
+    let existing = SqliteAgentStore::get_with_conn(conn, &agent.id)?;
+    let existed = existing.is_some();
+    // A start that names its harness session never continues an epoch that
+    // ended: a shut down row, a recorded session end (a failed cleanup can
+    // leave that row active), or the marker a transport recovery carried and
+    // this start drops. The new epoch is strictly later even on a clock tie,
+    // so an end still in flight for the old one finds nothing to retire, and
+    // it is written the way every later reader spells it.
+    let mut epoch = None;
+    if let Some(row) = existing.as_ref().filter(|_| agent.cc_session_id.is_some()) {
+        let marker = "recovered_session_end";
+        if row.status == AgentStatus::Shutdown
+            || (row.metadata.contains_key(marker) && !agent.metadata.contains_key(marker))
+            || (row.role == AgentRole::Supervisor && ended_at_epoch(conn, &row.id)?)
+        {
+            let later = row.registered_at + chrono::Duration::milliseconds(1);
+            epoch = Some(agent.registered_at.max(later).to_rfc3339());
+        }
+    }
 
     // Use INSERT ... ON CONFLICT for idempotent registration.
     // This allows SessionStart hook and MCP to both register without conflict.
@@ -215,11 +257,7 @@ pub(crate) fn register_agent_with_conn(conn: &Connection, agent: &Agent) -> Resu
             cc_session_id = COALESCE(excluded.cc_session_id, agents.cc_session_id),
             parent_id = excluded.parent_id,
             machine_id = excluded.machine_id,
-            -- A failed SessionEnd delete can leave a shutdown row behind.
-            -- Only a harness SessionStart may advance that incarnation;
-            -- automatic MCP registration has no harness session id.
-            registered_at = CASE WHEN agents.status = 'shutdown' AND excluded.cc_session_id IS NOT NULL
-                THEN excluded.registered_at ELSE agents.registered_at END,
+            registered_at = COALESCE(?17, agents.registered_at),
             last_heartbeat = excluded.last_heartbeat,
             active_tasks = excluded.active_tasks,
             metadata = excluded.metadata,
@@ -242,10 +280,13 @@ pub(crate) fn register_agent_with_conn(conn: &Connection, agent: &Agent) -> Resu
             metadata_json,
             agent.pid_starttime.map(|v| v as i64),
             factory_session,
+            epoch,
         ],
     )?;
 
-    reconcile_restarted_factory_supervisor(conn, agent, factory_session)?;
+    if reconcile {
+        reconcile_restarted_factory_supervisor(conn, agent, factory_session)?;
+    }
 
     if !existed {
         // Record event for sidecar activity feed
@@ -277,23 +318,145 @@ impl SqliteAgentStore {
             Ok(())
         }) // with_write_retry
     }
+    pub(crate) fn agent_register_absent(&self, agent: &Agent) -> Result<bool> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            let inserted = insert_absent(&tx, agent)?;
+            tx.commit()?;
+            Ok(inserted)
+        })
+    }
+    pub(crate) fn agent_stamp_supervisor(
+        &self,
+        id: &str,
+        name: &str,
+        factory_session: &str,
+    ) -> Result<bool> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            let stamped = match Self::get_with_conn(&tx, id)? {
+                None => {
+                    let mut agent = Agent::new(id.to_string(), name.to_string());
+                    agent.role = AgentRole::Supervisor;
+                    agent.factory_session = Some(factory_session.to_string());
+                    insert_absent(&tx, &agent)?
+                }
+                Some(row) if row.status == AgentStatus::Shutdown || ended_at_epoch(&tx, id)? => {
+                    false
+                }
+                // Only the three stamped columns: the process, transcript,
+                // liveness and metadata belong to the session that wrote them.
+                Some(_) => {
+                    tx.execute(
+                        "UPDATE agents SET name=?1, role='supervisor', factory_session=?2
+                         WHERE id=?3 AND (name<>?1 OR role<>'supervisor' OR factory_session IS NOT ?2)",
+                        params![name, factory_session, id],
+                    )?;
+                    true
+                }
+            };
+            tx.commit()?;
+            Ok(stamped)
+        })
+    }
+    pub(crate) fn agent_register_mcp(
+        &self,
+        agent: &Agent,
+        prior: Option<&Agent>,
+        retired: Option<&super::continuity::SessionEnd>,
+        configured_role: Option<AgentRole>,
+        public: bool,
+    ) -> Result<Agent> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            // A shutdown placeholder and a new public identity (possibly
+            // just written by SessionStart) cannot take over another lane.
+            // Reconnects still have to prove exclusive ownership.
+            let fresh = public && retired.is_none()
+                && agent.cc_session_id.as_deref() == Some(agent.id.as_str())
+                && prior.is_none_or(|row| row.role != AgentRole::Supervisor
+                    || (row.cc_session_id == agent.cc_session_id
+                        && !row.metadata.contains_key("recovered_session_end")));
+            // Repairing the caller's own incarnation takes over no lane.
+            let in_place = prior.is_some_and(|row| row.role == AgentRole::Supervisor
+                && row.registered_at == agent.registered_at && row.name == agent.name
+                && row.factory_session == agent.factory_session
+                && row.machine_id == agent.machine_id);
+            let reconcile = agent.is_alive() && !fresh && !in_place;
+            super::continuity::check_mcp_registration(&tx, agent, prior, retired, reconcile)?;
+            // The same live incarnation keeps the claims its row records now.
+            let mut agent = agent.clone();
+            let env_session = std::env::var("CAS_FACTORY_SESSION").ok();
+            let session = agent.factory_session.clone().or(env_session);
+            if prior.is_some() && retired.is_none()
+                && agent.role == AgentRole::Supervisor && agent.is_alive()
+                && configured_role.is_none_or(|role| role == AgentRole::Supervisor)
+                && let Some(current) = Self::get_with_conn(&tx, &agent.id)?
+                && current.role == AgentRole::Supervisor && current.is_alive()
+                && current.machine_id == agent.machine_id
+                && current.factory_session == session
+                && (!public || current.registered_at == agent.registered_at)
+                && !(current.metadata.contains_key("recovered_session_end")
+                    && !agent.metadata.contains_key("recovered_session_end"))
+            {
+                for key in ["cloud_focus_epic", "cloud_source_claims"] {
+                    match current.metadata.get(key) {
+                        Some(value) => agent.metadata.insert(key.to_string(), value.clone()),
+                        None => agent.metadata.remove(key),
+                    };
+                }
+            }
+            let agent = &agent;
+            upsert_agent(&tx, agent, reconcile)?;
+            if let (Some(previous), Some(role)) = (prior, configured_role)
+                && (previous.role != role || previous.agent_type != agent.agent_type)
+            {
+                tx.execute(
+                    "UPDATE agents SET role=?, agent_type=? WHERE id=?",
+                    params![role.to_string(), agent.agent_type.to_string(), agent.id],
+                )?;
+            }
+            if prior.is_some_and(|row| !row.is_alive()) && agent.is_alive() {
+                tx.execute("UPDATE agents SET startup_confirmed=1 WHERE id=?", [&agent.id])?;
+            }
+            let registered = Self::get_with_conn(&tx, &agent.id)?
+                .ok_or_else(|| StoreError::NotFound(format!("Agent not found: {}", agent.id)))?;
+            tx.commit()?;
+            Ok(registered)
+        })
+    }
     pub(crate) fn agent_get(&self, id: &str) -> Result<Agent> {
         let conn = self.lock_conn()?;
-        conn.query_row(
+        Self::get_with_conn(&conn, id)?
+            .ok_or_else(|| StoreError::NotFound(format!("Agent not found: {id}")))
+    }
+    pub(super) fn get_with_conn(conn: &Connection, id: &str) -> Result<Option<Agent>> {
+        Ok(conn.query_row(
             "SELECT id, name, agent_type, role, status, pid, ppid, cc_session_id, parent_id,
              machine_id, registered_at, last_heartbeat, active_tasks, metadata, pid_starttime, factory_session
              FROM agents WHERE id = ?",
             params![id],
             Self::agent_from_row,
-        )
-        .optional()?
-        .ok_or_else(|| StoreError::NotFound(format!("Agent not found: {id}")))
+        ).optional()?)
     }
-    pub(crate) fn agent_update(&self, agent: &Agent) -> Result<()> {
+    pub(crate) fn agent_update(&self, agent: &Agent, read: Option<&Agent>) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = ImmediateTx::new(&conn)?;
             let conn = &*tx;
+            // A whole-row write restores every column of its snapshot, so it
+            // may only land on the registration and status that were read.
+            if let Some(read) = read
+                && !Self::get_with_conn(conn, &agent.id)?.is_some_and(|row| {
+                    (row.status == read.status || (row.is_alive() && read.is_alive()))
+                        && super::continuity::same_registration(read, &row)
+                })
+            {
+                return Err(StoreError::Other(format!("Registration changed for {}", agent.id)));
+            }
             // cas-ea31 (N1): a rename gets the registration namespace check.
             let stored_name: Option<String> = conn
                 .query_row("SELECT name FROM agents WHERE id = ?1", params![agent.id], |row| row.get(0))
@@ -343,12 +506,40 @@ impl SqliteAgentStore {
             Ok(())
         }) // with_write_retry
     }
-    pub(crate) fn agent_unregister(&self, id: &str) -> Result<()> {
+    /// The row a reaper listed: the same registration, not heard from since.
+    /// An ended supervisor whose row survived is still reaped, so this does
+    /// not ask whether the session is current.
+    fn as_listed(conn: &Connection, listed: &Agent) -> Result<Option<Agent>> {
+        Ok(Self::get_with_conn(conn, &listed.id)?.filter(|row| {
+            row.last_heartbeat == listed.last_heartbeat
+                && super::continuity::same_registration(listed, row)
+        }))
+    }
+
+    /// True when a row was deleted.
+    pub(crate) fn agent_unregister(
+        &self,
+        id: &str,
+        expected: Option<&Agent>,
+        listed: Option<&Agent>,
+    ) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = ImmediateTx::new(&conn)?;
 
-            super::continuity::capture(&tx, id, None)?;
+            if let Some(expected) = expected
+                && !Self::get_with_conn(&tx, id)?.is_some_and(|row| {
+                    row.status == AgentStatus::Shutdown && super::continuity::same_registration(expected, &row)
+                })
+            {
+                return Ok(false);
+            }
+            if let Some(listed) = listed
+                && !Self::as_listed(&tx, listed)?.is_some_and(|row| !row.is_alive())
+            {
+                return Ok(false);
+            }
+            super::continuity::capture_unregister(&tx, id)?;
             let end_reason = super::continuity::end_reason(&tx, id)?;
 
             // Keep only routing identity in the retirement event: SessionEnd
@@ -381,7 +572,7 @@ impl SqliteAgentStore {
                 // to retire the same identity. Repeating unregister is a
                 // successful no-op and must not emit another activity event.
                 tx.commit()?;
-                return Ok(());
+                return Ok(false);
             }
 
             // Record event for sidecar activity feed (use name if available, else id)
@@ -400,7 +591,7 @@ impl SqliteAgentStore {
             let _ = record_event_with_conn(&tx, &event);
 
             tx.commit()?;
-            Ok(())
+            Ok(true)
         }) // with_write_retry
     }
 
@@ -455,13 +646,77 @@ impl SqliteAgentStore {
 
         Ok(agents)
     }
-    pub(crate) fn agent_heartbeat(&self, id: &str) -> Result<()> {
+    fn owns_heartbeat(conn: &Connection, owner: &Agent) -> Result<bool> {
+        if owner.role == AgentRole::Supervisor {
+            return Self::supervisor_matches(conn, owner);
+        }
+        Ok(Self::get_with_conn(conn, &owner.id)?.is_some_and(|row| {
+            row.is_alive() && super::continuity::same_registration(owner, &row)
+        }))
+    }
+
+    pub(crate) fn agent_restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            if agent.role == AgentRole::Supervisor || !Self::owns_heartbeat(&tx, agent)? {
+                return Ok(false);
+            }
+            tx.execute(
+                "UPDATE agents SET pid=?, pid_starttime=?, metadata=json_set(metadata,'$.pid_starttime',?) WHERE id=?",
+                params![pid, start as i64, start.to_string(), agent.id],
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
+    /// Metadata is the only column a later writer may change, and only on
+    /// the registration it read. The outer `None` means that registration
+    /// was replaced or ended; otherwise the key's previous value.
+    pub(crate) fn agent_patch_metadata(
+        &self,
+        owner: &Agent,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Option<String>>> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = ImmediateTx::new(&conn)?;
+            if !Self::owns_heartbeat(&tx, owner)? {
+                return Ok(None);
+            }
+            let path = format!("$.\"{key}\"");
+            let previous: Option<String> = tx.query_row(
+                "SELECT json_extract(metadata,?1) FROM agents WHERE id=?2",
+                params![path, owner.id],
+                |row| row.get(0),
+            )?;
+            match value {
+                Some(value) => tx.execute(
+                    "UPDATE agents SET metadata=json_set(metadata,?1,?2) WHERE id=?3",
+                    params![path, value, owner.id],
+                )?,
+                None => tx.execute(
+                    "UPDATE agents SET metadata=json_remove(metadata,?1) WHERE id=?2",
+                    params![path, owner.id],
+                )?,
+            };
+            tx.commit()?;
+            Ok(Some(previous))
+        })
+    }
+
+    pub(crate) fn agent_heartbeat(&self, id: &str, expected: Option<&Agent>) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             // cas-1bc7: one write transaction for the heartbeat and both lease
             // renewals, as cas-85d9 intended. Three autocommit statements took
             // the write lock three times, each queued behind any other writer.
             let tx = ImmediateTx::new(&conn)?;
+            if let Some(owner) = expected && !Self::owns_heartbeat(&tx, owner)? {
+                return Ok(false);
+            }
             let now_dt = Utc::now();
             let now = now_dt.to_rfc3339();
 
@@ -581,13 +836,26 @@ impl SqliteAgentStore {
             )?;
             tx.commit()?;
 
-            Ok(())
+            Ok(true)
         }) // with_write_retry
     }
-    pub(crate) fn agent_mark_stale(&self, id: &str) -> Result<()> {
+    pub(crate) fn agent_mark_stale(
+        &self,
+        id: &str,
+        expected: Option<&Agent>,
+        listed: Option<&Agent>,
+    ) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = ImmediateTx::new(&conn)?;
+            if let Some(owner) = expected && !Self::owns_heartbeat(&tx, owner)? {
+                return Ok(false);
+            }
+            if let Some(listed) = listed
+                && !Self::as_listed(&tx, listed)?.is_some_and(|row| row.is_alive())
+            {
+                return Ok(false);
+            }
 
             // Get all active leases for this agent before revoking
             let mut stmt = tx.prepare_cached(
@@ -633,7 +901,7 @@ impl SqliteAgentStore {
             }
 
             tx.commit()?;
-            Ok(())
+            Ok(true)
         }) // with_write_retry
     }
     pub(crate) fn agent_revive(&self, id: &str) -> Result<()> {

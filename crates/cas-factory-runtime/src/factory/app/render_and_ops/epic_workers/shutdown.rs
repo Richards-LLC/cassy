@@ -188,6 +188,7 @@ fn flag_agent_dirty_on_shutdown(
     file_count: usize,
 ) -> anyhow::Result<()> {
     let mut agent = agent_store.get(agent_id)?;
+    let read = agent.clone();
     agent
         .metadata
         .insert(DIRTY_ON_SHUTDOWN_KEY.to_string(), "true".to_string());
@@ -198,7 +199,7 @@ fn flag_agent_dirty_on_shutdown(
     agent
         .metadata
         .insert("dirty_worktree_files".to_string(), file_count.to_string());
-    agent_store.update(&agent)?;
+    agent_store.update_if_current(&read, &agent)?;
     Ok(())
 }
 

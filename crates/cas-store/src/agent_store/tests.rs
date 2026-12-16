@@ -107,6 +107,255 @@ fn test_agent_factory_session_round_trips_through_register_and_update() {
     );
 }
 
+/// A writer that read a row may change it only while that registration
+/// stands: not after a backend swap, and not to revive an ended session.
+#[test]
+fn later_writers_land_only_on_the_registration_they_read_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    store.register(&Agent::new("writer".to_string(), "writer".to_string())).unwrap();
+    let read = store.get("writer").unwrap();
+    let mut next = read.clone();
+    next.metadata.insert("note".into(), "kept".into());
+    store.update_if_current(&read, &next).unwrap();
+    assert_eq!(store.patch_metadata(&read, "focus", Some("cas-1")).unwrap(), Some(None));
+
+    let mut swapped = store.get("writer").unwrap();
+    swapped.pid = Some(swapped.pid.unwrap_or(1) + 1);
+    store.update(&swapped).unwrap();
+    let mut late = read.clone();
+    late.metadata.insert("note".into(), "rolled back".into());
+    assert!(store.update_if_current(&read, &late).is_err());
+    assert_eq!(store.patch_metadata(&read, "focus", Some("cas-2")).unwrap(), None);
+    let current = store.get("writer").unwrap();
+    assert_eq!(current.pid, swapped.pid);
+    assert_eq!(current.metadata.get("note").map(String::as_str), Some("kept"));
+    assert_eq!(current.metadata.get("focus").map(String::as_str), Some("cas-1"));
+
+    let mut ended = current.clone();
+    ended.status = AgentStatus::Shutdown;
+    store.update(&ended).unwrap();
+    assert!(store.update_if_current(&current, &current).is_err());
+    assert_eq!(store.patch_metadata(&current, "focus", None).unwrap(), None);
+    assert_eq!(store.get("writer").unwrap().status, AgentStatus::Shutdown);
+}
+
+/// An explicit start that drops a transport recovery's marker takes a new
+/// epoch in that write, even on a clock tie. A reconnect that carries the
+/// marker keeps the epoch.
+#[test]
+fn dropping_a_recovery_marker_advances_the_epoch_in_the_same_write_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    let mut recovered = Agent::new("resumed".to_string(), "resumed".to_string());
+    recovered.role = AgentRole::Supervisor;
+    recovered.cc_session_id = Some("transcript".to_string());
+    recovered.metadata.insert("recovered_session_end".into(), "end-1".into());
+    store.register(&recovered).unwrap();
+    let epoch = store.get("resumed").unwrap().registered_at;
+    store.register(&recovered).unwrap();
+    assert_eq!(store.get("resumed").unwrap().registered_at, epoch);
+
+    let mut explicit = store.get("resumed").unwrap();
+    explicit.metadata.remove("recovered_session_end");
+    store.register(&explicit).unwrap();
+    let resumed = store.get("resumed").unwrap();
+    assert!(resumed.registered_at > epoch, "the recovered epoch survived an explicit start");
+    assert!(!resumed.metadata.contains_key("recovered_session_end"));
+}
+
+/// A new epoch is spelled the way every reader spells it, so a start whose
+/// epoch lands on a whole second still matches its own row. A shut down row
+/// takes a later epoch on a clock tie as well.
+#[test]
+fn an_epoch_moved_onto_a_whole_second_still_matches_its_supervisor_cas_7a27() {
+    for at in ["2026-12-16T01:36:41.999+00:00", "2026-12-16T01:36:41.998500+00:00"] {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (_temp, store) = create_test_store(&mut env);
+        let mut recovered = Agent::new("resumed".to_string(), "resumed".to_string());
+        recovered.role = AgentRole::Supervisor;
+        recovered.cc_session_id = Some("transcript".to_string());
+        recovered.registered_at =
+            chrono::DateTime::parse_from_rfc3339(at).unwrap().with_timezone(&Utc);
+        recovered.metadata.insert("recovered_session_end".into(), "end-1".into());
+        store.register(&recovered).unwrap();
+
+        let mut explicit = store.get("resumed").unwrap();
+        explicit.metadata.remove("recovered_session_end");
+        store.register(&explicit).unwrap();
+        let resumed = store.get("resumed").unwrap();
+        assert_eq!(resumed.registered_at, recovered.registered_at + Duration::milliseconds(1), "{at}");
+        assert!(store.current_supervisor_registration(&resumed).unwrap(), "{at}");
+        assert!(store.heartbeat_registration(&resumed).unwrap(), "{at}");
+
+        let mut ended = resumed.clone();
+        ended.status = AgentStatus::Shutdown;
+        store.update(&ended).unwrap();
+        store.register(&resumed).unwrap();
+        let restarted = store.get("resumed").unwrap();
+        assert!(restarted.registered_at > resumed.registered_at, "{at}");
+        assert!(store.current_supervisor_registration(&restarted).unwrap(), "{at}");
+    }
+}
+
+/// An absent-only registration writes a row for an ID that has none. It
+/// leaves a row that another start wrote first, and an ended supervisor gone.
+#[test]
+fn an_absent_only_registration_neither_overwrites_nor_resurrects_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    let mut live = Agent::new("live".to_string(), "live".to_string());
+    live.role = AgentRole::Supervisor;
+    live.pid = Some(4242);
+    live.metadata.insert("ppid_starttime".into(), "7".into());
+    assert!(store.register_absent(&live).unwrap());
+
+    let late = Agent::new("live".to_string(), "late".to_string());
+    assert!(!store.register_absent(&late).unwrap());
+    let kept = store.get("live").unwrap();
+    assert_eq!((kept.name.as_str(), kept.pid), ("live", Some(4242)));
+    assert_eq!(kept.metadata.get("ppid_starttime").map(String::as_str), Some("7"));
+
+    store.unregister("live").unwrap();
+    assert!(!store.register_absent(&live).unwrap());
+    assert!(store.get("live").is_err());
+}
+
+/// A terminal SessionEnd that observed the epoch before a transport recovery
+/// ends the recovered row after it stopped being live, with or without an end
+/// of its own, and a later unregister cannot reopen it. A retained row that
+/// does not continue the lineage leaves the observed epoch's end final.
+#[test]
+fn a_terminal_end_reaches_a_recovered_row_that_is_no_longer_live_cas_7a27() {
+    for (linked, own_end) in [(true, true), (true, false), (false, false)] {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (_temp, store) = create_test_store(&mut env);
+        let mut first = Agent::new("sup".to_string(), "sup".to_string());
+        first.role = AgentRole::Supervisor;
+        first.cc_session_id = Some("transcript".to_string());
+        store.register(&first).unwrap();
+        let observed = store.get("sup").unwrap();
+        store.shutdown_registration(&observed, Some("front_transport_closed")).unwrap();
+        store.unregister_registration(&observed).unwrap();
+        let lost = store.last_supervisor_end("sup").unwrap().unwrap().1;
+
+        let mut next = observed.clone();
+        next.registered_at = observed.registered_at + Duration::milliseconds(1);
+        if linked {
+            next.metadata.insert("recovered_session_end".into(), lost.id);
+        }
+        store.register(&next).unwrap();
+        let mut retained = store.get("sup").unwrap();
+        if own_end {
+            store.shutdown_registration(&retained, Some("front_transport_closed")).unwrap();
+        } else {
+            retained.status = AgentStatus::Stale;
+            store.update(&retained).unwrap();
+        }
+
+        let case = format!("linked {linked}, own end {own_end}");
+        let exit = "exit";
+        let ended = store.record_harness_end("transcript", Some(&observed), exit, |_| false).unwrap();
+        assert_eq!(ended.map(|row| row.registered_at), linked.then_some(retained.registered_at), "{case}");
+        let epoch = if linked { retained.registered_at } else { observed.registered_at };
+        let end = store.last_supervisor_end("sup").unwrap().unwrap().1;
+        assert_eq!((end.reason.as_str(), end.registered_at), (exit, epoch.to_rfc3339()), "{case}");
+        if linked {
+            store.unregister("sup").unwrap();
+            assert_eq!(store.last_supervisor_end("sup").unwrap().unwrap().1.reason, exit, "{case}");
+        }
+    }
+}
+
+/// A replacement or repair of the same live supervisor keeps the claims its
+/// row records at the write. A new public session, another factory session,
+/// a row that is no longer live and a retired row pass none on.
+#[test]
+fn a_replacement_keeps_the_claims_its_live_row_records_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    env.set("CAS_FACTORY_SESSION", "factory");
+    let (focus, sources) = ("cloud_focus_epic", "cloud_source_claims");
+    let claims = |row: &Agent| [focus, sources].map(|key| row.metadata.get(key).cloned());
+    let replacement = || {
+        let mut agent = Agent::new("sup".to_string(), "sup".to_string());
+        agent.role = AgentRole::Supervisor;
+        agent
+    };
+    let (epic, keys, later) = ("epic-1".to_string(), "[\"a\"]".to_string(), "[\"b\"]".to_string());
+    let none: [Option<String>; 2] = [None, None];
+    store.register(&replacement()).unwrap();
+
+    let prior = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&prior, focus, Some(&epic)).unwrap().is_some());
+    assert!(store.patch_metadata(&prior, sources, Some(&keys)).unwrap().is_some());
+    let kept = store.register_mcp(&replacement(), Some(&prior), None, None, false).unwrap();
+    assert_eq!(claims(&kept), [Some(epic.clone()), Some(keys)]);
+
+    let snapshot = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&snapshot, focus, None).unwrap().is_some());
+    assert!(store.patch_metadata(&snapshot, sources, Some(&later)).unwrap().is_some());
+    let repaired = store.register_mcp(&snapshot, Some(&snapshot), None, None, false).unwrap();
+    assert_eq!(claims(&repaired), [None, Some(later.clone())]);
+
+    let read = store.get("sup").unwrap();
+    let mut explicit = replacement();
+    explicit.registered_at = read.registered_at + Duration::milliseconds(1);
+    let started = store.register_mcp(&explicit, Some(&read), None, None, true).unwrap();
+    assert_eq!(claims(&started), none);
+
+    let read = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&read, focus, Some(&epic)).unwrap().is_some());
+    env.remove("CAS_FACTORY_SESSION");
+    let foreign = store.register_mcp(&replacement(), Some(&read), None, None, false).unwrap();
+    assert_eq!(claims(&foreign), none);
+    env.set("CAS_FACTORY_SESSION", "factory");
+
+    let mut stale = store.get("sup").unwrap();
+    stale.metadata.insert(focus.to_string(), epic.clone());
+    stale.status = AgentStatus::Stale;
+    store.update(&stale).unwrap();
+    let read = store.get("sup").unwrap();
+    assert_eq!(claims(&read), [Some(epic.clone()), None]);
+    let revived = store.register_mcp(&replacement(), Some(&read), None, None, false).unwrap();
+    assert_eq!(claims(&revived), none);
+
+    let read = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&read, focus, Some(&epic)).unwrap().is_some());
+    store.shutdown_registration(&read, Some("front_transport_closed")).unwrap();
+    store.unregister_registration(&read).unwrap();
+    let lost = store.last_supervisor_end("sup").unwrap().unwrap().1;
+    let recovered = store.register_mcp(&replacement(), None, Some(&lost), None, false).unwrap();
+    assert_eq!(claims(&recovered), none);
+}
+
+/// A reaper lists rows and acts later: a heartbeat or a resume in between
+/// must leave the row alone.
+#[test]
+fn reapers_act_only_on_the_row_they_listed_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    store.register(&Agent::new("reaped".to_string(), "reaped".to_string())).unwrap();
+    let listed = store.get("reaped").unwrap();
+    store.heartbeat("reaped").unwrap();
+    assert!(!store.mark_stale_as_listed(&listed).unwrap());
+    assert_eq!(store.get("reaped").unwrap().status, AgentStatus::Active);
+
+    let listed = store.get("reaped").unwrap();
+    assert!(store.mark_stale_as_listed(&listed).unwrap());
+    let stale = store.get("reaped").unwrap();
+    assert_eq!(stale.status, AgentStatus::Stale);
+
+    store.revive("reaped").unwrap();
+    assert!(!store.purge_as_listed(&stale).unwrap());
+    let mut ended = store.get("reaped").unwrap();
+    assert!(ended.is_alive());
+    ended.status = AgentStatus::Shutdown;
+    store.update(&ended).unwrap();
+    assert!(store.purge_as_listed(&store.get("reaped").unwrap()).unwrap());
+    assert!(store.get("reaped").is_err());
+}
+
 #[test]
 fn test_agent_factory_session_stamps_from_env_and_survives_absent_reregister() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

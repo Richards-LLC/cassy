@@ -151,8 +151,7 @@ impl CasService {
         request: CoordinationRequest,
     ) -> Result<CallToolResult, McpError> {
         let agent_id = self.inner.get_registered_agent_id_read_only()?;
-        let agents = self.inner.open_agent_store()?;
-        let agent = agents.get(&agent_id).map_err(|_| {
+        let agent = self.inner.current_registration(&agent_id).ok_or_else(|| {
             Self::error(
                 ErrorCode::INVALID_REQUEST,
                 "External thread claims require an authenticated registered supervisor.",
@@ -173,7 +172,7 @@ impl CasService {
                 .ok_or_else(|| Self::error(ErrorCode::INVALID_REQUEST,
                     "GitHub source handoff requires Cassy Cloud login for this project."))?;
             let root = self.inner.cas_root.clone();
-            let registration = agent.id.clone();
+            let registration = agent.clone();
             let budget = crate::cloud::peer_claims::PeerBudget::default();
             let released = budget.run(move || {
                 claims.with_budget(budget).release_source_for_handoff(&root, &registration, &key)

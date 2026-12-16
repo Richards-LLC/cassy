@@ -342,6 +342,13 @@ impl CasCore {
             Some(id) => id,
             None => self.get_agent_id()?,
         };
+        // Read before the end runs: the retry below deletes this row only.
+        let own = self.agent_id.get().and_then(Option::as_deref) == Some(session_id.as_str());
+        let ending = if own {
+            self.registration()
+        } else {
+            self.open_agent_store()?.get(&session_id).ok()
+        };
 
         let cwd = self
             .cas_root
@@ -404,8 +411,11 @@ impl CasCore {
 
         let _ = std::fs::remove_file(self.cas_root.join("current_session"));
 
-        let store = self.open_agent_store()?;
-        let _ = store.unregister(&session_id);
+        // The hook retires the registration it observed and keeps one that
+        // was rebound or resumed. Retry only a delete it could not finish.
+        if let Some(ending) = &ending {
+            let _ = self.open_agent_store()?.unregister_registration(ending);
+        }
 
         Ok(Self::success(format!("Session ended: {session_id}")))
     }

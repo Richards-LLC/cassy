@@ -299,20 +299,12 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
                     );
                     continue;
                 }
-                let agent_id = agent.id.clone();
-
-                // Re-check: a heartbeat may have arrived between list_failed_startup
-                // and now, confirming the agent. Skip if it's no longer unconfirmed.
-                if let Ok(fresh) = agent_store.get(&agent_id) {
-                    if !fresh.is_alive() {
-                        continue; // Already stale/shutdown
-                    }
-                }
 
                 // Capture leases before mark_stale revokes them (cas-2e81).
-                let held_tasks = agent_store.list_agent_leases(&agent_id).unwrap_or_default();
+                let held_tasks = agent_store.list_agent_leases(&agent.id).unwrap_or_default();
                 let held_ids: Vec<String> = held_tasks.iter().map(|l| l.task_id.clone()).collect();
-                if agent_store.mark_stale(&agent_id).is_ok() {
+                // A heartbeat or a new registration since the listing keeps the row.
+                if matches!(agent_store.mark_stale_as_listed(agent), Ok(true)) {
                     agents_cleaned += 1;
                     // cas-2e81: park orphaned InProgress + emit worker_died.
                     let summary = integration::recover_worker_vanished(
@@ -349,9 +341,7 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
                 }
                 let held_tasks = agent_store.list_agent_leases(&agent.id).unwrap_or_default();
                 let held_ids: Vec<String> = held_tasks.iter().map(|l| l.task_id.clone()).collect();
-                let agent_id = agent.id.clone();
-
-                if agent_store.mark_stale(&agent_id).is_ok() {
+                if matches!(agent_store.mark_stale_as_listed(agent), Ok(true)) {
                     agents_cleaned += 1;
                     // cas-2e81: park orphaned InProgress + emit worker_died
                     // (replaces note-only annotation that left status stuck).
@@ -397,7 +387,7 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
                         agent.status,
                         crate::types::AgentStatus::Stale | crate::types::AgentStatus::Shutdown
                     ) && agent.last_heartbeat < purge_cutoff
-                        && agent_store.unregister(&agent.id).is_ok()
+                        && matches!(agent_store.purge_as_listed(&agent), Ok(true))
                     {
                         agents_purged += 1;
                     }

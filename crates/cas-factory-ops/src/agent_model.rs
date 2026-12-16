@@ -81,6 +81,7 @@ pub fn record(root: &Path, session_id: &str, model: Option<&str>, effort: Option
             .max_by_key(|agent| agent.registered_at)
     });
     let Some(mut agent) = agent else { return };
+    let read = agent.clone();
     let Some(prefix) = metadata_prefix(agent.role) else {
         return;
     };
@@ -102,7 +103,7 @@ pub fn record(root: &Path, session_id: &str, model: Option<&str>, effort: Option
             .metadata
             .insert(format!("{prefix}_effort_observed"), "true".into());
     }
-    if let Err(error) = store.update(&agent) {
+    if let Err(error) = store.update_if_current(&read, &agent) {
         eprintln!("cas: could not record native model observation: {error}");
     }
 }

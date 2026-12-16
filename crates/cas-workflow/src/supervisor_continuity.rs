@@ -218,6 +218,48 @@ pub fn record_end(root: &Path, id: &str, reason: Option<&str>) -> anyhow::Result
     Ok(())
 }
 
+/// SessionEnd records the current incarnation before it queues Cloud cleanup.
+/// If cleanup fails, the supervisor can still have an active registry row.
+pub fn supervisor_session_ended(root: &Path, agent: &Agent) -> cas_store::Result<bool> {
+    Ok(agent.role == AgentRole::Supervisor
+        && (agent.status == cas_types::AgentStatus::Shutdown
+            || SqliteAgentStore::open(root)?.session_end_recorded(&agent.id)?
+            || crate::cloud::shutdown::is_ended(root, agent).map_err(cas_store::StoreError::Other)?))
+}
+
+/// Both reconnect and late SessionEnd must identify the original live harness.
+pub fn owns_retired_session(end: &cas_store::SupervisorLaneSnapshot, harness: u32) -> bool {
+    let (owner, stamp) = match end.ppid {
+        Some(parent) => (Some(parent), end.parent_starttime),
+        None => (end.pid, end.pid_starttime),
+    };
+    harness > 1 && owner == Some(harness)
+        && stamp.is_some_and(|start| cas_runtime::process_liveness::pid_matches_fingerprint(harness, start))
+}
+
+pub fn record_harness_end(
+    root: &Path,
+    session: &str,
+    observed: Option<&Agent>,
+    reason: Option<&str>,
+) -> anyhow::Result<Option<Agent>> {
+    if let Some(agent) = observed && agent.role != AgentRole::Supervisor {
+        record_end(root, &agent.id, reason)?;
+        return Ok(Some(agent.clone()));
+    }
+    let reason = match reason.map(str::trim) {
+        None | Some("" | "unknown") => "session_end",
+        Some(reason) => reason,
+    };
+    // Harness discovery may run ps. Keep it outside the store write transaction.
+    let harness = observed.is_none().then(crate::agent_id::get_cc_pid_for_hook);
+    let store = SqliteAgentStore::open(root)?;
+    store.init()?;
+    store.record_harness_end(session, observed, reason, |end| {
+        harness.is_some_and(|pid| owns_retired_session(end, pid))
+    }).map_err(Into::into)
+}
+
 /// Claim first, then publish to the durable inbox before marking the handoff
 /// queued. Interrupted publication retries with the same prompt idempotency key.
 pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {

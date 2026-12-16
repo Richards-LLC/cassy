@@ -1492,7 +1492,7 @@ async fn delayed_retry_and_focus_releases_keep_same_agent_restart_cas_0760() {
         }
         if entry == "focus" {
             assert!(matches!(cas::cloud::peer_claims::claim_epic_focus(
-                &alpha.cas_dir, task, &alpha.agent_id,
+                &alpha.cas_dir, task, &open_agent_store(&alpha.cas_dir).unwrap().get(&alpha.agent_id).unwrap(),
             ), Some(cas::cloud::peer_claims::Acquire::Claimed)));
         } else {
             start(&alpha.core, task, false).await.unwrap();
@@ -1511,12 +1511,12 @@ async fn delayed_retry_and_focus_releases_keep_same_agent_restart_cas_0760() {
             state.async_release_done = Some(done);
         }
         let root = alpha.cas_dir.clone();
-        let agent = alpha.agent_id.clone();
+        let agent = open_agent_store(&alpha.cas_dir).unwrap().get(&alpha.agent_id).unwrap();
         let mut releasing = Some(std::thread::spawn(move || {
             if entry == "focus" {
                 assert_eq!(cas::cloud::peer_claims::release_epic_focus(&root, &agent).as_deref(), Some(task));
             } else {
-                cas::cloud::peer_claims::renew_agent_claims(&root, &agent);
+                cas::cloud::peer_claims::renew_agent_claims(&root, &agent.id);
             }
         }));
         reached.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
@@ -2050,20 +2050,27 @@ async fn cas_50713_successor_focus_moves_the_ended_local_supervisors_claim() {
     let cloud = FakeCloud::start();
     let old = machine(&cloud.url, PROJECT, "predecessor");
     old.put_task("cas-focus", TaskType::Epic);
+    let agents = open_agent_store(&old.cas_dir).unwrap();
+    let owner = agents.get(&old.agent_id).unwrap();
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &old.agent_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &owner),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
-    let agents = open_agent_store(&old.cas_dir).unwrap();
     let mut ended = agents.get(&old.agent_id).unwrap();
     ended.status = cas::types::AgentStatus::Shutdown;
     ended.pid = None;
     ended.last_heartbeat = Utc::now() - Duration::minutes(20);
     agents.register(&ended).unwrap();
+    // cas-7a27: the ended registration can no longer record or move a focus.
+    let recorded = agents.get(&old.agent_id).unwrap().metadata;
+    assert_eq!(cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-late", &owner), None);
+    assert_eq!(cas::cloud::peer_claims::release_epic_focus(&old.cas_dir, &owner), None);
+    assert_eq!(agents.get(&old.agent_id).unwrap().metadata, recorded);
+    assert_eq!(cloud.active_lock("cas-focus").unwrap().1.agent_id, old.agent_id);
     old.second_agent("successor");
     let new_id = format!("successor-session-{}", std::process::id());
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &new_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &agents.get(&new_id).unwrap()),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
     assert_eq!(cloud.active_lock("cas-focus").unwrap().1.agent_id, new_id);
@@ -2104,11 +2111,11 @@ async fn cas_50713_successor_focus_recognizes_an_unregistered_local_predecessor(
     let cloud = FakeCloud::start();
     let old = machine(&cloud.url, PROJECT, "predecessor");
     old.put_task("cas-focus", TaskType::Epic);
+    let agents = open_agent_store(&old.cas_dir).unwrap();
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &old.agent_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &agents.get(&old.agent_id).unwrap()),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
-    let agents = open_agent_store(&old.cas_dir).unwrap();
     let mut ended = agents.get(&old.agent_id).unwrap();
     ended.status = cas::types::AgentStatus::Shutdown;
     ended.pid = None;
@@ -2117,7 +2124,7 @@ async fn cas_50713_successor_focus_recognizes_an_unregistered_local_predecessor(
     old.second_agent("successor");
     let new_id = format!("successor-session-{}", std::process::id());
     assert_eq!(
-        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &new_id),
+        cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-focus", &agents.get(&new_id).unwrap()),
         Some(cas::cloud::peer_claims::Acquire::Claimed)
     );
     assert_eq!(cloud.active_lock("cas-focus").unwrap().1.agent_id, new_id);
@@ -2290,4 +2297,95 @@ async fn cas_50713_renewal_names_actual_peer_after_reassignment_between_reads() 
 #[tokio::test]
 async fn cas_50713_renewal_does_not_alarm_after_dead_holder_epoch_changes() {
     assert_renewal_snapshot_race("epoch").await;
+}
+
+/// A registration replaced since its caller read it cannot hand back a
+/// source: the Cloud lock under that ID is its successor's now.
+#[tokio::test]
+async fn handoff_by_a_replaced_registration_keeps_the_cloud_lock_cas_7a27() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("XDG_CONFIG_HOME", env.home().join(".config"));
+    let cloud = FakeCloud::start();
+    let alpha = machine(&cloud.url, PROJECT, "handoff-owner");
+    cloud.live(&alpha, "handoff-owner");
+    alpha.core.cas_task_create(Parameters(serde_json::from_value(serde_json::json!({
+        "title":"Repair callback dispatch","description":"Trace the observed failure and fix it.",
+        "task_type":"task","priority":2,"risk":"concurrency",
+        "external_ref":"https://github.com/acme/widget/issues/7128",
+    })).unwrap())).await.unwrap();
+    let agents = open_agent_store(&alpha.cas_dir).unwrap();
+    let mut owner = agents.get(&alpha.agent_id).unwrap();
+    owner.role = AgentRole::Supervisor;
+    agents.update(&owner).unwrap();
+    let old = agents.get(&alpha.agent_id).unwrap();
+    let keys: Vec<String> =
+        serde_json::from_str(&old.metadata[cas::cloud::peer_claims::META_SOURCE_CLAIMS]).unwrap();
+    assert!(cloud.active_lock(&keys[0]).is_some(), "the ask is claimed before the handoff");
+
+    // The successor has not recorded the source yet; only the Cloud names it.
+    let mut successor = old.clone();
+    successor.factory_session = Some("successor-factory".into());
+    successor.metadata.remove(cas::cloud::peer_claims::META_SOURCE_CLAIMS);
+    agents.update(&successor).unwrap();
+    let (root, key) = (alpha.cas_dir.clone(), keys[0].clone());
+    let handoff = std::thread::spawn(move || {
+        cas::cloud::peer_claims::PeerClaims::for_project(&root)
+            .expect("the project is logged in")
+            .release_source_for_handoff(&root, &old, &key)
+    });
+
+    assert!(handoff.join().unwrap().is_err(), "a replaced registration handed the source back");
+    assert!(cloud.active_lock(&keys[0]).is_some(), "the successor's Cloud lock was released");
+}
+
+/// A registration replaced while the Cloud holds a renewal's release leaves
+/// the source list as its successor has it.
+#[tokio::test]
+async fn renewal_leaves_sources_to_a_successor_that_arrived_during_release_cas_7a27() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("XDG_CONFIG_HOME", env.home().join(".config"));
+    let cloud = FakeCloud::start();
+    let alpha = machine(&cloud.url, PROJECT, "renewal-owner");
+    cloud.live(&alpha, "renewal-owner");
+    alpha.core.cas_task_create(Parameters(serde_json::from_value(serde_json::json!({
+        "title":"Repair callback dispatch","description":"Trace the observed failure and fix it.",
+        "task_type":"task","priority":2,"risk":"concurrency",
+        "external_ref":"https://github.com/acme/widget/issues/7127",
+    })).unwrap())).await.unwrap();
+    // The ask's card is finished, so the next renewal releases its source.
+    let tasks = open_task_store(&alpha.cas_dir).unwrap();
+    let mut task = tasks.list(None).unwrap().pop().unwrap();
+    task.status = TaskStatus::Closed;
+    tasks.update(&task).unwrap();
+    let agents = open_agent_store(&alpha.cas_dir).unwrap();
+    let mut owner = agents.get(&alpha.agent_id).unwrap();
+    owner.role = AgentRole::Supervisor;
+    agents.update(&owner).unwrap();
+    let owner = agents.get(&alpha.agent_id).unwrap();
+    let sources = owner.metadata[cas::cloud::peer_claims::META_SOURCE_CLAIMS].clone();
+    let keys: Vec<String> = serde_json::from_str(&sources).unwrap();
+    assert!(cloud.active_lock(&keys[0]).is_some(), "the ask is claimed before the pass");
+
+    let (entered, reached) = std::sync::mpsc::channel();
+    let (resume, held) = std::sync::mpsc::channel();
+    cloud.state.lock().unwrap().async_release_gate = Some((entered, held));
+    let (root, old) = (alpha.cas_dir.clone(), owner.clone());
+    let pass = std::thread::spawn(move || cas::cloud::peer_claims::renew_agent_claims_if_due(&root, &old));
+    reached
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the pass asked the Cloud to release");
+    // The same ID is registered again while the Cloud still holds the release.
+    let mut successor = owner.clone();
+    successor.factory_session = Some("successor-factory".into());
+    agents.register(&successor).unwrap();
+    resume.send(()).unwrap();
+    let report = pass.join().unwrap().expect("the pass began as the current registration");
+
+    assert_eq!(report, cas::cloud::peer_claims::RenewReport::default());
+    assert!(cloud.active_lock(&keys[0]).is_none(), "the release it had sent reached the Cloud");
+    assert_eq!(
+        agents.get(&alpha.agent_id).unwrap().metadata.get(cas::cloud::peer_claims::META_SOURCE_CLAIMS),
+        Some(&sources),
+        "the successor's source list is untouched",
+    );
 }

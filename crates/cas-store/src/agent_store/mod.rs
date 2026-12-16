@@ -195,11 +195,42 @@ pub trait AgentStore: Send + Sync {
     /// Register a new agent
     fn register(&self, agent: &Agent) -> Result<()>;
 
+    /// Commit an automatic MCP registration only if the inspected row or
+    /// retirement receipt still owns the lane. SessionStart uses register.
+    fn register_mcp(
+        &self,
+        agent: &Agent,
+        prior: Option<&Agent>,
+        retired: Option<&continuity::SessionEnd>,
+        configured_role: Option<AgentRole>,
+        public: bool,
+    ) -> Result<Agent>;
+
+    /// Retire only the observed process and transcript. Keep the shutdown
+    /// receipt and released leases even if the subsequent delete fails.
+    fn shutdown_registration(&self, agent: &Agent, reason: Option<&str>) -> Result<Option<Vec<String>>>;
+    fn unregister_registration(&self, agent: &Agent) -> Result<()>;
+
+    /// Register an ID that has no row. False, and nothing written, when a
+    /// row exists or the ID is a supervisor's that recorded a session end.
+    fn register_absent(&self, agent: &Agent) -> Result<bool>;
+
+    /// Name the supervisor a trusted factory spawned: register a missing row
+    /// as `register_absent` does, or set only name, role and factory session
+    /// on the row that is there. False, and nothing written, when that
+    /// session ended; the stamp never brings one back.
+    fn stamp_supervisor(&self, id: &str, name: &str, factory_session: &str) -> Result<bool>;
+
     /// Get an agent by ID
     fn get(&self, id: &str) -> Result<Agent>;
 
     /// Update an agent
     fn update(&self, agent: &Agent) -> Result<()>;
+
+    /// Write `next` only while the row is still the registration `read` was
+    /// loaded as and has not left the liveness it had then. A replaced,
+    /// ended or revived registration is an error and nothing is written.
+    fn update_if_current(&self, read: &Agent, next: &Agent) -> Result<()>;
 
     /// Remove an agent (and release all its leases)
     fn unregister(&self, id: &str) -> Result<()>;
@@ -216,6 +247,28 @@ pub trait AgentStore: Send + Sync {
 
     /// Update agent heartbeat
     fn heartbeat(&self, id: &str) -> Result<()>;
+
+    /// A daemon must still own the inspected row when it changes liveness
+    /// and renews or revokes leases. False means another registration won.
+    fn heartbeat_registration(&self, agent: &Agent) -> Result<bool>;
+    fn mark_stale_registration(&self, agent: &Agent) -> Result<bool>;
+
+    /// A reaper marks stale, or deletes, only the row it listed: the same
+    /// registration, not heard from since, still alive for the mark and no
+    /// longer alive for the delete. False means the row moved on.
+    fn mark_stale_as_listed(&self, listed: &Agent) -> Result<bool>;
+    fn purge_as_listed(&self, listed: &Agent) -> Result<bool>;
+    fn restamp_worker(&self, agent: &Agent, pid: u32, start: u64) -> Result<bool>;
+
+    /// Set (or with `None`, remove) one metadata key on the exact
+    /// registration `owner` was read as, touching no other column. The outer
+    /// `None` means it was replaced or ended; otherwise the previous value.
+    fn patch_metadata(
+        &self,
+        owner: &Agent,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Option<String>>>;
 
     /// Mark an agent as stale and revoke its leases
     /// Called when agent hasn't sent heartbeat for stale threshold (crash detection)

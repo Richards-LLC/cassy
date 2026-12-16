@@ -2110,6 +2110,9 @@ async fn gh1319_a_logged_out_supervisor_is_refused_not_delivered() {
         b.factory_session = Some("factory-b".to_string());
         b.cc_session_id = Some("session-b".to_string());
         b.metadata.insert("clone_path".to_string(), clone);
+        // Presence publishes a supervisor only while its recorded process runs.
+        b.pid = Some(std::process::id());
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut b, std::process::id());
         open_agent_store(&p).unwrap().register(&b).unwrap();
         let coordinator = cas::cloud::CloudCoordinator::new(
             cas::cloud::CloudConfig::load_from_cas_dir(&p).unwrap(),

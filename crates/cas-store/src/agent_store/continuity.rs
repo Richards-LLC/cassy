@@ -19,6 +19,8 @@ pub struct SessionEnd {
     pub registered_at: String,
     pub factory_session: Option<String>,
     #[serde(default)]
+    pub cc_session_id: Option<String>,
+    #[serde(default)]
     pub pid: Option<u32>,
     #[serde(default)]
     pub ppid: Option<u32>,
@@ -26,9 +28,22 @@ pub struct SessionEnd {
     pub pid_starttime: Option<u64>,
     #[serde(default)]
     pub parent_starttime: Option<u64>,
+    #[serde(default)]
+    pub was_live: bool,
+    #[serde(default)]
+    pub direct_unregister: bool,
+    /// The end this registration recovered from after a transport loss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered_session_end: Option<String>,
     pub tasks: Vec<Value>,
     pub workers: Vec<Value>,
     pub pending: Vec<Value>,
+}
+
+impl SessionEnd {
+    pub fn is_transport_reason(reason: &str) -> bool {
+        matches!(reason, "front_transport_closed" | "transport_eof" | "front_eof" | "parent_watchdog")
+    }
 }
 
 fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
@@ -74,6 +89,16 @@ fn rows(
 }
 
 pub(super) fn capture(conn: &Connection, id: &str, reason: Option<&str>) -> Result<()> {
+    capture_end(conn, id, reason, false)
+}
+
+/// A plain unregister after /clear is distinct from deletion following a
+/// reasonless shutdown. Only the first capture can record this distinction.
+pub(super) fn capture_unregister(conn: &Connection, id: &str) -> Result<()> {
+    capture_end(conn, id, None, true)
+}
+
+fn capture_end(conn: &Connection, id: &str, reason: Option<&str>, direct_unregister: bool) -> Result<()> {
     let epoch: Option<String> = conn
         .query_row("SELECT registered_at FROM agents WHERE id=?", [id], |row| row.get(0))
         .optional()?;
@@ -86,24 +111,36 @@ pub(super) fn capture(conn: &Connection, id: &str, reason: Option<&str>) -> Resu
         .unwrap_or("unknown");
     let existing: Option<String> = conn
         .query_row(
-            "SELECT id FROM agent_session_ends WHERE agent_id=? AND registered_at=?",
+            "SELECT reason FROM agent_session_ends WHERE agent_id=? AND registered_at=?",
             params![id, epoch],
             |row| row.get(0),
         )
         .optional()?;
-    if existing.is_some() {
-        // Cleanup retries cannot replace the original snapshot or erase an
-        // observed reason with a later reasonless retirement.
-        if reason != "unknown" {
-            conn.execute("UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=? AND reason='unknown'", params![reason, id, epoch])?;
-        }
-        return Ok(());
+    if let Some(previous) = existing {
+        return promote_end(conn, id, &epoch, &previous, reason);
     }
-    let Some((handoff, role, machine)) = snapshot(conn, id, reason)? else {
+    let Some((mut handoff, role, machine)) = snapshot(conn, id, reason)? else {
         return Ok(());
     };
+    handoff.direct_unregister = direct_unregister;
     let encoded = serde_json::to_string(&handoff).map_err(|e| StoreError::Other(e.to_string()))?;
     conn.execute("INSERT INTO agent_session_ends (id,agent_id,registered_at,machine_id,role,reason,payload,ended_at) VALUES (?,?,?,?,?,?,?,?)", params![handoff.id,id,epoch,machine,role,reason,encoded,Utc::now().to_rfc3339()])?;
+    Ok(())
+}
+
+fn terminal(reason: &str) -> bool {
+    reason != "unknown" && !SessionEnd::is_transport_reason(reason)
+}
+
+// Transport and SessionEnd can arrive in either order. The original snapshot
+// and any handoff claims belong to this exact registration.
+fn promote_end(conn: &Connection, id: &str, epoch: &str, previous: &str, reason: &str) -> Result<()> {
+    if !terminal(previous) && terminal(reason) {
+        conn.execute(
+            "UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=?",
+            params![reason, id, epoch],
+        )?;
+    }
     Ok(())
 }
 
@@ -132,19 +169,16 @@ fn snapshot(
     let Some((name, role, epoch, machine, session)) = identity else {
         return Ok(None);
     };
-    let (pid, ppid, pid_starttime, metadata): (Option<u32>, Option<u32>, Option<i64>, String) =
-        conn.query_row(
-            "SELECT pid,ppid,pid_starttime,metadata FROM agents WHERE id=?",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
-    let parent_starttime = serde_json::from_str::<Value>(&metadata)
-        .ok()
-        .and_then(|value| {
-            value["ppid_starttime"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-        });
+    let (pid, ppid, pid_starttime, metadata, was_live, cc_session_id) = conn.query_row(
+        "SELECT pid,ppid,pid_starttime,metadata,status IN ('active','idle'),cc_session_id FROM agents WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<i64>>(2)?,
+            row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)),
+    )?;
+    let metadata = serde_json::from_str::<Value>(&metadata).unwrap_or_default();
+    let parent_starttime = metadata["ppid_starttime"]
+        .as_str()
+        .and_then(|s| s.parse().ok());
     let mut handoff = SessionEnd {
         id: format!("{:x}", Sha256::digest(format!("{id}\0{epoch}").as_bytes())),
         agent_id: id.into(),
@@ -152,10 +186,14 @@ fn snapshot(
         reason: reason.into(),
         registered_at: epoch.clone(),
         factory_session: session.clone(),
+        cc_session_id,
         pid,
         ppid,
         pid_starttime: pid_starttime.and_then(|value| u64::try_from(value).ok()),
         parent_starttime,
+        was_live,
+        direct_unregister: false,
+        recovered_session_end: metadata["recovered_session_end"].as_str().map(str::to_owned),
         tasks: Vec::new(),
         workers: Vec::new(),
         pending: Vec::new(),
@@ -297,16 +335,261 @@ fn decode(payload: String, reason: String) -> Result<SessionEnd> {
     Ok(handoff)
 }
 
+/// A heartbeat may advance between inspection and commit. A change of
+/// incarnation, transcript, process or lane invalidates the ownership proof.
+pub fn same_registration(a: &Agent, b: &Agent) -> bool {
+    a.id == b.id && a.registered_at == b.registered_at && a.role == b.role
+        && a.name == b.name && a.machine_id == b.machine_id && a.factory_session == b.factory_session
+        && a.cc_session_id == b.cc_session_id && a.pid == b.pid && a.ppid == b.ppid
+        && a.pid_starttime == b.pid_starttime
+        && a.metadata.get("ppid_starttime") == b.metadata.get("ppid_starttime")
+}
+
+// SessionEnd belongs to the harness, which can outlive several MCP children.
+// A direct SessionStart stores that same process in pid instead of ppid.
+fn harness(agent: &Agent) -> (Option<u32>, Option<u64>) {
+    match agent.ppid {
+        Some(parent) => (Some(parent), agent.metadata.get("ppid_starttime").and_then(|v| v.parse().ok())),
+        None => (agent.pid, agent.pid_starttime),
+    }
+}
+
+fn same_harness(a: (Option<u32>, Option<u64>), b: (Option<u32>, Option<u64>)) -> bool {
+    a.0 == b.0 && a.1.zip(b.1).is_none_or(|(x, y)| x == y)
+}
+
+fn receipt_harness(end: &SessionEnd) -> (Option<u32>, Option<u64>) {
+    match end.ppid {
+        Some(parent) => (Some(parent), end.parent_starttime),
+        None => (end.pid, end.pid_starttime),
+    }
+}
+
+fn matches_receipt(agent: &Agent, end: &SessionEnd) -> bool {
+    agent.id == end.agent_id && agent.factory_session == end.factory_session
+        && same_harness(harness(agent), receipt_harness(end))
+}
+
+/// Whether `owns` accepts `latest` or an end that automatic transport
+/// recoveries carried forward to it. An explicit SessionStart drops the
+/// marker, so its epoch begins a new lineage. Another transcript, factory or
+/// harness ends the walk.
+fn owned_in_lineage(
+    conn: &Connection,
+    latest: &SessionEnd,
+    session: &str,
+    follow: bool,
+    owns: &dyn Fn(&SessionEnd) -> bool,
+) -> Result<bool> {
+    if owns(latest) {
+        return Ok(true);
+    }
+    let mut seen = vec![latest.id.clone()];
+    let mut link = latest.recovered_session_end.clone().filter(|_| follow);
+    while let Some(id) = link.take().filter(|id| !seen.contains(id)) {
+        let earlier = conn
+            .query_row(
+                "SELECT payload,reason FROM agent_session_ends
+                 WHERE id=? AND agent_id=? AND role='supervisor'",
+                params![id, latest.agent_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((payload, reason)) = earlier else {
+            break;
+        };
+        let end = decode(payload, reason)?;
+        if end.cc_session_id.as_deref().unwrap_or(&end.agent_id) != session
+            || end.factory_session != latest.factory_session
+            || !same_harness(receipt_harness(&end), receipt_harness(latest))
+        {
+            break;
+        }
+        if owns(&end) {
+            return Ok(true);
+        }
+        seen.push(id);
+        link = end.recovered_session_end;
+    }
+    Ok(false)
+}
+
+/// Run under the registration write lock, before the upsert can retire
+/// another supervisor, move workers or publish a registration event.
+pub(super) fn check_mcp_registration(
+    conn: &Connection,
+    agent: &Agent,
+    prior: Option<&Agent>,
+    retired: Option<&SessionEnd>,
+    reconcile: bool,
+) -> Result<()> {
+    let changed = || StoreError::Other(format!("Registration changed for {}", agent.id));
+    let current = SqliteAgentStore::get_with_conn(conn, &agent.id)?;
+    match (prior, current.as_ref()) {
+        (Some(old), Some(row)) if same_registration(old, row) && old.status == row.status => {
+            if row.role == AgentRole::Supervisor && conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_session_ends WHERE agent_id=? AND registered_at=?)",
+                params![row.id, row.registered_at.to_rfc3339()], |r| r.get::<_, bool>(0),
+            )? {
+                return Err(changed());
+            }
+        }
+        (None, None) => {
+            // Promotion changes reason in place. The receipt id alone cannot
+            // distinguish a transport loss from a subsequent harness exit.
+            let latest = conn.query_row(
+                "SELECT id,registered_at,reason FROM agent_session_ends
+                 WHERE agent_id=? AND role='supervisor' ORDER BY ended_at DESC LIMIT 1",
+                [&agent.id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            ).optional()?;
+            if latest.as_ref().map(|(id, epoch, reason)| (id, epoch, reason))
+                != retired.map(|end| (&end.id, &end.registered_at, &end.reason))
+            {
+                return Err(changed());
+            }
+        }
+        _ => return Err(changed()),
+    }
+
+    if !reconcile {
+        return Ok(());
+    }
+    // Cached reconnects can supply a generic name. Check the original lane
+    // as well as the one reconciliation would otherwise take over.
+    if agent.role == AgentRole::Supervisor || retired.is_some()
+        || prior.is_some_and(|row| row.role == AgentRole::Supervisor)
+    {
+        let lane = prior.map(|row| &row.name).or_else(|| retired.map(|end| &end.name));
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents a
+             WHERE a.id<>?1 AND a.role='supervisor' AND a.status IN ('active','idle')
+               AND ((a.name IN (?2,?3) AND a.machine_id IS ?4)
+                 OR (a.name=?3 AND a.machine_id=?6)
+                 OR EXISTS(SELECT 1 FROM agent_session_ends e WHERE e.id=?5 AND
+                    ((e.claimed_by=a.id AND e.claimed_epoch=a.registered_at)
+                      OR (a.name=?3 AND a.machine_id IS e.machine_id)))))",
+            params![agent.id, agent.name, lane, agent.machine_id, retired.map(|end| &end.id),
+                prior.and_then(|row| row.machine_id.as_deref())],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(changed());
+        }
+    }
+    Ok(())
+}
+
 impl SqliteAgentStore {
     /// Record observed cause before any destructive retirement. Unknown stays
     /// unknown: heartbeat/PID absence alone cannot prove a crash or operator exit.
     pub fn record_session_end(&self, id: &str, reason: Option<&str>) -> Result<()> {
+        self.capture_registration(id, reason, None).map(drop)
+    }
+
+    /// An orphan notice must not record a second end against a successor
+    /// that reused the ID after the terminal hook captured its predecessor.
+    pub fn record_registration_end(&self, agent: &Agent) -> Result<bool> {
+        self.capture_registration(&agent.id, None, Some(agent))
+    }
+
+    fn capture_registration(&self, id: &str, reason: Option<&str>, expected: Option<&Agent>) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            if let Some(agent) = expected
+                && !Self::get_with_conn(&tx, id)?.is_some_and(|row| same_registration(agent, &row))
+            {
+                return Ok(false);
+            }
             capture(&tx, id, reason)?;
             tx.commit()?;
-            Ok(())
+            Ok(true)
+        })
+    }
+
+    /// Return the exact registration the hook may continue cleaning up.
+    /// The front may have unregistered it before or after the hook's lookup.
+    pub fn record_harness_end(
+        &self,
+        session: &str,
+        observed: Option<&Agent>,
+        reason: &str,
+        owns_retired: impl Fn(&SessionEnd) -> bool,
+    ) -> Result<Option<Agent>> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            if let Some(agent) = observed
+                && let Some(current) = Self::get_with_conn(&tx, &agent.id)?
+                && current.role == AgentRole::Supervisor
+                && agent.cc_session_id.as_deref().unwrap_or(&agent.id) == session
+                && current.registered_at == agent.registered_at
+                && current.factory_session == agent.factory_session
+                && current.cc_session_id.as_deref().unwrap_or(&current.id) == session
+                && same_harness(harness(agent), harness(&current))
+            {
+                capture(&tx, &current.id, Some(reason))?;
+                tx.commit()?;
+                return Ok(Some(current));
+            }
+
+            let owns = |end: &SessionEnd| observed.map_or_else(
+                || owns_retired(end),
+                |agent| agent.registered_at.to_rfc3339() == end.registered_at
+                    && matches_receipt(agent, end),
+            );
+            // A transport reconnect can replace the row between hook lookup
+            // and capture, more than once. Follow the receipts back to the
+            // observed epoch, or prove harness ownership of the latest one
+            // if lookup found no row. An explicit SessionStart removes the
+            // marker even for the same transcript. The recovered row can be
+            // shut down or stale by now; the end is still its epoch's.
+            let follow = observed.is_some();
+            if terminal(reason) {
+                let recovered = tx.query_row(
+                    "SELECT a.id,e.payload,e.reason FROM agents a JOIN agent_session_ends e
+                     ON e.id=json_extract(a.metadata,'$.recovered_session_end') AND e.agent_id=a.id
+                     WHERE a.role='supervisor'
+                       AND COALESCE(a.cc_session_id,a.id)=?1
+                       AND COALESCE(json_extract(e.payload,'$.cc_session_id'),e.agent_id)=?1
+                       AND (?2 IS NULL OR a.id=?2)",
+                    params![session, observed.map(|a| &a.id)],
+                    |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
+                ).optional()?;
+                if let Some((id, payload, previous)) = recovered
+                    && let Some(current) = Self::get_with_conn(&tx, &id)?
+                    && {
+                        let end = decode(payload, previous)?;
+                        matches_receipt(&current, &end)
+                            && owned_in_lineage(&tx, &end, session, follow, &owns)?
+                    }
+                {
+                    capture(&tx, &id, Some(reason))?;
+                    tx.commit()?;
+                    return Ok(Some(current));
+                }
+            }
+
+            let retired = tx.query_row(
+                "SELECT payload,reason FROM agent_session_ends e WHERE role='supervisor'
+                 AND (agent_id=?1 OR json_extract(payload,'$.cc_session_id')=?1)
+                 AND NOT EXISTS (SELECT 1 FROM agents a WHERE (a.id=e.agent_id OR a.cc_session_id=?1)
+                    AND a.status IN ('active','idle'))
+                 ORDER BY ended_at DESC LIMIT 1",
+                [session],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            if let Some((payload, previous)) = retired {
+                let end = decode(payload, previous)?;
+                if end.cc_session_id.as_deref().unwrap_or(&end.agent_id) == session
+                    && (SessionEnd::is_transport_reason(&end.reason) || end.direct_unregister)
+                    && owned_in_lineage(&tx, &end, session, follow, &owns)?
+                {
+                    promote_end(&tx, &end.agent_id, &end.registered_at, &end.reason, reason)?;
+                }
+            }
+            tx.commit()?;
+            Ok(None)
         })
     }
 
@@ -426,6 +709,46 @@ impl SqliteAgentStore {
             .into_iter()
             .map(|(payload, reason)| decode(payload, reason))
             .collect()
+    }
+
+    /// Match the queued supervisor and its retirement receipt in one SQLite snapshot.
+    pub fn current_supervisor_registration(&self, agent: &Agent) -> Result<bool> {
+        let conn = self.lock_conn()?;
+        Self::supervisor_matches(&conn, agent)
+    }
+
+    pub(super) fn supervisor_matches(conn: &Connection, agent: &Agent) -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents a
+             WHERE a.id=? AND a.role='supervisor' AND a.status IN ('active','idle')
+               AND a.registered_at=? AND a.cc_session_id IS ? AND a.factory_session IS ?
+               AND a.machine_id IS ? AND a.pid IS ? AND a.pid_starttime IS ?
+               AND a.ppid IS ? AND json_extract(a.metadata,'$.ppid_starttime') IS ?
+               AND a.name=?
+               AND NOT EXISTS (SELECT 1 FROM agent_session_ends e
+                               WHERE e.agent_id=a.id AND e.registered_at=a.registered_at))",
+            params![
+                agent.id, agent.registered_at.to_rfc3339(), agent.cc_session_id,
+                agent.factory_session, agent.machine_id, agent.pid,
+                agent.pid_starttime.map(|v| v as i64), agent.ppid,
+                agent.metadata.get("ppid_starttime"), agent.name,
+            ],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Exact ID only. A successor can reuse a supervisor name or factory slot.
+    pub fn last_supervisor_end(&self, id: &str) -> Result<Option<(Option<String>, SessionEnd)>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT machine_id,payload,reason FROM agent_session_ends WHERE agent_id=? AND role='supervisor'
+             ORDER BY ended_at DESC LIMIT 1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .map(|(machine, payload, reason)| Ok((machine, decode(payload, reason)?)))
+        .transpose()
     }
 
     /// The harness session a retired agent row was last bound to. An MCP

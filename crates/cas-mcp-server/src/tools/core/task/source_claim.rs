@@ -95,7 +95,7 @@ impl CasCore {
     /// not authorize Slack mutations: that service still authenticates its caller.
     pub(crate) fn source_claim_actor(&self) -> Option<crate::types::Agent> {
         let agents = self.open_agent_store().ok()?;
-        let actor = agents.get(&self.get_agent_id().ok()?).ok()?;
+        let actor = self.registration()?;
         if actor.role == AgentRole::Worker {
             let Some(session) = actor.factory_session.as_deref() else {
                 return Some(actor);
@@ -214,7 +214,7 @@ impl CasCore {
                     // Existing agent metadata projects these claims into the usual
                     // heartbeat; no independent source lease table or protocol.
                     if let Err(error) =
-                        crate::cloud::peer_claims::remember_source_claim(&root, &actor.id, &key)
+                        crate::cloud::peer_claims::remember_source_claim(&root, &actor, &key)
                     {
                         return (
                             Acquire::Unavailable(format!(

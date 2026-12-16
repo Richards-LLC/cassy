@@ -92,8 +92,9 @@ pub fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::Result<(
     let agents = crate::store::open_agent_store(root)?;
     let mut worker = agents.get(worker_id)?;
     if worker.role == AgentRole::Worker {
+        let read = worker.clone();
         worker.metadata.insert(TASK_BINDING.into(), task_id.into());
-        agents.update(&worker)?;
+        agents.update_if_current(&read, &worker)?;
     }
     Ok(())
 }
@@ -139,12 +140,13 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
         .map_err(|e| crate::error::CasError::Other(e.to_string()))?;
     let agents = crate::store::open_agent_store(root)?;
     let mut current = agents.get(&worker.id)?;
+    let read = current.clone();
     if current.metadata.contains_key("worker_retirement_request") {
         return Ok(());
     }
     if !current.metadata.contains_key("worker_retired_task") {
         current.metadata.insert("worker_retired_task".into(), task.id.clone());
-        agents.update(&current)?;
+        agents.update_if_current(&read, &current)?;
     }
     let Some(_close_guard) = Application.try_shutdown_guard(root, &worker.id)
         .map_err(crate::error::CasError::Other)? else { return Ok(()) };
@@ -167,7 +169,7 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
         id
     };
     current.metadata.insert("worker_retirement_request".into(), request_id.to_string());
-    agents.update(&current)?;
+    agents.update_if_current(&read, &current)?;
     Ok(())
 }
 

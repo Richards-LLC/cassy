@@ -36,6 +36,7 @@ async fn no_session_recycle_refuses_dead_foreign_workers_cas_35f6() {
 /// cas-e9fc AC3: a confirmed clear_context records the new session on the
 /// row as it is now (keeping a SessionStart rebind), and a worker whose row
 /// vanished is re-registered under its name, never left a silent orphan.
+/// cas-7a27: a successor's row and an ended supervisor are left alone.
 #[test]
 fn cas_e9fc_reset_registration_keeps_or_restores_the_worker_row() {
     let project = tempfile::TempDir::new().unwrap();
@@ -49,6 +50,7 @@ fn cas_e9fc_reset_registration_keeps_or_restores_the_worker_row() {
     worker.cc_session_id = Some("cd08c932-old".into());
     worker.pid = Some(4242);
     store.register(&worker).unwrap();
+    let worker = store.get(&worker.id).unwrap();
 
     // A SessionStart rebind changed the PID; recording keeps it.
     let mut rebound = store.get(&worker.id).unwrap();
@@ -73,6 +75,32 @@ fn cas_e9fc_reset_registration_keeps_or_restores_the_worker_row() {
     assert_eq!(restored.role, cas_types::AgentRole::Worker);
     assert_eq!(restored.status, cas_types::AgentStatus::Active);
     assert_eq!(restored.cc_session_id.as_deref(), Some("34398e29-new"));
+
+    // A successor at a later epoch is not the incarnation that was reset.
+    let mut successor = restored.clone();
+    successor.registered_at += chrono::Duration::seconds(1);
+    successor.cc_session_id = Some("successor".into());
+    store.update(&successor).unwrap();
+    assert!(matches!(
+        record_reset_registration(store.as_ref(), &restored, "5f0e77aa-next"),
+        ResetRegistration::Unrecorded(_)
+    ));
+    assert_eq!(store.get(&worker.id).unwrap().cc_session_id.as_deref(), Some("successor"));
+
+    // An ended supervisor returns through its own start, never a restore.
+    let supervisor = cas_types::Agent::new_with_role(
+        "9a1c-lead".into(),
+        "calm-otter-12".into(),
+        cas_types::AgentRole::Supervisor,
+    );
+    store.register(&supervisor).unwrap();
+    let supervisor = store.get(&supervisor.id).unwrap();
+    store.unregister(&supervisor.id).unwrap();
+    assert!(matches!(
+        record_reset_registration(store.as_ref(), &supervisor, "9a1c-next"),
+        ResetRegistration::RestoreFailed(_)
+    ));
+    assert!(store.get(&supervisor.id).is_err());
 }
 
 #[test]

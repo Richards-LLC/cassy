@@ -204,6 +204,7 @@ pub fn parse_starttime_from_stat(raw: &str) -> Option<u64> {
 ///
 /// Semantics — STRICT by design (adversarial review feedback):
 /// - `pid` not alive → `false`.
+/// - `pid` exited but not yet reaped (Linux zombie) → `false`.
 /// - `pid` alive and starttime matches → `true`.
 /// - `pid` alive but starttime differs OR /proc is unreadable → `false`.
 ///
@@ -218,7 +219,37 @@ pub fn pid_matches_fingerprint(pid: u32, expected_starttime: u64) -> bool {
     if !pid_alive(pid) {
         return false;
     }
-    matches!(read_pid_starttime(pid), Some(actual) if actual == expected_starttime)
+    #[cfg(target_os = "linux")]
+    {
+        read_pid_stat(pid).is_some_and(|raw| {
+            !stat_state_is_dead(&raw) && parse_starttime_from_stat(&raw) == Some(expected_starttime)
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        matches!(read_pid_starttime(pid), Some(actual) if actual == expected_starttime)
+    }
+}
+
+/// True when `pid` has exited and only awaits reaping. Such a process still
+/// answers `kill(pid, 0)` and keeps its start time. Always `false` off Linux.
+pub fn pid_is_zombie(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        read_pid_stat(pid).is_some_and(|raw| stat_state_is_dead(&raw))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn stat_state_is_dead(raw: &str) -> bool {
+    raw.rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .is_some_and(|state| matches!(state, "Z" | "X"))
 }
 
 /// Identity of the executable backing a running process, captured at startup.
@@ -313,6 +344,26 @@ fn file_identity(path: &Path) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_exited_unreaped_process_state_is_dead_cas_7a27() {
+        let tail = "1 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 4242 0 0";
+        let cases = [
+            ("harness", "Z", true),
+            ("harness", "X", true),
+            ("harness", "S", false),
+            ("harness", "R", false),
+            ("my (weird) proc", "Z", true),
+            ("my (weird) proc", "S", false),
+            ("Z) Z", "S", false),
+        ];
+        for (comm, state, dead) in cases {
+            let raw = format!("77 ({comm}) {state} {tail}");
+            assert_eq!(stat_state_is_dead(&raw), dead, "{raw}");
+            assert_eq!(parse_starttime_from_stat(&raw), Some(4242), "{raw}");
+        }
+    }
 
     /// How the forked child wrote to its gone peer.
     #[cfg(unix)]

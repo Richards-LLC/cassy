@@ -82,9 +82,9 @@ fn authenticated_caller(core: &CasCore) -> Option<(std::sync::Arc<dyn crate::sto
         let _ = core.bind_agent_identity(id.clone(), AgentIdentitySource::ServerInternal);
     }
     if !core.has_server_internal_identity(&id) { return None; }
-    let agents = core.open_agent_store().ok()?;
-    let agent = agents.get(&id).ok()?;
-    Some((agents, agent))
+    // Not a reload by ID: a successor that reused it is not this caller.
+    let agent = core.current_registration(&id)?;
+    Some((core.open_agent_store().ok()?, agent))
 }
 
 /// G-113 / cas-d800: train and CI-retry authority read the caller's heartbeat,
@@ -98,7 +98,7 @@ fn refresh_caller_heartbeat(core: &CasCore, tool: &str, action: &str) {
         state.last_heartbeat_at = Some(std::time::Instant::now());
     }
     let refreshed = authenticated_caller(core)
-        .is_some_and(|(agents, agent)| agents.heartbeat(&agent.id).is_ok());
+        .is_some_and(|(agents, agent)| agents.heartbeat_registration(&agent).unwrap_or(false));
     if !refreshed
         && let Ok(mut state) = core.worker_mcp_activity.lock() {
         state.last_heartbeat_at = None;

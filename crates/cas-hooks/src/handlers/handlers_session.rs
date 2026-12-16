@@ -198,7 +198,6 @@ pub fn handle_session_start(
 
         // Capture/surface succession before generic orphan cleanup changes task state.
         if agent_role.as_deref() == Some("supervisor") {
-            register_directly(&mut stores);
             match crate::supervisor_continuity::startup_context(cas_root, &current_agent_id(input))
             {
                 Ok(context) => lane_handoff = context,

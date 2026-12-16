@@ -32,6 +32,7 @@ pub const PRESENCE_DIR: &str = "cloud_presence";
 /// Per-request cap for presence calls, so a slow cloud never holds a
 /// heartbeat tick for the coordinator's default thirty seconds.
 pub const PRESENCE_TIMEOUT: Duration = Duration::from_secs(10);
+const INACTIVE_SUPERVISOR: &str = "supervisor registration is no longer active or current";
 const SESSION_ENDED_CAUSE: &str = "session ended; cloud shutdown pending or completed";
 /// Backoff after the second consecutive failure; it doubles from here.
 pub const BACKOFF_BASE_SECS: i64 = 30;
@@ -278,6 +279,43 @@ pub fn register_now(
     )
 }
 
+/// A queued push or heartbeat can outlive the registration that scheduled it.
+/// Recheck under the publication lease, including before a 404 retry. A row
+/// stays active when its process dies without a SessionEnd, and any daemon on
+/// the shared socket can hold its publication: the recorded process must be
+/// running, with the start time the registration stamped.
+fn publication_blocker(
+    root: &Path,
+    agent: &Agent,
+    now: DateTime<Utc>,
+    shutdown: &mut super::shutdown::Snapshot,
+) -> Result<Option<&'static str>, String> {
+    shutdown.refresh_after_lease(root);
+    if shutdown.is_ended(root, agent, now)? {
+        return Ok(Some(SESSION_ENDED_CAUSE));
+    }
+    if agent.role == crate::types::AgentRole::Supervisor
+        && root.join("cas.db").try_exists().map_err(|error| error.to_string())?
+        && (!supervisor_process_runs(agent)
+            || !cas_store::SqliteAgentStore::open(root)
+                .and_then(|store| store.current_supervisor_registration(agent))
+                .map_err(|error| error.to_string())?)
+    {
+        return Ok(Some(INACTIVE_SUPERVISOR));
+    }
+    Ok(None)
+}
+
+fn supervisor_process_runs(agent: &Agent) -> bool {
+    use cas_runtime::process_liveness::{
+        LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint,
+    };
+    matches!(
+        evaluate_liveness(agent, pid_alive, pid_matches_fingerprint),
+        LivenessOutcome::Alive { fingerprint_checked: true, .. }
+    )
+}
+
 fn register_with_shutdown(
     coordinator: &CloudCoordinator,
     cas_root: &Path,
@@ -304,16 +342,14 @@ fn register_with_shutdown(
             );
         }
     };
-    shutdown.refresh_after_lease(cas_root);
-    let cause = match shutdown.is_ended(cas_root, agent, now) {
-        Ok(false) => None,
-        Ok(true) => Some(SESSION_ENDED_CAUSE.into()),
-        Err(error) => Some(error),
-    };
-    if let Some(cause) = cause {
-        let record = failing(None, &agent.id, cause, now);
-        save(cas_root, &record);
-        return record;
+    match publication_blocker(cas_root, agent, now, shutdown) {
+        Ok(None) => {}
+        Ok(Some(cause)) => return failing(None, &agent.id, cause.into(), now),
+        Err(error) => {
+            let record = failing(None, &agent.id, error, now);
+            save(cas_root, &record);
+            return record;
+        }
     }
     let previous =
         load(cas_root, &agent.id).filter(|record| record.last_attempt_at >= agent.registered_at);
@@ -420,7 +456,8 @@ pub fn tick_with_shutdown(
     }
     let outcome = |record: PresenceRecord, ok: TickAction| match record.state {
         PresenceState::Registered => ok,
-        PresenceState::Failing if record.cause.as_deref() == Some(SESSION_ENDED_CAUSE) => {
+        PresenceState::Failing
+            if matches!(record.cause.as_deref(), Some(SESSION_ENDED_CAUSE | INACTIVE_SUPERVISOR)) => {
             TickAction::Waiting
         }
         PresenceState::Failing => TickAction::Failed(record.cause.unwrap_or_default()),
@@ -463,10 +500,9 @@ pub fn tick_with_shutdown(
             Ok(None) => return TickAction::Waiting,
             Err(error) => return TickAction::Failed(format!("cloud presence lease: {error}")),
         };
-        shutdown.refresh_after_lease(cas_root);
-        match shutdown.is_ended(cas_root, agent, now) {
-            Ok(true) => return TickAction::Waiting,
-            Ok(false) => {}
+        match publication_blocker(cas_root, agent, now, shutdown) {
+            Ok(Some(_)) => return TickAction::Waiting,
+            Ok(None) => {}
             Err(cause) => return TickAction::Failed(cause),
         }
         coordinator.heartbeat_presence(&agent.id, Some(&metadata))
@@ -536,16 +572,13 @@ pub fn project_coordinator(cas_root: &Path) -> Option<CloudCoordinator> {
     )
 }
 
-/// Re-push `agent_id`'s registration now, e.g. after `focus_epic` changed
-/// what it registers. `None` when the project is not logged in or the
-/// agent is unknown.
-pub fn push_agent(cas_root: &Path, agent_id: &str) -> Option<PresenceRecord> {
+/// Re-push `owner`'s registration now, e.g. after `focus_epic` changed what
+/// it registers. `owner` is the row the caller was authenticated as: a
+/// reload by ID here could publish a successor that reused the ID. `None`
+/// when the project is not logged in.
+pub fn push_agent(cas_root: &Path, owner: &Agent) -> Option<PresenceRecord> {
     let coordinator = project_coordinator(cas_root)?;
-    let agent = crate::store::open_agent_store(cas_root)
-        .ok()?
-        .get(agent_id)
-        .ok()?;
-    Some(register_now(&coordinator, cas_root, &agent, Utc::now()))
+    Some(register_now(&coordinator, cas_root, owner, Utc::now()))
 }
 
 fn age(secs: i64) -> String {

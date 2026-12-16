@@ -522,11 +522,16 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
     for (key, value) in recipe {
         assert_eq!(row.metadata.get(key).map(String::as_str), Some(value), "{key}: {row:?}");
     }
-    assert!(daemon.agent_id.read().await.is_none(), "foreign hook cannot own this daemon");
+    assert!(daemon.heartbeat_id().is_none(), "foreign hook cannot own this daemon");
 
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_SESSION", "front-owned-factory");
     env.set("CAS_FACTORY_SUPERVISOR_MODEL", "claude-opus-5-5");
+    // The hook commits a supervisor's start, then notifies the socket.
+    register_session_start_agent(
+        &cas_root, agents.as_ref(), "front-owned-supervisor", Some("front-owner"),
+        Some("supervisor"), harness_pid, None,
+    ).unwrap();
     daemon.handle_socket_event(DaemonEvent::SessionStart {
         session_id: "front-owned-supervisor".into(),
         agent_name: Some("front-owner".into()),
@@ -534,7 +539,7 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
         cc_pid: harness_pid,
         clone_path: None,
     }).await;
-    assert_eq!(daemon.agent_id.read().await.as_deref(), Some("front-owned-supervisor"));
+    assert_eq!(daemon.heartbeat_id().as_deref(), Some("front-owned-supervisor"));
     let owned = agents.get("front-owned-supervisor").unwrap();
     assert_eq!(owned.pid, Some(harness_pid));
     assert_eq!(owned.factory_session.as_deref(), Some("front-owned-factory"));
@@ -542,9 +547,9 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
 
     // Another daemon may have handled the hook: heartbeat must adopt the same
     // validated harness PID, never the front process's immediate parent.
-    *daemon.agent_id.write().await = None;
+    *daemon.owner() = None;
     daemon.send_agent_heartbeat().await;
-    assert_eq!(daemon.agent_id.read().await.as_deref(), Some(owned.id.as_str()));
+    assert_eq!(daemon.heartbeat_id().as_deref(), Some(owned.id.as_str()));
     assert!(agents.get(&owned.id).unwrap().last_heartbeat > owned.last_heartbeat);
 }
 

@@ -350,17 +350,9 @@ pub async fn prepare_service_with_credentials(
                 agent_name,
                 &session_id[..8.min(session_id.len())]
             );
-            match core.register_agent(session_id, agent_name, None) {
-                Ok(agent_id) => {
-                    // Bind the canonical owner before activating the service.
-                    // A resumed session may use a different registry ID.
-                    if let Some(ref daemon) = daemon {
-                        daemon.set_agent_id(agent_id).await;
-                    }
-                }
-                Err(e) => {
-                    serve_stderr!("[Cassy] Eager registration failed: {e}");
-                }
+            // register_agent binds the committed canonical row before returning.
+            if let Err(e) = core.register_agent(session_id, agent_name, None) {
+                serve_stderr!("[Cassy] Eager registration failed: {e}");
             }
         }
     }
@@ -939,15 +931,34 @@ pub(super) fn live_factory_worker_harness(pid: u32, starttime: Option<u64>) -> b
 }
 
 /// Release all tasks claimed by an agent on shutdown and unregister the agent
-pub(super) fn release_agent_tasks(cas_root: &std::path::Path, agent_id: &str, reason: &str) -> anyhow::Result<()> {
-    crate::supervisor_continuity::record_end(cas_root, agent_id, Some(reason))?;
-    let agent_store = open_agent_store(cas_root)?;
-    if let Ok(agent) = agent_store.get(agent_id) {
-        crate::cloud::shutdown::enqueue_supervisor_exit(cas_root, &agent);
+pub(super) fn release_agent_tasks(root: &std::path::Path, id: &str, reason: &str) -> anyhow::Result<()> {
+    let pid = std::process::id();
+    release_backend_tasks(root, id, reason, pid, crate::daemon::read_pid_starttime(pid))
+}
+
+pub(super) fn release_backend_tasks(
+    root: &std::path::Path,
+    id: &str,
+    reason: &str,
+    backend: u32,
+    start: Option<u64>,
+) -> anyhow::Result<()> {
+    let store = open_agent_store(root)?;
+    let agent = match store.get(id) {
+        Ok(agent) => agent,
+        Err(crate::store::StoreError::NotFound(_)) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    // An old front can finish draining after its replacement has registered.
+    if agent.role == crate::types::AgentRole::Supervisor
+        && (agent.pid != Some(backend) || agent.pid_starttime.is_some_and(|stamp| start != Some(stamp)))
+    {
+        return Ok(());
     }
-    agent_store.graceful_shutdown(agent_id)?;
-    agent_store.clear_working_epics(agent_id)?;
-    agent_store.unregister(agent_id)?;
+    if store.shutdown_registration(&agent, Some(reason))?.is_some() {
+        crate::cloud::shutdown::enqueue_supervisor_exit(root, &agent);
+        store.unregister_registration(&agent)?;
+    }
     Ok(())
 }
 

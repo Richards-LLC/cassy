@@ -10,6 +10,11 @@ async fn a_duplicate_recycle_leaves_the_replacement_and_its_task_binding_alone_c
     real::a_duplicate_recycle_leaves_the_replacement_and_its_task_binding_alone_cas_83b8().await;
 }
 
+#[tokio::test]
+async fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
+    real::a_headless_daemon_leaves_the_supervisor_room_for_its_prompt().await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_standby_shutdown_keeps_the_held_task_and_an_ordinary_one_releases_it_cas_94a0() {
     real::a_standby_shutdown_keeps_the_held_task_and_an_ordinary_one_releases_it_cas_94a0().await;

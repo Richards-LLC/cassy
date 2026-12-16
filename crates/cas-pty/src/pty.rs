@@ -55,11 +55,11 @@ macro_rules! supervisor_goal_guidance {
 macro_rules! supervisor_delivery_guidance {
     () => {
         "Before the first close of a money or data-integrity change, get one independent review of \
-         the whole flow. Repeated rejections (G-172): name the common failure, get one independent \
+         the whole flow. Repeated rejections (G-172): name the common failure, re-derive the design \
+         yourself before writing repair directions (never only forward findings), get one independent \
          review of the whole flow, fix it in one repair, delete a fallback rejected twice instead of \
          patching it, prepare other eligible work meanwhile and recheck only affected evidence. Never \
-         wait silently for another identical cycle, call a branch live, or send the operator to \
-         finish a draft; required CI, verdict, QA and post-deploy proof stay."
+         wait silently for another identical cycle, call a branch live, or send the operator to finish a draft; required CI, verdict, QA and post-deploy proof stay."
     };
 }
 

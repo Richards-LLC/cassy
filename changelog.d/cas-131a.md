@@ -20,3 +20,8 @@
 - **Status claims need a fresh read** — Now: a supervisor reply that says
   merged, deployed, live, released or approved without a read of the source in
   the same turn gets an N-117 notice.
+- **Repair directions start from the design** — Was: after a second
+  verifier rejection, a supervisor could forward the findings as repair
+  directions without checking the design behind them. Now: the G-172 hold
+  notice and the startup envelope tell the supervisor to re-derive the design
+  from the source before writing repair directions.

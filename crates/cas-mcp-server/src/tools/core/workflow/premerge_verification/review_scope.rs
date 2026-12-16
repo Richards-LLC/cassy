@@ -48,17 +48,14 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
         std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
         write_once(&scope_path, current)?;
     }
-    let mut history = core.open_verification_store().map_err(|e| e.to_string())?
-        .get_for_task(&task.id).map_err(|e| e.to_string())?;
-    history.sort_by_key(|verdict| std::cmp::Reverse(verdict.created_at));
-    let prior = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
-        && verdict.dispatch_id.as_deref() != Some(&dispatch.id))
-        .filter(|_| task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX));
+    let history = reviewed_history(core, task, &dispatch.id)?;
+    let prior = history.first().filter(|_| task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX));
     let blocking = prior.map(|prior| prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>())
         .unwrap_or_default();
+    let known_limits = known_limits(&history);
     let full = |reason: &str| match prior {
         Some(prior) => serde_json::json!({"mode":"full", "reason":reason,
-            "prior_verdict":prior.summary, "prior_blocking_findings":blocking}),
+            "prior_verdict":prior.summary, "prior_blocking_findings":blocking, "known_limits":known_limits}),
         None => serde_json::json!({"mode":"full", "reason":reason}),
     };
     let Some(current) = current else { return Ok(full("no_source_boundary")); };
@@ -129,10 +126,80 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
         "mode":"delta", "prior_reviewed_sha":previous.head, "head":current.head,
-        "prior_blocking_findings":blocking,
+        "prior_blocking_findings":blocking, "known_limits":known_limits,
         "prior_verdict":prior.summary, "diff":diff, "consumer_candidates":consumers,
         "consumer_symbols":symbols, "consumer_search_complete":consumer_search_complete,
     }))
+}
+
+/// Approved and rejected verdicts of earlier dispatches, newest first.
+fn reviewed_history(core: &CasCore, task: &Task, dispatch: &str) -> Result<Vec<Verification>, String> {
+    let mut history: Vec<_> = core.open_verification_store().map_err(|e| e.to_string())?
+        .get_for_task(&task.id).map_err(|e| e.to_string())?.into_iter()
+        .filter(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
+            && verdict.dispatch_id.as_deref() != Some(dispatch))
+        .collect();
+    history.sort_by_key(|verdict| std::cmp::Reverse(verdict.created_at));
+    Ok(history)
+}
+
+/// cas-aa157: recorded correctness or safety findings that do not block (a
+/// narrow tail, theoretical, or outside a repair). The next review sees them
+/// so it does not raise them again.
+fn known_limits(history: &[Verification]) -> Vec<&VerificationIssue> {
+    let mut seen = std::collections::BTreeSet::new();
+    history.iter().flat_map(|verdict| verdict.issues.iter()
+        .filter(move |issue| issue.impact.is_some_and(cas_types::ReviewImpact::blocks) && !verdict.is_blocking_issue(issue)))
+        .filter(|issue| seen.insert((issue.file_label(), issue.category.as_str(), issue.problem.as_str())))
+        .collect()
+}
+
+/// cas-aa157: on a repair review, whether each finding may block. A finding
+/// may block when it sits in code changed since the prior reviewed head
+/// (three lines of slack), restates an unresolved prior blocker (same file and
+/// category, with the same problem text or within three lines of it), or
+/// carries `triage.regression` evidence. Every other finding is
+/// a known limit. A first review, or one without both reviewed heads, keeps
+/// every finding.
+pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &[VerificationIssue])
+    -> Result<Vec<bool>, String>
+{
+    let all = Ok(vec![true; issues.len()]);
+    if !task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX) { return all; }
+    let history = reviewed_history(core, task, &dispatch.id)?;
+    let Some(prior) = history.first() else { return all; };
+    let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return all; };
+    let previous: Scope = match std::fs::read(path(&core.cas_root, prior_dispatch)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return all,
+        Err(error) => return Err(error.to_string()),
+    };
+    let Some(current) = capture(core, task, None, dispatch)? else { return all; };
+    let owned: std::collections::BTreeSet<&str> =
+        previous.files.iter().chain(&current.files).map(String::as_str).collect();
+    let mut changed = std::collections::BTreeMap::<String, Vec<(usize, usize)>>::new();
+    for file in changed_paths(&current.repository, &previous.head, &current.head)?.into_iter().flatten()
+        .filter(|file| owned.contains(file.as_str()))
+    {
+        let hunks = git(&current.repository, &["--literal-pathspecs", "diff", "-U0", "--no-color", "--no-renames",
+            "--no-ext-diff", "--no-textconv", previous.head.as_str(), current.head.as_str(), "--", file.as_str()])?;
+        let ranges = hunks.lines().filter_map(|line| line.strip_prefix("@@ -"))
+            .filter_map(|header| header.split(' ').nth(1)?.strip_prefix('+'))
+            .filter_map(|side| line_range(side).or_else(|| Some((side.split(',').next()?.parse().ok()?, 0))))
+            .map(|(start, end)| (start.saturating_sub(3), end.max(start) + 3));
+        changed.entry(file).or_default().extend(ranges);
+    }
+    Ok(issues.iter().map(|issue| {
+        let file = issue.file.trim().trim_start_matches("./");
+        issue.triage.is_regression()
+            || prior.issues.iter().any(|earlier| prior.is_blocking_issue(earlier)
+                && earlier.file_label() == issue.file_label() && earlier.category == issue.category
+                && (earlier.problem.trim() == issue.problem.trim()
+                    || earlier.line.zip(issue.line).is_some_and(|(was, now)| was.abs_diff(now) <= 3)))
+            || changed.get(file).is_some_and(|ranges| issue.line.is_none_or(|line| {
+                ranges.iter().any(|&(start, end)| (start..=end).contains(&(line as usize)))
+            }))
+    }).collect())
 }
 
 /// The inclusive lines of a zero-context hunk side `start[,count]`; `None`

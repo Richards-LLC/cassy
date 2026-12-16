@@ -6,7 +6,7 @@ use cas_types::{FindingReach, FindingSeverity, IssueSeverity, review_issue_block
 pub const VERIFICATION_REJECTED_REOPEN_LABEL: &str = "verification-rejected-reopen";
 
 const MAX_VERIFICATION_ISSUES_BYTES: usize = 512 * 1024;
-const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `code`, and `suggestion` (`fix` may replace `suggestion`)";
+const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `triage` (severity, reach, journey, repro, likelihood: common_path, needs_concurrency or needs_outage, regression), `code`, and `suggestion` (`fix` may replace `suggestion`)";
 
 /// Opens every refusal of malformed issues, so a caller can tell it from other errors.
 pub const INVALID_VERIFICATION_ISSUES: &str = "Invalid verification issues";
@@ -195,19 +195,19 @@ fn marks_criterion_not_verified(summary: &str) -> bool {
     })
 }
 
-/// `declared_main[i]` says whether issue `i` names a declared main journey.
-fn apply_review_policy(status: VerificationStatus, content: &mut Verification, declared_main: &[bool]) -> VerificationStatus {
+/// `declared_main[i]` says whether issue `i` names a declared main journey;
+/// `may_block[i]` whether a repair review may block on it (cas-aa157).
+fn apply_review_policy(status: VerificationStatus, content: &mut Verification, declared_main: &[bool], may_block: &[bool]) -> VerificationStatus {
     if !matches!(status, VerificationStatus::Approved | VerificationStatus::Rejected) {
         return status;
     }
     let theoretical = |issue: &VerificationIssue| issue.triage.reach == FindingReach::Theoretical;
-    for issue in &mut content.issues {
-        if let Some(impact) = issue.impact {
-            issue.severity = if impact.blocks() && !theoretical(issue) {
-                IssueSeverity::Blocking
-            } else {
-                IssueSeverity::Warning
-            };
+    for (issue, &may_block) in content.issues.iter_mut().zip(may_block) {
+        if issue.impact.is_some() {
+            issue.severity = IssueSeverity::Blocking;
+            if !may_block || !blocks_today(issue) {
+                issue.severity = IssueSeverity::Warning;
+            }
         }
     }
     let issues = &content.issues;
@@ -340,7 +340,23 @@ fn held_epic_review(
     Ok(Some(format!("{OWED_EPIC_EVIDENCE}: {reason}. {fresh}")))
 }
 
-pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Result<Verification, String> {
+/// Per issue, whether this review may block on it. Every finding may when
+/// there is no exact dispatch or prior review; a scope that cannot be read
+/// keeps them all (cas-aa157).
+fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, issues: &[VerificationIssue]) -> Vec<bool> {
+    let scope = || -> Result<Vec<bool>, String> {
+        let Some(dispatch) = req.dispatch_id.as_deref() else { return Ok(vec![true; issues.len()]) };
+        let dispatch = cas_store::get_verification_dispatch(&core.cas_root, dispatch).map_err(|e| e.to_string())?;
+        let task = core.open_task_store().map_err(|e| e.message.to_string())?.get(&req.task_id).map_err(|e| e.to_string())?;
+        crate::tools::core::workflow::premerge_verification::review_scope::repair_may_block(core, &task, &dispatch, issues)
+    };
+    scope().unwrap_or_else(|error| {
+        tracing::warn!(task_id = %req.task_id, %error, "repair review scope unreadable; every finding may block");
+        vec![true; issues.len()]
+    })
+}
+
+pub fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Result<Verification, String> {
     let mut issues: Vec<VerificationIssue> = if let Some(issues_json) = &req.issues {
         parse_verification_issues(issues_json)?
     } else {
@@ -367,10 +383,19 @@ pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Re
     // Judge the complete submission: sanitizing first can redact a NOT
     // VERIFIED line or truncate away the finding that holds a rejection.
     let submitted = VerificationStatus::from_storage(&req.status, None);
-    let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main);
+    let may_block = repair_may_block(core, req, &authored_content.issues);
+    let known_limits = authored_content.issues.iter().zip(&may_block).filter(|(issue, may_block)| !**may_block
+        && blocks_today(&VerificationIssue { severity: IssueSeverity::Blocking, ..VerificationIssue::clone(issue) })).count();
+    let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
     authored_content.sanitize_verifier_authored_content();
     if review_status != submitted {
         authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
+    }
+    if known_limits > 0 {
+        authored_content.summary = format!("Repair scope: {known_limits} finding(s) outside the code this repair changed, \
+            not a prior blocker and not labelled a regression, recorded as known limits.\n{}", authored_content.summary);
+    }
+    if review_status != submitted || known_limits > 0 {
         authored_content.sanitize_verifier_authored_content();
     }
 

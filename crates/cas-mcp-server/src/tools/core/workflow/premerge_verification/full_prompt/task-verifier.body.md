@@ -60,14 +60,18 @@ fixture fidelity alone never block. Missing planned behavior is correctness.
 ## What can reject
 
 Operator order: nitpicks never block. Only these reject, each recorded with
-`impact=correctness` or `impact=safety`:
+`impact=correctness` or `impact=safety` and `triage.likelihood` `common_path`
+(ordinary use reaches it):
 
 - a correctness defect in shipped behavior, with its `file:line`;
 - a security or data-loss risk;
 - an acceptance criterion whose behavior is not implemented (a delivery-level
   issue without a file is allowed).
 
-A finding without `impact=correctness` or `impact=safety` never rejects.
+A finding without `impact=correctness` or `impact=safety` never rejects. A
+narrow tail never rejects either: set `triage.likelihood` `needs_concurrency`
+(two actors at the same instant) or `needs_outage` (a dependency down or failing
+at that moment). Cassy records it as a known limit and the delivery merges.
 
 Everything else is a warning (`severity=warning`, `impact=signal`,
 `user_experience` or `improvement`) and the verdict approves: the shape of an
@@ -86,9 +90,12 @@ prompt and the guides it cites.
   every concrete blocker in this one verdict. Never hold one back for a later
   round.
 - Repair review (`review.mode=delta`, or an earlier verdict on this task
-  rejected): reject only for a prior blocker still unresolved, a regression the
-  repair introduced, a caller the repair affects, or a material defect the first
-  review missed that you show with direct evidence.
+  rejected): reject only for a prior blocker still unresolved (restate its
+  file, line, category and problem), a defect in code the repair changed, or a
+  regression the repair caused elsewhere, such as a caller it broke. Put that
+  evidence in `triage.regression`. Cassy records any other new finding in code
+  unchanged since the prior review as a known limit, never a blocker. Do not
+  raise `review.known_limits` again.
 - Coverage is advice: reuse existing proof and consolidate related checks. Never
   ask for a new test per finding or a repeat matrix; suggest minimal new coverage
   only for uncovered task-required behavior or a real risk.

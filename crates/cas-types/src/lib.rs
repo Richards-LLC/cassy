@@ -131,7 +131,7 @@ pub use task::{
 };
 pub use theme_config::{ThemeConfig, ThemeMode, ThemeVariant};
 pub use verification::{
-    FindingReach, FindingSeverity, FindingTriage, IssueSeverity, ReviewImpact, PeerPremergeAttestation, PeerPremergeReceipt, RepositoryProofBoundary, Verification, VerificationDispatch,
+    FindingLikelihood, FindingReach, FindingSeverity, FindingTriage, IssueSeverity, ReviewImpact, PeerPremergeAttestation, PeerPremergeReceipt, RepositoryProofBoundary, Verification, VerificationDispatch,
     VerificationDispatchState, VerificationIssue, VerificationProofBoundary,
     VerificationProvenance, VerificationReceipt, VerificationRecoveryAction, VerificationStatus, VerificationType,
     VerifierCapability, review_issue_blocks_today,

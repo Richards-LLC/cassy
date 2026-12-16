@@ -32,7 +32,7 @@ Give each acceptance-criteria item one verdict, read in the code: **VERIFIED** (
 
 ## What rejects
 
-Only these reject. Record each as an issue with `impact=correctness` or `impact=safety`, a concrete `triage.repro` (the input, path or command that reaches the failure, or the missing criterion behavior) and `triage.reach` `main` or `secondary`:
+Only these reject. Record each as an issue with `impact=correctness` or `impact=safety`, a concrete `triage.repro` (the input, path or command that reaches the failure, or the missing criterion behavior), `triage.reach` `main` or `secondary`, and `triage.likelihood` `common_path` (ordinary use reaches it):
 
 - a NOT VERIFIED acceptance criterion (a delivery-level issue without a file is allowed);
 - a correctness defect in shipped behavior, with its `file:line`;
@@ -43,13 +43,14 @@ Only these reject. Record each as an issue with `impact=correctness` or `impact=
 Everything else is a warning (`severity=warning`, `impact=signal`, `user_experience` or `improvement`) and the verdict approves:
 
 - a finding with no concrete reproduction, or `triage.reach` `theoretical`;
+- a narrow tail: set `triage.likelihood` `needs_concurrency` (two actors at the same instant) or `needs_outage` (a dependency down or failing at that moment). Cassy records it as a known limit and the delivery merges;
 - missing or ambiguous proof, deferred evidence, and the wording of a criterion or close reason;
 - the shape of a test.
 
 ## One pass, then repairs
 
 - First review: trace the changed behavior together with its related failure paths (callers, sibling branches and error paths of the same flow) and record every concrete blocker in this one verdict. Never hold one back for a later round.
-- Repair review (`review.mode=delta`, or an earlier verdict on this task rejected): reject only for a prior blocker still unresolved, a regression the repair introduced, a caller the repair affects, or a material defect the first review missed that you show with direct evidence.
+- Repair review (`review.mode=delta`, or an earlier verdict on this task rejected): reject only for a prior blocker still unresolved (restate its file, line, category and problem), a defect in code the repair changed, or a regression the repair caused elsewhere, such as a caller it broke. Put that evidence in `triage.regression`. Cassy records any other new finding in code unchanged since the prior review as a known limit, never a blocker. Do not raise `review.known_limits` again.
 - Coverage is advice: reuse existing proof and consolidate related checks. Never ask for a new test per finding or a repeat matrix; suggest minimal new coverage only for uncovered task-required behavior or a real risk.
 
 Do not look for style, design, simplicity, plan-fit or ruling-fit findings; the release batch quality review owns them. A supervisor decision (`supervisor_decisions`) is binding: judge the delivery against it and never reject for what it rules.

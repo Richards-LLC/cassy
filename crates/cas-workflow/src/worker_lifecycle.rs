@@ -268,7 +268,6 @@ pub fn reconcile_context(
     let config = crate::config::Config::load(root)?;
     let percent = config.factory().worker_context_checkpoint_percent();
     let window = usage.model_context_window.filter(|window| *window > 0);
-    let limit = checkpoint_limit(percent, window);
     let record_path = checkpoint_record_path(root, session, &task.id);
     // A requested checkpoint runs to its handoff and restart whatever a later
     // window report does to the limit.
@@ -291,10 +290,9 @@ pub fn reconcile_context(
         CheckpointDecision::Unarmed => {
             // The restart's first measurement is the context it restarted
             // with; it is asked again only after growing past it.
-            let threshold = rearm_threshold(limit, input_tokens);
             write_checkpoint_record(
                 &record_path,
-                &CheckpointRecord { agent: worker.id.clone(), threshold },
+                &CheckpointRecord { agent: worker.id.clone(), baseline: Some(input_tokens) },
             )?;
             None
         }
@@ -367,9 +365,15 @@ pub fn reconcile_context(
     // cas-f030: the task's record and the in-flight marker are durable before
     // the urgent row. Unrecorded, the next agent on the task would be asked
     // again at once, so nothing is asked.
+    // A restart keeps its own baseline; a first checkpoint has none.
+    let baseline = read_checkpoint_record(&record_path)
+        .ok()
+        .flatten()
+        .filter(|record| record.agent == worker.id)
+        .and_then(|record| record.baseline);
     write_checkpoint_record(
         &record_path,
-        &CheckpointRecord { agent: worker.id.clone(), threshold },
+        &CheckpointRecord { agent: worker.id.clone(), baseline },
     )?;
     current
         .metadata
@@ -430,7 +434,11 @@ pub fn checkpoint_decision(
         .map(|(session, task)| read_checkpoint_record(&checkpoint_record_path(root, session, task)));
     let threshold = match record {
         None | Some(Ok(None)) => limit,
-        Some(Ok(Some(record))) if record.agent == worker.id => record.threshold.max(limit),
+        // Derived on every read, so a window reported after the baseline
+        // replaces the unknown-window fallback.
+        Some(Ok(Some(record))) if record.agent == worker.id => {
+            record.baseline.map_or(limit, |baseline| rearm_threshold(limit, baseline))
+        }
         // Another agent's record on the task, or one that cannot be read.
         Some(_) => return CheckpointDecision::Unarmed,
     };
@@ -470,12 +478,14 @@ fn rearm_threshold(limit: u64, baseline: u64) -> u64 {
     limit.max(baseline.saturating_add(limit.saturating_mul(REARM_MARGIN_PERCENT) / 100))
 }
 
-/// The task's effective checkpoint threshold and the agent it belongs to.
-/// Only the daemon writes it, under the worker's lifecycle lock.
+/// The agent on the task the record belongs to and, for a restart, the context
+/// it restarted with. Only inputs are stored; the threshold is derived from
+/// them and the current window on every read. Only the daemon writes it,
+/// under the worker's lifecycle lock.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct CheckpointRecord {
     agent: String,
-    threshold: u64,
+    baseline: Option<u64>,
 }
 
 fn checkpoint_record_path(root: &Path, session: &str, task: &str) -> PathBuf {

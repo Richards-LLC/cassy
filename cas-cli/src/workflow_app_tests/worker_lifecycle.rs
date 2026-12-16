@@ -513,21 +513,26 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     let told = notice(&worker).unwrap();
     assert!(told.contains("Checkpoint limit 800000 input tokens"), "{told}");
 
-    // The restart on the same task starts with 600,000 tokens of context.
+    // The restart on the same task starts with 600,000 tokens of context,
+    // before its harness has reported a window.
     let mut restarted = Agent::new_with_role("claude-session-2".into(), worker.name.clone(), AgentRole::Worker);
     restarted.factory_session = worker.factory_session.clone();
     restarted.metadata = worker.metadata.clone();
     crate::store::open_agent_store(&root).unwrap().register(&restarted).unwrap();
-    crate::supervisor_auto_clear::record_harness_window(&root, &restarted.id, 1_000_000);
+    let told = |agent: &Agent| notice(agent).is_some_and(|text| text.contains("Checkpoint limit"));
     // Until the daemon measures the restart, its notice never says checkpoint,
     // even over a record that cannot be read.
     usage(600_000);
-    assert_eq!(notice(&restarted), None);
+    assert!(!told(&restarted));
     std::fs::write(root.join("worker-checkpoints/lifecycle-factory").join(format!("{}.json", task.id)), "").unwrap();
-    assert_eq!(notice(&restarted), None);
-    for input in [600_000, 800_000, 999_999] {
+    assert!(!told(&restarted));
+    assert_eq!(measure(&restarted, 600_000).len(), 1, "the restart's baseline is recorded, not nudged");
+    // The window arrives after the baseline: the threshold is 600,000 plus half
+    // of 80% of 1M, not the 700,000 the 200,000 fallback gave.
+    crate::supervisor_auto_clear::record_harness_window(&root, &restarted.id, 1_000_000);
+    for input in [800_000, 999_999] {
         assert_eq!(measure(&restarted, input).len(), 1, "{input}: within the margin over its restart");
-        assert_eq!(notice(&restarted), None, "{input}");
+        assert!(!told(&restarted), "{input}");
     }
     assert_eq!(measure(&restarted, 1_000_000).len(), 2, "grown by half the limit: checkpoint again");
     let told = notice(&restarted).unwrap();

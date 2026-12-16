@@ -329,6 +329,7 @@ describe("LaunchSheet", () => {
     s.open();
     await flush();
     pick(dialog(), 'input[name="launch-project"]');
+    await flush();
     submit(dialog());
     expect(q(dialog(), '[data-testid="launch-recap"]').hidden).toBe(false);
     expect(dialog().querySelectorAll('[data-testid="launch-recap"] dt')).toHaveLength(3);

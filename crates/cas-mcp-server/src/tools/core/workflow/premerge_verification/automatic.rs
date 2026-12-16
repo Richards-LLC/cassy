@@ -1303,9 +1303,9 @@ fn review(
 }
 
 /// The provider's safety filter refused the review prompt itself (GH #2141,
-/// Codex `exec`). It is the provider's wording, not a Cassy code, and only
-/// decides that the run is infrastructure; it never becomes a code verdict.
-pub const PROVIDER_POLICY_REFUSAL: &str = "flagged for possible cybersecurity risk";
+/// Codex `exec`). It only decides that the run is infrastructure; it never
+/// becomes a code verdict. Supervisor and worker turns share the matcher.
+pub use cas_delivery::provider_refusal::PROVIDER_POLICY_REFUSAL;
 pub const PROVIDER_POLICY_CODE: &str = "verifier_provider_policy";
 const ACCOUNTS_EXHAUSTED_CODE: &str = "verifier_accounts_exhausted";
 
@@ -1316,7 +1316,8 @@ pub fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {
 
 fn provider_policy_refusal(output: &[u8]) -> bool {
     String::from_utf8_lossy(output).lines()
-        .any(|line| line.trim_start().starts_with("ERROR:") && line.contains(PROVIDER_POLICY_REFUSAL))
+        .any(|line| line.trim_start().starts_with("ERROR:")
+            && cas_delivery::provider_refusal::is_provider_policy_refusal(line))
 }
 
 /// The final eight lines within a 2 KiB window, redacted. The full output

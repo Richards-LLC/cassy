@@ -2151,6 +2151,46 @@ async fn late_session_end_keeps_the_current_supervisor_bound_cas_7a27() {
         heartbeat_tick(&daemon).await;
         assert_eq!(fx.cloud.state().heartbeats.len() > beats, !ended);
     }
+
+    // The socket also serves another harness's supervisor. This daemon is not
+    // its process, and its mapping outlives a late end all the same.
+    let mut harness = crate::bounded_process::Command::new("sh")
+        .args(["-c", "read line"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let sibling_pid = harness.id();
+    let sibling = "sibling-supervisor";
+    let mut row = Agent::new(sibling.into(), "sibling".into());
+    row.role = AgentRole::Supervisor;
+    row.cc_session_id = Some(sibling.into());
+    row.pid = Some(sibling_pid);
+    stamp_pid_fingerprint(&mut row, sibling_pid);
+    store.register(&row).unwrap();
+    daemon.pid_sessions.write().await.insert(sibling_pid, sibling.into());
+    let mut mapped = Vec::new();
+    for ended in [false, true] {
+        if ended {
+            cas_store::SqliteAgentStore::open(&fx.cas_root)
+                .unwrap()
+                .record_session_end(sibling, Some("exit"))
+                .unwrap();
+        }
+        daemon
+            .handle_socket_event(DaemonEvent::SessionEnd {
+                session_id: sibling.into(),
+                cc_pid: Some(sibling_pid),
+            })
+            .await;
+        mapped.push(matches!(
+            daemon.handle_socket_event(DaemonEvent::GetSession { cc_pid: sibling_pid }).await,
+            DaemonResponse::Session { session_id } if session_id == sibling
+        ));
+    }
+    let _ = harness.kill();
+    let _ = harness.wait();
+    assert_ne!(sibling_pid, our_cc_pid());
+    assert_eq!(mapped, [true, false]);
 }
 
 /// The hook commits a start before it notifies the socket. A notification

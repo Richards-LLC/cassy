@@ -1658,10 +1658,13 @@ impl EmbeddedDaemon {
                 );
                 // The hook ends its own registration before it reports the end.
                 // A supervisor that is still registered is a later transcript
-                // or backend of that harness: it keeps its mapping and binding.
+                // or backend of that harness: it keeps its mapping, on any
+                // harness of a shared socket, and this daemon's own binding.
                 if let Some(pid) = cc_pid {
                     let mut pid_sessions = self.pid_sessions.write().await;
-                    if !pid_sessions.get(&pid).is_some_and(|id| self.supervisor_continues(id)) {
+                    if !pid_sessions.get(&pid).is_some_and(|id| {
+                        self.supervisor_continues(id) || self.supervisor_continues_for_pid(id, pid)
+                    }) {
                         pid_sessions.remove(&pid);
                     }
                 }
@@ -1878,6 +1881,34 @@ impl EmbeddedDaemon {
             .and_then(|store| store.get(id).ok())
             .is_some_and(|row| row.role == AgentRole::Supervisor
                 && Self::owns_current_supervisor(&self.config.cas_root, &row))
+    }
+
+    /// The supervisor row `id` is still the current registration of the live
+    /// harness `pid`. Any harness on a shared socket: this daemon need not be
+    /// its process.
+    fn supervisor_continues_for_pid(&self, id: &str, pid: u32) -> bool {
+        let root = &self.config.cas_root;
+        let Some(row) = open_agent_store(root).ok().and_then(|store| store.get(id).ok()) else {
+            return false;
+        };
+        let harness_runs = || {
+            row.metadata
+                .get(PPID_STARTTIME_KEY)
+                .and_then(|start| start.parse::<u64>().ok())
+                .map_or_else(|| pid_alive(pid), |start| pid_matches_fingerprint(pid, start))
+        };
+        row.role == AgentRole::Supervisor
+            && row.is_alive()
+            && row.machine_id.as_deref()
+                .is_none_or(|machine| machine == Agent::get_or_generate_machine_id())
+            && (row.pid == Some(pid) || (row.ppid == Some(pid) && harness_runs()))
+            && matches!(
+                evaluate_liveness(&row, pid_alive, pid_matches_fingerprint),
+                LivenessOutcome::Alive { fingerprint_checked: true, .. }
+            )
+            && cas_store::SqliteAgentStore::open(root)
+                .and_then(|store| store.current_supervisor_registration(&row)).unwrap_or(false)
+            && !crate::cloud::shutdown::is_ended(root, &row).unwrap_or(true)
     }
 
     /// The registration an unbound daemon heartbeats for: its harness's own

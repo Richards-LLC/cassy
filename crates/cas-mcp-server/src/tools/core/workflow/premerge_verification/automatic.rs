@@ -1111,10 +1111,11 @@ pub fn run_harness_with_timing(
         .stdout(file(&stdout)?)
         .stderr(file(&stderr)?);
     crate::bounded_process::configure_process_group(command);
-    // GH #2930: an attempt runs only on its own claim. Once recovery released
-    // it or a replacement claimed the dispatch, the live deadline is another
-    // attempt's: stop instead of adopting it or spending tokens on it.
-    let revoked = |live: &VerificationDispatch| (live.capability_id != dispatch.capability_id).then(|| format!(
+    // GH #2930: an attempt runs only on its own live claim. Once recovery
+    // released it, a replacement claimed it or proof drift retired it (which
+    // keeps the capability ID), stop instead of adopting another deadline.
+    let revoked = |live: &VerificationDispatch| (live.state != cas_types::VerificationDispatchState::Claimed
+        || live.capability_id != dispatch.capability_id).then(|| format!(
         "verifier_attempt_revoked: dispatch {} no longer holds this attempt's claim", dispatch.id));
     if let Some(error) = cas_store::get_verification_dispatch(root, &dispatch.id).ok().as_ref().and_then(revoked) {
         return Err(error);

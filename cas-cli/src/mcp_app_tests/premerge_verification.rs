@@ -1689,8 +1689,9 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
 /// GH #2930 (cas-ac74 R3): the worker merged a disjoint main advance between
 /// review rounds, and the request-changes review fell back to a full review
 /// with main's files in its delta. The delta now covers only the delivery's
-/// own paths and its consumer search reads only source code; a new worker
-/// module still needs a full review.
+/// own paths, both sides of a rename and non-ASCII names, and its consumer
+/// search reads only source code; a new worker module still needs a full
+/// review.
 #[test]
 fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
     for new_module in [false, true] {
@@ -1706,7 +1707,7 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         // Only src/consumer.rs calls the delivered symbol; the rest mention it.
         for (path, body) in [("docs/plan.md", "Call apply_policy.\n"), ("docs/snippet.rs", "apply_policy();\n"),
             ("notes.txt", "apply_policy\n"), ("Cargo.lock", "# apply_policy\n"),
-            (".claude/hooks/guard.sh", "apply_policy\n")]
+            (".claude/hooks/guard.sh", "apply_policy\n"), ("RELEASE_NOTES.generated.ts", "export const note = \"apply_policy\";\n")]
         {
             let file = repo.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1714,6 +1715,8 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         }
         commit_file(repo, "src/consumer.rs", "fn run() { apply_policy(); }\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/worker"]);
+        std::fs::create_dir_all(repo.join("src/review")).unwrap();
+        std::fs::write(repo.join("src/review/café.rs"), "pub fn cafe_menu() -> u8 {\n    1\n}\n").unwrap();
         commit_file(repo, "src/review/policy.rs", "pub fn apply_policy() -> u8 {\n    1\n}\n", "delivery");
         run(repo, &["checkout", "-q", "main"]);
         env.set("CAS_ROOT", &root);
@@ -1748,7 +1751,8 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         if new_module {
             commit_file(repo, "src/extra/new.rs", "pub fn added() {}\n", "new module");
         }
-        commit_file(repo, "src/review/policy.rs", "pub fn apply_policy() -> u8 {\n    2\n}\n", "requested change");
+        run(repo, &["mv", "src/review/policy.rs", "src/review/rules.rs"]);
+        commit_file(repo, "src/review/café.rs", "pub fn cafe_menu() -> u8 {\n    7 // repaired\n}\n", "requested change");
         run(repo, &["checkout", "-q", "main"]);
         task.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
         let review = round(&task, "second");
@@ -1758,7 +1762,8 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         }
         assert_eq!(review["mode"], "delta", "{review}");
         let diff = review["diff"].as_str().unwrap();
-        assert!(diff.contains("src/review/policy.rs") && !diff.contains("other/module.rs"), "{diff}");
+        assert!(diff.contains("rename from src/review/policy.rs") && diff.contains("repaired")
+            && !diff.contains("other/module.rs"), "{diff}");
         assert_eq!(review["consumer_candidates"], serde_json::json!(["src/consumer.rs"]));
     }
 }

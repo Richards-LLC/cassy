@@ -379,8 +379,8 @@ fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
 /// review was lost. A review whose output grows now runs past that
 /// deadline and records its verdict; a silent review, and one at the
 /// ceiling, are still stopped at their deadline before they print one.
-/// GH #2930: an attempt whose claim a replacement took is stopped instead of
-/// running on the replacement's refreshed deadline.
+/// GH #2930: an attempt whose claim a replacement took, or proof drift
+/// retired, is stopped instead of running on another attempt's deadline.
 #[test]
 fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_cas_aeda() {
     use crate::mcp::tools::core::workflow_bindings::test_fixtures::DISPATCH_CEILING;
@@ -404,7 +404,8 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
         ("cas-aeda-stalled", 2, false, format!("sleep 5; {verdict}")),
         ("cas-aeda-ceiling", 2, true,
             format!("i=0; while [ $i -lt 25 ]; do echo reviewing >&2; sleep 0.2; i=$((i+1)); done; {verdict}")),
-        ("cas-aeda-revoked", 3, false, format!("echo reviewing >&2; sleep 5; {verdict}")),
+        ("cas-aeda-replaced", 3, false, format!("echo reviewing >&2; sleep 5; {verdict}")),
+        ("cas-aeda-invalidated", 10, false, format!("echo reviewing >&2; sleep 4; {verdict}")),
     ];
     let launched = cases.map(|(id, seconds, at_ceiling, script)| {
         let task = Task::new(id.into(), id.into());
@@ -416,7 +417,7 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
         ).unwrap();
         let directory = root.join("verification-runs").join(&dispatch.id);
         std::fs::create_dir_all(&directory).unwrap();
-        let (db, dispatch_id) = (root.join("cas.db"), dispatch.id.clone());
+        let (cas_dir, db, dispatch_id) = (root.clone(), root.join("cas.db"), dispatch.id.clone());
         let handle = launch_with_preparation(&core, &task, &dispatch, directory.join("verdict.json"), move |_| {
             // The launch deadline starts with the harness, so building the
             // prompt cannot use it up.
@@ -426,16 +427,26 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
                 "UPDATE verification_dispatches SET deadline_at = ?2, requested_at = COALESCE(?3, requested_at) WHERE id = ?1",
                 rusqlite::params![dispatch_id, deadline.to_rfc3339(), requested],
             ).unwrap();
-            if id == "cas-aeda-revoked" {
+            match id {
                 // Recovery hands the dispatch to a replacement attempt with a
                 // fresh deadline while this attempt's harness still runs.
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
-                    rusqlite::Connection::open(db).unwrap().execute(
-                        "UPDATE verification_dispatches SET verifier_agent_id = 'replacement', capability_id = 'cap-replacement', deadline_at = ?2 WHERE id = ?1",
-                        rusqlite::params![dispatch_id, (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339()],
-                    ).unwrap();
-                });
+                "cas-aeda-replaced" => {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        rusqlite::Connection::open(db).unwrap().execute(
+                            "UPDATE verification_dispatches SET verifier_agent_id = 'replacement', capability_id = 'cap-replacement', deadline_at = ?2 WHERE id = ?1",
+                            rusqlite::params![dispatch_id, (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339()],
+                        ).unwrap();
+                    });
+                }
+                // A delivery advance retires the claim but keeps its capability ID.
+                "cas-aeda-invalidated" => {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        cas_store::invalidate_verification_dispatch_for_proof_drift(&cas_dir, &dispatch_id).unwrap();
+                    });
+                }
+                _ => {}
             }
             let mut command = Command::new("sh");
             command.arg("-c").arg(&script);
@@ -443,7 +454,7 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
         }).unwrap().expect("the verifier was launched");
         (dispatch.id, directory, handle)
     });
-    let [progressing, stalled, ceiling, revoked] = launched.map(|(id, directory, handle)| {
+    let [progressing, stalled, ceiling, replaced, invalidated] = launched.map(|(id, directory, handle)| {
         handle.join().unwrap();
         let verdict = cas_store::get_verification_for_dispatch(&root, &id).unwrap();
         let read = |name: &str| std::fs::read_to_string(directory.join(name)).unwrap();
@@ -454,8 +465,10 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
     assert_eq!((stalled.0.is_none(), stalled.1.as_str()), (true, ""), "a silent review is stopped at its deadline");
     assert!(!ceiling.2.is_empty(), "the ceiling review was progressing");
     assert_eq!((ceiling.0.is_none(), ceiling.1.as_str()), (true, ""), "no extension passes the ceiling");
-    assert_eq!((revoked.0.is_none(), revoked.1.as_str()), (true, ""), "a revoked attempt kept running");
-    assert!(revoked.3.starts_with("verifier_attempt_revoked"), "{}", revoked.3);
+    for (case, run) in [("replaced", replaced), ("invalidated", invalidated)] {
+        assert_eq!((run.0.is_none(), run.1.as_str()), (true, ""), "a {case} attempt kept running");
+        assert!(run.3.starts_with("verifier_attempt_revoked"), "{case}: {}", run.3);
+    }
 }
 
 #[test]

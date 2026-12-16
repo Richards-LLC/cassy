@@ -36,6 +36,38 @@ struct ProvisionerInput {
     context: serde_json::Value,
 }
 
+/// cas-c7bf: the provisioner's build-handshake refusal, typed so the daemon
+/// never infers it from error text that also carries project paths. The
+/// provisioner writes it as [`BUILD_MISMATCH_FILE`] beside its input.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProvisionBuildMismatch {
+    pub daemon_build: String,
+    pub provisioner_build: String,
+}
+
+impl std::fmt::Display for ProvisionBuildMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "provision_build_mismatch: daemon build {} differs from provisioner build {}; run cas factory reexec after update",
+            self.daemon_build, self.provisioner_build
+        )
+    }
+}
+
+impl std::error::Error for ProvisionBuildMismatch {}
+
+const BUILD_MISMATCH_FILE: &str = "build_mismatch.json";
+
+/// The handshake refusal a provisioner job left in `job`, if it was this
+/// daemon's own build that it refused.
+fn recorded_build_mismatch(job: &Path) -> Option<ProvisionBuildMismatch> {
+    let file = std::fs::File::open(job.join(BUILD_MISMATCH_FILE)).ok()?;
+    serde_json::from_reader::<_, ProvisionBuildMismatch>(file)
+        .ok()
+        .filter(|mismatch| mismatch.daemon_build == build_hash())
+}
+
 pub fn strip_deleted_suffix(path: PathBuf) -> PathBuf {
     path.to_str()
         .and_then(|s| s.strip_suffix(" (deleted)"))
@@ -134,7 +166,7 @@ pub fn pinned_provisioner_build_hash(session_name: &str) -> Option<anyhow::Resul
 /// launch. A factory daemon can outlive an atomic binary update, so its own
 /// compile-time hash is not sufficient on platforms where the executable path
 /// now resolves to the replacement binary.
-pub fn probe_build_hash_from_executable(executable: &Path) -> anyhow::Result<String> {
+fn probe_build_hash_from_executable(executable: &Path) -> anyhow::Result<String> {
     let output = Command::new(executable)
         .arg("--internal-factory-build-id")
         .output()
@@ -144,6 +176,36 @@ pub fn probe_build_hash_from_executable(executable: &Path) -> anyhow::Result<Str
                 executable.display()
             )
         })?;
+    build_hash_from_output(output)
+}
+
+/// cas-c7bf: the same probe for the daemon's control loop. It waits at most
+/// `deadline`, and a stalled executable is killed instead of awaited.
+pub async fn probe_build_hash_within(executable: &Path, deadline: Duration) -> anyhow::Result<String> {
+    let mut command = crate::bounded_process::AsyncCommand::new(executable);
+    command
+        .arg("--internal-factory-build-id")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(deadline, command.output())
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "the installed cas at {} did not return its factory build ID within {}s",
+                executable.display(),
+                deadline.as_secs()
+            )
+        })?
+        .with_context(|| {
+            format!(
+                "failed to inspect the factory provisioner executable at {}",
+                executable.display()
+            )
+        })?;
+    build_hash_from_output(output)
+}
+
+fn build_hash_from_output(output: std::process::Output) -> anyhow::Result<String> {
     anyhow::ensure!(
         output.status.success(),
         "installed CAS executable did not return its factory build ID (status {})",
@@ -373,12 +435,17 @@ fn kill_group(pid: u32) {
 /// Input/output contain paths and spawn metadata, never credential values.
 pub fn run_internal_provisioner(input: &Path, output: &Path) -> anyhow::Result<()> {
     let input_data: ProvisionerInput = serde_json::from_reader(std::fs::File::open(input)?)?;
-    anyhow::ensure!(
-        input_data.build_hash == build_hash(),
-        "provision_build_mismatch: daemon build {} differs from provisioner build {}; run cas factory reexec after update",
-        input_data.build_hash,
-        build_hash()
-    );
+    if input_data.build_hash != build_hash() {
+        let mismatch = ProvisionBuildMismatch {
+            daemon_build: input_data.build_hash,
+            provisioner_build: build_hash().into(),
+        };
+        serde_json::to_writer(
+            std::fs::File::create(input.with_file_name(BUILD_MISMATCH_FILE))?,
+            &mismatch,
+        )?;
+        return Err(mismatch.into());
+    }
     let context: WorkerSpawnContext = serde_json::from_value(input_data.context)?;
     let outcome = (|| {
         let worker_name = context.worker_name.clone();
@@ -558,6 +625,10 @@ fn launch_with_executable(
                 Ok(worker)
             }
             Err(error) => {
+                // Refused before preparation: no worktree exists to clean.
+                if let Some(mismatch) = recorded_build_mismatch(job.path()) {
+                    return Err(mismatch.into());
+                }
                 let cleanup = if let Some(plan) = plan {
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::Builder::new()
@@ -779,6 +850,24 @@ pub mod tests {
         let error = run_internal_provisioner(&input, &output).unwrap_err();
         assert!(error.to_string().contains("provision_build_mismatch"));
         assert!(!output.exists());
+        // cas-c7bf: the refusal is typed, and the daemon reads it back only
+        // when the build refused is its own.
+        let refused = error.downcast_ref::<ProvisionBuildMismatch>().unwrap();
+        assert_eq!(refused.provisioner_build, build_hash());
+        assert!(recorded_build_mismatch(dir.path()).is_none());
+        std::fs::write(
+            dir.path().join(BUILD_MISMATCH_FILE),
+            serde_json::to_vec(&ProvisionBuildMismatch {
+                daemon_build: build_hash().into(),
+                provisioner_build: "installed-fixture-build".into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            recorded_build_mismatch(dir.path()).unwrap().provisioner_build,
+            "installed-fixture-build"
+        );
         assert_eq!(
             strip_deleted_suffix(PathBuf::from("/bin/cas (deleted)")),
             PathBuf::from("/bin/cas")

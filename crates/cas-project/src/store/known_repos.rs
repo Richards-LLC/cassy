@@ -475,14 +475,19 @@ const REGISTRY_ROW_BUDGET: Duration = Duration::from_millis(100);
 /// Check every prefix before touching it, including the target of each
 /// symlink. Call inside the read deadline: even lstat can block on a mount.
 pub fn privacy_protected(path: &Path) -> bool {
+    privacy_decision(path).unwrap_or(true)
+}
+
+// Only an affirmative policy decision permits skipping a sibling config.
+// Failed metadata reads and unresolved link chains leave ownership unknown.
+fn privacy_decision(path: &Path) -> Option<bool> {
     use std::path::Component;
 
     if !cfg!(target_os = "macos") {
-        return false;
+        return Some(false);
     }
-    let (Some(home), Ok(mut pending)) = (dirs::home_dir(), std::path::absolute(path)) else {
-        return true;
-    };
+    let home = dirs::home_dir()?;
+    let mut pending = std::path::absolute(path).ok()?;
     let homes: Vec<_> = path_spellings(&home)
         .iter()
         .map(|home| PathBuf::from(home.as_os_str().to_ascii_lowercase()))
@@ -510,7 +515,7 @@ pub fn privacy_protected(path: &Path) -> bool {
 
     'links: for _ in 0..=32 {
         if protected(&pending) {
-            return true;
+            return Some(true);
         }
         let mut prefix = PathBuf::new();
         let mut components = pending.components();
@@ -522,28 +527,40 @@ pub fn privacy_protected(path: &Path) -> bool {
                 Component::Normal(name) => {
                     prefix.push(name);
                     if protected(&prefix) {
-                        return true;
+                        return Some(true);
                     }
                     match std::fs::symlink_metadata(&prefix) {
                         Ok(meta) if meta.is_symlink() => {
-                            let Ok(target) = std::fs::read_link(&prefix) else {
-                                return true;
-                            };
+                            let target = std::fs::read_link(&prefix).ok()?;
                             prefix.pop();
                             pending = prefix.join(target).join(components.as_path());
                             continue 'links;
                         }
                         Ok(_) => {}
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(_) => return true,
+                        Err(_) => return None,
                     }
                 }
                 _ => prefix.push(component),
             }
         }
-        return false;
+        return Some(false);
     }
-    true
+    None
+}
+
+enum RegistryProbe<T> {
+    Protected,
+    Read(T),
+}
+
+impl<T> RegistryProbe<T> {
+    fn value(self) -> Option<T> {
+        match self {
+            Self::Read(value) => Some(value),
+            Self::Protected => None,
+        }
+    }
 }
 
 /// Bound read-only filesystem work, including the first syscall. Each
@@ -553,6 +570,14 @@ pub fn bounded_registry_read<T: Send + 'static>(
     deadline: Instant,
     read: impl FnOnce(&Path) -> T + Send + 'static,
 ) -> Option<T> {
+    bounded_registry_probe(path, deadline, read)?.value()
+}
+
+fn bounded_registry_probe<T: Send + 'static>(
+    path: &Path,
+    deadline: Instant,
+    read: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Option<RegistryProbe<T>> {
     use std::collections::BTreeMap;
     use std::sync::{Condvar, Mutex, mpsc};
 
@@ -594,10 +619,11 @@ pub fn bounded_registry_read<T: Send + 'static>(
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .spawn(move || {
-            if privacy_protected(&slot.0) {
-                return;
-            }
-            let value = read(&slot.0);
+            let value = match privacy_decision(&slot.0) {
+                Some(true) => RegistryProbe::Protected,
+                Some(false) => RegistryProbe::Read(read(&slot.0)),
+                None => return,
+            };
             drop(slot);
             let _ = tx.send(value);
         })
@@ -613,6 +639,17 @@ pub fn scan_registry_paths<T: Send + 'static>(
     deadline: Instant,
     read: fn(&Path) -> T,
 ) -> Vec<Option<T>> {
+    scan_registry_probes(paths, deadline, read)
+        .into_iter()
+        .map(|probe| probe.and_then(RegistryProbe::value))
+        .collect()
+}
+
+fn scan_registry_probes<T: Send + 'static>(
+    paths: &[PathBuf],
+    deadline: Instant,
+    read: fn(&Path) -> T,
+) -> Vec<Option<RegistryProbe<T>>> {
     use rayon::prelude::*;
 
     const READERS: usize = 8;
@@ -624,7 +661,7 @@ pub fn scan_registry_paths<T: Send + 'static>(
         deadline.saturating_duration_since(Instant::now()) / (batches + 1),
     );
     let probe = |path: &PathBuf| {
-        bounded_registry_read(path, deadline.min(Instant::now() + budget), read)
+        bounded_registry_probe(path, deadline.min(Instant::now() + budget), read)
     };
     if paths.len() == 1 {
         return vec![probe(&paths[0])];
@@ -750,7 +787,7 @@ fn scratch_inventory(registered: &[cas_store::KnownRepo]) -> (Vec<PathBuf>, bool
     let configs: Vec<_> = std::iter::once(host_cas_dir().join("config.toml"))
         .chain(registered.iter().map(|repo| repo.path.join(".cas/config.toml")))
         .collect();
-    for result in scan_registry_paths(&configs, deadline, |path| {
+    let probes = scan_registry_probes(&configs, deadline, |path| {
         match std::fs::metadata(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(toml::Table::new()),
             Ok(md) if md.is_file() => {}
@@ -758,10 +795,15 @@ fn scratch_inventory(registered: &[cas_store::KnownRepo]) -> (Vec<PathBuf>, bool
         }
         let text = std::fs::read_to_string(path).ok()?;
         toml::from_str::<toml::Table>(&text).ok()
-    }) {
-        let Some(config) = result.flatten() else {
-            complete = false;
-            continue;
+    });
+    for (index, result) in probes.into_iter().enumerate() {
+        let config = match result {
+            Some(RegistryProbe::Protected) if index != 0 => continue, // sibling, never host
+            Some(RegistryProbe::Read(Some(config))) => config,
+            _ => {
+                complete = false;
+                continue;
+            }
         };
         for section in ["factory", "staging"] {
             let root = cas_types::factory_scratch::parse_scratch_root(
@@ -1248,7 +1290,8 @@ mod tests {
             register_repo(&target);
             let rows = store.list().unwrap();
             let protected = cfg!(target_os = "macos");
-            assert_eq!(rows.len(), if protected { 5 } else { 3 });
+            assert_eq!(rows.len(), if protected { 6 } else { 3 });
+            assert_eq!(rows.iter().any(|row| row.path == target), protected);
             assert_eq!(host_scratch_roots(&rows).contains(&target), !protected);
         });
     }
@@ -1300,12 +1343,25 @@ mod tests {
                 stalled.push(repo.join(".cas/config.toml"));
             }
             let rows = store.list().unwrap();
+            let unknown = registration_fixture();
+            let expect_incomplete = || {
+                let error = register_repo_strict(unknown.path()).unwrap_err();
+                assert!(error.to_string().contains("scratch root inventory incomplete"));
+                assert_eq!(recorded().len(), rows.len());
+            };
+            let config = stalled[0].clone();
             with_stalled_registry_reads(stalled, || {
                 assert!(host_scratch_roots(&rows).contains(&scratch));
-                let unknown = registration_fixture();
-                assert!(register_repo_strict(unknown.path()).is_err());
-                assert_eq!(recorded().len(), rows.len());
+                expect_incomplete();
             });
+            let cas = config.parent().unwrap();
+            std::fs::create_dir_all(cas).unwrap();
+            std::fs::write(&config, "[factory").unwrap();
+            expect_incomplete();
+            std::fs::remove_file(&config).unwrap();
+            std::fs::remove_dir(cas).unwrap();
+            std::fs::write(cas, "not a directory").unwrap();
+            expect_incomplete();
         });
     }
 

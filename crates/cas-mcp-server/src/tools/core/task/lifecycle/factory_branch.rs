@@ -419,8 +419,8 @@ pub(super) fn reconcile_reused_factory_branch(
         return Ok(ReusedFactoryBranchStart::Reset);
     }
 
-    // Every off-target commit needs identity, anchor ancestry, or a merge
-    // from the target. Anchor ancestry admits unnamed WIP, but never explicit
+    // Every off-target commit needs identity, anchor ancestry, a merge from
+    // the target or a clean merge of released trunk. Anchor ancestry admits unnamed WIP, but never explicit
     // foreign-task claims. Oldest-first diagnostics point to the obstruction
     // rather than a later own tip or the bookkeeping merge above it.
     let mut unattributed_commit = factory_tip.clone();
@@ -432,8 +432,8 @@ pub(super) fn reconcile_reused_factory_branch(
             // Exclude them before the bounded history scan. Local-only trunk
             // commits cannot vouch for shipping.
             let released = close_ops::task_attribution::released_trunk_ref(worktree_path, target_branch)
-                .filter(|reference| reference.starts_with("refs/remotes/"))
-                .map(|reference| format!("^{reference}"));
+                .filter(|reference| reference.starts_with("refs/remotes/"));
+            let exclude_released = released.as_ref().map(|reference| format!("^{reference}"));
             let history = crate::git_evidence::git_text(
                 worktree_path,
                 &[
@@ -444,7 +444,7 @@ pub(super) fn reconcile_reused_factory_branch(
                     "--format=%H %P%x1f%B%x1e",
                     &factory_tip,
                     &format!("^{target_tip}"),
-                ].into_iter().chain(released.iter().map(String::as_str)).chain(["--"]).collect::<Vec<_>>(),
+                ].into_iter().chain(exclude_released.iter().map(String::as_str)).chain(["--"]).collect::<Vec<_>>(),
             )?;
             let records: Vec<_> = history
                 .split('\u{1e}')
@@ -474,10 +474,17 @@ pub(super) fn reconcile_reused_factory_branch(
                 let granted = |commit: &str| {
                     identity.approved_merge_parents.iter().any(|source| git.is_ancestor(commit, source))
                 };
-                let target_merge = parents.len() > 1
+                let target_merge = (parents.len() > 1
                     && parents[1..]
                         .iter()
-                        .all(|parent| git.is_ancestor(parent, &target_tip) || granted(*parent));
+                        .all(|parent| git.is_ancestor(parent, &target_tip) || granted(*parent)))
+                    // cas-35b30: the spawn cuts a diverged epic's worker from
+                    // the clean merge of the epic and released trunk. Ancestry
+                    // and the recomputed tree prove it; its subject never does.
+                    || (parents.len() == 2
+                        && git.is_ancestor(parents[0], &target_tip)
+                        && released.as_deref().is_some_and(|trunk| git.is_ancestor(parents[1], trunk))
+                        && git.is_clean_merge_commit(sha));
                 // Target-sync subjects often name the target epic. Parent
                 // provenance intentionally wins over that subject here; this
                 // also trusts manual merge resolutions as synchronization.

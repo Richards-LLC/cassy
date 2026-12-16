@@ -34,7 +34,7 @@ pub fn cas_bfa1_spawn_batch_advances_local_base_once() {
 
 /// Base-selection fixtures exercise real provisioning without depending on
 /// the host's free disk. Disk-floor refusal has its own spawn-isolation test.
-pub(super) fn without_spawn_disk_floor(repo: &std::path::Path) {
+pub fn without_spawn_disk_floor(repo: &std::path::Path) {
     let cas_dir = repo.join(".cas");
     let mut config = crate::config::Config::load(&cas_dir).unwrap();
     config.factory.get_or_insert_with(Default::default).spawn_min_free_gib = 0;

@@ -318,3 +318,90 @@ fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
         assert!(preflight(fixture, &epic.id).unwrap_err().starts_with("SPAWN_TARGET_STALE:"));
     });
 }
+
+/// cas-35b30: a worker cut from Cassy's clean merge of released trunk into a
+/// diverged epic starts on that merge, fresh and resumed, leaving the epic and
+/// the task's target unchanged. Dirty work, an edited merge tree with the same
+/// subject and a foreign commit above the merge are still refused at G-10.
+#[test]
+fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
+    use crate::ui::factory::app::render_and_ops::epic_workers::assign_task_to_new_worker;
+    with_fixture(|f| {
+        let tasks = open_task_store_cached(&f.root).unwrap();
+        let mut task = tasks.get("cas-round2-child").unwrap();
+        let target = cas_types::WorkTarget {
+            repo_selector: "project:bfa1-round2".into(),
+            target_branch: "epic/round2".into(),
+        };
+        task.deliverables.work_target = Some(target.clone());
+        tasks.update(&task).unwrap();
+        git(&f.repo, &["checkout", "-q", "epic/round2"]);
+        commit(&f.repo, "epic-work");
+        git(&f.repo, &["checkout", "-q", "main"]);
+        git(&f.repo, &["push", "origin", "epic/round2"]);
+        let epic = git(&f.repo, &["rev-parse", "epic/round2"]);
+        f.advance_parent();
+        let prep = f.prepare().expect("a clean divergence spawns");
+        super::spawn_base_tests::without_spawn_disk_floor(&f.repo);
+        let checkout = prep.run().expect("the worker is cut from the merge").cwd;
+        let merge = git(&checkout, &["rev-parse", "HEAD"]);
+        assert_eq!(git(&checkout, &["rev-parse", "HEAD^1", "HEAD^2"]), format!("{epic}\n{}", f.base));
+
+        let mut worker = cas_types::Agent::new_with_role(
+            "round2-worker-id".into(), "round2-worker".into(), cas_types::AgentRole::Worker,
+        );
+        worker.metadata.insert("clone_path".into(), checkout.display().to_string());
+        crate::store::open_agent_store(&f.root).unwrap().register(&worker).unwrap();
+        assert!(assign_task_to_new_worker(&f.root, &task.id, &worker.name));
+        let core = crate::mcp::CasCore::with_daemon(f.root.clone(), None, None);
+        core.set_agent_id_for_testing(worker.id);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let start = || {
+            runtime.block_on(core.cas_task_start(rmcp::handler::server::wrapper::Parameters(
+                crate::mcp::tools::IdRequest { id: task.id.clone() },
+            )))
+        };
+        let reopen = || {
+            let mut open = tasks.get(&task.id).unwrap();
+            open.status = cas_types::TaskStatus::Open;
+            tasks.update(&open).unwrap();
+        };
+        let refused = |tip: &str| {
+            let error = start().expect_err("protected work refuses the start");
+            assert!(error.message.contains("[G-10]"), "{error}");
+            assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), tip);
+            assert_eq!(tasks.get(&task.id).unwrap().status, cas_types::TaskStatus::Open);
+            error.message
+        };
+
+        std::fs::write(checkout.join("initial"), "dirty").unwrap();
+        assert!(refused(&merge).contains("uncommitted changes"));
+        git(&checkout, &["checkout", "--", "initial"]);
+        for resume in [false, true] {
+            if resume {
+                reopen();
+            }
+            start().expect("Cassy's own clean merge starts");
+            let started = tasks.get(&task.id).unwrap();
+            assert_eq!(started.status, cas_types::TaskStatus::InProgress);
+            let boundary = started.deliverables.factory_branch_start.unwrap();
+            assert_eq!((boundary.branch.as_str(), boundary.base_sha.as_str()), ("factory/round2-worker", merge.as_str()));
+            assert_eq!(started.deliverables.work_target, Some(target.clone()));
+            assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), merge);
+            assert_eq!(git(&f.repo, &["rev-parse", "epic/round2"]), epic);
+            assert_eq!(git(&f.origin, &["rev-parse", "epic/round2"]), epic);
+        }
+
+        std::fs::write(checkout.join("smuggled"), "smuggled").unwrap();
+        git(&checkout, &["add", "smuggled"]);
+        git(&checkout, &["commit", "-q", "--amend", "--no-edit"]);
+        let edited = git(&checkout, &["rev-parse", "HEAD"]);
+        assert_eq!(git(&checkout, &["log", "-1", "--format=%s", &edited]), git(&checkout, &["log", "-1", "--format=%s", &merge]));
+        reopen();
+        assert!(refused(&edited).contains(&edited));
+        git(&checkout, &["reset", "-q", "--hard", &merge]);
+        commit(&checkout, "foreign");
+        let foreign = git(&checkout, &["rev-parse", "HEAD"]);
+        assert!(refused(&foreign).contains(&foreign));
+    });
+}

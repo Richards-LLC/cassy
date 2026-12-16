@@ -89,6 +89,9 @@ pub fn ensure_assignment(
 /// task, so a bound worker owns that task alone. Assignees are display names a
 /// later worker can reuse: a name match on a task that had already ended when
 /// this worker registered belongs to an earlier worker with that name (cas-fe39).
+/// A terminal row without `closed_at` could have ended any time after it was
+/// created, and a note moves `updated_at`, so only creation after registration
+/// proves it ended in this worker's lifetime.
 fn owns(worker: &Agent, task: &Task) -> bool {
     if let Some(bound) = worker.metadata.get(TASK_BINDING) {
         return bound == &task.id;
@@ -96,7 +99,7 @@ fn owns(worker: &Agent, task: &Task) -> bool {
     task.assignee
         .as_deref()
         .is_some_and(|a| a == worker.name || a == worker.id)
-        && !(task.is_terminal() && task.closed_at.unwrap_or(task.updated_at) < worker.registered_at)
+        && !(task.is_terminal() && task.closed_at.unwrap_or(task.created_at) < worker.registered_at)
 }
 
 pub fn bind_task(root: &Path, worker_id: &str, task_id: &str) -> crate::Result<()> {

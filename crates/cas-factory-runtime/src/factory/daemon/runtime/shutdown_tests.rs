@@ -697,22 +697,31 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         daemon.app.adopt_worker_pane_for_test(pane);
         let tasks = crate::store::open_task_store(&root).unwrap();
         let queue = open_spawn_queue_store(&root).unwrap();
-        // cas-fe39: an earlier worker with this display name closed a task
-        // months ago. This fresh worker is preassigned new work and starts it.
+        // cas-fe39: earlier workers with this display name closed tasks months
+        // ago; one row has no closed_at and gets a note after this fresh worker
+        // registers. The fresh worker is preassigned new work and starts it.
         let mut earlier = cas_types::Task::new("cas-earlier".into(), "Earlier delivery".into());
         earlier.assignee = Some(name.into());
         earlier.status = cas_types::TaskStatus::Closed;
         earlier.closed_at = Some(worker.registered_at - chrono::Duration::days(120));
         tasks.add(&earlier).unwrap();
+        let mut legacy = earlier.clone();
+        legacy.id = "cas-legacy".into();
+        legacy.created_at = worker.registered_at - chrono::Duration::days(120);
+        legacy.closed_at = None;
+        tasks.add(&legacy).unwrap();
         let mut task = cas_types::Task::new("cas-retiring".into(), "Merged delivery".into());
         task.assignee = Some(name.into());
         tasks.add(&task).unwrap();
+        tasks.append_note(&legacy.id, "A later note on the earlier delivery").unwrap();
+        for id in [&earlier.id, &legacy.id] {
+            crate::worker_lifecycle::retire_after_delivery(&root, id).unwrap();
+        }
         crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
         crate::worker_lifecycle::ensure_assignment(tasks.as_ref(), &worker, &task).unwrap();
         task.status = cas_types::TaskStatus::InProgress;
         tasks.update(&task).unwrap();
         crate::worker_lifecycle::bind_task(&root, &worker.id, &task.id).unwrap();
-        crate::worker_lifecycle::retire_after_delivery(&root, &earlier.id).unwrap();
         crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
         assert!(queue.peek(10).unwrap().is_empty(), "an earlier worker's task retired this one");
 

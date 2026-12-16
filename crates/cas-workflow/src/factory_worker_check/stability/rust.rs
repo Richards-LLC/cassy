@@ -85,6 +85,79 @@ fn join(directory: &str, path: &str) -> Result<String> {
     normalize_repo_path(directory, path).context("STABILITY_SOURCE_PATH: module escapes repository")
 }
 
+fn is_include(node: Node<'_>, source: &str) -> bool {
+    let Some(name) = node.child_by_field_name("macro") else { return false; };
+    match name.kind() {
+        "identifier" => text(name, source) == "include",
+        "scoped_identifier" => {
+            let Some(scope) = name.child_by_field_name("path") else { return false; };
+            let scope = if scope.kind() == "scoped_identifier" && scope.child_by_field_name("path").is_none() {
+                scope.child_by_field_name("name").unwrap_or(scope)
+            } else {
+                scope
+            };
+            matches!(text(scope, source), "std" | "core")
+                && name.child_by_field_name("name").is_some_and(|name| text(name, source) == "include")
+        }
+        _ => false,
+    }
+}
+
+fn include_path(body: Node<'_>, source: &str) -> Option<String> {
+    let mut cursor = body.walk();
+    let mut tokens = body.children(&mut cursor).filter(|token| {
+        !matches!(token.kind(), "(" | ")" | "[" | "]" | "{" | "}" | "line_comment" | "block_comment")
+    });
+    let literal = tokens.next()?;
+    if tokens.next().is_some_and(|token| token.kind() != ",") || tokens.next().is_some() {
+        return None;
+    }
+    let value = text(literal, source).replace("\r\n", "\n");
+    match literal.kind() {
+        "raw_string_literal" => {
+            let (hashes, contents) = value.strip_prefix('r')?.split_once('"')?;
+            Some(contents.strip_suffix(hashes)?.strip_suffix('"')?.into())
+        }
+        "string_literal" => decode_string(value.strip_prefix('"')?.strip_suffix('"')?),
+        _ => None,
+    }
+}
+
+fn decode_string(value: &str) -> Option<String> {
+    let mut decoded = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            decoded.push(ch);
+            continue;
+        }
+        decoded.push(match chars.next()? {
+            escaped @ ('\\' | '"' | '\'') => escaped,
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            '0' => '\0',
+            'x' => {
+                let high = chars.next()?.to_digit(16)?;
+                let low = chars.next()?.to_digit(16)?;
+                char::from_u32(high * 16 + low).filter(char::is_ascii)?
+            }
+            'u' => {
+                let (digits, rest) = chars.as_str().strip_prefix('{')?.split_once('}')?;
+                let digits = digits.replace('_', "");
+                chars = rest.chars();
+                char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?
+            }
+            '\n' => {
+                chars = chars.as_str().trim_start_matches([' ', '\t', '\n', '\r']).chars();
+                continue;
+            }
+            _ => return None,
+        });
+    }
+    Some(decoded)
+}
+
 struct Inventory<'a> {
     sources: BTreeMap<&'a str, &'a str>,
     parser: Parser,
@@ -128,6 +201,15 @@ impl Inventory<'_> {
         for node in node.named_children(&mut cursor) {
             let attrs = attributes(node, source);
             let result = (|| -> Result<()> {
+            // A semicolon can place an item macro inside an expression statement.
+            let node = if node.kind() == "expression_statement" {
+                let Some(child) = node.named_child(0).filter(|child| child.kind() == "macro_invocation" && is_include(*child, source)) else {
+                    return Ok(());
+                };
+                child
+            } else {
+                node
+            };
             match node.kind() {
                 "function_item" => {
                     static ATTRIBUTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
@@ -185,6 +267,16 @@ impl Inventory<'_> {
                     let mut children = node.walk();
                     let body = node.named_children(&mut children).find(|child| child.kind() == "token_tree");
                     if let Some(body) = body {
+                        if is_include(node, source) {
+                            let Some(included) = include_path(body, source) else { return Ok(()); };
+                            let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+                            let included = join(parent, &included)?;
+                            let outer = self.platforms.clone();
+                            self.platforms = narrow(outer.as_ref(), attrs.iter().map(|(_, attr)| cfg_platforms(attr)));
+                            let walked = self.file(&included, prefix, directory, package, harness);
+                            self.platforms = outer;
+                            return walked;
+                        }
                         let body = text(body, source);
                         if body.len() > 2 {
                             let inner = &body[1..body.len() - 1];
@@ -473,33 +565,67 @@ mod close_latency_tests {
         git(repo, &["init", "-qb", "main"]).unwrap();
         std::fs::create_dir_all(repo.join("src/feature_tests")).unwrap();
         std::fs::create_dir(repo.join("src/ordinary")).unwrap();
+        std::fs::create_dir_all(repo.join("src/ui/factory/app_tests/app/delivery_evidence")).unwrap();
+        std::fs::create_dir_all(repo.join("tests/factory_app")).unwrap();
         std::fs::write(repo.join("Cargo.toml"), "[package]\nname='fixture'\nversion='0.1.0'\n").unwrap();
         std::fs::write(
             repo.join("src/lib.rs"),
-            "mod direct;\nmod ordinary;\n#[cfg(test)]\n#[path = \"feature_tests/tests.rs\"]\nmod tests;\n",
+            "mod direct;\nmod ui;\nmod ordinary;\n#[cfg(test)]\n#[path = \"feature_tests/tests.rs\"]\nmod tests;\n",
         ).unwrap();
         std::fs::write(repo.join("src/feature_tests/tests.rs"), "mod cases;\n").unwrap();
         std::fs::write(repo.join("src/ordinary.rs"), "mod cases;\n").unwrap();
+        for (path, source) in [
+            ("src/ui.rs", "mod factory;"),
+            ("src/ui/factory.rs", "#[path = \"factory/app_tests/app.rs\"] mod app;"),
+            ("src/ui/factory/app_tests/app.rs", "#[path = \"app/delivery_evidence.rs\"] mod delivery_evidence;"),
+            ("src/ui/factory/app_tests/app/delivery_evidence.rs", "#[cfg(test)] #[path = \"delivery_evidence/tests.rs\"] mod tests;"),
+            ("src/ui/factory/app_tests/app/delivery_evidence/tests.rs", r##"
+                #[cfg(target_os = "linux")]
+                include!("../../../../../../tests/factory_app/delivery_evidence.rs");
+                std::include!(r#"../../../../../../tests/factory_app/wrapper.rs"#);
+            "##),
+            ("tests/factory_app/wrapper.rs", r#"core::include!("ung\x61ted.rs");"#),
+        ] {
+            std::fs::write(repo.join(path), source).unwrap();
+        }
         let cases = [
             ("src/direct.rs", "direct::sample"),
             ("src/feature_tests/cases.rs", "tests::cases::sample"),
             ("src/ordinary/cases.rs", "ordinary::cases::sample"),
+            ("tests/factory_app/delivery_evidence.rs", "ui::factory::app::delivery_evidence::tests::cas_f439_contained_deliveries_await_worker_close"),
+            ("tests/factory_app/ungated.rs", "ui::factory::app::delivery_evidence::tests::ungated"),
         ];
         let paths: Vec<String> = cases.map(|(path, _)| path.to_owned()).into();
-        for path in &paths {
-            std::fs::write(repo.join(path), "#[test] fn sample() { assert_eq!(1, 1); }\n").unwrap();
-        }
-        let base = commit(repo);
-        for path in &paths {
-            std::fs::write(repo.join(path), "#[test] fn sample() { assert_eq!(2, 2); }\n").unwrap();
-        }
-        let head = commit(repo);
+        let revision = |value| {
+            for (path, name) in cases {
+                let (_, name) = name.rsplit_once("::").unwrap();
+                std::fs::write(repo.join(path), format!("#[test] fn {name}() {{ assert_eq!({value}, {value}); }}\n")).unwrap();
+            }
+            commit(repo)
+        };
+        let base = revision(1);
+        let head = revision(2);
         let ranges = [(base.clone(), head.clone())];
         INVENTORY_BUILDS.set(0);
         let (tests, widened) = super::super::requirements(repo, &head, &base, &paths, Some(&ranges)).unwrap();
         assert_eq!(tests, cases.map(|(path, name)| Identity::exact(path, name)));
         assert!(widened.is_empty());
         assert!(INVENTORY_BUILDS.get() <= 2, "inventory builds: {}", INVENTORY_BUILDS.get());
+        let included = changed(repo, &base, &head, &paths[3..]).unwrap();
+        assert!(included.iter().all(|test| test.package == "fixture" && test.harness.is_none()));
+        assert_eq!(platform_gates(repo, &head, &tests).unwrap(),
+            BTreeMap::from([(tests[3].clone(), BTreeSet::from(["linux".to_owned()]))]));
+
+        let orphan = "tests/factory_app/orphan.rs";
+        std::fs::write(repo.join(orphan), "#[test] fn orphan() {}").unwrap();
+        let orphan_head = commit(repo);
+        let error = super::super::requirements(repo, &orphan_head, &head, &[orphan.to_owned()], None).unwrap_err();
+        assert!(error.downcast_ref::<MissingTest>().is_some(), "{error:#}");
+
+        std::fs::write(repo.join("src/lib.rs"), r#"include!("../../outside.rs");"#).unwrap();
+        let escape_head = commit(repo);
+        let error = changed(repo, &orphan_head, &escape_head, &["src/lib.rs".to_owned()]).err().expect("repo escape refused");
+        assert!(error.to_string().contains("STABILITY_SOURCE_PATH"), "{error:#}");
     }
 
 }

@@ -44,7 +44,7 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
         "#[cfg(target_os = \"linux\")]",
     );
 
-    let daemon_tests = include_str!("../src/mcp/daemon_tests/tests.rs");
+    let daemon_tests = include_str!("../../crates/cas-mcp-server/src/daemon_tests/tests.rs");
     for test in [
         "fn parse_starttime_from_stat_handles_comm_with_parens_and_spaces",
         "fn parse_starttime_from_stat_returns_none_on_malformed_input",
@@ -75,16 +75,16 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
         "the allowance must explain the per-test-binary false positive"
     );
 
-    let process = include_str!("../src/ui/factory/daemon/process.rs");
+    let process = include_str!("../../crates/cas-factory-runtime/src/factory/daemon/process.rs");
     assert!(
         !process.contains("use std::io::Write as _;"),
         "the test module inherits Write from daemon imports"
     );
 
-    let factory_ui = include_str!("../src/ui/factory/mod.rs");
+    let factory_ui = include_str!("../../crates/cas-factory-runtime/src/factory/mod.rs");
     assert!(
         factory_ui.contains(
-            "#[cfg(test)]\npub(crate) use app::{queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt};"
+            "#[cfg(any(test, feature = \"test-support\"))]\npub use app::{queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt};"
         ),
         "the parity-only re-export must compile only in test builds"
     );

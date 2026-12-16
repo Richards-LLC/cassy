@@ -1,125 +1,33 @@
-//! Native factory dependencies for MCP workflow operations.
-
-use std::collections::HashSet;
-use std::path::Path;
-
-use super::workflow::FactoryWorktreeCleanup;
-use super::workflow::premerge_verification::{DispatchTiming, run_harness_with_timing};
-use crate::mcp::daemon::{EmbeddedDaemon, EmbeddedDaemonConfig, KnowledgeSymbolLoader};
-use crate::ui::factory::daemon::runtime::lifecycle::{
-    DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD,
-};
-use crate::ui::factory::{SessionManager, process_groups};
+//! Native factory bindings for MCP workflow operations: the verifier launch
+//! transport on the factory GUI socket, and the factory fixtures the
+//! application's MCP tests use.
 
 #[cfg(unix)]
 mod verifier_socket;
 #[cfg(unix)]
-pub(super) use verifier_socket::request as request_verifier;
-
-const DISPATCH_TIMING: DispatchTiming = DispatchTiming {
-    ceiling: DISPATCH_CEILING,
-    extension: DISPATCH_EXTENSION,
-    extension_lead: DISPATCH_EXTENSION_LEAD,
-};
-
-pub(super) fn run_harness(
-    root: &Path,
-    dispatch: &cas_types::VerificationDispatch,
-    command: &mut crate::bounded_process::Command,
-    input: &Path,
-    output: &Path,
-    transcript: Option<&Path>,
-) -> Result<std::process::Output, String> {
-    run_harness_with_timing(
-        root,
-        dispatch,
-        command,
-        input,
-        output,
-        transcript,
-        DISPATCH_TIMING,
-    )
-}
-
-pub(super) struct NativeFactoryWorktreeCleanup;
-
-impl FactoryWorktreeCleanup for NativeFactoryWorktreeCleanup {
-    async fn reap_worker_groups(
-        &self,
-        cas_root: &Path,
-        worker_name: &str,
-        owner_session: Option<&str>,
-    ) -> Result<(), String> {
-        let running_sessions: HashSet<String> = SessionManager::new()
-            .list_sessions()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|session| session.is_running)
-            .map(|session| session.name)
-            .collect();
-
-        for record in process_groups::list(cas_root).unwrap_or_default() {
-            if record.worker_name != worker_name {
-                continue;
-            }
-            let belongs_to_lane = owner_session
-                .is_some_and(|session| record.factory_session == session)
-                || (owner_session.is_none() && !running_sessions.contains(&record.factory_session));
-            if !belongs_to_lane {
-                continue;
-            }
-            process_groups::reap(cas_root, &record)
-                .await
-                .map_err(|error| {
-                    format!(
-                        "worker process group {} could not be reaped before worktree removal: {error}",
-                        record.pgid
-                    )
-                })?;
-        }
-        Ok(())
-    }
-}
-
-impl EmbeddedDaemon {
-    /// Create an embedded daemon with the host's knowledge symbol loader.
-    pub fn new(config: EmbeddedDaemonConfig) -> Self {
-        Self::with_knowledge_symbols(config, &NativeKnowledgeSymbolLoader)
-    }
-}
-
-struct NativeKnowledgeSymbolLoader;
-
-impl KnowledgeSymbolLoader for NativeKnowledgeSymbolLoader {
-    fn load_knowledge_symbols(
-        &self,
-        cas_root: &Path,
-    ) -> (Vec<crate::knowledge::sources::SymbolLite>, bool) {
-        let crate::cli::SymbolLoad { symbols, truncated } =
-            crate::cli::knowledge_symbols_with_limit(cas_root, crate::cli::KNOWLEDGE_MAX_SYMBOLS);
-        (symbols, truncated)
-    }
-}
+pub(crate) use verifier_socket::request as request_verifier;
 
 #[cfg(test)]
-pub(super) mod test_fixtures {
+pub(crate) mod test_fixtures {
     use std::path::Path;
 
     use cas_store::QueuedPrompt;
     use chrono::{DateTime, Utc};
 
-    use crate::mcp::daemon::FactoryTestHost;
     use crate::mcp::host::task_tests::enqueue_operator_reply;
     use crate::ui::factory::daemon::runtime::ci_watch;
     use crate::ui::factory::daemon::runtime::queue_and_events::RowFacts;
     use crate::ui::factory::{MessageAttribution, SessionManager, SessionMetadata, create_metadata};
 
-    pub(in crate::mcp::tools::core) use crate::ui::factory::daemon::runtime::lifecycle::DISPATCH_CEILING;
-    pub(in crate::mcp::tools::core) use crate::ui::factory::daemon::runtime::teams::TeamsManager;
-    pub(in crate::mcp::tools::core) use crate::ui::factory::{
+    pub(crate) use crate::ui::factory::daemon::runtime::lifecycle::DISPATCH_CEILING;
+    pub(crate) use crate::ui::factory::daemon::runtime::teams::TeamsManager;
+    pub(crate) use crate::ui::factory::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
     };
+
+    /// Factory daemon services the MCP tests drive.
+    pub(crate) struct FactoryTestHost;
 
     impl FactoryTestHost {
         pub(crate) fn create_metadata(

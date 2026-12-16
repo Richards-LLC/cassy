@@ -467,22 +467,22 @@ mod tests {
             ),
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
+                include_str!("../../cas-factory-runtime/src/factory/daemon/process.rs"),
                 "pub async fn run_daemon(",
             ),
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
+                include_str!("../../cas-factory-runtime/src/factory/daemon/process.rs"),
                 "pub async fn run_daemon_with_boot_progress(",
             ),
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
+                include_str!("../../cas-factory-runtime/src/factory/daemon/process.rs"),
                 "pub async fn run_daemon_after_fork(",
             ),
             (
                 "ui/factory/daemon/runtime/lifecycle.rs",
-                include_str!("../../../cas-cli/src/ui/factory/daemon/runtime/lifecycle.rs"),
+                include_str!("../../cas-factory-runtime/src/factory/daemon/runtime/lifecycle.rs"),
                 "pub async fn run(&mut self)",
             ),
         ];
@@ -497,11 +497,11 @@ mod tests {
         for (file, source) in [
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
+                include_str!("../../cas-factory-runtime/src/factory/daemon/process.rs"),
             ),
             (
                 "ui/factory/daemon/fork_first.rs",
-                include_str!("../../../cas-cli/src/ui/factory/daemon/fork_first.rs"),
+                include_str!("../../cas-factory-runtime/src/factory/daemon/fork_first.rs"),
             ),
         ] {
             let child = source

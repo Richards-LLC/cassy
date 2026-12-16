@@ -9,7 +9,7 @@ use crate::account_registry::{Account, AccountWorkflowHooks, DaemonSession, Logi
 use crate::accounts::{self, Provider};
 use crate::backlog_hygiene::TaskWorkflowHooks;
 use crate::cli::Cli;
-use crate::deterministic_red::{CiWorkflowHooks, CompletedRun, FailedLogSource, ShellGitPush, WatchedRun};
+use crate::deterministic_red::{CiWorkflowHooks, ShellGitPush};
 use crate::hooks::handlers::handlers_events;
 use crate::mcp::socket::{self, DaemonEvent, DaemonResponse};
 use crate::mcp::tools::core::task::{self, lifecycle::close_ops, repo_context};
@@ -50,13 +50,6 @@ impl AccountWorkflowHooks for Host {
             DaemonResponse::NoSession => DaemonSession::NoSession,
             other => DaemonSession::Other(format!("{other:?}")),
         })
-    }
-}
-
-/// The gateway's quota read, applied through the account registry.
-impl QuotaReading for crate::hub::SharedQuota {
-    fn apply(&self, accounts: &mut [Account]) {
-        crate::hub::SharedQuota::apply(self, accounts)
     }
 }
 
@@ -116,28 +109,6 @@ impl CiWorkflowHooks for Host {
                 })
                 .collect(),
         )
-    }
-}
-
-/// The watcher's runs, as the deterministic-red check reads them.
-impl WatchedRun for ci_watch::CiRun {
-    fn completed_run(&self) -> CompletedRun {
-        CompletedRun {
-            id: self.id,
-            run_attempt: self.run_attempt,
-            name: self.name.clone(),
-            head_branch: self.head_branch.clone(),
-            head_sha: self.head_sha.clone(),
-            html_url: self.html_url.clone(),
-            conclusion: self.conclusion.clone(),
-        }
-    }
-}
-
-/// The watcher's `gh` transport, for a red run's failed log.
-impl FailedLogSource for ci_watch::GhCiTransport {
-    fn failed_run_log(&self, run_id: u64) -> Result<Option<String>, String> {
-        ci_watch::CiTransport::failed_log(self, run_id).map_err(|error| error.to_string())
     }
 }
 

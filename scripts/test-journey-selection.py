@@ -311,7 +311,7 @@ class SelectionTests(unittest.TestCase):
         self.write(catalog, (REPO / catalog).read_text())
         for path in ('server.rs', 'server/launch.rs', 'server/device_auth.rs', 'server/operations.rs'):
             with self.subTest(path=path):
-                self.assertEqual(self.ids('cas-cli/src/hub/' + path),
+                self.assertEqual(self.ids('crates/cas-hub/src/' + path),
                                  {'HUB-J13', 'HUB-J14', 'HUB-J27', 'HUB-J29'})
 
     def test_factory_adapters_select_their_commander_journeys_in_isolation(self):

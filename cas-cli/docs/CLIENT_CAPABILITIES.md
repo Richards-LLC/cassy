@@ -104,7 +104,7 @@ When `row_snapshots: true`, the server sends `ServerMessage::PaneRowsUpdate` wit
 
 ## Client Configuration Summary
 
-### TUI Client (`cas-cli/src/ui/factory/client.rs`)
+### TUI Client (`crates/cas-factory-runtime/src/factory/client.rs`)
 
 ```rust
 ClientCapabilities {

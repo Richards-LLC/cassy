@@ -3810,6 +3810,17 @@ bug_families:
     title: Team-only memory writes stay out of the personal push queue, and a team memory revision conflict behind the pull cursor reconciles from one scoped read while omitted rows stay parked
     tasks: [cas-be3b]
     journeys: [FACTORY-SUPERVISE]
+  memory-recent-maintenance-promotion:
+    title: Background memory maintenance does not promote old memories in memory recent, and every store wrapper prints and enforces the same ranking timestamp
+    tasks: [cas-e44d]
+    journeys: [FACTORY-SUPERVISE]
+  worker-publication-evidence:
+    title: Worker publication requires observed delivery evidence
+    statement: A recorded worker branch does not establish publication or successful CI; the Commander trail requires matching branch, delivery SHA, target, cycle and current-start evidence.
+    found: GitHub issue 2928 and owner HTTPS refusal on macOS
+    fixed_by: [cas-0cd59]
+    tasks: [cas-0cd59]
+    journeys: [HUB-J26]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts
@@ -4042,7 +4053,7 @@ invariants:
     check: Run supervisor_single_turn_tests::cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle through real queue dispatch and PTY capture with unresolved native tool calls and completed turns. Walk paired Commander sends and unverified ingress during a running native tool on the epic candidate.
   HUB-J26-READONLY-OWNER:
     statement: Read-only identity lookup cannot cache a live parent identity for a nested harness or authorize later mutable tools.
-    check: Run mcp::daemon::tests::nested_harness_cannot_take_over_live_factory_identity_cas_b815 for supervisor and worker identities; confirm read-only and mutable calls refuse and parent registration stays unchanged.
+    check: Run mcp_app_tests::daemon_session_identity::nested_harness_cannot_take_over_live_factory_identity_cas_b815 for supervisor and worker identities; confirm read-only and mutable calls refuse and parent registration stays unchanged.
   HUB-J14-RUNNING-ONLY:
     statement: Commander lists running sessions only; pending messages never resurrect stopped destinations, and machine outages do not multiply retry labels.
     check: Run the real stopped-session part of HUB-J14 and the catalog reconciliation regression; verify crashed/ended absence, no attach frames for two minutes, pending settlement, running replacement and HUB-J11/HUB-J12 recovery.
@@ -4721,7 +4732,7 @@ journeys:
   kind: factory
   entry: {url: 'cli:cas violet reactions', trigger: Audit the running factory's source status}
   steps: [Accept source work, Start the task, Confirm its recorded delivery on staging, Audit reaction status and pending retries]
-  owners: [cas-cli/src/coordination/source_reactions.rs, cas-cli/src/coordination/source_reactions/tests.rs, cas-cli/src/ui/factory/daemon/runtime/violet_reactions.rs, cas-cli/src/ui/factory/daemon/runtime/violet_activity.rs, cas-cli/src/cli/violet_cmd/mod.rs]
+  owners: [cas-cli/src/coordination/source_reactions.rs, cas-cli/src/coordination/source_reactions/tests.rs, crates/cas-factory-runtime/src/factory/daemon/runtime/violet_reactions.rs, crates/cas-factory-runtime/src/factory/daemon/runtime/violet_activity.rs, cas-cli/src/cli/violet_cmd/mod.rs]
   invariants: [FACTORY-SOURCE-REACTIONS]
   spec: cas-cli/src/coordination/source_reactions/tests.rs
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
@@ -4745,42 +4756,45 @@ journeys:
   - crates/cas-factory-ops/src/artifacts/retention.rs
   - crates/cas-factory-ops/src/artifacts/retention/**
   - cas-cli/src/mcp/daemon_hooks.rs
+  - cas-cli/src/ops/delivery_provenance.rs
+  - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
-  - cas-cli/src/ui/factory/daemon/mcp_hooks.rs
+  - crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs
   - cas-cli/src/ui/server_ops_adapter.rs
-  - cas-cli/src/mcp/daemon.rs
-  - cas-cli/src/mcp/daemon/**
-  - cas-cli/src/mcp/daemon_tests/tests.rs
+  - crates/cas-mcp-server/src/daemon.rs
+  - crates/cas-mcp-server/src/daemon/**
+  - crates/cas-mcp-server/src/daemon_tests/tests.rs
   - crates/cas-cloud/src/sync_lease.rs
   - crates/cas-cloud/src/syncer/**
   - crates/cas-project/**
   - cas-cli/src/cli/cloud.rs
   - cas-cli/src/cli/cloud/**
+  - crates/cas-mcp-server/src/cloud_syncer.rs
   - cas-cli/src/cli/doctor.rs
   - cas-cli/src/cli/doctor/**
-  - cas-cli/src/ui/factory/app/handoff.rs
-  - cas-cli/src/ui/factory/daemon/reexec.rs
-  - cas-cli/src/ui/factory/daemon/runtime/**
-  - cas-cli/src/ui/factory/director/events.rs
-  - cas-cli/src/ui/factory/director/events/**
-  - cas-cli/src/ui/factory/director/events_tests/**
-  - cas-cli/src/ui/factory/director/prompts.rs
-  - cas-cli/src/ui/factory/director/prompts/**
-  - cas-cli/src/ui/factory/director/supervisor_stall_tests.rs
-  - cas-cli/src/ui/factory/app/pending_delivery_tests.rs
+  - crates/cas-factory-runtime/src/factory/app/handoff.rs
+  - crates/cas-factory-runtime/src/factory/daemon/reexec.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/**
+  - crates/cas-factory-runtime/src/factory/director/events.rs
+  - crates/cas-factory-runtime/src/factory/director/events/**
+  - crates/cas-factory-runtime/src/factory/director/events_tests/**
+  - crates/cas-factory-runtime/src/factory/director/prompts.rs
+  - crates/cas-factory-runtime/src/factory/director/prompts/**
+  - crates/cas-factory-runtime/src/factory/director/supervisor_stall_tests.rs
+  - crates/cas-factory-runtime/src/factory/app/pending_delivery_tests.rs
   - crates/cas-workflow/src/supervisor_auto_clear.rs
   - crates/cas-delivery/src/factory_context_reset.rs
   - crates/cas-workflow/src/finding_triage.rs
   - crates/cas-workflow/src/supervisor_message_wakes.rs
   - crates/cas-workflow/src/cloud/peer_mailbox.rs
   - crates/cas-workflow/src/cloud/peer_mailbox/**
-  - cas-cli/src/mcp/tools/service/agent_search_system/message.rs
-  - cas-cli/src/mcp/tools/service/agent_search_system/message/**
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers/**
-  - cas-cli/src/mcp/tools/core/memory.rs
-  - cas-cli/src/mcp/tools/core/agent_coordination/agent_session.rs
-  - cas-cli/src/mcp/server/mod.rs
+  - crates/cas-mcp-server/src/tools/service/agent_search_system/message.rs
+  - crates/cas-mcp-server/src/tools/service/agent_search_system/message/**
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers.rs
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/**
+  - crates/cas-mcp-server/src/tools/core/memory.rs
+  - crates/cas-mcp-server/src/tools/core/agent_coordination/agent_session.rs
+  - crates/cas-mcp-server/src/server/mod.rs
   invariants: [FACTORY-PEER-PULL-CADENCE, FACTORY-REEXEC-CLEANUP-RECOVERY, FACTORY-CONTEXT-CLEAR-SKIP, FACTORY-FINDING-PRIORITY, FACTORY-SCOPED-IDLE-STAFFING, FACTORY-CAPACITY-NOTICES, FACTORY-UNDELIVERED-RELAY-ACTION, FACTORY-PEER-CAP-FEEDBACK, FACTORY-WORKER-RESPAWN]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: FACTORY-MERGE
@@ -4792,20 +4806,24 @@ journeys:
   owners:
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
+  - crates/cas-hooks/src/integration.rs
   - crates/cas-factory-ops/src/worktree/**
   - scripts/cas-merge-drivers.py
   - .gitattributes
   - cas-cli/src/mcp/tools/core/workflow_bindings.rs
   - cas-cli/src/mcp/tools/core/workflow_bindings/**
-  - cas-cli/src/mcp/tools/core/workflow/worktree_ops.rs
-  - cas-cli/src/mcp/tools/core/workflow/worktree_ops/**
+  - crates/cas-mcp-server/src/tools/core/workflow_bindings.rs
+  - cas-cli/src/mcp/host.rs
+  - crates/cas-mcp-server/src/host.rs
+  - crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs
+  - crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/**
   - cas-cli/src/cli/factory/worktree_ops.rs
-  - cas-cli/src/mcp/tools/core/workflow/premerge_verification.rs
-  - cas-cli/src/mcp/tools/core/workflow/premerge_verification/**
+  - crates/cas-mcp-server/src/tools/core/workflow/premerge_verification.rs
+  - crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/**
   - crates/cas-types/src/verification.rs
-  - cas-cli/src/mcp/tools/core/workflow/verification_tools.rs
-  - cas-cli/src/mcp/tools/service/mutation_receipt.rs
-  - cas-cli/src/mcp/tools/service/server_handler.rs
+  - crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs
+  - crates/cas-mcp-server/src/tools/service/mutation_receipt.rs
+  - crates/cas-mcp-server/src/tools/service/server_handler.rs
   - cas-cli/src/builtins/agents/task-verifier.body.md
   - crates/cas-workflow/src/finding_triage.rs
   - crates/cas-store/src/verification_store.rs
@@ -4823,30 +4841,31 @@ journeys:
   - crates/cas-factory-ops/src/qa_evidence_tests.rs
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
+  - crates/cas-hooks/src/integration.rs
   - cas-cli/src/ops/workflow_host.rs
   - crates/cas-workflow/src/host.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle/review_tier.rs
   - crates/cas-workflow/src/factory_worker_check.rs
   - crates/cas-workflow/src/factory_worker_check/**
   - scripts/worker-proof-guards.py
-  - cas-cli/src/mcp/tools/core/task/lifecycle.rs
-  - cas-cli/src/mcp/tools/core/task/rebind.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle.rs
+  - crates/cas-mcp-server/src/tools/core/task/rebind.rs
   - crates/cas-factory-ops/src/qa_evidence.rs
   - crates/cas-factory-ops/src/qa_evidence/**
   - crates/cas-delivery/src/deliverable/capture.rs
   - crates/cas-delivery/src/deliverable/capture/journeys.rs
   - crates/cas-delivery/src/deliverable/pairs.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/**
-  - cas-cli/src/mcp/tools/core/task/recover_delivery.rs
-  - cas-cli/src/mcp/tools/core/task/update.rs
-  - cas-cli/src/mcp/tools/types/task.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/**
+  - crates/cas-mcp-server/src/tools/core/task/recover_delivery.rs
+  - crates/cas-mcp-server/src/tools/core/task/update.rs
+  - crates/cas-mcp-server/src/tools/types/task.rs
   - crates/cas-workflow/src/finding_triage.rs
   - scripts/check-test-shape.py
   - scripts/test-check-test-shape.py
-  - cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs
-  - cas-cli/src/hooks/handlers/handlers_events/pre_tool/**
-  - cas-cli/src/mcp/tools/service/server_handler.rs
+  - crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs
+  - crates/cas-hooks/src/handlers/handlers_events/pre_tool/**
+  - crates/cas-mcp-server/src/tools/service/server_handler.rs
   invariants: [FACTORY-SELECTED-TEST-LOG, FACTORY-QUEUED-SOURCE-BOUNDARY, FACTORY-FINDING-PRIORITY, FACTORY-RECOVER-SHIPPED-IDENTITY, FACTORY-CLOSE-PAIR-SCHEMA, FACTORY-REFUSED-CLOSE-CORRECTION, FACTORY-CLI-PAYLOAD-SHAPE, FACTORY-ESCAPED-CALLER-SHAPE, FACTORY-MERGE-QUEUE-CI-IDENTITY, FACTORY-EXACT-TIMEOUT-RECOVERY, FACTORY-COMMIT-DIRECTORY, FACTORY-CLOSE-LATE-PARK, FACTORY-MACHINE-COMMAND-SHAPE, FACTORY-JS-STABILITY-RUNNER-ROOT]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: CLI-RELEASE
@@ -4869,13 +4888,13 @@ journeys:
   - scripts/test-release-report-post.py
   - crates/cas-workflow/src/release_reconcile.rs
   - crates/cas-store/src/release_reconcile_store.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/release_parent.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/release_parent.rs
   - cas-cli/src/cli/release_automation.rs
   - cas-cli/src/cli/release_report.rs
   - cas-cli/src/cli/release_report/**
   - cas-cli/src/cli/update.rs
   - cas-cli/src/cli/update/**
-  - cas-cli/src/mcp/tools/core/task/retired_trains.rs
+  - crates/cas-mcp-server/src/tools/core/task/retired_trains.rs
   - cas-cli/src/cli/release_notice_failure.rs
   - cas-cli/src/cli/release_adapters.rs
   - scripts/release.sh
@@ -4897,30 +4916,30 @@ journeys:
   - crates/cas-factory-ops/src/factory_scratch.rs
   - crates/cas-factory-ops/src/fs_space.rs
   - crates/cas-factory-ops/src/orchestration/**
-  - cas-cli/src/mcp/preflight_hooks.rs
+  - crates/cas-mcp-server/src/preflight_hooks.rs
   - crates/cas-workflow/src/factory_build_routing.rs
   - crates/cas-workflow/src/factory_build_guard.rs
   - crates/cas-workflow/src/cloud/peer_mailbox/outbox.rs
   - crates/cas-runtime/**
-  - cas-cli/src/mcp/tools/core/agent_coordination/branch_adoption.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events/**
+  - crates/cas-mcp-server/src/tools/core/agent_coordination/branch_adoption.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/**
   - cas-cli/src/cli/factory/**
   - crates/cas-store/src/spawn_queue_store.rs
   - crates/cas-workflow/src/cloud/epic_split.rs
-  - cas-cli/src/mcp/tools/core/task/source_claim.rs
-  - cas-cli/src/mcp/tools/service/core.rs
-  - cas-cli/src/mcp/tools/service/coordination_external_work.rs
-  - cas-cli/src/mcp/tools/service/factory_ops.rs
-  - cas-cli/src/mcp/tools/service/factory_ops/**
+  - crates/cas-mcp-server/src/tools/core/task/source_claim.rs
+  - crates/cas-mcp-server/src/tools/service/core.rs
+  - crates/cas-mcp-server/src/tools/service/coordination_external_work.rs
+  - crates/cas-mcp-server/src/tools/service/factory_ops.rs
+  - crates/cas-mcp-server/src/tools/service/factory_ops/**
   - crates/cas-delivery/src/factory_auth_health.rs
   - crates/cas-workflow/src/finding_triage.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle/epic_lane.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle/epic_lane.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/task_attribution.rs
   - crates/cas-factory-ops/src/worktree/git/branch_ops.rs
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers.rs
-  - cas-cli/src/ui/factory/app/render_and_ops/epic_workers/**
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers.rs
+  - crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/**
   invariants: [FACTORY-FRESH-WORKER-CAPACITY, FACTORY-DIRTY-REVIEW-RESUME, FACTORY-DETACHED-SUCCESSOR, FACTORY-FINDING-PRIORITY, FACTORY-SPAWN-ACCOUNT-PREFERENCE, FACTORY-SOURCE-WORK-DELEGATION, FACTORY-BOOT-DIAGNOSTICS, FACTORY-SPAWN-FETCH-TRACKING]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: FACTORY-QA-RECEIPT
@@ -4937,7 +4956,7 @@ journeys:
   - crates/cas-factory-ops/src/qa_pass/**
   - crates/cas-factory-ops/src/qa_registry.rs
   - cas-cli/src/ops/qa_workflow_hooks.rs
-  - cas-cli/src/mcp/tools/service/qa_pass_ops.rs
+  - crates/cas-mcp-server/src/tools/service/qa_pass_ops.rs
   - crates/cas-factory-ops/src/qa_pass.rs
   - crates/cas-workflow/src/qa_batch.rs
   - crates/cas-workflow/src/qa_ledger.rs
@@ -5012,7 +5031,7 @@ journeys:
   - hub-web/src/machine-accent.ts
   - hub-web/src/markdown-renderer.ts
   - hub-web/src/reply-images.ts
-  - cas-cli/src/hub/local_image.rs
+  - crates/cas-hub/src/local_image.rs
   - hub-web/src/raw-output.ts
   - hub-web/src/refusal.ts
   - hub-web/src/request-deadline.ts
@@ -5343,9 +5362,9 @@ journeys:
   owners:
   - crates/cas-delivery/src/peer_ask_gate.rs
   - crates/cas-workflow/src/supervisor_notices.rs
-  - cas-cli/src/hooks/handlers/handlers_events/message_display.rs
-  - cas-cli/src/mcp/tools/core/task/block_hold.rs
-  - cas-cli/src/mcp/tools/core/task/lifecycle/supervisor_push.rs
+  - crates/cas-hooks/src/handlers/handlers_events/message_display.rs
+  - crates/cas-mcp-server/src/tools/core/task/block_hold.rs
+  - crates/cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push.rs
   - hub-web/src/composer-markup.ts
   - hub-web/src/composer-history.ts
   - hub-web/src/supervisor-message.ts
@@ -5739,10 +5758,10 @@ journeys:
   - hub-web/src/theme-skin.ts
   - hub-web/src/scene-layer.ts
   - hub-web/scenes/merge-cat.html
-  - cas-cli/src/hub/scene_wrapper.js
-  - cas-cli/src/hub/scene_wrapper.html
+  - crates/cas-hub/src/scene_wrapper.js
+  - crates/cas-hub/src/scene_wrapper.html
   - hub-web/e2e/scene-sandbox.spec.ts
-  - cas-cli/src/hub/visual_pages.rs
+  - crates/cas-hub/src/visual_pages.rs
   - crates/cas-delivery/src/theme/capture.rs
   - hub-web/scenes/claw-clip.html
   - hub-web/scenes/rain-walk.html
@@ -5755,7 +5774,7 @@ journeys:
   - hub-web/e2e/journeys/dark-theme.journey.ts
   - hub-web/e2e/journeys/theme-double.ts
   - hub-web/e2e/journeys/theme-library-seeds.ts
-  - cas-cli/src/hub/theme_routes.rs
+  - crates/cas-hub/src/theme_routes.rs
   - crates/cas-delivery/src/theme/library.rs
   - crates/cas-delivery/src/theme/store.rs
   - crates/cas-delivery/src/theme/store/autosave.rs
@@ -6028,8 +6047,8 @@ journeys:
   - hub-web/src/accounts-model.ts
   - hub-web/src/account-usage-check.ts
   - hub-web/src/account-meters.ts
-  - cas-cli/src/hub/accounts.rs
-  - cas-cli/src/hub/account_routes.rs
+  - crates/cas-hub/src/accounts.rs
+  - crates/cas-hub/src/account_routes.rs
   - crates/cas-workflow/src/account_selection.rs
   - hub-web/src/launch-session.ts
   - hub-web/src/launch-session.css
@@ -6046,13 +6065,13 @@ journeys:
   - hub-web/e2e/journeys/real-hub-server.test.mjs
   - cas-cli/src/cli/hub.rs
   - cas-cli/src/cli/hub/**
-  - cas-cli/src/hub/server.rs
-  - cas-cli/src/hub/server/**
-  - cas-cli/src/hub/launch_env.rs
+  - crates/cas-hub/src/server.rs
+  - crates/cas-hub/src/server/**
+  - crates/cas-hub/src/launch_env.rs
   - crates/cas-pty/src/claude_binary.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs
-  - cas-cli/src/ui/factory/daemon/runtime/queue_and_events/**
-  - cas-cli/src/ui/factory/daemon/runtime/supervisor_single_turn_tests.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/**
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_single_turn_tests.rs
   - hub-web/src/app-switcher.ts
   - hub-web/src/artifact-open.ts
   - hub-web/src/attachment-sheet.ts
@@ -6154,8 +6173,8 @@ journeys:
   - commander_runtime
   - commander_dependencies
   owners:
-  - cas-cli/src/hub/server.rs
-  - cas-cli/src/hub/server/**
+  - crates/cas-hub/src/server.rs
+  - crates/cas-hub/src/server/**
   - hub-web/src/conversation-history.ts
   - hub-web/src/conversation-view.ts
   - hub-web/src/conversation-list.ts
@@ -6765,7 +6784,7 @@ journeys:
   - hub-web/src/image-compare.ts
   - hub-web/src/reply-documents.ts
   - hub-web/src/reply-file-viewer.ts
-  - cas-cli/src/hub/local_image.rs
+  - crates/cas-hub/src/local_image.rs
   - hub-web/src/rich-content.css
   - hub-web/src/attachment-sheet.ts
   - hub-web/e2e/journeys/rich-content.journey.ts
@@ -6918,9 +6937,10 @@ journeys:
   owners:
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
-  - cas-cli/src/mcp/tools/service/factory_ops/ui_hooks.rs
-  - cas-cli/src/hub/factory_hooks.rs
-  - cas-cli/src/hub/factory_wire.rs
+  - crates/cas-hooks/src/integration.rs
+  - crates/cas-mcp-server/src/tools/service/factory_ops/ui_hooks.rs
+  - crates/cas-hub/src/factory_hooks.rs
+  - crates/cas-hub/src/factory_wire.rs
   - hub-web/src/epic-progress.ts
   - hub-web/src/team-view.ts
   - hub-web/src/provider-mark.ts
@@ -6934,14 +6954,14 @@ journeys:
   - crates/cas-cloud/src/syncer/pull.rs
   - crates/cas-cloud/src/syncer/pull/**
   - crates/cas-workflow/src/supervisor_auto_clear.rs
-  - cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs
-  - cas-cli/src/ui/factory/daemon/runtime/supervisor_auto_clear_tests.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/quality_turns.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_auto_clear_tests.rs
   - crates/cas-store/src/agent_store/continuity.rs
   - cas-cli/src/cli/factory/wedged.rs
-  - cas-cli/src/mcp/tools/service/worker_liveness.rs
-  - cas-cli/src/mcp/tools/service/worker_liveness/tests.rs
+  - crates/cas-mcp-server/src/tools/service/worker_liveness.rs
+  - crates/cas-mcp-server/src/tools/service/worker_liveness/tests.rs
   - crates/cas-runtime/src/worker_process.rs
-  - cas-cli/src/mcp/tools/service/factory_ops/worker_git.rs
+  - crates/cas-mcp-server/src/tools/service/factory_ops/worker_git.rs
   - cas-cli/src/ops/bridge.rs
   - cas-cli/src/bridge/server/session.rs
   - cas-cli/src/bridge/server/types.rs
@@ -6978,10 +6998,11 @@ journeys:
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
   - cas-cli/src/ui/factory/relay_token.rs
-  - cas-cli/src/hub/factory_hooks.rs
-  - cas-cli/src/hub/factory_wire.rs
-  - cas-cli/src/hub/server.rs
-  - cas-cli/src/hub/server/**
+  - crates/cas-factory-runtime/src/factory/relay_token.rs
+  - crates/cas-hub/src/factory_hooks.rs
+  - crates/cas-hub/src/factory_wire.rs
+  - crates/cas-hub/src/server.rs
+  - crates/cas-hub/src/server/**
   - hub-web/src/supervisor-commands.ts
   - hub-web/src/supervisor-controls.ts
   - hub-web/src/supervisor-control-model.ts
@@ -6990,8 +7011,8 @@ journeys:
   - hub-web/src/menu.ts
   - hub-web/src/supervisor-commands.brief.md
   - hub-web/e2e/journeys/supervisor-commands.journey.ts
-  - cas-cli/src/ui/factory/supervisor_commands.rs
-  - cas-cli/src/ui/factory/daemon/runtime/supervisor_commands.rs
+  - crates/cas-factory-runtime/src/factory/supervisor_commands.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands.rs
   edge_paths:
   - Busy prompts and operator drafts refuse injection.
   - Finish remains queued during a native turn; background footer repaint does not delay it after the turn ends.
@@ -7073,8 +7094,8 @@ journeys:
   goal: The operator makes a read-only pairing link for another device without a terminal, after a confirm that names where it opens and what it grants.
   owner_groups: [commander_runtime]
   owners:
-  - cas-cli/src/hub/server.rs
-  - cas-cli/src/hub/server/**
+  - crates/cas-hub/src/server.rs
+  - crates/cas-hub/src/server/**
   - hub-web/src/operator-pairing.ts
   - hub-web/src/operator-pairing-view.ts
   - hub-web/src/operator-pairing.brief.md

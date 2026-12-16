@@ -1,0 +1,443 @@
+//! MCP tests from `crates/cas-mcp-server/src/daemon_tests/tests.rs` that need the `cas` application.
+
+use tempfile::TempDir;
+
+use crate::mcp::daemon::register_session_start_agent;
+use crate::mcp::tools::core::workflow_bindings::test_fixtures::FactoryTestHost;
+use crate::store::init_cas_dir;
+use cas_runtime::process_liveness::stamp_pid_fingerprint;
+use cas_types::{Agent, AgentRole, Task};
+
+use crate::test_env_guard::TestEnvGuard;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
+    use crate::hooks::{HookInput, handle_hook};
+    use crate::mcp::CasCore;
+    use crate::mcp::daemon::{EmbeddedDaemon, EmbeddedDaemonConfig};
+    use crate::mcp::socket::{DaemonEvent, DaemonResponse};
+    use crate::bounded_process::Command;
+    use std::process::Stdio;
+
+    struct Owner(std::process::Child);
+    impl Drop for Owner {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // A disposable, independently live process owns the fixture. EOF ends it;
+    // no sleeps, host PIDs, real factory rows or timing assumptions are needed.
+    let owner = Owner(
+        Command::new("sh")
+            .args(["-c", "read line"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut env = TestEnvGuard::temp_home();
+    let project = env.home().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let root = init_cas_dir(&project).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", &project);
+    env.set("CAS_FACTORY_MODE", "1");
+    env.set("CAS_FACTORY_SESSION", "factory-nested-review");
+    env.set("CAS_HOOK_HARNESS", "codex");
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    let daemon = EmbeddedDaemon::new(EmbeddedDaemonConfig {
+        cas_root: root.clone(),
+        index_code: false,
+        ..Default::default()
+    });
+    for role in [AgentRole::Supervisor, AgentRole::Worker] {
+        let id = format!("parent-{role}");
+        env.set("CAS_SESSION_ID", &id);
+        env.set("CAS_AGENT_NAME", "parent");
+        env.set("CAS_AGENT_ROLE", role.to_string());
+        let mut parent = Agent::new(id.clone(), "parent".into());
+        parent.role = role;
+        parent.factory_session = Some("factory-nested-review".into());
+        parent.pid = Some(owner.0.id());
+        stamp_pid_fingerprint(&mut parent, owner.0.id());
+        agents.register(&parent).unwrap();
+
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        assert!(
+            core.register_agent(id.clone(), "parent".into(), None)
+                .is_err(),
+            "an inherited CAS_SESSION_ID must not bind another live {role}'s MCP identity"
+        );
+        assert!(core.get_registered_agent_id_read_only().is_err(),
+            "read-only guidance must not cache another live {role}'s identity");
+        assert!(core.get_agent_id().is_err(),
+            "a refused read-only lookup must not authorize later tools");
+        let nested_pid = std::process::id();
+        for event in [
+            DaemonEvent::SessionStart {
+                session_id: id.clone(),
+                agent_name: Some("parent".into()),
+                agent_role: Some(role.to_string()),
+                cc_pid: nested_pid,
+                clone_path: None,
+            },
+            DaemonEvent::SessionEnd {
+                session_id: id.clone(),
+                cc_pid: Some(nested_pid),
+            },
+        ] {
+            assert!(matches!(
+                daemon.handle_socket_event(event).await,
+                DaemonResponse::Error { .. }
+            ));
+        }
+        assert!(
+            matches!(
+                daemon
+                    .handle_socket_event(DaemonEvent::GetSession { cc_pid: nested_pid })
+                    .await,
+                DaemonResponse::NoSession
+            ),
+            "rejected registration must not publish the parent's identity in the socket map"
+        );
+        for event in ["SessionStart", "Stop", "SessionEnd"] {
+            handle_hook(
+                event,
+                HookInput {
+                    session_id: "nested-codex-thread".into(),
+                    cwd: project.to_string_lossy().into_owned(),
+                    hook_event_name: event.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let kept = agents
+                .get(&id)
+                .expect("nested lifecycle cannot retire its parent");
+            assert_eq!(kept.pid, parent.pid, "{role}: {event}");
+            assert_eq!(kept.status, parent.status, "{role}: {event}");
+            assert_eq!(kept.factory_session, parent.factory_session);
+        }
+        // Identity isolation must preserve tool-policy enforcement even when
+        // the caller belongs to a different process (verifier cas-b815).
+        for (tool, tool_input) in [
+            (
+                "mcp__claude_ai_Slack__slack_send_message",
+                serde_json::json!({
+                    "channel": "synthetic-proof-channel", "text": "must not be sent"
+                }),
+            ),
+            (
+                "Write",
+                serde_json::json!({
+                    "file_path": env.home().join("outside-worktree.txt"), "content": "denied"
+                }),
+            ),
+            ("Bash", serde_json::json!({"command": "cargo build"})),
+        ] {
+            if tool == "Bash" && role != AgentRole::Worker {
+                continue;
+            }
+            let output = handle_hook(
+                "PreToolUse",
+                HookInput {
+                    session_id: "nested-codex-thread".into(),
+                    cwd: project.to_string_lossy().into_owned(),
+                    hook_event_name: "PreToolUse".into(),
+                    tool_name: Some(tool.into()),
+                    tool_input: Some(tool_input),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let wire = serde_json::to_value(output).unwrap();
+            assert_eq!(
+                wire.pointer("/hookSpecificOutput/permissionDecision")
+                    .and_then(serde_json::Value::as_str),
+                Some("deny"),
+                "foreign-process {role} must retain {tool} policy denial: {wire}"
+            );
+            assert_eq!(agents.get(&id).unwrap().pid, parent.pid);
+        }
+        agents.heartbeat(&id).unwrap();
+    }
+    assert_eq!(
+        agents.list(None).unwrap().len(),
+        2,
+        "no nested ghost identities"
+    );
+}
+
+/// cas-be49 / GH #161: a repeated SessionStart for a still-live factory
+/// worker used to insert the fresh hook session id as a second agent row.
+/// This is the narrow durable reproduction of the urgent-interrupt symptom:
+/// the first row represents the eager MCP/bootstrap registration, then the
+/// socket reports a different session id for the same Claude Code PID.
+#[test]
+fn repeated_factory_worker_session_start_reuses_live_pid_identity() {
+    let mut env = TestEnvGuard::temp_home();
+    let temp = TempDir::new().expect("temp project");
+    let cas_root = init_cas_dir(temp.path()).expect("init cas dir");
+    let agent_store = crate::store::open_agent_store(&cas_root).expect("open agent store");
+    let cc_pid = std::process::id();
+    struct Bootstrap(std::process::Child);
+    impl Drop for Bootstrap {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // Hold an owned child on stdin, so PID liveness cannot depend on the
+    // host assigning cc_pid + 1 to an unrelated short-lived process.
+    let bootstrap = Bootstrap(crate::bounded_process::Command::new("sh")
+        .args(["-c", "read line"]).stdin(std::process::Stdio::piped()).spawn().unwrap());
+
+    let mut original = Agent::new(
+        "worker-established-session".to_string(),
+        "strong-bear-44".to_string(),
+    );
+    original.role = AgentRole::Worker;
+    original.agent_type = cas_types::AgentType::Worker;
+    // Eager MCP bootstrap runs in a child process: it records its own PID
+    // and the Claude Code process as `ppid`. The follow-up socket event
+    // carries that Claude Code PID directly.
+    original.pid = Some(bootstrap.0.id());
+    original.ppid = Some(cc_pid);
+    // Real MCP bootstrap fingerprints its process. That evidence lets the
+    // ownership check validate this child's actual parent, even when the
+    // parent is a test binary rather than a named harness.
+    stamp_pid_fingerprint(&mut original, bootstrap.0.id());
+    agent_store
+        .register(&original)
+        .expect("register original worker");
+
+    let (resolved, reused) = register_session_start_agent(
+        &cas_root,
+        agent_store.as_ref(),
+        "fresh-session-after-urgent-interrupt",
+        Some("strong-bear-44"),
+        Some("worker"),
+        cc_pid,
+        Some("/tmp/strong-bear-44"),
+    )
+    .expect("reconcile repeated SessionStart");
+
+    assert!(
+        reused,
+        "same live worker PID must reuse its durable identity"
+    );
+    assert_eq!(resolved.id, original.id);
+    assert!(
+        agent_store
+            .get("fresh-session-after-urgent-interrupt")
+            .is_err(),
+        "the fresh SessionStart id must not mint a ghost row"
+    );
+    let same_worker_rows = agent_store
+        .list(None)
+        .expect("list agents")
+        .into_iter()
+        .filter(|agent| agent.name == "strong-bear-44")
+        .count();
+    assert_eq!(same_worker_rows, 1, "worker identity must remain singular");
+
+    // First registration on a worker host has no prior local row or supervisor.
+    let project = TempDir::new().unwrap();
+    let root = init_cas_dir(project.path()).unwrap();
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
+    let mut epic = Task::new("cas-owner-train".into(), "train".into());
+    epic.task_type = cas_types::TaskType::Epic;
+    epic.epic_verification_owner = Some("remote-owner-id".into());
+    tasks.add(&epic).unwrap();
+    let host = crate::factory_session_scope::WorkerHost {
+        train: epic.id.clone(), owner: "remote-owner-id".into(),
+        generation: crate::factory_session_scope::train_owner_generation(&epic).unwrap(),
+        name: "remote-owner".into(), session: "remote-owner-session".into(), machine: "remote-machine".into(),
+        predecessor: None,
+    };
+    let mut metadata = FactoryTestHost::create_metadata(&host.session, 0, &host.name,
+        &["host-worker".into()], Some(&epic.id), project.path().to_str());
+    metadata.worker_host = Some(host.clone());
+    FactoryTestHost::save_daemon_metadata(metadata, &root).unwrap();
+    env.set("CAS_FACTORY_SESSION", &host.session);
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    let (worker, _) = register_session_start_agent(&root, agents.as_ref(), "host-native-session",
+        Some("host-worker"), Some("worker"), cc_pid, None).unwrap();
+    assert_eq!(worker.factory_session.as_deref(), Some(host.session.as_str()));
+    assert_eq!(worker.parent_id.as_deref(), Some("remote-owner-id"));
+    assert_eq!(worker.metadata.get("train_owner_generation"), Some(&host.generation));
+    assert!(agents.list(None).unwrap().iter().all(|agent| agent.role == AgentRole::Worker));
+
+}
+
+/// GH #742: clear_context advances the transcript session before the old
+/// SessionEnd hook arrives. The old hook must preserve the worker row and its
+/// lease, and the following Claude/Codex registration must bind back to that
+/// row even when no name hint is available.
+#[test]
+fn context_reset_rebind_preserves_worker_name_and_lease_for_claude_and_codex() {
+    for worker_cli in ["claude", "codex"] {
+        let _env = TestEnvGuard::with_optional_vars(&[
+            ("CAS_AGENT_ROLE", Some("worker")),
+            ("CAS_FACTORY_SESSION", Some("factory-context-reset")),
+            ("CAS_FACTORY_WORKER_CLI", Some(worker_cli)),
+        ]);
+        let temp = TempDir::new().expect("temp project");
+        let cas_root = init_cas_dir(temp.path()).expect("init cas dir");
+        let agent_store = crate::store::open_agent_store(&cas_root).expect("open agent store");
+        let task_store = crate::store::open_task_store(&cas_root).expect("open task store");
+        let old_session = format!("{worker_cli}-old-session");
+        let new_session = format!("{worker_cli}-post-clear-session");
+        task_store
+            .add(&Task::new(
+                "cas-742-lease".to_string(),
+                "reset lease".to_string(),
+            ))
+            .expect("seed lease task");
+
+        let mut original = Agent::new(old_session.clone(), "patient-lion-85".to_string());
+        original.role = AgentRole::Worker;
+        original.agent_type = cas_types::AgentType::Worker;
+        original.cc_session_id = Some(new_session.clone());
+        original
+            .metadata
+            .insert("worker_cli".to_string(), worker_cli.to_string());
+        agent_store
+            .register(&original)
+            .expect("register pre-reset worker");
+        agent_store
+            .try_claim("cas-742-lease", &original.id, 600, Some("in progress"))
+            .expect("claim task before reset");
+
+        // SessionEnd for the old conversation must not unregister the row now
+        // correlated with the post-clear session.
+        let released = crate::hooks::handlers::cleanup_agent_leases(&cas_root, &old_session)
+            .expect("cleanup result");
+        assert!(released.is_empty());
+        assert_eq!(agent_store.get(&original.id).unwrap().name, original.name);
+        assert_eq!(
+            agent_store
+                .get_lease("cas-742-lease")
+                .unwrap()
+                .expect("lease survives old SessionEnd")
+                .agent_id,
+            original.id
+        );
+
+        let (resolved, reused) = register_session_start_agent(
+            &cas_root,
+            agent_store.as_ref(),
+            &new_session,
+            None,
+            Some("worker"),
+            std::process::id(),
+            Some("/tmp/patient-lion-85"),
+        )
+        .expect("rebind post-clear worker");
+        assert!(reused, "{worker_cli} registration must reuse the row");
+        assert_eq!(resolved.id, original.id);
+        assert_eq!(resolved.name, original.name);
+        assert_eq!(resolved.cc_session_id.as_deref(), Some(new_session.as_str()));
+        assert_eq!(
+            agent_store
+                .get_lease("cas-742-lease")
+                .unwrap()
+                .expect("lease remains bound to canonical worker")
+                .agent_id,
+            original.id
+        );
+        assert_eq!(agent_store.list(None).unwrap().len(), 1);
+    }
+}
+
+/// cas-e9fc: `/clear` emits the old conversation's SessionEnd(reason=clear)
+/// before the worker row names the new session. Through the real hook path it
+/// must keep the worker registered with its lease, and the new SessionStart
+/// must rebind that same row. cas-ec5f (GH #1215): a supervisor's MCP server
+/// outlives `/clear` and caches the row id, so the supervisor keeps its row,
+/// name and leases the same way instead of reappearing as
+/// "Primary (re-registered)" beside a second identity.
+#[test]
+fn cas_e9fc_clear_session_end_before_rebind_keeps_the_agent_registered() {
+    for (role, name, clone_path) in [
+        ("worker", "smooth-robin-87", Some("/tmp/smooth-robin-87")),
+        ("supervisor", "true-dragon-23", None),
+    ] {
+        let _env = TestEnvGuard::with_optional_vars(&[
+            ("CAS_AGENT_ROLE", Some(role)),
+            ("CAS_AGENT_NAME", Some(name)),
+            ("CAS_FACTORY_SESSION", Some("factory-e9fc")),
+            ("CAS_FACTORY_WORKER_CLI", Some("claude")),
+        ]);
+        let temp = TempDir::new().expect("temp project");
+        let cas_root = init_cas_dir(temp.path()).expect("init cas dir");
+        let agent_store = crate::store::open_agent_store(&cas_root).expect("open agent store");
+        let task_store = crate::store::open_task_store(&cas_root).expect("open task store");
+        task_store
+            .add(&Task::new("cas-e9fc-lease".to_string(), "scratch root".to_string()))
+            .expect("seed task");
+        let old_session = "cd08c932-378b-4b5c-a69a-c5ade0b8aa62";
+        let new_session = "34398e29-2e78-46c0-b17f-127c407f02e4";
+        let cc_pid = std::process::id();
+
+        // The agent as started: registered by its first SessionStart.
+        let (original, _) = register_session_start_agent(
+            &cas_root,
+            agent_store.as_ref(),
+            old_session,
+            Some(name),
+            Some(role),
+            cc_pid,
+            clone_path,
+        )
+        .expect("register agent");
+        agent_store
+            .try_claim("cas-e9fc-lease", &original.id, 600, Some("in progress"))
+            .expect("claim task before reset");
+
+        // /clear: the old conversation's SessionEnd lands while the row still
+        // names the old session (clear_context has not recorded the new one).
+        crate::hooks::handlers::handle_session_end(
+            &cas_core::hooks::HookInput {
+                session_id: old_session.into(),
+                hook_event_name: "SessionEnd".into(),
+                reason: Some("clear".into()),
+                ..Default::default()
+            },
+            Some(&cas_root),
+        )
+        .expect("SessionEnd");
+        let kept = agent_store
+            .get(&original.id)
+            .unwrap_or_else(|_| panic!("a /clear SessionEnd keeps the {role} registered"));
+        assert_eq!(kept.name, name, "{role}");
+        assert_eq!(
+            agent_store
+                .get_lease("cas-e9fc-lease")
+                .unwrap()
+                .filter(|lease| lease.status == cas_types::LeaseStatus::Active)
+                .unwrap_or_else(|| panic!("the {role}'s task lease survives a /clear"))
+                .agent_id,
+            original.id
+        );
+
+        // The new conversation's SessionStart rebinds the same row.
+        let (resolved, reused) = register_session_start_agent(
+            &cas_root,
+            agent_store.as_ref(),
+            new_session,
+            Some(name),
+            Some(role),
+            cc_pid,
+            clone_path,
+        )
+        .expect("rebind after /clear");
+        assert!(reused, "the post-clear SessionStart reuses the {role} row");
+        assert_eq!(resolved.id, original.id, "{role}");
+        assert_eq!(resolved.cc_session_id.as_deref(), Some(new_session));
+        let rows = agent_store.list(None).unwrap();
+        assert_eq!(rows.len(), 1, "{role}: one row, reachable by name");
+        assert_eq!(rows[0].name, name, "{role}");
+    }
+}

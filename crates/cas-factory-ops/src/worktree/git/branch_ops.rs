@@ -1147,12 +1147,15 @@ impl GitOperations {
 
     /// Publish a detached merge against the observed origin tip. Peer
     /// reconciliation stays detached too, and gets at most one retry.
+    /// `donor` is the delivery's checkout, preferred over the repository root
+    /// for installed dependencies its pre-push hook runs (cas-8a0b).
     // gate-audit[reconcile_peer]: selector Chooses a detached peer-reconciliation retry; both attempts run G-160 on the exact combined checkout before publication.
     pub fn publish_merge_candidate(
         &self,
         branch: &str,
         head: &str,
         reconcile_peer: bool,
+        donor: Option<&Path>,
     ) -> TargetPushOutcome {
         let _phase = integration::mutation_phase("push");
         if !self.has_origin_remote() {
@@ -1183,6 +1186,7 @@ impl GitOperations {
                     expected_origin: expected,
                     validate_checkout: integration::validate_merge_checkout,
                 }),
+                donor,
                 PUSH_TIMEOUT,
             )
         };
@@ -1324,7 +1328,7 @@ impl GitOperations {
         head: &str,
         timeout: Duration,
     ) -> TargetPushOutcome {
-        self.publish_pinned_source_with_lease(branch, head, None, timeout)
+        self.publish_pinned_source_with_lease(branch, head, None, None, timeout)
     }
 
     // gate-audit[proof]: selector Internal publication provenance selects merge validation with G-160 versus ordinary source pre-push checks; no caller override is accepted.
@@ -1333,6 +1337,7 @@ impl GitOperations {
         branch: &str,
         head: &str,
         proof: Option<MergePublicationProof<'_>>,
+        donor: Option<&Path>,
         timeout: Duration,
     ) -> TargetPushOutcome {
         let remote_ref = format!("origin/{branch}");
@@ -1344,9 +1349,10 @@ impl GitOperations {
         };
         // GH #1386: pre-push hooks read the working tree, not the refspec.
         // Validate a clean checkout of exactly the commit we will publish;
-        // unrelated supervisor files/dependencies must not affect the hook.
+        // unrelated supervisor files must not affect the hook. Only
+        // gitignored installed dependencies are borrowed (cas-8a0b).
         let started = Instant::now();
-        let checkout = match self.add_temp_worktree_bounded(&local_sha, Some(timeout)) {
+        let mut checkout = match self.add_temp_worktree_bounded(&local_sha, Some(timeout)) {
             Ok(checkout) => checkout,
             Err(error) => {
                 return TargetPushOutcome::NotPushed {
@@ -1373,6 +1379,10 @@ impl GitOperations {
                 ),
             };
         }
+        // cas-8a0b: hooks run installed tools (eslint, prettier, ruff) that
+        // Git never checks out. Borrow them after G-160 has read the pinned tree.
+        let donors: Vec<&Path> = donor.into_iter().chain([self.repo_root.as_path()]).collect();
+        checkout.link_ignored_dependencies(&donors, timeout.saturating_sub(started.elapsed()));
         let mut cmd = Command::new("git");
         // A relative filesystem remote is relative to the receiver's
         // checkout. Preserve that destination when moving the hook's cwd,

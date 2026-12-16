@@ -482,16 +482,145 @@ static TEMP_WORKTREE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 struct TempWorktree {
     repo_root: PathBuf,
     path: PathBuf,
+    /// Dependency directories borrowed from a donor checkout (cas-8a0b).
+    created_symlinks: Vec<PathBuf>,
+}
+
+/// Installed dependency directories a repository `pre-push` hook runs tools
+/// from (eslint, prettier, tsc, ruff). Git never checks them out (cas-8a0b).
+const DEPENDENCY_DIRS: [&str; 3] = ["node_modules", ".venv", "venv"];
+/// Directories never searched for workspace dependency directories.
+const DEPENDENCY_WALK_SKIP: [&str; 8] =
+    [".git", ".cas", "node_modules", "target", ".venv", "venv", "dist", "build"];
+/// Deepest directory searched: the root is 0 and `apps/backend` is 2.
+const DEPENDENCY_WALK_DEPTH: usize = 3;
+
+#[cfg(unix)]
+fn link_dependency_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn link_dependency_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
+}
+
+/// `donor/rel` when it is a real directory inside the canonical `donor`.
+/// Matching its own canonical form means no segment is a link, so nothing
+/// borrowed resolves into another checkout (cas-8a0b). Links inside the
+/// directory, such as pnpm's relative workspace links, are left as they are.
+fn installed_dependency_dir(donor: &Path, rel: &Path) -> Option<PathBuf> {
+    let source = donor.join(rel);
+    (source.is_dir() && source.canonicalize().ok()? == source).then_some(source)
 }
 
 impl TempWorktree {
     fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Borrow installed dependency directories so a repository pre-push hook
+    /// can run its tools against this exact tree (cas-8a0b). Only directories
+    /// absent here and gitignored here are linked, so tracked content still
+    /// comes solely from the pinned commit. Each family comes from the first
+    /// donor that has one of those directories, so pnpm's relative workspace
+    /// links resolve in one store. Best-effort: a failed probe links nothing,
+    /// and the hook reports its own missing tools.
+    fn link_ignored_dependencies(&mut self, donors: &[&Path], timeout: std::time::Duration) {
+        let donors: Vec<PathBuf> =
+            donors.iter().filter_map(|donor| donor.canonicalize().ok()).collect();
+        let mut frontier = vec![PathBuf::new()];
+        let mut containers = frontier.clone();
+        for _ in 0..DEPENDENCY_WALK_DEPTH {
+            let mut next = Vec::new();
+            for dir in &frontier {
+                let Ok(entries) = std::fs::read_dir(self.path.join(dir)) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                        && !name.to_str().is_some_and(|name| DEPENDENCY_WALK_SKIP.contains(&name))
+                    {
+                        next.push(dir.join(name));
+                    }
+                }
+            }
+            containers.extend(next.iter().cloned());
+            frontier = next;
+        }
+        let candidates: Vec<PathBuf> = DEPENDENCY_DIRS
+            .into_iter()
+            .flat_map(|name| containers.iter().map(move |dir| dir.join(name)))
+            .filter(|rel| {
+                self.path.join(rel).symlink_metadata().is_err()
+                    && donors.iter().any(|donor| installed_dependency_dir(donor, rel).is_some())
+            })
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+
+        // One batched probe, NUL-separated both ways so any name round-trips
+        // unquoted. The trailing slash lets directory-only patterns
+        // (`node_modules/`) match a directory that is not present here yet.
+        let Ok((reader, mut writer)) = std::io::pipe() else {
+            return;
+        };
+        let mut input = Vec::new();
+        for rel in &candidates {
+            input.extend_from_slice(rel.as_os_str().as_encoded_bytes());
+            input.extend_from_slice(b"/\0");
+        }
+        // Feed from a thread so a long list cannot fill the pipe before git
+        // reads it. Once git exits or is killed the write fails and it ends.
+        std::thread::spawn(move || std::io::Write::write_all(&mut writer, &input));
+        let mut probe = Command::new("git");
+        probe.args(["check-ignore", "--stdin", "-z"]).stdin(reader).current_dir(&self.path);
+        let Ok(output) = GitOperations::run_command_bounded(probe, timeout) else {
+            return;
+        };
+        if !output.status.success() {
+            return;
+        }
+        let ignored: std::collections::HashSet<&[u8]> = output
+            .stdout
+            .split(|byte| *byte == 0)
+            .map(|path| path.strip_suffix(b"/").unwrap_or(path))
+            .collect();
+        for name in DEPENDENCY_DIRS {
+            let family: Vec<&PathBuf> = candidates
+                .iter()
+                .filter(|rel| {
+                    rel.file_name() == Some(std::ffi::OsStr::new(name))
+                        && ignored.contains(rel.as_os_str().as_encoded_bytes())
+                })
+                .collect();
+            let Some(donor) = donors.iter().find(|donor| {
+                family.iter().any(|rel| installed_dependency_dir(donor, rel).is_some())
+            }) else {
+                continue;
+            };
+            for rel in family {
+                let Some(source) = installed_dependency_dir(donor, rel) else {
+                    continue;
+                };
+                let link = self.path.join(rel);
+                if link_dependency_dir(&source, &link).is_ok() {
+                    self.created_symlinks.push(link);
+                }
+            }
+        }
+    }
 }
 
 impl Drop for TempWorktree {
     fn drop(&mut self) {
+        // Unlink borrowed dependency directories first, so no removal path
+        // below can reach into a donor checkout (cas-8a0b).
+        for link in &self.created_symlinks {
+            let _ = std::fs::remove_file(link).or_else(|_| std::fs::remove_dir(link));
+        }
         let removed = Command::new("git")
             .args([
                 "worktree",
@@ -1959,6 +2088,7 @@ impl GitOperations {
         let guard = TempWorktree {
             repo_root: self.repo_root.clone(),
             path: path.clone(),
+            created_symlinks: Vec::new(),
         };
         let mut command = Command::new("git");
         command

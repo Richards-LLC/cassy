@@ -634,7 +634,7 @@ checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
 
 [[package]]
 name = "cas"
-version = "4.98.1"
+version = "5.0.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -651,9 +651,12 @@ dependencies = [
  "cas-factory",
  "cas-factory-ops",
  "cas-factory-protocol",
+ "cas-factory-runtime",
+ "cas-hooks",
+ "cas-hub",
  "cas-mcp",
+ "cas-mcp-server",
  "cas-mux",
- "cas-operator-crypto",
  "cas-project",
  "cas-pty",
  "cas-recording",
@@ -684,7 +687,6 @@ dependencies = [
  "grep-searcher",
  "hashlink 0.10.0",
  "hex",
- "hmac 0.12.1",
  "hostname",
  "ignore",
  "inquire",
@@ -818,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "cas-core"
-version = "4.98.1"
+version = "5.0.0"
 dependencies = [
  "cas-store",
  "cas-types",
@@ -843,6 +845,7 @@ dependencies = [
  "cas-core",
  "cas-factory",
  "cas-factory-ops",
+ "cas-factory-protocol",
  "cas-mcp",
  "cas-mux",
  "cas-project",
@@ -863,6 +866,7 @@ dependencies = [
  "regex",
  "rmcp",
  "rusqlite",
+ "schemars",
  "sentry",
  "serde",
  "serde_json",
@@ -998,8 +1002,165 @@ dependencies = [
 ]
 
 [[package]]
+name = "cas-factory-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "cas-core",
+ "cas-delivery",
+ "cas-diffs",
+ "cas-factory",
+ "cas-factory-ops",
+ "cas-factory-protocol",
+ "cas-mcp",
+ "cas-mux",
+ "cas-project",
+ "cas-pty",
+ "cas-recording",
+ "cas-runtime",
+ "cas-store",
+ "cas-tui-test",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "code-mode-mcp",
+ "crossterm 0.29.0",
+ "dirs",
+ "filetime",
+ "flate2",
+ "fs2",
+ "futures-util",
+ "ghostty_vt",
+ "hex",
+ "libc",
+ "nix 0.29.0",
+ "notify-rust",
+ "pulldown-cmark",
+ "rand 0.9.2",
+ "ratatui",
+ "regex",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tiny_http",
+ "tokio",
+ "tokio-tungstenite 0.24.0",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "uuid",
+ "walkdir",
+ "wiremock",
+ "zip",
+]
+
+[[package]]
+name = "cas-hooks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-claude",
+ "cas-cloud",
+ "cas-code",
+ "cas-core",
+ "cas-delivery",
+ "cas-factory-ops",
+ "cas-mux",
+ "cas-project",
+ "cas-pty",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "code-mode-mcp",
+ "dirs",
+ "fs2",
+ "glob",
+ "hostname",
+ "rand 0.9.2",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "similar",
+ "tempfile",
+ "tiny_http",
+ "tokio",
+ "toml",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-python",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "cas-hub"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "cas-cloud",
+ "cas-delivery",
+ "cas-factory",
+ "cas-factory-ops",
+ "cas-mux",
+ "cas-operator-crypto",
+ "cas-project",
+ "cas-pty",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "dirs",
+ "fs2",
+ "futures-util",
+ "hex",
+ "hmac 0.12.1",
+ "hostname",
+ "libc",
+ "nix 0.29.0",
+ "notify",
+ "p256 0.13.2",
+ "qrcode",
+ "rand 0.9.2",
+ "rayon",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shell-words",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite 0.24.0",
+ "toml",
+ "tracing",
+ "ureq",
+ "url",
+ "urlencoding",
+ "uuid",
+]
+
+[[package]]
 name = "cas-mcp"
-version = "4.98.1"
+version = "5.0.0"
 dependencies = [
  "cas-core",
  "cas-store",
@@ -1010,6 +1171,69 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "cas-mcp-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "cas-cloud",
+ "cas-code",
+ "cas-core",
+ "cas-delivery",
+ "cas-factory",
+ "cas-factory-ops",
+ "cas-mcp",
+ "cas-mux",
+ "cas-project",
+ "cas-pty",
+ "cas-runtime",
+ "cas-search",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "code-mode-mcp",
+ "dirs",
+ "filetime",
+ "flate2",
+ "fs2",
+ "futures",
+ "glob",
+ "hex",
+ "hostname",
+ "libc",
+ "pulldown-cmark",
+ "rand 0.9.2",
+ "regex",
+ "rmcp",
+ "rusqlite",
+ "schemars",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "shell-words",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tiny_http",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "ureq",
+ "url",
+ "urlencoding",
+ "uuid",
+ "walkdir",
+ "wiremock",
+ "zip",
 ]
 
 [[package]]
@@ -1186,7 +1410,7 @@ dependencies = [
 
 [[package]]
 name = "cas-search"
-version = "4.98.1"
+version = "5.0.0"
 dependencies = [
  "anyhow",
  "cas-code",
@@ -1208,7 +1432,7 @@ dependencies = [
 
 [[package]]
 name = "cas-store"
-version = "4.98.1"
+version = "5.0.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1249,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "cas-types"
-version = "4.98.1"
+version = "5.0.0"
 dependencies = [
  "chrono",
  "glob",

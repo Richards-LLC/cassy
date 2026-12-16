@@ -1,3 +1,3 @@
 # Spec reviewer
 
-Owner: `cas-cli/src/mcp/tools/core/workflow/shadow_review/mod.rs`.
+Owner: `crates/cas-mcp-server/src/tools/core/workflow/shadow_review/mod.rs`.

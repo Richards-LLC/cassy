@@ -1,25 +1,106 @@
-//! Bind the MCP entry points to application operations.
+//! Bind the MCP server to the application: the host its hook, fleet and
+//! factory-daemon calls reach, and the server's own process hooks.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-use super::server::{ServerHooks, parent_watchdog::ParentState};
-use super::tools::core::task::lifecycle::close_ops::gate_preflight::ReturnedDeliveryHistory;
+use cas_core::hooks::{HookInput, HookOutput};
+use cas_mcp_server::host::{HostFuture, McpAppHost};
+use cas_types::{DeliveryMode, Scope, Task};
+
+use cas_mcp_server::server::{ServerHooks, parent_watchdog::ParentState};
+use super::tools::core::workflow::premerge_verification::DispatchTiming;
+#[cfg(unix)]
+use super::tools::core::workflow::premerge_verification::LaunchError;
 use super::tools::service::factory_remind::{ReminderHooks, WorkflowSelection};
 #[cfg(feature = "mcp-proxy")]
 use crate::cli::integrate::violet::load_machine_credentials_into_process_env_except;
-use crate::ops::fleet::{self, FocusEpic};
-// Commander and MCP pass the same context to the worker lifecycle handlers.
-pub(super) use crate::ops::fleet::{FleetContext, OperationError};
-use crate::ui::factory::{daemon::runtime::ci_watch, orphan_gc};
+use crate::error::MemError;
+use crate::ops::fleet::{self, FocusEpic, OperationError};
+use crate::ui::factory::daemon::runtime::lifecycle::{
+    DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD,
+};
+use crate::ui::factory::{SessionManager, daemon::runtime::ci_watch, orphan_gc, process_groups};
+use crate::worktree::GitOperations;
+use crate::worktree::git::PorcelainEntry;
 
-pub(super) struct McpHost;
+struct Host;
 
-impl McpHost {
-    pub(super) fn focus_epic(
+static HOST: Host = Host;
+
+/// Install this application's MCP host. Safe to call more than once.
+pub fn ensure_mcp_host_installed() {
+    cas_mcp_server::host::install(&HOST);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod load_time_install {
+    #[used]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+    static INIT: extern "C" fn() = install;
+
+    extern "C" fn install() {
+        super::ensure_mcp_host_installed();
+    }
+}
+
+impl McpAppHost for Host {
+    fn build_context(
+        &self,
+        input: &HookInput,
+        limit: usize,
+        cas_root: &Path,
+    ) -> Result<String, MemError> {
+        crate::hooks::build_context(input, limit, cas_root)
+    }
+
+    fn build_context_with_scope(
+        &self,
+        input: &HookInput,
+        limit: usize,
+        cas_root: &Path,
+        token_budget: Option<usize>,
+        memory_scope: Option<Scope>,
+    ) -> Result<String, MemError> {
+        crate::hooks::build_context_with_scope(input, limit, cas_root, token_budget, memory_scope)
+    }
+
+    fn handle_session_start(
+        &self,
+        input: &HookInput,
+        cas_root: Option<&Path>,
+    ) -> Result<HookOutput, MemError> {
+        crate::hooks::handle_session_start(input, cas_root)
+    }
+
+    fn handle_session_end(
+        &self,
+        input: &HookInput,
+        cas_root: Option<&Path>,
+    ) -> Result<HookOutput, MemError> {
+        crate::hooks::handle_session_end(input, cas_root)
+    }
+
+    fn turn_fallback_context(&self, root: &Path, input: &HookInput) -> Option<String> {
+        crate::hooks::turn_context::fallback_context(root, input)
+    }
+
+    fn claim_session_item(&self, cas_root: &Path, session: &str, id: &str) -> bool {
+        crate::hooks::operation_lessons::claim_session_item(cas_root, session, id)
+    }
+
+    fn wip_candidates(&self, cas_root: &Path) -> Option<(PathBuf, Vec<PorcelainEntry>)> {
+        crate::hooks::handlers::session_hygiene::wip_candidates(cas_root)
+            .map(|summary| (summary.worktree, summary.entries))
+    }
+
+    fn focus_epic(
+        &self,
         root: &Path,
         session: &str,
         epic_id: Option<&str>,
-        delivery_mode: Option<cas_types::DeliveryMode>,
+        delivery_mode: Option<DeliveryMode>,
     ) -> Result<String, OperationError> {
         let request = match epic_id {
             Some(epic_id) => FocusEpic::Pin {
@@ -31,30 +112,97 @@ impl McpHost {
         fleet::focus_epic(root, session, request)
     }
 
-    pub(super) fn auto_focus_target(root: &Path, actor: &str, target: &str) -> String {
+    fn auto_focus_target(&self, root: &Path, actor: &str, target: &str) -> String {
         fleet::auto_focus_target(root, actor, target)
     }
 
-    pub(super) fn epic_branch_readiness(root: &Path, epic: &cas_types::Task) -> Option<String> {
+    fn epic_branch_readiness(&self, root: &Path, epic: &Task) -> Option<String> {
         fleet::epic_branch_readiness(root, epic)
     }
-}
 
-impl ReturnedDeliveryHistory for McpHost {
-    fn returned_delivery_tips(
-        &self,
-        git: &crate::worktree::GitOperations,
-        task: &cas_types::Task,
-        tip: &str,
-    ) -> Vec<String> {
+    fn returned_delivery_tips(&self, git: &GitOperations, task: &Task, tip: &str) -> Vec<String> {
         crate::cli::hook::returned_delivery_tips(git, task, tip)
     }
+
+    fn reminder_hooks(&self) -> &'static ReminderHooks {
+        &REMINDER_HOOKS
+    }
+
+    fn dispatch_timing(&self) -> DispatchTiming {
+        DispatchTiming {
+            ceiling: DISPATCH_CEILING,
+            extension: DISPATCH_EXTENSION,
+            extension_lead: DISPATCH_EXTENSION_LEAD,
+        }
+    }
+
+    #[cfg(unix)]
+    fn request_verifier(&self, session: &str, dispatch: &str) -> Result<(), LaunchError> {
+        super::tools::core::workflow_bindings::request_verifier(session, dispatch)
+    }
+
+    fn reap_worker_groups<'a>(
+        &'a self,
+        cas_root: &'a Path,
+        worker_name: &'a str,
+        owner_session: Option<&'a str>,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(reap_worker_groups(cas_root, worker_name, owner_session))
+    }
+
+    fn load_knowledge_symbols(
+        &self,
+        cas_root: &Path,
+    ) -> (Vec<crate::knowledge::sources::SymbolLite>, bool) {
+        let crate::cli::SymbolLoad { symbols, truncated } =
+            crate::cli::knowledge_symbols_with_limit(cas_root, crate::cli::KNOWLEDGE_MAX_SYMBOLS);
+        (symbols, truncated)
+    }
+
+    fn confirm_secret_use(
+        &self,
+        cas_dir: &Path,
+        factory_session: &str,
+        answered: i64,
+    ) -> anyhow::Result<Vec<String>> {
+        crate::hub::secret_auto_delete::confirm_use(cas_dir, factory_session, answered)
+    }
 }
 
-impl super::CasCore {
-    pub(crate) fn close_requirements(&self, task: &cas_types::Task) -> String {
-        self.close_requirements_with_history(task, &McpHost)
+/// Reap the worker's tracked process groups that belong to this lane.
+async fn reap_worker_groups(
+    cas_root: &Path,
+    worker_name: &str,
+    owner_session: Option<&str>,
+) -> Result<(), String> {
+    let running_sessions: HashSet<String> = SessionManager::new()
+        .list_sessions()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|session| session.is_running)
+        .map(|session| session.name)
+        .collect();
+
+    for record in process_groups::list(cas_root).unwrap_or_default() {
+        if record.worker_name != worker_name {
+            continue;
+        }
+        let belongs_to_lane = owner_session
+            .is_some_and(|session| record.factory_session == session)
+            || (owner_session.is_none() && !running_sessions.contains(&record.factory_session));
+        if !belongs_to_lane {
+            continue;
+        }
+        process_groups::reap(cas_root, &record)
+            .await
+            .map_err(|error| {
+                format!(
+                    "worker process group {} could not be reaped before worktree removal: {error}",
+                    record.pgid
+                )
+            })?;
     }
+    Ok(())
 }
 
 pub(super) const SERVER_HOOKS: ServerHooks = ServerHooks {
@@ -69,7 +217,7 @@ pub(super) const SERVER_HOOKS: ServerHooks = ServerHooks {
     load_proxy_credentials: load_machine_credentials_into_process_env_except,
 };
 
-pub(super) const REMINDER_HOOKS: ReminderHooks = ReminderHooks {
+static REMINDER_HOOKS: ReminderHooks = ReminderHooks {
     filter_string: ci_watch::external_filter_string,
     normalize_target: ci_watch::normalize_external_target_branch,
     valid_ci_filter: |filter| ci_watch::parse_ci_completed(filter).is_ok(),
@@ -94,7 +242,7 @@ fn resolve_workflow(
 }
 
 #[cfg(test)]
-pub(super) mod task_tests {
+pub(crate) mod task_tests {
     use super::{Path, ci_watch, fleet};
     use crate::ui::factory::{
         MessageAttribution, OperatorReplyPayload,
@@ -105,22 +253,22 @@ pub(super) mod task_tests {
     use chrono::{DateTime, Utc};
     use serde_json::Value;
 
-    pub(in crate::mcp) fn check_qa_ledger(
+    pub(crate) fn check_qa_ledger(
         path: &Path,
         task: &cas_types::Task,
     ) -> crate::qa_ledger::Report {
         crate::cli::qa_ledger::check(path, Some(task))
     }
 
-    pub(in crate::mcp) fn quality_reports(root: &Path, published: usize) -> anyhow::Result<Value> {
+    pub(crate) fn quality_reports(root: &Path, published: usize) -> anyhow::Result<Value> {
         crate::cli::ledger::quality_reports(root, published)
     }
 
-    pub(in crate::mcp) fn sweep_progress(root: &Path, session: &str, at: DateTime<Utc>) {
+    pub(crate) fn sweep_progress(root: &Path, session: &str, at: DateTime<Utc>) {
         progress_watchdog::sweep(root, session, at);
     }
 
-    pub(in crate::mcp) fn poll_ci_failure_count(
+    pub(crate) fn poll_ci_failure_count(
         root: &Path,
         repo: &Path,
         session: &str,
@@ -141,18 +289,18 @@ pub(super) mod task_tests {
         .len()
     }
 
-    pub(in crate::mcp) fn wake_green_unmerged(root: &Path, session: &str, run: Value) {
+    pub(crate) fn wake_green_unmerged(root: &Path, session: &str, run: Value) {
         let run: ci_watch::CiRun = serde_json::from_value(run).unwrap();
         crate::factory_delivery_wake::wake_green_unmerged(root, session, &[run]).unwrap();
     }
 
-    pub(in crate::mcp) fn commander_reply_options(payload: &str) -> Vec<String> {
+    pub(crate) fn commander_reply_options(payload: &str) -> Vec<String> {
         serde_json::from_str::<OperatorReplyPayload>(payload)
             .unwrap()
             .options
     }
 
-    pub(in crate::mcp) fn send_qa_walk_reply(
+    pub(crate) fn send_qa_walk_reply(
         root: &Path,
         session: &str,
         reply_to: i64,
@@ -169,7 +317,7 @@ pub(super) mod task_tests {
         enqueue_operator_reply(root, session, "supervisor", choice, reply_to, &attribution).unwrap();
     }
 
-    pub(in crate::mcp) fn enqueue_operator_reply(
+    pub(crate) fn enqueue_operator_reply(
         root: &Path,
         session: &str,
         target: &str,
@@ -189,20 +337,20 @@ pub(super) mod task_tests {
         )
     }
 
-    pub(in crate::mcp) struct ProbedReminder {
+    pub(crate) struct ProbedReminder {
         wake: external_wake::ExternalWake,
     }
 
     impl ProbedReminder {
-        pub(in crate::mcp) fn compared_sha(&self) -> &str {
+        pub(crate) fn compared_sha(&self) -> &str {
             &self.wake.observation.compared_sha
         }
 
-        pub(in crate::mcp) fn landed_sha(&self) -> Option<&str> {
+        pub(crate) fn landed_sha(&self) -> Option<&str> {
             self.wake.observation.landed_sha.as_deref()
         }
 
-        pub(in crate::mcp) fn fire(
+        pub(crate) fn fire(
             &self,
             root: &Path,
             session: &str,
@@ -232,7 +380,7 @@ pub(super) mod task_tests {
         }
     }
 
-    pub(in crate::mcp) fn probe_external_reminder(
+    pub(crate) fn probe_external_reminder(
         repo: &Path,
         watch: &cas_store::Reminder,
     ) -> Vec<ProbedReminder> {
@@ -256,7 +404,7 @@ pub(super) mod task_tests {
     }
 
     #[cfg(unix)]
-    pub(in crate::mcp) trait WorkerShutdown {
+    pub(crate) trait WorkerShutdown {
         fn adopt_worker_pane_for_test(&mut self, pane: cas_mux::Pane);
         async fn shutdown_worker(&mut self, name: &str, force: bool)
         -> anyhow::Result<Vec<String>>;
@@ -283,7 +431,7 @@ pub(super) mod task_tests {
     }
 
     #[cfg(unix)]
-    pub(in crate::mcp) fn close_worker(root: std::path::PathBuf) -> impl WorkerShutdown {
+    pub(crate) fn close_worker(root: std::path::PathBuf) -> impl WorkerShutdown {
         crate::ui::factory::FactoryApp::for_test_at(root)
     }
 }

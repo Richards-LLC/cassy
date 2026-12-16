@@ -81,8 +81,16 @@ web = { package = "cas-hub", path = "../cas-hub" }
 
 [dev-dependencies]
 exe = { package = "cas", path = "../../cas-cli" }
+hooks = { package = "cas-hooks", path = "../cas-hooks" }
 """)
-        for package in ("cas-mcp-server", "cas-hub", "cas-types", "cas-workflow"):
+        self.write("cas-cli/Cargo.toml", """\
+[package]
+name = "cas"
+
+[dependencies]
+cas-hooks = { path = "../crates/cas-hooks" }
+""")
+        for package in ("cas-mcp-server", "cas-hub", "cas-hooks", "cas-types", "cas-workflow"):
             self.write(f"crates/{package}/Cargo.toml", f'[package]\nname = "{package}"\n')
         self.write("foundation/runtime/Cargo.toml", """\
 [package]
@@ -96,11 +104,13 @@ business = { package = "cas-workflow", path = "../../crates/cas-workflow" }
             f"{transport} -> cas-mcp-server",
             f"{transport} -> cas-hub",
             f"{transport} -> cas ",
+            f"{transport} -> cas-hooks",
             "foundation/runtime/Cargo.toml: [dependency-direction] cas-runtime -> cas-workflow",
         ])
         self.assertIn("target.'cfg(unix)'.dependencies, dependency 'server_api'", diagnostics)
         self.assertIn("target.'cfg(windows)'.build-dependencies, dependency 'web'", diagnostics)
         self.assertIn("dev-dependencies, dependency 'exe'", diagnostics)
+        self.assertIn("Only cas may depend on cas-hooks", diagnostics)
 
     def test_rejects_oversized_new_files_and_growth_of_grandfathered_files(self):
         legacy = "cas-cli/src/cli/legacy.rs"

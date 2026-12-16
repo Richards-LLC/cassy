@@ -1,6 +1,6 @@
 [package]
 name = "cas-mcp"
-version = "4.98.1"
+version = "5.0.0"
 edition = "2024"
 rust-version = "1.88"
 description = "MCP server for CAS"

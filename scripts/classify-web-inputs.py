@@ -33,12 +33,12 @@ WEB_INPUTS = (
     'hub-web/',
     # Web tests inspect the embedded asset list, preview imports the real hub
     # CSP, and browser crypto tests load the Rust interoperability fixtures.
-    'cas-cli/src/hub/server.rs',
-    'cas-cli/src/hub/visual_page_csp.txt',
+    'crates/cas-hub/src/server.rs',
+    'crates/cas-hub/src/visual_page_csp.txt',
     'crates/cas-operator-crypto/tests/fixtures/',
     # The scene wrapper the journey hub double serves (e2e/journeys/hub-double-runtime.ts).
-    'cas-cli/src/hub/scene_wrapper.html',
-    'cas-cli/src/hub/scene_wrapper.js',
+    'crates/cas-hub/src/scene_wrapper.html',
+    'crates/cas-hub/src/scene_wrapper.js',
     # Where hub-web/scripts/firework-strips.mjs draws the firework design strips.
     'docs/design/commander/2026-12-07-firework-shows/',
     # The user-journey catalog the Commander journeys implement.

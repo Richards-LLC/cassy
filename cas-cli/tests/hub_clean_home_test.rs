@@ -275,7 +275,7 @@ fn stopped_tailscale_diagnostic_names_cli_and_socket() {
     record.tailscale_cli = Some(tailscale.display().to_string());
     record.transport_warning = Some("tailscale is not logged in or has no MagicDNS name".into());
     paths.write_process_record(&record).unwrap();
-    let mut receipt: Value = serde_json::from_str(include_str!("../src/hub/fixtures/tailscale-serve-v2.60.0.json")).unwrap();
+    let mut receipt: Value = serde_json::from_str(include_str!("../../crates/cas-hub/src/fixtures/tailscale-serve-v2.60.0.json")).unwrap();
     receipt["socket"] = Value::String(socket.display().to_string());
     fs::write(paths.root().join("tailscale-serve.json"), serde_json::to_vec(&receipt).unwrap()).unwrap();
     for explicit in [None, Some(home.path().join("override.socket")), Some(home.path().join("missing.socket"))] {

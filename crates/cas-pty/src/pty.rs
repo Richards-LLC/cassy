@@ -796,7 +796,7 @@ pub struct TeamsSpawnConfig {
     /// phantom `team-lead` mailbox because Claude Code's harness misreads
     /// `agentType="team-lead"` as the lead's display name (upstream bug);
     /// shipping the allowlist eliminates the trigger even while that misread
-    /// remains unfixed. See `cas-cli/src/ui/factory/daemon/runtime/teams.rs`
+    /// remains unfixed. See `crates/cas-factory-runtime/src/factory/daemon/runtime/teams.rs`
     /// (`supervisor_settings_contents` / `worker_settings_contents`) for the
     /// shape of each file.
     pub settings_path: Option<String>,

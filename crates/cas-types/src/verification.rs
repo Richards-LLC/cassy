@@ -938,11 +938,13 @@ pub struct FindingTriage {
 }
 
 impl FindingTriage {
+    /// A reproduced finding on an undeclared journey cannot claim main reach;
+    /// it stays secondary (docs/qa/triage.md).
     pub fn normalize(&mut self, declared_main: bool) {
-        if !self.repro.as_deref().is_some_and(|s| !s.trim().is_empty())
-            || (self.reach == FindingReach::Main && !declared_main)
-        {
+        if !self.repro.as_deref().is_some_and(|s| !s.trim().is_empty()) {
             self.reach = FindingReach::Theoretical;
+        } else if self.reach == FindingReach::Main && !declared_main {
+            self.reach = FindingReach::Secondary;
         }
     }
 
@@ -1297,8 +1299,9 @@ impl Verification {
         self.status == VerificationStatus::Rejected
     }
 
+    /// Only an unrated finding on a non-approved legacy row keeps its raw severity.
     pub fn is_blocking_issue(&self, issue: &VerificationIssue) -> bool {
-        if self.is_approved() {
+        if self.is_approved() || issue.impact.is_some() {
             review_issue_blocks_today(issue)
         } else {
             issue.is_blocking()
@@ -1453,6 +1456,8 @@ mod tests {
                 "severity":severity, "reach":"main", "journey":"save", "repro":"runtime failure",
             })).unwrap();
             assert_eq!(triage.priority(true).0, main, "{severity}: main");
+            // cas-91713: reproduced main reach on an undeclared journey is secondary.
+            assert_eq!(triage.priority(false).0, secondary, "{severity}: undeclared main");
             triage.reach = FindingReach::Secondary;
             assert_eq!(triage.priority(true).0, secondary, "{severity}: secondary");
             triage.repro = None;
@@ -1502,7 +1507,29 @@ mod tests {
 
     #[test]
     fn test_verification_rejected() {
+        // cas-91713: a reproduced finding on an undeclared journey still blocks;
+        // a rated code-read without a repro is only a warning on a rejected row.
+        let mut reproduced = VerificationIssue::blocking(
+            "src/billing.rs".to_string(), None, "correctness".to_string(), String::new(),
+            "Webhook replay credits twice".to_string(), None,
+        );
+        reproduced.impact = Some(ReviewImpact::Correctness);
+        reproduced.triage = FindingTriage {
+            reach: FindingReach::Main,
+            journey: Some("stripe-replay".into()),
+            repro: Some("replay evt_1 twice; the ledger credits twice".into()),
+            ..FindingTriage::default()
+        };
+        reproduced.triage.normalize(false);
+        assert_eq!(reproduced.triage.reach, FindingReach::Secondary);
+        let mut code_read = reproduced.clone();
+        code_read.triage.repro = Some(" ".into());
+        code_read.triage.normalize(false);
+        assert_eq!(code_read.triage.reach, FindingReach::Theoretical);
+
         let issues = vec![
+            reproduced,
+            code_read,
             VerificationIssue::blocking(
                 "src/main.rs".to_string(),
                 Some(42),
@@ -1518,7 +1545,7 @@ mod tests {
             ),
         ];
 
-        let v = Verification::rejected(
+        let mut v = Verification::rejected(
             "ver-a1b2".to_string(),
             "cas-1234".to_string(),
             "Found incomplete work".to_string(),
@@ -1526,8 +1553,19 @@ mod tests {
         );
 
         assert!(v.is_rejected());
-        assert_eq!(v.blocking_count(), 1);
-        assert_eq!(v.warning_count(), 1);
+        assert_eq!(v.blocking_count(), 2);
+        assert_eq!(v.warning_count(), 2);
+
+        // cas-a791: rejected rows like ver-a09b544c5a16 were stored with
+        // theoretical correctness findings still `blocking`.
+        let rated = |reach| VerificationIssue {
+            impact: Some(ReviewImpact::Correctness),
+            triage: FindingTriage { reach, repro: Some("cargo test view".into()), ..Default::default() },
+            ..VerificationIssue::new("src/view.rs".into(), "correctness".into(), "p".into())
+        };
+        v.issues.extend([FindingReach::Secondary, FindingReach::Theoretical, FindingReach::Theoretical].map(rated));
+        let blocking: Vec<_> = v.issues.iter().map(|issue| v.is_blocking_issue(issue)).collect();
+        assert_eq!(blocking, [true, false, true, false, true, false, false]);
     }
 
     #[test]

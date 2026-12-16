@@ -2495,7 +2495,7 @@ async fn test_task_verifier_capability_is_child_bound_and_replay_safe() {
         Some(issued.capability.id.as_str())
     );
     assert_eq!(row.summary, "[REDACTED_SECRET]");
-    assert_eq!(row.issues[0].triage.reach, cas::types::FindingReach::Theoretical);
+    assert_eq!(row.issues[0].triage.reach, cas::types::FindingReach::Secondary);
     assert_eq!(row.issues[0].triage.repro.as_deref(), Some("[REDACTED_SECRET]"));
     assert_eq!(row.issues[0].file, "[REDACTED_PATH]");
     assert_eq!(row.issues[0].code, "[REDACTED_SECRET]");
@@ -8280,7 +8280,7 @@ async fn test_close_supervisor_no_bypass_when_assignee_alive() {
 // These tests lock in the post-cas-4acd contract between the three layers
 // involved in verifier dispatch:
 //
-//   1. `authorize_agent_action` (cas-cli/src/mcp/server/mod.rs) — the narrowed
+//   1. `authorize_agent_action` (crates/cas-mcp-server/src/server/mod.rs) — the narrowed
 //      factory-worker exemption. All mutations EXCEPT `task.close` remain
 //      exempt for workers; `task.close` falls through to
 //      `check_pending_verification`. This preserves the bba6fbf fix for the

@@ -63,7 +63,7 @@ fn h1_origin_01_pre_auth_exposes_health_only_and_rejects_mutations() {
     let json = serde_json::to_value(health).unwrap();
     assert_eq!(json["schema_version"], 1);
     assert_eq!(json["ready"], true);
-    assert_eq!(json["build"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(json["build"], cas_types::CAS_VERSION);
     assert_eq!(json.as_object().unwrap().len(), 3);
 }
 
@@ -124,7 +124,7 @@ async fn h1_http_surface_is_real_and_origin_authorized() {
         serde_json::from_slice(&to_bytes(health.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(
         health,
-        serde_json::json!({"schema_version": 1, "ready": true, "build": env!("CARGO_PKG_VERSION")})
+        serde_json::json!({"schema_version": 1, "ready": true, "build": cas_types::CAS_VERSION})
     );
 
     let favicon = app
@@ -762,7 +762,7 @@ fn h1_runtime_state_is_single_instance_and_round_trips() {
         pgid: None,
         bind: "127.0.0.1".into(),
         port: 4173,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: cas_types::CAS_VERSION.into(),
         started_at: "2026-08-09T00:00:00Z".into(),
         cgroup: None,
         launched_by: None,

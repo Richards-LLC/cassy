@@ -457,10 +457,12 @@ fn files(directory: &Path, output: &mut Vec<PathBuf>) {
         let p = entry.path();
         let name = p.file_name().unwrap().to_string_lossy();
         if p.is_dir() {
+            // `<module>_app_tests` trees hold crate tests relocated into the
+            // application under `#[cfg(test)]`, like `tests.rs` files.
             if !matches!(
                 name.as_ref(),
                 "target" | "node_modules" | "tests" | "fixtures" | ".git"
-            ) {
+            ) && !name.ends_with("_app_tests") {
                 files(&p, output);
             }
         } else if !name.ends_with("_tests.rs") && name != "tests.rs"
@@ -888,7 +890,7 @@ const AUDIT_INPUTS: &[&str] = &[
 fn scanned(path: &str) -> bool {
     let (directories, name) = path.rsplit_once('/').unwrap_or(("", path));
     ["cas-cli/src/", "crates/", "scripts/"].iter().any(|root| path.starts_with(root))
-        && !directories.split('/').any(|d| matches!(d, "target" | "node_modules" | "tests" | "fixtures" | ".git"))
+        && !directories.split('/').any(|d| matches!(d, "target" | "node_modules" | "tests" | "fixtures" | ".git") || d.ends_with("_app_tests"))
         && !name.ends_with("_tests.rs") && name != "tests.rs"
         && name.rsplit_once('.').is_some_and(|(_, extension)| matches!(extension, "rs" | "sh" | "py" | "registry"))
 }

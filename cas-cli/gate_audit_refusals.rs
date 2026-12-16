@@ -8,15 +8,34 @@ use syn::{spanned::Spanned, visit::{self, Visit}};
 // Existing G/H/C declaration files extend the scope (passed by the caller).
 const POLICY_ROOTS: &[&str] = &[
     "cas-cli/src/cli/factory", "cas-cli/src/cli/gates_cmd.rs",
-    "cas-cli/src/gates/", "cas-cli/src/hooks/",
-    "cas-cli/src/mcp/tools/core/task/lifecycle/",
-    "cas-cli/src/mcp/tools/core/workflow/",
-    "cas-cli/src/mcp/tools/core/verification", "cas-cli/src/mcp/tools/core/qa_pass",
+    "cas-cli/src/gates/", "crates/cas-hooks/src/",
+    "crates/cas-mcp-server/src/tools/core/task/lifecycle/",
+    "crates/cas-mcp-server/src/tools/core/workflow/",
+    "crates/cas-mcp-server/src/tools/core/verification", "crates/cas-mcp-server/src/tools/core/qa_pass",
     "cas-cli/src/factory", "cas-cli/src/verification", "cas-cli/src/qa_",
     "cas-cli/src/release", "cas-cli/src/cli/release", "cas-cli/src/ui/factory/",
     "crates/cas-factory/src/", "crates/cas-factory-ops/src/gates/",
+    "crates/cas-factory-runtime/src/factory/",
     "crates/cas-factory-ops/src/factory", "crates/cas-factory-ops/src/qa_",
 ];
+
+// A crate extraction moves refusals without changing them, so their sites keep
+// the identity the landed baseline recorded: the old path, and `crate::` paths
+// into the moved tree spelled through the old module.
+const EXTRACTED: &[(&str, &str, &str, &[&str])] = &[
+    ("crates/cas-mcp-server/src/", "cas-cli/src/mcp/", "mcp", &["daemon", "server", "socket", "tools"]),
+];
+
+fn site_identity(path: &str, function: &str, kind: &str, key: &str) -> String {
+    for (moved, legacy, module, roots) in EXTRACTED {
+        let Some(rest) = path.strip_prefix(moved) else { continue };
+        let rest = if rest == "lib.rs" { "mod.rs" } else { rest };
+        let key = roots.iter().fold(key.to_owned(), |key, root|
+            key.replace(&format!("crate :: {root} ::"), &format!("crate :: {module} :: {root} ::")));
+        return format!("{legacy}{rest}#{function}#{kind}#{key}");
+    }
+    format!("{path}#{function}#{kind}#{key}")
+}
 
 pub(super) fn policy_module(path: &str, declared: &BTreeSet<String>) -> bool {
     declared.contains(path) || POLICY_ROOTS.iter().any(|root| path.starts_with(root))
@@ -258,7 +277,7 @@ impl<'a> Flow<'a> {
     fn record(&mut self, span: proc_macro2::Span, kind: &str, payload: Payload) {
         if let Some((condition, key)) = &self.condition {
             self.sites.push(Site { path: self.path.into(), function: self.function.clone(), line: span.start().line,
-                key: format!("{}#{}#{kind}#{key}", self.path, self.function), payload, condition: condition.clone() });
+                key: site_identity(self.path, &self.function, kind, key), payload, condition: condition.clone() });
         }
     }
     fn expr(&mut self, expr: &syn::Expr) -> Value {

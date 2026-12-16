@@ -7,6 +7,90 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-16
+
+### Changed — Build
+
+- **MCP server crate** — Was: the MCP server, its embedded daemon and every MCP tool compiled inside the `cas` crate. Now: they compile as the separate `cas-mcp-server` workspace crate, which `cas` re-exports at the same `cas::mcp` paths. Hook context, Commander fleet focus, factory process reaping, verifier launches and reminder CI lookups reach the application through the `McpAppHost` that `cas` installs at load time; the crate refuses a second, different host. Tests that need that host now run from `cas`. Only `cas` may depend on `cas-mcp-server`. Log events that use the default module target now report `cas_mcp_server::` targets.
+- **Test-shape lint and relocated tests** — Was: a test moved to a file in another module tree counted as new text, so its legacy prose assertions failed the test-shape lint. Now: a new file whose leading `//!` lines name the origin file in backticks keeps each test moved there unchanged as legacy text, provided the origin no longer has that test. Undeclared moves, copies and edited assertions are still checked.
+- **Gate audit and relocated tests** — Was: tests relocated into a `*_app_tests` tree of the application were scanned as production code by the gate audit, and the pull-URL source guard scanned them too while no longer scanning the MCP server's own code. Now: the gate audit skips `*_app_tests` trees as it skips `tests.rs` files, and the pull-URL guard scans `crates/cas-mcp-server/src` and skips the directory of any inline `#[cfg(test)]` module.
+- **Factory build identity** — The factory uses Cassy’s application version and the running executable’s build hash for status, daemon handoffs and worker provisioning.
+- **Hooks crate** — Was: the hook handlers (session start and stop, pre- and post-tool guards, prompt capture, the factory inbox, publication and workspace guards, transcripts, tool cards and scoring) compiled inside the `cas` crate. Now: they compile as the separate `cas-hooks` workspace crate, which `cas` re-exports at the same `cas::hooks` paths. Calls back into the CLI, MCP handlers and the factory UI go through the `HooksHost` that `cas` installs at startup. Tests that need that host now run from `cas`. Log events that use the default module target now report `cas_hooks::` targets. Only `cas` may depend on `cas-hooks`, `cas-hooks` refuses a second, different host, and the machine-prompt provenance writer stays private to `cas`.
+- **Factory runtime crate** — Was: the factory daemon, director, factory TUI and the terminal UI components, themes, widgets and markdown rendering (about 286 files) compiled inside the `cas` crate under `cas-cli/src/ui`. Now: they compile as the workspace crate `crates/cas-factory-runtime`, which does not depend on `cas`; `cas` keeps the five adapters that install its hosts and re-exports every module at its old `cas::ui::*` path. Factory tests that drive the application's MCP, hook and hub hosts compile in the crate under its `test-support` feature and run in the `cas` test binary under their old `ui::factory::...` names through wrappers that `scripts/gen-factory-app-tests.py` generates and the `test-targets` gate row checks. The default `qa.terminal_render_paths` and `qa.terminal_interaction_paths` add the new crate so factory deliveries still need terminal QA evidence.
+- **Factory protocol** — The hub and factory now share message, session and
+  receipt types through `cas-delivery`. The hub no longer imports the UI.
+- **Factory runtime host traits** — Was: the factory daemon, app and model catalog reached application services through static traits with associated types and constants, implemented for marker types in the MCP, CLI and factory adapter modules, and the director imported CLI and MCP code directly. Now: each, including the director, uses an object-safe trait installed once at library load, and the factory runtime owns the records that cross it, including worker liveness, so the factory runtime no longer names application types.
+- **MCP and hub version reporting** — MCP and hub now read the Cassy application version directly. MCP also gets the running binary’s Git hash and build date from the application so those values survive the move to separate crates.
+
+### Fixed — Build
+
+- **Commander chunk build coverage** — The hub build-script test checks that the embedded chunk manifest stays fresh across additions, edits and deletions, rejects invalid chunk names and stays cached when inputs are unchanged.
+
+### Fixed — Factory
+
+- **Supervisor handoffs keep respawned workers' tasks and recent decisions** — Was: when a worker respawned under its old name, the automatic supervisor context-clear handoff dropped its in-progress task because an older shut-down record shared that name, and task notes were cut to decision lines that mentioned "operator", so other decisions vanished and the handoff often reported no approvals. Now: a task stays in the handoff while any live worker carries its owner's name or ID, and each task keeps its last three decision notes plus its last three operator approvals, listed with approvals first.
+
+### Fixed — Verification
+
+- **Theoretical findings stay warnings on rejected verdicts** — Was: when a review rejected a delivery for a reproduced `secondary` or `main` finding, every other finding saved as `theoretical` (no runtime repro, or `main` reach on an undeclared journey) also stayed `blocking`, so it counted toward the blocking total and returned to the worker as a required fix in the next delta review. Now: a rated `theoretical` finding is saved as a warning on every verdict, and on a rejected verdict an unrated one is too. On an approved verdict an unrated finding keeps its submitted severity so it still files a follow-up, and it never counts as blocking. Rejected rows already stored with rated `theoretical` blockers no longer count them; unrated stored findings keep their recorded severity.
+
+### Fixed — Worker checks
+
+- **Rust test discovery** — Changed-test checks now find tests loaded through literal `include!` paths and select them under their owning Cargo target and module. Platform gates on the include still apply.
+
+### Fixed — Pre-merge verification
+
+- **Delta review survives a target-branch merge** — Was: after a worker merged an unrelated target-branch advance into its branch, the next request-changes review fell back to a full review, and the target's files filled its delta diff. Now: the delta covers only the delivery's own files, including both sides of a rename and non-ASCII file names, so an unrelated merge keeps the delta review and its prior blocking findings. A new worker module or an overlapping target change still selects a full review.
+- **Consumer search stays inside the verifier's deadline** — Was: the delta review's caller search scanned every file, including docs, plans, lockfiles, release notes and hidden tool state, and could take more than ten minutes. Now: it searches source files only, caps the symbol count and stops after thirty seconds. A capped search tells the verifier to finish the search itself.
+- **A replaced verifier attempt stops** — Was: an expired attempt could adopt its replacement's refreshed deadline and keep spending tokens, and a failure after the deadline left no record. Now: an attempt stops once its claim is released, replaced or retired by a delivery change, and each failed attempt writes its reason to `failure.log` beside its prompt without a second expiry notice.
+
+## [4.98.3] - 2026-12-16
+
+### Fixed — Factory
+
+- **Merge pushes run repository pre-push tools** — Was: an approved
+  `worktree_merge` could fail with G-112 because its clean push checkout had no
+  installed dependencies, so a pre-push hook reported "eslint is not installed"
+  even though the worker and main checkouts had it. Now: the push checkout
+  links gitignored `node_modules`, `.venv` and `venv` directories, at the root
+  and in workspace folders, from the delivery's live worktree, or from the
+  main checkout when it has none. Only real directories inside that one
+  checkout are borrowed, never links to another. Tracked files still come only
+  from the pushed commit, an invalid commit is still refused, and the links are
+  removed before the checkout is cleaned up.
+- **Rejected reviews with unverified criteria stay rejected** — Was: a verifier rejection whose summary marked an acceptance criterion NOT VERIFIED was recorded as approved by the finding impact policy when every finding lacked a runtime repro, and a reproduced finding on an undeclared journey was demoted to theoretical. Now: a NOT VERIFIED criterion, or a theoretical money or data-loss finding on a declared main journey, keeps the rejection; a reproduced finding on an undeclared journey stays secondary and blocks; and theoretical findings are stored and counted as warnings on rejected verdicts.
+
+## [4.98.2] - 2026-12-16
+
+### Fixed — Commander delivery evidence
+
+- **Verified push trail** — Commander records a push only after park confirms the exact delivery branch and SHA on live origin, including when a parked delivery advances. Local-only deliveries and stale or rejected pushes stay unreported, and CI green requires confirmed source-SHA evidence for the current published delivery. Automatic retries retain the checked SHA so a later red result removes an earlier green mark even when a gate hold emitted no pending result. The macOS worker guidance distinguishes fast-row proof from Git authentication and documents the assigned-owner publication route.
+
+### Fixed — Commander
+
+- **Task references in replies** — Was: a task named in a reply rendered as a 44px answer pill, so a sentence grew to double height, the tag outweighed headings and Warning callouts, and in a table cell several capsules stacked with brackets and commas stranded on lines of their own. Now: it is a quiet inline tag on the text's baseline (tag radius, subtle edge and tint, 0.9em text, regular-weight status), brackets and commas wrap with it, and a one-word identifier in a table's first column no longer splits at its hyphen.
+- **Copy Markdown and Copy CSV under Jump to latest** — Was: scrolling up a little from the end of a conversation made the Jump to latest row appear and take its height from the thread, sliding a table's Copy Markdown / Copy CSV row out of view beneath it. Now: the thread keeps its bottom edge in view when that row appears, so the Copy row stays visible.
+
+### Fixed — Factory
+
+- **Supervisor GitHub and Node access** — Before: a Codex supervisor's `cas serve` reached GitHub without the token that its pane held. Merge admission then failed the canonical repository lookup even though `gh` worked in the shell. A supervisor launched without Node on its `PATH` could not regenerate hub-web output during a merge. Now: a Codex supervisor passes `GH_TOKEN` and `GITHUB_TOKEN` already present in its launch environment to `cas serve` by name only, together with the configured `cs.env_vars`. Workers never receive them. A supervisor missing Node or npm on its `PATH` gets the bin directory that nvm's `default` alias names. An unauthenticated daemon still needs an authorized launch environment; forwarding creates no credential.
+- **No false GitHub quota hold from an anonymous `gh`** — Before: GitHub's anonymous refusal (`API rate limit exceeded for <ip>`) on a GraphQL call was recorded as the core quota. It then held every REST call on the machine, including CI reads, until the anonymous reset. Now: the generic phrase on a GraphQL call counts against the GraphQL quota. A refusal while `gh` has no credential sets no hold and is not reported as the user's quota. It fails with `GitHub credential unavailable` and names `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login` as the fix.
+- **Frozen pnpm installs on macOS** — Sandboxed Claude workers can install dependencies that include `.idea` files. The setup command uses the checkout’s private scratch directory for pnpm’s stores and locks. Project settings and Git hooks stay protected.
+- **HTTP tests on macOS** — Label a task `local-server-test` before assigning it to a dedicated Claude worker. Fixtures can then listen on an ephemeral port. Specify a loopback address because the sandbox also permits wildcard listeners.
+- **Worker assignments during recycle and startup** — Recycling a worker during its first minute could report a boot failure while the replacement was starting. The daemon now retires the old boot check after a successful stop and keeps the ordered queue for the replacement. Brief SQLite contention gets one bounded retry when binding a queue or delivering the assignment brief.
+
+### Fixed — macOS builds
+
+- **Ghostty links with Xcode 27 selected** — Local builds use Xcode 26.3 and its macOS 26.2 SDK for Zig when installed. The build preserves caller toolchain choices and leaves the system Xcode selection unchanged.
+
+### Fixed — Hub
+
+- **Session launch after an in-place reinstall** — Was: replacing `~/.local/bin/cas` while the Linux hub ran, even with the same version, made every new session launch fail with "separate Cassy cgroup is inside the hub's own scope", because the hub passed its own `<path> (deleted)` image to `systemd-run`, read the resulting "No such file or directory" as an unavailable user manager, and fell back to a scope it could not use. Now: the hub launches the live install at the same path, only an unreachable systemd user bus falls back to a Cassy scope, and a `systemd-run` that cannot be started or refuses the unit for any other reason is reported with its own error, and `cas update` restarts a running hub whose binary was replaced even when the version did not change.
+
+### Fixed — Memory
+
+- **Recent memories stay recent** — Was: background maintenance (decay, access tracking, feedback, review and sync metadata) stamped every row it touched as just updated, so `memory recent` buried this week's memories under months-old ones, and a signed-in project printed each row's creation time while sorting by that newer time. Now: feedback, access, decay, tier and review bookkeeping keep a memory's place, while a real change (content, title, tags, type, importance, validity, sharing, scope or archive state) still moves it up. Every local change, including feedback, a review or a tier set with `memory set_tier`, still wins over an older copy pulled from Cloud, even after it has synced. `memory recent` orders by the actual time even when stored timestamps use different formats or time zones, prints the exact timestamp it sorted by, read together with the entry, and breaks ties by ID, including on projects that store memories as Markdown files. Every edit moves that time forward, even on a memory created by a machine whose clock runs ahead, so a merge holding an out-of-date revision is always refused. A merge that races an archive is refused, or is queued for sync as it was written, instead of failing after the write, and its queued sync never replaces feedback, an edit, an archive or a delete of the same memory that landed after it. On a project still storing memories as Markdown files, a merge is queued for sync again. Search indexing finishes a memory edited on a machine whose clock runs ahead, instead of retrying it every cycle ahead of other memories, and still picks up an edit made while it was indexing.
+
 ## [4.98.1] - 2026-12-15
 
 ### Fixed — Factory

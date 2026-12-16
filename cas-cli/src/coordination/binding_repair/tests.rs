@@ -1,7 +1,7 @@
 use super::*;
 use crate::coordination::binding_intake::ChannelDisposition;
 use crate::coordination::binding_runtime::integration::{
-    ClientMessage, DaemonMessage, DrainAcknowledgement, IntakeReply, RuntimeIdentity,
+    ClientMessage, CurrentRuntimeIdentity, DaemonMessage, DrainAcknowledgement, IntakeReply, RuntimeIdentity,
     SessionManager, SessionMetadata, VioletWakeRuntime, create_metadata, encode_message,
     gui_socket_path, metadata_path, record_supervisor_mcp_call,
 };

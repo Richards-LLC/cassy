@@ -57,10 +57,10 @@ const fn by_test(file: &'static str, name: &'static str) -> Cell {
 }
 
 const HOOK_TESTS: &str = "cas-cli/src/cli/hook_tests/tests.rs";
-const FACTORY_OPS: &str = "cas-cli/src/mcp/tools/service/factory_ops.rs";
+const FACTORY_OPS: &str = "crates/cas-mcp-server/src/tools/service/factory_ops.rs";
 const LIMITS: &str = "cas-cli/src/cli/limits.rs";
 const AGY_LIMITS: &str = "cas-cli/src/cli/limits/antigravity.rs";
-const PRE_TOOL: &str = "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs";
+const PRE_TOOL: &str = "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs";
 const SETTINGS_TEST: &str = "test_configure_creates_settings";
 const AGY_ADAPTER: &str = "cas-cli/src/cli/hook/agy_adapter.rs";
 const AGY_CONFIG: &str = "crates/cas-pty/src/agy_config.rs";
@@ -90,7 +90,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Claude,
                 by_test(
-                    "cas-cli/src/mcp/tools/service/tool_schema.rs",
+                    "crates/cas-mcp-server/src/tools/service/tool_schema.rs",
                     "core_tools_publish_always_load_by_role",
                 ),
             ),
@@ -107,7 +107,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Codex,
                 by_test(
-                    "cas-cli/src/hooks/mod.rs",
+                    "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
                     "codex_factory_session_start_registers_only_the_cas_session_identity_cas_d0fe",
                 ),
             ),
@@ -116,7 +116,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Agy,
                 by_test(
-                    "cas-cli/src/hooks/mod.rs",
+                    "crates/cas-hooks/src/lib.rs",
                     "an_agy_factory_hook_acts_on_the_cas_session_not_its_conversation_id",
                 ),
             ),
@@ -134,7 +134,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Grok,
                 by_test(
-                    "cas-cli/src/hooks/handlers/handlers_middle/post_tool.rs",
+                    "crates/cas-hooks/src/handlers/handlers_middle/post_tool.rs",
                     "grok_terminal_tool_normalizes_to_bash",
                 ),
             ),
@@ -202,7 +202,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Claude,
                 by_test(
-                    "cas-cli/src/hooks/handlers/handlers_tests/factory_auto_approve.rs",
+                    "crates/cas-hooks/src/handlers/handlers_tests/factory_auto_approve.rs",
                     "worker_write_outside_registered_worktree_is_denied_without_cas_root",
                 ),
             ),
@@ -257,7 +257,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Claude,
                 by_test(
-                    "cas-cli/src/mcp/tools/service/harness_observation.rs",
+                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
                     "claude_teammate_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -266,7 +266,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Agy,
                 by_test(
-                    "cas-cli/src/mcp/tools/service/harness_observation.rs",
+                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
                     "agy_live_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -378,14 +378,15 @@ mod tests {
         "cas-cli/src/cli/hook_tests/tests.rs",
         "cas-cli/src/cli/limits.rs",
         "cas-cli/src/cli/limits/antigravity.rs",
-        "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
-        "cas-cli/src/hooks/handlers/handlers_middle/post_tool.rs",
-        "cas-cli/src/hooks/handlers/handlers_tests/factory_auto_approve.rs",
-        "cas-cli/src/hooks/mod.rs",
-        "cas-cli/src/mcp/tools/service/factory_ops.rs",
-        "cas-cli/src/mcp/tools/service/harness_observation.rs",
-        "cas-cli/src/mcp/tools/service/tool_schema.rs",
+        "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
+        "crates/cas-mcp-server/src/tools/service/factory_ops.rs",
+        "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+        "crates/cas-mcp-server/src/tools/service/tool_schema.rs",
         "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
+        "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs",
+        "crates/cas-hooks/src/handlers/handlers_middle/post_tool.rs",
+        "crates/cas-hooks/src/handlers/handlers_tests/factory_auto_approve.rs",
+        "crates/cas-hooks/src/lib.rs",
         "crates/cas-pty/src/agy_config.rs",
     );
 

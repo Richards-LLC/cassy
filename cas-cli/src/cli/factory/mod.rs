@@ -2911,23 +2911,20 @@ mod workflow_bindings {
     use std::path::{Path, PathBuf};
 
     use anyhow::Result;
-    use cas_store::{AgentStore, TaskStore};
+    use cas_store::AgentStore;
     use cas_types::{Agent, Task, Verification, VerificationDispatch, WorkTarget};
 
     use crate::factory_autostaff;
-    use crate::factory_binary_skew::{
-        BinarySkewHooks, BuildIdentity, ServingState, SupervisorMetadata,
-    };
+    use crate::factory_binary_skew::{BinarySkewHooks, ServingState};
     use crate::factory_candidate_queue;
     use crate::factory_delivery_wake::{
-        CiRunEvidence, CloseObservation, DeliveryCiRun, DeliveryReconciler, DeliveryWakeHooks,
-        GitProbe,
+        DeliveryReconciler, DeliveryWakeHooks, GitProbe,
     };
-    use crate::factory_session_scope::{self, SessionScopeHooks, WorkerHost};
+    use crate::factory_session_scope::{self, SessionScopeHooks};
     use crate::factory_standby;
     use crate::mcp::tools::core::task::{
         self,
-        lifecycle::{close_ops, merge_close::CassyMergeClose, supervisor_push},
+        lifecycle::{close_ops, supervisor_push},
         repo_context,
     };
     use crate::mcp::{CasCore, CasService};
@@ -3065,82 +3062,6 @@ mod workflow_bindings {
         }
     }
 
-    impl DeliveryReconciler for CasCore {
-        fn park_observed_delivery(
-            &self,
-            writer: &dyn TaskStore,
-            task: &Task,
-            landed: &str,
-            branch: &str,
-            tip: &str,
-        ) -> Result<(), String> {
-            CasCore::park_observed_delivery(self, writer, task, landed, branch, tip)
-        }
-
-        fn close_contained(
-            &self,
-            task_id: &str,
-            landed: &str,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CloseObservation> + Send + '_>> {
-            let (task_id, landed) = (task_id.to_owned(), landed.to_owned());
-            Box::pin(async move {
-                let outcome =
-                    close_ops::as_contained_reconcile_close(self.close_after_published_merge(
-                        &task_id,
-                        &landed,
-                        cas_types::MergeCiAdmission::Advisory,
-                        None,
-                    ))
-                    .await;
-                CloseObservation {
-                    followup: outcome.followup(&task_id),
-                    held_gate: match outcome {
-                        CassyMergeClose::Held(gate) => Some(gate),
-                        _ => None,
-                    },
-                }
-            })
-        }
-
-        fn follow_parked_push(
-            &self,
-            supervisor: &dyn DeliveryReconciler,
-            writer: &dyn TaskStore,
-            task: &Task,
-            project: &Path,
-            target: &str,
-            branch: &str,
-            tip: &str,
-        ) -> bool {
-            // `Host::reconciler` builds every reconciler as a `CasCore`.
-            let Some(supervisor) = supervisor.as_any().downcast_ref::<CasCore>() else {
-                return false;
-            };
-            CasCore::follow_parked_push(
-                self, supervisor, writer, task, project, target, branch, tip,
-            )
-        }
-
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-    }
-
-    impl CiRunEvidence for ci_watch::CiRun {
-        fn delivery_evidence(&self) -> DeliveryCiRun<'_> {
-            DeliveryCiRun {
-                id: self.id,
-                run_attempt: self.run_attempt,
-                name: &self.name,
-                event: &self.event,
-                head_branch: &self.head_branch,
-                head_sha: &self.head_sha,
-                conclusion: self.conclusion.as_deref(),
-                updated_at: self.updated_at,
-            }
-        }
-    }
-
     impl BinarySkewHooks for Host {
         fn serving_state(&self, root: &Path, front_pid: u32) -> Option<ServingState> {
             let state = crate::mcp::serving_state(root, front_pid)?;
@@ -3161,22 +3082,6 @@ mod workflow_bindings {
         }
     }
 
-    impl SupervisorMetadata for SessionMetadata {
-        #[cfg(target_os = "linux")]
-        fn daemon_process(&self) -> Option<(u32, u64)> {
-            self.daemon_pid_starttime
-                .map(|stamp| (self.daemon_pid, stamp))
-        }
-
-        fn daemon_build_hash(&self) -> Option<&str> {
-            self.daemon_build_hash.as_deref()
-        }
-
-        fn supervisor_launch(&self) -> Option<BuildIdentity> {
-            self.supervisor_launch.clone()
-        }
-    }
-
     impl SessionScopeHooks for Host {
         fn decode_metadata(
             &self,
@@ -3187,30 +3092,6 @@ mod workflow_bindings {
 
         fn valid_session_name(&self, session: &str) -> bool {
             ui::valid_session_name(session)
-        }
-    }
-
-    impl factory_session_scope::SessionMetadata for SessionMetadata {
-        fn worker_host(&self) -> Option<&WorkerHost> {
-            self.worker_host.as_ref()
-        }
-        fn project_dir(&self) -> Option<&str> {
-            self.project_dir.as_deref()
-        }
-        fn name(&self) -> &str {
-            &self.name
-        }
-        fn daemon_pid(&self) -> u32 {
-            self.daemon_pid
-        }
-        fn daemon_pid_starttime(&self) -> Option<u64> {
-            self.daemon_pid_starttime
-        }
-        fn daemon_identity_is_live(&self) -> bool {
-            ui::daemon_identity_is_live(self)
-        }
-        fn supervisor_name(&self) -> &str {
-            &self.supervisor.name
         }
     }
 

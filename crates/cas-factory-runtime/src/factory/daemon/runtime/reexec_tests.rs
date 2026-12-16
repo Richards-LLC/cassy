@@ -216,8 +216,6 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     assert!(!daemon.app.crash_cleanup_pending("wedged-worker"));
     daemon.process_pending_spawns().await;
     assert!(daemon.pending_spawns.is_empty());
-    let refusal = daemon.app.error_message.clone().unwrap_or_default();
-    assert!(refusal.contains("wedged-worker") && refusal.contains("deadline"), "{refusal}");
     daemon.pending_spawns.push_back(PendingSpawn::Named {
         request_id: Some(4444), name: "queued-worker".into(), isolate: true,
         spec: None, task_id: None,

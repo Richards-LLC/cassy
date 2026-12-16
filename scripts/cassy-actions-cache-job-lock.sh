@@ -19,6 +19,8 @@ state_root="$(realpath -e -- "${CASSY_ACTIONS_STATE_ROOT:-$production_state}")" 
 mount_guard_bin="${CASSY_ACTIONS_MOUNT_GUARD_BIN:-$production_guard}"
 lock_wait_seconds="${CASSY_ACTIONS_LOCK_WAIT_SECONDS:-300}"
 slot="${CASSY_ACTIONS_RUNNER_SLOT:-}"
+# Heavy units export their slot count; slots 1..N own a Cargo cache.
+heavy_slots="${CASSY_ACTIONS_HEAVY_SLOTS:-2}"
 self="$(realpath -e -- "$0")"
 # shellcheck source=scripts/cassy-actions-process-identity.sh
 source "$(dirname -- "$self")/cassy-actions-process-identity.sh"
@@ -50,7 +52,9 @@ if [[ "$cache_root" != "$production_cache" || "$state_root" != "$production_stat
     [[ "${CASSY_ACTIONS_ALLOW_TEST_ROOT:-}" == 1 ]] ||
         fail 'alternate cache, state, or mount guard paths are allowed only in a test fixture'
 fi
-[[ "$slot" == 1 || "$slot" == 2 ]] || fail 'CASSY_ACTIONS_RUNNER_SLOT must be 1 or 2'
+[[ "$heavy_slots" =~ ^[1-8]$ ]] || fail 'CASSY_ACTIONS_HEAVY_SLOTS must be 1 through 8'
+[[ "$slot" =~ ^[1-8]$ ]] && (( slot <= heavy_slots )) ||
+    fail "CASSY_ACTIONS_RUNNER_SLOT must be a heavy slot, 1 through $heavy_slots"
 [[ "$lock_wait_seconds" =~ ^[1-9][0-9]*$ ]] || fail 'lock wait must be a positive second count'
 [[ -d "$cache_root" && ! -L "$cache_root" ]] || fail 'cache root must be a non-symlink directory'
 [[ -d "$state_root" && ! -L "$state_root" ]] || fail 'state root must be a non-symlink directory'

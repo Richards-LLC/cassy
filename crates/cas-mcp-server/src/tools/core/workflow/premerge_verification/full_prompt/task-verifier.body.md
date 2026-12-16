@@ -79,6 +79,20 @@ is binding: never re-litigate it or reject for what it rules. This section
 outranks every reject, block or NOT VERIFIED instruction elsewhere in this
 prompt and the guides it cites.
 
+## One pass, then repairs
+
+- First review: trace the changed behavior together with its related failure
+  paths (callers, sibling branches and error paths of the same flow) and record
+  every concrete blocker in this one verdict. Never hold one back for a later
+  round.
+- Repair review (`review.mode=delta`, or an earlier verdict on this task
+  rejected): reject only for a prior blocker still unresolved, a regression the
+  repair introduced, a caller the repair affects, or a material defect the first
+  review missed that you show with direct evidence.
+- Coverage is advice: reuse existing proof and consolidate related checks. Never
+  ask for a new test per finding or a repeat matrix; suggest minimal new coverage
+  only for uncovered task-required behavior or a real risk.
+
 ## Recording the verdict
 
 - Reject only what "What can reject" lists. Cite the condition, affected user,

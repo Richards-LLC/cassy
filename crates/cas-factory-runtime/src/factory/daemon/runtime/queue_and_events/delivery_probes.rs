@@ -84,7 +84,8 @@ pub struct NormalDeliveryProbe {
     /// cas-ac97: the queued body, for the per-message transcript match.
     pub prompt: String,
     pub nudge_sent_at: Option<std::time::Instant>,
-    /// cas-badb (GH #1302): watchdog nudges typed so far for this row.
+    /// cas-badb (GH #1302): watchdog checks that owed this row a nudge,
+    /// typed or not. `nudge_sent_at` is set only by a typed one (cas-1568).
     pub nudges: u32,
     /// cas-ac97: when the probe is next due for an evidence read. `None`
     /// means one observe window after delivery.
@@ -260,9 +261,14 @@ pub(in super::super) fn normal_delivery_watchdog_nudge_record(
 
 /// cas-ac97: the wake record written when the watchdog gives up and flags
 /// the supervisor.
-pub(in super::super) fn normal_delivery_watchdog_flag_detail(evidence: NormalDeliveryTurnEvidence, supervisor: bool) -> String {
+pub(in super::super) fn normal_delivery_watchdog_flag_detail(
+    evidence: NormalDeliveryTurnEvidence,
+    supervisor: bool,
+    nudged: bool,
+) -> String {
     format!(
-        "delivery watchdog: no turn started after delivery or after the watchdog nudge ({}); {}. The PTY write landed, but the recipient never took the turn",
+        "delivery watchdog: no turn started after delivery {} ({}); {}. The PTY write landed, but the recipient never took the turn",
+        if nudged { "or after the watchdog nudge" } else { "and no watchdog nudge could be typed" },
         normal_delivery_evidence_phrase(evidence),
         if supervisor { "supervisor restart requested" } else { "supervisor flagged" },
     )
@@ -733,6 +739,15 @@ impl FactoryDaemon {
                     );
                     let nudge = self.app.mux.inject(&pane, &payload).await;
                     let (attempt, detail) = normal_delivery_watchdog_nudge_record(&nudge, evidence);
+                    tracing::warn!(
+                        target: "cas::coordination",
+                        stage = "normal_delivery_watchdog_nudge",
+                        message_id = row_id,
+                        target_agent = %pane,
+                        ?evidence,
+                        wake_attempt = attempt.as_str(),
+                        "{detail}"
+                    );
                     let cas_dir = self.app.cas_dir().to_path_buf();
                     self.relay_jobs.submit_write(&mut self.queue_jobs, &format!("normal-nudge:{row_id}"), None, move || {
                         if let Err(error) = crate::store::open_prompt_queue_store(&cas_dir)
@@ -748,15 +763,6 @@ impl FactoryDaemon {
                         probe.nudges += 1;
                         probe.next_check_at = Some(now + LIFECYCLE_RENUDGE_INTERVAL);
                     }
-                    tracing::warn!(
-                        target: "cas::coordination",
-                        stage = "normal_delivery_watchdog_nudge",
-                        message_id = row_id,
-                        target_agent = %pane,
-                        ?evidence,
-                        wake_attempt = attempt.as_str(),
-                        "normal transport delivery started no harness turn; sent one non-urgent nudge"
-                    );
                 }
                 NormalDeliveryProbeAction::FlagSupervisor => {
                     let supervisor_cli = (pane == self.app.supervisor_name())

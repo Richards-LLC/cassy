@@ -42,22 +42,32 @@ fn changed_paths(repository: &Path, from: &str, to: &str) -> Result<Vec<Option<S
 }
 
 pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
-    let full = |reason: &str| serde_json::json!({"mode":"full", "reason":reason});
-    let Some(current) = capture(core, task, parent, dispatch)? else { return Ok(full("no_source_boundary")); };
-    let scope_path = path(&core.cas_root, &dispatch.id);
-    std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
-    write_once(&scope_path, &current)?;
+    let current = capture(core, task, parent, dispatch)?;
+    if let Some(current) = &current {
+        let scope_path = path(&core.cas_root, &dispatch.id);
+        std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
+        write_once(&scope_path, current)?;
+    }
     let mut history = core.open_verification_store().map_err(|e| e.to_string())?
         .get_for_task(&task.id).map_err(|e| e.to_string())?;
     history.sort_by_key(|verdict| std::cmp::Reverse(verdict.created_at));
-    if !task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX) { return Ok(full("first_review")); }
-    let Some(prior) = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
-        && verdict.dispatch_id.as_deref() != Some(&dispatch.id)) else { return Ok(full("first_review")); };
+    let prior = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
+        && verdict.dispatch_id.as_deref() != Some(&dispatch.id))
+        .filter(|_| task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX));
+    let blocking = prior.map(|prior| prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let full = |reason: &str| match prior {
+        Some(prior) => serde_json::json!({"mode":"full", "reason":reason,
+            "prior_verdict":prior.summary, "prior_blocking_findings":blocking}),
+        None => serde_json::json!({"mode":"full", "reason":reason}),
+    };
+    let Some(current) = current else { return Ok(full("no_source_boundary")); };
+    let Some(prior) = prior else { return Ok(full("first_review")); };
     let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return Ok(full("legacy_review")); };
     if let Some(candidate) = original_candidate_for_dispatch(&core.cas_root, dispatch)? {
-        let prior = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch)
+        let earlier = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch)
             .map_err(|error| error.to_string())?;
-        if let Some(previous) = original_candidate_for_dispatch(&core.cas_root, &prior)?
+        if let Some(previous) = original_candidate_for_dispatch(&core.cas_root, &earlier)?
             && (previous.repository != candidate.repository
                 || previous.target_branch != candidate.target_branch
                 || (previous.target_sha != candidate.target_sha
@@ -97,23 +107,57 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     };
     let names = regex::Regex::new(r"(?:pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type)|export\s+(?:async\s+)?(?:function|class|interface|type|const))\s+([A-Za-z_][A-Za-z0-9_]*)").map_err(|e| e.to_string())?;
     let mut symbols = std::collections::BTreeSet::new();
+    let mut parser = cas_code::MultiLanguageParser::new().map_err(|e| e.to_string())?;
     for file in changed.iter().filter(|file| source_file(file)) {
-        if let Some(stem) = Path::new(file).file_stem().and_then(|s| s.to_str())
+        let read = |head: &str| git_bytes(&current.repository, &["show", &format!("{head}:{file}")])
+            .ok().map(|source| String::from_utf8_lossy(&source).into_owned());
+        let (before, after) = (read(&previous.head), read(&current.head));
+        if (before.is_none() || after.is_none())
+            && let Some(stem) = Path::new(file).file_stem().and_then(|s| s.to_str())
             && !matches!(stem, "mod" | "lib" | "index") { symbols.insert(stem.to_owned()); }
-        // A removed or renamed-away path's symbols are read where they last existed.
-        if let Ok(source) = git(&current.repository, &["show", &format!("{}:{file}", current.head)])
-            .or_else(|_| git(&current.repository, &["show", &format!("{}:{file}", previous.head)]))
-        {
-            symbols.extend(names.captures_iter(&source).map(|capture| capture[1].to_owned()));
+        let hunks = git(&current.repository, &["--literal-pathspecs", "diff", "-U0", "--no-color", "--no-renames", "--no-ext-diff",
+            "--no-textconv", previous.head.as_str(), current.head.as_str(), "--", file.as_str()])?;
+        let (mut removed, mut added) = (Vec::new(), Vec::new());
+        for header in hunks.lines().filter_map(|line| line.strip_prefix("@@ -")) {
+            let mut sides = header.split(' ');
+            removed.extend(sides.next().and_then(line_range));
+            added.extend(sides.next().and_then(|side| side.strip_prefix('+')).and_then(line_range));
         }
+        if let Some(before) = before { symbols.extend(touched(&mut parser, &names, file, &before, &removed)); }
+        if let Some(after) = after { symbols.extend(touched(&mut parser, &names, file, &after, &added)); }
     }
     let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
         "mode":"delta", "prior_reviewed_sha":previous.head, "head":current.head,
-        "prior_blocking_findings":prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>(),
+        "prior_blocking_findings":blocking,
         "prior_verdict":prior.summary, "diff":diff, "consumer_candidates":consumers,
         "consumer_symbols":symbols, "consumer_search_complete":consumer_search_complete,
     }))
+}
+
+/// The inclusive lines of a zero-context hunk side `start[,count]`; `None`
+/// when that side has none.
+fn line_range(side: &str) -> Option<(usize, usize)> {
+    let (start, count) = side.split_once(',').unwrap_or((side, "1"));
+    let (start, count) = (start.parse::<usize>().ok()?, count.parse::<usize>().ok()?);
+    Some((start, start + count.checked_sub(1)?))
+}
+
+/// Exported declarations whose parsed extent, signature through body,
+/// overlaps a changed range; text inside strings and comments declares nothing.
+fn touched(parser: &mut cas_code::MultiLanguageParser, names: &regex::Regex, file: &str, source: &str,
+    ranges: &[(usize, usize)]) -> Vec<String> {
+    let (mut line, mut offset) = (1, 0);
+    let exported: std::collections::BTreeSet<(usize, &str)> = names.captures_iter(source).filter_map(|capture| {
+        let (start, name) = (capture.get(0)?.start(), capture.get(1)?.as_str());
+        line += source[offset..start].matches('\n').count();
+        offset = start;
+        Some((line, name))
+    }).collect();
+    parser.parse_file(Path::new(file), source, "").map(|parsed| parsed.symbols).unwrap_or_default().into_iter()
+        .filter(|symbol| exported.contains(&(symbol.line_start, symbol.name.as_str()))
+            && ranges.iter().any(|&(start, end)| start <= symbol.line_end && symbol.line_start <= end))
+        .map(|symbol| symbol.name).collect()
 }
 
 /// Languages whose files can call a changed symbol. Docs, plans, lockfiles,

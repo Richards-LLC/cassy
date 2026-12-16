@@ -714,65 +714,134 @@ fn task_context_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, ta
     Ok((repo, target))
 }
 
+/// Why a published ledger was refused. `unavailable` means this machine lacks
+/// its metadata, owner task or bytes; any other refusal is a local copy that
+/// is revoked, changed or otherwise invalid.
+#[derive(Debug)]
+pub struct LedgerRefusal {
+    pub unavailable: bool,
+    pub problem: String,
+}
+
+impl From<LedgerRefusal> for String {
+    fn from(refusal: LedgerRefusal) -> Self {
+        refusal.problem
+    }
+}
+
+fn fetch_refusal(error: anyhow::Error) -> LedgerRefusal {
+    use crate::artifacts::{ArtifactRevoked, IdentityConflict, slack::PostError};
+    let unavailable = error.downcast_ref::<ArtifactRevoked>().is_none()
+        && error.downcast_ref::<IdentityConflict>().is_none()
+        && !error.downcast_ref::<PostError>().is_some_and(|post| matches!(post.code.as_str(),
+            "artifact_revoked" | "artifact_checksum_mismatch" | "artifact_size_mismatch" | "artifact_size_invalid"));
+    LedgerRefusal { unavailable, problem: error.to_string() }
+}
+
+fn ledger_metadata(root: &Path, artifact_id: &str) -> Result<cas_store::PublishedArtifact, LedgerRefusal> {
+    crate::artifacts::lookup_metadata(root, None, artifact_id).map_err(|e| LedgerRefusal {
+        unavailable: e.downcast_ref::<crate::artifacts::MetadataUnavailable>().is_some(),
+        problem: e.to_string(),
+    })
+}
+
 pub fn validate_ledger(
     root: &Path,
     artifact_id: &str,
     path: &Path,
-) -> Result<(cas_store::PublishedArtifact, PathBuf), String> {
-    let artifact = crate::artifacts::lookup_metadata(root, None, artifact_id)
-        .map_err(|e| e.to_string())?;
-    crate::artifacts::require_available(&artifact).map_err(|e| e.to_string())?;
+) -> Result<(cas_store::PublishedArtifact, PathBuf), LedgerRefusal> {
+    validate_published_ledger(root, ledger_metadata(root, artifact_id)?, path)
+}
+
+fn validate_published_ledger(
+    root: &Path,
+    artifact: cas_store::PublishedArtifact,
+    path: &Path,
+) -> Result<(cas_store::PublishedArtifact, PathBuf), LedgerRefusal> {
+    let invalid = |problem: String| LedgerRefusal { unavailable: false, problem };
+    crate::artifacts::require_available(&artifact).map_err(|e| invalid(e.to_string()))?;
     if !matches!(artifact.mime.as_str(), "text/markdown" | "text/plain") {
-        return Err("published ledger must be Markdown or plain text".into());
+        return Err(invalid("published ledger must be Markdown or plain text".into()));
     }
-    let config = crate::config::Config::load(root).map_err(|e| e.to_string())?;
+    let config = crate::config::Config::load(root).map_err(|e| invalid(e.to_string()))?;
     let owner = crate::store::open_task_store(root)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| invalid(e.to_string()))?
         .get(&artifact.task_id)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| LedgerRefusal {
+            unavailable: matches!(e, cas_store::StoreError::TaskNotFound(_)),
+            problem: e.to_string(),
+        })?;
     let project = crate::cloud::resolve_canonical_id(root);
     if !Application.owns_task(&owner, root, project.as_deref()) {
-        return Err("ledger artifact owner belongs to another project".into());
+        return Err(invalid("ledger artifact owner belongs to another project".into()));
     }
     let paths = crate::config::resolved_factory_artifact_paths(
         root,
         config.factory().artifacts_root.as_deref(),
     );
     let roots = crate::artifacts::paths::PublishRoots::new(root, &paths.base, &artifact.task_id);
-    let path = match crate::artifacts::paths::resolve_publishable_path(path, &roots) {
+    use crate::artifacts::paths::{PathRefusal, resolve_publishable_path};
+    let receiver_copy = roots.task_artifacts_dir.join(format!("{}-{}", artifact.id, artifact.name));
+    let local = match resolve_publishable_path(path, &roots) {
+        Err(PathRefusal::Missing(_)) => resolve_publishable_path(&receiver_copy, &roots),
+        local => local,
+    };
+    let path = match local {
         Ok(path) => path,
-        Err(crate::artifacts::paths::PathRefusal::Missing(_)) => {
+        Err(PathRefusal::Missing(_)) => {
             let (resolved, path) = crate::artifacts::proof::fetch_task(
-                root, &artifact.task_id, artifact_id,
-            ).map_err(|e| e.to_string())?;
+                root, &artifact.task_id, &artifact.id,
+            ).map_err(fetch_refusal)?;
             if !crate::artifacts::proof::same_artifact(&artifact, &resolved) {
-                return Err("ledger metadata changed while resolving its bytes".into());
+                return Err(invalid("ledger metadata changed while resolving its bytes".into()));
             }
-            crate::artifacts::paths::resolve_publishable_path(&path, &roots)
-                .map_err(|e| e.to_string())?
+            resolve_publishable_path(&path, &roots).map_err(|e| invalid(e.to_string()))?
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(invalid(error.to_string())),
     };
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| invalid(e.to_string()))?
         .take(cas_types::ARTIFACT_MAX_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| invalid(e.to_string()))?;
     if bytes.len() as u64 != artifact.size_bytes
         || bytes.len() as u64 > cas_types::ARTIFACT_MAX_BYTES
         || format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256
     {
-        return Err("ledger bytes differ from the published artifact (size or SHA-256)".into());
+        return Err(invalid("ledger bytes differ from the published artifact (size or SHA-256)".into()));
     }
     if std::str::from_utf8(&bytes)
-        .map_err(|_| "ledger must be UTF-8 text")?
+        .map_err(|_| invalid("ledger must be UTF-8 text".into()))?
         .trim()
         .is_empty()
     {
-        return Err("ledger must contain nonempty text".into());
+        return Err(invalid("ledger must contain nonempty text".into()));
     }
     Ok((artifact, path))
+}
+
+/// What this machine holds for a receipt's published ledger.
+pub enum ReceiptLedger {
+    Intact { artifact: cas_store::PublishedArtifact, path: PathBuf },
+    Unavailable,
+    Invalid,
+}
+
+/// Known metadata that disagrees with the receipt's digest or size is a
+/// conflict before any byte retrieval, so a missing copy cannot hide it.
+pub fn receipt_ledger(root: &Path, receipt: &QaBatchReceipt) -> ReceiptLedger {
+    let validated = ledger_metadata(root, &receipt.ledger_artifact_id).and_then(|artifact| {
+        if artifact.sha256 != receipt.ledger_sha256 || artifact.size_bytes != receipt.ledger_size_bytes {
+            return Err(LedgerRefusal { unavailable: false, problem: "receipt digest or size conflicts with the ledger artifact".into() });
+        }
+        validate_published_ledger(root, artifact, Path::new(&receipt.ledger_path))
+    });
+    match validated {
+        Ok((artifact, path)) => ReceiptLedger::Intact { artifact, path },
+        Err(refusal) if refusal.unavailable => ReceiptLedger::Unavailable,
+        Err(_) => ReceiptLedger::Invalid,
+    }
 }
 
 /// The operator's recorded override for this task, if any (cas-26ac). Only
@@ -1453,19 +1522,10 @@ fn walk_receipts(
             }
             // A post-review integration receipt may be later than staging. The
             // immutable task anchor, rather than that umbrella merge, binds QA.
-            let ledger_ok = match validate_ledger(
-                root,
-                &receipt.ledger_artifact_id,
-                Path::new(&receipt.ledger_path),
-            ) {
-                Ok((artifact, _)) => {
-                    artifact.sha256 == receipt.ledger_sha256
-                        && artifact.size_bytes == receipt.ledger_size_bytes
-                }
-                // cas-6048: a peer's receipt names a ledger published on the
-                // machine that recorded it, which validated those bytes there.
-                // Without a local copy, its recorded SHA-256 and size stand.
-                Err(_) => receipt.imported,
+            let ledger_ok = match receipt_ledger(root, &receipt) {
+                ReceiptLedger::Intact { .. } => true,
+                ReceiptLedger::Unavailable => receipt.imported,
+                ReceiptLedger::Invalid => false,
             };
             (!ledger_ok).then_some("LEDGER_CHANGED")
         };
@@ -1609,4 +1669,27 @@ pub fn ensure_deferred_close(
         return Ok(());
     }
     Err(debt_refusal(root, task, &repo, &target, Some(&head)))
+}
+
+#[cfg(test)]
+mod fetch_refusal_tests {
+    use super::fetch_refusal;
+    use crate::artifacts::{ArtifactRevoked, IdentityConflict, slack::PostError};
+
+    // A peer ledger that cannot be fetched yet may still arrive; one whose
+    // copy is revoked, changed or names another artifact never will.
+    #[test]
+    fn integrity_failures_invalidate_while_transport_failures_wait_cas_576e() {
+        let invalid = [
+            anyhow::Error::new(ArtifactRevoked { artifact_id: "art-ledger".into() }),
+            anyhow::Error::new(IdentityConflict("Cloud returned another artifact id".into())).context("fetching the ledger"),
+            anyhow::Error::new(PostError::new("artifact_checksum_mismatch", "bytes changed")),
+        ];
+        for error in invalid {
+            let refusal = fetch_refusal(error);
+            assert!(!refusal.unavailable, "{}", refusal.problem);
+        }
+        assert!(fetch_refusal(anyhow::Error::new(PostError::new("authority_unavailable", "retry later"))).unavailable);
+        assert!(fetch_refusal(anyhow::anyhow!("Cloud unreachable")).unavailable);
+    }
 }

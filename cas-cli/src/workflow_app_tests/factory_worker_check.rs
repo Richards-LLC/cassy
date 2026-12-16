@@ -314,13 +314,18 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
         // cas-23114: a widened receipt proves the whole-crate command it ran;
         // its requested selection is a label, never filter proof.
         let passing = PassingTests::new(&root, &repo, &head);
-        let line = &passing.receipts()[0];
+        let receipts = passing.receipts();
+        let line = &receipts[0];
         if let Some(proof) = receipt.widened {
             assert_eq!(proof.scope, widened::Scope::Crate("fixture".into()), "{row}");
             assert_eq!(proof.command, ["nextest", "run", "-p", selector, "--retries", "0"], "{row}");
             assert!(line.contains(&format!("{selector} nextest run -p {selector} --retries 0 ")), "{row}: {line}");
             assert!(line.contains(&format!("[requested: {} test(known)]", args[4..args.len() - 2].join(" "))), "{row}: {line}");
             assert!(passing.filters().is_empty(), "{row}");
+            let mut typo = args.clone();
+            *typo.last_mut().unwrap() = "test(typo)".into();
+            let refused = execute_at(&root, &typo, &repo, &cargo).unwrap_err().to_string();
+            assert!(refused.contains("EMPTY_FILTER_TERM"), "{row}: {refused}");
         } else {
             assert!(line.contains(&format!("{} test(known) 1", args[4..args.len() - 2].join(" "))), "{row}: {line}");
             assert_eq!(passing.filters(), ["test(known)"], "{row}");

@@ -415,9 +415,11 @@ fn passing_run_proves(run: &str, package: &str, harness: Option<&str>, filter: &
 }
 
 /// cas-2517: the union terms of a selected filter that no PASS line matched.
-fn unmatched_filter_terms<'a>(filter: &'a str, log: &str) -> Vec<&'a str> {
+/// `every` checks a lone term too: a widened run's count does not show that
+/// its requested term matched anything (cas-23114).
+fn unmatched_filter_terms<'a>(filter: &'a str, log: &str, every: bool) -> Vec<&'a str> {
     let terms = filter.split('|').map(str::trim).collect::<Vec<_>>();
-    if terms.len() < 2 {
+    if terms.len() < 2 && !every {
         return Vec::new();
     }
     let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?\S+ +(\S+)$").expect("PASS line");
@@ -1897,9 +1899,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             let selected_log = selected_log.expect("targeted test log").keep()?.1;
             // cas-2517: a nonzero union count cannot hide a term that ran nothing.
             // cas-23114: a crate run widened for uncertain classification
-            // still executed every requested term; only a zero selection did not.
+            // must still have executed every requested term; a zero-selection
+            // crate run already matched none and keeps its filter as a label.
             let empty = if !crate_run {
-                unmatched_filter_terms(&test.filter, &std::fs::read_to_string(&selected_log)?)
+                unmatched_filter_terms(&test.filter, &std::fs::read_to_string(&selected_log)?, widened_proof.is_some())
             } else { Vec::new() };
             if !empty.is_empty() {
                 bail!(crate::gates::tag("G-61", format!(

@@ -202,11 +202,10 @@ fn only_package_scoped_lib_or_tests_checks_are_accepted() {
             .collect::<Vec<_>>()
     };
     for target in ["--lib", "--tests"] {
-        assert_eq!(
-            check_packages(&args(&format!("-p cas -p cas-pty {target}"))).unwrap(),
-            ["cas", "cas-pty"]
-        );
+        assert_eq!(check_packages(&args(&format!("-p cas {target}"))).unwrap(), ["cas"]);
         assert!(check_packages(&args(&format!("{target} -p cas"))).is_some());
+        // cas-23114: a compile names one crate; more is a workspace build in pieces.
+        assert!(check_packages(&args(&format!("-p cas -p cas-pty {target}"))).is_none());
     }
     for invalid in [
         "--lib",
@@ -423,6 +422,7 @@ fn receipt_is_bound_to_worktree_and_exact_commit() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let record = CheckReceipt {
         no_default_features: false,
+        target: None,
         head: head.clone(),
         repo: repo.clone(),
         packages: vec!["cas".into()],
@@ -444,7 +444,21 @@ fn receipt_is_bound_to_worktree_and_exact_commit() {
     record_passing_test_for_tests(root.path(), &repo, &head, "cas@0.25.0", "test(worker)");
     assert_eq!(passing_test_packages(root.path(), &repo, &head), ["cas"]);
     assert_eq!(passing_test_receipts(root.path(), &repo, &head), [
-        format!("test: PASS {head} cas@0.25.0 test(worker) 1"),
-        format!("test: PASS {head} cas@0.29.0 test(worker) 1"),
+        format!("test: PASS {head} cas@0.25.0 --lib test(worker) 1"),
+        format!("test: PASS {head} cas@0.29.0 --lib test(worker) 1"),
     ], "receipt identities and audit lines must retain each exact version");
+}
+
+/// cas-23114: the queued form of a refused run keeps its isolated test
+/// environment, so the queued run tests what the worker asked for.
+#[test]
+fn queued_run_keeps_its_isolated_test_environment() {
+    let args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(x)"].map(str::to_string);
+    let test_env = ["HOME=/tmp/home".to_string(), "-CI".to_string()];
+    assert_eq!(
+        queue_command(Path::new("/cas root"), &args, Some(Path::new("/tmp/xdg")), &test_env),
+        "mkdir -p target && cas factory worker-check --cas-root '/cas root' --isolated-test-env /tmp/xdg \
+         --test-env HOME=/tmp/home --test-env -CI --detach -- nextest run -p cas --lib -E 'test(x)' \
+         > target/worker-check.log 2>&1"
+    );
 }

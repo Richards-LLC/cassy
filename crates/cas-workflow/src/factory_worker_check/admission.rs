@@ -86,24 +86,28 @@ impl std::fmt::Display for CapacityRefusal {
 }
 impl std::error::Error for CapacityRefusal {}
 
-/// The exact backgrounded form of this capped command, which the worker
-/// guard routes to a detached, queued run.
-pub(super) fn queue_command(cas_root: &Path, args: &[String]) -> String {
-    let quote = |arg: &String| if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_@.+/=:,-".contains(&byte)) {
-        arg.clone()
+/// The exact backgrounded form of this capped command: a detached, queued
+/// run of this runner. Raw cargo is refused for workers (H-03, cas-23114).
+/// It keeps the run's isolated test environment, so the queued run tests
+/// what was asked. Each `--test-env` value was validated first and cannot
+/// hold a credential: provider keys are only ever scrubbed, and a database
+/// URL must be password-free. A value repeats only what its caller passed.
+pub(super) fn queue_command(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> String {
+    let quote = |arg: &str| if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_@.+/=:,-".contains(&byte)) {
+        arg.to_owned()
     } else {
         format!("'{}'", arg.replace('\'', "'\"'\"'"))
     };
-    let words = args.iter().map(quote).collect::<Vec<_>>().join(" ");
-    if javascript::allowed_args(args) {
-        // Only Cargo shapes are rewritten by the guard; name the detached runner.
-        format!("cas factory worker-check --cas-root {} --detach -- {words} > target/worker-tests.log 2>&1",
-            quote(&cas_root.display().to_string()))
-    } else if args.first().is_some_and(|arg| arg == "nextest") {
-        format!("cargo {words} > target/worker-tests.log 2>&1 &")
-    } else {
-        format!("cargo check {words} > target/worker-check.log 2>&1 &")
+    let mut options = String::new();
+    if let Some(directory) = isolated_test_env {
+        options.push_str(&format!(" --isolated-test-env {}", quote(&directory.display().to_string())));
     }
+    for spec in test_env {
+        options.push_str(&format!(" --test-env {}", quote(spec)));
+    }
+    let words = args.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" ");
+    format!("mkdir -p target && cas factory worker-check --cas-root {}{options} --detach -- {words} > target/worker-check.log 2>&1",
+        quote(&cas_root.display().to_string()))
 }
 
 pub(super) fn recorded_refusal(root: &Path, repo: &Path, cause: &str, kind: crate::factory_capacity_wait::CapacityKind) -> anyhow::Error {
@@ -162,16 +166,37 @@ pub fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
     Err(CapacityRefusal(format!("max_concurrent_builders={cap} slots are occupied")).into())
 }
 
+/// cas-23114 (cas-2965): host-pressure admission for a capped build in `repo`.
+/// A worker's build never takes CAS_FACTORY_BUILD_GUARD=off. The worker role
+/// it runs under, or a live worker owning the checkout, makes it a worker's.
+pub(super) fn inspect_build(root: &Path, config: &crate::config::FactoryConfig, repo: &Path) -> crate::factory_build_guard::BuildGuardSnapshot {
+    let worker = std::env::var("CAS_AGENT_ROLE").is_ok_and(|role| role.trim().eq_ignore_ascii_case("worker"))
+        || crate::factory_worker_runs::worker_owned(root, repo);
+    crate::factory_build_guard::inspect_build(root, config, worker)
+}
+
 /// A factory daemon's candidate build takes the same admission and builder slot
 /// as a capped check. Holding the returned file holds the slot.
 pub fn admit_daemon_build(cas_root: &Path) -> std::result::Result<File, String> {
+    admit_build(cas_root, None)
+}
+
+/// [`admit_daemon_build`] for a worker check in `repo` (cas-23114).
+pub(super) fn admit_checkout_build(cas_root: &Path, repo: &Path) -> std::result::Result<File, String> {
+    admit_build(cas_root, Some(repo))
+}
+
+fn admit_build(cas_root: &Path, repo: Option<&Path>) -> std::result::Result<File, String> {
     let admit = || -> Result<std::result::Result<File, String>> {
         let config = crate::config::Config::load(cas_root)?.factory();
         let slots = cas_root.join("worker-check-slots");
         std::fs::create_dir_all(&slots)?;
         let admission = lock_file(&slots.join("admission.lock"))?;
         admission.lock_exclusive()?;
-        let snapshot = crate::factory_build_guard::inspect(cas_root, &config, 1);
+        let snapshot = match repo {
+            Some(repo) => inspect_build(cas_root, &config, repo),
+            None => crate::factory_build_guard::inspect(cas_root, &config, 1),
+        };
         let violations = snapshot.violations();
         if !violations.is_empty() {
             return Ok(Err(violations.join("; ")));
@@ -214,7 +239,7 @@ pub(super) fn violation_refusal(root: &Path, repo: &Path, snapshot: &crate::fact
 /// classifying, without taking any lock or slot. The authoritative check still
 /// runs under the admission lock after classification.
 pub(super) fn capacity_preflight(root: &Path, repo: &Path, config: &crate::config::FactoryConfig, slots: &Path) -> Result<()> {
-    let snapshot = crate::factory_build_guard::inspect(root, config, 1);
+    let snapshot = inspect_build(root, config, repo);
     let violations = snapshot.violations();
     if !violations.is_empty() {
         return Err(violation_refusal(root, repo, &snapshot, &violations));

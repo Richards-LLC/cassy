@@ -46,6 +46,15 @@ static RUN_ID: LazyLock<Regex> = LazyLock::new(|| {
 static DATE_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^(?:TZ=[A-Za-z0-9_/'"+-]+\s+)?(?:/bin/)?date(?:\s|$)"#).unwrap()
 });
+// cas-131a: a status the operator acts on, stated from memory, was stale.
+static STATUS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:live|deployed|merged|released|shipped|approved|on (?:main|staging|prod(?:uction)?))\b").unwrap()
+});
+/// Shell programs that read a status source: Git, GitHub, a URL, a database
+/// or a deploy host.
+const SOURCE_PROGRAMS: &[&str] = &[
+    "git", "gh", "curl", "cas", "psql", "sqlite3", "neonctl", "vercel", "wrangler", "kubectl", "fly", "flyctl",
+];
 static FAILED_COMMAND: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"exited with code [1-9]\d*").unwrap());
 
@@ -55,6 +64,7 @@ struct Receipts {
     stamped_clocks: HashSet<String>,
     eta: bool,
     runs: HashSet<u64>,
+    source_read: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,9 +72,10 @@ enum Missing {
     Clock,
     Eta,
     CiRun,
+    Status,
 }
 
-// gate[N-117 notice]: Operator reply lacks timing evidence
+// gate[N-117 notice]: Operator reply lacks timing or status evidence
 pub(super) fn notice(input: &HookInput) -> Option<String> {
     if !crate::harness_policy::is_supervisor(input) || input.stop_hook_is_reentrant() {
         return None;
@@ -83,6 +94,7 @@ pub(super) fn notice(input: &HookInput) -> Option<String> {
         Missing::Clock => "Read the current clock with `system action=estimate query=clock` before reporting a time.",
         Missing::Eta => "Read the active run or walk estimate and use its observed start and measured finish. If either is missing, say the ETA is unknown.",
         Missing::CiRun => "Inspect the run's jobs with `system action=estimate query=run:<id>` and cite the matching run ID or link beside the CI claim.",
+        Missing::Status => "Read the source this turn (main, the deploy run, the database or the verifier verdict) before stating a status such as merged, deployed or live.",
     }).collect();
     (!gaps.is_empty()).then(|| crate::gates::tag("N-117", gaps.join(" ")))
 }
@@ -91,6 +103,7 @@ fn missing(reply: &str, evidence: &Receipts) -> Vec<Missing> {
     let mut clock = false;
     let mut eta = false;
     let mut ci_run = false;
+    let mut status = false;
     let mut fenced = false;
     for line in reply.lines().map(str::trim) {
         if line.starts_with("```") || line.starts_with("~~~") {
@@ -119,11 +132,13 @@ fn missing(reply: &str, evidence: &Receipts) -> Vec<Missing> {
         if ci && (COST.is_match(line) || (has_duration && !has_eta)) {
             ci_run |= !run_verified;
         }
+        status |= !evidence.source_read && STATUS.is_match(line);
     }
     [
         (clock, Missing::Clock),
         (eta, Missing::Eta),
         (ci_run, Missing::CiRun),
+        (status, Missing::Status),
     ]
     .into_iter()
     .filter_map(|(set, gap)| set.then_some(gap))
@@ -216,7 +231,9 @@ enum ReadKind {
     Estimate,
     Run(u64),
     Date,
-    Context,
+    Source,
+    /// A Cassy tool result; `source` unless it only carried messages.
+    Context { source: bool },
 }
 
 fn read_kind(name: &str, input: &Value) -> Option<ReadKind> {
@@ -245,11 +262,15 @@ fn read_kind(name: &str, input: &Value) -> Option<ReadKind> {
         {
             return Some(ReadKind::Date);
         }
+        let program = command.split_whitespace().find(|word| !word.contains('='))?;
+        return SOURCE_PROGRAMS
+            .contains(&program.rsplit('/').next().unwrap_or(program))
+            .then_some(ReadKind::Source);
     }
     ["mcp__cas__", "mcp__cs__", "cas__", "cas_"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
-        .then_some(ReadKind::Context)
+        .then_some(ReadKind::Context { source: !name.ends_with("coordination") })
 }
 
 fn result_json(value: &Value) -> Option<Value> {
@@ -304,8 +325,13 @@ fn record(evidence: &mut Receipts, kind: ReadKind, output: &Value) {
         });
         return;
     }
+    if matches!(kind, ReadKind::Source) {
+        evidence.source_read |= !result_text(output).is_some_and(|text| FAILED_COMMAND.is_match(text));
+        return;
+    }
     record_context_value(evidence, output);
-    if matches!(kind, ReadKind::Context) {
+    if let ReadKind::Context { source } = kind {
+        evidence.source_read |= source;
         return;
     }
     let Some(output) = result_json(output) else {
@@ -330,6 +356,7 @@ fn record(evidence: &mut Receipts, kind: ReadKind, output: &Value) {
                 && time(&output["observed_at"]).is_some() =>
         {
             evidence.runs.insert(id);
+            evidence.source_read = true;
         }
         _ => {}
     }
@@ -515,6 +542,28 @@ mod tests {
             .unwrap();
             input.message = Some("The update was shown at 12:45 AM ET.".into());
             assert!(notice(&input).is_some());
+        }
+    }
+
+    /// cas-131a: a merged, live or deployed claim needs a read of its source
+    /// in the same turn. A failed command or a sent message is not a read.
+    #[test]
+    fn stop_advises_on_status_claims_without_a_source_read_this_turn() {
+        let reply = "Merged and live on main.";
+        assert_eq!(missing(reply, &Receipts::default()), [Missing::Status]);
+        for (name, input, output, read) in [
+            ("Bash", json!({"command":"git log --oneline -1 origin/main"}), "94328f2 Merge", true),
+            ("mcp__cas__task", json!({"action":"show","id":"cas-1"}), "Status: Closed", true),
+            ("Bash", json!({"command":"gh run view 1"}), "exited with code 1", false),
+            ("mcp__cas__coordination", json!({"action":"message"}), "sent", false),
+        ] {
+            let turn = [
+                json!({"type":"user","message":{"content":"Is it live?"}}),
+                json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":name,"id":"read","input":input}]}}),
+                json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"read","content":output}]}}),
+            ];
+            let evidence = receipts(&turn.map(|row| row.to_string()).join("\n"));
+            assert_eq!(missing(reply, &evidence).is_empty(), read, "{name} {input}");
         }
     }
 

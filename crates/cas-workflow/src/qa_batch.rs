@@ -1656,3 +1656,26 @@ pub fn ensure_deferred_close(
     }
     Err(debt_refusal(root, task, &repo, &target, Some(&head)))
 }
+
+#[cfg(test)]
+mod fetch_refusal_tests {
+    use super::fetch_refusal;
+    use crate::artifacts::{ArtifactRevoked, IdentityConflict, slack::PostError};
+
+    // A peer ledger that cannot be fetched yet may still arrive; one whose
+    // copy is revoked, changed or names another artifact never will.
+    #[test]
+    fn integrity_failures_invalidate_while_transport_failures_wait_cas_576e() {
+        let invalid = [
+            anyhow::Error::new(ArtifactRevoked { artifact_id: "art-ledger".into() }),
+            anyhow::Error::new(IdentityConflict("Cloud returned another artifact id".into())).context("fetching the ledger"),
+            anyhow::Error::new(PostError::new("artifact_checksum_mismatch", "bytes changed")),
+        ];
+        for error in invalid {
+            let refusal = fetch_refusal(error);
+            assert!(!refusal.unavailable, "{}", refusal.problem);
+        }
+        assert!(fetch_refusal(anyhow::Error::new(PostError::new("authority_unavailable", "retry later"))).unavailable);
+        assert!(fetch_refusal(anyhow::anyhow!("Cloud unreachable")).unavailable);
+    }
+}

@@ -266,14 +266,16 @@ fn cas_50713_unregistered_local_supervisor_is_not_a_live_cloud_peer() {
 }
 
 /// cas-2f10: Dec 16 the crown holder's peer list showed its own idle peer on
-/// prowl only as "live" while it sat at 0/8 workers for 149 minutes.
+/// prowl only as "live" while it sat at 0/8 workers for 149 minutes. Free
+/// means the workers the peer's project limit still admits: a machine limit
+/// of 20 with a project limit of 2 offers two, not twenty.
 #[test]
 fn cas_2f10_peers_show_staffing_and_offer_only_an_idle_own_peer() {
     let observed = now() - Duration::seconds(30);
-    let capacity = |workers: usize, idle_secs: Option<i64>| {
+    let capacity = |workers: usize, slots: usize, idle_secs: Option<i64>| {
         serde_json::json!({
-            "observed_at": observed, "free_slots": 2, "live_workers": workers, "max_workers": 8,
-            "project_workers": workers,
+            "observed_at": observed, "free_slots": 9, "live_workers": workers, "max_workers": 20,
+            "project_workers": workers, "worker_slots": slots,
             "idle_since": idle_secs.map(|secs| observed - Duration::seconds(secs)),
             "load_1m": null, "cpu_count": 8, "cpu_psi_avg10": null, "memory_psi_avg10": null,
         })
@@ -285,23 +287,29 @@ fn cas_2f10_peers_show_staffing_and_offer_only_an_idle_own_peer() {
         agent
     };
     let agents = [
-        with("idle", 20, capacity(0, Some(149 * 60))),
-        with("busy", 20, capacity(8, None)),
-        with("gone", 900, capacity(0, Some(149 * 60))),
+        with("idle", 20, capacity(0, 2, Some(149 * 60))),
+        with("busy", 20, capacity(2, 0, None)),
+        with("closed", 20, capacity(0, 0, Some(149 * 60))),
+        with("gone", 900, capacity(0, 2, Some(149 * 60))),
     ];
     let mut peers = repo_peers(&agents, REPO, &[], None, now());
     for peer in &mut peers {
         peer.own = Some(true);
     }
     let text = render_peers(REPO, &peers);
-    assert!(text.contains("    workers 0/8, 8 free, idle 2h\n"), "{text}");
-    assert!(text.contains("    workers 8/8, 0 free\n"), "{text}");
-    assert_eq!(text.matches("    workers").count(), 2, "a stale sample is not shown: {text}");
+    assert!(text.contains("    workers 0, 2 free, idle 2h\n"), "{text}");
+    assert!(text.contains("    workers 2, 0 free\n"), "{text}");
+    assert!(text.contains("    workers 0, 0 free, idle 2h\n"), "{text}");
+    assert_eq!(text.matches("    workers").count(), 3, "a stale sample is not shown: {text}");
 
     let hint = |peers: &[Peer]| idle_peer_hint(peers).split_whitespace().collect::<Vec<_>>().join(" ");
     let offered = hint(&peers[..]);
-    assert!(offered.contains("name-idle@box-a has no workers and 8 free slots, idle 2h"), "{offered}");
-    assert_eq!(offered.matches("Idle peer capacity").count(), 1, "busy and stale peers are not offered: {offered}");
+    assert!(offered.contains("name-idle@box-a has no workers and 2 free slots, idle 2h"), "{offered}");
+    assert_eq!(
+        offered.matches("Idle peer capacity").count(),
+        1,
+        "busy, project-capped and stale peers are not offered: {offered}"
+    );
     peers.iter_mut().find(|peer| peer.agent_id == "idle").unwrap().own = Some(false);
     assert_eq!(hint(&peers[..]), "", "another account's supervisor is not offered");
 }

@@ -95,16 +95,15 @@ impl Peer {
         self.canonical_id.as_deref().and_then(project_name)
     }
 
-    /// cas-2f10: worker staffing from the peer's last capacity sample.
+    /// cas-2f10: worker staffing from the peer's last capacity sample. A
+    /// sample without the project's worker headroom has none to offer.
     pub fn staffing(&self) -> Option<Staffing> {
         let capacity: crate::factory_build_routing::BuildCapacity =
             serde_json::from_value(self.build_capacity.clone()?).ok()?;
-        let (live, max) = (capacity.live_workers?, capacity.max_workers?);
-        let workers = capacity.project_workers.unwrap_or(live);
+        let workers = capacity.project_workers?;
         Some(Staffing {
             workers,
-            max,
-            free: max.saturating_sub(live),
+            free: capacity.worker_slots?,
             idle_since: capacity.idle_since.filter(|_| workers == 0),
             observed_at: capacity.observed_at,
         })
@@ -122,12 +121,11 @@ impl Peer {
     }
 }
 
-/// A peer's workers on this repo, its machine's worker limit and free slots,
-/// and since when it has had no workers (cas-2f10).
+/// A peer's workers on this repo, the workers its machine and project limits
+/// still admit, and since when it has had no workers (cas-2f10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Staffing {
     pub workers: usize,
-    pub max: usize,
     pub free: usize,
     pub idle_since: Option<DateTime<Utc>>,
     pub observed_at: DateTime<Utc>,
@@ -479,9 +477,8 @@ pub fn render_peers(canonical_id: &str, peers: &[Peer]) -> String {
         ));
         if let Some(staffing) = peer.staffing().filter(|_| peer.live) {
             out.push_str(&format!(
-                "    workers {}/{}, {} free{}\n",
+                "    workers {}, {} free{}\n",
                 staffing.workers,
-                staffing.max,
                 staffing.free,
                 staffing.idle_label(),
             ));

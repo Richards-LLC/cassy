@@ -198,6 +198,7 @@ impl BuildGuardSnapshot {
             max_workers: None,
             project_workers: None,
             idle_since: None,
+            worker_slots: None,
             pulled_at: None,
         }
     }

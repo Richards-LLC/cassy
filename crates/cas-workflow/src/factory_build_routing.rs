@@ -42,6 +42,11 @@ pub struct BuildCapacity {
     /// When `project_workers` last fell to zero, as this daemon saw it.
     #[serde(default)]
     pub idle_since: Option<DateTime<Utc>>,
+    /// Workers this project can still start here: the smaller of the
+    /// machine's and the project's remaining worker limits (cas-2f10). Builder
+    /// load is `free_slots`.
+    #[serde(default)]
+    pub worker_slots: Option<usize>,
     pub load_1m: Option<f64>,
     pub cpu_count: usize,
     pub cpu_psi_avg10: Option<f64>,
@@ -71,6 +76,7 @@ pub fn publish_capacity(root: &Path, agent: &mut cas_types::Agent) {
             sample.live_workers = Some(workers.total());
             sample.project_workers = Some(workers.project_workers);
             sample.idle_since = idle_since(root, workers.project_workers == 0, sample.observed_at);
+            sample.worker_slots = Some(workers.remaining(&config));
             sample.free_slots = sample.free_slots.min(workers.remaining(&config));
         }
         Err(_) => sample.free_slots = 0,

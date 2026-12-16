@@ -1720,6 +1720,31 @@ pub fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     assert!(!app.supervisor_stall_event_is_current(
         &event, &app.unfiltered_director_data, &Default::default(), &progress,
     ));
+
+    // cas-2f10: delivery re-checks the crown holder the wake names, whatever
+    // the ready list did meanwhile. A crown acquired, changed or released
+    // since detection drops the wake for a fresh one.
+    let wake = |tasks: &[&str], holder: Option<&str>| DirectorEvent::SupervisorStalled {
+        next_step: SupervisorActionableState::IdleFactoryReadyWork {
+            tasks: tasks.iter().map(|id| id.to_string()).collect(),
+            crown_holder: holder.map(str::to_string),
+        },
+        occurrence: chrono::Utc::now().to_rfc3339(), actionable_idle_secs: 600,
+        operator_page_episode: None,
+    };
+    let current = |app: &super::FactoryApp, event: &DirectorEvent| {
+        let progress = super::stall_session_progress_named(&cas, session, None);
+        app.supervisor_stall_event_is_current(event, &app.unfiltered_director_data, &Default::default(), &progress)
+    };
+    holder.expires_at = now + chrono::Duration::minutes(10);
+    crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
+    assert!(!current(&app, &wake(&["cas-live"], None)), "a crown acquired since detection");
+    assert!(current(&app, &wake(&["cas-gone"], Some("remote@other-machine"))), "ready-list churn");
+    assert!(!current(&app, &wake(&["cas-live"], Some("former@machine"))), "a crown that changed hands");
+    holder.expires_at = now - chrono::Duration::seconds(1);
+    crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
+    assert!(!current(&app, &wake(&["cas-live"], Some("remote@other-machine"))), "a released crown");
+    assert!(current(&app, &wake(&["cas-live"], None)));
 }
 
 // app-test #[test]

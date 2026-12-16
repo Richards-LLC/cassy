@@ -61,7 +61,8 @@ pub enum SupervisorActionableState {
     ///
     /// cas-2f10: `crown_holder` names the peer (`name@machine`) that holds the
     /// project crown. This supervisor then asks it for a share of the work,
-    /// once per idle episode, instead of staying silent.
+    /// once per idle episode, instead of staying silent. Delivery re-checks
+    /// it, since a crown acquired, changed or released changes the step.
     IdleFactoryReadyWork { tasks: Vec<String>, crown_holder: Option<String> },
 }
 
@@ -194,10 +195,14 @@ impl SupervisorActionableState {
     }
 
     /// Whether `fresh` asks the supervisor for the same step as `self`. The
-    /// idle-factory step is the same whichever tasks wait (cas-979c).
+    /// idle-factory step is the same whichever tasks wait (cas-979c), but not
+    /// once the crown holder it names has changed (cas-2f10).
     pub fn same_step(&self, fresh: &Self) -> bool {
         match (self, fresh) {
-            (Self::IdleFactoryReadyWork { .. }, Self::IdleFactoryReadyWork { .. }) => true,
+            (
+                Self::IdleFactoryReadyWork { crown_holder, .. },
+                Self::IdleFactoryReadyWork { crown_holder: fresh_holder, .. },
+            ) => crown_holder == fresh_holder,
             _ => self == fresh,
         }
     }

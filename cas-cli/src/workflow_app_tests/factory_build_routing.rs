@@ -110,13 +110,23 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     assert!(retry_route(&root, &sender).await.unwrap().is_none());
     assert_eq!(server.received_requests().await.unwrap().iter().filter(|r| r.method == "POST").count(), 0);
 
-    // cas-2f10: an idle project publishes since when, and the episode holds
+    // A machine limit of 20 and a project limit of 2.
+    let user = env.home().join(".cas");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("config.toml"), "[factory]\nmax_workers = 20\n").unwrap();
+    let mut config = crate::config::Config::load(&root).unwrap();
+    config.factory.get_or_insert_with(Default::default).max_workers = Some(2);
+    config.save(&root).unwrap();
+
+    // cas-2f10: an idle project publishes since when and the two workers its
+    // project limit admits, not the machine's twenty; the episode holds
     // until one of its workers lives.
     publish_capacity(&root, &mut sender);
     let idle: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     publish_capacity(&root, &mut sender);
     let still: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     assert_eq!(idle["project_workers"], 0);
+    assert_eq!(idle["worker_slots"], 2);
     assert!(idle["idle_since"].is_string(), "{idle}");
     assert_eq!(still["idle_since"], idle["idle_since"]);
 
@@ -131,12 +141,6 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     worker.id = "foreign-row".into(); worker.name = "foreign-row".into();
     worker.pid = Some(std::process::id()); worker.machine_id = Some("other-machine".into());
     agents.register(&worker).unwrap();
-    let user = env.home().join(".cas");
-    std::fs::create_dir_all(&user).unwrap();
-    std::fs::write(user.join("config.toml"), "[factory]\nmax_workers = 20\n").unwrap();
-    let mut config = crate::config::Config::load(&root).unwrap();
-    config.factory.get_or_insert_with(Default::default).max_workers = Some(2);
-    config.save(&root).unwrap();
     publish_capacity(&root, &mut sender);
     let sample: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     assert_eq!(sample["live_workers"], 1);
@@ -144,12 +148,15 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     assert!(sample["idle_since"].is_null(), "{sample}");
     assert_eq!(sample["max_workers"], 20);
     assert_eq!(sample["free_slots"], 1);
+    assert_eq!(sample["worker_slots"], 1);
     worker.id = "last-local-slot".into(); worker.name = "last-local-slot".into();
     worker.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
     agents.register(&worker).unwrap();
     publish_capacity(&root, &mut sender);
     let sample: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     assert_eq!(sample["free_slots"], 0);
+    assert_eq!(sample["project_workers"], 2);
+    assert_eq!(sample["worker_slots"], 0, "two workers fill the project's limit of 2");
 }
 
 /// cas-2f10: Dec 16 the crown holder filled 8/8 workers while its own peer on
@@ -166,6 +173,7 @@ async fn crown_holder_hears_once_per_idle_peer_episode_cas_2f10() {
             serde_json::from_str(peer["metadata"][CAPACITY_META].as_str().unwrap()).unwrap();
         capacity["live_workers"] = workers.into();
         capacity["project_workers"] = workers.into();
+        capacity["worker_slots"] = (8 - workers).into();
         capacity["idle_since"] = (Utc::now() - Duration::minutes(idle_mins)).to_rfc3339().into();
         peer["metadata"][CAPACITY_META] = capacity.to_string().into();
         peer

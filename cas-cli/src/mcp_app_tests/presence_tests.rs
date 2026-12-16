@@ -1738,16 +1738,26 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
             .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        let result = Command::new(std::env::current_exe().unwrap())
+        let ran = tempfile::NamedTempFile::new().unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "mcp::daemon::presence_tests::replacement_backend_keeps_unstamped_supervisor_online_cas_7a27",
+                &format!("{module}::replacement_backend_keeps_unstamped_supervisor_online_cas_7a27"),
                 "--nocapture",
             ])
             .env("CASSY_TEST_OLD_BACKEND", old.id().to_string())
-            .status();
+            .env("CASSY_TEST_RECOVERY_RAN", ran.path())
+            .output();
         old.wait().unwrap();
-        assert!(result.unwrap().success());
+        let output = output.unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read_to_string(ran.path()).unwrap(), "replacement-supervisor");
         return;
     };
     let front = std::os::unix::process::parent_id();
@@ -1854,6 +1864,7 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
     fx.cloud.state().agents.clear();
     heartbeat_tick(&daemon).await;
     assert!(live_ids().is_empty());
+    std::fs::write(std::env::var("CASSY_TEST_RECOVERY_RAN").unwrap(), id).unwrap();
 }
 
 #[tokio::test]

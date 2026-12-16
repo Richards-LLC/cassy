@@ -386,6 +386,8 @@ export class LaunchSheet {
   private projectMissing = false;
   private refusal: Refused | undefined;
   private profilesGeneration = 0;
+  /** The latest account and route read; Start waits for it rather than launch without them. */
+  private profilesLoad: Promise<void> = Promise.resolve();
   private loads = new AbortController();
   /** Bumped per launch; a stale wait never lands the operator anywhere. */
   private launchGeneration = 0;
@@ -599,7 +601,11 @@ export class LaunchSheet {
   }
 
   /** `afterRefusal` keeps the refused account out of the list even when the machine's answer still calls it signed in. */
-  private async loadProfiles(machineId: string, afterRefusal = false): Promise<void> {
+  private loadProfiles(machineId: string, afterRefusal = false): Promise<void> {
+    return this.profilesLoad = this.readProfiles(machineId, afterRefusal);
+  }
+
+  private async readProfiles(machineId: string, afterRefusal: boolean): Promise<void> {
     const generation = ++this.profilesGeneration;
     const signal = this.loads.signal;
     if (!afterRefusal) this.signedOut.clear();
@@ -633,7 +639,9 @@ export class LaunchSheet {
   private chosenAccount(): string | undefined {
     const offered = this.offered();
     const explicit = this.accounts[this.cli];
-    return offered.some((profile) => profile.name === explicit) ? explicit : defaultAccount({ installed: true, profiles: offered });
+    if (offered.some((profile) => profile.name === explicit)) return explicit;
+    // A carried supervisor needs no sign-in, so a signed-out account is as good a default as any.
+    return defaultAccount({ installed: true, profiles: this.carried() ? offered.map((profile) => ({ ...profile, logged_in: true })) : offered });
   }
 
   private routeState(): ReturnType<typeof routeStep> {
@@ -1028,6 +1036,12 @@ export class LaunchSheet {
     if (!machine || !this.selection || !this.usable() || this.view === "starting") return;
     const clicked = performance.now();
     const generation = ++this.launchGeneration;
+    // Start on the project step can beat the project's accounts and route.
+    for (let load: Promise<void> | undefined; this.profiles.status === "loading" && load !== this.profilesLoad;) {
+      load = this.profilesLoad;
+      await load;
+      if (generation !== this.launchGeneration || !this.dialog?.open || !this.selection) return;
+    }
     const selection = this.selection;
     const cli = this.cli;
     const profile = this.chosenAccount();

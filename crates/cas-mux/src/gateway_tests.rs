@@ -197,6 +197,47 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
     }
 }
 
+/// cas-8604: Commander's New Session routes a Claude or Codex supervisor
+/// through the project's hub from startup, whatever the project setting says
+/// later. It has no direct sign-in to fall back on, so a hub that is down, or
+/// no longer routes that client, refuses the start instead of going direct.
+#[test]
+fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let endpoint = hub();
+    let key = key_file(temp.path(), "client.key", KEY, 0o600);
+    let supervisor = |cli: SupervisorCli| {
+        Pane::build_supervisor_config("supervisor", temp.path().to_path_buf(), Some(&cas_root), cli, cli, &[], None, None, None)
+    };
+    write_config(&cas_root, &format!("enabled = false\nendpoint = \"{endpoint}\"\nkey_file = \"{}\"\n", key.display()));
+    for cli in [SupervisorCli::Claude, SupervisorCli::Codex] {
+        let direct = supervisor(cli);
+        assert_eq!(transport(&direct), None, "{cli:?}: a supervisor Commander did not route is untouched");
+        let mut routed = direct.clone();
+        route_supervisor(&mut routed, Some(&cas_root), "supervisor");
+        assert_eq!(transport(&routed), Some("gateway"), "{cli:?}");
+        let env = |key: &str| routed.env.iter().rev().find_map(|(k, v)| (k == key).then_some(v.as_str()));
+        assert_eq!(env(GATEWAY_KEY_FILE_ENV), Some(key.to_str().unwrap()), "{cli:?}");
+        if cli == SupervisorCli::Codex {
+            assert!(routed.args.contains(&"model_provider=\"cas_gateway\"".to_string()));
+        } else {
+            assert_eq!(env("ANTHROPIC_BASE_URL"), Some(endpoint.as_str()));
+        }
+    }
+    for (gateway, reason) in [
+        (format!("endpoint = \"http://127.0.0.1:9\"\nkey_file = \"{}\"\n", key.display()), "the home gateway is not ready"),
+        (format!("endpoint = \"{endpoint}\"\nkey_file = \"{}\"\nclients = [\"codex\"]\n", key.display()), "no longer routes claude"),
+    ] {
+        write_config(&cas_root, &format!("enabled = true\n{gateway}"));
+        let mut refused = supervisor(SupervisorCli::Claude);
+        route_supervisor(&mut refused, Some(&cas_root), "supervisor");
+        assert!(refusal(&refused).is_some_and(|why| why.contains(reason)), "{:?}", refusal(&refused));
+        assert!(!refused.env.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"), "never direct on the hub's address");
+    }
+}
+
 /// agy has no Google sign-in under the hub, and its catalogue there is the hub's whole
 /// listing, so an unpinned launch must land on a Gemini model; a hub with none is not
 /// an agy route.

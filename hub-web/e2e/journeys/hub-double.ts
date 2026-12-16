@@ -1509,13 +1509,14 @@ export class HubDouble {
     if (refusal) return route.fulfill({ status: refusal.status, json: { error: refusal.error, detail: refusal.detail } });
     const known = world.projects.find((project) => target.kind === "project" && project.id === target.id);
     if (known?.running_session) return route.fulfill({ status: 200, json: { session: known.running_session, attached: true } });
-    // hub/server.rs selected_profile: unknown → 400 invalid_profile, logged out → 422 not_logged_in.
+    // hub/server.rs selected_profile: unknown → 400 invalid_profile, logged out → 422 not_logged_in
+    // unless the ready gateway carries the supervisor (journeys offer it only for supported ones).
     const cliProfiles = world.profiles?.[String(body.supervisor_cli)]?.profiles ?? [];
     let profile: string | undefined;
     if (typeof body.profile === "string") {
       const row = cliProfiles.find((candidate) => candidate.name === body.profile);
       if (!row) return route.fulfill({ status: 400, json: { error: "invalid_profile", detail: "selected profile is unavailable for this CLI" } });
-      if (!row.logged_in) return route.fulfill({ status: 422, json: { error: "not_logged_in", detail: "selected profile is unavailable for this CLI" } });
+      if (!row.logged_in && body.routing !== "gateway") return route.fulfill({ status: 422, json: { error: "not_logged_in", detail: "selected profile is unavailable for this CLI" } });
       profile = row.name;
     } else profile = cliProfiles.find((candidate) => candidate.is_default)?.name ?? "main";
     const name = world.names.shift();

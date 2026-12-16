@@ -66,8 +66,14 @@ const SUPERVISOR_CLIENTS: [&str; 2] = ["claude", "codex"];
 /// it on the gateway ([`SUPERVISOR_ROUTE_ENV`] on its daemon, so a restart
 /// keeps it). Anything else leaves the supervisor as it was.
 pub(crate) fn apply_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &str) {
+    if std::env::var(SUPERVISOR_ROUTE_ENV).as_deref() == Ok("gateway") {
+        route_supervisor(config, cas_root, name);
+    }
+}
+
+fn route_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &str) {
     let cli = config.effective_command().to_string();
-    if std::env::var(SUPERVISOR_ROUTE_ENV).as_deref() != Ok("gateway") || !SUPERVISOR_CLIENTS.contains(&cli.as_str()) {
+    if !SUPERVISOR_CLIENTS.contains(&cli.as_str()) {
         return;
     }
     let settings = load(cas_root.map(PathBuf::as_path), Some("gateway"));

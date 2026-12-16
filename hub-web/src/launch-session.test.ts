@@ -3,7 +3,7 @@ import { commandTokensMarkup } from "./command-tokens";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   LaunchSheet, accountLoginCommand, accountStep, defaultAccount, defaultSupervisorCli,
-  filterProjects, launchReachable, launchRefusal, launchSheetMarkup, sortProjects,
+  filterProjects, launchReachable, launchRefusal, launchSheetMarkup, routeStep, sortProjects,
   type BrowseListing, type GatewayRouteOption, type LaunchHost, type LaunchMachine, type LaunchProfiles, type LaunchProject, type LaunchRefusal,
   type LaunchRequest, type LaunchResult, type LaunchTarget, type LaunchTiming, type ProjectCatalog,
 } from "./launch-session";
@@ -77,8 +77,8 @@ describe("launch model", () => {
       [{ status: 422, code: "profile_missing" }, 2],
       [{ status: 422, code: "cli_probe_failed" }, 2],
       [{ status: 400, code: "invalid_supervisor_cli" }, 2],
-      [{ status: 422, code: "gateway_unavailable" }, 3],
-      [{ status: 400, code: "invalid_routing" }, 3],
+      [{ status: 422, code: "gateway_unavailable" }, 2],
+      [{ status: 400, code: "invalid_routing" }, 2],
       [{ status: 400, code: "invalid_workers" }, 3],
       [{ status: 400, code: "invalid_target" }, 1],
       [{ status: 500, code: "containment_unavailable" }, "machine"],
@@ -682,30 +682,44 @@ describe("accounts (cas-9666)", () => {
     expect(calls.launches.map((launch) => launch.request.profile)).toEqual(["main", "support@petrastella.io"]);
   });
 
-  it("offers the worker route only with workers to route, pins the one chosen, and never a gateway that isn't running", async () => {
-    for (const [available, sent] of [[true, "gateway"], [false, "direct"]] as const) {
-      const gateway: GatewayRouteOption = { available, preselected: available ? "direct" : "gateway", clients: ["claude", "codex"] };
-      const { sheet: s, calls, dialog } = sheet({ machines: [ATLAS], profiles: async (target) => ({ ...ACCOUNTS, ...(target ? { gateway } : {}) }), catalog: CATALOG });
-      s.open();
-      await flush();
-      pick(dialog(), 'input[name="launch-project"]');
-      await flush();
-      const route = q(dialog(), '[data-testid="launch-route"]');
-      expect(route.hidden).toBe(true);
-      q(dialog(), '[data-launch-action="more"]').click();
-      expect(route.hidden).toBe(false);
-      expect(q<HTMLInputElement>(route, 'input[name="launch-route"][value="direct"]').checked).toBe(true);
-      expect(route.querySelector('input[name="launch-route"][value="gateway"]') !== null).toBe(available);
-      if (available) pick(dialog(), 'input[name="launch-route"][value="gateway"]');
-      else {
-        q(route, '[data-launch-action="start-gateway"]').click();
-        expect(calls.accounts).toEqual(["atlas"]);
-      }
-      submit(dialog());
-      await vi.waitFor(() => expect(calls.launches[0]?.request).toMatchObject({ workers: 1, routing: sent }));
-      s.close();
-      document.body.innerHTML = "";
-    }
+  it("routes a carried supervisor from the project step with no workers and no sign-in, and refuses a chosen gateway that isn't running", async () => {
+    // The incident: the project's gateway is on and ready, and every Claude account reads signed out.
+    const signedOut: LaunchProfiles = { ...ACCOUNTS, claude: { installed: true, profiles: ACCOUNTS.claude!.profiles.map((profile) => ({ ...profile, logged_in: false })) } };
+    const ready: GatewayRouteOption = { available: true, preselected: "gateway", clients: ["claude", "codex"], supervisor_clients: ["claude", "codex"] };
+    // A hub that predates supervisor routing carries no supervisor.
+    expect(routeStep({ ...ready, supervisor_clients: undefined }, undefined, "claude")).toMatchObject({ supervisor: false });
+    let answer: (profiles: LaunchProfiles) => void = () => {};
+    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: (target) => target ? new Promise<LaunchProfiles>((resolve) => { answer = resolve; }) : Promise.resolve(ACCOUNTS) });
+    routed.sheet.open();
+    await flush();
+    pick(routed.dialog(), 'input[name="launch-project"]');
+    submit(routed.dialog());
+    answer({ ...signedOut, gateway: ready });
+    await vi.waitFor(() => expect(routed.calls.launches).toHaveLength(1));
+    expect(routed.calls.launches[0].request).toEqual({ target: CAS_SRC, supervisor_cli: "claude", profile: "main", routing: "gateway" });
+    const route = q(routed.dialog(), '[data-launch-step="2"] [data-testid="launch-route"]');
+    expect(route.hidden).toBe(false);
+    expect(q<HTMLInputElement>(route, 'input[name="launch-route"][value="gateway"]').checked).toBe(true);
+    expect(q(routed.dialog(), '[data-testid="launch-recap"]').textContent).toContain("Claude · main, through the home gateway");
+    routed.sheet.close();
+    document.body.innerHTML = "";
+
+    // Direct still needs a signed-in account; a gateway that stopped is refused, never sent direct.
+    const down = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: async (target) => ({ ...signedOut, ...(target ? { gateway: { ...ready, available: false, reason: "hub unreachable" } } : {}) }), result: { ok: false, status: 422, code: "gateway_unavailable" } });
+    down.sheet.open();
+    await flush();
+    pick(down.dialog(), 'input[name="launch-project"]');
+    await flush();
+    expect(down.dialog().querySelector('input[name="launch-account"]')).toBeNull();
+    expect(down.dialog().querySelectorAll('[data-launch-action="sign-in"]')).toHaveLength(3);
+    submit(down.dialog());
+    await vi.waitFor(() => expect(q(down.dialog(), '[data-launch-note="2"] [data-launch-action="use-direct"]')).not.toBeNull());
+    expect(down.calls.launches[0].request.routing).toBe("gateway");
+    q(down.dialog(), '[data-launch-note="2"] [data-launch-action="use-direct"]').click();
+    submit(down.dialog());
+    await vi.waitFor(() => expect(down.calls.launches[1]?.request.routing).toBe("direct"));
+    down.sheet.close();
+    document.body.innerHTML = "";
   });
 });
 

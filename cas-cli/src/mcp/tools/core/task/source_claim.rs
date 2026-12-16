@@ -95,7 +95,7 @@ impl CasCore {
     /// not authorize Slack mutations: that service still authenticates its caller.
     pub(crate) fn source_claim_actor(&self) -> Option<crate::types::Agent> {
         let agents = self.open_agent_store().ok()?;
-        let actor = agents.get(&self.get_agent_id().ok()?).ok()?;
+        let actor = self.registration()?;
         if actor.role == AgentRole::Worker {
             let Some(session) = actor.factory_session.as_deref() else {
                 return Some(actor);

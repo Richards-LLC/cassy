@@ -69,6 +69,9 @@ pub struct CasCore {
     pub(crate) cli_harness: Option<u32>,
     /// One immutable caller per core; clones share its activity rate limit.
     pub(crate) worker_mcp_activity: Arc<Mutex<WorkerMcpActivityState>>,
+    /// The registration this core committed or first resolved its ID to.
+    /// A cached ID alone can name a successor; clones act for one caller.
+    pub(crate) committed: Arc<Mutex<Option<crate::types::Agent>>>,
     /// Peer reference for sending MCP notifications (Claude Code 2.1.0+)
     /// Captured on first request, used to notify client of resource changes
     pub(crate) peer: Arc<RwLock<Option<Peer<RoleServer>>>>,
@@ -129,14 +132,67 @@ impl CasCore {
     }
 
     /// The registration this core acts as, for writes that must land on it
-    /// and on no successor that reuses the ID: the daemon's bound heartbeat
-    /// owner, else the stored row as it is now.
+    /// and on no successor that reuses the ID. `get_agent_id` has just
+    /// checked the stored row against the pin; it is never reloaded by ID.
     pub(crate) fn registration(&self) -> Option<crate::types::Agent> {
         let id = self.get_agent_id().ok()?;
-        match self.daemon.as_ref().and_then(|daemon| daemon.heartbeat_owner()) {
-            Some(owner) if owner.id == id => Some((*owner).clone()),
-            _ => self.open_agent_store().ok()?.get(&id).ok(),
+        self.pinned(&id)
+    }
+
+    /// [`Self::registration`] for a caller that must not register or revive:
+    /// the stored row, while it is still the one this core pinned.
+    pub(crate) fn current_registration(&self, id: &str) -> Option<crate::types::Agent> {
+        let row = self.open_agent_store().ok()?.get(id).ok()?;
+        let pinned = self.pinned(id);
+        if Self::pin_guards(pinned.as_ref(), &row)
+            && !self.still_acts_for(pinned.as_ref(), &row, false)
+        {
+            return None;
         }
+        self.pin(&row);
+        Some(row)
+    }
+
+    fn pinned(&self, id: &str) -> Option<crate::types::Agent> {
+        self.committed.lock().ok()?.clone().filter(|agent| agent.id == id)
+    }
+
+    /// Only this core's own row: registration also announces other agents.
+    fn pin(&self, agent: &crate::types::Agent) {
+        if self.agent_id.get().and_then(Option::as_deref) == Some(agent.id.as_str())
+            && let Ok(mut pinned) = self.committed.lock()
+        {
+            *pinned = Some(agent.clone());
+        }
+    }
+
+    /// Workers are rehomed and restamped in place; a supervisor row is not.
+    fn pin_guards(pinned: Option<&crate::types::Agent>, row: &crate::types::Agent) -> bool {
+        use crate::types::AgentRole::Supervisor;
+        row.role == Supervisor || pinned.is_some_and(|pinned| pinned.role == Supervisor)
+    }
+
+    /// Whether a supervisor row is still the one this core pinned. A dead row
+    /// may be repaired within its epoch on this machine. A live row must name
+    /// the same process, unless an explicit start under this harness rewrote
+    /// it: the proof a daemon needs before it adopts a heartbeat.
+    fn still_acts_for(
+        &self,
+        pinned: Option<&crate::types::Agent>,
+        row: &crate::types::Agent,
+        repair: bool,
+    ) -> bool {
+        let local = row.machine_id.as_deref()
+            .is_none_or(|machine| machine == crate::types::Agent::get_or_generate_machine_id());
+        let Some(pinned) = pinned else { return !repair || local };
+        let same_epoch = pinned.registered_at == row.registered_at
+            && pinned.factory_session == row.factory_session
+            && pinned.machine_id == row.machine_id;
+        let same_process = pinned.pid == row.pid
+            && pinned.pid_starttime == row.pid_starttime
+            && pinned.ppid == row.ppid;
+        (same_epoch && if repair { local } else { same_process })
+            || (row.is_alive() && EmbeddedDaemon::owns_current_supervisor(&self.cas_root, row))
     }
 
     pub(crate) fn has_server_internal_identity(&self, agent_id: &str) -> bool {
@@ -601,6 +657,11 @@ impl CasCore {
     pub(crate) fn get_registered_agent_id_read_only(&self) -> Result<String, McpError> {
         let id = self.resolve_registered_agent_id_read_only()?;
         let _ = self.agent_id.set(Some(id.clone()));
+        if self.pinned(&id).is_none()
+            && let Ok(row) = self.open_agent_store()?.get(&id)
+        {
+            self.pin(&row);
+        }
         Ok(id)
     }
 
@@ -773,9 +834,20 @@ impl CasCore {
                         ),
                         crate::mcp::daemon::LivenessOutcome::Dead { .. }
                     );
-                if (!repair && agent.is_alive())
-                    || crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &agent)
-                        .map_err(Self::registration_error)?
+                // A cached ID does not prove this core still acts for the row:
+                // a successor may have reused it, here or on another machine.
+                let pinned = self.pinned(agent_id);
+                if Self::pin_guards(pinned.as_ref(), &agent)
+                    && !self.still_acts_for(pinned.as_ref(), &agent, repair)
+                {
+                    return Err(Self::ended_supervisor_error());
+                }
+                if !repair && agent.is_alive() {
+                    self.pin(&agent);
+                    return Ok(());
+                }
+                if crate::mcp::daemon::supervisor_session_ended(&self.cas_root, &agent)
+                    .map_err(Self::registration_error)?
                 {
                     return Ok(());
                 }
@@ -817,11 +889,13 @@ impl CasCore {
                         agent_store.update_if_current(&read, &agent).map_err(Self::registration_error)?;
                     }
                     if agent.is_alive() {
+                        self.pin(&agent);
                         return Ok(());
                     }
                     agent_store.revive(agent_id).map_err(Self::registration_error)?;
                     agent = agent_store.get(agent_id).map_err(Self::registration_error)?;
                 }
+                self.pin(&agent);
 
                 // Resume heartbeats
                 if let Some(ref daemon) = self.daemon {
@@ -867,6 +941,7 @@ impl CasCore {
                 let agent = Self::register_mcp(
                     agent_store.as_ref(), &agent, None, retired.as_ref(), configured_role, false,
                 )?;
+                self.pin(&agent);
 
                 // Start heartbeats
                 if let Some(ref daemon) = self.daemon {
@@ -1087,6 +1162,7 @@ impl CasCore {
 
         crate::mcp::tools::service::mutation_receipt::registration_committed(&canonical_id, &session_id);
         self.bind_agent_identity(canonical_id.clone(), bind_source)?;
+        self.pin(&registered);
         if let Err(error) = crate::supervisor_continuity::resume(&self.cas_root, &registered) {
             warn!(%error, "supervisor handoff publication will retry at startup");
         }
@@ -1475,6 +1551,39 @@ mod role_registration_tests {
             agents.update(&successor).unwrap();
             assert!(core.get_agent_id().is_err(), "old core repaired a foreign successor: {status}");
             assert_eq!(agents.get(&id).unwrap().ppid, successor.ppid);
+
+            // A successor alive in another process: the old core neither acts
+            // for it nor hands its row to a later writer.
+            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let mut live = agents.get(&id).unwrap();
+            live.pid = Some(child.id());
+            crate::mcp::daemon::stamp_pid_fingerprint(&mut live, child.id());
+            live.ppid = None;
+            agents.update(&live).unwrap();
+            let refused = core.get_agent_id().is_err()
+                && core.registration().is_none()
+                && core.current_registration(&id).is_none();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(refused, "old core acted for a live successor: {status}");
+
+            // A successor that took a new epoch and died is not revived.
+            let mut ended = agents.get(&id).unwrap();
+            ended.registered_at += chrono::Duration::seconds(1);
+            ended.pid = Some(i32::MAX as u32);
+            ended.status = crate::types::AgentStatus::Stale;
+            agents.update(&ended).unwrap();
+            assert!(core.get_agent_id().is_err(), "old core revived a later epoch: {status}");
+            assert_eq!(agents.get(&id).unwrap().status, crate::types::AgentStatus::Stale);
+
+            // Nor is another machine's row, even by a core with no history.
+            let mut remote = agents.get(&id).unwrap();
+            remote.machine_id = Some("another-machine".into());
+            agents.update(&remote).unwrap();
+            let fresh = CasCore::with_daemon(root.clone(), None, None);
+            fresh.bind_agent_identity(id.clone(), AgentIdentitySource::ServerInternal).unwrap();
+            assert!(fresh.get_agent_id().is_err(), "repaired another machine's row: {status}");
+            assert_eq!(agents.get(&id).unwrap().pid, Some(i32::MAX as u32));
         }
     }
 

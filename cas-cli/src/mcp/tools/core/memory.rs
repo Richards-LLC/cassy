@@ -377,6 +377,7 @@ impl CasCore {
             agent_identity_source: std::sync::OnceLock::new(),
             cli_harness: None,
             worker_mcp_activity: Default::default(),
+            committed: Default::default(),
             peer: std::sync::Arc::new(std::sync::RwLock::new(None)),
             cached_store: std::sync::OnceLock::new(),
             cached_rule_store: std::sync::OnceLock::new(),

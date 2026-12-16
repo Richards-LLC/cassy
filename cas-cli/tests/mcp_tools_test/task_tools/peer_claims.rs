@@ -2299,6 +2299,45 @@ async fn cas_50713_renewal_does_not_alarm_after_dead_holder_epoch_changes() {
     assert_renewal_snapshot_race("epoch").await;
 }
 
+/// A registration replaced since its caller read it cannot hand back a
+/// source: the Cloud lock under that ID is its successor's now.
+#[tokio::test]
+async fn handoff_by_a_replaced_registration_keeps_the_cloud_lock_cas_7a27() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("XDG_CONFIG_HOME", env.home().join(".config"));
+    let cloud = FakeCloud::start();
+    let alpha = machine(&cloud.url, PROJECT, "handoff-owner");
+    cloud.live(&alpha, "handoff-owner");
+    alpha.core.cas_task_create(Parameters(serde_json::from_value(serde_json::json!({
+        "title":"Repair callback dispatch","description":"Trace the observed failure and fix it.",
+        "task_type":"task","priority":2,"risk":"concurrency",
+        "external_ref":"https://github.com/acme/widget/issues/7128",
+    })).unwrap())).await.unwrap();
+    let agents = open_agent_store(&alpha.cas_dir).unwrap();
+    let mut owner = agents.get(&alpha.agent_id).unwrap();
+    owner.role = AgentRole::Supervisor;
+    agents.update(&owner).unwrap();
+    let old = agents.get(&alpha.agent_id).unwrap();
+    let keys: Vec<String> =
+        serde_json::from_str(&old.metadata[cas::cloud::peer_claims::META_SOURCE_CLAIMS]).unwrap();
+    assert!(cloud.active_lock(&keys[0]).is_some(), "the ask is claimed before the handoff");
+
+    // The successor has not recorded the source yet; only the Cloud names it.
+    let mut successor = old.clone();
+    successor.factory_session = Some("successor-factory".into());
+    successor.metadata.remove(cas::cloud::peer_claims::META_SOURCE_CLAIMS);
+    agents.update(&successor).unwrap();
+    let (root, key) = (alpha.cas_dir.clone(), keys[0].clone());
+    let handoff = std::thread::spawn(move || {
+        cas::cloud::peer_claims::PeerClaims::for_project(&root)
+            .expect("the project is logged in")
+            .release_source_for_handoff(&root, &old, &key)
+    });
+
+    assert!(handoff.join().unwrap().is_err(), "a replaced registration handed the source back");
+    assert!(cloud.active_lock(&keys[0]).is_some(), "the successor's Cloud lock was released");
+}
+
 /// A registration replaced while the Cloud holds a renewal's release leaves
 /// the source list as its successor has it.
 #[tokio::test]

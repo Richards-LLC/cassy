@@ -132,13 +132,10 @@ fn edit_source_claims(
     let _fence = lock_task_claim_release(root, &format!("source-owner-{}", owner.id)).map_err(|error| error.to_string())?;
     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
     let stored = agents.get(&owner.id).map_err(|error| error.to_string())?;
-    let before: Vec<String> = stored.metadata.get(META_SOURCE_CLAIMS)
+    let mut keys: Vec<String> = stored.metadata.get(META_SOURCE_CLAIMS)
         .and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default();
-    let mut keys = before.clone();
     edit(&mut keys);
-    if keys == before {
-        return Ok(());
-    }
+    // Written even when unchanged: the write is the ownership check.
     let keys = serde_json::to_string(&keys).map_err(|error| error.to_string())?;
     agents.patch_metadata(owner, META_SOURCE_CLAIMS, Some(&keys)).map_err(|error| error.to_string())?
         .map(drop).ok_or_else(|| format!("Registration changed for {}", owner.id))
@@ -1017,9 +1014,10 @@ impl PeerClaims {
     ) -> Result<bool, String> {
         let _fence = lock_task_claim_release(root, key).map_err(|error| error.to_string())?;
         self.remaining().map_err(|error| error.to_string())?;
-        let released = self.release_own(key, &owner.id).map_err(|error| error.to_string())?;
+        // Before the Cloud is asked: an ended or replaced registration must
+        // not drop a lock its successor holds under the same ID.
         forget_source_claim(root, owner, key)?;
-        Ok(released)
+        self.release_own(key, &owner.id).map_err(|error| error.to_string())
     }
 
     /// The holder as Cassy Cloud lists it: whether it is live, and its

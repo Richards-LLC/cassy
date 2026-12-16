@@ -1824,6 +1824,8 @@ impl EmbeddedDaemon {
 
     fn owns_supervisor_process(agent: &Agent) -> bool {
         same_factory_session(agent.factory_session.as_deref())
+            && agent.machine_id.as_deref()
+                .is_none_or(|machine| machine == Agent::get_or_generate_machine_id())
             && (agent.pid == Some(crate::agent_id::get_cc_pid_for_mcp())
                 || (agent.pid == Some(std::process::id())
                     && agent.ppid.is_none_or(|pid| pid == crate::agent_id::get_cc_pid_for_mcp())))
@@ -1833,12 +1835,18 @@ impl EmbeddedDaemon {
             )
     }
 
+    /// This process is the live supervisor row's backend or harness, on this
+    /// machine, and the row is the current registration with no recorded end.
+    pub(super) fn owns_current_supervisor(cas_root: &std::path::Path, agent: &Agent) -> bool {
+        Self::owns_supervisor_process(agent)
+            && cas_store::SqliteAgentStore::open(cas_root)
+                .and_then(|store| store.current_supervisor_registration(agent)).unwrap_or(false)
+    }
+
     fn can_adopt_heartbeat(&self, agent: &Agent) -> bool {
         agent.is_alive()
             && (agent.role != AgentRole::Supervisor
-                || (Self::owns_supervisor_process(agent)
-                    && cas_store::SqliteAgentStore::open(&self.config.cas_root)
-                        .and_then(|store| store.current_supervisor_registration(agent)).unwrap_or(false)))
+                || Self::owns_current_supervisor(&self.config.cas_root, agent))
             && !crate::cloud::shutdown::is_ended(&self.config.cas_root, agent).unwrap_or(true)
     }
 

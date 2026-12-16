@@ -315,6 +315,18 @@ async fn cas_d800_any_mcp_call_keeps_a_registered_supervisor_live_for_train_auth
 
     assert!(crate::supervisor_notices::is_live(&agents.get(&supervisor.id).unwrap()),
         "an MCP call from the registered supervisor must refresh the heartbeat train authority reads");
+
+    // The ID registered again at a later epoch is a successor: a call on the
+    // old core is no proof of its life.
+    let mut successor = agents.get(&supervisor.id).unwrap();
+    successor.registered_at += chrono::Duration::seconds(1);
+    successor.last_heartbeat = supervisor.last_heartbeat;
+    agents.update(&successor).unwrap();
+    service.inner.worker_mcp_activity.lock().unwrap().last_heartbeat_at = None;
+    service.call_with_deadline_and_grace("task", None, std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(5), async { Ok(rmcp::model::CallToolResult::success(vec![])) }).await.unwrap();
+    assert!(!crate::supervisor_notices::is_live(&agents.get(&supervisor.id).unwrap()),
+        "an old core's call refreshed its successor's heartbeat");
 }
 
 fn result_text(result: &rmcp::model::CallToolResult) -> String {

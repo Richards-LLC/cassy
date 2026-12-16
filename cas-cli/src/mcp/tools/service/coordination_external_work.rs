@@ -151,8 +151,7 @@ impl CasService {
         request: CoordinationRequest,
     ) -> Result<CallToolResult, McpError> {
         let agent_id = self.inner.get_registered_agent_id_read_only()?;
-        let agents = self.inner.open_agent_store()?;
-        let agent = agents.get(&agent_id).map_err(|_| {
+        let agent = self.inner.current_registration(&agent_id).ok_or_else(|| {
             Self::error(
                 ErrorCode::INVALID_REQUEST,
                 "External thread claims require an authenticated registered supervisor.",

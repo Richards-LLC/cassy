@@ -1195,10 +1195,17 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     ];
     let mut ids = vec!["cas-credit-retry", "cas-credit-exhausted"];
     ids.extend(claude_cases.iter().map(|case| case.0));
-    ids.push("cas-1c89-codex-delivery");
+    ids.push("cas-a79e-claude-delivery");
     ids.push("cas-verifier-catalogue");
     let (_dir, core, _, dispatches) = contention_fixture(&ids);
     env.set("CAS_ROOT", &core.cas_root);
+    // cas-a79e (#597615): a delivery is reviewed by its own provider first.
+    // The fixture's tasks have no registered assignee, so they are Claude's;
+    // the Codex account cases below review a Codex worker's delivery.
+    let mut codex_worker = cas_types::Agent::new_with_role("codex-delivery".into(), "codex-delivery".into(), cas_types::AgentRole::Worker);
+    codex_worker.metadata.insert("worker_cli".into(), "codex".into());
+    core.open_agent_store().unwrap().register(&codex_worker).unwrap();
+    let codex = |task: &Task| Task { assignee: Some(codex_worker.name.clone()), ..task.clone() };
     let catalogue = account.join("models_cache.json");
     std::fs::write(&catalogue, serde_json::json!({
         "fetched_at": chrono::Utc::now(), "client_version": "0.174.0",
@@ -1206,7 +1213,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     }).to_string()).unwrap();
     env.set("CAS_TEST_VERIFIER_STATUS", "narrow_catalogue");
     let ((task, dispatch), quota_dispatches) = dispatches.split_last().unwrap();
-    launch_local(&core, task, dispatch).unwrap().unwrap().join().unwrap();
+    launch_local(&core, &codex(task), dispatch).unwrap().unwrap().join().unwrap();
     let attempts = std::fs::read_to_string(&launches).unwrap();
     assert_eq!(attempts.lines().collect::<Vec<_>>(), [".codex-review", "gpt-6-sol"]);
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
@@ -1217,6 +1224,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         (&quota_dispatches[0], "one_exhausted", vec![".codex", ".codex-review"], VerificationStatus::Rejected),
         (&quota_dispatches[1], "all_exhausted", vec![".codex-review", ".claude-review"], VerificationStatus::SupervisorCall),
     ] {
+        let task = &codex(task);
         env.set("CAS_TEST_VERIFIER_STATUS", mode);
         std::fs::write(&launches, "").unwrap();
         launch_local(&core, task, dispatch).unwrap().unwrap().join().unwrap();
@@ -1273,19 +1281,18 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     let eligible = crate::account_selection::launch_choice(&accounts, provider, now + chrono::Duration::hours(1), &policy);
     assert_eq!(eligible.recommended.unwrap().account.name, "main");
 
-    // cas-1c89 (#8070): a Codex delivery is reviewed by Claude Opus 5.5 first;
-    // once every Claude account is spent it falls back to Codex gpt-6.3-astra.
+    // cas-a79e (#597615): a Codex supervisor's or worker's delivery is
+    // reviewed by Codex first and a Claude delivery by Claude. Once every
+    // Claude account is spent, a Claude delivery falls back to Codex.
+    use cas_mux::SupervisorCli::{Claude, Codex};
     let (task, dispatch) = quota_dispatches.last().unwrap();
-    let mut task = task.clone();
     let mut supervisor = cas_types::Agent::new_with_role("codex-supervisor".into(), "codex-supervisor".into(), cas_types::AgentRole::Supervisor);
     supervisor.metadata.insert("supervisor_cli".into(), "codex".into());
     core.open_agent_store().unwrap().register(&supervisor).unwrap();
-    task.assignee = Some(supervisor.name.clone());
-    assert_eq!(verifier_order(delivery_harness(&core, &task)), [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex]);
-    let mut worker = cas_types::Agent::new_with_role("codex-delivery".into(), "codex-delivery".into(), cas_types::AgentRole::Worker);
-    worker.metadata.insert("worker_cli".into(), "codex".into());
-    core.open_agent_store().unwrap().register(&worker).unwrap();
-    task.assignee = Some(worker.name.clone());
+    let supervised = Task { assignee: Some(supervisor.name.clone()), ..task.clone() };
+    assert_eq!(verifier_order(delivery_harness(&core, &supervised)), [Codex, Claude]);
+    assert_eq!(verifier_order(delivery_harness(&core, &codex(task))), [Codex, Claude]);
+    assert_eq!(verifier_order(delivery_harness(&core, task)), [Claude, Codex]);
     for folder in [".codex", ".codex-review", ".claude-review"] {
         let _ = std::fs::remove_file(env.home().join(folder).join(crate::account_selection::EXHAUSTION_MARKER));
     }
@@ -1294,7 +1301,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     env.remove("CAS_TEST_CLAUDE_RECORD");
     env.set("CAS_TEST_VERIFIER_STATUS", "one_exhausted");
     std::fs::write(&launches, "").unwrap();
-    launch_local(&core, &task, dispatch).unwrap().unwrap().join().unwrap();
+    launch_local(&core, task, dispatch).unwrap().unwrap().join().unwrap();
     assert_eq!(std::fs::read_to_string(&launches).unwrap().lines().collect::<Vec<_>>(), [".claude-review", ".codex", ".codex-review"]);
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, VerificationStatus::Rejected);

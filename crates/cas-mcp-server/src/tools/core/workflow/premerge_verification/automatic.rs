@@ -261,11 +261,12 @@ enum LaunchFailure {
     Environment(String),
 }
 
-/// Operator decision #8070 (2026-12-15): the verifier runs on the provider
-/// opposite the delivery's harness, then falls back to the other provider.
+/// Operator decision #597615 (2026-12-16): the verifier runs on the delivery's
+/// own provider and falls back to the other provider only when its own cannot
+/// run it. This reverts the cross-provider order of decision #8070.
 pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorCli; 2] {
     use cas_mux::SupervisorCli::{Claude, Codex};
-    if delivery == Codex { [Claude, Codex] } else { [Codex, Claude] }
+    if delivery == Codex { [Codex, Claude] } else { [Claude, Codex] }
 }
 
 /// The harness that wrote the delivery: a supervisor assignee's registered

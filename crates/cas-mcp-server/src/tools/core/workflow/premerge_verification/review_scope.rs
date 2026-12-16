@@ -155,12 +155,12 @@ fn known_limits(history: &[Verification]) -> Vec<&VerificationIssue> {
 }
 
 /// cas-aa157: on a repair review, whether each finding may block. A finding
-/// may block when it sits in code changed since the prior reviewed head
-/// (three lines of slack), restates an unresolved prior blocker (same file and
-/// category, with the same problem text or within three lines of it), or
-/// carries `triage.regression` evidence. Every other finding is
-/// a known limit. A first review, or one without both reviewed heads, keeps
-/// every finding.
+/// may block when its line is one the repair added or rewrote since the prior
+/// reviewed head (a deletion adds none), restates an unresolved prior blocker
+/// (same file, category and problem text), or carries `triage.regression`
+/// evidence. Every other finding, including one without a line, is a known
+/// limit. A first review, or one without both reviewed heads, keeps every
+/// finding.
 pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &[VerificationIssue])
     -> Result<Vec<bool>, String>
 {
@@ -184,21 +184,18 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
         let hunks = git(&current.repository, &["--literal-pathspecs", "diff", "-U0", "--no-color", "--no-renames",
             "--no-ext-diff", "--no-textconv", previous.head.as_str(), current.head.as_str(), "--", file.as_str()])?;
         let ranges = hunks.lines().filter_map(|line| line.strip_prefix("@@ -"))
-            .filter_map(|header| header.split(' ').nth(1)?.strip_prefix('+'))
-            .filter_map(|side| line_range(side).or_else(|| Some((side.split(',').next()?.parse().ok()?, 0))))
-            .map(|(start, end)| (start.saturating_sub(3), end.max(start) + 3));
+            .filter_map(|header| line_range(header.split(' ').nth(1)?.strip_prefix('+')?));
         changed.entry(file).or_default().extend(ranges);
     }
     Ok(issues.iter().map(|issue| {
         let file = issue.file.trim().trim_start_matches("./");
         issue.triage.is_regression()
             || prior.issues.iter().any(|earlier| prior.is_blocking_issue(earlier)
-                && earlier.file_label() == issue.file_label() && earlier.category == issue.category
-                && (earlier.problem.trim() == issue.problem.trim()
-                    || earlier.line.zip(issue.line).is_some_and(|(was, now)| was.abs_diff(now) <= 3)))
-            || changed.get(file).is_some_and(|ranges| issue.line.is_none_or(|line| {
+                && earlier.file.trim().trim_start_matches("./") == file && earlier.category == issue.category
+                && earlier.problem.split_whitespace().eq(issue.problem.split_whitespace()))
+            || issue.line.zip(changed.get(file)).is_some_and(|(line, ranges)| {
                 ranges.iter().any(|&(start, end)| (start..=end).contains(&(line as usize)))
-            }))
+            })
     }).collect())
 }
 

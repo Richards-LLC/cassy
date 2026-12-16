@@ -8,9 +8,10 @@
   could raise them again. Now: findings carry `triage.likelihood`
   (`common_path`, `needs_concurrency` or `needs_outage`), and only a common-path
   correctness or safety finding blocks. On a repair review a finding blocks only
-  when it sits in code changed since the prior reviewed head, restates an
-  unresolved prior blocker, or carries `triage.regression` evidence; every other
-  finding is recorded as a known limit, and the summary says how many. The next
+  when its line is one the repair added or rewrote since the prior reviewed
+  head, it restates an unresolved prior blocker (same file, category and
+  problem), or it carries `triage.regression` evidence; every other finding,
+  including one without a line, is recorded as a known limit, and the summary says how many. The next
   review receives `review.known_limits` and is told not to raise them again.
   The first review is still one whole-flow pass, and NOT VERIFIED criteria still
   reject.

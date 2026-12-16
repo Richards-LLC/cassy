@@ -91,10 +91,10 @@ prompt and the guides it cites.
   round.
 - Repair review (`review.mode=delta`, or an earlier verdict on this task
   rejected): reject only for a prior blocker still unresolved (restate its
-  file, line, category and problem), a defect in code the repair changed, or a
-  regression the repair caused elsewhere, such as a caller it broke. Put that
-  evidence in `triage.regression`. Cassy records any other new finding in code
-  unchanged since the prior review as a known limit, never a blocker. Do not
+  file, category and problem text unchanged), a defect on a line the repair
+  changed, or a regression the repair caused elsewhere, such as a caller it
+  broke. Put that evidence in `triage.regression`. Cassy records any other new
+  finding, including one without a line, as a known limit, never a blocker. Do not
   raise `review.known_limits` again.
 - Coverage is advice: reuse existing proof and consolidate related checks. Never
   ask for a new test per finding or a repeat matrix; suggest minimal new coverage

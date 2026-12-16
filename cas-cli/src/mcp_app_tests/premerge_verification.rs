@@ -1787,7 +1787,7 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
 /// cas-aa157: a faithful replay of the five-round loop from ver-546c961e3282
 /// to ver-bbed1145282a. Each repair added code, and the next review raised a
 /// new edge in it. Three of those edges needed a dependency outage. A repair
-/// review now blocks only on a likely finding in code the repair changed, a
+/// review now blocks only on a likely finding on a line the repair changed, a
 /// restated prior blocker, or a labelled regression. Every other finding is a
 /// known limit that the next review receives. The loop ends at round three.
 #[test]
@@ -1871,39 +1871,44 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     tasks.update(&stored).unwrap();
     task = stored;
 
-    // Round 2 (ver-546c961e3282): the repair's own new line has a likely
-    // edge, which still blocks. A new edge in unchanged service.ts does not.
+    // Round 2 (ver-546c961e3282): a likely edge on the line the repair
+    // rewrote still blocks. A distinct edge on the adjacent, unchanged line
+    // does not, even in the same category.
     commit_detect(&[(5, "const l5 = paid(5);")], "repair 1");
     let (second, review) = dispatch(&task);
     assert_eq!(review["mode"], "delta", "{review}");
     assert_eq!(review["known_limits"][0]["problem"], "An unavailable mirror hides payments", "{review}");
     let (verdict, severities) = judge(&second, verified, &[
-        finding("src/detect.ts", 6, "correctness", "A reopened invoice stays paid", &likely),
-        finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &likely)]);
+        finding("src/detect.ts", 5, "correctness", "A reopened invoice stays paid", &likely),
+        finding("src/detect.ts", 6, "correctness", "Refunds still count as paid", &likely)]);
     assert_eq!((verdict.status, severities), (Rejected, vec![Blocking, Warning]));
     assert!(verdict.summary.starts_with("Repair scope: 1 finding(s)"), "{}", verdict.summary);
     record(&second, verdict, "ver-546c961e3282");
 
-    // Round 3 (ver-a9f90949fa9f): the repair adds an outage fallback far from
-    // line 6. Before cas-aa157 this round and two more rejected on outage edges.
+    // Round 3 (ver-a9f90949fa9f): the repair adds an outage fallback at line
+    // 30. Before cas-aa157 this round and two more rejected on outage edges.
     commit_detect(&[(5, "const l5 = paid(5);"), (30, "const l30 = mirror() ?? [];")], "repair 2");
     let (third, review) = dispatch(&task);
     assert_eq!(review["prior_blocking_findings"][0]["problem"], "A reopened invoice stays paid", "{review}");
     let limits: Vec<_> = review["known_limits"].as_array().unwrap().iter()
         .map(|limit| limit["problem"].as_str().unwrap()).collect();
-    assert_eq!(limits, ["Report totals skip merged deals", "An unavailable mirror hides payments"], "{review}");
+    assert_eq!(limits, ["Refunds still count as paid", "An unavailable mirror hides payments"], "{review}");
     let (verdict, severities) = judge(&third, verified, &[
         finding("src/detect.ts", 30, "error_handling", "An unavailable mirror reads as no payments", &outage),
-        finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &likely)]);
+        finding("src/detect.ts", 6, "correctness", "Refunds still count as paid", &likely)]);
     assert_eq!((verdict.status, severities, verdict.blocking_count()), (Approved, vec![Warning, Warning], 0));
     assert!(verdict.summary.starts_with("Repair scope: 1 finding(s)"), "{}", verdict.summary);
+    let file_only = serde_json::json!({"file":"src/detect.ts", "category":"correctness", "severity":"blocking",
+        "impact":"correctness", "problem":"Totals ignore credit notes", "triage":likely});
     for (summary, issue, status, severity) in [
-        // A changed file, but a line the repair did not touch: a known limit.
-        (verified, finding("src/detect.ts", 12, "correctness", "Cancelled orders keep a total", &likely), Approved, Warning),
+        // A distinct edge on the unchanged line next to the repair, same category: a known limit.
+        (verified, finding("src/detect.ts", 31, "correctness", "The mirror cache never expires", &likely), Approved, Warning),
+        // A finding with no line has no changed line to point at: a known limit.
+        (verified, file_only, Approved, Warning),
         // The prior blocker restated: still unresolved, still blocks.
-        (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &likely), Rejected, Blocking),
-        // A likely edge in the repair's own new code blocks.
-        (verified, finding("src/detect.ts", 31, "correctness", "The fallback drops the last order", &likely), Rejected, Blocking),
+        (verified, finding("src/detect.ts", 5, "correctness", "A reopened invoice stays paid", &likely), Rejected, Blocking),
+        // A likely edge on the line the repair added blocks.
+        (verified, finding("src/detect.ts", 30, "correctness", "The fallback drops the last order", &likely), Rejected, Blocking),
         // Unchanged code blocks only when labelled a regression with evidence.
         (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Rejected, Blocking),
         // A NOT VERIFIED criterion still rejects.

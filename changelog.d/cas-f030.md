@@ -1,7 +1,7 @@
 ### Fixed — Factory
 
-- **Worker context checkpoints follow the model window and fire once per
-  restart** — Was: Cassy asked a worker to checkpoint and restart whenever its
+- **Worker context checkpoints follow the model window and fire once per restart** — Was:
+  Cassy asked a worker to checkpoint and restart whenever its
   latest call passed a fixed 200,000 input tokens, ignoring the model window
   and `factory.context_recycle_threshold_percent`, so a 1M-window worker was
   stopped at 20%. A restarted worker crossed the line again within 10 to 60

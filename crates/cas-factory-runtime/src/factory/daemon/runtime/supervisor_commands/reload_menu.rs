@@ -14,6 +14,8 @@ const SETTLE: Duration = Duration::from_secs(3);
 const RESTART_DEADLINE: Duration = Duration::from_secs(30);
 /// A panel that did not close is asked again after this long.
 const CLOSE_RETRY: Duration = Duration::from_secs(2);
+/// A panel no walk owns and nobody types in is closed after this long (cas-1837).
+pub(super) const STRAY_GRACE: Duration = Duration::from_secs(30);
 pub(super) const MENU_DEADLINE: Duration = Duration::from_secs(60);
 /// A restart the registry never shows is replaced by the supervisor restart after this long.
 pub(super) const VERIFY_WAIT: Duration = Duration::from_secs(15);

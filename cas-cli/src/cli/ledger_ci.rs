@@ -247,6 +247,8 @@ fn runs(repo: &str, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<Ru
         let jobs: Vec<Job> = if branch == "main" || branch.starts_with("factory/") {
             sensors::pages(&format!("repos/{repo}/actions/runs/{id}/jobs?filter=all"), Some("jobs"))?
                 .iter()
+                // A skipped job never takes a runner.
+                .filter(|job| job["conclusion"] != "skipped")
                 .map(|job| Job {
                     hosted: sensors::runner_pool(job).is_some_and(|pool| pool.starts_with("github-hosted")),
                     started: job["started_at"].as_str().and_then(parse_time),

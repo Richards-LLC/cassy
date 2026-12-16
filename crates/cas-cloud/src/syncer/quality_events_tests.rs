@@ -317,6 +317,15 @@ async fn turn_spend_is_stored_by_cloud_or_resent_without_it_once() {
                 ..Default::default()
             }));
             emit_turn(&root, "plain turn");
+            // cas-2589: Cloud cannot say "failed" yet, so a provider-refused
+            // turn stays local; the cursor still passes it.
+            let refused = NewQualityEvent::new("refused turn", QualityPayload::Turn {
+                supersedes: None, notice_kind: None, woken_by: cas_store::WakeChannel::Director,
+                actions: vec![], no_op: false, failure: Some(cas_store::TurnFailure::ProviderPolicy),
+                input_tokens: Some(30), output_tokens: Some(5), minutes: Some(0.05),
+                spend: Some(cas_store::TurnSpend { harness: Some("codex".into()), ..Default::default() }),
+            });
+            assert!(cas_store::record_quality_event(&root, &refused).unwrap());
 
             let summary = syncer.sync_quality_events(true).unwrap();
             assert_eq!((summary.pushed, summary.refused), (2, 0));

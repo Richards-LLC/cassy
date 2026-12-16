@@ -706,6 +706,7 @@ fn reminders(
             QualityPayload::Turn {
                 notice_kind: Some(kind),
                 no_op,
+                failure: None,
                 ..
             },
             Some(actor),
@@ -719,7 +720,7 @@ fn reminders(
         by_recipient_role: BTreeMap::new(),
         fired_to_turn_minutes: Distribution::default(),
         turns_without_fired_row: 0,
-        coverage: "A fired reminder matches the recipient's first unmatched reminder-woken turn ending at or after it; acted = that turn was not a no-op. Reminders carry no delivery receipt.",
+        coverage: "A fired reminder matches the recipient's first unmatched reminder-woken turn ending at or after it; acted = that turn was not a no-op. A turn the provider refused never ran, so it matches nothing. Reminders carry no delivery receipt.",
     };
     let mut latency = vec![];
     for (recipient, times) in &fired {
@@ -1011,7 +1012,8 @@ struct PeerAction {
 fn peer_action(db: &Connection, events: &[QualityEvent], window: Span) -> Result<PeerAction> {
     let mut turns = BTreeMap::<&String, Vec<(Time, bool)>>::new();
     for event in events.iter().filter(|e| within(e.occurred_at, window)) {
-        if let (QualityPayload::Turn { notice_kind: Some(kind), no_op, .. }, Some(actor)) = (&event.payload, &event.actor)
+        // A turn the provider refused never ran: it neither acted nor answers the message.
+        if let (QualityPayload::Turn { notice_kind: Some(kind), no_op, failure: None, .. }, Some(actor)) = (&event.payload, &event.actor)
             && kind == "peer_message"
         {
             turns.entry(actor).or_default().push((event.occurred_at, *no_op));

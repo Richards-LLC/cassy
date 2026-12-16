@@ -1200,26 +1200,28 @@ mod tests {
                          duration: f64,
                          no_op: bool,
                          supersedes: Option<String>| {
+            // cas-2589: a turn the provider refused never ran.
+            let failure = key.ends_with("-refused").then_some(cas_store::TurnFailure::ProviderPolicy);
             let mut event = NewQualityEvent::new(
                 key,
                 QualityPayload::Turn {
                     woken_by: WakeChannel::Unknown,
                     notice_kind: Some(
                         match key {
-                            "reminder-wake" => "reminder_fired",
-                            "lead-action" => "peer_message",
+                            "reminder-wake" | "reminder-refused" => "reminder_fired",
+                            "lead-action" | "peer-refused" => "peer_message",
                             _ => "task_lifecycle",
                         }
                         .into(),
                     ),
                     supersedes,
-                    actions: if no_op {
+                    actions: if no_op || failure.is_some() {
                         vec![]
                     } else {
                         vec![cas_store::TurnAction::Answer]
                     },
                     no_op,
-                    failure: None,
+                    failure,
                     input_tokens: Some(6000),
                     output_tokens: Some(60),
                     minutes: Some(duration),
@@ -1290,6 +1292,10 @@ mod tests {
             false,
             None,
         );
+        // Refused turns must not answer the lead's reminder or first peer message.
+        for key in ["reminder-refused", "peer-refused"] {
+            emit_turn(key, &lead.id, None, at + Duration::minutes(5), 0.1, false, None);
+        }
         emit_turn("outside", &lead.id, None, window.1, 1.0, true, None);
         let mut verdict = cas_types::Verification::new("ver-time".into(), task.id.clone());
         verdict.status = cas_types::VerificationStatus::Approved;
@@ -1589,10 +1595,10 @@ mod tests {
             s["worker_minutes"]["fleet"],
             s["worker_minutes"]["by_worker"][&worker.id]
         );
-        assert_eq!(s["supervisor"]["turns"], 2);
-        assert_eq!(s["supervisor"]["no_op_rate"], 0.5);
+        assert_eq!(s["supervisor"]["turns"], 4);
+        assert_eq!(s["supervisor"]["no_op_rate"], 0.25);
         assert_eq!(s["supervisor"]["by_wake_reason"]["task_lifecycle"], 1);
-        assert_eq!(s["supervisor"]["by_wake_reason"]["peer_message"], 1);
+        assert_eq!(s["supervisor"]["by_wake_reason"]["peer_message"], 2);
         assert_eq!(s["reviews"]["rounds_by_task"][&task.id], 1);
         assert_eq!(s["reviews"]["minutes"]["total"], 5.0);
         assert_eq!(
@@ -1770,6 +1776,6 @@ mod tests {
         assert!(missing["worker_states"]["unknown"].is_string());
         assert!(missing["phase_boundaries"]["unavailable_sources"]["queue_enter"].is_string());
         assert!(missing["phase_boundaries"]["unavailable_sources"]["first_commit"].is_string());
-        assert_eq!(missing["supervisor"]["turns"], 2);
+        assert_eq!(missing["supervisor"]["turns"], 4);
     }
 }

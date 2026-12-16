@@ -69,9 +69,9 @@ struct Cursor {
     /// cas-2589: refused turns in a row, in transcript order, and the turn
     /// that opened the run. Any other completed turn ends it.
     refusal_streak: Option<(u32, String)>,
-    /// The newest turn when it was a refusal this scanner recorded first;
-    /// cleared once alerted, or when a later turn completes.
-    refused: Option<Refusal>,
+    /// Refusals this scanner recorded first, in transcript order, until
+    /// alerted. A later turn does not cancel them.
+    refused: VecDeque<Refusal>,
     #[cfg(any(test, feature = "test-support"))]
     before_read: Option<Box<dyn FnOnce(&Path) + Send>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -161,11 +161,11 @@ fn slug(value: &str) -> Option<String> {
     cas_store::is_slug(value).then(|| value.to_owned())
 }
 
-/// The one task a worker holds, by name or id, or none when it holds several or none.
-fn active_task(root: &Path, worker: &[&str]) -> Option<String> {
+/// The one task in `status` a worker holds, by name or id, or none when it holds several or none.
+fn assigned_task(root: &Path, worker: &[&str], status: crate::types::TaskStatus) -> Option<String> {
     let tasks = crate::store::open_task_store_local(root).ok()?;
     let mut ids = tasks
-        .ids_by_assignees_and_statuses(worker, &[crate::types::TaskStatus::InProgress])
+        .ids_by_assignees_and_statuses(worker, &[status])
         .ok()?;
     (ids.len() == 1).then(|| ids.remove(0))
 }
@@ -612,7 +612,7 @@ impl Cursor {
             clear_boundary: None,
             caught_up: false,
             refusal_streak: None,
-            refused: None,
+            refused: VecDeque::new(),
             #[cfg(any(test, feature = "test-support"))]
             before_read: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -682,14 +682,20 @@ impl Cursor {
         event.actor = Some(self.source.agent_id.clone());
         // A replayed history cannot say which task a worker held then.
         if self.since.is_none() && let Some(worker) = &self.worker_name {
-            event.task_id = active_task(root, &[worker, &self.source.agent_id]);
+            event.task_id = assigned_task(root, &[worker, &self.source.agent_id], crate::types::TaskStatus::InProgress);
         }
         let aliases = self.legacy_actors.iter().map(|actor| format!("turn|{actor}|{}|{}", self.source.harness_session, turn.id)).collect();
         let refusal = match turn.refusal {
             Some(message) => {
                 let (streak, first) = self.refusal_streak.take().unwrap_or_else(|| (0, turn.id.clone()));
                 self.refusal_streak = Some((streak + 1, first.clone()));
-                Some(Refusal { turn: turn.id, at, message, task: event.task_id.clone(), streak: streak + 1, first })
+                // A worker refused before task start holds its preassigned task Open.
+                let task = event.task_id.clone().or_else(|| {
+                    self.worker_name.as_deref().filter(|_| self.since.is_none()).and_then(|worker| {
+                        assigned_task(root, &[worker, &self.source.agent_id], crate::types::TaskStatus::Open)
+                    })
+                });
+                Some(Refusal { turn: turn.id, at, message, task, streak: streak + 1, first })
             }
             None => {
                 self.refusal_streak = None;
@@ -708,10 +714,10 @@ impl Cursor {
             match crate::quality_ledger::emit_turn_checked(root, event, aliases) {
                 Ok((inserted, _)) => {
                     self.inserted += usize::from(inserted);
-                    // A turn recorded earlier was alerted then, and any later
-                    // turn means the agent is past the refusal.
-                    self.refused = self.outbox.pop_front().and_then(|(_, _, refusal)| refusal)
-                        .filter(|_| inserted);
+                    // A turn recorded earlier was alerted then.
+                    if let Some((_, _, Some(refusal))) = self.outbox.pop_front() && inserted {
+                        self.refused.push_back(refusal);
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%error, "turn ledger write deferred; retaining event");
@@ -1117,7 +1123,7 @@ impl Cursor {
             self.clear_boundary = None;
             self.applied_settings = None;
             self.refusal_streak = None;
-            self.refused = None;
+            self.refused.clear();
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.before_read.take() {
@@ -1346,12 +1352,14 @@ impl Scanner {
                 if self.since.is_none() && agent.role == AgentRole::Supervisor && agent.is_alive() {
                     auto_clear(root, session, queue, agent, cursor);
                 }
-                // Alert only for the newest turn, once every earlier one is recorded.
-                if self.since.is_none() && agent.is_alive() && cursor.caught_up && cursor.outbox.is_empty()
-                    && let Some(refusal) = cursor.refused.take()
-                    && !super::provider_refusal::alert(root, session, agent, &refusal)
-                {
-                    cursor.refused = Some(refusal);
+                // Alert in transcript order once every read turn is recorded;
+                // a failed write keeps that refusal and the ones after it.
+                if self.since.is_none() && agent.is_alive() && cursor.caught_up && cursor.outbox.is_empty() {
+                    while cursor.refused.front()
+                        .is_some_and(|refusal| super::provider_refusal::alert(root, session, agent, refusal))
+                    {
+                        cursor.refused.pop_front();
+                    }
                 }
             }
         }

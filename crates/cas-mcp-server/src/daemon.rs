@@ -794,8 +794,7 @@ impl EmbeddedDaemon {
 
         let expected_owner = self.owner().clone();
         if let Ok(store) = open_agent_store(&self.config.cas_root)
-            && let Ok(Some(agent)) = store.get_by_pid(cc_pid)
-            && self.can_adopt_heartbeat(&agent)
+            && let Some(agent) = self.adoptable_registration(store.as_ref(), cc_pid)
         {
             let mut pid_sessions = self.pid_sessions.write().await;
             let agent = Arc::new(agent);
@@ -1657,15 +1656,19 @@ impl EmbeddedDaemon {
                     "[Cassy] Socket: SessionEnd for {}",
                     session_id.chars().take(8).collect::<String>()
                 );
-                // Remove PID → session mapping
+                // The hook ends its own registration before it reports the end.
+                // A supervisor that is still registered is a later transcript
+                // or backend of that harness: it keeps its mapping and binding.
                 if let Some(pid) = cc_pid {
                     let mut pid_sessions = self.pid_sessions.write().await;
-                    pid_sessions.remove(&pid);
+                    if !pid_sessions.get(&pid).is_some_and(|id| self.supervisor_continues(id)) {
+                        pid_sessions.remove(&pid);
+                    }
                 }
-                // Clear cached agent_id if it matches
                 let mut guard = self.owner();
                 if guard.as_ref().is_some_and(|agent| agent.id == session_id
-                    && cc_pid.is_none_or(|pid| agent.ppid.or(agent.pid) == Some(pid))) {
+                    && cc_pid.is_none_or(|pid| agent.ppid.or(agent.pid) == Some(pid))
+                    && !self.supervisor_continues(&agent.id)) {
                     *guard = None;
                 }
                 DaemonResponse::Ok
@@ -1868,6 +1871,30 @@ impl EmbeddedDaemon {
             && !crate::cloud::shutdown::is_ended(&self.config.cas_root, agent).unwrap_or(true)
     }
 
+    /// The supervisor row `id` is still this process's current registration.
+    fn supervisor_continues(&self, id: &str) -> bool {
+        open_agent_store(&self.config.cas_root)
+            .ok()
+            .and_then(|store| store.get(id).ok())
+            .is_some_and(|row| row.role == AgentRole::Supervisor
+                && Self::owns_current_supervisor(&self.config.cas_root, &row))
+    }
+
+    /// The registration an unbound daemon heartbeats for: its harness's own
+    /// row, or the supervisor row this backend committed under that harness.
+    fn adoptable_registration(
+        &self,
+        store: &dyn crate::store::AgentStore,
+        harness: u32,
+    ) -> Option<Agent> {
+        let adoptable = |pid: u32| {
+            store.get_by_pid(pid).ok().flatten().filter(|agent| self.can_adopt_heartbeat(agent))
+        };
+        adoptable(harness).or_else(|| {
+            adoptable(std::process::id()).filter(|agent| agent.role == AgentRole::Supervisor)
+        })
+    }
+
     /// Send agent heartbeat to keep agent alive
     ///
     /// Agent registration is handled via Unix socket events from hooks.
@@ -1890,9 +1917,7 @@ impl EmbeddedDaemon {
             if self.owner().is_none() {
                 let our_cc_pid = crate::agent_id::get_cc_pid_for_mcp();
 
-                if let Ok(Some(agent)) = store.get_by_pid(our_cc_pid)
-                    && self.can_adopt_heartbeat(&agent)
-                {
+                if let Some(agent) = self.adoptable_registration(store.as_ref(), our_cc_pid) {
                     serve_stderr!(
                         "[Cassy] Adopted agent by PID match: {} (pid: {})",
                         agent.id.chars().take(8).collect::<String>(),

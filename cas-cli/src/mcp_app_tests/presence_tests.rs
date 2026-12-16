@@ -2065,6 +2065,92 @@ async fn shared_socket_start_keeps_another_harness_registration_cas_7a27() {
         daemon.handle_socket_event(DaemonEvent::GetSession { cc_pid: pid }).await,
         DaemonResponse::NoSession
     ));
+
+    // Publication asks the same of the process. A recycled PID is not
+    // published, a live harness returns through the 404 retry, and one that
+    // dies during the heartbeat is not registered again.
+    let coordinator = presence::project_coordinator(&fx.cas_root).unwrap();
+    assert_eq!(
+        presence::register_now(&coordinator, &fx.cas_root, &recycled, Utc::now()).state,
+        PresenceState::Failing
+    );
+    assert!(!fx.cloud.state().agents.contains_key(&hook.id));
+    store.update(&after).unwrap();
+    let live = store.get(&hook.id).unwrap();
+    assert_eq!(
+        presence::tick(&coordinator, &fx.cas_root, &live, Utc::now()),
+        presence::TickAction::Reregistered
+    );
+    assert!(fx.cloud.state().agents.contains_key(&hook.id));
+    let published = fx.cloud.state().registrations.len();
+    let harness = Mutex::new(harness);
+    Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path(format!("/api/agents/{}/heartbeat", hook.id)))
+        .respond_with(move |_: &Request| {
+            let mut harness = harness.lock().unwrap();
+            let _ = harness.0.kill();
+            let _ = harness.0.wait();
+            ResponseTemplate::new(404).set_body_string("agent not found")
+        })
+        .with_priority(1)
+        .mount(&fx._server)
+        .await;
+    assert_eq!(
+        presence::tick(&coordinator, &fx.cas_root, &live, Utc::now()),
+        presence::TickAction::Waiting
+    );
+    assert_eq!(fx.cloud.state().registrations.len(), published);
+}
+
+/// A SessionEnd for an earlier transcript can arrive after a replacement
+/// backend registered under the same harness. The registration that is still
+/// current stays bound; an end the hook recorded releases it.
+#[cfg(unix)]
+#[tokio::test]
+async fn late_session_end_keeps_the_current_supervisor_bound_cas_7a27() {
+    let (fx, daemon) = fixture("cas-7a27").await;
+    let store = open_agent_store(&fx.cas_root).unwrap();
+    let id = "rebound-supervisor";
+    // The row a replacement backend commits: its own PID under the harness.
+    let mut agent = Agent::new(id.into(), "supervisor".into());
+    agent.role = AgentRole::Supervisor;
+    agent.factory_session = Some(SESSION.into());
+    agent.cc_session_id = Some("later-transcript".into());
+    agent.pid = Some(std::process::id());
+    stamp_pid_fingerprint(&mut agent, std::process::id());
+    agent.ppid = Some(our_cc_pid());
+    agent.metadata.insert(
+        PPID_STARTTIME_KEY.into(),
+        read_pid_starttime(our_cc_pid()).unwrap().to_string(),
+    );
+    store.register(&agent).unwrap();
+    // No start reached this daemon: its heartbeat adopts the row by its own PID.
+    heartbeat_tick(&daemon).await;
+    assert_eq!(daemon.heartbeat_id().as_deref(), Some(id));
+    assert!(fx.cloud.state().agents.contains_key(id));
+
+    for ended in [false, true] {
+        if ended {
+            cas_store::SqliteAgentStore::open(&fx.cas_root)
+                .unwrap()
+                .record_session_end(id, Some("exit"))
+                .unwrap();
+        }
+        daemon
+            .handle_socket_event(DaemonEvent::SessionEnd {
+                session_id: id.into(),
+                cc_pid: Some(our_cc_pid()),
+            })
+            .await;
+        let mapped = matches!(
+            daemon.handle_socket_event(DaemonEvent::GetSession { cc_pid: our_cc_pid() }).await,
+            DaemonResponse::Session { session_id } if session_id == id
+        );
+        assert_eq!((daemon.heartbeat_id().is_some(), mapped), (!ended, !ended));
+        let beats = fx.cloud.state().heartbeats.len();
+        heartbeat_tick(&daemon).await;
+        assert_eq!(fx.cloud.state().heartbeats.len() > beats, !ended);
+    }
 }
 
 /// The hook commits a start before it notifies the socket. A notification

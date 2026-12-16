@@ -432,7 +432,8 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         commit(&checkout, "foreign");
         let foreign = git(&checkout, &["rev-parse", "HEAD"]);
         assert!(refused(&foreign).contains(&foreign));
-        git(&checkout, &["reset", "-q", "--hard", &format!("{epic}^")]);
+        let epic_base = git(&checkout, &["rev-parse", &format!("{epic}^")]);
+        git(&checkout, &["reset", "-q", "--hard", &epic_base]);
         std::fs::write(checkout.join("side"), "side").unwrap();
         git(&checkout, &["add", "side"]);
         git(&checkout, &["commit", "-q", "-m", &format!("Side work for {}", task.id)]);
@@ -444,12 +445,23 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         git(&checkout, &["commit", "-q", "-m", &format!("Merge side work ({})", task.id)]);
         let carried = git(&checkout, &["rev-parse", "HEAD"]);
         assert!(refused(&carried).contains(&carried));
-        earlier_start(None);
         git(&checkout, &["reset", "-q", "--hard", &side]);
         git(&checkout, &["merge", "-q", "--no-ff", "-m", "Sync the epic", &epic]);
         let synced = git(&checkout, &["rev-parse", "HEAD"]);
-        std::fs::write(checkout.join("initial"), "dirty").unwrap();
-        assert!(refused(&synced).contains("uncommitted changes"));
+        for (tip, anchor, tree, refusal) in [
+            (side.as_str(), Some(epic_base.as_str()), "dirty", "uncommitted changes"),
+            (synced.as_str(), Some(epic.as_str()), "dirty", synced.as_str()),
+            (synced.as_str(), None, "initial", synced.as_str()),
+        ] {
+            git(&checkout, &["reset", "-q", "--hard", tip]);
+            let mut inherited = tasks.get(&task.id).unwrap();
+            inherited.deliverables.historical_factory_branch_anchors = anchor.into_iter().map(str::to_string).collect();
+            tasks.update(&inherited).unwrap();
+            std::fs::write(checkout.join("initial"), tree).unwrap();
+            assert!(refused(tip).contains(refusal), "{tip} {anchor:?} {tree}");
+            assert_eq!(std::fs::read_to_string(checkout.join("initial")).unwrap(), tree);
+        }
+        earlier_start(None);
         git(&checkout, &["reset", "-q", "--hard", &merge]);
 
         for resume in [false, true] {

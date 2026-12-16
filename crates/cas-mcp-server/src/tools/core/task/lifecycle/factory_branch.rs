@@ -343,18 +343,20 @@ pub(super) fn reconcile_reused_factory_branch(
     // this worker's leftover edits are not its prior work.
     // Equal-tip starts consult this before checking a dirty tree; reuse the
     // answer rather than walking the same attribution history twice.
-    let has_recorded_task_work = || {
-        task_identity.is_some_and(|identity| {
-            identity.known_commits.iter().any(|anchor| git.is_ancestor(anchor, &factory_tip))
-        })
-    };
     let prior_task_work = std::cell::OnceCell::new();
     let has_prior_task_work = || *prior_task_work.get_or_init(|| {
-        has_recorded_task_work()
-            || task_identity.is_some_and(|identity| {
-                close_ops::task_attribution::branch_task_claims(worktree_path, &factory_tip, identity)
-                    .is_some_and(|(own, _)| own.is_some())
-            })
+        task_identity.is_some_and(|identity| {
+            identity
+                .known_commits
+                .iter()
+                .any(|anchor| git.is_ancestor(anchor, &factory_tip))
+                || close_ops::task_attribution::branch_task_claims(
+                    worktree_path,
+                    &factory_tip,
+                    identity,
+                )
+                .is_some_and(|(own, _)| own.is_some())
+        })
     });
 
     // Fresh tasks must not inherit another task's edits; resets must not
@@ -496,7 +498,9 @@ pub(super) fn reconcile_reused_factory_branch(
                 let spawn = spawn_import.as_ref().is_some_and(|(spawn, _)| spawn == sha);
                 let syncs_target = merge && parents[1..].iter().all(|&parent| upstream(parent));
                 let syncs_owned = syncs_target && owned.contains(parents[0]);
-                let target_merge = spawn || syncs_owned || syncs_target && git.is_clean_merge_commit(sha);
+                let target_merge = spawn
+                    || syncs_owned
+                    || syncs_target && upstream(parents[0]) && git.is_clean_merge_commit(sha);
                 // Target-sync subjects often name the target epic. Parent
                 // provenance intentionally wins over that subject here; this
                 // also trusts manual merge resolutions as synchronization.
@@ -507,9 +511,9 @@ pub(super) fn reconcile_reused_factory_branch(
                 let verified = identity.matches_known_commit(sha)
                     || granted(sha)
                     || !claims_another && anchors.iter().any(|anchor| git.is_ancestor(sha, anchor));
+                let lane = if merge { &owned } else { &accepted };
                 let named = !claims_another
-                    && parents.iter().take(1).all(|&parent| accepted.contains(parent) || upstream(parent))
-                    && parents.iter().skip(1).all(|&parent| owned.contains(parent) || upstream(parent))
+                    && parents.iter().all(|&parent| lane.contains(parent) || upstream(parent))
                     && (!merge || parents.iter().any(|&parent| owned.contains(parent)))
                     && !published_parent.as_deref().is_some_and(|parent| git.is_ancestor(sha, parent))
                     && (identity
@@ -532,11 +536,11 @@ pub(super) fn reconcile_reused_factory_branch(
         .unwrap_or(false);
     if carries_only_task_commits {
         // A bare target-sync merge is not task-owned work by itself.
-        if !has_task_commits && (spawn_import.is_some() || !has_recorded_task_work()) {
+        if !has_task_commits {
             require_clean_tracked_tree()?;
             // cas-2c75: every off-target commit already shipped on trunk and
             // none is this task's; start from the target, as an ancestor tip does.
-            if only_released_commits {
+            if only_released_commits && !has_prior_task_work() {
                 admit_move()?;
                 git.reset_hard_in_dir(worktree_path, &target_tip).map_err(|error| {
                     format!("Cannot reset reused factory branch {expected_branch} to `{target_branch}`: {error}")

@@ -680,6 +680,9 @@ pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> Me
     if queued || approving { MergeClaim::Won(claim) } else { MergeClaim::Idle }
 }
 
+/// The retirement cause whose recovery is a target merge into the delivery.
+const RETIRED_BY_CONFLICT: &str = "now conflicts with the delivery";
+
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
     if let MergeClaim::Won(claim) = claim_queued_merge(&core.cas_root, &dispatch.id, false) {
         automatic::notify_retired(core, dispatch);
@@ -1155,7 +1158,7 @@ impl Candidate {
         {
             let moved = format!("{} moved to {}", self.target_branch, short(&target));
             if git(repo, &["merge-tree", "--write-tree", &target, &self.source_sha]).is_err() {
-                return format!("{moved} and now conflicts with the delivery");
+                return format!("{moved} and {RETIRED_BY_CONFLICT}");
             }
             if !self.disjoint_target_advance(&target).unwrap_or(false) {
                 return format!("{moved} and changed the delivered patch");

@@ -1589,6 +1589,13 @@ fn batch_delivery(id: &str) -> BatchDelivery {
 }
 
 fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
+    let delivery = train_delivery(target);
+    record_approval(&delivery.root, &delivery.dispatch);
+    delivery
+}
+
+/// A parked train delivery whose review dispatch has no verdict yet.
+fn train_delivery(target: &str) -> ApprovedTrainDelivery {
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -1628,14 +1635,18 @@ fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
     let dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, &owner.id, &owner.id,
         &cas_types::VerificationProofBoundary::task_at(candidate.proof.clone()),
         chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
-    let mut verdict = Verification::new("ver-approved".into(), task.id.clone());
+    ApprovedTrainDelivery { _env: env, dir, root, core, task, source, candidate, dispatch }
+}
+
+/// The dispatch owner's direct approval of the exact candidate.
+fn record_approval(root: &Path, dispatch: &VerificationDispatch) {
+    let mut verdict = Verification::new("ver-approved".into(), dispatch.task_id.clone());
     verdict.status = VerificationStatus::Approved;
     verdict.provenance = VerificationProvenance::SupervisorDirect;
-    verdict.agent_id = Some(owner.id.clone());
-    verdict.issuer_agent_id = Some(owner.id.clone());
+    verdict.agent_id = Some(dispatch.owner_agent_id.clone());
+    verdict.issuer_agent_id = Some(dispatch.owner_agent_id.clone());
     verdict.dispatch_id = Some(dispatch.id.clone());
-    record_supervisor_rejection(&root, &verdict, &dispatch);
-    ApprovedTrainDelivery { _env: env, dir, root, core, task, source, candidate, dispatch }
+    record_supervisor_rejection(root, &verdict, dispatch);
 }
 
 #[test]

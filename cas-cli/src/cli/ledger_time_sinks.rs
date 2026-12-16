@@ -1351,10 +1351,13 @@ mod tests {
             Some(&task.id),
             refusal.created_at + Duration::minutes(20),
         );
-        let message=serde_json::from_value(json!({"id":"peer-1","project_id":"project","recipient_agent_id":lead.id,
-            "sender_agent_id":"remote","sender_name":"peer","sender_label":"other-machine","body":"fixture","created_at":at.to_rfc3339()})).unwrap();
-        crate::efficiency_facts::peer_admitted(&root, &message, at + Duration::minutes(4));
-        crate::efficiency_facts::peer_admitted(&root, &message, at + Duration::minutes(9));
+        // peer-1 is admitted twice and counts once. peer-2 is the second
+        // admission, which the lead's acted turn answers (cas-2589).
+        for (id, admitted) in [("peer-1", 4), ("peer-1", 9), ("peer-2", 9)] {
+            let message=serde_json::from_value(json!({"id":id,"project_id":"project","recipient_agent_id":lead.id,
+                "sender_agent_id":"remote","sender_name":"peer","sender_label":"other-machine","body":"fixture","created_at":at.to_rfc3339()})).unwrap();
+            crate::efficiency_facts::peer_admitted(&root, &message, at + Duration::minutes(admitted));
+        }
         crate::efficiency_facts::issue_closed(&root, "org/repo#42", at + Duration::minutes(2));
         crate::efficiency_facts::issue_closed(&root, "org/repo#43", window.1);
         let mut fixed = Task::new("cas-shipped".into(), "Shipped bug".into());
@@ -1613,11 +1616,11 @@ mod tests {
         assert_eq!(s["refusal_recovery_by_code"]["G-61"]["recovered"], 1);
         assert_eq!(
             s["peer_latency"]["cloud_created_to_admitted_minutes"]["total"],
-            4.0
+            13.0
         );
         assert_eq!(
             s["peer_latency"]["cloud_created_to_admitted_minutes"]["samples"],
-            1
+            2
         );
         assert_eq!(s["tokens_per_shipped_fix"]["shipped_fixes"], 2);
         assert_eq!(s["tokens_per_shipped_fix"]["input_per_fix"], 6000.0);

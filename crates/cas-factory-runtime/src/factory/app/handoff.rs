@@ -67,20 +67,16 @@ impl FactoryApp {
                 now,
             )
         }));
-        let ordinary = self.worktree_cleanup_jobs.iter().map(|job| {
-            ("worktree_cleanup", job.worker.as_str(), job.occurrence.as_str(), Some(job.started), !job.expired)
+        let ordinary = self.worktree_cleanup_jobs.iter().filter(|job| !job.expired).map(|job| {
+            ("worktree_cleanup", job.worker.as_str(), job.occurrence.as_str(), Some(job.started))
         });
         let crashes = crash_occurrences.into_iter().map(|(worker, occurrence)| {
-            ("crash_cleanup", worker, occurrence, None, true)
+            ("crash_cleanup", worker, occurrence, None)
         });
         let mut tracked = HashMap::new();
-        for (kind, worker, occurrence, started, blocks) in ordinary.chain(crashes) {
-            // A failed (expired) job still carries its reservation; it just
-            // no longer blocks (cas-c7bf).
+        for (kind, worker, occurrence, started) in ordinary.chain(crashes) {
             *tracked.entry(worker).or_insert(0) += 1;
-            if blocks {
-                blockers.push(reexec_job_blocker(kind, worker, occurrence, started, now));
-            }
+            blockers.push(reexec_job_blocker(kind, worker, occurrence, started, now));
         }
         // A reservation no job carries has nothing left to finish and cannot
         // be waited out. The handoff rebuilds reservations empty, so abandon
@@ -112,7 +108,6 @@ impl FactoryApp {
     }
 
     pub async fn prepare_handoff(&mut self) -> anyhow::Result<AppHandoff> {
-        // Reexec already reported the jobs it cleared.
         self.ensure_reexec_jobs_idle(Vec::new(), [])?;
         Ok(AppHandoff {
             cas_dir: self.cas_dir.clone(),

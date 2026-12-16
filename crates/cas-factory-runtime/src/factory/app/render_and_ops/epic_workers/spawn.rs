@@ -670,6 +670,7 @@ impl FactoryApp {
             );
             anyhow::bail!("Worker '{worker_name}' already exists");
         }
+        self.refuse_expired_cleanup_hold(&worker_name)?;
         if self.crash_cleanup_pending(&worker_name) {
             anyhow::bail!(
                 "Worker '{worker_name}' is still being cleaned up after its exit; retry once its reap and worktree check finish"
@@ -1163,6 +1164,7 @@ impl FactoryApp {
 
         // cas-58a3 review H1: a crashed worker's late cleanup would act on the
         // respawn's scope and worktree.
+        self.refuse_expired_cleanup_hold(name)?;
         if self.crash_cleanup_pending(name) {
             anyhow::bail!(
                 "Worker '{name}' is still being cleaned up after its exit; retry once its reap and worktree check finish"

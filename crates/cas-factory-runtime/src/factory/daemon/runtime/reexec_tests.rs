@@ -196,8 +196,9 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     assert!(!daemon.app.crash_cleanup_pending("leaked-worker"));
 
     // cas-c7bf: four cleanups wedged for 13 h refused every reexec. Past its
-    // deadline a job is marked failed and reported, not listed as a blocker.
-    // Its thread may still touch the worktree, so the name stays fenced.
+    // deadline a job is marked failed, releases its name and is reported, not
+    // listed as a blocker. While its thread still runs, a recycle of that name
+    // fails at once instead of queueing behind it forever.
     let (_release_wedged, wedged) = std::sync::mpsc::channel::<()>();
     let job = WorkerCleanupJob::new("wedged-worker".into(), std::thread::spawn(move || {
         let _ = wedged.recv();
@@ -205,8 +206,18 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     }));
     let wedged_occurrence = job.occurrence.clone();
     daemon.app.register_worker_cleanup(job);
-    // The control loop's poll marks it failed once its deadline passes.
+    daemon.pending_spawns.push_back(PendingSpawn::Recycle {
+        request_id: 4545, name: "wedged-worker".into(), spec: None,
+        dead_worker_recovery: false, stopped: true, hold_until: None,
+    });
+    daemon.process_pending_spawns().await;
+    assert_eq!(daemon.pending_spawns.len(), 1, "before its deadline the recycle waits");
     assert_eq!(daemon.app.expire_worker_cleanups_at(Instant::now() + WORKER_CLEANUP_DEADLINE).len(), 1);
+    assert!(!daemon.app.crash_cleanup_pending("wedged-worker"));
+    daemon.process_pending_spawns().await;
+    assert!(daemon.pending_spawns.is_empty());
+    let refusal = daemon.app.error_message.clone().unwrap_or_default();
+    assert!(refusal.contains("wedged-worker") && refusal.contains("deadline"), "{refusal}");
     daemon.pending_spawns.push_back(PendingSpawn::Named {
         request_id: Some(4444), name: "queued-worker".into(), isolate: true,
         spec: None, task_id: None,
@@ -218,7 +229,6 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     daemon.pending_spawns.clear();
     let cleared = daemon.app.ensure_reexec_jobs_idle(Vec::new(), []).unwrap();
     assert!(cleared.len() == 1 && cleared[0].contains(&wedged_occurrence), "{cleared:?}");
-    assert!(daemon.app.crash_cleanup_pending("wedged-worker"));
     daemon.app.prepare_handoff().await.unwrap();
 }
 

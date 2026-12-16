@@ -672,7 +672,10 @@ impl FactoryApp {
             { continue; }
             // Different registrations/checkouts with one display name
             // serialize through the same existing worker-name reservation.
-            if self.crash_cleanup_pending(&request.agent.name) { retry = true; continue; }
+            if self.crash_cleanup_pending(&request.agent.name) || self.expired_cleanup_holds(&request.agent.name) {
+                retry = true;
+                continue;
+            }
             if incoming {
                 if request.staging_complete.is_none() {
                     // Upgrade an old intent once. Persist a negative result as
@@ -750,11 +753,11 @@ impl FactoryApp {
     }
 
     /// cas-c7bf: an unfinished cleanup past [`WORKER_CLEANUP_DEADLINE`] is
-    /// marked failed once and stops blocking reexec. It keeps its worker name
-    /// while its thread may still touch the worktree (cas-58a3 H1); a late
-    /// finish is applied as usual. Reexec ends the thread and hands over no
-    /// reservations, and the next image retries the persisted intent.
-    /// Returns one line per failed job still held.
+    /// marked failed once, releases its name and stops blocking reexec. While
+    /// its thread may still touch the worktree, a same-name spawn, respawn or
+    /// recycle fails at once instead of waiting (cas-58a3 H1). Reexec ends the
+    /// thread, and the next image retries the persisted intent.
+    /// Returns one line per failed job still running.
     pub fn expire_worker_cleanups_at(&mut self, now: Instant) -> Vec<String> {
         let mut failed = Vec::new();
         let mut lines = Vec::new();
@@ -776,6 +779,7 @@ impl FactoryApp {
             lines.push(line);
         }
         for worker in failed {
+            self.release_crash_cleanup(&worker);
             self.set_error(format!(
                 "Worker '{worker}' worktree cleanup did not finish within {} minutes and was marked failed; \
                  it no longer blocks reexec, and the next daemon start retries it.",
@@ -783,6 +787,23 @@ impl FactoryApp {
             ));
         }
         lines
+    }
+
+    fn expired_cleanup_holds(&self, name: &str) -> bool {
+        self.worktree_cleanup_jobs
+            .iter()
+            .any(|job| job.expired && job.worker == name && !job.handle.is_finished())
+    }
+
+    /// cas-c7bf: a name whose failed cleanup still runs is refused, not queued.
+    pub fn refuse_expired_cleanup_hold(&self, name: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.expired_cleanup_holds(name),
+            "Worker '{name}' worktree cleanup missed its {}-minute deadline and still runs; \
+             nothing reuses that name until it ends or `cas factory reexec` replaces this daemon",
+            WORKER_CLEANUP_DEADLINE.as_secs() / 60,
+        );
+        Ok(())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -808,10 +829,13 @@ impl FactoryApp {
     }
 
     fn apply_worker_cleanup(&mut self, job: WorkerCleanupJob) {
+        // An expired job released its name when it expired.
+        if !job.expired {
+            self.release_crash_cleanup(&job.worker);
+        }
         match job.handle.join() {
-            Ok(outcome) => self.apply_crash_cleanup(&job.worker, outcome),
+            Ok(outcome) => self.apply_cleanup_outcome(&job.worker, outcome),
             Err(_) => {
-                self.abandon_crash_cleanup(&job.worker);
                 self.set_error(format!("Worker '{}' worktree cleanup failed: cleanup thread panicked", job.worker));
             }
         }
@@ -898,6 +922,10 @@ impl FactoryApp {
     /// reclaimed worktree, and surface a preserved or failed one.
     pub fn apply_crash_cleanup(&mut self, name: &str, outcome: CrashCleanupOutcome) {
         self.release_crash_cleanup(name);
+        self.apply_cleanup_outcome(name, outcome);
+    }
+
+    fn apply_cleanup_outcome(&mut self, name: &str, outcome: CrashCleanupOutcome) {
         match outcome.worktree {
             None | Some(Ok(RemoveOutcome::NotTracked)) => {}
             Some(Ok(RemoveOutcome::Removed)) => {

@@ -1672,18 +1672,21 @@ fn record_approval(root: &Path, dispatch: &VerificationDispatch) {
 /// from the delivered lines carries even in the delivered file. Only a move
 /// that changes the delivered patch (an edit inside its three-line context,
 /// or main taking part of it) or conflicts with it retires the review, and
-/// the one notice says which happened (AC3).
+/// the one notice says which happened (AC3). A move whose re-check cannot be
+/// measured (main's generator fails) holds the merge and keeps the approval.
 #[test]
 fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
     #[derive(Debug, PartialEq)]
     enum Lands { BeforeVerdict, Queued, AtTargetLock }
     use Lands::*;
+    enum Expect { Carries, Retired(&'static str), Held }
+    use Expect::*;
     const PATCH: &str = "and changed the delivered patch";
     const CONFLICT: &str = "and now conflicts with the delivery";
-    for (edit, lands, retired_because) in [
-        ("sibling", AtTargetLock, None), ("sibling", BeforeVerdict, None), ("far", Queued, None),
-        ("near", Queued, Some(PATCH)), ("near", AtTargetLock, Some(PATCH)), ("taken", Queued, Some(PATCH)),
-        ("conflict", AtTargetLock, Some(CONFLICT)),
+    for (edit, lands, expect) in [
+        ("sibling", AtTargetLock, Carries), ("sibling", BeforeVerdict, Carries), ("far", Queued, Carries),
+        ("near", Queued, Retired(PATCH)), ("near", AtTargetLock, Retired(PATCH)), ("taken", Queued, Retired(PATCH)),
+        ("conflict", AtTargetLock, Retired(CONFLICT)), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
     ] {
         let case = format!("{edit} lands {lands:?}");
         let delivery = train_delivery("main", (edit == "taken").then_some("CHANGES.md"));
@@ -1701,6 +1704,8 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
                 .replacen("base\nfiller\nfiller\nfiller\n", "base\nfiller\nfiller\nedited\n", 1), "edit beside the delivery"),
             // Main takes B's README edit but not CHANGES.md: the merged tree is the reviewed one.
             "taken" => commit_file(repo, "README.md", &train_readme("heading", "delivery"), "take part of the delivery"),
+            "broken" => commit_file(repo, crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT,
+                "#!/usr/bin/env bash\nexit 3\n", "lane A lands a broken generator"),
             _ => commit_file(repo, "README.md", &train_readme("heading", "main body"), "edit the delivered line"),
         };
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1747,7 +1752,19 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
         let (outcome, moved) = (outcome.unwrap(), moved.unwrap());
         let latest = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         let audit = candidate.directory().unwrap().join(format!("advance-{moved}.json"));
-        if let Some(cause) = retired_because {
+        match expect {
+            Held => {
+            assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+                cas_types::VerificationDispatchState::Resolved, "{case}: {outcome}");
+            assert!(cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap()
+                .is_some_and(|verdict| verdict.status == VerificationStatus::Approved), "{case}");
+            assert_eq!(latest.id, dispatch.id, "{case}: no second review");
+            assert_eq!(run(repo, &["rev-parse", "main"]), moved, "{case}: nothing lands");
+            assert!(!audit.exists());
+            assert!(outcome.contains("could not re-check it on main"), "{case}: {outcome}");
+            assert!(outcome.contains("The approval stands"), "{case}: {outcome}");
+            }
+            Retired(cause) => {
             assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
                 cas_types::VerificationDispatchState::Invalidated, "{case}: {outcome}");
             assert_eq!(run(repo, &["rev-parse", "main"]), moved, "{case}: nothing lands");
@@ -1773,7 +1790,8 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             let review = review_scope::inputs(&core, &repaired, parent.as_ref(), &latest).unwrap();
             assert_eq!(review["mode"], "full");
             assert_eq!(review["reason"], "target_scope_changed", "GH #2930 keeps an overlapping advance full");
-        } else {
+            }
+            Carries => {
             assert!(outcome.contains("the merge continued automatically"), "{case}: {outcome}");
             assert_eq!(latest.id, dispatch.id, "{case}: no second review");
             let tree = run(repo, &["merge-tree", "--write-tree", &moved, &source]);
@@ -1785,6 +1803,7 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             assert_ne!(receipt.rebuilt_candidate_sha, receipt.reviewed_candidate_sha);
             assert_eq!(run(repo, &["show", "-s", "--format=%T %P", &receipt.rebuilt_candidate_sha]),
                 format!("{tree} {moved} {source}"));
+            }
         }
     }
 }

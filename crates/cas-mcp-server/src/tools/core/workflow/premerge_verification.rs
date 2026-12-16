@@ -314,6 +314,66 @@ enum TargetAdvancePolicy {
     RequireDisjoint,
 }
 
+/// cas-e4d3: whether a review still covers its delivery on the current
+/// target. `Err` beside it means the re-check could not be measured (a git,
+/// merge-tree, patch or regeneration failure): the review is kept and the
+/// merge held, never retired on a failure that says nothing about the patch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Standing {
+    /// The review covers the delivery merged onto `target` as `tree`.
+    Stands { target: String, tree: String },
+    /// The target already contains the delivery, and that landing verified.
+    Landed,
+    /// The delivery, its patch or its review context changed; the text names what.
+    Changed(String),
+    /// The delivery no longer merges cleanly onto `target`.
+    Conflicts { target: String },
+}
+
+impl Standing {
+    /// The text a retirement notice or refusal names; for a standing review,
+    /// why it is not a merge onto a moved target.
+    fn cause(self, target_branch: &str) -> String {
+        match self {
+            Standing::Stands { target, .. } => format!("the review stands on {target_branch} at {}", short_sha(&target)),
+            Standing::Landed => format!("{target_branch} already contains the delivery"),
+            Standing::Changed(cause) => cause,
+            Standing::Conflicts { target } => format!(
+                "{target_branch} moved to {} and {RETIRED_BY_CONFLICT}", short_sha(&target)),
+        }
+    }
+
+    /// The merged tree when the review stands on the target; any other
+    /// outcome as the reason it does not.
+    fn tree(self, target_branch: &str) -> Result<String, String> {
+        match self {
+            Standing::Stands { tree, .. } => Ok(tree),
+            other => Err(other.cause(target_branch)),
+        }
+    }
+}
+
+/// Why an approval failed its re-check under the target lock (cas-e4d3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeRecheck {
+    /// The approval no longer covers the delivery; one fresh attempt decides again.
+    Changed(String),
+    /// The re-check could not be measured; the approval stands and the merge holds.
+    Unmeasured(String),
+}
+
+impl std::fmt::Display for MergeRecheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MergeRecheck::Changed(reason) | MergeRecheck::Unmeasured(reason) => f.write_str(reason),
+        }
+    }
+}
+
+fn short_sha(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
+}
+
 /// cas-4045: an ordinary approval (not a no-code report, not a transactional
 /// receipt) carries across a target move only when the move leaves its
 /// delivered patch unchanged, even when the merged tree is identical. The
@@ -468,13 +528,17 @@ pub fn prepared_merge_tree(repo: &Path, target: &str, source: &str) -> Option<St
 /// to `if !ok` two lines away); only full-context identity may rebind. An
 /// empty or unreadable patch is an error, never a match.
 pub(crate) fn delivered_patch_id(repo: &Path, target: &str, tree: &str) -> Result<String, String> {
-    delivered_patch_id_for_paths(repo, target, tree, &[])
+    path_patch_id(repo, target, tree, &[])?
+        .ok_or_else(|| format!("delivered patch {target}..{tree} is empty or unreadable"))
 }
 
-fn delivered_patch_id_for_paths(repo: &Path, target: &str, tree: &str, paths: &[&str]) -> Result<String, String> {
+/// The full-context patch-id of `target..tree` limited to `paths`. `None` is
+/// an empty patch (the target already holds that content); `Err` means git
+/// could not read it, which measures nothing (cas-e4d3).
+fn path_patch_id(repo: &Path, target: &str, tree: &str, paths: &[&str]) -> Result<Option<String>, String> {
     use std::io::Write;
     use std::process::Stdio;
-    let patch_id = |context: &str| -> Result<String, String> {
+    let patch_id = |context: &str| -> Result<Option<String>, String> {
         let isolated = |command: &mut Command| {
             command
                 .arg("-C")
@@ -493,8 +557,12 @@ fn delivered_patch_id_for_paths(repo: &Path, target: &str, tree: &str, paths: &[
             .args(paths)
             .output()
             .map_err(|error| error.to_string())?;
-        if !diff.status.success() || diff.stdout.is_empty() {
-            return Err(format!("delivered patch {target}..{tree} is empty or unreadable"));
+        if !diff.status.success() {
+            return Err(format!("delivered patch {target}..{tree} is unreadable: {}",
+                String::from_utf8_lossy(&diff.stderr).trim()));
+        }
+        if diff.stdout.is_empty() {
+            return Ok(None);
         }
         let mut hash = Command::new("git");
         isolated(&mut hash);
@@ -515,7 +583,7 @@ fn delivered_patch_id_for_paths(repo: &Path, target: &str, tree: &str, paths: &[
             .split_whitespace()
             .next()
             .filter(|_| output.status.success())
-            .map(str::to_string)
+            .map(|id| Some(id.to_string()))
             .ok_or_else(|| "git patch-id produced no id".to_string())
     };
     patch_id("-U3")
@@ -1073,33 +1141,45 @@ impl Candidate {
     }
 
     pub(crate) fn validate(&self, root: &Path, task: &Task) -> Result<(), String> {
-        self.validate_on_target(root, task, TargetAdvancePolicy::ExistingProof).map(|_| ())
+        match self.validate_on_target(root, task, TargetAdvancePolicy::ExistingProof)? {
+            Standing::Stands { .. } | Standing::Landed => Ok(()),
+            other => Err(other.cause(&self.target_branch)),
+        }
     }
 
-    fn validate_on_target(&self, root: &Path, task: &Task, policy: TargetAdvancePolicy) -> Result<Option<(String, String)>, String> {
-        if context_digest(root, task)? != self.context_digest
-            || git(&self.repository, &["rev-parse", &self.source_branch])? != self.source_sha
-        {
-            return Err(
-                "source, plan, policy or evidence changed; review the new candidate".into(),
-            );
+    /// cas-e4d3: does the review still cover this delivery on the current
+    /// target? `Err` only when that could not be measured.
+    fn validate_on_target(&self, root: &Path, task: &Task, policy: TargetAdvancePolicy) -> Result<Standing, String> {
+        let repo = &self.repository;
+        match git(repo, &["rev-parse", &self.source_branch]) {
+            Ok(tip) if tip == self.source_sha => {}
+            Ok(tip) => return Ok(Standing::Changed(format!("the delivery changed ({} moved from {} to {})",
+                self.source_branch, short_sha(&self.source_sha), short_sha(&tip)))),
+            Err(_) => return Ok(Standing::Changed(format!(
+                "the delivery changed ({} no longer resolves)", self.source_branch))),
         }
-        repository_proof::verify_repository_proof(&self.proof)
-            .map_err(|error| error.to_string())?;
-        let target = review_target(&self.repository, &self.target_branch)?;
-        if git(
-            &self.repository,
-            &["merge-base", "--is-ancestor", &self.source_sha, &target],
-        )
-        .is_ok()
-        {
-            self.verify_landing(&target)?;
-            Ok(None)
+        if let Err(error) = repository_proof::verify_repository_proof(&self.proof) {
+            return Ok(Standing::Changed(format!("the reviewed candidate proof is no longer valid: {error}")));
+        }
+        let target = review_target(repo, &self.target_branch)?;
+        let standing = if git(repo, &["merge-base", "--is-ancestor", &self.source_sha, &target]).is_ok() {
+            Ok(match self.verify_landing(&target) {
+                Ok(()) => Standing::Landed,
+                Err(error) => Standing::Changed(format!(
+                    "{} contains the delivery, but not as reviewed: {error}", self.target_branch)),
+            })
         } else {
-            let tree = self.tree_on_with_policy(&target, policy)?;
-            Ok((policy == TargetAdvancePolicy::RequireDisjoint && target != self.target_sha)
-                .then_some((target, tree)))
+            self.tree_on_with_policy(&target, policy)
+        };
+        // A change on the target is named first: returning a conflicted
+        // delivery to its worker can also rewrite its review context.
+        if matches!(standing, Ok(Standing::Changed(_) | Standing::Conflicts { .. })) {
+            return standing;
         }
+        if context_digest(root, task)? != self.context_digest {
+            return Ok(Standing::Changed("the review's plan, policy or evidence changed".into()));
+        }
+        standing
     }
 
     fn delivery_diff(&self, base: &str) -> Result<Vec<u8>, String> {
@@ -1158,75 +1238,68 @@ impl Candidate {
     /// patch unchanged carries the review (cas-4045), so a retirement names
     /// what did change.
     pub fn retirement_cause(&self, dispatch: &VerificationDispatch) -> String {
-        let short = |sha: &str| sha.get(..12).unwrap_or(sha).to_string();
-        let repo = &self.repository;
-        match git(repo, &["rev-parse", &self.source_branch]) {
-            Ok(tip) if tip == self.source_sha => {}
-            Ok(tip) => return format!("the delivery changed ({} moved from {} to {})",
-                self.source_branch, short(&self.source_sha), short(&tip)),
-            Err(_) => return format!("the delivery changed ({} no longer resolves)", self.source_branch),
-        }
         let task = crate::store::open_task_store(&self.cas_root).ok()
             .and_then(|tasks| tasks.get(&self.task_id).ok());
-        if let Ok(target) = review_target(repo, &self.target_branch)
-            && target != self.target_sha
-            && git(repo, &["merge-base", "--is-ancestor", &self.source_sha, &target]).is_err()
-        {
-            let moved = format!("{} moved to {}", self.target_branch, short(&target));
-            if git(repo, &["merge-tree", "--write-tree", &target, &self.source_sha]).is_err() {
-                return format!("{moved} and {RETIRED_BY_CONFLICT}");
+        let Some(task) = task else {
+            return "its delivery, target or review context changed".into();
+        };
+        // The same measure the merge gate admitted it under (cas-4045).
+        use crate::tools::core::task::lifecycle::report_proof::require_report_verdict;
+        let approved = cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id).ok().flatten()
+            .is_some_and(|verdict| verdict.status == VerificationStatus::Approved);
+        let report_covered = require_report_verdict(&self.cas_root, true, &task, &task)
+            .is_ok_and(|gate| gate.covered());
+        let transactional = dispatch.receipt().is_ok_and(|receipt| receipt.transaction().is_some());
+        let policy = target_advance_policy(approved, report_covered, transactional);
+        match self.validate_on_target(&self.cas_root, &task, policy) {
+            Ok(standing @ (Standing::Changed(_) | Standing::Conflicts { .. })) => standing.cause(&self.target_branch),
+            Err(error) => format!("its review could not be re-checked ({error})"),
+            Ok(Standing::Stands { .. } | Standing::Landed) if matches!(task.status,
+                cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress) =>
+            {
+                "the delivery was returned to its worker".into()
             }
-            // The per-hunk check that carries a review (cas-9888), under the
-            // policy that admitted it: a target that took part of an approved
-            // patch changed that patch, even when the merged tree is the same.
-            use crate::tools::core::task::lifecycle::report_proof::require_report_verdict;
-            let approved = cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id).ok().flatten()
-                .is_some_and(|verdict| verdict.status == VerificationStatus::Approved);
-            let report_covered = task.as_ref()
-                .and_then(|task| require_report_verdict(&self.cas_root, true, task, task).ok())
-                .is_some_and(|gate| gate.covered());
-            let transactional = dispatch.receipt().is_ok_and(|receipt| receipt.transaction().is_some());
-            let policy = target_advance_policy(approved, report_covered, transactional);
-            if self.tree_on_with_policy(&target, policy).is_err() {
-                return format!("{moved} and changed the delivered patch");
-            }
+            Ok(Standing::Stands { .. } | Standing::Landed) =>
+                "its proof or delivery cycle changed (the delivery, its patch and its review context did not)".into(),
         }
-        if task.as_ref().and_then(|task| context_digest(&self.cas_root, task).ok())
-            .is_some_and(|digest| digest != self.context_digest)
-        {
-            return "the review's plan, policy or evidence changed".into();
-        }
-        if task.is_some_and(|task| matches!(task.status,
-            cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress))
-        {
-            return "the delivery was returned to its worker".into();
-        }
-        "its proof or delivery cycle changed (the delivery, its patch and its review context did not)".into()
     }
 
     /// Independently reviewed siblings cannot widen this delivery's approval.
     pub fn tree_on(&self, target: &str) -> Result<String, String> {
-        self.tree_on_with_policy(target, TargetAdvancePolicy::ExistingProof)
+        self.tree_on_with_policy(target, TargetAdvancePolicy::ExistingProof)?.tree(&self.target_branch)
     }
 
-    fn tree_on_with_policy(&self, target: &str, policy: TargetAdvancePolicy) -> Result<String, String> {
+    fn tree_on_with_policy(&self, target: &str, policy: TargetAdvancePolicy) -> Result<Standing, String> {
+        let stands = |tree: String| Standing::Stands { target: target.to_string(), tree };
         // cas-4af9: the approval covers (source tip, candidate tree). A target
         // move that recomputes the exact reviewed tree, such as a ref fast-
         // forward or a queue merge of commits the source already carries,
         // changes no reviewed content, whatever the path overlap says.
         if target == self.target_sha {
-            return Ok(self.tree.clone());
+            return Ok(stands(self.tree.clone()));
         }
-        let tree = regenerated_merge_tree(&self.repository, target, &self.source_sha)?;
+        let tree = match regenerated_merge_tree(&self.repository, target, &self.source_sha) {
+            Ok(tree) => tree,
+            // cas-e4d3: a conflict is measured. A regeneration or git failure
+            // says nothing about the delivered patch, so it is not a change.
+            Err(error) => return match crate::worktree::GitOperations::new(self.repository.clone())
+                .preflight_merge_conflicts(target, &self.source_sha)
+            {
+                Ok(paths) if !paths.is_empty() => Ok(Standing::Conflicts { target: target.to_string() }),
+                _ => Err(error),
+            },
+        };
         if (tree == self.tree && policy == TargetAdvancePolicy::ExistingProof)
             || self.disjoint_target_advance(target)?
         {
-            return Ok(tree);
+            return Ok(stands(tree));
         }
-        git(
-            &self.repository,
-            &["merge-base", "--is-ancestor", &self.target_sha, target],
-        )?;
+        let patch_changed = || Standing::Changed(format!(
+            "{} moved to {} and changed the delivered patch", self.target_branch, short_sha(target)));
+        if git(&self.repository, &["merge-base", "--is-ancestor", &self.target_sha, target]).is_err() {
+            return Ok(Standing::Changed(format!("{} moved to {} and no longer contains the reviewed target {}",
+                self.target_branch, short_sha(target), short_sha(&self.target_sha))));
+        }
         let base = git(
             &self.repository,
             &["merge-base", &self.target_sha, &self.source_sha],
@@ -1246,16 +1319,13 @@ impl Candidate {
         let moved = repository_proof::delivery_paths_changed(
             &self.repository, &delivered_base, &self.source_sha, &self.target_sha, target,
         )?;
-        let overlapping = moved.iter().filter(|path| !delivered_patch_id_for_paths(
-            &self.repository, &self.target_sha, &self.tree, &[path.as_str()],
-        ).ok().zip(delivered_patch_id_for_paths(
-            &self.repository, target, &tree, &[path.as_str()],
-        ).ok()).is_some_and(|(reviewed, current)| reviewed == current)).cloned().collect::<Vec<_>>();
-        if !overlapping.is_empty() {
-            return Err(format!(
-                "target changed reviewed delivery files: {}; review the new candidate",
-                overlapping.join(", ")
-            ));
+        for path in &moved {
+            let reviewed = path_patch_id(&self.repository, &self.target_sha, &self.tree, &[path.as_str()])?;
+            let current = path_patch_id(&self.repository, target, &tree, &[path.as_str()])?;
+            // An empty patch on either side is content the target took: changed (cas-4045).
+            if reviewed.is_none() || reviewed != current {
+                return Ok(patch_changed());
+            }
         }
         let changed = repository_proof::delivery_paths_changed(
             &self.repository,
@@ -1264,14 +1334,8 @@ impl Candidate {
             &self.tree,
             &tree,
         )?
-        .into_iter().filter(|path| !moved.contains(path)).collect::<Vec<_>>();
-        if !changed.is_empty() {
-            return Err(format!(
-                "recomputed merge changed reviewed delivery content: {}",
-                changed.join(", ")
-            ));
-        }
-        Ok(tree)
+        .into_iter().any(|path| !moved.contains(&path));
+        Ok(if changed { patch_changed() } else { stands(tree) })
     }
 
     /// cas-7a8f: worktree_merge may add a regeneration commit
@@ -1424,31 +1488,40 @@ impl Approval {
         Ok(git(&candidate.repository, &["merge-base", "--is-ancestor", &candidate.source_sha, &target]).is_ok())
     }
 
-    pub fn validate_for_merge(&self, root: &Path, task: &Task) -> Result<(), String> {
+    pub fn validate_for_merge(&self, root: &Path, task: &Task) -> Result<(), MergeRecheck> {
+        let changed = |reason: String| MergeRecheck::Changed(crate::gates::tag("G-104", reason));
+        let candidate = &self.candidate;
+        let unmeasured = |error: String| MergeRecheck::Unmeasured(crate::gates::tag("G-104", format!(
+            "task {}: review {} still stands, but Cassy could not re-check it on {}: {error}. Nothing was retired; retry the merge once that is fixed",
+            candidate.task_id, self.dispatch_id, candidate.target_branch)));
         let dispatch = cas_store::get_verification_dispatch(root, &self.dispatch_id)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| unmeasured(error.to_string()))?;
         let verdict = cas_store::get_verification_for_dispatch(root, &self.dispatch_id)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| unmeasured(error.to_string()))?;
         if dispatch.state != cas_types::VerificationDispatchState::Resolved
             || !verdict.is_some_and(|verdict| {
                 verdict.id == self.verdict_id && verdict.status == VerificationStatus::Approved
             })
         {
-            return Err(crate::gates::tag("G-104", "the exact candidate approval is no longer current"));
+            return Err(changed("the exact candidate approval is no longer current".into()));
         }
         let report = crate::tools::core::task::lifecycle::report_proof::require_report_verdict(root, true, task, task);
         let Ok(report) = report else {
-            return Err(crate::gates::tag("G-104", "the approved report proof is no longer current"));
+            return Err(changed("the approved report proof is no longer current".into()));
         };
         if report.covered() && !report.approves(&self.dispatch_id, &self.verdict_id) {
-            return Err(crate::gates::tag("G-104", "the approved report proof is no longer current"));
+            return Err(changed("the approved report proof is no longer current".into()));
         }
-        if let Some((target, tree)) = self.candidate.validate_on_target(root, task, self.target_advance)
-            .map_err(|error| crate::gates::tag("G-104", error))?
-        {
-            self.record_target_advance(&target, &tree)?;
+        match candidate.validate_on_target(root, task, self.target_advance).map_err(&unmeasured)? {
+            Standing::Stands { target, tree } => {
+                if self.target_advance == TargetAdvancePolicy::RequireDisjoint && target != candidate.target_sha {
+                    self.record_target_advance(&target, &tree).map_err(&unmeasured)?;
+                }
+                Ok(())
+            }
+            Standing::Landed => Ok(()),
+            other => Err(changed(other.cause(&candidate.target_branch))),
         }
-        Ok(())
     }
 
     fn record_target_advance(&self, target: &str, tree: &str) -> Result<(), String> {
@@ -1497,6 +1570,7 @@ impl Approval {
             let target = candidate.landing_base(landed)?;
             if target != candidate.target_sha {
                 let tree = candidate.tree_on_with_policy(&target, self.target_advance)
+                    .and_then(|standing| standing.tree(&candidate.target_branch))
                     .map_err(|error| crate::gates::tag("G-104", error))?;
                 candidate.verify_landed_tree(landed, &tree)?;
                 return self.record_target_advance(&target, &tree);
@@ -1998,17 +2072,39 @@ impl CasCore {
                 refresh_review_target(repo, target).map_err(fail)?;
                 refreshed_target = true;
             }
-            if same_boundary
+            let standing = (same_boundary
                 && !unbound_report_approval
-                && dispatch.state != cas_types::VerificationDispatchState::Invalidated
-                && (candidate.validate_on_target(&self.cas_root, task, target_advance).is_ok()
-                    || (receipt.transaction().is_some()
-                        && repository_proof::verify_repository_proof(&candidate.proof).is_ok()))
-            {
+                && dispatch.state != cas_types::VerificationDispatchState::Invalidated)
+                .then(|| candidate.validate_on_target(&self.cas_root, task, target_advance));
+            let transactional_proof = || receipt.transaction().is_some()
+                && repository_proof::verify_repository_proof(&candidate.proof).is_ok();
+            // cas-e4d3: only a measured change or conflict retires the review.
+            // A re-check that could not be measured keeps it: a pending review
+            // keeps holding the merge, and an approval holds it below.
+            let unmeasured = match &standing {
+                Some(Err(error)) if !transactional_proof() => Some(error.clone()),
+                _ => None,
+            };
+            let keeps_review = match &standing {
+                Some(Ok(Standing::Stands { .. } | Standing::Landed) | Err(_)) => true,
+                Some(Ok(Standing::Changed(_) | Standing::Conflicts { .. })) => transactional_proof(),
+                None => false,
+            };
+            if keeps_review {
                 if dispatch.state == cas_types::VerificationDispatchState::Resolved
                     && let Some(verdict) =
                         verdict.filter(|verdict| verdict.status == VerificationStatus::Approved)
                 {
+                    if let Some(error) = unmeasured {
+                        let mut refusal = premerge_verification_refusal(format!(
+                            "task {}: review {} still stands, but Cassy could not re-check it on {target}: {error}. Nothing was retired; retry the merge once that is fixed",
+                            task.id, dispatch.id,
+                        ));
+                        refusal.data = Some(serde_json::json!({
+                            "reason": "review_recheck_failed", "dispatch_id": dispatch.id,
+                        }));
+                        return Err(refusal);
+                    }
                     return Ok(Some(Approval {
                         candidate,
                         dispatch_id: dispatch.id.clone(),

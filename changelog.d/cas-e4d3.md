@@ -25,3 +25,15 @@
   approved or still-pending review when lane A lands, including while B waits
   for the target lock, and B lands on the new main with no second review; a
   conflicting or patch-changing move still retires it.
+- **A re-check that cannot run keeps the review** — Was: when Cassy could
+  not re-check an approval on a moved main (the merged tree's generator
+  failed, or git could not read the patch), it counted that as a changed
+  patch, retired the approval and requested no new review. Now: the merge is
+  held with "review … still stands, but Cassy could not re-check it", the
+  approval is kept, and the supervisor retries once the cause is fixed.
+- **A conflict found by the merge's fetch returns the delivery** — Was: when
+  the cached main was stale, the conflict check passed, the merge's fetch
+  then showed a conflict, and the merge failed with a build error while the
+  task stayed awaiting merge and its worker was never told. Now: the
+  conflict check runs again on the fetched main, and the delivery returns to
+  its worker with the conflicting paths.

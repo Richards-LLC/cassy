@@ -65,8 +65,11 @@ export interface BrowseListing { root: BrowseRoot; path: string; entries: Browse
 export type WorkerRoute = "direct" | "gateway";
 export interface LaunchRequest { target: LaunchTarget; supervisor_cli: SupervisorCli; workers?: number; profile?: string; routing?: WorkerRoute }
 
-/** New Session's worker route for the chosen project (GET /v1/launch/profiles `gateway`). Never an address or key. */
-export interface GatewayRouteOption { available: boolean; reason?: string; preselected: WorkerRoute; clients: string[] }
+/**
+ * New Session's route for the chosen project (GET /v1/launch/profiles `gateway`). Never an address or key.
+ * `supervisor_clients` names the supervisors it carries from startup; a hub that predates it carries none.
+ */
+export interface GatewayRouteOption { available: boolean; reason?: string; preselected: WorkerRoute; clients: string[]; supervisor_clients?: string[] }
 
 /** One account profile a CLI can run as (GET /v1/launch/profiles, cas-7b52). */
 export interface LaunchProfile { name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
@@ -77,15 +80,18 @@ export interface CliProfiles { installed: boolean; profiles: LaunchProfile[]; er
 export type LaunchProfiles = Partial<Record<SupervisorCli, CliProfiles>> & { gateway?: GatewayRouteOption | null };
 
 /**
- * The worker route, or hidden when the machine's hub predates routing or no
- * project is chosen. `routed` names exactly which workers the gateway moves.
+ * The session's route, or hidden when the machine's hub predates routing or no
+ * project is chosen. A chosen gateway stays chosen while it isn't running, so
+ * Start is refused rather than quietly going direct. `supervisor` says whether
+ * it carries this supervisor; `routed` names exactly what it moves.
  */
-export function routeStep(option: GatewayRouteOption | null | undefined, chosen: WorkerRoute | undefined): { kind: "hidden" } | { kind: "choice"; route: WorkerRoute; gateway: boolean; routed: string } {
+export function routeStep(option: GatewayRouteOption | null | undefined, chosen: WorkerRoute | undefined, cli: SupervisorCli): { kind: "hidden" } | { kind: "choice"; route: WorkerRoute; gateway: boolean; supervisor: boolean; routed: string } {
   if (!option) return { kind: "hidden" };
-  const route: WorkerRoute = option.available ? chosen ?? option.preselected : "direct";
-  const clients = option.clients.map(supervisorCliLabel);
-  const routed = clients.length ? `${clients.join(" and ")} workers go through it. The rest stay direct.` : "No workers go through it yet.";
-  return { kind: "choice", route, gateway: option.available, routed };
+  const supervisor = option.supervisor_clients?.includes(cli) ?? false;
+  const workers = option.clients.map(supervisorCliLabel).join(" and ");
+  const routed = supervisor ? `The ${supervisorCliLabel(cli)} supervisor goes through it, with ${workers} workers. The rest stay direct.`
+    : workers ? `${workers} workers go through it. The supervisor and the rest stay direct.` : "Nothing goes through it yet.";
+  return { kind: "choice", route: chosen ?? option.preselected, gateway: option.available, supervisor, routed };
 }
 
 /** The supervisors that run as a chosen account; Grok and Antigravity have none. */
@@ -162,9 +168,9 @@ export function launchRefusal(result: { status: number; code?: string }, context
     case "invalid_supervisor_cli":
       return { seat: 2, text: `${machine} doesn't know the ${name} supervisor.`, actions: ["use-supervisor"] };
     case "gateway_unavailable":
-      return { seat: 3, text: `The home gateway isn't running on ${machine}. Nothing was started.`, actions: ["use-direct", "start-gateway"] };
+      return { seat: 2, text: `The home gateway isn't running on ${machine}. Nothing was started.`, actions: ["use-direct", "start-gateway"] };
     case "invalid_routing":
-      return { seat: 3, text: `${machine} doesn't know that worker route.`, actions: ["use-direct"] };
+      return { seat: 2, text: `${machine} doesn't know that route.`, actions: ["use-direct"] };
     case "invalid_workers":
       return { seat: 3, text: `${machine} refused that number of workers.`, actions: ["try-again"] };
     case "invalid_target":
@@ -337,8 +343,8 @@ export function launchSheetMarkup(): string {
         <div class="launch-list" data-launch-list="browse" role="radiogroup" aria-label="Folders" aria-required="true"></div>
         <p class="launch-aside">${quiet("known", "Back to projects")}</p>
       </div>`)}
-      ${step(2, `<div class="launch-seg" role="radiogroup" aria-labelledby="launch-q-2">${clis}</div>${note(2)}<div data-launch-accounts data-state="hidden"></div>`)}
-      ${step(3, `<div class="launch-count"><output data-launch-workers-word></output><span class="launch-stepper" role="group" aria-label="Workers"><button type="button" data-launch-action="fewer" aria-label="Fewer workers">−</button><span data-launch-workers aria-hidden="true"></span><button type="button" data-launch-action="more" aria-label="More workers">+</button></span></div>${note(3)}<div data-launch-route data-testid="launch-route" hidden></div>`)}
+      ${step(2, `<div class="launch-seg" role="radiogroup" aria-labelledby="launch-q-2">${clis}</div>${note(2)}<div data-launch-route data-testid="launch-route" hidden></div><div data-launch-accounts data-state="hidden"></div>`)}
+      ${step(3, `<div class="launch-count"><output data-launch-workers-word></output><span class="launch-stepper" role="group" aria-label="Workers"><button type="button" data-launch-action="fewer" aria-label="Fewer workers">−</button><span data-launch-workers aria-hidden="true"></span><button type="button" data-launch-action="more" aria-label="More workers">+</button></span></div>${note(3)}`)}
     </fieldset>
     <dl class="launch-recap" data-testid="launch-recap" hidden></dl>
     <footer class="dialog-actions launch-foot">
@@ -599,7 +605,6 @@ export class LaunchSheet {
     if (!afterRefusal) this.signedOut.clear();
     this.profiles = { status: "loading" };
     this.renderStep2();
-    this.renderWorkers();
     try {
       const data = await this.host.profiles(machineId, signal, this.selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
@@ -609,7 +614,6 @@ export class LaunchSheet {
       this.profiles = { status: "failed" };
     }
     this.renderStep2();
-    this.renderWorkers();
   }
 
   /** The supervisor step's accounts as they stand for the chosen CLI; none while the machine can't start one. */
@@ -617,11 +621,12 @@ export class LaunchSheet {
     return this.usable() ? accountStep(this.cli, this.profiles, this.label()) : { kind: "hidden" };
   }
 
-  /** The accounts that can be picked: signed in, not a duplicate, and not just refused as signed out. */
+  /** The accounts that can be picked: not a duplicate, and signed in and not just refused as signed out unless the gateway carries the supervisor. */
   private offered(): LaunchProfile[] {
     const state = this.accountState();
     if (state.kind !== "list") return [];
-    return state.entry.profiles.filter((profile) => profile.logged_in && !profile.exclusion?.startsWith("duplicate of ") && !this.signedOut.has(`${this.cli}:${profile.name}`));
+    const carried = this.carried();
+    return state.entry.profiles.filter((profile) => !profile.exclusion?.startsWith("duplicate of ") && (carried || (profile.logged_in && !this.signedOut.has(`${this.cli}:${profile.name}`))));
   }
 
   /** The account to send: the one chosen by hand while it can still be picked, else the recommended or default one. */
@@ -632,7 +637,13 @@ export class LaunchSheet {
   }
 
   private routeState(): ReturnType<typeof routeStep> {
-    return routeStep(this.profiles.status === "ready" && this.selection ? this.profiles.data.gateway : undefined, this.route);
+    return routeStep(this.profiles.status === "ready" && this.selection ? this.profiles.data.gateway : undefined, this.route, this.cli);
+  }
+
+  /** The running gateway carries this supervisor's model traffic, so its account needs no sign-in here. */
+  private carried(): boolean {
+    const state = this.routeState();
+    return state.kind === "choice" && state.route === "gateway" && state.gateway && state.supervisor;
   }
 
   /** The route to pin: sent only to a hub that offered the choice. */
@@ -654,8 +665,8 @@ export class LaunchSheet {
 
   private setRoute(route: WorkerRoute): void {
     this.route = route;
-    this.clearRefusal(3);
-    this.renderWorkers();
+    this.clearRefusal(2);
+    this.renderStep2();
   }
 
   private setWorkers(count: number): void {
@@ -927,34 +938,40 @@ export class LaunchSheet {
     else {
       const offered = this.offered();
       const chosen = this.chosenAccount();
-      const out = state.entry.profiles.filter((profile) => !profile.logged_in || this.signedOut.has(`${this.cli}:${profile.name}`));
+      const out = this.carried() ? [] : state.entry.profiles.filter((profile) => !profile.logged_in || this.signedOut.has(`${this.cli}:${profile.name}`));
       const rows = offered.map((profile) => accountRowMarkup(profile, profile.name === chosen)).join("")
         + out.map((profile) => `<div class="launch-opt launch-opt-out" data-account="${escapeHtml(profile.name)}"><span class="launch-opt-t"><span class="launch-opt-n">${escapeHtml(profile.name)}</span><span class="launch-opt-m">Signed out on ${machine}</span></span>${quiet("sign-in", "Sign in", ` data-account="${escapeHtml(profile.name)}" aria-label="Sign in to ${escapeHtml(profile.name)}"`)}</div>`).join("");
       this.fill(body, rows ? `<div class="launch-list" role="radiogroup" aria-label="${name} accounts">${rows}</div>`
         : `<p class="launch-aside"><span>No ${name} account on ${machine} can start a session.</span>${quiet("accounts", "Open Accounts")}</p>`);
     }
+    this.renderRoute();
     this.renderNotes();
     this.syncChecked();
     this.sync();
   }
 
-  /** The worker count and, with workers to route and a route on offer, where their model traffic goes. */
+  /** Where the session's model traffic goes, shown with the supervisor whatever the worker count. */
+  private renderRoute(): void {
+    const region = this.$("[data-launch-route]");
+    const state = this.routeState();
+    region.hidden = state.kind !== "choice";
+    if (state.kind !== "choice") { this.fill(region, ""); return; }
+    const option = (route: WorkerRoute, title: string, meta: string) => `<label class="launch-opt"><input type="radio" name="launch-route" value="${route}"${state.route === route ? " checked" : ""}><span class="launch-opt-t"><span class="launch-opt-n">${title}</span><span class="launch-opt-m">${escapeHtml(meta)}</span></span></label>`;
+    // A chosen gateway that isn't running stays chosen: Start is refused, never sent direct.
+    const down = `Not running on ${this.label()}${state.route === "gateway" ? ". Start it, or use Direct." : ""}`;
+    this.fill(region, `<p class="launch-k" id="launch-route-k">Model traffic</p><div class="launch-list" role="radiogroup" aria-labelledby="launch-route-k">${state.gateway
+      ? option("gateway", "Home gateway", state.routed)
+      : `<div class="launch-opt launch-opt-out"><span class="launch-opt-t"><span class="launch-opt-n">Home gateway</span><span class="launch-opt-m">${escapeHtml(down)}</span></span>${quiet("start-gateway", "Start the gateway")}</div>`}${option("direct", "Direct", "The supervisor and workers use their own accounts.")}</div>`);
+  }
+
+  /** The worker count. */
   private renderWorkers(): void {
     if (!this.dialog) return;
     this.$("[data-launch-workers-word]").textContent = workersWord(this.workers);
     this.$("[data-launch-workers]").textContent = String(this.workers);
     this.$('[data-launch-action="fewer"]').setAttribute("aria-disabled", String(this.workers <= 0));
     this.$('[data-launch-action="more"]').setAttribute("aria-disabled", String(this.workers >= MAX_WORKERS));
-    const region = this.$("[data-launch-route]");
-    const state = this.routeState();
-    const shown = state.kind === "choice" && this.workers > 0;
-    region.hidden = !shown;
-    const option = (route: WorkerRoute, title: string, meta: string) => `<label class="launch-opt"><input type="radio" name="launch-route" value="${route}"${state.kind === "choice" && state.route === route ? " checked" : ""}><span class="launch-opt-t"><span class="launch-opt-n">${title}</span><span class="launch-opt-m">${escapeHtml(meta)}</span></span></label>`;
-    this.fill(region, !shown ? "" : `<p class="launch-k" id="launch-route-k">Their model traffic</p><div class="launch-list" role="radiogroup" aria-labelledby="launch-route-k">${state.gateway
-      ? option("gateway", "Home gateway", state.routed)
-      : `<div class="launch-opt launch-opt-out"><span class="launch-opt-t"><span class="launch-opt-n">Home gateway</span><span class="launch-opt-m">Not running on ${escapeHtml(this.label())}</span></span>${quiet("start-gateway", "Start the gateway")}</div>`}${option("direct", "Direct", "Every worker uses its own account.")}</div>`);
     this.renderNotes();
-    this.syncChecked();
     this.sync();
   }
 
@@ -1029,7 +1046,7 @@ export class LaunchSheet {
       (this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
     this.refusal = undefined;
-    this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ? ` · ${profile}` : ""}`, routing);
+    this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ? ` · ${profile}` : ""}${this.carried() ? ", through the home gateway" : ""}`, routing);
     let result: LaunchResult;
     try {
       result = await this.host.launch(machine.id, request);

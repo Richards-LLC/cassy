@@ -1671,9 +1671,24 @@ impl Pane {
     }
 
     /// Write one key to a panel the daemon is walking. It is neither a draft nor
-    /// a submitted turn, and it is not attached-client input.
-    pub async fn deliver_panel_key(&self, data: &[u8]) -> Result<()> {
-        self.write(data).await
+    /// a submitted turn, and it is not attached-client input. The key is its own
+    /// submit: the receipt's `submitted_at` is when it reached the PTY.
+    pub async fn deliver_panel_key(&self, data: &[u8]) -> Result<PayloadWrite> {
+        match &self.backend {
+            PaneBackend::Pty(pty) => {
+                let receipt = PayloadWrite::default();
+                receipt.payload_finished(Ok(()));
+                let written = receipt.clone();
+                pty.input().write_then(
+                    data,
+                    Box::new(move |result| {
+                        written.submit_finished(result.map_err(|error| error.to_string()))
+                    }),
+                )?;
+                Ok(receipt)
+            }
+            PaneBackend::None => Err(Error::pty("Pane has no backend")),
+        }
     }
 
     /// Whether a previous CAS injection is still awaiting its delayed submit.

@@ -637,7 +637,7 @@ fn bounded_registry_probe<T: Send + 'static>(
 pub fn scan_registry_paths<T: Send + 'static>(
     paths: &[PathBuf],
     deadline: Instant,
-    read: fn(&Path) -> T,
+    read: impl Fn(&Path) -> T + Copy + Send + Sync + 'static,
 ) -> Vec<Option<T>> {
     scan_registry_probes(paths, deadline, read)
         .into_iter()
@@ -648,7 +648,7 @@ pub fn scan_registry_paths<T: Send + 'static>(
 fn scan_registry_probes<T: Send + 'static>(
     paths: &[PathBuf],
     deadline: Instant,
-    read: fn(&Path) -> T,
+    read: impl Fn(&Path) -> T + Copy + Send + Sync + 'static,
 ) -> Vec<Option<RegistryProbe<T>>> {
     use rayon::prelude::*;
 
@@ -748,11 +748,7 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     );
     let store = open_host_known_repo_store()?;
     let rows = store.list()?;
-    let (scratch, complete) = scratch_inventory(&rows);
-    anyhow::ensure!(
-        complete,
-        "scratch root inventory incomplete; repository not registered"
-    );
+    let scratch = host_scratch_roots(&rows)?;
     let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
     let (stale, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
         let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
@@ -775,8 +771,11 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     Ok(Registration::Registered)
 }
 
-pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
-    scratch_inventory(registered).0
+/// Registry writes need every applicable scratch root to rule out disposable checkouts.
+pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> anyhow::Result<Vec<PathBuf>> {
+    let (roots, complete) = scratch_inventory(registered);
+    anyhow::ensure!(complete, "scratch root inventory incomplete; registry unchanged");
+    Ok(roots)
 }
 
 fn scratch_inventory(registered: &[cas_store::KnownRepo]) -> (Vec<PathBuf>, bool) {
@@ -850,21 +849,22 @@ pub fn scratch_root_of(roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
 /// one inode multiple real paths. Symlinks already collapse via canonicalize.
 pub fn registered_path_for_inode(path: &Path, registered: &[cas_store::KnownRepo]) -> PathBuf {
     let canonical = canonical_path(path);
-    if let Some(inode) = project_inode_key(&canonical) {
-        let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
-        if let Some(existing) = registered.iter().find(|repo| {
-            let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
-            repo.path == canonical
-                || bounded_registry_read(&repo.path, until, move |path| {
-                    project_inode_key(path) == Some(inode)
-                        && !privacy_protected(&path.join(".cas/config.toml"))
-                        && is_project_root(path)
-                }) == Some(true)
-        }) {
-            return existing.path.clone();
-        }
+    if registered.iter().any(|repo| repo.path == canonical) {
+        return canonical;
     }
-    canonical
+    let Some(inode) = project_inode_key(&canonical) else {
+        return canonical;
+    };
+    let paths: Vec<_> = registered.iter().map(|repo| repo.path.clone()).collect();
+    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
+    let matches = scan_registry_paths(&paths, deadline, move |path| {
+        project_inode_key(path) == Some(inode)
+            && !privacy_protected(&path.join(".cas/config.toml"))
+            && is_project_root(path)
+    });
+    paths.into_iter().zip(matches)
+        .find_map(|(path, same)| (same == Some(true)).then_some(path))
+        .unwrap_or(canonical)
 }
 
 /// Filesystem identity for real-path deduplication across bind mounts.
@@ -1292,7 +1292,7 @@ mod tests {
             let protected = cfg!(target_os = "macos");
             assert_eq!(rows.len(), if protected { 6 } else { 3 });
             assert_eq!(rows.iter().any(|row| row.path == target), protected);
-            assert_eq!(host_scratch_roots(&rows).contains(&target), !protected);
+            assert_eq!(host_scratch_roots(&rows).unwrap().contains(&target), !protected);
         });
     }
 
@@ -1350,9 +1350,20 @@ mod tests {
                 assert_eq!(after.len(), rows.len());
                 assert!(!after.contains(&unknown.path().canonicalize().unwrap()));
             };
+            #[cfg(unix)]
+            {
+                let alias = fixtures.path().join("alias");
+                std::os::unix::fs::symlink(&real, &alias).unwrap();
+                let mut spellings = rows.clone();
+                spellings.last_mut().unwrap().path = alias.clone();
+                let slow = spellings.iter().take(10).map(|row| row.path.clone());
+                with_stalled_registry_reads(slow, || {
+                    assert_eq!(registered_path_for_inode(&real, &spellings), alias);
+                });
+            }
             let config = stalled[0].clone();
             with_stalled_registry_reads(stalled, || {
-                assert!(host_scratch_roots(&rows).contains(&scratch));
+                assert!(scratch_inventory(&rows).0.contains(&scratch));
                 expect_incomplete();
             });
             let cas = config.parent().unwrap();

@@ -15,7 +15,8 @@ use tracing::debug;
 
 use crate::store::KnownRepoStore;
 use crate::store::known_repos::{
-    KnownRepoState, classify_known_repo, host_cas_dir, open_host_known_repo_store, scan_registry_paths,
+    KnownRepoState, bounded_registry_read, classify_known_repo, host_cas_dir,
+    open_host_known_repo_store, privacy_protected, scan_registry_paths,
 };
 
 /// A repository discovered via the host registry.
@@ -98,7 +99,7 @@ pub fn seed(include_home_scan: bool) -> Result<SeedReport> {
     let mut already: std::collections::HashSet<PathBuf> =
         registered.iter().map(|r| r.path.clone()).collect();
 
-    let scratch = crate::store::known_repos::host_scratch_roots(&registered);
+    let scratch = crate::store::known_repos::host_scratch_roots(&registered)?;
 
     let mut candidates: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
 
@@ -119,7 +120,18 @@ pub fn seed(include_home_scan: bool) -> Result<SeedReport> {
 
     let mut report = SeedReport::default();
     for cand in candidates {
-        if !cand.join(".cas").is_dir() {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let accessible = bounded_registry_read(&cand.join(".cas"), deadline, |cas| {
+            if privacy_protected(&cas.join("config.toml")) || privacy_protected(&cas.join("config.yaml")) {
+                return None;
+            }
+            Some(cas.is_dir())
+        });
+        let Some(present) = accessible.flatten() else {
+            debug!(path = %cand.display(), "seed skipped an unavailable store");
+            continue;
+        };
+        if !present {
             report.skipped_missing.push(cand);
             continue;
         }
@@ -249,7 +261,7 @@ fn walk(dir: &Path, depth: usize, max: usize, out: &mut Vec<PathBuf>) {
     };
     for entry in rd.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if privacy_protected(&path) || !path.is_dir() {
             continue;
         }
         if path.file_name().and_then(|s| s.to_str()) == Some(".cas") {
@@ -424,6 +436,19 @@ mod tests {
             });
             std::fs::write(sessions_dir.join("d.json"), metadata.to_string()).unwrap();
 
+            #[cfg(target_os = "macos")]
+            {
+                let protected = home.join("Documents/old");
+                std::fs::create_dir_all(protected.join(".cas")).unwrap();
+                std::fs::write(
+                    sessions_dir.join("protected.json"),
+                    serde_json::json!({ "project_dir": protected }).to_string(),
+                ).unwrap();
+            }
+            crate::store::known_repos::with_stalled_registry_reads([home.join(".cas/config.toml")], || {
+                assert!(seed(false).is_err());
+                assert_eq!(open_host_known_repo_store().unwrap().count().unwrap(), 0);
+            });
             let report = seed(false).unwrap();
 
             assert_eq!(report.new.len(), 1, "only the real repo is a project");

@@ -189,4 +189,46 @@ impl FactoryDaemon {
             }
         }
     }
+
+    /// Applies the latest resize once 100ms pass without another. Only an attached dashboard
+    /// sizes the dashboard: a departed one's last resize would undo the headless terminal
+    /// (cas-47995).
+    pub(super) fn apply_debounced_resize(&mut self) -> anyhow::Result<bool> {
+        let Some((cols, rows)) = self.pending_resize else { return Ok(false) };
+        if self.pending_resize_at.elapsed() < Duration::from_millis(100) {
+            return Ok(false);
+        }
+        tracing::info!("Applying debounced resize: {}x{}", cols, rows);
+        let has_full_clients = self.clients.values().any(|c| c.view_mode == ClientViewMode::Full);
+        if has_full_clients {
+            let (full_cols, full_rows) = self.dims_for_mode(ClientViewMode::Full);
+            if full_cols > 0 && full_rows > 0 {
+                self.cols = full_cols;
+                self.rows = full_rows;
+                let _ = self.app.handle_resize(full_cols, full_rows);
+            }
+        }
+
+        let has_compact_clients = self.clients.values().any(|c| c.view_mode == ClientViewMode::Compact);
+        if has_compact_clients {
+            let (cc, cr) = self.dims_for_mode(ClientViewMode::Compact);
+            if cc > 0 && cr > 0 && (cc != self.compact_cols || cr != self.compact_rows) {
+                self.compact_cols = cc;
+                self.compact_rows = cr;
+                if !has_full_clients {
+                    let sup_name = self.app.supervisor_name().to_string();
+                    if let Some(pane) = self.app.mux.get_mut(&sup_name) {
+                        let _ = pane.resize(cr.saturating_sub(1), cc);
+                    }
+                }
+                let backend = BufferBackend::with_hyperlinks(cc, cr, self.app.compact_pane_hyperlink_map());
+                self.compact_terminal = Some(Terminal::new(backend)?);
+            }
+        }
+
+        self.reconcile_viewer_constrained_panes();
+        self.rebuild_pane_buffers_from_snapshots();
+        self.pending_resize = None;
+        Ok(true)
+    }
 }

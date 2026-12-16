@@ -501,9 +501,11 @@ pub async fn same_size_keyboard_takeover_does_not_debounce_cas_4fde() {
 
 /// cas-47995: a daemon with no terminal took `tput`'s 80x24, and one whose dashboard left at
 /// 80x24 kept it. Beside one worker that leaves the supervisor 22 columns, where Codex cuts its
-/// empty prompt short. Once no dashboard is attached, the headless terminal leaves it room.
+/// empty prompt short. Once no dashboard is attached, the headless terminal leaves it room, even
+/// when the dashboard's last resize arrives with its detach.
 // app-test #[tokio::test]
 pub async fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
+    use std::io::Write;
     use std::os::unix::net::UnixStream;
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -511,15 +513,24 @@ pub async fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon(&cas_dir);
     daemon.listener.set_nonblocking(true).unwrap();
-    let _dashboard = UnixStream::connect(cas_dir.join("test.sock")).unwrap();
+    let mut dashboard = UnixStream::connect(cas_dir.join("test.sock")).unwrap();
     daemon.accept_clients().unwrap();
     let sup = daemon.app.supervisor_name().to_owned();
     let supervisor_cols = |daemon: &FactoryDaemon| daemon.app.dashboard_pane_size(&sup).map(|(cols, _)| cols);
     daemon.app.add_pending_worker("w1".into(), false);
-    daemon.app.handle_resize(80, 24).unwrap();
+    let frame = |body: &str| [CONTROL_PREFIX, body.as_bytes(), &[CONTROL_SUFFIX]].concat();
+    async fn debounced(daemon: &mut FactoryDaemon) {
+        daemon.process_client_input().await.unwrap();
+        daemon.pending_resize_at = Instant::now() - Duration::from_millis(100);
+        assert!(daemon.apply_debounced_resize().unwrap());
+    }
+    dashboard.write_all(&frame("resize;80;24")).unwrap();
+    debounced(&mut daemon).await;
     assert_eq!(supervisor_cols(&daemon), Some(22), "the incident's geometry");
-    daemon.clients.get_mut(&0).unwrap().detaching = true;
-    daemon.disconnect_tui_clients(&[0]);
+    dashboard.write_all(&[frame("resize;80;24"), frame("detach")].concat()).unwrap();
+    drop(dashboard);
+    debounced(&mut daemon).await;
+    assert!(daemon.clients.is_empty() && !daemon.shutdown.load(Ordering::Relaxed));
     assert_eq!((daemon.cols, daemon.rows), crate::factory::app::HEADLESS_TERMINAL);
     // The next spawn lays out the headless terminal, not the departed dashboard's.
     daemon.app.add_pending_worker("w2".into(), false);

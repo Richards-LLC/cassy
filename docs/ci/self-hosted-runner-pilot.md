@@ -111,8 +111,8 @@ changing runner routing or retiring the merge-queue acceleration.
 
 ### Light lane slots
 
-Slots 3 through 8 (`soundwave-cas-lane-3` through `soundwave-cas-lane-8`) provide
-six light listeners. They ran the slim factory lane, which cas-ceca retired:
+Slots above `HEAVY_SLOTS` (with the default of 2, `soundwave-cas-lane-3` through
+`soundwave-cas-lane-8`) are light listeners. They ran the slim factory lane, which cas-ceca retired:
 `.github/workflows/lane.yml` now calls `ci.yml`, so no job selects these slots
 and they stay off. They carry the
 `cas-lane-light` label and never `cas-ci-32core`, so merge-queue and release
@@ -130,8 +130,11 @@ run from the trusted, merged checkout as the operator whose stored `gh` login ca
 register repository runners:
 
 ```bash
-./ops/install-light-lanes-5-8.sh
+HEAVY_SLOTS=3 ./ops/install-light-lanes-5-8.sh
 ```
+
+Set `HEAVY_SLOTS` to the host's heavy slot count (default 2): the script skips
+heavy slots and expects only lanes above that count.
 
 The script requests sudo once for the whole operation. It fetches a fresh repository
 registration token for each slot using the operator's `gh` identity, provisions with
@@ -141,9 +144,10 @@ tracing and `GH_DEBUG` are disabled. The light registration command expands its 
 inside the service-account child, keeping it out of sudo's command log.
 
 The same operation deploys the updated prune helper/unit. Its idle check covers all
-slots 1–8; missing/unreadable job state still fails closed. Only the two heavy slots have
-shared Rust caches, whose budgets remain unchanged. The script waits up to two minutes
-for all six light listeners, then prints their name, online status and busy flag from
+slots 1–8; missing/unreadable job state still fails closed. Only heavy slots have
+shared Rust caches: slots 1 and 2 always, and slots 3–8 once their `cargo-target-N`
+exists, each under the same per-slot budget. The script waits up to two minutes
+for every light listener above `HEAVY_SLOTS`, then prints their name, online status and busy flag from
 `gh api repos/Richards-LLC/cassy/actions/runners`. A missing/offline light listener makes
 it fail with the observed status rows. This is operator-run provisioning; committing the
 units alone does not establish that the new services are online.
@@ -204,8 +208,10 @@ archive hosted itself when the slot job is not picked up within 15 seconds
 is unfinished at 10 minutes (`scripts/heavy-suite-archive.sh`). Stopping a
 listener therefore needs no route change.
 
-Two heavy listeners run as the non-login `cassy-actions` system account under
-`cassy-actions-runner.service` and `cassy-actions-runner-2.service`. Their
+Heavy listeners (slots 1 through `HEAVY_SLOTS`, default 2) run as the non-login
+`cassy-actions` system account under `cassy-actions-runner.service` and
+`cassy-actions-runner-N.service`. `scripts/install-cassy-actions-runner.sh` renders
+every heavy unit from `ops/systemd/cassy-actions-runner-heavy.service.in`. Their
 checkouts, Cargo target directories, Rust toolchain, and sccache live under
 `/var/lib/cassy-actions`, never under `.cas` or the factory worktrees. The
 listeners share the read-only toolchain but not mutable build state. Every
@@ -227,16 +233,36 @@ image needs an initial install:
 | --- | --- | --- | --- | --- | ---: |
 | 1 | `soundwave-cas-ci` | `runner` | `cache/cargo-target` | `cache/sccache` | 4227 |
 | 2 | `soundwave-cas-ci-2` | `runner-2` | `cache/cargo-target-2` | `cache/sccache-2` | 4228 |
+| N (2..`HEAVY_SLOTS`) | `soundwave-cas-ci-N` | `runner-N` | `cache/cargo-target-N` | `cache/sccache-N` | 4226+N |
 
-Both units have no privileges or Docker access and apply
-systemd filesystem/device/kernel hardening, use `nice=10` and best-effort
-`ionice=7`, cap Cargo at 12 jobs, and reserve 2,048 cgroup task slots. This
-does not raise compilation concurrency: it prevents sccache plus 12 parallel
-rustc/linker process trees from exhausting the distro's 512-task service
-default and returning `EAGAIN` while spawning a compiler. The two 12-way caps
-leave eight of the host's 32 logical CPUs outside Cargo's job budget. Dedicated
-sccache ports 4227 and 4228 prevent either slot from finding the operator's
-default-port cache or the other listener's server. The systemd launch wrapper starts sccache before the
+Every heavy unit has no privileges or Docker access and applies
+systemd filesystem/device/kernel hardening, uses `nice=10` and best-effort
+`ionice=7`, binds to the cache mount, caps Cargo at floor(32 / `HEAVY_SLOTS`)
+jobs (10 with three heavy slots), and reserves 2,048 cgroup task slots. The
+task reservation prevents sccache plus parallel rustc/linker process trees from
+exhausting the distro's 512-task service default and returning `EAGAIN` while
+spawning a compiler. Each slot's dedicated sccache port keeps it away from the
+operator's default-port cache and from every other listener's server;
+`scripts/check-cassy-actions-runner-isolation.sh` accepts only these tuples.
+
+To add heavy slot 3, run as root from the trusted, merged checkout with an
+organization registration token:
+
+```bash
+HEAVY_SLOTS=3 RUNNER_SLOT=3 SCCACHE_SOURCE="$(command -v sccache)" \
+  sudo --preserve-env=RUNNER_TOKEN,RUNNER_SLOT,HEAVY_SLOTS,SCCACHE_SOURCE \
+    scripts/install-cassy-actions-runner.sh
+```
+
+A slot directory registered under another name (light `soundwave-cas-lane-3`) is
+stopped and moved to `runner-3.retired-<UTC stamp>`; delete that offline runner on
+GitHub afterwards. Conversion requires `HEAVY_SLOTS` to be set explicitly, and
+turning a heavy slot back into a light one also requires `ALLOW_HEAVY_DOWNGRADE=1`.
+`HEAVY_SLOTS` is 2 through 8: slot 2 has no light unit. Every input and file is
+validated before an existing listener is stopped or moved. Re-run
+the same command for slots 1 and 2 (no token needed: an already-registered slot
+is only re-rendered and restarted) so all heavy units share the new Cargo job cap.
+The restart cancels a running job, so re-run only on an idle slot. The systemd launch wrapper starts sccache before the
 GitHub listener, outside Runner.Worker's per-step process tracking; starting it
 inside one workflow step causes the runner to reap it before Cargo's next step.
 The launch wrapper then uses GitHub's `bin/runsvc.sh`, which translates systemd

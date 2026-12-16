@@ -110,17 +110,17 @@ if [[ -x "$runner_isolation" ]]; then
         printf 'FAIL runner isolation must accept slot 1 tuple\n'
         fail=$((fail + 1))
     fi
-    if CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target-2 \
-        SCCACHE_DIR=/var/lib/cassy-actions/cache/sccache-2 \
-        SCCACHE_SERVER_PORT=4228 "$runner_isolation" >/dev/null; then
-        printf 'ok   runner isolation accepts slot 2 tuple\n'
+    if CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target-3 \
+        SCCACHE_DIR=/var/lib/cassy-actions/cache/sccache-3 \
+        SCCACHE_SERVER_PORT=4229 "$runner_isolation" >/dev/null; then
+        printf 'ok   runner isolation accepts heavy slot 3 tuple\n'
         pass=$((pass + 1))
     else
-        printf 'FAIL runner isolation must accept slot 2 tuple\n'
+        printf 'FAIL runner isolation must accept heavy slot 3 tuple\n'
         fail=$((fail + 1))
     fi
-    if CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target \
-        SCCACHE_DIR=/var/lib/cassy-actions/cache/sccache-2 \
+    if CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target-3 \
+        SCCACHE_DIR=/var/lib/cassy-actions/cache/sccache-3 \
         SCCACHE_SERVER_PORT=4228 "$runner_isolation" >/dev/null 2>&1; then
         printf 'FAIL runner isolation must reject a mixed slot tuple\n'
         fail=$((fail + 1))

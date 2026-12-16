@@ -870,7 +870,8 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         shared ={k: v for k, v in archive['env'].items() if k != 'CARGO_BUILD_JOBS'}
         self.assertEqual({k: heavy['env'][k] for k in shared}, shared)
         self.assertEqual(heavy['env']['CARGO_INCREMENTAL'], '1')
-        self.assertLess(int(heavy['env']['CARGO_BUILD_JOBS']), 32)
+        # The heavy unit sets the slot's share of 32 CPUs; a workflow value would override it.
+        self.assertNotIn('CARGO_BUILD_JOBS', heavy['env'])
         self.assertEqual(heavy['runs-on'], ['self-hosted', 'Linux', 'X64', 'cas-ci-32core'])
         # One slot: one slot-wide group per class, never one per run; a factory
         # build waits apart so it never replaces a waiting main build.

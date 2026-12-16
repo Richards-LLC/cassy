@@ -157,6 +157,7 @@ jobs:
           REF: ${{ github.ref }}
           REPOSITORY: ${{ github.repository }}
           SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
+          CI_HEAVY_SLOTS: ${{ vars.CI_HEAVY_SLOTS }}
           GH_TOKEN: ${{ github.token }}
         # cas-dab7: only the suite archive and, once the archive build probes
         # free slots (cas-2759), the suite shards may use the soundwave heavy
@@ -166,7 +167,8 @@ jobs:
         # factory push routes there only while no run holds it, and a main
         # push waits out a factory build, which yields to it. cas-3daae: a
         # main push or queue entry also waits up to four minutes for a slot
-        # that suite shards hold.
+        # that suite shards hold. cas-4939: vars.CI_HEAVY_SLOTS (default 1)
+        # counts the online heavy slots.
         run: |
           if [[ ( "$EVENT_NAME:$REF" == push:refs/heads/main || "$EVENT_NAME:$REF" == push:refs/heads/factory/* ) \
                 && "$REPOSITORY" == Richards-LLC/cassy ]] \
@@ -1329,6 +1331,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
+          CI_HEAVY_SLOTS: ${{ vars.CI_HEAVY_SLOTS }}
           SHARDS: ${{ steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
         run: ./scripts/heavy-suite-archive.sh slots
 

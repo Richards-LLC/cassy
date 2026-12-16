@@ -103,6 +103,13 @@ expect 'a main push routes to a slot a factory build holds, with the yield grace
     $'archive-mode=self-hosted\nheavy-pickup-seconds=60' "$(FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'a factory push routes hosted while another factory build holds the slot' 'archive-mode=hosted' \
     "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+# cas-4939: soundwave-cas-ci-2 sat idle while one factory build held soundwave-cas-ci.
+expect 'a factory push routes to a free second slot while one factory build holds the other' 'archive-mode=self-hosted' \
+    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
+expect 'a factory push routes hosted while two builds hold both slots' 'archive-mode=hosted' \
+    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress 7:queued' run route 0)"
+expect 'two slots still route hosted when the run list is unreadable' 'archive-mode=hosted' \
+    "$(CI_HEAVY_SLOTS=2 REF=refs/heads/factory/y FAKE_RUNS=error run route 0)"
 expect 'a main build runs to completion' '' "$(BUILD='true' FAKE_RUNS='6:queued' run build 0)"
 # cas-3daae: run 48865209932's archive job waited 214 s behind another run's
 # suite shards, lost the slot at 15 s and built hosted in 856 s.
@@ -134,6 +141,8 @@ expect 'the wait for a slot stayed within the pickup grace' 1 "$(( SECONDS - beg
 expect 'another active run keeps the shards hosted, off free slots' '' "$(FAKE_FACTORY_RUNS='6:completed' FAKE_PROBE='7:0 8:0' slots)"
 expect 'an unreadable run list keeps the shards hosted' '' "$(FAKE_RUNS=error FAKE_PROBE='7:0 8:0' slots)"
 expect 'shards kept hosted dispatch no probe run' 0 "$(grep -c dispatches "$tmp/calls" || true)"
+expect 'with two slots, another active run leaves one slot to the shards' $'shards=[1]\nshard-slots=true' \
+    "$(CI_HEAVY_SLOTS=2 FAKE_FACTORY_RUNS='6:completed' FAKE_PROBE='7:0 8:0' slots)"
 
 if [[ "$(uname -s)" == Linux ]]; then
     expect 'adopts a successful heavy build that uploaded the archive' 'adopted=true' \

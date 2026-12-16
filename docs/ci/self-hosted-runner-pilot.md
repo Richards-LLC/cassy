@@ -155,9 +155,13 @@ The ruleset in `docs/branch-protection/main-ruleset.json` requires only the
 `local`, every Fast Validation component runs hosted. Only the suite archive
 build and the suite shards may use the box.
 
-The shards (cas-2759) use it only while no other `main`, `factory/**` or
-opted-in merge-queue CI run is active (cas-3daae), and then only when a free
-slot proves itself at the archive
+The repository variable `CI_HEAVY_SLOTS` (default 1) counts the online heavy
+slots, because `GITHUB_TOKEN` cannot list organization runners (cas-4939). An
+archive build routes to the slots while fewer heavy jobs and slot shards of
+other runs than that count hold them. Each other active `main`, `factory/**` or
+opted-in merge-queue CI run keeps one slot for its archive, so with one slot
+the shards (cas-2759) use it only while no such run is active (cas-3daae), and
+then only when a free slot proves itself at the archive
 build's tail: `scripts/heavy-suite-archive.sh slots` dispatches a Linux probe run
 (`mac-ci-runner-probe.yml`, `linux=true`), counts the distinct slots that
 start a probe job within 15 seconds of its queueing, and cancels the rest. The shard matrix then shrinks to that
@@ -364,6 +368,13 @@ Enable required merge-queue archive routing only after that online check:
 
 ```bash
 gh variable set CI_RUNNER_ROUTE --repo Richards-LLC/cassy --body local
+```
+
+Set the slot count to the number of online heavy listeners, and back to 1 when
+a listener stops for long:
+
+```bash
+gh variable set CI_HEAVY_SLOTS --repo Richards-LLC/cassy --body 2
 ```
 
 The published Linux release binary never builds on these slots: merge-queue

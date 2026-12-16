@@ -4,15 +4,17 @@
 # job state from the Actions API and fails toward the hosted build, so no run
 # waits on the slot.
 #
-#   route  ci-diff: print archive-mode=self-hosted only when no other main-push,
-#          factory-push (or, with SELF_HOSTED_ENABLED=local, merge-queue) run
-#          holds a heavy job that is queued, waiting or running. A busy slot or
-#          an unreadable API routes this run hosted, so the slot never queues a
-#          backlog and the newest idle-time push is the one it builds. A main
-#          or queue run ignores factory holders: it routes to the slot with
-#          heavy-pickup-seconds=$yield_pickup_seconds, the time a factory
-#          build needs to yield. It also waits out suite shards on the slots,
-#          with heavy-pickup-seconds=$shard_pickup_seconds (cas-3daae).
+#   route  ci-diff: print archive-mode=self-hosted only while fewer than
+#          CI_HEAVY_SLOTS (default 1) heavy jobs and suite shards of other
+#          main-push, factory-push (or, with SELF_HOSTED_ENABLED=local,
+#          merge-queue) runs are queued, waiting or running on the slots
+#          (cas-4939). Full slots or an unreadable API route this run hosted,
+#          so the slots never queue a backlog and the newest idle-time push is
+#          the one they build. A main or queue run counts only main holders:
+#          when shards fill the rest it routes to a slot with
+#          heavy-pickup-seconds=$shard_pickup_seconds (cas-3daae), and when
+#          factory builds do, with heavy-pickup-seconds=$yield_pickup_seconds,
+#          the time a factory build needs to yield.
 #   build  heavy job: run $BUILD. On a factory ref, stop it and print
 #          yielded=true as soon as a main or queue heavy job waits for the
 #          slot; this run's hosted job then builds the archive.
@@ -25,11 +27,12 @@
 #          HEAVY_TOTAL_SECONDS (both from its creation), or ending any other
 #          way prints adopted=false and the hosted job builds the archive.
 #   slots  hosted archive job, last step: print the shards that run on the
-#          slots, one per slot that starts a probe job, at most two. Another
-#          active main-push, factory-push or opted-in merge-queue run, or an
-#          unreadable API, keeps every shard hosted (cas-3daae): two slot
-#          shards save half a minute over six hosted ones, and a slot they
-#          hold costs the next archive ten minutes of hosted build.
+#          slots, one per slot that starts a probe job, at most two. Each
+#          other active main-push, factory-push or opted-in merge-queue run
+#          keeps one of the CI_HEAVY_SLOTS slots for its archive, and an
+#          unreadable API keeps every shard hosted (cas-3daae, cas-4939): two
+#          slot shards save half a minute over six hosted ones, and a slot
+#          they hold costs the next archive ten minutes of hosted build.
 set -euo pipefail
 
 mode="${1:-}"
@@ -46,6 +49,10 @@ yield_pickup_seconds=60
 # behind suite shards and lost the slot at 15. 240 covers them and leaves 360
 # of total_seconds for a build that took 172 to 346.
 shard_pickup_seconds=240
+# cas-4939: the repo variable CI_HEAVY_SLOTS counts the online heavy slots;
+# GITHUB_TOKEN cannot list org runners. Anything but a positive count is 1.
+heavy_slots="${CI_HEAVY_SLOTS:-1}"
+[[ "$heavy_slots" =~ ^[1-9][0-9]{0,2}$ ]] || heavy_slots=1
 
 # Selects the heavy job; a merge-queue run calls ci.yml, which prefixes the
 # name ("Merge queue proof / ").
@@ -104,21 +111,26 @@ case "$mode" in
     route)
         factory=false
         [[ "${GITHUB_REF:-}" == refs/heads/factory/* ]] && factory=true
+        busy=''
         if ! holders="$(slot_holders)"; then
             busy='active runs unreadable'
-        elif "$factory"; then
-            busy="$(grep -m 1 -E '^(main|factory|shard) ' <<<"$holders" || true)"
         else
-            busy="$(grep -m 1 '^main ' <<<"$holders" || true)"
+            mains="$(grep -c '^main ' <<<"$holders" || true)"
+            shards="$(grep -c '^shard ' <<<"$holders" || true)"
+            all="$(grep -c -E '^(main|factory|shard) ' <<<"$holders" || true)"
+            # A main or queue run counts only main holders: factory builds
+            # yield to it and shards finish.
+            held="$all"; "$factory" || held="$mains"
+            (( held < heavy_slots )) || busy="$held of $heavy_slots held: $(head -n 1 <<<"$holders")"
         fi
         if [[ -n "$busy" ]]; then
-            echo "::notice title=heavy archive route::heavy slot busy ($busy); building on the hosted runner"
+            echo "::notice title=heavy archive route::heavy slots busy ($busy); building on the hosted runner"
             echo 'archive-mode=hosted' >>"$GITHUB_OUTPUT"
-        elif ! "$factory" && shards="$(grep -m 1 '^shard ' <<<"$holders")"; then
-            echo "::notice title=heavy archive route::suite shards hold the heavy slots ($shards); waiting up to ${shard_pickup_seconds}s for one"
+        elif ! "$factory" && (( mains + shards >= heavy_slots )); then
+            echo "::notice title=heavy archive route::suite shards hold the free heavy slots ($(grep -m 1 '^shard ' <<<"$holders")); waiting up to ${shard_pickup_seconds}s for one"
             echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
             echo "heavy-pickup-seconds=$shard_pickup_seconds" >>"$GITHUB_OUTPUT"
-        elif ! "$factory" && [[ -n "$holders" ]]; then
+        elif ! "$factory" && (( all >= heavy_slots )); then
             echo "a factory build holds the heavy slot and yields; routing the suite archive there"
             echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
             echo "heavy-pickup-seconds=$yield_pickup_seconds" >>"$GITHUB_OUTPUT"
@@ -206,13 +218,20 @@ case "$mode" in
         ;;
     slots)
         : "${SHARDS:?}"
-        if ! others="$(active_runs)" || [[ -n "$others" ]]; then
-            others="$(head -n 1 <<<"${others:-active runs unreadable}")"
-            echo "::notice title=heavy slots::another run is active ($others); the suite shards run hosted and leave the slots to archive builds"
+        if ! others="$(active_runs)"; then
+            echo "::notice title=heavy slots::active runs unreadable; the suite shards run hosted and leave the slots to archive builds"
+            exit 0
+        fi
+        # The probe run has two Linux jobs; each other active run keeps a slot.
+        cap=2
+        active="$(grep -c . <<<"$others" || true)"
+        (( active == 0 || heavy_slots - active >= cap )) || cap=$(( heavy_slots - active ))
+        if (( cap <= 0 )); then
+            echo "::notice title=heavy slots::$active other run(s) active for $heavy_slots heavy slot(s) ($(head -n 1 <<<"$others")); the suite shards run hosted and leave the slots to archive builds"
             exit 0
         fi
         total="$(jq length <<<"$SHARDS")"
-        want=$(( total < 2 ? total : 2 ))
+        want=$(( total < cap ? total : cap ))
         free=0
         if run="$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/mac-ci-runner-probe.yml/dispatches" \
                 -f ref="${GITHUB_REF#refs/heads/}" -f 'inputs[linux]=true' -F return_run_details=true --jq .workflow_run_id)" \

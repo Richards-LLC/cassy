@@ -1242,7 +1242,7 @@ pub mod tests {
     use super::{
         DirectorData, DirectorEvent, merge_director_data_preserving_git, non_closed_task_ids,
         queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt,
-        stamp_trusted_factory_supervisor,
+        queue_supervisor_restart_prompt, stamp_trusted_factory_supervisor,
     };
 
     // app-test #[test]
@@ -1336,6 +1336,11 @@ pub mod tests {
             None,
         );
         queue_codex_worker_intro_prompt(cas_dir, "worker-a", cas_mux::SupervisorCli::Claude);
+        // cas-131a: an over-budget startup row leaves the inline hook path
+        // (the quiet-factory soak doubled its idle passes). The largest plain
+        // row is a restart naming a default factory's 8 longest worker names.
+        let names: Vec<String> = (90..98).map(|n| format!("watchful-cardinal-{n}")).collect();
+        queue_supervisor_restart_prompt(cas_dir, "sup-next", cas_mux::SupervisorCli::Claude, &names, "s2", "f1");
 
         let queue = open_prompt_queue_store(cas_dir).unwrap();
 
@@ -1346,6 +1351,10 @@ pub mod tests {
             "Claude supervisor must receive a launch intro"
         );
         assert!(sup[0].prompt.starts_with(&cas_mux::claude_supervisor_contract("worker-a")));
+        let restart = &queue.peek_for_targets(&["sup-next"], None, 10).unwrap()[0].prompt;
+        let shown = restart.split("\n\n<cas-session-start-fallback>").next().unwrap();
+        let framed = format!("[cas #1234567 agent-authored 120s first] [12:00 PM ET]\n{shown}");
+        assert!(cas_store::fits_hook_surface(&framed), "{} chars", framed.chars().count());
 
         let wrk = queue.peek_for_targets(&["worker-a"], None, 10).unwrap();
         assert_eq!(wrk.len(), 1, "Claude worker must receive a launch intro");

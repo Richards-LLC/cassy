@@ -402,6 +402,38 @@ fn supervisor_turn_without_mail_emits_initial_state_then_stays_quiet() {
     assert!(unchanged.is_empty(), "{unchanged}");
 }
 
+/// cas-131a: a meeting the operator names, typed in the pane, relayed from
+/// Commander or surfaced as Commander mail, starts a calendar lookup. Other
+/// operator input and worker mail about a demo do not.
+#[test]
+fn operator_meeting_mention_triggers_a_calendar_lookup() {
+    let mut env = TestEnvGuard::temp_home();
+    supervisor_env(&mut env);
+    let temp = TempDir::new().unwrap();
+    let store = store_at(&temp);
+    let lookup = "Meeting mentioned: look up its start on the operator's calendar now";
+    let mut typed = input("supervisor");
+    for (prompt, expected) in [
+        ("Have the order matching ready before my 3 PM meeting with finance.", true),
+        ("Message from commander:Daniel@Pixel: [cas #22 operator Daniel@Pixel verified 0s first] Show it on the call with Tim.", true),
+        ("Have the order matching ready today.", false),
+        ("Message from worker-a: [cas #23 worker-a 0s first] the demo build is green", false),
+    ] {
+        typed.user_prompt = Some(prompt.into());
+        let context = context_of(&handle_user_prompt_submit(&typed, Some(temp.path())).unwrap());
+        assert_eq!(context.contains(lookup), expected, "{prompt}: {context}");
+    }
+    let stamp = cas_store::OperatorStamp {
+        operator: "Daniel".into(), device_id: "pixel".into(), device_label: "Pixel".into(),
+        scopes: vec!["message:send".into()], verified: true,
+    };
+    store.enqueue_operator_message("commander:Daniel@Pixel", "supervisor",
+        "Finance demo is at 2. Have the matching ready.", Some(SESSION), None, None, false, None, &stamp).unwrap();
+    typed.user_prompt = Some("continuing my work".into());
+    let context = context_of(&handle_user_prompt_submit(&typed, Some(temp.path())).unwrap());
+    assert!(context.contains("Finance demo is at 2") && context.contains(lookup), "{context}");
+}
+
 #[test]
 fn supervisor_terminal_input_enters_history_but_harness_envelopes_do_not() {
     let mut env = TestEnvGuard::temp_home();

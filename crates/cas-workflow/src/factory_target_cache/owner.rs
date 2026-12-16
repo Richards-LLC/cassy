@@ -254,7 +254,7 @@ pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> i
             // cas-a0a4: an earlier checkout at this path left its assignment,
             // and the output was deleted since. Nothing remains to reuse.
             if fs::symlink_metadata(&target).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
-                release_missing_slot(&path, &record)?;
+                release_missing_slot(&path, &record, &target)?;
                 continue;
             }
             let mut lease = open_target(&cas_root, &worktree, &target, false)?
@@ -296,18 +296,26 @@ pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> i
     write_record(&lease.record_path, &lease.record)
 }
 
-/// Releases an assignment whose target directory is gone. A holder of the
-/// lifetime lease or a changed record refuses.
-fn release_missing_slot(record_path: &Path, record: &Record) -> io::Result<()> {
+/// Releases an assignment whose target directory is gone, under the slot's
+/// recorded lifetime lease. A held, missing or replaced lease refuses, as does
+/// a changed record or a target that reappeared.
+fn release_missing_slot(record_path: &Path, record: &Record, target: &Path) -> io::Result<()> {
     let lock_path = record_path.with_extension("lock");
-    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true)
-        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&lock_path)?;
+    let lock = OpenOptions::new().read(true).write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&lock_path)?;
     if let Err(error) = lock.try_lock_exclusive() {
         drop(lock);
         return Err(if error.kind() == io::ErrorKind::WouldBlock { held_lease_error(&lock_path) } else { error });
     }
+    let (held, at_path) = (lock.metadata()?, private_metadata(&lock_path)?);
+    let lease = (record.lease_dev, record.lease_ino);
     let mut current = read_record(record_path)?;
-    if current != *record {
+    if current != *record
+        || !at_path.is_file()
+        || (held.dev(), held.ino()) != lease
+        || (at_path.dev(), at_path.ino()) != lease
+        || !fs::symlink_metadata(target).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
         return Err(io::Error::other("build slot assignment changed"));
     }
     current.released = true;
@@ -330,6 +338,18 @@ pub(super) fn abandoned_slots(cas_root: &Path) -> Vec<(PathBuf, String, PathBuf)
         }
         Some((record.worktree, record.task_id?, target))
     }).collect()
+}
+
+/// A released slot whose last checkout is gone: `(worktree, task)`. Path
+/// evidence only; the caller proves the task and owner.
+pub(super) fn released_removed_slot(cas_root: &Path, target: &Path) -> Option<(PathBuf, String)> {
+    if target.parent()? != slot_directory(cas_root) { return None; }
+    let record = read_record(&cas_root.join(WORKER_TARGET_OWNERS)
+        .join(format!("{}.json", slot_key(target)?))).ok()?;
+    if !record.released || !crate::factory_scratch::removed_worker(cas_root, &record.worktree) {
+        return None;
+    }
+    Some((record.worktree, record.task_id?))
 }
 
 fn lock_allocation(cas_root: &Path, worktree: &Path) -> io::Result<fs::File> {
@@ -679,6 +699,19 @@ impl Lease {
         self.record.released = true;
         self.record.task_id = task_id.map(str::to_owned).or_else(|| self.record.task_id.take());
         write_record(&self.record_path, &self.record)
+    }
+
+    /// cas-a0a4: this lease's slot is still assigned to `task_id`, and no
+    /// other slot is assigned to the same checkout path.
+    pub(super) fn sole_assignment_for(&self, cas_root: &Path, task_id: &str) -> bool {
+        !self.record.released
+            && self.record.task_id.as_deref() == Some(task_id)
+            && !target_slot_records(cas_root).any(|(_, path)| {
+                path.file_name() != self.record_path.file_name()
+                    && read_record(&path).is_ok_and(|other| {
+                        !other.released && other.worktree == self.record.worktree
+                    })
+            })
     }
 
     pub fn revalidate(&self, actual_target: &Path) -> io::Result<bool> {

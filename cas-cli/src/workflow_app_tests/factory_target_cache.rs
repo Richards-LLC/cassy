@@ -331,21 +331,47 @@ mod retirement {
         assert_eq!(notices[0].target, "supervisor");
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn admission_gc(root: &Path, policy: TargetCachePolicy) -> TargetCacheReport {
+        reclaim_scratch_for_admission(root, policy, |_, policy| {
+            Ok(FilesystemCapacity {
+                total_bytes: 100 << 30,
+                available_bytes: 1 << 30,
+                used_percent: 99,
+                high_watermark_percent: policy.high_watermark_percent,
+                low_watermark_percent: policy.low_watermark_percent,
+                pressure: true,
+            })
+        })
+        .unwrap()
+    }
+
     /// cas-a0a4: Prowl kept 35 GiB in build slots still assigned to deleted
     /// worker checkouts after their tasks closed; GC refused each one as
-    /// "build slot is assigned".
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn gc_retires_then_reclaims_slot_assigned_to_deleted_checkout_cas_a0a4() {
+    /// "build slot is assigned". Replays that through admission GC until the
+    /// slot is retired and its output aged past the quiet window. Returns the
+    /// store root, the slot target, its closed task and the GC policy.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn retired_abandoned_slot() -> (
+        crate::test_env_guard::TestEnvGuard,
+        tempfile::TempDir,
+        PathBuf,
+        PathBuf,
+        cas_types::Task,
+        TargetCachePolicy,
+    ) {
         use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
         use std::time::{Duration, SystemTime};
 
-        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (temp, root, worker, _) = fixture();
         let root = root.canonicalize().unwrap();
         let worker = worker.canonicalize().unwrap();
         let artifacts_base = temp.path().join("artifacts");
-        fs::write(root.join("config.toml"), format!("[factory]\nartifacts_root = {artifacts_base:?}\n")).unwrap();
+        fs::write(
+            root.join("config.toml"),
+            format!("[factory]\nartifacts_root = {artifacts_base:?}\ntarget_cache_min_idle_secs = 60\n"),
+        ).unwrap();
         let task_id = "cas-fixture";
         let tasks = crate::store::open_task_store(&root).unwrap();
         let mut task = Task::new(task_id.into(), "Finished work".into());
@@ -377,20 +403,14 @@ mod retirement {
             min_idle_secs: 60,
             retention_count: 1,
         };
-        let pressure = |_: &Path, policy: TargetCachePolicy| -> io::Result<FilesystemCapacity> {
-            Ok(FilesystemCapacity {
-                total_bytes: 100 << 30,
-                available_bytes: 1 << 30,
-                used_percent: 99,
-                high_watermark_percent: policy.high_watermark_percent,
-                low_watermark_percent: policy.low_watermark_percent,
-                pressure: true,
-            })
+        let released = || {
+            serde_json::from_slice::<serde_json::Value>(&fs::read(&record_path).unwrap()).unwrap()["released"]
+                .as_bool()
+                .unwrap()
         };
-        let gc = || reclaim_scratch_for_admission(&root, policy, pressure).unwrap();
         let kept = |guard: &str| {
-            gc();
-            assert_eq!(crate::factory_scratch::worker_target_dir(&worker), target, "{guard}: slot stays assigned");
+            admission_gc(&root, policy);
+            assert!(!released(), "{guard}: slot stays assigned");
             assert_eq!(fs::read(&evidence).unwrap(), b"worker evidence", "{guard}");
             assert_eq!(fs::read(&output).unwrap(), b"regenerable", "{guard}");
         };
@@ -422,16 +442,23 @@ mod retirement {
         kept("mismatched target generation");
         fs::write(target.join(owner::MARKER), generation).unwrap();
 
-        let mut unknown: serde_json::Value = serde_json::from_slice(&assigned).unwrap();
-        unknown["task_id"] = "cas-unknown".into();
-        fs::write(&record_path, serde_json::to_vec(&unknown).unwrap()).unwrap();
+        let mut other: serde_json::Value = serde_json::from_slice(&assigned).unwrap();
+        other["task_id"] = "cas-unknown".into();
+        fs::write(&record_path, serde_json::to_vec(&other).unwrap()).unwrap();
         kept("task unknown to the store");
         fs::write(&record_path, &assigned).unwrap();
 
-        let report = gc();
+        // A second slot assigned to the same checkout path, for other work.
+        let rival = owners.join(format!("slot-{}.json", "0".repeat(32)));
+        fs::copy(&record_path, &rival).unwrap();
+        fs::write(&rival, serde_json::to_vec(&other).unwrap()).unwrap();
+        kept("another slot assigned to the same checkout");
+        fs::remove_file(&rival).unwrap();
+
+        let report = admission_gc(&root, policy);
         let record = report.caches.iter().find(|cache| cache.path == target).unwrap();
         assert_eq!(record.disposition, CacheDisposition::Retained, "{record:?}");
-        assert_ne!(crate::factory_scratch::worker_target_dir(&worker), target, "slot released");
+        assert!(released(), "slot released");
         assert!(!evidence.exists());
         let artifacts = crate::config::project_factory_artifacts_root(&root, &artifacts_base).join(task_id);
         let preserved: Vec<_> = WalkDir::new(&artifacts).into_iter().flatten().collect();
@@ -439,15 +466,59 @@ mod retirement {
             entry.file_name() == "selected.log" && fs::read(entry.path()).unwrap() == b"worker evidence"));
         assert!(preserved.iter().any(|entry| entry.file_name() == "RETIREMENT.json"));
 
-        gc();
+        admission_gc(&root, policy);
         assert_eq!(fs::read(&output).unwrap(), b"regenerable", "the quiet window still applies");
         let old = filetime::FileTime::from_system_time(SystemTime::now() - Duration::from_secs(7200));
         for entry in WalkDir::new(&target).contents_first(true) {
             filetime::set_file_mtime(entry.unwrap().path(), old).unwrap();
         }
-        let report = gc();
+        (env, temp, root, target, task, policy)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gc_retires_then_reclaims_slot_assigned_to_deleted_checkout_cas_a0a4() {
+        let (_env, _temp, root, target, _, policy) = retired_abandoned_slot();
+        let report = admission_gc(&root, policy);
         assert!(!target.exists(), "abandoned output reclaimed: {:?}", report.caches);
         assert!(report.reclaimed_bytes >= b"regenerable".len() as u64);
+    }
+
+    /// cas-a0a4: macOS has no automatic reclaim, so a retired slot's output
+    /// leaves through exact-path reclaim. That route found no terminal owner
+    /// once the checkout was deleted.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn named_reclaim_takes_retired_slot_of_deleted_checkout_cas_a0a4() {
+        let (_env, _temp, root, target, mut task, policy) = retired_abandoned_slot();
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let named = || {
+            #[cfg(target_os = "linux")]
+            {
+                let mut report = inspect_named(&root, policy, &target, &[], false).unwrap();
+                cleanup_selected_with_opt_in(&root, &mut report, policy, &[], Some(&target)).unwrap();
+                report
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let _ = policy;
+                deep_reclaim_target(&root, &target).unwrap()
+            }
+        };
+
+        task.status = cas_types::TaskStatus::InProgress;
+        tasks.update(&task).unwrap();
+        named();
+        assert_eq!(
+            fs::read(target.join("debug/deps/libwarm.rmeta")).unwrap(),
+            b"regenerable",
+            "a reopened task keeps the output"
+        );
+        task.status = cas_types::TaskStatus::Closed;
+        tasks.update(&task).unwrap();
+
+        let report = named();
+        assert!(!target.exists(), "retired output reclaimed by name: {:?}", report.caches);
     }
 
     /// cas-a0a4: Prowl's stuck slot directories were deleted by hand, leaving
@@ -465,12 +536,21 @@ mod retirement {
         git(root.parent().unwrap(), &["worktree", "remove", "--force", path]);
         git(root.parent().unwrap(), &["worktree", "add", "-q", path, "factory/retired"]);
 
-        let lease = fs::File::open(root.join("worker-target-owners")
-            .join(format!("{}.lock", owner::slot_key(&deleted).unwrap()))).unwrap();
+        let lock_path = root.join("worker-target-owners")
+            .join(format!("{}.lock", owner::slot_key(&deleted).unwrap()));
+        let lease = fs::File::open(&lock_path).unwrap();
         lease.lock_exclusive().unwrap();
         let held = owner::assign_slot(&root, &worker, Some("cas-new")).unwrap_err();
         assert_eq!(held.kind(), io::ErrorKind::WouldBlock, "{held}");
         assert_eq!(crate::factory_scratch::worker_target_dir(&worker), deleted, "a held lease keeps the assignment");
+
+        // The holder's lock file is moved aside and another put at its path.
+        let aside = lock_path.with_extension("aside");
+        fs::rename(&lock_path, &aside).unwrap();
+        fs::write(&lock_path, b"").unwrap();
+        owner::assign_slot(&root, &worker, Some("cas-new")).unwrap_err();
+        assert_eq!(crate::factory_scratch::worker_target_dir(&worker), deleted, "a replaced lease keeps the assignment");
+        fs::rename(&aside, &lock_path).unwrap();
         drop(lease);
 
         owner::assign_slot(&root, &worker, Some("cas-new")).unwrap();

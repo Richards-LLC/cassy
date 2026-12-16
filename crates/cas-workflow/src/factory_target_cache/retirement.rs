@@ -147,7 +147,7 @@ pub fn prepare_task_slot_for_launch(
     }
     let artifacts = retirement_artifacts(&cas_root)?;
     if let Some(previous) = previous
-        && let Err(kept) = retire_with_reason(&cas_root, &previous, &artifacts.join(task_id), None, Some(task_id), retirement_process_uses, registered_live_owner)?
+        && let Err(kept) = retire_with_reason(&cas_root, &previous, &artifacts.join(task_id), None, Some(task_id), None, retirement_process_uses, registered_live_owner)?
         && owner::assigned_predecessor(&cas_root, &worktree, task_id).is_some()
     {
         // The successor continues the same task, so it can take the slot as-is
@@ -177,29 +177,36 @@ pub fn prepare_task_slot_for_launch(
     owner::assign_slot(&cas_root, &worktree, Some(task_id))
 }
 
+/// cas-a0a4: the owner gate for a build slot whose checkout was removed. Its
+/// recorded task must be terminal, with no registered or surviving owner.
+#[cfg(unix)]
+fn abandoned_owner_blocks(cas_root: &Path, worktree: &Path, task_id: &str) -> io::Result<bool> {
+    let tasks = crate::store::open_task_store(cas_root).map_err(io::Error::other)?;
+    Ok(!tasks.get(task_id).map_err(io::Error::other)?.is_terminal()
+        || registered_live_owner(cas_root, worktree)?
+        || !legacy::registry_allows(cas_root, worktree))
+}
+
 /// cas-a0a4: target-cache GC retires build slots still assigned to removed
 /// checkouts once their task is terminal. Evidence is copied and the slot
-/// released under every retirement guard; the released output then follows
-/// ordinary idle and pressure reclaim. Returns the retired targets.
+/// released under every retirement guard, bound to the enumerated slot and
+/// task; the released output then follows ordinary idle and pressure reclaim,
+/// or named reclaim where the host has no automatic one. Returns the retired
+/// targets.
 #[cfg(unix)]
 pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
     let mut retired = Vec::new();
     for (worktree, task_id, target) in super::owner::abandoned_slots(cas_root) {
-        let unfinished = |root: &Path| -> io::Result<bool> {
-            let tasks = crate::store::open_task_store(root).map_err(io::Error::other)?;
-            Ok(!tasks.get(&task_id).map_err(io::Error::other)?.is_terminal())
-        };
         let mut label = Path::new(&task_id).components();
         if !matches!(label.next(), Some(std::path::Component::Normal(_))) || label.next().is_some()
-            || unfinished(cas_root).unwrap_or(true)
+            || abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true)
         {
             continue;
         }
         let kept = retirement_artifacts(cas_root).and_then(|artifacts| retire_with_reason(
-            cas_root, &worktree, &artifacts.join(&task_id), None, Some(&task_id), retirement_process_uses,
-            |root, worktree| Ok(unfinished(root)?
-                || registered_live_owner(root, worktree)?
-                || !legacy::registry_allows(root, worktree)),
+            cas_root, &worktree, &artifacts.join(&task_id), None, Some(&task_id), Some(&target),
+            retirement_process_uses,
+            |root, worktree| abandoned_owner_blocks(root, worktree, &task_id),
         ));
         match kept {
             Ok(Ok(())) => retired.push(target),
@@ -208,6 +215,17 @@ pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
         }
     }
     retired
+}
+
+/// cas-a0a4: named reclaim's terminal-owner evidence for a released slot whose
+/// checkout was removed, where no registered owner path can be resolved.
+pub(super) fn released_slot_owner_is_terminal(cas_root: &Path, target: &Path) -> bool {
+    #[cfg(unix)]
+    if let Some((worktree, task_id)) = super::owner::released_removed_slot(cas_root, target) {
+        return !abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true);
+    }
+    let _ = (cas_root, target);
+    false
 }
 
 fn retirement_artifacts(cas_root: &Path) -> io::Result<PathBuf> {
@@ -340,16 +358,18 @@ fn retire(
     probe: impl Fn(&Path, &Path, &[i32]) -> bool,
     registry: impl Fn(&Path, &Path) -> io::Result<bool>,
 ) -> io::Result<bool> {
-    retire_with_reason(cas_root, worktree, artifacts, expected_head, task_id, probe, registry).map(|kept| kept.is_ok())
+    retire_with_reason(cas_root, worktree, artifacts, expected_head, task_id, None, probe, registry).map(|kept| kept.is_ok())
 }
 
-/// `Err` names the condition that kept the target.
+/// `Err` names the condition that kept the target. `bound_slot` retires only
+/// that slot, and only while it is the checkout's sole assignment for `task_id`.
 fn retire_with_reason(
     cas_root: &Path,
     worktree: &Path,
     artifacts: &Path,
     expected_head: Option<&str>,
     task_id: Option<&str>,
+    bound_slot: Option<&Path>,
     probe: impl Fn(&Path, &Path, &[i32]) -> bool,
     registry: impl Fn(&Path, &Path) -> io::Result<bool>,
 ) -> io::Result<Result<(), String>> {
@@ -364,6 +384,9 @@ fn retire_with_reason(
         return Ok(Err("checkout is outside the worker directory".into()));
     }
     let target = crate::factory_scratch::worker_target_dir(&worktree);
+    if bound_slot.is_some_and(|slot| slot != target) {
+        return Ok(Err("checkout resolves to another build slot".into()));
+    }
     if registry(cas_root, &worktree)? {
         return retained(&target, "registered owner or nonterminal delivery");
     }
@@ -419,6 +442,12 @@ fn retire_with_reason(
     };
     #[cfg(not(unix))]
     return Ok(Err("no verified lifetime lease on this platform".into()));
+    #[cfg(unix)]
+    if bound_slot.is_some()
+        && !task_id.is_some_and(|task| target_lease.sole_assignment_for(cas_root, task))
+    {
+        return retained(&target, "build slot assignment is ambiguous or changed");
+    }
     if list_validated_git_worktrees(repo)
         .iter()
         .any(|tree| tree.path.starts_with(&target))

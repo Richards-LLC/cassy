@@ -321,8 +321,9 @@ fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
 
 /// cas-35b30: a worker cut from Cassy's clean merge of released trunk into a
 /// diverged epic starts on that merge, fresh and resumed, leaving the epic and
-/// the task's target unchanged. Dirty work, an edited merge tree with the same
-/// subject and a foreign commit above the merge are still refused at G-10.
+/// the task's target unchanged. Dirty work is still refused at G-10, and so are
+/// an edited merge tree with the same subject and a foreign commit above the
+/// merge when an earlier worker's start makes this one a re-staffing.
 #[test]
 fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
     use crate::ui::factory::app::render_and_ops::epic_workers::assign_task_to_new_worker;
@@ -377,6 +378,30 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         std::fs::write(checkout.join("initial"), "dirty").unwrap();
         assert!(refused(&merge).contains("uncommitted changes"));
         git(&checkout, &["checkout", "--", "initial"]);
+        let earlier_start = |start: Option<cas_types::FactoryBranchStart>| {
+            let mut restaffed = tasks.get(&task.id).unwrap();
+            restaffed.deliverables.factory_branch_start = start;
+            tasks.update(&restaffed).unwrap();
+        };
+        earlier_start(Some(cas_types::FactoryBranchStart {
+            work_target: target.clone(),
+            assignee: "earlier-worker".into(),
+            branch: "factory/earlier-worker".into(),
+            base_sha: epic.clone(),
+        }));
+        std::fs::write(checkout.join("smuggled"), "smuggled").unwrap();
+        git(&checkout, &["add", "smuggled"]);
+        git(&checkout, &["commit", "-q", "--amend", "--no-edit"]);
+        let edited = git(&checkout, &["rev-parse", "HEAD"]);
+        assert_eq!(git(&checkout, &["log", "-1", "--format=%s", &edited]), git(&checkout, &["log", "-1", "--format=%s", &merge]));
+        assert!(refused(&edited).contains(&edited));
+        git(&checkout, &["reset", "-q", "--hard", &merge]);
+        commit(&checkout, "foreign");
+        let foreign = git(&checkout, &["rev-parse", "HEAD"]);
+        assert!(refused(&foreign).contains(&foreign));
+        git(&checkout, &["reset", "-q", "--hard", &merge]);
+        earlier_start(None);
+
         for resume in [false, true] {
             if resume {
                 reopen();
@@ -391,17 +416,5 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
             assert_eq!(git(&f.repo, &["rev-parse", "epic/round2"]), epic);
             assert_eq!(git(&f.origin, &["rev-parse", "epic/round2"]), epic);
         }
-
-        std::fs::write(checkout.join("smuggled"), "smuggled").unwrap();
-        git(&checkout, &["add", "smuggled"]);
-        git(&checkout, &["commit", "-q", "--amend", "--no-edit"]);
-        let edited = git(&checkout, &["rev-parse", "HEAD"]);
-        assert_eq!(git(&checkout, &["log", "-1", "--format=%s", &edited]), git(&checkout, &["log", "-1", "--format=%s", &merge]));
-        reopen();
-        assert!(refused(&edited).contains(&edited));
-        git(&checkout, &["reset", "-q", "--hard", &merge]);
-        commit(&checkout, "foreign");
-        let foreign = git(&checkout, &["rev-parse", "HEAD"]);
-        assert!(refused(&foreign).contains(&foreign));
     });
 }

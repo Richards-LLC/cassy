@@ -166,8 +166,7 @@ pub(super) fn validate_opt_in(
         ));
     }
     // No warm-cache override for live, unknown or unfinished ownership. A
-    // removed worker's registration no longer resolves to a checkout, so a
-    // released slot proves it through its recorded terminal task (cas-a0a4).
+    // removed worker follows the existing external provenance/registry gates.
     if !legacy::terminal_dead_owner(cas_root, &record.worktree)
         && !retirement::released_slot_owner_is_terminal(cas_root, &record.path)
     {

@@ -177,8 +177,6 @@ pub fn prepare_task_slot_for_launch(
     owner::assign_slot(&cas_root, &worktree, Some(task_id))
 }
 
-/// cas-a0a4: the owner gate for a build slot whose checkout was removed. Its
-/// recorded task must be terminal, with no registered or surviving owner.
 #[cfg(unix)]
 fn abandoned_owner_blocks(cas_root: &Path, worktree: &Path, task_id: &str) -> io::Result<bool> {
     let tasks = crate::store::open_task_store(cas_root).map_err(io::Error::other)?;
@@ -187,12 +185,6 @@ fn abandoned_owner_blocks(cas_root: &Path, worktree: &Path, task_id: &str) -> io
         || !legacy::registry_allows(cas_root, worktree))
 }
 
-/// cas-a0a4: target-cache GC retires build slots still assigned to removed
-/// checkouts once their task is terminal. Evidence is copied and the slot
-/// released under every retirement guard, bound to the enumerated slot and
-/// task; the released output then follows ordinary idle and pressure reclaim,
-/// or named reclaim where the host has no automatic one. Returns the retired
-/// targets.
 #[cfg(unix)]
 pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
     let mut retired = Vec::new();
@@ -217,8 +209,6 @@ pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
     retired
 }
 
-/// cas-a0a4: named reclaim's terminal-owner evidence for a released slot whose
-/// checkout was removed, where no registered owner path can be resolved.
 pub(super) fn released_slot_owner_is_terminal(cas_root: &Path, target: &Path) -> bool {
     #[cfg(unix)]
     if let Some((worktree, task_id)) = super::owner::released_removed_slot(cas_root, target) {
@@ -361,8 +351,7 @@ fn retire(
     retire_with_reason(cas_root, worktree, artifacts, expected_head, task_id, None, probe, registry).map(|kept| kept.is_ok())
 }
 
-/// `Err` names the condition that kept the target. `bound_slot` retires only
-/// that slot, and only while it is the checkout's sole assignment for `task_id`.
+/// `Err` names the condition that kept the target.
 fn retire_with_reason(
     cas_root: &Path,
     worktree: &Path,

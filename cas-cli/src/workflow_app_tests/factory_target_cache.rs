@@ -346,11 +346,6 @@ mod retirement {
         .unwrap()
     }
 
-    /// cas-a0a4: Prowl kept 35 GiB in build slots still assigned to deleted
-    /// worker checkouts after their tasks closed; GC refused each one as
-    /// "build slot is assigned". Replays that through admission GC until the
-    /// slot is retired and its output aged past the quiet window. Returns the
-    /// store root, the slot target, its closed task and the GC policy.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn retired_abandoned_slot() -> (
         crate::test_env_guard::TestEnvGuard,
@@ -448,7 +443,6 @@ mod retirement {
         kept("task unknown to the store");
         fs::write(&record_path, &assigned).unwrap();
 
-        // A second slot assigned to the same checkout path, for other work.
         let rival = owners.join(format!("slot-{}.json", "0".repeat(32)));
         fs::copy(&record_path, &rival).unwrap();
         fs::write(&rival, serde_json::to_vec(&other).unwrap()).unwrap();
@@ -484,9 +478,6 @@ mod retirement {
         assert!(report.reclaimed_bytes >= b"regenerable".len() as u64);
     }
 
-    /// cas-a0a4: macOS has no automatic reclaim, so a retired slot's output
-    /// leaves through exact-path reclaim. That route found no terminal owner
-    /// once the checkout was deleted.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn named_reclaim_takes_retired_slot_of_deleted_checkout_cas_a0a4() {
@@ -521,8 +512,6 @@ mod retirement {
         assert!(!target.exists(), "retired output reclaimed by name: {:?}", report.caches);
     }
 
-    /// cas-a0a4: Prowl's stuck slot directories were deleted by hand, leaving
-    /// their assignments. A new checkout at such a path takes another slot.
     #[test]
     fn reused_checkout_path_replaces_slot_whose_target_was_deleted_cas_a0a4() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -544,7 +533,6 @@ mod retirement {
         assert_eq!(held.kind(), io::ErrorKind::WouldBlock, "{held}");
         assert_eq!(crate::factory_scratch::worker_target_dir(&worker), deleted, "a held lease keeps the assignment");
 
-        // The holder's lock file is moved aside and another put at its path.
         let aside = lock_path.with_extension("aside");
         fs::rename(&lock_path, &aside).unwrap();
         fs::write(&lock_path, b"").unwrap();

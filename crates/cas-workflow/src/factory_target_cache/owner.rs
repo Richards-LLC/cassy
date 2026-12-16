@@ -251,8 +251,6 @@ pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> i
         let Ok(record) = read_record(&path) else { continue };
         let target = root.join(slot);
         if !record.released && record.worktree == worktree {
-            // cas-a0a4: an earlier checkout at this path left its assignment,
-            // and the output was deleted since. Nothing remains to reuse.
             if fs::symlink_metadata(&target).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
                 release_missing_slot(&path, &record, &target)?;
                 continue;
@@ -296,9 +294,6 @@ pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> i
     write_record(&lease.record_path, &lease.record)
 }
 
-/// Releases an assignment whose target directory is gone, under the slot's
-/// recorded lifetime lease. A held, missing or replaced lease refuses, as does
-/// a changed record or a target that reappeared.
 fn release_missing_slot(record_path: &Path, record: &Record, target: &Path) -> io::Result<()> {
     let lock_path = record_path.with_extension("lock");
     let lock = OpenOptions::new().read(true).write(true)
@@ -322,9 +317,6 @@ fn release_missing_slot(record_path: &Path, record: &Record, target: &Path) -> i
     write_record(record_path, &current)
 }
 
-/// Assigned slots whose checkout is gone: `(worktree, task, target)`. Path
-/// evidence only; retirement proves the rest. A slot without a task has no
-/// terminal-task evidence and stays assigned.
 pub(super) fn abandoned_slots(cas_root: &Path) -> Vec<(PathBuf, String, PathBuf)> {
     let root = slot_directory(cas_root);
     target_slot_records(cas_root).filter_map(|(slot, path)| {
@@ -340,8 +332,6 @@ pub(super) fn abandoned_slots(cas_root: &Path) -> Vec<(PathBuf, String, PathBuf)
     }).collect()
 }
 
-/// A released slot whose last checkout is gone: `(worktree, task)`. Path
-/// evidence only; the caller proves the task and owner.
 pub(super) fn released_removed_slot(cas_root: &Path, target: &Path) -> Option<(PathBuf, String)> {
     if target.parent()? != slot_directory(cas_root) { return None; }
     let record = read_record(&cas_root.join(WORKER_TARGET_OWNERS)
@@ -701,8 +691,6 @@ impl Lease {
         write_record(&self.record_path, &self.record)
     }
 
-    /// cas-a0a4: this lease's slot is still assigned to `task_id`, and no
-    /// other slot is assigned to the same checkout path.
     pub(super) fn sole_assignment_for(&self, cas_root: &Path, task_id: &str) -> bool {
         !self.record.released
             && self.record.task_id.as_deref() == Some(task_id)

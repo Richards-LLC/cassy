@@ -716,7 +716,10 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         daemon.app.adopt_worker_pane_for_test(pane);
         daemon.enqueue_spawn_requests().unwrap();
         daemon.process_pending_spawns().await;
-        assert!(alive(pid), "the predecessor's retirement stopped the successor that reused its name");
+        assert!(
+            daemon.app.worker_names().contains(&name.to_string()) && alive(pid),
+            "the predecessor's retirement stopped the successor that reused its name"
+        );
 
         let mut legacy = earlier.clone();
         legacy.id = "cas-legacy".into();

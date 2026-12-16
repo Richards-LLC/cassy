@@ -40,6 +40,11 @@ on:
       full-set:
         type: boolean
         default: false
+    # cas-4939: the heavy-slot route counts online org runners with it; both
+    # callers pass it, and without it the route falls back to CI_HEAVY_SLOTS.
+    secrets:
+      CI_RUNNER_READ_TOKEN:
+        required: false
   push:
     branches:
       - main

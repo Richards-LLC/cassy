@@ -158,14 +158,17 @@ build and the suite shards may use the box.
 The heavy slot count is the organization's online `cas-ci-32core` runners,
 read with the `CI_RUNNER_READ_TOKEN` secret (a fine-grained token with only
 organization "Self-hosted runners: read"), because `GITHUB_TOKEN` cannot list
-organization runners (cas-4939). Without the secret, or when the list is
-unreadable, the repository variable `CI_HEAVY_SLOTS` sets it, then 1. An
-archive build routes to the slots while fewer heavy jobs and slot shards of
-other runs than that count hold them. With more than one slot each run's heavy
-job gets its own concurrency group, so the route's count is the admission and
-the late skip and hosted takeover cover a race. Each other active `main`, `factory/**` or
-opted-in merge-queue CI run keeps one slot for its archive, so with one slot
-the shards (cas-2759) use it only while no such run is active (cas-3daae), and
+organization runners (cas-4939). `ci.yml` declares it as an optional
+`workflow_call` secret, and `lane.yml` and `full-validation.yml` pass it.
+Without the secret, or when the list is unreadable, the repository variable
+`CI_HEAVY_SLOTS` sets the count, then 1. An archive build routes to the slots
+while other runs' heavy jobs and slot shards hold fewer than that count. With
+more than one slot each run's heavy job gets its own concurrency group, so the
+route's count is the admission, and the late skip and hosted takeover cover a
+race. Each other active `main`, `factory/**` or opted-in merge-queue CI run
+keeps the slots its heavy job and shards hold, and at least one for its
+archive. So with one slot the shards (cas-2759) use it only while no such run
+is active (cas-3daae), and
 then only when a free slot proves itself at the archive
 build's tail: `scripts/heavy-suite-archive.sh slots` dispatches a Linux probe run
 (`mac-ci-runner-probe.yml`, `linux=true`), counts the distinct slots that

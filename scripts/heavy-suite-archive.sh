@@ -28,9 +28,10 @@
 #          way prints adopted=false and the hosted job builds the archive.
 #   slots  hosted archive job, last step: print the shards that run on the
 #          slots, one per slot that starts a probe job, at most two and at
-#          most the slot count less the other active runs. Each
+#          most the slot count less what other runs keep. Each
 #          other active main-push, factory-push or opted-in merge-queue run
-#          keeps one of the slots for its archive, and an
+#          keeps its slot holders (slot_holders), and at least one slot for
+#          its archive, and an
 #          unreadable API keeps every shard hosted (cas-3daae, cas-4939): two
 #          slot shards save half a minute over six hosted ones, and a slot
 #          they hold costs the next archive ten minutes of hosted build.
@@ -105,14 +106,16 @@ active_runs() {
           else empty end] | .[]' <<<"$lists"
 }
 
-# Prints, for every active_runs run, "<main|factory> <run id> <heavy job
-# status>" while its heavy job has not completed and "shard <run id> <status>"
-# for each other unfinished job on the slots. Returns 1 when the API cannot say.
+# Prints, for every active_runs run, "run <run id>", then "<main|factory>
+# <run id> <heavy job status>" while its heavy job has not completed and
+# "shard <run id> <status>" for each other unfinished job on the slots.
+# Returns 1 when the API cannot say.
 slot_holders() {
     local runs id kind jobs
     runs="$(active_runs)" || return 1
     while read -r kind id; do
         [[ -n "$id" ]] || continue
+        echo "run $id"
         jobs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100")" || return 1
         jq -rs --arg kind "$kind" --arg id "$id" "[.[].jobs[] | select(.status != \"completed\")] as \$open
             | ([\$open[] | $heavy_filter][0] | select(.) | \"\\(\$kind) \\(\$id) \\(.status)\"),
@@ -139,7 +142,7 @@ case "$mode" in
             # A main or queue run counts only main holders: factory builds
             # yield to it and shards finish.
             held="$all"; "$factory" || held="$mains"
-            (( held < heavy_slots )) || busy="$held of $heavy_slots held: $(head -n 1 <<<"$holders")"
+            (( held < heavy_slots )) || busy="$held of $heavy_slots held: $(grep -m 1 -v "^run " <<<"$holders")"
         fi
         if [[ -n "$busy" ]]; then
             echo "::notice title=heavy archive route::heavy slots busy ($busy); building on the hosted runner"
@@ -237,15 +240,16 @@ case "$mode" in
     slots)
         : "${SHARDS:?}"
         count_slots
-        if ! others="$(active_runs)"; then
+        if ! holders="$(slot_holders)"; then
             echo "::notice title=heavy slots::active runs unreadable; the suite shards run hosted and leave the slots to archive builds"
             exit 0
         fi
-        # Each other active run keeps a slot; the probe run has two Linux jobs.
-        active="$(grep -c . <<<"$others" || true)"
-        cap=$(( heavy_slots - active < 2 ? heavy_slots - active : 2 ))
+        # Each other active run keeps its slot holders, and at least one slot
+        # for its archive; the probe run has two Linux jobs.
+        held="$(awk 'NF { n[$2] += ($1 != "run") } END { for (id in n) t += (n[id] > 0 ? n[id] : 1); print t + 0 }' <<<"$holders")"
+        cap=$(( heavy_slots - held < 2 ? heavy_slots - held : 2 ))
         if (( cap <= 0 )); then
-            echo "::notice title=heavy slots::$active other run(s) active for $heavy_slots heavy slot(s) ($(head -n 1 <<<"$others")); the suite shards run hosted and leave the slots to archive builds"
+            echo "::notice title=heavy slots::other runs keep $held of $heavy_slots heavy slot(s) ($(grep -m 1 -v "^run " <<<"$holders" || true)); the suite shards run hosted and leave the slots to archive builds"
             exit 0
         fi
         total="$(jq length <<<"$SHARDS")"

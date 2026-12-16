@@ -54,14 +54,15 @@ case "$*" in
     *'actions/runs?event=merge_group&status=in_progress'*)
         printf '{"workflow_runs":[{"id":9,"name":"CI","event":"merge_group","head_branch":"gh-readonly-queue/main/pr-1"}]}\n' ;;
     *'/actions/runs/'*'/jobs?filter=latest'*)
-        # <run id>:<heavy job status>[:<status of a suite shard on a slot>]; every run has a hosted shard running.
+        # <run id>:<heavy job status>[:<status of slot shard 1>[:<status of slot shard 2>]]; every run has a hosted shard running.
         args="$*"; id="${args#*actions/runs/}"; id="${id%%/*}"
         state=queued
         for run in ${FAKE_RUNS:-} ${FAKE_FACTORY_RUNS:-} ${FAKE_QUEUE_RUN:-}; do [[ "${run%%:*}" == "$id" ]] && state="${run#*:}"; done
-        IFS=: read -r heavy shard <<<"$state"
+        IFS=: read -r heavy shard shard2 <<<"$state"
         [[ "$heavy" == error ]] && exit 1
         printf '{"jobs":[{"name":"Fast Validation — suite shard 3/6","status":"in_progress","labels":["ubuntu-latest"]},'
         printf '{"name":"Fast Validation — suite shard 1/2","status":"%s","labels":["self-hosted","Linux","X64","cas-ci-32core"]},' "${shard:-completed}"
+        printf '{"name":"Fast Validation — suite shard 2/2","status":"%s","labels":["self-hosted","Linux","X64","cas-ci-32core"]},' "${shard2:-completed}"
         printf '{"name":"Merge queue proof / Fast Validation — suite archive build (heavy slot)","status":"%s","labels":["self-hosted","Linux","X64","cas-ci-32core"]}]}\n' "$heavy" ;;
     *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
@@ -153,6 +154,8 @@ expect 'the wait for a slot stayed within the pickup grace' 1 "$(( SECONDS - beg
 expect 'another active run keeps the shards hosted, off free slots' '' "$(CI_HEAVY_SLOTS=1 FAKE_FACTORY_RUNS='6:completed' FAKE_PROBE='7:0 8:0' slots)"
 expect 'an unreadable run list keeps the shards hosted' '' "$(FAKE_RUNS=error FAKE_PROBE='7:0 8:0' slots)"
 expect 'shards kept hosted dispatch no probe run' 0 "$(grep -c dispatches "$tmp/calls" || true)"
+expect 'with three slots, another run holding two shards leaves one slot to the shards' $'shards=[1]\nshard-slots=true' \
+    "$(CI_HEAVY_SLOTS=3 FAKE_FACTORY_RUNS='6:completed:in_progress:queued' FAKE_PROBE='7:0 8:0' slots)"
 expect 'with two slots, another active run leaves one slot to the shards' $'shards=[1]\nshard-slots=true' \
     "$(FAKE_FACTORY_RUNS='6:completed' FAKE_PROBE='7:0 8:0' slots)"
 

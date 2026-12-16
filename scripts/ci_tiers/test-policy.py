@@ -232,6 +232,19 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(values['web-check-needed'],'true')
         self.assertEqual(values['bridge-check-needed'],'true')
 
+    def test_every_ci_secret_reaches_ci_through_both_callers_cas_4939(self):
+        """A secret ci.yml reads is empty on a lane or queue run unless
+        workflow_call declares it and lane.yml and full-validation.yml pass it."""
+        ci = self.ci()
+        read = set(re.findall(r'secrets\.(\w+)', (self.root / '.github/workflows/ci.yml').read_text())) - {'GITHUB_TOKEN'}
+        self.assertIn('CI_RUNNER_READ_TOKEN', read)
+        self.assertEqual(set(ci['on']['workflow_call']['secrets']), read)
+        for name in read:
+            self.assertIs(ci['on']['workflow_call']['secrets'][name]['required'], False, name)
+        for source, job in (('lane.yml', 'full'), ('full-validation.yml', 'validation')):
+            passed = policy.load(self.root / '.github/workflows' / source)['jobs'][job].get('secrets', {})
+            self.assertEqual(passed, {name: f'${{{{ secrets.{name} }}}}' for name in read}, source)
+
     def test_dispatch_and_queue_call_one_full_graph(self):
         caller = policy.load(self.root/'.github/workflows/full-validation.yml')
         self.assertEqual(set(caller['on']), {'workflow_dispatch', 'merge_group'})

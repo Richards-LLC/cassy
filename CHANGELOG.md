@@ -7,6 +7,252 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-16
+
+### Changed — Factory supervisor
+
+- **Supervisors own the operator's goal** — Was: the startup envelope said
+  "Coordinate only", so a 10-minute read-only job waited about an hour on a
+  task, spawn and respawn, and a meeting mentioned in passing was not treated
+  as a deadline. Now: the envelope leads with the operator's goal, then merge
+  and verify, then housekeeping. Supervisors do short read-only work
+  themselves while the operator waits, propose the next useful move, look up a
+  named meeting and work back from its start, and get one independent
+  whole-flow review before the first close of a money or data-integrity
+  change. The ship-now rule is unchanged. The envelope stays about its
+  earlier size, so a hook still shows it whole; a test pins that.
+- **Open operator asks survive a supervisor restart** — Was: the successor
+  saw the predecessor's operator directions only as message IDs, so an ask
+  could be lost among dozens. Now: the handoff receipt and the successor's
+  startup message list each ask from the ending supervisor's session with its
+  Eastern time, whether it was answered and the next step. Every direction
+  except a bare acknowledgement (ok, thanks, go) is an ask, so short asks
+  count, and two asks that share a first line stay separate. Only an answer
+  or status reply marks an ask answered; a receipt does not.
+- **Meeting mentions start a calendar lookup** — Now: operator pane input or
+  a verified Commander message that names a meeting, demo or call adds a
+  directive to look up its start on the calendar.
+- **Status claims need a fresh read** — Now: a supervisor reply that says
+  merged, deployed, live, released or approved without a read of the source in
+  the same turn gets an N-117 notice.
+- **Repair directions start from the design** — Was: after a second
+  verifier rejection, a supervisor could forward the findings as repair
+  directions without checking the design behind them. Now: the G-172 hold
+  notice and the startup envelope tell the supervisor to re-derive the design
+  from the source before writing repair directions.
+
+### Fixed — Factory
+
+- **Workers compile and run named Rust tests before park** — Was: the
+  worker hook (H-03) refused every worker Cargo build or test and the worker
+  test rule said "never build or run tests locally", while the cas-worker
+  discipline told workers to run the tests they touched. Workers parked
+  without compiling, so compile errors surfaced only in a 30–60 minute lane
+  CI run. Admission refusals told workers to queue a raw `cargo` command that
+  the hook then refused, and park advisories said a worker runs no tests.
+  Now: the worker test rule, the H-03 refusal, the cas-worker discipline and
+  the park advisories all name the capped runner, `cas factory worker-check
+  --cas-root "$CAS_ROOT" -- -p <crate> --lib` to compile one crate and
+  `... -- nextest run -p <crate> [--lib|--test <harness>] -E 'test(<name>)'`
+  for named tests. Each run waits for the configured builder cap and
+  host-pressure admission, runs one at a time per checkout, and records the
+  commit, crate, Cargo target (`--lib`, `--tests` or `--test <harness>`),
+  filter and pass count; a `--lib` compile no longer overwrites or stands in
+  for a `--tests` compile at the same commit. A compile names one crate, so
+  several `-p` flags are refused like a workspace-wide build, and raw Cargo
+  and unfiltered runs stay refused. A refused foreground run prints the
+  exact backgrounded runner command that queues, including its
+  `--isolated-test-env` and `--test-env` options.
+  A worker's run also honors host pressure when the operator sets
+  `CAS_FACTORY_BUILD_GUARD=off`, whether the worker role is in its
+  environment or a live worker owns the checkout. Supervisor, operator,
+  spawn and daemon candidate builds keep that override.
+- **A Codex turn the provider refuses is reported, not recorded as idle** — Was:
+  when OpenAI's safety filter ended a Codex supervisor or worker turn
+  with "This content was flagged for possible cybersecurity risk", Cassy
+  recorded a no-op turn and told nobody; on Dec 15 the factory made no
+  progress for about 103 minutes. Now: the same matcher the automatic
+  verifier uses reads the error from the rollout, and the turn is recorded as
+  failed. A refused worker turn wakes its supervisor with a blocker naming the
+  worker, the provider's message and the task the worker holds, whether in
+  progress, blocked or not yet started. Alerts go out even when
+  `cas ledger backfill` recorded the turn first. A refused supervisor turn
+  pages the operator and is retried once; if the retry is refused too, the
+  operator is asked to switch the supervisor to another harness, and Cassy
+  does not retry again during that run of refusals. Re-registering the
+  supervisor under a new id does not repeat a retry or page for a refusal
+  already handled. A refused turn is not
+  sent to Cloud, which cannot record a failed turn yet. The reminder and
+  peer-message reports count a refused turn as refused, matched to the
+  message that woke it, so the next turn is no longer credited to that message.
+- **Rejected-review notices show findings and real moves** — Was: when the automatic verifier rejected a held merge, the supervisor's
+  merge notice said the review was retired but not what the verifier found,
+  and a branch or target move after the review went unmentioned. On Dec 16
+  five such notices said "moved"; in four nothing had moved, and in one main
+  had moved but the verdict was also a rejection. Now: the notice states the
+  rejection, the verdict summary and each blocking finding (file, line and
+  problem). It names the delivery branch or target move only when one
+  actually happened since the review.
+- **A wedged worker cleanup no longer blocks factory reexec** — Was: a
+  worker worktree cleanup that never finished stayed an active job forever,
+  so `cas factory reexec` refused for 11 hours after `cas update` and the
+  daemon kept running the old build. A recycle queued behind that cleanup
+  waited forever too. Now: a cleanup unfinished after 10 minutes is marked
+  failed, frees its worker name and stops blocking reexec. Until it finishes,
+  a spawn, respawn or recycle that reuses that name fails at once instead of
+  waiting. The next daemon start retries the cleanup from its saved intent,
+  and the reexec result names every stale cleanup it cleared. Reexec also
+  refuses, naming the request ids, while the daemon holds spawn requests it
+  took from the queue but has not processed yet; retry once they are.
+- **Codex supervisors keep merge and coordination authority when a native child uses Cassy** — Was:
+  a native child's first Cassy call started a second connection under the
+  same Codex window, which took over the supervisor's registration. The
+  supervisor's own calls, such as merges and `whoami`, were then refused
+  with "Ended supervisor requires a new SessionStart" until it ran
+  `session_start` by hand. Now: the supervisor keeps working while its
+  child's connection is live. A supervisor whose session has ended, or
+  whose identity another window or a later session has taken, is still
+  refused.
+- **A rejected pre-merge review reads as a rejection** — Was: every retired
+  review woke the supervisor with "The delivery or target moved, so review …
+  was retired and its queued merge was dropped; nothing landed", including a
+  rejection whose automatic repair had already returned the delivery to its
+  worker. On Dec 16 the 12 such wakes on one machine were rejections and
+  revised deliveries; none was a main move. Now: a rejection reads as the
+  rejection and says the worker's next park gets a new review, with no merge
+  to retry. Any other retirement says its delivery, target or review context
+  changed. An approval whose queued merge was retired reports that
+  retirement, not a held merge.
+- **A main move during the merge lock wait retires the review** — Was: an
+  approved merge that waited for the target lock while another lane landed a
+  change to its delivered patch was refused with "the approval stands, retry"
+  and kept its stale approval. Now: the merge retries once from the moved
+  main, so the review is retired and a new one requested, or a conflicting
+  delivery returns to its worker.
+- **Unrelated landings keep queued merges (now tested)** — A main move that
+  leaves the delivered patch unchanged already kept an approved or pending
+  review. A test now replays two lanes: lane B's merge is queued on its
+  approved or still-pending review when lane A lands, including while B waits
+  for the target lock, and B lands on the new main with no second review; a
+  patch-changing or conflicting move still retires it. A main that took part
+  of an approved patch counts as changing it.
+- **A re-check that cannot run keeps the review** — Was: when Cassy could
+  not re-check an approval on a moved main (the merged tree's generator
+  failed, or git could not read the patch), it counted that as a changed
+  patch, retired the approval and requested no new review. Now: the merge is
+  held with "review … still stands, but Cassy could not re-check it", the
+  approval is kept, and the supervisor retries once the cause is fixed.
+- **Worker context checkpoints follow the model window and fire once per restart** — Was:
+  Cassy asked a worker to checkpoint and restart whenever its
+  latest call passed a fixed 200,000 input tokens, ignoring the model window
+  and `factory.context_recycle_threshold_percent`, so a 1M-window worker was
+  stopped at 20%. A restarted worker crossed the line again within 10 to 60
+  minutes, and one task got 23 checkpoints in 20 hours; the restarts cost 25%
+  of all input. The urgent checkpoint row carried no origin. Now: the
+  checkpoint limit is `factory.context_recycle_threshold_percent` of the
+  harness-reported window (Claude workers report it through the statusline,
+  as supervisors already did), and the fixed 200,000 applies only when no
+  window is known. After a checkpoint, the next worker on the same task is not
+  asked again until its context grows by half the limit past the context it
+  restarted with. The checkpoint row is stamped as daemon-originated so the
+  turn ledger attributes its wake. The worker's context notice uses the same
+  decision, so a restart held by the margin is never told to checkpoint, and
+  no checkpoint is asked unless the task's checkpoint record was saved first. A stored 0 or a value above 100
+  reads as the default 80, and `cas config set` accepts 1 to 100.
+
+### Fixed — CI
+
+- **Every online Soundwave heavy slot is used** — Was:
+  `scripts/heavy-suite-archive.sh` routed a factory archive build hosted (an 11
+  to 13 minute compile) whenever any other run held a heavy job or shard, the
+  heavy job's concurrency group ran one factory build at a time, and suite
+  shards stayed hosted while another run was active, so `soundwave-cas-ci-2`
+  sat idle. Now: the slot count is the online `cas-ci-32core` org runners (read
+  with the `CI_RUNNER_READ_TOKEN` secret), else the `CI_HEAVY_SLOTS` variable,
+  else 1. Archive builds route to the slots while fewer holders than slots
+  exist, each run gets its own heavy concurrency group when there is more than
+  one slot, and shards take at most the slots other active runs leave free. An
+  unreadable Actions API still routes hosted.
+
+### Fixed — Verification
+
+- **An epic review stopped at missing QA evidence stays incomplete** — Was: when
+  an epic verifier stopped before reviewing the implementation because the
+  epic's QA batch receipt was missing, named another build or left out a child
+  demo, its rejection could carry only theoretical findings, so the finding
+  impact policy saved it as approved and queued close recovery. Replaying that
+  rejection after a receipt arrived or a ledger was restored, clearing the child
+  demos, or relying on another task's ledger still approved it, and the held
+  dispatch could never start a fresh review. Now: when a close starts an epic
+  review, Cassy records which QA batch receipt at the reviewed head covers every
+  child demo and attests the epic's own published `LEDGER.md`, or that none
+  does, and that record stands for the attempt even if child demos change
+  later. A rejection with only theoretical findings is saved as an incomplete
+  review unless that same receipt still covers the epic at the verdict and the
+  verifier did not report stopping with `QA evidence required:`. The stop is
+  read from the verifier's original words, so redacting the summary cannot hide
+  it. The held review ends its dispatch: no approval or close follow-up is sent,
+  a replay on that dispatch is refused, and both the reply and the automatic
+  verifier's notice name the owed receipt and the close retry that starts a
+  fresh review at the same head. A receipt recorded from this machine's fetched
+  `<artifact-id>-LEDGER.md` copy counts for the epic. A peer receipt's ledger is
+  read from the copy this machine already received before it is fetched again.
+  A revoked, changed or conflicting copy, or a receipt whose digest or size
+  disagrees with the known ledger record, invalidates the receipt even when the
+  bytes cannot be fetched, instead of counting as not yet synced. Completed
+  reviews keep the ordinary finding impact policy.
+
+### Changed — Releases
+
+- **Release cut no longer refuses** — Was: `scripts/release.sh` stopped on a
+  broken scorecard sensor, a missing project crown, an unbuilt main base, or
+  unwalked Commander changes, and waited on the release PR's required checks.
+  Now: it prepares and publishes without these four checks and merges the
+  release PR as admin, pinned to the prepared head.
+
+### Changed — Factory
+
+- **Automatic verifier reviews on the delivery's own provider** — Was: a
+  Claude delivery was reviewed by Codex gpt-6.3-astra/high and a Codex
+  delivery by Claude Opus 5.5/xhigh. Now: a Claude delivery is reviewed by
+  Claude Opus 5.5/xhigh and a Codex delivery by Codex gpt-6.3-astra/high.
+  The verifier moves to the other provider only when no account of the
+  delivery's own provider can run it.
+
+### Fixed — Commander
+
+- **Reload Cassy for a disconnected supervisor** — Was: Reload Cassy refused
+  with "the supervisor's live Cassy MCP PID and version are unavailable" when
+  the supervisor's Cassy MCP had disconnected or left a stale duplicate, so the
+  command meant to recover it could not run. Now: the reload is sent in both
+  cases. Already current is reported only when exactly one live Cassy MCP runs
+  the installed build, and the reload is confirmed only by a Cassy MCP whose
+  process started after the reload was actually sent: for Claude, after the
+  Enter that submits the reconnect reached the supervisor; for Grok and agy,
+  after the panel's reload key reached it; for a restart, after the old
+  supervisor was torn down. A Cassy MCP that was already running by then never
+  confirms it, even one registered later, and a reload whose Enter or key is
+  still pending or failed, or whose restart has not torn the old supervisor
+  down, confirms nothing. A Cassy MCP that has exited but is not yet reaped
+  counts as neither current nor a confirmation, and on macOS a later
+  wall-clock change no longer moves the time the reload counts as sent.
+
+### Changed — CI
+
+- **Soundwave heavy CI slot count is a parameter** — Was: only slots 1 and 2
+  could be `cas-ci-32core` heavy slots; the installer, the job lock and
+  job-completed hooks, the runner isolation check and the cache pruner all
+  hard-coded them, and slots 3 to 8 were light lanes only. Now:
+  `HEAVY_SLOTS=N scripts/install-cassy-actions-runner.sh` (N from 2 to 8)
+  makes slots 1 to N heavy, each with its own Cargo target, sccache directory and port (4226+N),
+  rendered from one `cassy-actions-runner-heavy.service.in` template with
+  floor(32 / N) Cargo jobs, which the heavy archive CI job now inherits
+  instead of fixing 12. The hooks, isolation check and pruner accept every
+  heavy slot. Re-running the installer on an already-registered slot needs no
+  token, a light lane directory is retired when its slot becomes heavy (a
+  heavy slot turns light only with `ALLOW_HEAVY_DOWNGRADE=1`), and
+  `ops/install-light-lanes-5-8.sh` expects only the lanes above `HEAVY_SLOTS`.
+
 ## [5.0.2] - 2026-12-16
 
 ### Fixed — Factory

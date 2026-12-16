@@ -320,15 +320,19 @@ impl CasCore {
         worktree.parent_branch = crate::tools::core::task::repo_context::effective_epic_ref(
             &self.cas_root, &worktree.parent_branch,
         );
-        if worktree.parent_branch == manager.git().detect_default_branch()
-            && let Some(refusal) = crate::cloud::crown::lead_only_refusal(
+        // cas-25ad: a crown taken from a holder that was not live says so in the receipt.
+        let crown_note = if worktree.parent_branch == manager.git().detect_default_branch() {
+            crate::cloud::crown::lead_only(
                 &cas_root,
                 self.get_agent_id().ok().as_deref(),
                 "worktree_merge to the default branch",
             )
-        {
-            return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal));
-        }
+            .map_err(|refusal| Self::error(ErrorCode::INVALID_PARAMS, refusal))?
+            .map(|note| format!("\n{note}"))
+            .unwrap_or_default()
+        } else {
+            String::new()
+        };
 
         // Bind this mutation to the task's declared work repository before
         // merge/reachability checks. A cleaned-up source is the sole
@@ -1777,6 +1781,7 @@ impl CasCore {
         if dirty_override { detail = crate::gates::override_tag("G-138", detail); }
         if trunk_fallback { detail = crate::gates::override_tag("G-140", detail); }
         detail.push_str(&focus_note);
+        detail.push_str(&crown_note);
         Ok(Self::success(detail))
     }
 }

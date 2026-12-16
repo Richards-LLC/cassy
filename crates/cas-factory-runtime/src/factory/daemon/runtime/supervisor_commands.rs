@@ -15,7 +15,7 @@ use reload_menu::{End, Menu, Move, Seen, Stage};
 
 type Owner = (String, String);
 /// Reload admission either answered the caller or found an idle prompt to type into.
-enum ReloadAdmission { Answered(DaemonMessage), TypeNow(u32) }
+enum ReloadAdmission { Answered(DaemonMessage), TypeNow(Option<u32>) }
 /// Receipts held at once. Only a burst inside the replay window can reach it.
 const RECEIPT_CAP: usize = 256;
 /// A finished receipt answers replays of its reference for this long after its
@@ -36,8 +36,9 @@ pub struct CommandState {
     badge_polled: Option<Instant>,
     /// Reload Cassy without a click once an install leaves the supervisor behind (cas-cc14).
     auto_reload: AutoReload,
-    /// The supervisor's Cassy PID, read off-loop right before a queued reload types its command.
-    reload_pid: Option<tokio::task::JoinHandle<Option<u32>>>,
+    /// The supervisor's newest Cassy PID (none when it has no live Cassy), read off-loop right
+    /// before a queued reload types its command; `None` when the registry is unreadable.
+    reload_pid: Option<tokio::task::JoinHandle<Option<Option<u32>>>>,
 }
 /// How often the daemon asks whether its supervisor's Cassy MCP still runs an older build than the installed one.
 const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
@@ -101,7 +102,8 @@ struct Record {
     last_key: Option<Key>,
     /// Pane output stream position when the command was typed.
     output_from: u64,
-    /// Only a different live registry PID with a recorded version proves reload.
+    /// Reload Cassy's newest live registry PID when sent, `None` if it had none. Only another
+    /// live PID with a recorded version, started since, proves the reload.
     reload_before: Option<u32>,
     /// The daemon process that recorded this command.
     birth: Birth,
@@ -129,17 +131,29 @@ impl Record {
     }
 }
 
-fn registered_cassy_server(root: &std::path::Path, session: &str, supervisor: &str) -> Option<crate::factory_binary_skew::ServerVersion> {
+/// The supervisor's live Cassy MCP processes with a recorded version, newest first: none when
+/// it is disconnected, several when a stale one outlives its replacement. `None` only when the
+/// registry cannot be read.
+fn registered_cassy_servers(root: &std::path::Path, session: &str, supervisor: &str) -> Option<Vec<crate::factory_binary_skew::ServerVersion>> {
     // No PATH/version probe: the observation is the live process's binary epoch.
     let snapshot = crate::factory_binary_skew::snapshot_with_installed(root, "", Utc::now()).ok()?;
-    let mut matching = snapshot.servers.into_iter().filter(|server| {
+    let mut servers = snapshot.servers.into_iter().filter(|server| {
         server.role == cas_types::AgentRole::Supervisor && server.name == supervisor
             && server.session.as_deref() == Some(session)
             && server.version.as_deref().is_some_and(|version| !version.trim().is_empty() && version != "unknown")
-    });
-    let server = matching.next()?;
-    matching.next().is_none().then_some(server)
+    }).collect::<Vec<_>>();
+    servers.sort_by_cached_key(|server| std::cmp::Reverse((crate::factory_binary_skew::process_started_at(server.pid), server.pid)));
+    Some(servers)
 }
+
+/// The supervisor's one live Cassy MCP, if it has exactly one.
+fn registered_cassy_server(root: &std::path::Path, session: &str, supervisor: &str) -> Option<crate::factory_binary_skew::ServerVersion> {
+    let mut servers = registered_cassy_servers(root, session, supervisor)?;
+    (servers.len() == 1).then(|| servers.remove(0))
+}
+
+/// A process start read from `/proc` can precede the true start by up to a second (whole-second boot time).
+const START_SLACK: chrono::Duration = chrono::Duration::seconds(2);
 
 /// The installed build a reconnect would bring the supervisor to, if its live Cassy MCP runs another.
 fn lagging_build(root: &std::path::Path, session: &str, supervisor: &str, attempted: Option<&str>) -> Option<String> {
@@ -163,10 +177,12 @@ pub fn loaded_badge(server: &crate::factory_binary_skew::ServerVersion) -> Optio
     Some(format!("cassy {version}{} · loaded {}", front_note(server), cas_runtime::fs_stamp::eastern_time(at)))
 }
 
-/// A replacement process proves a reconnect; only the installed build proves a reload.
-fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, before: u32) -> Option<(Phase, String)> {
-    let server = registered_cassy_server(root, session, supervisor)?;
-    if server.pid == before { return None; }
+/// A replacement process proves a reconnect; only the installed build proves a reload. The
+/// replacement is the newest live Cassy MCP, other than `before` and started since the reload
+/// was `sent`: a stale duplicate, or one already up when it was sent, never stands in for it.
+fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, before: Option<u32>, sent: DateTime<Utc>) -> Option<(Phase, String)> {
+    let server = registered_cassy_servers(root, session, supervisor)?.into_iter().next().filter(|server| Some(server.pid) != before
+        && crate::factory_binary_skew::process_started_at(server.pid).is_some_and(|started| started >= sent - START_SLACK))?;
     let running = server.version.clone()?;
     let installed = crate::factory_binary_skew::installed_identity();
     if !installed.as_ref().is_some_and(|(version, build)| server.is_installed_build(version, build.as_deref())) {
@@ -175,7 +191,8 @@ fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, b
             build(&running, &server.build), front_note(&server), installed.as_ref().map_or("version (unavailable)".to_owned(), |(version, hash)| build(version, hash)))));
     }
     let badge = loaded_badge(&server).unwrap_or_else(|| format!("cassy {running}"));
-    Some((Phase::Observed, format!("Cassy reloaded: {badge} (PID {}, previous PID {before}).", server.pid)))
+    let previous = before.map_or_else(|| "no live Cassy before".to_owned(), |pid| format!("previous PID {pid}"));
+    Some((Phase::Observed, format!("Cassy reloaded: {badge} (PID {}, {previous}).", server.pid)))
 }
 
 impl FactoryDaemon {
@@ -867,14 +884,15 @@ impl FactoryDaemon {
             match self.supervisor_commands.reload_pid.take() {
                 None => {
                     let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
-                    self.supervisor_commands.reload_pid = Some(tokio::task::spawn_blocking(move || registered_cassy_server(&root, &session, &supervisor).map(|server| server.pid)));
+                    self.supervisor_commands.reload_pid = Some(tokio::task::spawn_blocking(move ||
+                        registered_cassy_servers(&root, &session, &supervisor).map(|servers| servers.first().map(|server| server.pid))));
                     return;
                 }
                 Some(job) if !job.is_finished() => { self.supervisor_commands.reload_pid = Some(job); return; }
                 Some(job) => match futures_util::FutureExt::now_or_never(job).and_then(Result::ok).flatten() {
-                    Some(pid) => self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned").reload_before = Some(pid),
+                    Some(before) => self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned").reload_before = before,
                     None => {
-                        self.refuse_queued(&owner, "Reload Cassy was not sent: the supervisor's live Cassy MCP PID is unavailable. Nothing was typed.".into());
+                        self.refuse_queued(&owner, "Reload Cassy was not sent: the supervisor's Cassy MCP registry could not be read. Nothing was typed.".into());
                         return;
                     }
                 },
@@ -1006,8 +1024,8 @@ impl FactoryDaemon {
                 }
                 if menu.check.is_none() && menu.acted.elapsed() >= reload_menu::VERIFY_POLL {
                     menu.acted = Instant::now();
-                    let (root, session, supervisor, before) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned(), record.reload_before);
-                    menu.check = Some(tokio::task::spawn_blocking(move || before.and_then(|pid| reload_observation(&root, &session, &supervisor, pid)).is_some_and(|(phase, _)| phase == Phase::Observed)));
+                    let (root, session, supervisor, before, sent) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned(), record.reload_before, record.at);
+                    menu.check = Some(tokio::task::spawn_blocking(move || reload_observation(&root, &session, &supervisor, before, sent).is_some_and(|(phase, _)| phase == Phase::Observed)));
                 }
                 break 'walk Then::Wait;
             }
@@ -1119,25 +1137,28 @@ impl FactoryDaemon {
         let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
         anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli).unwrap_or_else(|| "This restarts the supervisor.".into()));
         let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
-        let (server, installed) = tokio::task::spawn_blocking(move || {
+        let (servers, installed) = tokio::task::spawn_blocking(move || {
             if cli == Claude { verify_claude_reload_version(&root, &session, &supervisor)?; }
-            Ok::<_, anyhow::Error>((registered_cassy_server(&root, &session, &supervisor),
+            Ok::<_, anyhow::Error>((registered_cassy_servers(&root, &session, &supervisor),
                 crate::factory_binary_skew::installed_identity()))
         }).await??;
-        let server = server.ok_or_else(|| anyhow::anyhow!("Reload Cassy was not sent: the supervisor's live Cassy MCP PID and version are unavailable."))?;
-        if let Some((version, build)) = installed
-            && server.is_installed_build(&version, build.as_deref())
+        let servers = servers.ok_or_else(|| anyhow::anyhow!("Reload Cassy was not sent: the supervisor's Cassy MCP registry could not be read."))?;
+        // Only a lone live Cassy can be current. A disconnected supervisor (none) or a stale
+        // duplicate is exactly what a reload recovers (cas-b8ab).
+        if let ([server], Some((version, build))) = (servers.as_slice(), &installed)
+            && server.is_installed_build(version, build.as_deref())
         {
-            let badge = loaded_badge(&server).unwrap_or_else(|| format!("cassy {version}"));
+            let badge = loaded_badge(server).unwrap_or_else(|| format!("cassy {version}"));
             return self.record_command(owner, Command::ReloadCassy, None, Phase::Observed, format!("Already current: {badge}. Nothing was sent."))
                 .map(ReloadAdmission::Answered);
         }
+        let before = servers.first().map(|server| server.pid);
         // An idle Claude prompt reconnects now; anything busy, and every Codex
         // restart, waits for the loop's native idle boundary instead of refusing.
         if cli == Claude && matches!(tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await, Ok(Ok(()))) {
-            return Ok(ReloadAdmission::TypeNow(server.pid));
+            return Ok(ReloadAdmission::TypeNow(before));
         }
-        self.record_command(owner, Command::ReloadCassy, Some(server.pid), Phase::Queued,
+        self.record_command(owner, Command::ReloadCassy, before, Phase::Queued,
             "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into())
             .map(ReloadAdmission::Answered)
     }
@@ -1223,10 +1244,10 @@ impl FactoryDaemon {
             let reload_before = if *command == Command::ReloadCassy {
                 match self.admit_reload(owner.clone(), *confirmed).await? {
                     ReloadAdmission::Answered(receipt) => return Ok(receipt),
-                    ReloadAdmission::TypeNow(pid) => Some(pid),
+                    ReloadAdmission::TypeNow(before) => before,
                 }
             } else { None };
-            if reload_before.is_none() {
+            if *command != Command::ReloadCassy {
                 match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
                     .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
                     // A queued `!` line or model pick would sit in the store; the operator resends it instead.
@@ -1381,7 +1402,7 @@ impl FactoryDaemon {
                 let shell = record.shell.clone();
                 let cli = pane.harness();
                 record.hook = Some(tokio::task::spawn_blocking(move || {
-                    if command == Command::ReloadCassy { return reload_before.and_then(|pid| reload_observation(&root, &session, &supervisor, pid)).map(|(phase, detail)| (phase, detail, String::new())); }
+                    if command == Command::ReloadCassy { return reload_observation(&root, &session, &supervisor, reload_before, after).map(|(phase, detail)| (phase, detail, String::new())); }
                     if command == Command::Shell {
                         let rows = transcript_rows(&root, &session, &supervisor, cli)?;
                         let output = shell_output(&rows, after, shell?.as_str())?;
@@ -1677,14 +1698,15 @@ pub mod tests {
             holder.join().unwrap();
             assert!(matches!(echo, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
             // Same PID and then an unversioned replacement both fail to prove reload.
-            assert!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, old.0.id()).is_none());
+            let sent = daemon.supervisor_commands.records[&("reload-owner".to_owned(), "reload".to_owned())].at;
+            assert!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, Some(old.0.id()), sent).is_none());
             let replacement = process();
             record(&daemon, replacement.0.id(), None);
-            assert!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, old.0.id()).is_none());
+            assert!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, Some(old.0.id()), sent).is_none());
             // A replacement that is not the installed build fails, with a next step.
             let stale = process();
             record(&daemon, stale.0.id(), Some("9.99.0"));
-            assert!(matches!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, old.0.id()), Some((Phase::Unconfirmed, _))));
+            assert!(matches!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, Some(old.0.id()), sent), Some((Phase::Unconfirmed, _))));
             record(&daemon, replacement.0.id(), None);
             // GH #2183: the replacement records its startup epoch while
             // another factory process holds the write lock. Daemon startup
@@ -1749,8 +1771,97 @@ pub mod tests {
             *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = Some("another-build".into());
             let rebuilt = daemon.dispatch_supervisor_command(Request::Run { command, confirmed: false }, "reload-rebuild".into(), owner.clone()).await.unwrap();
             assert!(matches!(rebuilt, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase != Phase::Observed));
-            assert!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, old.0.id()).is_some_and(|(phase, _)| phase == Phase::Unconfirmed),
+            assert!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, Some(old.0.id()), sent).is_some_and(|(phase, _)| phase == Phase::Unconfirmed),
                 "the same-version replacement on the old build does not prove the reload");
+        }
+    }
+    /// cas-b8ab: a supervisor whose Cassy MCP disconnected (no live row) or left a stale
+    /// duplicate (two live rows, one already on the installed build) is reloaded, never refused
+    /// or called current, and only a Cassy started after the reload proves it.
+    // app-test #[tokio::test(flavor = "current_thread")]
+    pub async fn reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b8ab() {
+        use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b8ab") { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
+        // The harness is the parent of every Cassy it starts, so each recorded child is live for it.
+        fn adopt(daemon: &FactoryDaemon) {
+            let store = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
+            let mut agent = store.get("single-sup").unwrap();
+            agent.pid = Some(std::process::id());
+            cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
+            store.update(&agent).unwrap();
+        }
+        let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
+        let key = ("reload-owner".to_owned(), "reload".to_owned());
+        let run = Request::Run { command: Command::ReloadCassy, confirmed: true };
+        for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
+            for duplicated in [false, true] {
+                let (root, mut daemon) = fixture_for(cli).await;
+                let (cas, session, name) = (daemon.app.cas_dir().to_path_buf(), daemon.session_name.clone(), daemon.app.supervisor_name().to_owned());
+                daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
+                quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+                let stale = process();
+                // A later clock tick, so `current` is the newest by start time.
+                std::thread::sleep(Duration::from_millis(20));
+                let current = process();
+                if duplicated {
+                    record(&daemon, stale.0.id(), Some("9.99.1"));
+                    record(&daemon, current.0.id(), Some("9.99.2"));
+                    adopt(&daemon);
+                    assert_eq!(registered_cassy_servers(&cas, &session, &name).unwrap().iter().map(|server| server.pid).collect::<Vec<_>>(),
+                        [current.0.id(), stale.0.id()], "both live rows, newest first");
+                }
+                assert!(registered_cassy_server(&cas, &session, &name).is_none(), "the pre-fix admission found no single live Cassy");
+                if cli == cas_mux::SupervisorCli::Claude {
+                    let store = crate::store::open_agent_store(&cas).unwrap();
+                    let mut agent = store.get("single-sup").unwrap();
+                    agent.cc_session_id = Some("reload-recover".into());
+                    store.update(&agent).unwrap();
+                    let projects = dirs::home_dir().unwrap().join(".claude/projects/fixture");
+                    std::fs::create_dir_all(&projects).unwrap();
+                    let row = |kind: &str, message: serde_json::Value| serde_json::json!({"type":kind,"sessionId":"reload-recover","version":"2.1.316","timestamp":Utc::now(),"message":message});
+                    std::fs::write(projects.join("reload-recover.jsonl"), format!("{}\n{}\n", row("user", serde_json::json!({"role":"user","content":"work"})),
+                        row("assistant", serde_json::json!({"role":"assistant","stop_reason":"end_turn"})))).unwrap();
+                }
+                let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(run.clone(), "reload".into(), owner.clone()).await.unwrap()
+                    else { panic!("reload returns a receipt") };
+                // Claude reconnects at its idle prompt; Codex restarts once its turn has ended.
+                let expected = if cli == cas_mux::SupervisorCli::Claude { Phase::Submitted } else { Phase::Queued };
+                assert_eq!(receipt.phase, expected, "{cli:?} duplicated={duplicated}: {}", receipt.detail);
+                let before = duplicated.then(|| current.0.id());
+                assert_eq!(daemon.supervisor_commands.records[&key].reload_before, before);
+                if cli == cas_mux::SupervisorCli::Claude {
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
+                    }).await.expect("the reconnect is typed");
+                    assert_eq!(String::from_utf8(std::fs::read(root.path().join("input")).unwrap()).unwrap().matches("/mcp reconnect cas").count(), 1);
+                } else {
+                    assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "a Codex reload types nothing");
+                }
+                // The live duplicate, even on the installed build, is not the replacement.
+                let sent = daemon.supervisor_commands.records[&key].at;
+                assert!(reload_observation(&cas, &session, &name, before, sent).is_none());
+                let replacement = process();
+                record(&daemon, replacement.0.id(), Some("9.99.2"));
+                if duplicated { adopt(&daemon); }
+                let previous = before.map_or("no live Cassy before".to_owned(), |pid| format!("previous PID {pid}"));
+                assert!(reload_observation(&cas, &session, &name, before, sent)
+                    .is_some_and(|(phase, detail)| phase == Phase::Observed && detail.contains(&format!("PID {}, {previous}", replacement.0.id()))));
+                // Negative control: a Cassy already running when the reload was sent never proves it.
+                assert!(reload_observation(&cas, &session, &name, before, Utc::now() + START_SLACK + chrono::Duration::seconds(1)).is_none());
+                if cli == cas_mux::SupervisorCli::Claude {
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        loop {
+                            let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "reload".into(), owner.clone()).await.unwrap()
+                                else { panic!("status returns a receipt") };
+                            if receipt.phase == Phase::Observed { break; }
+                            tokio::task::yield_now().await;
+                        }
+                    }).await.expect("the replacement completes the receipt");
+                }
+            }
         }
     }
     /// Grok prints plan usage only in its `/usage` panel: Commander types it, reads the panel,

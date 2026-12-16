@@ -324,7 +324,7 @@ impl EmbeddedDaemon {
         if stale {
             *guard = init_cloud_coordinator(&self.config.cas_root);
             if guard.is_some() {
-                eprintln!("[Cassy] Cloud login changed; presence now uses the current token");
+                serve_stderr!("[Cassy] Cloud login changed; presence now uses the current token");
                 if let Some(owner) = self.owner().clone() {
                     crate::cloud::presence::retry_now(&self.config.cas_root, &owner.id);
                 }
@@ -431,10 +431,10 @@ impl EmbeddedDaemon {
                         &mut shutdown,
                     ) {
                         crate::cloud::presence::TickAction::Registered => {
-                            eprintln!("[Cassy] Cloud registered agent: {short}");
+                            serve_stderr!("[Cassy] Cloud registered agent: {short}");
                         }
                         crate::cloud::presence::TickAction::Reregistered => {
-                            eprintln!("[Cassy] Cloud re-registered agent after a refused heartbeat: {short}");
+                            serve_stderr!("[Cassy] Cloud re-registered agent after a refused heartbeat: {short}");
                         }
                         crate::cloud::presence::TickAction::Failed(cause) => {
                             tracing::warn!(agent_id = %short, %cause, "cloud presence failing; will retry");
@@ -535,7 +535,7 @@ impl EmbeddedDaemon {
                 {
                     Ok(()) => self.mark_proxy_snapshot_refreshed(),
                     Err(error) => {
-                        eprintln!("[Cassy] Failed to publish MCP proxy state: {error}");
+                        serve_stderr!("[Cassy] Failed to publish MCP proxy state: {error}");
                     }
                 }
             }
@@ -547,7 +547,7 @@ impl EmbeddedDaemon {
             *guard = new_mtime;
         }
 
-        eprintln!("[Cassy] Proxy config changed, reloading...");
+        serve_stderr!("[Cassy] Proxy config changed, reloading...");
 
         let cfg = crate::server::load_proxy_config_for_process(&self.config.cas_root);
 
@@ -568,10 +568,10 @@ impl EmbeddedDaemon {
                     Ok(()) => {
                         crate::server::install_proxy_policy(&proxy, &snapshot_config).await;
                         let tool_count = proxy.tool_count().await;
-                        eprintln!(
+                        serve_stderr!(
                             "[Cassy] Proxy reloaded ({server_count} server(s), {tool_count} tools)"
                         );
-                        eprintln!("[Cassy] {}", proxy.callable_tools_banner().await);
+                        serve_stderr!("[Cassy] {}", proxy.callable_tools_banner().await);
                         match crate::server::write_proxy_snapshot_cache_for_config(
                             &self.config.cas_root,
                             &proxy,
@@ -581,12 +581,12 @@ impl EmbeddedDaemon {
                         {
                             Ok(()) => self.mark_proxy_snapshot_refreshed(),
                             Err(error) => {
-                                eprintln!("[Cassy] Failed to publish MCP proxy state: {error}");
+                                serve_stderr!("[Cassy] Failed to publish MCP proxy state: {error}");
                             }
                         }
                     }
                     Err(e) => {
-                        eprintln!("[Cassy] Proxy reload failed: {e}");
+                        serve_stderr!("[Cassy] Proxy reload failed: {e}");
                         match crate::server::write_unavailable_proxy_snapshot_cache(
                             &self.config.cas_root,
                             Some(&snapshot_config),
@@ -594,7 +594,7 @@ impl EmbeddedDaemon {
                         ) {
                             Ok(()) => self.mark_proxy_snapshot_refreshed(),
                             Err(error) => {
-                                eprintln!(
+                                serve_stderr!(
                                     "[Cassy] Failed to publish MCP proxy failure state: {error}"
                                 );
                             }
@@ -603,7 +603,7 @@ impl EmbeddedDaemon {
                 }
             }
             Err(e) => {
-                eprintln!("[Cassy] Failed to load proxy config: {e}");
+                serve_stderr!("[Cassy] Failed to load proxy config: {e}");
                 match crate::server::write_unavailable_proxy_snapshot_cache(
                     &self.config.cas_root,
                     None,
@@ -611,7 +611,7 @@ impl EmbeddedDaemon {
                 ) {
                     Ok(()) => self.mark_proxy_snapshot_refreshed(),
                     Err(error) => {
-                        eprintln!("[Cassy] Failed to publish MCP proxy failure state: {error}");
+                        serve_stderr!("[Cassy] Failed to publish MCP proxy failure state: {error}");
                     }
                 }
             }
@@ -815,7 +815,7 @@ impl EmbeddedDaemon {
                 }
             };
             if adopted {
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Adopting pre-registered agent: {} (registered via fallback)",
                     agent.id
                 );
@@ -832,13 +832,13 @@ impl EmbeddedDaemon {
 
         // Initial cloud sync: push any stale items from previous sessions, then pull
         if self.fresh_cloud_syncer().is_some() {
-            eprintln!("[Cassy] Running initial cloud sync (push stale + pull)...");
+            serve_stderr!("[Cassy] Running initial cloud sync (push stale + pull)...");
             match self.run_cloud_sync().await {
                 Ok(result) => {
                     let pushed = result.total_pushed();
                     let pulled = result.total_pulled();
                     if pushed > 0 || pulled > 0 {
-                        eprintln!(
+                        serve_stderr!(
                             "[Cassy] Initial cloud sync complete: {pushed} pushed, {pulled} pulled"
                         );
                     }
@@ -945,7 +945,7 @@ impl EmbeddedDaemon {
                         let is_idle = self.activity.is_idle();
                         if should_run_code_index(is_idle, stale_for) {
                             if !is_idle {
-                                eprintln!(
+                                serve_stderr!(
                                     "[Cassy] Code indexing: no idle window for {}s, indexing anyway \
                                      (max staleness {CODE_INDEX_MAX_STALENESS_SECS}s)",
                                     stale_for.as_secs()
@@ -1065,7 +1065,7 @@ impl EmbeddedDaemon {
 
         // Final cloud sync: drain any pending items before shutdown
         if self.fresh_cloud_syncer().is_some() {
-            eprintln!("[Cassy] Running final cloud sync before shutdown...");
+            serve_stderr!("[Cassy] Running final cloud sync before shutdown...");
             // Quality telemetry runs after, outside this bound, so a slow
             // telemetry round cannot discard a finished entity sync.
             let entity = tokio::time::timeout(Duration::from_secs(10), self.run_cloud_sync()).await;
@@ -1075,11 +1075,11 @@ impl EmbeddedDaemon {
                     let pushed = result.total_pushed();
                     let pulled = result.total_pulled();
                     if pushed > 0 || pulled > 0 {
-                        eprintln!(
+                        serve_stderr!(
                             "[Cassy] Final cloud sync complete: {pushed} pushed, {pulled} pulled"
                         );
                     } else {
-                        eprintln!("[Cassy] Final cloud sync complete (nothing pending)");
+                        serve_stderr!("[Cassy] Final cloud sync complete (nothing pending)");
                     }
                 }
                 Ok(Err(e)) => {
@@ -1160,7 +1160,7 @@ impl EmbeddedDaemon {
             ) {
                 Ok(outcome) => Some(outcome),
                 Err(e) => {
-                    eprintln!("[Cassy] History provenance repair failed: {e}");
+                    serve_stderr!("[Cassy] History provenance repair failed: {e}");
                     None
                 }
             };
@@ -1172,7 +1172,7 @@ impl EmbeddedDaemon {
 
         if let Some((outcome, repaired)) = outcome {
             if outcome.commits_indexed > 0 {
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] History indexing ({}): {} commits, {} file changes",
                     outcome.mode.as_str(),
                     outcome.commits_indexed,
@@ -1181,7 +1181,7 @@ impl EmbeddedDaemon {
             }
             if let Some(repaired) = repaired {
                 if repaired.written > 0 {
-                    eprintln!(
+                    serve_stderr!(
                         "[Cassy] History provenance: {} commit link(s) reconstructed \
                          ({} examined, {} with no session-bearing edge, {} ambiguous)",
                         repaired.written,
@@ -1228,7 +1228,7 @@ impl EmbeddedDaemon {
             && let Some(Ok(fetch)) = &outcome.github
             && fetch.docs_total() > 0
         {
-            eprintln!(
+            serve_stderr!(
                 "[Cassy] History docs: {} issue(s), {} PR(s), {} comment(s)",
                 fetch.issues, fetch.pull_requests, fetch.comments,
             );
@@ -1262,7 +1262,7 @@ impl EmbeddedDaemon {
         }
 
         if report.did_work() {
-            eprintln!(
+            serve_stderr!(
                 "[Cassy] Embedding drain: {} embedded ({} request(s), {} skipped), {} still pending",
                 report.embedded(),
                 report.requests(),
@@ -1305,7 +1305,7 @@ impl EmbeddedDaemon {
         .map_err(|e| CasError::Other(format!("Task join error: {e}")))??;
 
         if result.files_indexed > 0 || result.files_deleted > 0 {
-            eprintln!(
+            serve_stderr!(
                 "[Cassy] Code indexing: {} indexed, {} deleted, {} symbols",
                 result.files_indexed, result.files_deleted, result.symbols_indexed,
             );
@@ -1366,7 +1366,7 @@ impl EmbeddedDaemon {
 
         match outcome {
             Ok(Ok(report)) if !report.is_noop() => {
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Knowledge distillation: {} pages written, {} llm calls",
                     report.pages_written, report.llm_calls
                 );
@@ -1483,7 +1483,7 @@ impl EmbeddedDaemon {
             if queue.init().is_ok() {
                 if let Err(e) = queue.prune_failed(7, 5) {
                     let msg = format!("Failed to prune failed sync queue items: {e}");
-                    eprintln!("[Cassy] {msg}");
+                    serve_stderr!("[Cassy] {msg}");
                     result.errors.push(msg);
                 }
             }
@@ -1525,7 +1525,7 @@ impl EmbeddedDaemon {
                     let marked = agent_store.mark_stale_as_listed(&agent);
                     if let Err(e) = &marked {
                         let msg = format!("Failed to mark stale agent {}: {}", agent.id, e);
-                        eprintln!("[Cassy] {msg}");
+                        serve_stderr!("[Cassy] {msg}");
                         result.errors.push(msg);
                     } else if matches!(marked, Ok(true)) {
                         match queue_stale_factory_worker_shutdown(&cas_root, &agent) {
@@ -1535,7 +1535,7 @@ impl EmbeddedDaemon {
                             Ok(None) => {}
                             Err(error) => {
                                 let msg = format!("Failed to queue factory teardown for stale worker {}: {error}", agent.id);
-                                eprintln!("[Cassy] {msg}");
+                                serve_stderr!("[Cassy] {msg}");
                                 result.errors.push(msg);
                             }
                         }
@@ -1559,7 +1559,7 @@ impl EmbeddedDaemon {
                 .collect();
             if let Err(e) = agent_store.reclaim_expired_leases() {
                 let msg = format!("Failed to reclaim expired leases: {e}");
-                eprintln!("[Cassy] {msg}");
+                serve_stderr!("[Cassy] {msg}");
                 result.errors.push(msg);
             } else if !expired.is_empty() {
                 let _ = crate::tools::service::orphan_recovery::recover_expired_leases_for_dead_holders(
@@ -1639,7 +1639,7 @@ impl EmbeddedDaemon {
                 cc_pid,
                 clone_path,
             } => {
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Socket: SessionStart for {} (name: {:?}, role: {:?}, pid: {})",
                     session_id.chars().take(8).collect::<String>(),
                     agent_name,
@@ -1653,7 +1653,7 @@ impl EmbeddedDaemon {
                 DaemonResponse::Ok
             }
             DaemonEvent::SessionEnd { session_id, cc_pid } => {
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Socket: SessionEnd for {}",
                     session_id.chars().take(8).collect::<String>()
                 );
@@ -1716,7 +1716,7 @@ impl EmbeddedDaemon {
                     .with_session(&session_id);
 
                     let _ = event_store.record(&event);
-                    eprintln!(
+                    serve_stderr!(
                         "[Cassy] Worker activity: {} - {}",
                         session_id.chars().take(8).collect::<String>(),
                         description
@@ -1786,7 +1786,7 @@ impl EmbeddedDaemon {
                 {
                     return;
                 }
-                eprintln!(
+                serve_stderr!(
                     "[Cassy] Daemon {} agent: {} (role: {}, ours: {})",
                     if reused { "refreshed" } else { "registered" },
                     agent.id.chars().take(8).collect::<String>(),
@@ -1893,7 +1893,7 @@ impl EmbeddedDaemon {
                 if let Ok(Some(agent)) = store.get_by_pid(our_cc_pid)
                     && self.can_adopt_heartbeat(&agent)
                 {
-                    eprintln!(
+                    serve_stderr!(
                         "[Cassy] Adopted agent by PID match: {} (pid: {})",
                         agent.id.chars().take(8).collect::<String>(),
                         our_cc_pid
@@ -2234,7 +2234,7 @@ impl EmbeddedDaemon {
             match maybe_mark_personal_scope_notice(&cas_root) {
                 Ok(Some(notice)) => {
                     let msg = notice.message();
-                    eprintln!("[Cassy] {msg}");
+                    serve_stderr!("[Cassy] {msg}");
                     tracing::info!(target: "cas::sync", team_id = %notice.team_id, team_slug = %notice.team_slug, "{}", msg);
                 }
                 Ok(None) => {}
@@ -2355,11 +2355,11 @@ fn init_code_watcher(config: &EmbeddedDaemonConfig) -> Option<Arc<std::sync::Mut
     if let Err(e) = watcher.start_with_initial_scan(|| {
         cas_factory_ops::daemon::indexing::collect_source_files(&scan_paths, &extensions, &excludes)
     }) {
-        eprintln!("[Cassy] Failed to start code watcher: {e}");
+        serve_stderr!("[Cassy] Failed to start code watcher: {e}");
         return None;
     }
 
-    eprintln!("[Cassy] Code watcher started");
+    serve_stderr!("[Cassy] Code watcher started");
     Some(Arc::new(std::sync::Mutex::new(watcher)))
 }
 
@@ -2397,7 +2397,7 @@ pub fn spawn_daemon(
 
     let handle = tokio::spawn(async move {
         if let Err(e) = daemon_clone.run().await {
-            eprintln!("Embedded daemon error: {e}");
+            serve_stderr!("Embedded daemon error: {e}");
         }
     });
 

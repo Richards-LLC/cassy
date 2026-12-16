@@ -219,7 +219,7 @@ pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()
         let mut line = String::new();
         tokio::select! {
             result = &mut waiting => {
-                if let Err(error) = result { eprintln!("[Cassy] MCP backend terminated: {error}"); }
+                if let Err(error) = result { serve_stderr!("[Cassy] MCP backend terminated: {error}"); }
                 break "transport_eof";
             }
             () = watchdog.tripped() => break "parent_watchdog",

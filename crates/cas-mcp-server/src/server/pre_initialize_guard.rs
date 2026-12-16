@@ -108,7 +108,7 @@ where
                     break;
                 }
                 PreInitialize::Reply(reply) => {
-                    eprintln!(
+                    serve_stderr!(
                         "[Cassy] Answered a pre-initialize request with Method not found (cas-2a49)"
                     );
                     if replies.write_all(&reply).await.is_err() || replies.flush().await.is_err() {

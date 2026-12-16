@@ -447,7 +447,9 @@ fn discard_retired_upstream(document: &mut toml::Table) -> bool {
         changed = true;
     }
     if changed && !WARNED.swap(true, Ordering::Relaxed) {
-        eprintln!(
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr().lock(),
             "[Cassy] Viktor integration has been removed; ignoring its stale upstream and policy entries. Your configuration files are unchanged."
         );
     }
@@ -911,16 +913,11 @@ mod tests {
     #[test]
     fn retired_upstream_load_is_read_only_and_warns_once() {
         const CHILD: &str = "CAS_RETIRED_CONFIG_TEST_CHILD";
+        const TEST: &str = "config::tests::retired_upstream_load_is_read_only_and_warns_once";
         if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "config::tests::retired_upstream_load_is_read_only_and_warns_once",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", TEST, "--nocapture"]).env(CHILD, "1");
+            let output = child.output().unwrap();
             assert!(
                 output.status.success(),
                 "{}",
@@ -929,6 +926,14 @@ mod tests {
             // One note across repeated user/project loads and passive refreshes;
             // no dependency on the note's human-readable wording.
             assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
+            #[cfg(unix)]
+            {
+                let (reader, writer) = std::io::pipe().unwrap();
+                drop(reader);
+                let result = child.stderr(writer).output().unwrap();
+                assert!(result.status.success(), "{result:?}");
+                crate::test_child::assert_passed(&String::from_utf8_lossy(&result.stdout), TEST);
+            }
             return;
         }
         let dir = tempfile::tempdir().unwrap();

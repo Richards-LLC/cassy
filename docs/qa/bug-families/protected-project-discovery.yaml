@@ -1,0 +1,3 @@
+title: Protected or stalled repositories cannot hold up project discovery
+tasks: [cas-054c]
+journeys: [HUB-J13, HUB-J14]

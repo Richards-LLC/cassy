@@ -48,6 +48,12 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+macro_rules! serve_stderr {
+    ($($arg:tt)*) => {
+        cas_runtime::logging::write_diagnostic(std::io::stderr(), format_args!($($arg)*))
+    };
+}
+
 // The crate's code names these layers by their `cas` paths.
 use cas_delivery::{account_links, async_runtime, capability, ci_waste, db_branch, deliverable, epic_eta, factory_auth_health, factory_candidate_queue, factory_context_reset, factory_standby, factory_tools_ready, fast_lane, fast_lane_walk, fixy, issue_intake, model_eval, opencode_preflight, peer_ask_gate, pending_delivery, phase_outcome, pinned_lane, recovery_decision, review_body, rule_refs, supervisor_branch_recovery, task_simulators, theme};
 use cas_factory_ops::{agent_model, artifacts, extraction, factory_preflight, factory_scratch, orchestration, prompt_revalidation, qa_evidence, qa_pass, qa_registry, worktree};

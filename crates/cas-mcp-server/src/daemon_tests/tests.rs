@@ -11,6 +11,39 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::test_env_guard::TestEnvGuard;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn watcher_and_socket_tolerate_disconnected_stderr() {
+    use tokio::io::AsyncWriteExt;
+
+    const CHILD: &str = "CAS_TEST_CLOSED_MCP_STDERR";
+    const TEST: &str = "daemon::tests::watcher_and_socket_tolerate_disconnected_stderr";
+    if std::env::var_os(CHILD).is_none() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1")
+            .stderr(writer)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        crate::test_child::assert_passed(&String::from_utf8_lossy(&output.stdout), TEST);
+        return;
+    }
+
+    let env = TestEnvGuard::temp_home();
+    let _watcher = init_code_watcher(&EmbeddedDaemonConfig {
+        cas_root: env.home().join(".cas"),
+        code_watch_paths: vec![env.home().join("absent")],
+        index_code: true,
+        ..Default::default()
+    });
+    let (mut client, mut server) = tokio::net::UnixStream::pair().unwrap();
+    client.write_all(b"invalid event\n").await.unwrap();
+    assert!(crate::socket::read_event(&mut server).await.is_none());
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn heartbeat_does_not_schedule_artifact_retention_in_a_unit_test_process() {
     let env = TestEnvGuard::temp_home();

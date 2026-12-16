@@ -100,13 +100,57 @@ fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
     };
 
     fs::remove_dir_all(&gone).unwrap();
+    fs::create_dir_all(healthy.join("worktrees")).unwrap();
+    fs::write(healthy.join("worktrees/.DS_Store"), b"metadata").unwrap();
     let (first, second) = (expired("first"), expired("second"));
-    assert_eq!(reclaimable_by_size(&healthy, BUDGET).len(), 2, "the preview survives the missing store");
+    let reclaims = cfg!(target_os = "linux");
+    assert_eq!(reclaimable_by_size(&healthy, BUDGET).len(), if reclaims { 2 } else { 0 });
     let report = sweep(&healthy, true).unwrap();
     assert!(!report.incomplete && report.errors.is_empty(), "{report:?}");
     assert!(report.missing_stores.len() == 1 && report.missing_stores[0].ends_with("a-gone/.cas"), "{report:?}");
-    assert_eq!(report.reclaimed_bytes(), 2 * payload.len() as u64, "{report:?}");
-    assert!(!first.exists() && !second.exists());
+    if reclaims {
+        assert_eq!(report.reclaimed_bytes(), 2 * payload.len() as u64, "{report:?}");
+        assert!(!first.exists() && !second.exists());
+    } else {
+        assert_eq!(report.reclaimed_bytes(), 0);
+        for path in [&first, &second] {
+            assert!(report.rows.iter().any(|row| &row.path == path
+                && row.disposition == "retained: live or unverifiable native process"), "{report:?}");
+            assert_eq!(fs::read(path.join("inventory")).unwrap(), payload);
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let protected = env.home().join("Documents/old");
+        fs::create_dir_all(&protected).unwrap();
+        let alias = env.home().join("scratch-link");
+        std::os::unix::fs::symlink(&protected, &alias).unwrap();
+        let config = broken_root.join("config.toml");
+        let original = fs::read_to_string(&config).unwrap();
+        for scratch in [&alias, &protected] {
+            if scratch == &protected && !cfg!(target_os = "macos") { continue; }
+            fs::write(&config, format!("{original}\n[factory]\nscratch_root = {scratch:?}\n")).unwrap();
+            let report = crate::artifacts::retention::host::preview(&healthy, Instant::now() + BUDGET).unwrap();
+            assert!(report.incomplete && report.reclaimed_bytes() == 0, "{report:?}");
+        }
+        fs::write(config, original).unwrap();
+        let root = broken_root.join("worktrees");
+        if root.exists() { fs::remove_dir(&root).unwrap(); }
+        for link in [root.clone(), root.join("worker")] {
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&protected, &link).unwrap();
+            let report = crate::artifacts::retention::host::preview(&healthy, Instant::now() + BUDGET).unwrap();
+            if link == root || cfg!(target_os = "macos") {
+                assert!(report.incomplete && report.errors.iter().any(|e| e.contains(link.to_str().unwrap())), "{report:?}");
+            } else {
+                assert!(!report.incomplete && report.rows.iter().any(|row| row.path == link
+                    && row.disposition.starts_with("retained: symlinked retention path")), "{report:?}");
+            }
+            assert_eq!(report.reclaimed_bytes(), 0);
+            fs::remove_file(link).unwrap();
+        }
+    }
 
     // Negative control: a store that exists but cannot be read may cite
     // evidence, so it still fails the pass and nothing is deleted.

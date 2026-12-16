@@ -8,13 +8,15 @@
 //! repos were already in use.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use tracing::debug;
 
 use crate::store::KnownRepoStore;
 use crate::store::known_repos::{
-    KnownRepoState, classify_known_repo, host_cas_dir, open_host_known_repo_store,
+    KnownRepoState, bounded_registry_read, classify_known_repo, host_cas_dir,
+    open_host_known_repo_store, privacy_protected, scan_registry_paths,
 };
 
 /// A repository discovered via the host registry.
@@ -28,21 +30,29 @@ pub struct DiscoveredRepo {
     pub touch_count: u64,
 }
 
-/// List every known repo, tagging each with a health flag (the root and its
-/// `.cas/` store both exist on disk). Callers can filter on `healthy` to skip
-/// repos that have been deleted, moved, or de-initialized.
+/// List the repos we could classify. A protected or timed-out path must
+/// neither reach the opportunistic sweep nor be marked missing for pruning.
 ///
 /// Returns repos in `last_touched_at DESC` order (most-recently-used first),
 /// which matches how `cas sweep-all` wants to process them.
 pub fn list_tracked_repos() -> Result<Vec<DiscoveredRepo>> {
     let store = open_host_known_repo_store()?;
     let records = store.list()?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let paths: Vec<_> = records.iter().map(|r| r.path.join(".cas/worktrees")).collect();
+    let states = scan_registry_paths(&paths, deadline, |root| {
+        root.parent()?.parent().map(classify_known_repo)
+    });
     Ok(records
         .into_iter()
-        .map(|r| DiscoveredRepo {
-            healthy: matches!(classify_known_repo(&r.path), KnownRepoState::Ready),
-            path: r.path,
-            touch_count: r.touch_count,
+        .zip(states)
+        .filter_map(|(r, state)| {
+            let state = state??;
+            Some(DiscoveredRepo {
+                healthy: state == KnownRepoState::Ready,
+                path: r.path,
+                touch_count: r.touch_count,
+            })
         })
         .collect())
 }
@@ -89,7 +99,7 @@ pub fn seed(include_home_scan: bool) -> Result<SeedReport> {
     let mut already: std::collections::HashSet<PathBuf> =
         registered.iter().map(|r| r.path.clone()).collect();
 
-    let scratch = crate::store::known_repos::host_scratch_roots(&registered);
+    let scratch = crate::store::known_repos::host_scratch_roots(&registered)?;
 
     let mut candidates: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
 
@@ -110,7 +120,18 @@ pub fn seed(include_home_scan: bool) -> Result<SeedReport> {
 
     let mut report = SeedReport::default();
     for cand in candidates {
-        if !cand.join(".cas").is_dir() {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let accessible = bounded_registry_read(&cand.join(".cas"), deadline, |cas| {
+            if privacy_protected(&cas.join("config.toml")) || privacy_protected(&cas.join("config.yaml")) {
+                return None;
+            }
+            Some(cas.is_dir())
+        });
+        let Some(present) = accessible.flatten() else {
+            debug!(path = %cand.display(), "seed skipped an unavailable store");
+            continue;
+        };
+        if !present {
             report.skipped_missing.push(cand);
             continue;
         }
@@ -240,7 +261,7 @@ fn walk(dir: &Path, depth: usize, max: usize, out: &mut Vec<PathBuf>) {
     };
     for entry in rd.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if privacy_protected(&path) || !path.is_dir() {
             continue;
         }
         if path.file_name().and_then(|s| s.to_str()) == Some(".cas") {
@@ -272,12 +293,23 @@ mod tests {
             store.upsert(&healthy).unwrap();
             store.upsert(&moved).unwrap();
 
-            let list = list_tracked_repos().unwrap();
-            assert_eq!(list.len(), 2);
-            let healthy_entry = list.iter().find(|r| r.path.ends_with("healthy")).unwrap();
-            let moved_entry = list.iter().find(|r| r.path.ends_with("moved")).unwrap();
-            assert!(healthy_entry.healthy);
-            assert!(!moved_entry.healthy);
+            let protected = home.join("Documents/old");
+            std::fs::create_dir_all(protected.join(".cas")).unwrap();
+            store.upsert(&protected).unwrap();
+
+            let mut stalled = Vec::new();
+            for i in 0..10 {
+                let repo = home.join(format!("slow-{i}"));
+                store.upsert(&repo).unwrap();
+                stalled.push(repo.join(".cas/worktrees"));
+            }
+            crate::store::known_repos::with_stalled_registry_reads(stalled, || {
+                let list = list_tracked_repos().unwrap();
+                assert_eq!(list.iter().any(|r| r.path == protected), !cfg!(target_os = "macos"));
+                assert_eq!(store.count().unwrap(), 13, "discovery must never prune a skipped row");
+                assert!(list.iter().find(|r| r.path.ends_with("healthy")).unwrap().healthy);
+                assert!(!list.iter().find(|r| r.path.ends_with("moved")).unwrap().healthy);
+            });
         });
     }
 
@@ -404,6 +436,19 @@ mod tests {
             });
             std::fs::write(sessions_dir.join("d.json"), metadata.to_string()).unwrap();
 
+            #[cfg(target_os = "macos")]
+            {
+                let protected = home.join("Documents/old");
+                std::fs::create_dir_all(protected.join(".cas")).unwrap();
+                std::fs::write(
+                    sessions_dir.join("protected.json"),
+                    serde_json::json!({ "project_dir": protected }).to_string(),
+                ).unwrap();
+            }
+            crate::store::known_repos::with_stalled_registry_reads([home.join(".cas/config.toml")], || {
+                assert!(seed(false).is_err());
+                assert_eq!(open_host_known_repo_store().unwrap().count().unwrap(), 0);
+            });
             let report = seed(false).unwrap();
 
             assert_eq!(report.new.len(), 1, "only the real repo is a project");

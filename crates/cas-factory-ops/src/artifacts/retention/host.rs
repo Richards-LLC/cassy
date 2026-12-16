@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use super::super::{Application, ArtifactPolicy};
 use crate::bounded_process::Command;
+use crate::store::known_repos::privacy_protected;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, ensure};
@@ -72,6 +73,7 @@ impl SweepReport {
 
 struct Project {
     root: PathBuf,
+    worktrees: Vec<PathBuf>,
     tasks: Vec<cas_types::Task>,
     agents: Vec<cas_types::Agent>,
     artifacts: PathBuf,
@@ -201,12 +203,22 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         // has no tasks or citations to read; one such row must not stall
         // retention for every other store. Present but unreadable stores still
         // fail the inventory, because their citations could protect evidence.
+        if root != cas {
+            for file in ["cas.db", "config.toml", "config.yaml"] {
+                ensure!(!privacy_protected(&root.join(file)),
+                    "privacy-protected registered store {} was not scanned", root.display());
+            }
+        }
         let root = match root.canonicalize() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && root != cas => { missing.push(root); continue; }
             canonical => canonical.with_context(|| format!("unreadable registered store {}", root.display()))?,
         };
-        no_symlink_ancestors(&root)?;
+        checked_exists(&root)?;
         if !seen.insert(root.clone()) { continue; }
+        let worktrees = children(&root.join("worktrees"))?;
+        for category in ["scratch", "review-scratch"] {
+            checked_exists(&root.join(category))?;
+        }
         ensure!(root.join("cas.db").is_file(), "registered store has no database: {}", root.display());
         let tasks = cas_store::SqliteTaskStore::open(&root)?.list_for_retention()?;
         for task in tasks.iter().filter(|task| !task.is_terminal() || (include_recent && task.updated_at >= Utc::now() - chrono::Duration::days(14))) { refs.add(task)?; }
@@ -239,10 +251,10 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         let artifacts = crate::config::project_factory_artifacts_root(&root, &base);
         // Validate the unresolved namespace: canonicalizing first hides links
         // into another project's evidence (including links in its ancestors).
-        no_symlink_ancestors(&artifacts)?;
+        checked_exists(&artifacts)?;
         let artifacts = artifacts.canonicalize().unwrap_or(artifacts);
         let agents = cas_store::SqliteAgentStore::open(&root)?.list(None)?;
-        projects.push(Project { root, tasks, agents, artifacts });
+        projects.push(Project { root, worktrees, tasks, agents, artifacts });
     }
     // Close citations transitively: live task -> old task -> published alias ->
     // another task. A terminal intermediary must not sever evidence protection.
@@ -284,24 +296,30 @@ fn cited(candidate: &Candidate, refs: &References) -> bool {
         && (refs.cites(&candidate.path.to_string_lossy()) || candidate.keys.iter().any(|key| refs.cites(key)))
 }
 
-fn no_symlink_ancestors(path: &Path) -> Result<()> {
+/// Validate a retention path before traversal. Missing prefixes are safe to
+/// skip. Links, protected paths and inaccessible prefixes invalidate the scan.
+pub fn checked_exists(path: &Path) -> Result<bool> {
     ensure!(path.is_absolute() && !path.components().any(|part| matches!(part, std::path::Component::ParentDir)), "non-canonical retention path");
-    for ancestor in path.ancestors() {
-        match fs::symlink_metadata(ancestor) {
-            Ok(metadata) => ensure!(!metadata.file_type().is_symlink(), "symlinked retention path: {}", ancestor.display()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+    ensure!(!privacy_protected(path), "privacy-protected retention path: {}", path.display());
+    let mut prefix = PathBuf::new();
+    for part in path.components() {
+        prefix.push(part);
+        match fs::symlink_metadata(&prefix) {
+            Ok(metadata) => ensure!(!metadata.is_symlink(), "symlinked retention path: {}", prefix.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn children(path: &Path) -> Result<Vec<PathBuf>> {
-    match fs::read_dir(path) {
-        Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error.into()),
-    }
+    if !checked_exists(path)? { return Ok(Vec::new()); }
+    fs::read_dir(path)?.map(|entry| {
+        let path = entry?.path();
+        ensure!(!privacy_protected(&path), "privacy-protected retention path: {}", path.display());
+        Ok(path)
+    }).collect()
 }
 
 fn git(path: &Path, args: &[&str], deadline: Instant) -> Result<String> {
@@ -325,7 +343,7 @@ fn check_repository(repo: &Path, deadline: Instant) -> Result<()> {
 }
 
 fn inspect_tree(path: &Path, deadline: Instant, exclude: Option<&Path>) -> Result<Tree> {
-    no_symlink_ancestors(path)?;
+    checked_exists(path)?;
     let mut tree = Tree { bytes: 0, newest: SystemTime::UNIX_EPOCH, repositories: Vec::new() };
     let mut entries = walkdir::WalkDir::new(path).follow_links(false).into_iter();
     while let Some(entry) = entries.next() {
@@ -373,11 +391,17 @@ fn candidates(
         }
     }
     for category in ["scratch", "review-scratch"] {
-        for path in children(&project.root.join(category))? {
+        'scratch: for path in children(&project.root.join(category))? {
             // Managed proof trees require their own dispatch, lease and source
             // checks; generic age-based deletion must never bypass them.
-            if category == "review-scratch" && (path.join("owner.json").exists()
-                || children(&path)?.iter().any(|child| child.join("owner.json").exists())) { continue; }
+            if category == "review-scratch" && fs::symlink_metadata(&path)?.is_dir() {
+                if checked_exists(&path.join("owner.json"))? { continue; }
+                for child in children(&path)? {
+                    if fs::symlink_metadata(&child)?.is_dir() && checked_exists(&child.join("owner.json"))? {
+                        continue 'scratch;
+                    }
+                }
+            }
             let mut keys = Vec::new();
             if let Some(id) = path.file_name().and_then(|name| name.to_str()) {
                 keys.extend(project.tasks.iter().filter(|task| id.contains(&task.id)).map(|task| task.id.clone()));
@@ -385,11 +409,17 @@ fn candidates(
             found.push((Candidate { project: project.root.clone(), category: category.into(), path, keys, preserve: None }, Duration::from_secs(86400)));
         }
     }
-    for path in children(&project.root.join("worktrees"))? {
+    for path in &project.worktrees {
         if Instant::now() >= deadline { break; }
-        if !path.join(".git").exists() { continue; }
+        let md = fs::symlink_metadata(path)?;
+        if md.is_symlink() {
+            found.push((Candidate { project: project.root.clone(), category: "worktrees".into(),
+                path: path.clone(), keys: Vec::new(), preserve: Some("symlinked worktree".into()) }, Duration::ZERO));
+            continue;
+        }
+        if !md.is_dir() || !checked_exists(&path.join(".git"))? { continue; }
         let worker = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        let branch = git(&path, &["branch", "--show-current"], deadline)?;
+        let branch = git(path, &["branch", "--show-current"], deadline)?;
         let owners: Vec<_> = project.agents.iter().filter(|agent| agent.name == worker
             || agent.metadata.get("clone_path").is_some_and(|value| Path::new(value) == path)).collect();
         // Missing registry evidence is unknown ownership, even on a factory
@@ -399,14 +429,14 @@ fn candidates(
         let keys = vec![worker.to_string(), branch];
         let source = Candidate { project: project.root.clone(), category: "worktrees".into(), path: path.clone(), keys: keys.clone(), preserve: preserve.clone() };
         // Build output is regenerable even when an unpushed source branch is kept.
-        found.push((Candidate { project: project.root.clone(), category: "targets".into(), path: crate::factory_scratch::worker_target_dir(&path), keys, preserve }, Duration::ZERO));
+        found.push((Candidate { project: project.root.clone(), category: "targets".into(), path: crate::factory_scratch::worker_target_dir(path), keys, preserve }, Duration::ZERO));
         found.push((source, Duration::ZERO));
     }
     Ok(found)
 }
 
 fn drain(directory: &Path, candidate: &Candidate, refs: &References, lock: &File, deadline: Instant, row: &mut Row) -> Result<()> {
-    no_symlink_ancestors(directory)?;
+    checked_exists(directory)?;
     let data = directory.join("data");
     ensure!(!fs::symlink_metadata(&data)?.file_type().is_symlink(), "symlinked trash data");
     ensure!(!cited(candidate, refs), "cited by live work or retained releases");
@@ -431,7 +461,7 @@ fn drain(directory: &Path, candidate: &Candidate, refs: &References, lock: &File
     Ok(())
 }
 
-fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<()> {
+fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<bool> {
     let project = projects.iter().find(|project| project.root == candidate.project).context("unregistered trash owner")?;
     let valid = match candidate.category.as_str() {
         "artifacts" => candidate.path.parent() == Some(project.artifacts.as_path()),
@@ -444,7 +474,7 @@ fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<()>
         _ => false,
     };
     ensure!(valid, "trash candidate escapes its category");
-    no_symlink_ancestors(&candidate.path)
+    checked_exists(&candidate.path)
 }
 
 pub fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
@@ -452,7 +482,9 @@ pub fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
 }
 
 pub fn preview(cas: &Path, deadline: Instant) -> Result<SweepReport> {
-    sweep_until(&Application, cas, false, deadline)
+    crate::store::known_repos::bounded_registry_read(cas, deadline, move |cas| {
+        sweep_until(&Application, cas, false, deadline)
+    }).context("host retention preview unavailable within the report budget")?
 }
 
 /// Directories a sweep would reclaim now, largest first, from a scan bounded
@@ -473,10 +505,10 @@ pub fn sweep_until(
     deadline: Instant,
 ) -> Result<SweepReport> {
     let state = state_dir();
-    no_symlink_ancestors(&state)?;
+    checked_exists(&state)?;
     // Preview uses a temporary lease descriptor and never creates host state.
     if apply { fs::create_dir_all(&state)?; }
-    no_symlink_ancestors(&state.join("sweep.lock"))?;
+    checked_exists(&state.join("sweep.lock"))?;
     let lock = if apply {
         let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(state.join("sweep.lock"))?;
         lock.try_lock_exclusive().context("host retention already running")?;
@@ -500,9 +532,9 @@ pub fn sweep_until(
         for directory in children(&trash)? {
             if Instant::now() >= deadline { report.incomplete = true; break; }
             let attempt = (|| -> Result<()> {
-                no_symlink_ancestors(&directory)?;
+                checked_exists(&directory)?;
                 let marker = directory.join("owner.json");
-                no_symlink_ancestors(&marker)?;
+                checked_exists(&marker)?;
                 ensure!(fs::metadata(&marker)?.len() <= 64 * 1024, "oversized trash marker");
                 let candidate: Candidate = serde_json::from_slice(&fs::read(marker)?)?;
                 validate_candidate(&candidate, &projects)?;
@@ -528,7 +560,11 @@ pub fn sweep_until(
         report.managed_review_reports.push(reviews.rendered);
         let mut found = match candidates(policy, project, Utc::now(), deadline) {
             Ok(found) => found,
-            Err(error) => { report.errors.push(format!("{}: {error}", project.root.display())); continue; }
+            Err(error) => {
+                report.incomplete = true;
+                report.errors.push(format!("{}: {error}", project.root.display()));
+                continue;
+            }
         };
         found.sort_by(|a, b| (a.0.category == "worktrees", &a.0.path).cmp(&(b.0.category == "worktrees", &b.0.path)));
         if let Some(start) = report.cursors.get(&project.root)
@@ -539,10 +575,11 @@ pub fn sweep_until(
         for (candidate, age) in found {
             if report.rows.len() >= 256 || Instant::now() >= deadline { report.incomplete = true; break; }
             report.cursors.insert(project.root.clone(), candidate.path.clone());
-            if !candidate.path.exists() { continue; }
+            let exists = validate_candidate(&candidate, &projects);
+            if matches!(exists, Ok(false)) { continue; }
             let mut row = Row { project: candidate.project.clone(), category: candidate.category.clone(), path: candidate.path.clone(), bytes: 0, reclaimed_bytes: 0, disposition: String::new() };
             let attempt = (|| -> Result<()> {
-                validate_candidate(&candidate, &projects)?;
+                exists?;
                 let excluded = (candidate.category == "worktrees").then(|| crate::factory_scratch::worker_target_dir(&candidate.path));
                 let tree = inspect_tree(&candidate.path, deadline.min(Instant::now() + Duration::from_secs(2)), excluded.as_deref())?;
                 row.bytes = tree.bytes;
@@ -552,7 +589,7 @@ pub fn sweep_until(
                 ensure!(!crate::host::host().review_output_in_use_until(&candidate.path, &lock, deadline), "live or unverifiable native process");
                 if apply {
                     if candidate.category == "worktrees" {
-                        ensure!(!crate::factory_scratch::worker_target_dir(&candidate.path).exists(), "worker output pending reclamation");
+                        ensure!(!checked_exists(&crate::factory_scratch::worker_target_dir(&candidate.path))?, "worker output pending reclamation");
                     }
                     // Inventory and native process probes may take time. Check
                     // source again at mutation, including untracked files hidden
@@ -567,13 +604,13 @@ pub fn sweep_until(
                                 &["worktree", "remove", repo.to_str().context("non-UTF-8 checkout")?], deadline)?;
                         }
                     }
-                    if !candidate.path.exists() {
+                    if !checked_exists(&candidate.path)? {
                         row.reclaimed_bytes = tree.bytes;
                         row.disposition = "reclaimed".into();
                         return Ok(());
                     }
                     let directory = trash.join(uuid::Uuid::new_v4().to_string());
-                    no_symlink_ancestors(&directory)?;
+                    checked_exists(&directory)?;
                     fs::create_dir_all(&directory)?;
                     let mut marker = File::create(directory.join("owner.json"))?;
                     serde_json::to_writer(&mut marker, &candidate)?;
@@ -599,8 +636,8 @@ pub fn sweep_until(
 fn persist(report: &SweepReport) -> Result<()> {
     let state = state_dir();
     let bytes = serde_json::to_vec(report)?;
-    no_symlink_ancestors(&state.join("sweeps.jsonl"))?;
-    no_symlink_ancestors(&state.join("last-sweep.json"))?;
+    checked_exists(&state.join("sweeps.jsonl"))?;
+    checked_exists(&state.join("last-sweep.json"))?;
     let mut log = fs::OpenOptions::new().create(true).append(true).open(state.join("sweeps.jsonl"))?;
     log.write_all(&bytes)?;
     log.write_all(b"\n")?;
@@ -617,6 +654,44 @@ fn persist(report: &SweepReport) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gc_preview_preserves_evidence_when_a_sibling_is_protected() {
+        use crate::store::known_repos::{
+            ensure_host_schema, forget_known_repo_row_exact, open_host_known_repo_store,
+        };
+
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
+            ensure_host_schema().unwrap();
+            let store = open_host_known_repo_store().unwrap();
+            let current = home.join("work/current/.cas");
+            fs::create_dir_all(&current).unwrap();
+            for sibling in [home.join("Documents/old"), home.join("alias")] {
+                store.upsert(&sibling).unwrap();
+                if sibling.ends_with("alias") {
+                    std::os::unix::fs::symlink(home.join("Documents/old"), &sibling).unwrap();
+                }
+                let report = preview(&current, Instant::now() + BUDGET).unwrap();
+                assert!(report.incomplete && report.rows.is_empty());
+                assert!(report.missing_stores.is_empty());
+                assert!(report.errors.iter().any(|error| error.contains("privacy-protected")));
+                forget_known_repo_row_exact(&sibling).unwrap();
+            }
+            let sibling = home.join("sibling");
+            let worktrees = sibling.join(".cas/worktrees");
+            store.upsert(&sibling).unwrap();
+            for link in [worktrees.clone(), worktrees.join("worker")] {
+                fs::create_dir_all(link.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(home.join("Documents/old"), &link).unwrap();
+                let report = preview(&current, Instant::now() + BUDGET).unwrap();
+                assert!(report.incomplete && report.rows.is_empty(), "{report:?}");
+                assert!(report.errors.iter().any(|error| error.contains("privacy-protected")
+                    && error.contains(link.to_str().unwrap())), "{report:?}");
+                fs::remove_file(link).unwrap();
+            }
+        });
+    }
 
     /// An idle backend's sweep once matched ~40k keys one `contains` at a time
     /// over ~100 MB of references and held a core for minutes past its budget.

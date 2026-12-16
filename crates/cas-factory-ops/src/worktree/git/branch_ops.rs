@@ -1560,9 +1560,12 @@ impl GitOperations {
             .output()?;
 
         if !fetch_output.status.success() {
-            eprintln!(
-                "[Cassy] Warning: git fetch failed: {}",
-                String::from_utf8_lossy(&fetch_output.stderr)
+            cas_runtime::logging::write_diagnostic(
+                std::io::stderr(),
+                format_args!(
+                    "[Cassy] Warning: git fetch failed: {}",
+                    String::from_utf8_lossy(&fetch_output.stderr)
+                ),
             );
         }
 

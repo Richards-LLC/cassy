@@ -204,9 +204,12 @@ pub fn purge_removed_worktree_code_index(
     ) {
         Ok(outcome) => {
             if !outcome.stats.is_noop() || outcome.deferred || !outcome.errors.is_empty() {
-                eprintln!(
-                    "[Cassy] Code index copy of removed worktree {repository}: {}",
-                    outcome.summary()
+                cas_runtime::logging::write_diagnostic(
+                    std::io::stderr(),
+                    format_args!(
+                        "[Cassy] Code index copy of removed worktree {repository}: {}",
+                        outcome.summary()
+                    ),
                 );
             }
             Some(outcome)

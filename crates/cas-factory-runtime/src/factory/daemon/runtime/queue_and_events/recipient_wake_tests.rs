@@ -1080,6 +1080,52 @@ pub fn supervisor_wake_respects_every_pane_level_veto() {
     }
 }
 
+/// cas-1125: a stale supervisor leaves the director snapshot, so it has no
+/// heartbeat to call live. Fired reminders #42 and #43 sat undelivered behind
+/// "supervisor heartbeat and activity both look live", the opposite of its
+/// state. The row is now held under a reason that names the missing registry
+/// row. It is not woken on a transcript that merely shows no call in flight:
+/// an unopenable transcript and a turn between calls read the same way, and
+/// the nudge could answer a pending approval.
+// app-test #[test]
+pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
+    let now = chrono::Utc::now();
+    let reminder = (WakeSender::Daemon, "Reminder #43: check CI 38834844173");
+    let directed = (worker_sender("swift-fox"), "ready to merge");
+    let decide = |data: &DirectorData, (sender, prompt): &(WakeSender, &str), pane| {
+        FactoryDaemon::supervisor_wake_decision(
+            data,
+            "cosmic-bear-43",
+            "cosmic-bear-43",
+            sender,
+            "swift-fox",
+            prompt,
+            pane,
+            now,
+        )
+    };
+
+    // Positive control: a listed supervisor with a fresh heartbeat and recent
+    // activity is the one case the live-supervisor reason describes.
+    let fresh = Some(now - chrono::Duration::seconds(5));
+    let busy = director_data_with(vec![agent_summary("cosmic-bear-43", None, fresh, fresh)]);
+    let held = decide(&busy, &directed, quiet_pane());
+    assert_eq!(held.kind, WakeOutcome::DeclinedByPolicy);
+
+    let unlisted = director_data_with(vec![agent_summary("swift-fox", None, fresh, fresh)]);
+    for row in [&reminder, &directed] {
+        for tool_call in [ToolCallEvidence::Idle, ToolCallEvidence::Unknown] {
+            let pane = PaneWakeState {
+                tool_call,
+                ..quiet_pane()
+            };
+            let unlisted_held = decide(&unlisted, row, pane);
+            assert_eq!(unlisted_held.kind, WakeOutcome::DeclinedByPolicy, "{row:?} {tool_call:?}");
+            assert_ne!(unlisted_held.reason, held.reason, "{row:?} {tool_call:?}");
+        }
+    }
+}
+
 /// The wake-row cadence covers authenticated directed messages as well
 /// as lifecycle events. Quiet acknowledgements and untrusted sources do
 /// not acquire wake bookkeeping (cas-1e7e2).

@@ -899,8 +899,8 @@ impl CasCore {
             {
                 let ended = cas_store::get_verification_dispatch(&self.cas_root, &requested_dispatch_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                // gate[G-155 verification]: Replay of an epic review held at owed QA evidence
-                return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-155", format!(
+                // gate[G-183 verification]: Replay of an epic review held at owed QA evidence
+                return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-183", format!(
                     "Supervisor-direct verification refused: dispatch {requested_dispatch_id} stopped at owed epic QA evidence and ended; its review cannot be replayed. Start a fresh review: {}",
                     super::premerge_verification::automatic::retry_call(&self.cas_root, &ended),
                 ))));

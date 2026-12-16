@@ -197,12 +197,12 @@ impl<'a> PassingTests<'a> {
         let mut receipts = self.records().iter()
             .map(|(receipt_head, package, test)| {
                 let head = self.head;
+                // A package-scoped run names its Cargo target beside its filter.
+                let target = package.as_ref().map(|_| format!("{} ", test.target_arg())).unwrap_or_default();
                 let package = package.as_deref().unwrap_or("stability");
                 let rebind = (receipt_head != head)
                     .then(|| format!(" rebound from {receipt_head} to {head}"))
                     .unwrap_or_default();
-                // A package-scoped run names its Cargo target beside its filter.
-                let target = (package != "stability").then(|| format!("{} ", test.target_arg())).unwrap_or_default();
                 format!(
                     "test: PASS {receipt_head} {package} {target}{} {}{}{rebind}",
                     test.filter, test.count, test.path_note()

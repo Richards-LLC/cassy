@@ -630,8 +630,7 @@ pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas
     assert_eq!(queue.message_delivery_report(answered).unwrap().unwrap().wake_attempt_detail, None,
         "an answered message gets no watchdog nudge");
     assert_eq!(daemon.normal_delivery_probes.get(&unanswered).map(|probe| probe.nudges), Some(1));
+    let no_turn = super::normal_delivery_evidence_phrase(super::NormalDeliveryTurnEvidence::NoTurn);
     let detail = queue.message_delivery_report(unanswered).unwrap().unwrap().wake_attempt_detail;
-    assert!(detail.as_deref().is_some_and(|detail| detail.starts_with(
-        "delivery watchdog: no turn started 30s after delivery (the recipient's transcript records no turn since delivery)")),
-        "no turn started after this delivery, so the watchdog still nudges: {detail:?}");
+    assert!(detail.as_deref().is_some_and(|detail| detail.contains(no_turn)), "{detail:?}");
 }

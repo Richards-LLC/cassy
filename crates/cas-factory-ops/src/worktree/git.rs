@@ -552,8 +552,9 @@ impl TempWorktree {
 
         // One batched probe. The trailing slash lets directory-only patterns
         // (`node_modules/`) match a directory that is not present here yet.
+        // `-z` requires `--stdin`, so paths print one per line, unquoted.
         let mut probe = Command::new("git");
-        probe.args(["check-ignore", "-z", "--"]).current_dir(&self.path);
+        probe.args(["-c", "core.quotePath=false", "check-ignore", "--"]).current_dir(&self.path);
         for rel in &candidates {
             let mut arg = rel.clone().into_os_string();
             arg.push("/");
@@ -567,7 +568,7 @@ impl TempWorktree {
         }
         let ignored: std::collections::HashSet<&[u8]> = output
             .stdout
-            .split(|byte| *byte == 0)
+            .split(|byte| *byte == b'\n')
             .map(|path| path.strip_suffix(b"/").unwrap_or(path))
             .collect();
         for name in DEPENDENCY_DIRS {

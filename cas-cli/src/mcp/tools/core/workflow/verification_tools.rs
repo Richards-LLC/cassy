@@ -143,10 +143,15 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
 }
 
 /// task-verifier writes one acceptance criterion per summary line. A line's
-/// first VERIFIED token is its verdict; later mentions are explanation.
+/// first standalone VERIFIED word is its verdict; identifiers such as
+/// EMAIL_VERIFIED and later mentions are not.
 fn marks_criterion_not_verified(summary: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     summary.lines().any(|line| {
-        line.split_once("VERIFIED").is_some_and(|(verdict, _)| verdict.trim_end().ends_with("NOT"))
+        line.match_indices("VERIFIED")
+            .find(|&(at, token)| !line[..at].ends_with(word) && !line[at + token.len()..].starts_with(word))
+            .and_then(|(at, _)| line[..at].trim_end().strip_suffix("NOT"))
+            .is_some_and(|before| !before.ends_with(word))
     })
 }
 
@@ -2055,6 +2060,7 @@ mod lifecycle_friction_tests {
         // The ver-befd2314d4bf summary shape; CRLF used to redact it before the guard read it.
         let not_verified = "1. VERIFIED — Credit debits are transactional.\r\n2. NOT VERIFIED — Reconciliation can falsely confirm cancellation.";
         let quoted = "AC1: VERIFIED — the report displays `NOT VERIFIED` for incomplete work";
+        let identifier = "AC2 EMAIL_VERIFIED gate: NOT VERIFIED — the flag is never set";
         let money_on_main = code_read(Some("correctness"), "money", "checkout");
         use cas_types::{IssueSeverity::{Blocking, Warning}, VerificationStatus::{Approved, Rejected}};
         for (summary, issues, expected, blocking, severities) in [
@@ -2064,6 +2070,7 @@ mod lifecycle_friction_tests {
             (verified, vec![unrated_blocking], Approved, 0, vec![Blocking]),
             (verified, vec![correctness.clone(), signal(512), wording], Rejected, 1, vec![Blocking, Warning, Warning]),
             (not_verified, vec![broken.clone()], Rejected, 0, vec![Warning]),
+            (identifier, vec![broken.clone()], Rejected, 0, vec![Warning]),
             (verified, vec![money_on_main.clone()], Rejected, 0, vec![Warning]),
             // Sanitizing keeps 128 issues; the 129th still holds the rejection.
             (verified, [vec![unrated_warning; 128], vec![money_on_main]].concat(), Rejected, 0, vec![Warning; 128]),

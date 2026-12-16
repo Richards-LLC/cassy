@@ -19,3 +19,9 @@
   binding, and the newest direction, correction or hold as the one to follow.
   It never waits silently for another identical review cycle, calls a branch
   live or sends the operator to finish a draft.
+- **A successor supervisor sees the latest operator directions** — Was: a
+  handoff carried only unread messages, so a direction, correction or hold the
+  ending supervisor had already read was missing and its older reading of the
+  request survived. Now: the handoff lists the newest verified operator
+  directions, newest first, by message number and time. Their text stays in
+  the local handoff receipt.

@@ -17,6 +17,8 @@ const SOURCE: &str = "supervisor-handoff";
 const RECOVERY_SOURCE: &str = "integrated-delivery-recovery";
 /// Prefix of the one-line pointer to an older unread handoff receipt.
 const EARLIER_RECEIPT: &str = "- Earlier receipt: ";
+/// cas-1dbd: the predecessor's newest verified operator directions.
+const DIRECTIONS: &str = "Operator directions, newest first (read each in the receipt; a newer direction, correction or hold supersedes older ones)";
 
 /// cas-27e3: each parked delivery costs a git integration check plus the
 /// close merge/content guard, 2-21 s apiece on a 202-delivery store, which held
@@ -315,7 +317,11 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
             ("Tasks and parked deliveries", &handoff.tasks),
             ("Workers (original session retained)", &handoff.workers),
             ("Pending asks and blockers", &handoff.pending),
+            (DIRECTIONS, &handoff.directions),
         ] {
+            if label == DIRECTIONS && rows.is_empty() {
+                continue;
+            }
             detail.push_str(&format!("{label} ({}):\n", rows.len()));
             let mut used = 0;
             let mut ordered: Vec<_> = rows.iter().collect();
@@ -332,14 +338,18 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                         "{EARLIER_RECEIPT}{}\n",
                         dir.join(format!("{inherited}.json")).display()
                     )
+                } else if label == DIRECTIONS {
+                    // The text stays in the private receipt, not this prompt.
+                    format!("- #{} at {} from {}\n", row["id"],
+                        row["created_at"].as_str().unwrap_or_default(), row["source"].as_str().unwrap_or_default())
                 } else if codex {
                     codex_handoff_row(row)
                 } else {
                     format!("- {}\n", serde_json::to_string(&preview(row))?)
                 };
-                // Reserve startup space for all three groups and the exact
+                // Reserve startup space for every group and the exact
                 // receipt path. Long timelines and large fleets stay in JSON.
-                if used + line.len() > 650 || (codex && index >= 2) {
+                if used + line.len() > 650 || (codex && index >= 2 && label != DIRECTIONS) {
                     detail.push_str(&format!(
                         "- {} additional row(s): see receipt.\n",
                         rows.len() - index

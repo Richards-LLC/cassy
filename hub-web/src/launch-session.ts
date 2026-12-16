@@ -183,6 +183,8 @@ export function launchRefusal(result: { status: number; code?: string }, context
       return { seat: "machine", text: `This browser's pairing with ${machine} is no longer active.`, actions: ["pair-again"] };
     case "scope_denied":
       return { seat: "machine", text: `This browser isn't allowed to start sessions on ${machine}.`, actions: ["pair-again"] };
+    case "ended":
+      return { seat: "machine", text: `${machine} stopped ${context.project ?? "the session"} before it came up. Nothing is running.`, actions: ["try-again", "check-machine"] };
     case NOT_LISTED:
       return { seat: "machine", text: `${machine} started ${context.project ?? "the session"}, but it hasn't come up yet. It shows up in your conversations when it does.`, actions: ["check-machine"] };
     default:
@@ -231,8 +233,8 @@ export interface LaunchHost {
   /** Tell the machine how long a launch took to land; best effort, never throws. */
   reportLaunchTiming(machineId: string, timing: LaunchTiming): void;
   grant(machineId: string): Promise<void>;
-  /** Refresh the machine's session list; whether `session` is on it now. */
-  sessionListed(machineId: string, session: string): Promise<boolean>;
+  /** Refresh the machine's session list; whether `session` is on it now, or why it ended before it was. */
+  sessionListed(machineId: string, session: string): Promise<boolean | { ended: string }>;
   /** Land on the session's supervisor. */
   open(machineId: string, session: string): void;
   /** Where an account signs in and the home gateway starts, until the hub can do either from here. */
@@ -376,6 +378,8 @@ export class LaunchSheet {
   private signedOut = new Set<string>();
   /** An explicit route choice; otherwise the project's own preselection. */
   private route: WorkerRoute | undefined;
+  /** The machine's last route read, so a failed refresh never drops a gateway route to direct. */
+  private lastGateway: GatewayRouteOption | null | undefined;
   private workers = 0;
   private machinesOpen = false;
   /** The machine answered 403 to a start: it asks for the permission again. */
@@ -543,6 +547,8 @@ export class LaunchSheet {
     this.launchGeneration += 1;
     this.stopTicker();
     this.machineId = machineId;
+    this.route = undefined;
+    this.lastGateway = undefined;
     this.view = "form";
     this.step = 1;
     this.catalog = { status: "idle" };
@@ -615,6 +621,7 @@ export class LaunchSheet {
       const data = await this.host.profiles(machineId, signal, this.selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
+      this.lastGateway = data.gateway;
     } catch {
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "failed" };
@@ -640,12 +647,16 @@ export class LaunchSheet {
     const offered = this.offered();
     const explicit = this.accounts[this.cli];
     if (offered.some((profile) => profile.name === explicit)) return explicit;
-    // A carried supervisor needs no sign-in, so a signed-out account is as good a default as any.
-    return defaultAccount({ installed: true, profiles: this.carried() ? offered.map((profile) => ({ ...profile, logged_in: true })) : offered });
+    const signedIn = defaultAccount({ installed: true, profiles: offered });
+    if (signedIn || !this.carried()) return signedIn;
+    // A carried supervisor needs no sign-in, but a signed-out main may be only the first-login row, with no folder to run from.
+    const named = offered.filter((profile) => profile.name !== "main");
+    return defaultAccount({ installed: true, profiles: (named.length ? named : offered).map((profile) => ({ ...profile, logged_in: true })) });
   }
 
   private routeState(): ReturnType<typeof routeStep> {
-    return routeStep(this.profiles.status === "ready" && this.selection ? this.profiles.data.gateway : undefined, this.route, this.cli);
+    const option = this.profiles.status === "ready" ? this.profiles.data.gateway : this.profiles.status === "failed" ? this.lastGateway : undefined;
+    return routeStep(this.selection ? option : undefined, this.route, this.cli);
   }
 
   /** The running gateway carries this supervisor's model traffic, so its account needs no sign-in here. */
@@ -767,6 +778,9 @@ export class LaunchSheet {
     const target = JSON.parse(input.dataset.launchTarget ?? "null") as LaunchTarget | null;
     if (!target) return;
     this.selection = { target, name: input.dataset.launchName ?? input.value, path: input.dataset.launchPath ?? "" };
+    // A Start still waiting on the last project's accounts never launches this one.
+    this.launchGeneration += 1;
+    this.route = undefined;
     for (const other of this.dialog!.querySelectorAll<HTMLInputElement>(`input[name="${input.name === "launch-project" ? "launch-folder" : "launch-project"}"]`)) other.checked = false;
     this.accounts = {};
     this.clearProjectMissing();
@@ -1088,10 +1102,11 @@ export class LaunchSheet {
     const accepted = performance.now();
     const deadline = Date.now() + LAUNCH_SETTLE_MS;
     while (generation === this.launchGeneration) {
-      let listed = false;
+      let listed: boolean | { ended: string } = false;
       try { listed = await this.host.sessionListed(machine.id, result.session); } catch { /* keep waiting: the machine may be busy starting it */ }
       if (generation !== this.launchGeneration) return;
-      if (listed) { this.land(machine.id, result.session, { clicked, accepted }); return; }
+      if (listed === true) { this.land(machine.id, result.session, { clicked, accepted }); return; }
+      if (listed) { refuse({ status: 200, code: "ended", detail: listed.ended }); return; }
       if (Date.now() >= deadline) { refuse({ status: 200, code: NOT_LISTED }); return; }
       await new Promise((resolve) => setTimeout(resolve, LAUNCH_POLL_MS));
     }

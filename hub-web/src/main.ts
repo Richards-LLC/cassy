@@ -1616,7 +1616,11 @@ function openLaunchSheet(): void {
         // cas-0e14 F29: allowed again, so the re-pair notice is done.
         settleLaunchDropped(machineId);
       },
-      sessionListed: async (machineId, session) => (await launchConnection(machineId).refreshSessions()).some((item) => item.name === session),
+      sessionListed: async (machineId, session) => {
+        if ((await launchConnection(machineId).refreshSessions()).some((item) => item.name === session)) return true;
+        const ended = sessions.get(machineId)?.find((item) => item.name === session)?.ended;
+        return ended ? { ended: ended.reason } : false;
+      },
       open: (machineId, session) => {
         // Land on the new session's supervisor, as a palette jump does.
         focusJumpedComposer(openSession(machineId, session));

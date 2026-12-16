@@ -86,6 +86,7 @@ describe("launch model", () => {
       [{ status: 401, code: "revoked" }, "machine"],
       [{ status: 401, code: "scope_denied" }, "machine"],
       [{ status: 200, code: "not_listed" }, "machine"],
+      [{ status: 200, code: "ended" }, "machine"],
       [{ status: 500, code: "a_code_from_a_newer_hub" }, "machine"],
       [{ status: 0 }, "machine"],
       [{ status: 404 }, "machine"],
@@ -145,6 +146,8 @@ function sheet(options: {
   profiles?: LaunchProfiles | ((target?: LaunchTarget) => Promise<LaunchProfiles>);
   grantError?: SessionLaunchGrantError;
   grantWait?: Promise<void>;
+  /** The machine's reason the launched session ended before it was listed. */
+  ended?: string;
 }): { sheet: LaunchSheet; calls: Calls; dialog: () => HTMLDialogElement } {
   const calls: Calls = { launches: [], timings: [], grants: [], opened: [], browsed: [], projects: [], accounts: [], pairing: [] };
   let polls = 0;
@@ -157,7 +160,7 @@ function sheet(options: {
     launch: async (machineId, request) => { calls.launches.push({ machineId, request }); return options.result ?? { ok: true, session: "new-otter-1", attached: false }; },
     reportLaunchTiming: (machineId, timing) => { calls.timings.push({ machineId, timing }); },
     grant: async (machineId) => { calls.grants.push(machineId); await options.grantWait; if (options.grantError) throw options.grantError; const machine = options.machines.find((entry) => entry.id === machineId); if (machine) machine.scopes = [...machine.scopes, "session-launch"]; },
-    sessionListed: async () => ++polls >= (options.listedAfter ?? 1),
+    sessionListed: async () => options.ended ? { ended: options.ended } : ++polls >= (options.listedAfter ?? 1),
     open: (machineId, session) => { calls.opened.push([machineId, session]); },
     openAccounts: (machineId) => { calls.accounts.push(machineId); },
     openPairing: (machineId) => { calls.pairing.push(machineId); },
@@ -697,11 +700,12 @@ describe("accounts (cas-9666)", () => {
     submit(routed.dialog());
     answer({ ...signedOut, gateway: ready });
     await vi.waitFor(() => expect(routed.calls.launches).toHaveLength(1));
-    expect(routed.calls.launches[0].request).toEqual({ target: CAS_SRC, supervisor_cli: "claude", profile: "main", routing: "gateway" });
+    // The signed-out default main may be only the first-login row, with no folder, so a named account runs it.
+    expect(routed.calls.launches[0].request).toEqual({ target: CAS_SRC, supervisor_cli: "claude", profile: "support@petrastella.io", routing: "gateway" });
     const route = q(routed.dialog(), '[data-launch-step="2"] [data-testid="launch-route"]');
     expect(route.hidden).toBe(false);
     expect(q<HTMLInputElement>(route, 'input[name="launch-route"][value="gateway"]').checked).toBe(true);
-    expect(q(routed.dialog(), '[data-testid="launch-recap"]').textContent).toContain("Claude · main, through the home gateway");
+    expect(q(routed.dialog(), '[data-testid="launch-recap"]').textContent).toContain("Claude · support@petrastella.io, through the home gateway");
     routed.sheet.close();
     document.body.innerHTML = "";
 
@@ -721,6 +725,48 @@ describe("accounts (cas-9666)", () => {
     await vi.waitFor(() => expect(down.calls.launches[1]?.request.routing).toBe("direct"));
     down.sheet.close();
     document.body.innerHTML = "";
+  });
+
+  it("binds Start to the clicked project, resets the route with it, keeps the gateway through a failed refresh, and says why a start stopped before it came up", async () => {
+    const ready: GatewayRouteOption = { available: true, preselected: "gateway", clients: ["claude"], supervisor_clients: ["claude"] };
+    const reason = "refusing to launch claude: the home gateway is not ready: hub unreachable";
+    let release: (profiles: LaunchProfiles) => void = () => {};
+    let gate: Promise<LaunchProfiles> | undefined = new Promise((resolve) => { release = resolve; });
+    let fail = false;
+    const { sheet: s, calls, dialog } = sheet({
+      machines: [ATLAS],
+      catalog: { projects: [project("first", "2026-09-27"), project("second", "2026-09-28")], browse_roots: [] },
+      profiles: async (target) => {
+        if (fail) throw new Error("busy");
+        const wait = target && gate;
+        if (wait) { gate = undefined; return wait; }
+        return { ...ACCOUNTS, gateway: ready };
+      },
+      ended: reason,
+    });
+    const gateway = () => q<HTMLInputElement>(dialog(), 'input[name="launch-route"][value="gateway"]');
+    s.open();
+    await flush();
+    pick(dialog(), 'input[name="launch-project"][value="p-first"]');
+    submit(dialog());
+    pick(dialog(), 'input[name="launch-project"][value="p-second"]');
+    release({ ...ACCOUNTS, gateway: ready });
+    await flush();
+    expect(calls.launches, "a Start waiting on the first project never launches the second").toEqual([]);
+    pick(dialog(), 'input[name="launch-route"][value="direct"]');
+    pick(dialog(), 'input[name="launch-project"][value="p-first"]');
+    await flush();
+    expect(gateway().checked, "the next project gets its own preselection").toBe(true);
+    fail = true;
+    s.accountsChanged("atlas");
+    await flush();
+    expect(gateway().checked, "a failed refresh keeps the gateway").toBe(true);
+    submit(dialog());
+    await vi.waitFor(() => expect(machineState(dialog())).toBe("refused"));
+    expect(calls.launches.map(({ request }) => request)).toEqual([{ target: { kind: "project", id: "p-first" }, supervisor_cli: "claude", routing: "gateway" }]);
+    expect(calls.opened).toEqual([]);
+    expect(q(dialog(), '[data-testid="launch-machine"]').textContent).toContain("Atlas stopped first before it came up. Nothing is running.");
+    expect(q(dialog(), ".launch-detail pre").textContent).toBe(reason);
   });
 });
 

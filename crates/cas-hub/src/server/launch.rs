@@ -442,7 +442,10 @@ fn launch_session_blocking(
             .into_response();
     }
     if let Some((name, started, profile)) = pending.get(&root) {
-        if started.elapsed() < Duration::from_secs(90) {
+        // A start that already ended (a refused supervisor leaves a receipt) no longer holds the project.
+        let ended = !sessions.iter().any(|session| &session.name == name && session.is_running)
+            && factory_host().recorded_birth(name).is_some();
+        if started.elapsed() < Duration::from_secs(90) && !ended {
             return (
                 StatusCode::ACCEPTED,
                 Json(serde_json::json!({"session":name, "attached":false, "profile":profile})),

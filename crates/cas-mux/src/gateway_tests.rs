@@ -203,6 +203,7 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
 /// no longer routes that client, refuses the start instead of going direct.
 #[test]
 fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
@@ -226,15 +227,23 @@ fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
             assert_eq!(env("ANTHROPIC_BASE_URL"), Some(endpoint.as_str()));
         }
     }
+    // Its daemon carries the route, so a restart refuses before the live supervisor is touched.
+    env.set(SUPERVISOR_ROUTE_ENV, "gateway");
+    let mut mux = crate::Mux::new(24, 80);
+    mux.set_supervisor_launch(crate::SupervisorLaunch {
+        name: "supervisor".into(), cwd: temp.path().into(), cas_root: Some(cas_root.clone()),
+        cli: SupervisorCli::Claude, worker_cli: SupervisorCli::Claude, model: None, effort: None, teams: None,
+    });
     for (gateway, reason) in [
         (format!("endpoint = \"http://127.0.0.1:9\"\nkey_file = \"{}\"\n", key.display()), "the home gateway is not ready"),
         (format!("endpoint = \"{endpoint}\"\nkey_file = \"{}\"\nclients = [\"codex\"]\n", key.display()), "no longer routes claude"),
     ] {
         write_config(&cas_root, &format!("enabled = true\n{gateway}"));
-        let mut refused = supervisor(SupervisorCli::Claude);
-        route_supervisor(&mut refused, Some(&cas_root), "supervisor");
+        let refused = supervisor(SupervisorCli::Claude);
         assert!(refusal(&refused).is_some_and(|why| why.contains(reason)), "{:?}", refusal(&refused));
         assert!(!refused.env.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"), "never direct on the hub's address");
+        let restart = mux.preflight_supervisor_restart(&[]).unwrap_err().to_string();
+        assert!(restart.contains(reason), "{restart}");
     }
 }
 

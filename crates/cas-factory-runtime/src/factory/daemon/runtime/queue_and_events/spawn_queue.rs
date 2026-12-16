@@ -450,7 +450,7 @@ impl FactoryDaemon {
                         None => None,
                         Some(json) => match serde_json::from_str::<crate::factory::app::PhantomWorkerTarget>(json) {
                             Ok(target) if request.worker_names.as_slice() == std::slice::from_ref(&target.name)
-                                && target.process_group_id.is_some() => Some(target),
+                                && (target.process_group_id.is_some() || target.harness_session_id.is_some()) => Some(target),
                             _ => {
                                 record_terminal_spawn_state(
                                     self.app.cas_dir(), request.id,
@@ -1275,11 +1275,15 @@ impl FactoryDaemon {
                 expected_generation,
             } => {
                 // Validate before cancellation, lease release or any name-based
-                // operation: a queued phantom refers to the observed process,
+                // operation: a scoped teardown refers to the observed launch,
                 // never to a replacement that later reused its pane name.
+                let scoped = expected_generation.is_some();
                 if let Some(expected) = expected_generation {
                     let current = self.app.phantom_worker_target(&expected.name);
-                    let still_dead = if current != expected {
+                    let targeted = if expected.process_group_id.is_none() {
+                        current.harness_session_id == expected.harness_session_id
+                            && self.app.mux.get(&expected.name).is_some_and(|pane| !pane.has_exited())
+                    } else if current != expected {
                         false
                     } else {
                         match open_agent_store(self.app.cas_dir())
@@ -1297,12 +1301,12 @@ impl FactoryDaemon {
                             }
                         }
                     };
-                    if !still_dead {
+                    if !targeted {
                         append_spawn_audit(
                             self.app.cas_dir(), &self.session_name,
                             shutdown_request_id, Some(&expected.name),
                             "shutdown", "completed",
-                            "Stale phantom teardown skipped; no process stopped or task binding released",
+                            "Stale scoped teardown skipped; no process stopped or task binding released",
                         );
                         return;
                     }
@@ -1316,6 +1320,7 @@ impl FactoryDaemon {
                 let cancellable_in_flight =
                     self.spawn_task
                         .as_ref()
+                        .filter(|_| !scoped)
                         .and_then(|(name, spawn_request_id, _, _, _)| {
                             spawn_predates_shutdown(*spawn_request_id, shutdown_request_id)
                                 .then_some(name.as_str())
@@ -1337,7 +1342,7 @@ impl FactoryDaemon {
                 // cas-7a94: drop still-queued spawns for these names and release
                 // any early pre-assigns so "shutdown before boot finishes" cannot
                 // leave Open/InProgress ghosts on never-started workers.
-                {
+                if !scoped {
                     let stop_set: std::collections::HashSet<&str> =
                         workers_to_stop.iter().map(String::as_str).collect();
                     let cancel_all = names.is_empty() && count.unwrap_or(0) == 0;

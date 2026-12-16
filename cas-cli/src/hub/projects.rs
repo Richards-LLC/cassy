@@ -179,6 +179,12 @@ fn find_known_project(
 }
 
 fn is_disposable(main: &Path) -> bool {
+    // registry_skip loads both project config formats when resolving artifacts.
+    if privacy_protected(&main.join(".cas/config.toml"))
+        || privacy_protected(&main.join(".cas/config.yaml"))
+    {
+        return true;
+    }
     registry_skip(main).is_some_and(|skip| {
         !matches!(
             skip,
@@ -529,6 +535,18 @@ mod tests {
             cloud_project_id: None,
             daemon_identity: None,
         }];
+        // Simulate reads that hang after the directory itself responded.
+        // Keep them stalled through the registered, live-only and browse
+        // lookups. A global cap on outstanding threads used to hide all three.
+        let mut releases = Vec::new();
+        for n in 0..24 {
+            let stalled = temp.path().join(format!("stalled-{n}"));
+            fs::create_dir(&stalled).unwrap();
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let until = Instant::now() + std::time::Duration::from_millis(20);
+            assert_eq!(bounded_registry_read(&stalled, until, move |_| blocked.recv().ok()), None);
+            releases.push(release);
+        }
         let projects = projects_from_rows(rows, &sessions, false);
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[0].path, main);
@@ -549,6 +567,12 @@ mod tests {
         let projects = projects_from_rows(Vec::new(), &sessions, true);
         let listed: Vec<_> = projects.iter().map(|p| (p.path.clone(), p.running_session.as_deref())).collect();
         assert_eq!(listed, vec![(unregistered.canonicalize().unwrap(), Some("live-unregistered"))]);
+        let roots = launch_roots_from_paths(env.home(), vec![main.to_string_lossy().into_owned()]);
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].path, main);
+        for release in releases {
+            release.send(()).expect("every stalled reader was admitted");
+        }
     }
 
     #[test]

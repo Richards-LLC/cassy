@@ -1962,7 +1962,9 @@ impl ProxyEngine {
         let mut servers = self.servers.write().await;
         for (name, server) in servers.drain() {
             if let Err(e) = server.service.cancel().await {
-                eprintln!(
+                use std::io::Write;
+                let _ = writeln!(
+                    std::io::stderr().lock(),
                     "[proxy] Error shutting down '{}': {e}",
                     public_names
                         .get(&name)

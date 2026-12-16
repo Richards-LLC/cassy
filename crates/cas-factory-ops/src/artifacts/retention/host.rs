@@ -203,8 +203,12 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         // fail the inventory, because their citations could protect evidence.
         // A privacy prompt can block the very first lookup. Unknown citations
         // must retain evidence, just like any other unreadable store.
-        ensure!(root == cas || !crate::store::known_repos::privacy_protected(&root),
-            "privacy-protected registered store {} was not scanned", root.display());
+        if root != cas {
+            for file in ["cas.db", "config.toml", "config.yaml"] {
+                ensure!(!crate::store::known_repos::privacy_protected(&root.join(file)),
+                    "privacy-protected registered store {} was not scanned", root.display());
+            }
+        }
         let root = match root.canonicalize() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && root != cas => { missing.push(root); continue; }
             canonical => canonical.with_context(|| format!("unreadable registered store {}", root.display()))?,
@@ -628,19 +632,28 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn gc_preview_preserves_evidence_when_a_sibling_is_protected() {
-        use crate::store::known_repos::{ensure_host_schema, open_host_known_repo_store};
+        use crate::store::known_repos::{
+            ensure_host_schema, forget_known_repo_row_exact, open_host_known_repo_store,
+        };
 
         crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             ensure_host_schema().unwrap();
-            // Even a missing path must not be probed to classify it as gone.
-            let sibling = home.join("Documents/old");
-            open_host_known_repo_store().unwrap().upsert(&sibling).unwrap();
+            let store = open_host_known_repo_store().unwrap();
             let current = home.join("work/current/.cas");
             fs::create_dir_all(&current).unwrap();
-            let report = preview(&current, Instant::now() + BUDGET).unwrap();
-            assert!(report.incomplete && report.rows.is_empty());
-            assert!(report.missing_stores.is_empty());
-            assert!(report.errors.iter().any(|error| error.contains("privacy-protected")));
+            // A missing protected path and an alias installed after upsert
+            // must both retain evidence instead of being classified as gone.
+            for sibling in [home.join("Documents/old"), home.join("alias")] {
+                store.upsert(&sibling).unwrap();
+                if sibling.ends_with("alias") {
+                    std::os::unix::fs::symlink(home.join("Documents/old"), &sibling).unwrap();
+                }
+                let report = preview(&current, Instant::now() + BUDGET).unwrap();
+                assert!(report.incomplete && report.rows.is_empty());
+                assert!(report.missing_stores.is_empty());
+                assert!(report.errors.iter().any(|error| error.contains("privacy-protected")));
+                forget_known_repo_row_exact(&sibling).unwrap();
+            }
         });
     }
 

@@ -42,7 +42,10 @@ pub fn list_tracked_repos() -> Result<Vec<DiscoveredRepo>> {
         .into_iter()
         .filter_map(|r| {
             let until = deadline.min(Instant::now() + Duration::from_millis(100));
-            let state = bounded_registry_read(&r.path, until, classify_known_repo)?;
+            // The store itself can be a link into a protected directory.
+            let state = bounded_registry_read(&r.path.join(".cas"), until, |store| {
+                store.parent().map(classify_known_repo)
+            })??;
             Some(DiscoveredRepo {
                 healthy: state == KnownRepoState::Ready,
                 path: r.path,

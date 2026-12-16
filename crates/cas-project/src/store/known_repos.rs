@@ -472,36 +472,84 @@ fn canonical_path(path: &Path) -> PathBuf {
 const REGISTRY_SCAN_BUDGET: Duration = Duration::from_secs(1);
 const REGISTRY_ROW_BUDGET: Duration = Duration::from_millis(100);
 
-/// Never ask macOS for access to an unrelated project. Even stat or
-/// canonicalize can wait for a privacy prompt, so compare registry text only.
+/// Check every prefix before touching it, including the target of each
+/// symlink. Call inside the read deadline: even lstat can block on a mount.
 pub fn privacy_protected(path: &Path) -> bool {
+    use std::path::Component;
+
     if !cfg!(target_os = "macos") {
         return false;
     }
-    let Some(home) = dirs::home_dir() else {
-        return false;
+    let (Some(home), Ok(mut pending)) = (dirs::home_dir(), std::path::absolute(path)) else {
+        return true;
     };
-    let Ok(relative) = path.strip_prefix(home) else {
-        return false;
+    let homes: Vec<_> = path_spellings(&home)
+        .iter()
+        .map(|home| PathBuf::from(home.as_os_str().to_ascii_lowercase()))
+        .collect();
+    let protected = |path: &Path| {
+        let path = path.as_os_str().to_ascii_lowercase();
+        homes.iter().any(|home| {
+            let Ok(relative) = Path::new(&path).strip_prefix(home) else {
+                return false;
+            };
+            [
+                "documents",
+                "desktop",
+                "downloads",
+                "library/mobile documents",
+                "library/cloudstorage",
+                "library/mail",
+                "library/messages",
+                ".trash",
+            ]
+            .iter()
+            .any(|folder| relative.starts_with(folder))
+        })
     };
-    let relative = relative.to_string_lossy().to_ascii_lowercase();
-    [
-        "documents",
-        "desktop",
-        "downloads",
-        "library/mobile documents",
-        "library/cloudstorage",
-        "library/mail",
-        "library/messages",
-        ".trash",
-    ]
-    .iter()
-    .any(|folder| Path::new(&relative).starts_with(folder))
+
+    // Resolve '..' after expanding the previous link, as the kernel does.
+    // Restart from the root for both absolute and relative link targets.
+    'links: for _ in 0..=32 {
+        if protected(&pending) {
+            return true;
+        }
+        let mut prefix = PathBuf::new();
+        let mut components = pending.components();
+        while let Some(component) = components.next() {
+            match component {
+                Component::ParentDir => {
+                    prefix.pop();
+                }
+                Component::Normal(name) => {
+                    prefix.push(name);
+                    if protected(&prefix) {
+                        return true;
+                    }
+                    match std::fs::symlink_metadata(&prefix) {
+                        Ok(meta) if meta.is_symlink() => {
+                            let Ok(target) = std::fs::read_link(&prefix) else {
+                                return true;
+                            };
+                            prefix.pop();
+                            pending = prefix.join(target).join(components.as_path());
+                            continue 'links;
+                        }
+                        Ok(_) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(_) => return true,
+                    }
+                }
+                _ => prefix.push(component),
+            }
+        }
+        return false;
+    }
+    true
 }
 
-/// Bound read-only filesystem work, including the first syscall. A kernel
-/// wait cannot be cancelled. Don't pile up readers on a stuck mount, or
-/// let repeated requests to the hub exhaust the process's threads.
+/// Bound read-only filesystem work, including the first syscall. Each
+/// expired path stays quarantined until its uncancellable reader exits.
 pub fn bounded_registry_read<T: Send + 'static>(
     path: &Path,
     deadline: Instant,
@@ -510,11 +558,9 @@ pub fn bounded_registry_read<T: Send + 'static>(
     use std::collections::BTreeMap;
     use std::sync::{Condvar, Mutex, mpsc};
 
-    // Count even expired readers until their syscall actually returns.
-    // Reserve a few slots for paths that pass a killable directory probe
-    // so a backlog of stuck mounts cannot consume every reader.
-    const NORMAL: usize = 16;
-    const RESERVE: usize = 4;
+    // Only in-budget reads compete for concurrency. A timed-out mount
+    // cannot take a second slot or exclude a different, responsive path.
+    const MAX_ACTIVE: usize = 16;
     static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
     static FINISHED: Condvar = Condvar::new();
     struct Slot(PathBuf);
@@ -527,10 +573,7 @@ pub fn bounded_registry_read<T: Send + 'static>(
         }
     }
 
-    if privacy_protected(path) {
-        return None;
-    }
-    let (slot, probe_first) = {
+    let slot = {
         let mut reads = READS.lock().ok()?;
         loop {
             let now = Instant::now();
@@ -538,7 +581,7 @@ pub fn bounded_registry_read<T: Send + 'static>(
                 return None;
             }
             let Some(&until) = reads.get(path) else {
-                if reads.len() >= NORMAL + RESERVE {
+                if reads.values().filter(|&&end| end > now).count() >= MAX_ACTIVE {
                     return None;
                 }
                 break;
@@ -549,24 +592,14 @@ pub fn bounded_registry_read<T: Send + 'static>(
             let wait = until.min(deadline).saturating_duration_since(now);
             (reads, _) = FINISHED.wait_timeout(reads, wait).ok()?;
         }
-        let probe_first = reads.len() >= NORMAL;
         reads.insert(path.to_owned(), deadline);
-        (Slot(path.to_owned()), probe_first)
+        Slot(path.to_owned())
     };
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .spawn(move || {
-            if cfg!(unix) && probe_first {
-                use crate::bounded_process::{Deadline, run_command};
-                let budget = deadline.saturating_duration_since(Instant::now());
-                if !run_command(
-                    Command::new("/bin/test").arg("-d").arg(&slot.0),
-                    Deadline::after(budget),
-                    budget,
-                )
-                .is_ok_and(|output| output.status.success()) {
-                    return;
-                }
+            if privacy_protected(&slot.0) {
+                return;
             }
             let value = read(&slot.0);
             drop(slot);
@@ -627,13 +660,14 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
     let store = open_host_known_repo_store()?;
     let rows = store.list()?;
     let scratch = host_scratch_roots(&rows);
-    let (stale, rows): (Vec<_>, Vec<_>) = rows
-        .into_iter()
-        // Upsert stores canonical keys. Compare against both spellings of
-        // each scratch root without reopening the registered directories.
-        .partition(|row| {
-            !privacy_protected(&row.path) && scratch.iter().any(|base| row.path.starts_with(base))
-        });
+    let deadline = Instant::now() + REGISTRY_SCAN_BUDGET;
+    let (stale, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
+        // Never prune a row if its privacy check did not finish.
+        let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
+        scratch.iter().any(|base| row.path.starts_with(base))
+            && (!cfg!(target_os = "macos")
+                || bounded_registry_read(&row.path, until, |_| ()).is_some())
+    });
     for row in &stale {
         forget_known_repo_row_exact(&row.path)?;
     }
@@ -657,8 +691,8 @@ pub fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
         std::iter::once(host_cas_dir()).chain(registered.iter().map(|repo| repo.path.join(".cas")));
     for store in stores {
         let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
-        let Some(Some(config)) = bounded_registry_read(&store, until, |store| {
-            let path = store.join("config.toml");
+        let path = store.join("config.toml");
+        let Some(Some(config)) = bounded_registry_read(&path, until, |path| {
             if !path.is_file() {
                 return None;
             }
@@ -714,7 +748,9 @@ pub fn registered_path_for_inode(path: &Path, registered: &[cas_store::KnownRepo
             let until = deadline.min(Instant::now() + REGISTRY_ROW_BUDGET);
             repo.path == canonical
                 || bounded_registry_read(&repo.path, until, move |path| {
-                    project_inode_key(path) == Some(inode) && is_project_root(path)
+                    project_inode_key(path) == Some(inode)
+                        && !privacy_protected(&path.join(".cas/config.toml"))
+                        && is_project_root(path)
                 }) == Some(true)
         }) {
             return existing.path.clone();
@@ -1096,29 +1132,15 @@ mod tests {
     fn a_stalled_registry_read_does_not_block_a_healthy_sibling() {
         let env = TestEnvGuard::temp_home();
         let dir = env.home();
-        let mut releases = Vec::new();
-        // Fill the old global limit with distinct paths. None may consume
-        // a second reader on retry, or exclude an unrelated healthy path.
-        for n in 0..16 {
-            let (release, blocked) = std::sync::mpsc::channel::<()>();
-            let stalled = dir.join(format!("stalled-{n}"));
-            std::fs::create_dir(&stalled).unwrap();
-            let until = Instant::now() + Duration::from_millis(20);
-            let result = bounded_registry_read(&stalled, until, move |_| {
-                let _ = blocked.recv_timeout(Duration::from_secs(10));
-            });
-            assert_eq!(result, None);
-            let deadline = Instant::now() + Duration::from_secs(2);
-            assert_eq!(bounded_registry_read(&stalled, deadline, |_| ()), None);
-            releases.push(release);
-        }
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let stalled = dir.join("stalled");
+        std::fs::create_dir(&stalled).unwrap();
+        let until = Instant::now() + Duration::from_millis(20);
+        assert_eq!(bounded_registry_read(&stalled, until, move |_| blocked.recv().ok()), None);
         let deadline = Instant::now() + Duration::from_secs(2);
-        #[cfg(unix)]
-        assert_eq!(bounded_registry_read(&dir.join("missing"), deadline, |_| ()), None);
+        assert_eq!(bounded_registry_read(&stalled, deadline, |_| ()), None);
         assert_eq!(bounded_registry_read(dir, deadline, Path::is_dir), Some(true));
-        for release in releases {
-            release.send(()).unwrap();
-        }
+        release.send(()).unwrap();
     }
 
     #[test]
@@ -1139,10 +1161,32 @@ mod tests {
                 .unwrap();
                 store.upsert(&sibling).unwrap();
             }
+            #[cfg(target_os = "macos")]
+            {
+                use std::os::unix::fs::symlink;
+
+                // Upsert canonicalizes, so model a directory replaced by a
+                // relative symlink after registration. Also cover a link at
+                // the final config filename below an ordinary store.
+                let alias = home.join("work/alias");
+                let repo = home.join("work/repo");
+                std::fs::create_dir_all(repo.join(".cas")).unwrap();
+                store.upsert(&alias).unwrap();
+                store.upsert(&repo).unwrap();
+                symlink("./../Documents/old", &alias).unwrap();
+                symlink(
+                    home.join("Documents/old/.cas/config.toml"),
+                    repo.join(".cas/config.toml"),
+                ).unwrap();
+                symlink("./repo", home.join("work/accessible")).unwrap();
+                assert!(!privacy_protected(&home.join("work/accessible")));
+                assert!(privacy_protected(&alias));
+                assert!(privacy_protected(&repo.join(".cas/config.toml")));
+            }
             register_repo(&target);
             let rows = store.list().unwrap();
             let protected = cfg!(target_os = "macos");
-            assert_eq!(rows.len(), if protected { 4 } else { 3 });
+            assert_eq!(rows.len(), if protected { 6 } else { 3 });
             assert_eq!(host_scratch_roots(&rows).contains(&target), !protected);
         });
     }

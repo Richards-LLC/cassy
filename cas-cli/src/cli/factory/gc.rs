@@ -358,6 +358,10 @@ mod tests {
         let reclaims = cfg!(target_os = "linux");
         assert_eq!(report.reclaimed_bytes() > 0, reclaims, "{report:?}");
         assert!(!report.incomplete, "{:?}", report);
+        #[cfg(unix)]
+        assert!(report.rows.iter().any(|row| row.path == roots[0].join("scratch/linked")
+            && row.disposition.starts_with("retained: symlinked retention path")
+            && row.reclaimed_bytes == 0), "{report:?}");
         for path in &review_removed {
             assert!(report.rows.iter().any(|row| &row.path == path && (row.reclaimed_bytes > 0) == reclaims), "{report:?}");
         }

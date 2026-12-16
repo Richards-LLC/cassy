@@ -128,7 +128,12 @@ fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
             fs::create_dir_all(link.parent().unwrap()).unwrap();
             std::os::unix::fs::symlink(&protected, &link).unwrap();
             let report = crate::artifacts::retention::host::preview(&healthy, Instant::now() + BUDGET).unwrap();
-            assert!(report.incomplete && report.errors.iter().any(|e| e.contains(link.to_str().unwrap())), "{report:?}");
+            if link == root || cfg!(target_os = "macos") {
+                assert!(report.incomplete && report.errors.iter().any(|e| e.contains(link.to_str().unwrap())), "{report:?}");
+            } else {
+                assert!(!report.incomplete && report.rows.iter().any(|row| row.path == link
+                    && row.disposition.starts_with("retained: symlinked retention path")), "{report:?}");
+            }
             assert_eq!(report.reclaimed_bytes(), 0);
             fs::remove_file(link).unwrap();
         }

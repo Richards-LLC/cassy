@@ -73,6 +73,7 @@ impl SweepReport {
 
 struct Project {
     root: PathBuf,
+    worktrees: Vec<PathBuf>,
     tasks: Vec<cas_types::Task>,
     agents: Vec<cas_types::Agent>,
     artifacts: PathBuf,
@@ -214,7 +215,8 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         };
         checked_exists(&root)?;
         if !seen.insert(root.clone()) { continue; }
-        for category in ["worktrees", "scratch", "review-scratch"] {
+        let worktrees = children(&root.join("worktrees"))?;
+        for category in ["scratch", "review-scratch"] {
             checked_exists(&root.join(category))?;
         }
         ensure!(root.join("cas.db").is_file(), "registered store has no database: {}", root.display());
@@ -252,7 +254,7 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         checked_exists(&artifacts)?;
         let artifacts = artifacts.canonicalize().unwrap_or(artifacts);
         let agents = cas_store::SqliteAgentStore::open(&root)?.list(None)?;
-        projects.push(Project { root, tasks, agents, artifacts });
+        projects.push(Project { root, worktrees, tasks, agents, artifacts });
     }
     // Close citations transitively: live task -> old task -> published alias ->
     // another task. A terminal intermediary must not sever evidence protection.
@@ -311,17 +313,11 @@ fn checked_exists(path: &Path) -> Result<bool> {
 
 fn children(path: &Path) -> Result<Vec<PathBuf>> {
     if !checked_exists(path)? { return Ok(Vec::new()); }
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        if entry.file_type()?.is_symlink() {
-            ensure!(path.ends_with("scratch"), "symlinked retention path: {}", entry.path().display());
-            continue;
-        }
-        ensure!(!privacy_protected(&entry.path()), "privacy-protected retention path: {}", entry.path().display());
-        paths.push(entry.path());
-    }
-    Ok(paths)
+    fs::read_dir(path)?.map(|entry| {
+        let path = entry?.path();
+        ensure!(!privacy_protected(&path), "privacy-protected retention path: {}", path.display());
+        Ok(path)
+    }).collect()
 }
 
 fn git(path: &Path, args: &[&str], deadline: Instant) -> Result<String> {
@@ -396,7 +392,7 @@ fn candidates(
         'scratch: for path in children(&project.root.join(category))? {
             // Managed proof trees require their own dispatch, lease and source
             // checks; generic age-based deletion must never bypass them.
-            if category == "review-scratch" {
+            if category == "review-scratch" && fs::symlink_metadata(&path)?.is_dir() {
                 if checked_exists(&path.join("owner.json"))? { continue; }
                 for child in children(&path)? {
                     if fs::symlink_metadata(&child)?.is_dir() && checked_exists(&child.join("owner.json"))? {
@@ -411,11 +407,16 @@ fn candidates(
             found.push((Candidate { project: project.root.clone(), category: category.into(), path, keys, preserve: None }, Duration::from_secs(86400)));
         }
     }
-    for path in children(&project.root.join("worktrees"))? {
+    for path in &project.worktrees {
         if Instant::now() >= deadline { break; }
+        if fs::symlink_metadata(path)?.is_symlink() {
+            found.push((Candidate { project: project.root.clone(), category: "worktrees".into(),
+                path: path.clone(), keys: Vec::new(), preserve: Some("symlinked worktree".into()) }, Duration::ZERO));
+            continue;
+        }
         if !checked_exists(&path.join(".git"))? { continue; }
         let worker = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        let branch = git(&path, &["branch", "--show-current"], deadline)?;
+        let branch = git(path, &["branch", "--show-current"], deadline)?;
         let owners: Vec<_> = project.agents.iter().filter(|agent| agent.name == worker
             || agent.metadata.get("clone_path").is_some_and(|value| Path::new(value) == path)).collect();
         // Missing registry evidence is unknown ownership, even on a factory
@@ -425,7 +426,7 @@ fn candidates(
         let keys = vec![worker.to_string(), branch];
         let source = Candidate { project: project.root.clone(), category: "worktrees".into(), path: path.clone(), keys: keys.clone(), preserve: preserve.clone() };
         // Build output is regenerable even when an unpushed source branch is kept.
-        found.push((Candidate { project: project.root.clone(), category: "targets".into(), path: crate::factory_scratch::worker_target_dir(&path), keys, preserve }, Duration::ZERO));
+        found.push((Candidate { project: project.root.clone(), category: "targets".into(), path: crate::factory_scratch::worker_target_dir(path), keys, preserve }, Duration::ZERO));
         found.push((source, Duration::ZERO));
     }
     Ok(found)
@@ -457,7 +458,7 @@ fn drain(directory: &Path, candidate: &Candidate, refs: &References, lock: &File
     Ok(())
 }
 
-fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<()> {
+fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<bool> {
     let project = projects.iter().find(|project| project.root == candidate.project).context("unregistered trash owner")?;
     let valid = match candidate.category.as_str() {
         "artifacts" => candidate.path.parent() == Some(project.artifacts.as_path()),
@@ -470,7 +471,7 @@ fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<()>
         _ => false,
     };
     ensure!(valid, "trash candidate escapes its category");
-    checked_exists(&candidate.path).map(|_| ())
+    checked_exists(&candidate.path)
 }
 
 pub fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
@@ -571,18 +572,11 @@ pub fn sweep_until(
         for (candidate, age) in found {
             if report.rows.len() >= 256 || Instant::now() >= deadline { report.incomplete = true; break; }
             report.cursors.insert(project.root.clone(), candidate.path.clone());
-            match checked_exists(&candidate.path) {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(error) => {
-                    report.incomplete = true;
-                    report.errors.push(error.to_string());
-                    continue;
-                }
-            }
+            let exists = validate_candidate(&candidate, &projects);
+            if matches!(exists, Ok(false)) { continue; }
             let mut row = Row { project: candidate.project.clone(), category: candidate.category.clone(), path: candidate.path.clone(), bytes: 0, reclaimed_bytes: 0, disposition: String::new() };
             let attempt = (|| -> Result<()> {
-                validate_candidate(&candidate, &projects)?;
+                exists?;
                 let excluded = (candidate.category == "worktrees").then(|| crate::factory_scratch::worker_target_dir(&candidate.path));
                 let tree = inspect_tree(&candidate.path, deadline.min(Instant::now() + Duration::from_secs(2)), excluded.as_deref())?;
                 row.bytes = tree.bytes;
@@ -680,6 +674,18 @@ mod tests {
                 assert!(report.missing_stores.is_empty());
                 assert!(report.errors.iter().any(|error| error.contains("privacy-protected")));
                 forget_known_repo_row_exact(&sibling).unwrap();
+            }
+            let sibling = home.join("sibling");
+            let worktrees = sibling.join(".cas/worktrees");
+            store.upsert(&sibling).unwrap();
+            for link in [worktrees.clone(), worktrees.join("worker")] {
+                fs::create_dir_all(link.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(home.join("Documents/old"), &link).unwrap();
+                let report = preview(&current, Instant::now() + BUDGET).unwrap();
+                assert!(report.incomplete && report.rows.is_empty(), "{report:?}");
+                assert!(report.errors.iter().any(|error| error.contains("privacy-protected")
+                    && error.contains(link.to_str().unwrap())), "{report:?}");
+                fs::remove_file(link).unwrap();
             }
         });
     }

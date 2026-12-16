@@ -94,9 +94,9 @@ impl Menu {
     }
 }
 
-/// The harness's own MCP panel is on screen. agy's is its heading, then its key footer ending with
-/// the Esc binding at any wrap, with only the status row below. Transcript text never matches, as
-/// no Escape removes it (cas-1837).
+/// The harness's own MCP panel is on screen. agy's is its heading, a selected row, then its key
+/// footer ending with the Esc binding at any wrap, with only the status row below. Transcript text
+/// never matches, as no Escape removes it (cas-1837).
 pub(super) fn panel_visible(cli: SupervisorCli, screen: &str) -> bool {
     match cli {
         Grok => { let lower = screen.to_lowercase(); lower.contains("mcp servers") && lower.contains("r refresh") }
@@ -106,7 +106,8 @@ pub(super) fn panel_visible(cli: SupervisorCli, screen: &str) -> bool {
             let Some(keys) = (top..lines.len()).find(|&at| lines[at].trim_start().starts_with("Keyboard:")) else { return false };
             let end = (keys..lines.len()).find(|&at| lines[at].trim().is_empty()).unwrap_or(lines.len());
             let footer: String = lines[keys..end].concat().split_whitespace().collect();
-            (footer.ends_with("escExit") || footer.ends_with("escCancel"))
+            lines[top..keys].iter().any(|line| line.trim_start().starts_with('>'))
+                && (footer.ends_with("escExit") || footer.ends_with("escCancel"))
                 && lines[end..].iter().filter(|line| !line.trim().is_empty()).count() <= 1
         }
         _ => false,

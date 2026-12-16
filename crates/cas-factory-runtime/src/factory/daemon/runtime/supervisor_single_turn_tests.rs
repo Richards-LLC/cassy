@@ -1908,14 +1908,15 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     // Shift+Up and Home split the same way arrive whole and type nothing.
     read_split_everywhere(&mut daemon, &mut client, b"\x1b[1;2A\x1b[H").await;
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "a navigation key is not a draft");
-    // A lone Esc may begin a split frame, so it waits out a pass that reads nothing; then it is
-    // the Esc key, which clears a draft, and OK typed right after it is a draft that holds the message.
+    // A lone Esc may begin a split frame, so it waits out a pass that reads nothing and holds the
+    // pane meanwhile; then it is the Esc key, which clears a draft, and OK typed right after it is a
+    // draft that holds the message.
     for before in [b"ab".as_slice(), b"".as_slice()] {
         let at = Instant::now();
         client.write_all(&[before, b"\x1b".as_slice()].concat()).unwrap();
         daemon.process_client_input_at(at).await.unwrap();
         daemon.process_client_input_at(at).await.unwrap();
-        assert_eq!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), !before.is_empty(), "the Esc waits");
+        assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the Esc waits, and holds the pane");
         daemon.process_client_input_at(at + cas_mux::LONE_ESC_WAIT).await.unwrap();
         assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "then it is the Esc key");
     }
@@ -1928,17 +1929,26 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     client.write_all(b"\x7f\x7f").unwrap();
     daemon.process_client_input().await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "erasing OK clears it");
+    // Alt+B, read as Esc and b, moves the cursor, so Backspace after it may erase nothing.
+    client.write_all(b"hi\x1bb\x7f\x7f").unwrap();
+    daemon.process_client_input().await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "Alt+B leaves the draft protected");
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
     // An Esc read just before a paste reaches the pane first, so it never erases the pasted text,
-    // and the paste lands in the same pass, before a wake can be typed between them.
+    // and the pane stays held until the rest of the paste arrives, so no wake is typed between them.
     let at = Instant::now();
     client.write_all(b"\x1b").unwrap();
     daemon.process_client_input_at(at).await.unwrap();
-    client.write_all(b"\x1b]777;paste;eA\x07").unwrap();
+    client.write_all(b"\x1b]777;paste;eA").unwrap();
     daemon.process_client_input_at(at).await.unwrap();
-    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the paste after the Esc is a draft");
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "a paste on the way holds the pane");
     daemon.process_prompt_queue().await.unwrap();
     settle_injected_writes(&mut daemon).await;
     assert!(queue.message_delivery_report(id).unwrap().unwrap().delivered_at.is_none(), "it holds the message");
+    client.write_all(b"\x07").unwrap();
+    daemon.process_client_input_at(at).await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the paste after the Esc is a draft");
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
     // A key and a paste sent with a detach, then the socket's close, both reach the pane.
@@ -1975,6 +1985,18 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "and its length is known");
+    // An Esc that ends the input at the socket's close, alone or before a detach, is the Esc key.
+    let sock = daemon.app.cas_dir().join("test.sock");
+    let _viewer = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    for tail in [b"".as_slice(), b"\x1b]777;detach\x07"] {
+        let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        daemon.accept_clients().unwrap();
+        client.write_all(&[b"hi\x1b".as_slice(), tail].concat()).unwrap();
+        drop(client);
+        daemon.process_client_input().await.unwrap();
+        assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the Esc reached the pane before {tail:?}");
+    }
+    assert!(!daemon.shutdown.load(std::sync::atomic::Ordering::Relaxed));
 }
 
 /// Send `input` from an attached TUI client in two writes, split at every point, each read by

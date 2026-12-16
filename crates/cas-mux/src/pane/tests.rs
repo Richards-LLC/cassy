@@ -787,8 +787,8 @@ mod cases {
         // cas-1837: terminal input is one stream. However it is split, even right
         // after its Esc and across the typed and raw routes, a reply, focus or wheel
         // report, agy's Shift+Up/Down transcript scroll or an empty paste keeps the
-        // draft's length, an encoded Ctrl+U clears it, and a cursor move, an encoded
-        // yank or pasted text leaves it protected.
+        // draft's length, an encoded Ctrl+U clears it, and a cursor move, a meta key,
+        // an encoded yank or pasted text leaves it protected.
         for (input, dirty) in [
             (b"\x1bP>|xterm.js(5.5.0)\x1b\\".as_slice(), false),
             (b"\x1b]11;rgb:1e1e/1e1e/2e2e\x07".as_slice(), false),
@@ -800,6 +800,7 @@ mod cases {
             (b"\x1b[117;5u".as_slice(), false),
             (b"\x1b[1;2A\x1b[1;2B".as_slice(), false),
             (b"\x1b[D".as_slice(), true),
+            (b"\x1bb".as_slice(), true),
             (b"\x1b[<0;5;5M".as_slice(), true),
             (b"\x1b[121;5u".as_slice(), true),
             (b"\x1b[200~x\x1b[201~".as_slice(), true),

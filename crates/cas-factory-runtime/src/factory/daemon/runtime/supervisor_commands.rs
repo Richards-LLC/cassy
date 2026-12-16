@@ -890,8 +890,10 @@ impl FactoryDaemon {
         if let Some(hold) = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id())) {
             if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
             let record = self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned");
-            // A queued restart keeps its own account: its reload was typed before.
-            if !rerun { record.receipt.detail = format!("{} is queued: {hold}. Nothing has been typed yet.", slash(command)); }
+            // A queued restart keeps its own account: its reload was typed before. Codex reloads
+            // by restarting, so a queued reload is named, not given a slash command it never types.
+            let name = if reload { "Reload Cassy".to_owned() } else { slash(command) };
+            if !rerun { record.receipt.detail = format!("{name} is queued: {hold}. Nothing has been typed yet."); }
             return;
         }
         if walks && let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {

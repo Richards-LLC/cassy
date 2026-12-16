@@ -515,7 +515,7 @@ impl FactoryDaemon {
         let mut frame = buf.split_off(i);
         buf.clear();
         // A frame's Esc cannot continue a key, so keys it follows are whole.
-        let unfinished = if flush || i < buf.len() { 0 } else { unfinished_key_len(&input_data) };
+        let unfinished = if flush || !frame.is_empty() { 0 } else { unfinished_key_len(&input_data) };
         let complete = input_data.len() - unfinished;
         buf.extend(input_data.drain(complete..));
         buf.append(&mut frame);

@@ -607,7 +607,7 @@ mod cases {
     fn composer_navigation_keys_do_not_create_a_draft_cas_0b64() {
         use crate::pane::UserInputKind;
 
-        let pane = Pane::director("composer-navigation", 10, 40).expect("create pane");
+        let mut pane = Pane::director("composer-navigation", 10, 40).expect("create pane");
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -641,12 +641,16 @@ mod cases {
             pane.is_composer_dirty(),
             "navigation must not clear an existing draft"
         );
+        // cas-1837: a lone keystream Esc may begin a key or reply split across chunks, so the
+        // draft stays protected until the Esc has waited; then it is the Esc key.
+        pane.escape_wait = std::time::Duration::from_secs(3600);
         rt.block_on(async {
             let _ = pane
                 .deliver_user_input(b"\x1b", UserInputKind::KeyStream)
                 .await;
         });
-        std::thread::sleep(crate::LONE_ESC_WAIT);
+        assert!(pane.is_composer_dirty(), "a lone Esc keeps the draft while it waits");
+        pane.escape_wait = std::time::Duration::ZERO;
         assert!(!pane.is_composer_dirty(), "standalone Esc still clears once it has waited");
 
         // cas-1837: agy turns on the kitty keyboard protocol and modifyOtherKeys,
@@ -658,6 +662,11 @@ mod cases {
                 let _ = pane.deliver_user_input(bytes, UserInputKind::KeyStream).await;
             })
         };
+        send(b"O");
+        send(b"K");
+        assert!(pane.is_composer_dirty(), "OK typed after the waited Esc is a draft");
+        send(b"\x7f\x7f");
+        assert!(!pane.is_composer_dirty(), "of known length, not the rest of an SS3 key");
         for clear in [
             b"\x1b[27u".as_slice(),
             b"\x1b[117;5u",
@@ -735,16 +744,19 @@ mod cases {
     fn terminal_replies_are_not_composer_drafts_cas_71762() {
         use crate::pane::UserInputKind;
 
-        let pane = Pane::director("composer-replies", 10, 40).expect("create pane");
+        let mut pane = Pane::director("composer-replies", 10, 40).expect("create pane");
+        // Input split right after its Esc continues it, however slowly the test runs.
+        pane.escape_wait = std::time::Duration::from_secs(3600);
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let send = |bytes: &[u8]| {
+        let deliver = |bytes: &[u8], kind| {
             rt.block_on(async {
-                let _ = pane.deliver_user_input(bytes, UserInputKind::KeyStream).await;
+                let _ = pane.deliver_user_input(bytes, kind).await;
             })
         };
+        let send = |bytes: &[u8]| deliver(bytes, UserInputKind::KeyStream);
 
         for reply in [
             b"\x1bP>|xterm.js(5.5.0)\x1b\\".as_slice(),
@@ -804,16 +816,30 @@ mod cases {
             }
         }
 
-        // A raw lone Esc is the Esc key, which the attached client already waited
-        // out: it clears the draft, and OK typed right after it is a new draft.
+        // A lone Esc known whole is the Esc key: raw from an attached client that waited it
+        // out, or a command's Cancel. It clears the draft, and OK typed right after it is a new draft.
+        for raw in [true, false] {
+            send(b"hi");
+            if raw {
+                pane.observe_raw_client_input(b"\x1b");
+            } else {
+                deliver(b"\x1b", UserInputKind::Key);
+            }
+            assert!(!pane.is_composer_dirty(), "the Esc key clears the draft");
+            send(b"O");
+            send(b"K");
+            assert!(pane.is_composer_dirty(), "OK typed after it is a draft");
+            send(b"\x7f\x7f");
+            assert!(!pane.is_composer_dirty(), "of known length, not the rest of an SS3 key");
+        }
+
+        // A paste shows that the keystream Esc before it was the Esc key, so that Esc never
+        // erases the pasted text.
         send(b"hi");
-        pane.observe_raw_client_input(b"\x1b");
-        assert!(!pane.is_composer_dirty(), "the Esc key clears the draft");
-        send(b"O");
-        send(b"K");
-        assert!(pane.is_composer_dirty(), "OK typed after it is a draft");
+        send(b"\x1b");
+        deliver(b"\x1b[200~x\x1b[201~", UserInputKind::StructuredPaste);
         send(b"\x7f\x7f");
-        assert!(!pane.is_composer_dirty(), "of known length, not the rest of an SS3 key");
+        assert!(pane.is_composer_dirty(), "the pasted text is still a draft");
     }
 
     /// Regression (cas-ebc1 final review): the OSC 8 feed-time gate must detect

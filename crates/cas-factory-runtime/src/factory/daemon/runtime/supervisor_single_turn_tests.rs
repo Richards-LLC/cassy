@@ -1916,7 +1916,7 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
         daemon.process_client_input_at(at).await.unwrap();
         daemon.process_client_input_at(at).await.unwrap();
         assert_eq!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), !before.is_empty(), "the Esc waits");
-        daemon.process_client_input_at(at + super::client_input::LONE_ESC_WAIT).await.unwrap();
+        daemon.process_client_input_at(at + cas_mux::LONE_ESC_WAIT).await.unwrap();
         assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "then it is the Esc key");
     }
     client.write_all(b"OK").unwrap();
@@ -1928,6 +1928,16 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     client.write_all(b"\x7f\x7f").unwrap();
     daemon.process_client_input().await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "erasing OK clears it");
+    // An Esc read just before a paste reaches the pane first, so it never erases the pasted text.
+    let at = Instant::now();
+    client.write_all(b"\x1b").unwrap();
+    daemon.process_client_input_at(at).await.unwrap();
+    client.write_all(b"\x1b]777;paste;eA\x07").unwrap();
+    daemon.process_client_input_at(at).await.unwrap();
+    daemon.process_client_input_at(at + cas_mux::LONE_ESC_WAIT).await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the paste after the Esc is a draft");
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
     // agy's encoded Ctrl+Y yanks text into the empty composer; its encoded Ctrl+U clears it.
     daemon.process_input(b"\x1b[121;5u").await.unwrap();
     assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "an encoded yank is a draft");

@@ -1082,10 +1082,11 @@ pub fn supervisor_wake_respects_every_pane_level_veto() {
 
 /// cas-1125: a stale supervisor leaves the director snapshot, so it has no
 /// heartbeat to call live. Fired reminders #42 and #43 sat undelivered behind
-/// "supervisor heartbeat and activity both look live" while the supervisor's
-/// harness idled at its prompt. A read transcript with no call in flight is
-/// the registered session that reason denied; without one the row is held
-/// under a reason that names the missing registry row.
+/// "supervisor heartbeat and activity both look live", the opposite of its
+/// state. The row is now held under a reason that names the missing registry
+/// row. It is not woken on a transcript that merely shows no call in flight:
+/// an unopenable transcript and a turn between calls read the same way, and
+/// the nudge could answer a pending approval.
 // app-test #[test]
 pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
     let now = chrono::Utc::now();
@@ -1113,37 +1114,14 @@ pub fn a_supervisor_with_no_registry_row_is_never_reported_live_cas_1125() {
 
     let unlisted = director_data_with(vec![agent_summary("swift-fox", None, fresh, fresh)]);
     for row in [&reminder, &directed] {
-        let woken = decide(&unlisted, row, quiet_pane());
-        assert!(woken.allowed, "{row:?}: {}", woken.reason);
-
-        let no_transcript = decide(
-            &unlisted,
-            row,
-            PaneWakeState {
-                tool_call: ToolCallEvidence::Unknown,
+        for tool_call in [ToolCallEvidence::Idle, ToolCallEvidence::Unknown] {
+            let pane = PaneWakeState {
+                tool_call,
                 ..quiet_pane()
-            },
-        );
-        assert_eq!(no_transcript.kind, WakeOutcome::DeclinedByPolicy, "{row:?}");
-        assert_ne!(no_transcript.reason, held.reason, "{row:?}");
-
-        for veto in [
-            PaneWakeState {
-                composer_dirty: true,
-                ..quiet_pane()
-            },
-            PaneWakeState {
-                tool_call: ToolCallEvidence::InFlight,
-                ..quiet_pane()
-            },
-            PaneWakeState {
-                silent_for: Some(std::time::Duration::from_secs(1)),
-                ..quiet_pane()
-            },
-        ] {
-            let vetoed = decide(&unlisted, row, veto);
-            assert!(!vetoed.allowed, "{row:?} {veto:?}");
-            assert_ne!(vetoed.reason, held.reason, "{row:?} {veto:?}");
+            };
+            let unlisted_held = decide(&unlisted, row, pane);
+            assert_eq!(unlisted_held.kind, WakeOutcome::DeclinedByPolicy, "{row:?} {tool_call:?}");
+            assert_ne!(unlisted_held.reason, held.reason, "{row:?} {tool_call:?}");
         }
     }
 }

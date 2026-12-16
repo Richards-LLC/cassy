@@ -1282,8 +1282,16 @@ impl FactoryDaemon {
         if let Some(reason) = pane.veto_for_idle_recipient() {
             return WakeDecision::deny(reason);
         }
+        // cas-1125: a stale supervisor leaves the director snapshot, so there
+        // is no heartbeat to call live or quiet. `ToolCallEvidence::Idle` is
+        // not proof of an ended turn (an unopenable transcript and a turn
+        // between calls both read as Idle), so the row is held under its own
+        // reason. A positively recorded turn end wakes it earlier, through
+        // `supervisor_self_reminder_wake`, which needs no registry row.
         let Some(agent) = data.agents.iter().find(|agent| agent.name == pane_target) else {
-            return Self::unlisted_supervisor_wake(pane);
+            return WakeDecision::deny(
+                "supervisor has no live agent-registry row (stale, exited or not registered), so nothing here shows it idle",
+            );
         };
         // cas-f265: a completed checkpoint and continuing heartbeats can
         // outlive the supervisor's turn. A fired reminder uses the pane/tool
@@ -1328,28 +1336,6 @@ impl FactoryDaemon {
                 "supervisor pane is quiet and the row is the operator's verified Commander message"
             }
         })
-    }
-
-    /// cas-1125: the supervisor has no row in the director snapshot, so there
-    /// is no heartbeat to call live. The snapshot drops a stale row unless its
-    /// registered PID is provably running, which it never is off Linux, so a
-    /// stale supervisor whose harness still runs looks the same here as one
-    /// that exited or never registered. The transcript tells them apart: it is
-    /// read only through an active or stale registration, so a read transcript
-    /// with no call in flight is a registered session with no fresh heartbeat,
-    /// the same quiet verdict a listed stale row gets. The caller has already
-    /// applied the typing, tool-call and settle vetoes. Without that evidence
-    /// the row stays queued under a reason that names the missing row.
-    fn unlisted_supervisor_wake(pane: PaneWakeState) -> WakeDecision {
-        if pane.tool_call == ToolCallEvidence::Idle {
-            WakeDecision::allow(
-                "supervisor has no live agent-registry row, but its registered session's transcript shows no call in flight and its pane has settled",
-            )
-        } else {
-            WakeDecision::deny(
-                "supervisor has no live agent-registry row (stale, exited or not registered) and no transcript shows its harness idle",
-            )
-        }
     }
 
     /// Whether this delivery should also PTY-nudge the recipient's pane

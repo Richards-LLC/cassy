@@ -508,7 +508,11 @@ pub async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_deliv
     let report = queue.message_delivery_report(row).unwrap().unwrap();
     assert_eq!(report.wake_attempt, cas_store::WakeAttempt::Failed);
     assert_eq!(report.wake, cas_store::ObservationStatus::Unobserved);
-    assert!(report.wake_attempt_detail.is_some());
+    assert_eq!(
+        report.wake_attempt_detail,
+        Some(super::normal_delivery_watchdog_flag_detail(super::NormalDeliveryTurnEvidence::NoTurn, false, true)),
+        "the flag after a typed nudge says it followed that nudge"
+    );
     let narrative = subdir_hooks().wake_attempt_narrative(report.wake_attempt, report.wake);
     assert!(
         narrative.contains("FAILED wake")
@@ -532,6 +536,52 @@ pub async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_deliv
             .all(|queued| queued.source != "delivery-watchdog"),
         "the durable incident must not create a redundant system notice"
     );
+}
+
+/// cas-1568: Mac row 597289 logged five draft-held watchdog nudges as
+/// "sent". A held nudge types nothing over the draft, is logged as the row
+/// records it, stays owed, and the give-up flag says no nudge was typed.
+// app-test #[tokio::test]
+pub async fn draft_held_watchdog_nudges_are_never_reported_sent_cas_1568() {
+    use std::sync::{Arc, Mutex};
+    use tracing::instrument::WithSubscriber;
+    #[derive(Clone)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "provision-test")]);
+    let Fixture { _tmp, mut daemon, queue, row, .. } = deliver_to_idle_worker().await;
+    daemon.app.mux.get(WORKER).unwrap()
+        .deliver_user_input(b"draft", cas_mux::UserInputKind::KeyStream).await.unwrap();
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let captured = output.clone();
+    let subscriber = tracing_subscriber::fmt().without_time().with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || Capture(captured.clone())).finish();
+    daemon.resolve_normal_delivery_probes(queue.as_ref()).with_subscriber(subscriber).await;
+
+    let report = queue.message_delivery_report(row).unwrap().unwrap();
+    assert_eq!(report.wake_attempt, cas_store::WakeAttempt::Failed, "the draft held the nudge");
+    let detail = report.wake_attempt_detail.unwrap();
+    let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert!(log.contains(&detail), "the log must say what the row records: {log}");
+    let probe = daemon.normal_delivery_probes.get_mut(&row).unwrap();
+    assert_eq!(probe.nudge_sent_at, None, "a held nudge is still owed");
+
+    probe.nudges = super::NORMAL_DELIVERY_MAX_NUDGES;
+    probe.next_check_at = Instant::now().checked_sub(Duration::from_secs(1));
+    daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
+    let flag = queue.message_delivery_report(row).unwrap().unwrap().wake_attempt_detail;
+    let evidence = super::NormalDeliveryTurnEvidence::NoTurn;
+    assert_eq!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, false)));
+    assert_ne!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, true)));
+    assert!(!daemon.normal_delivery_probes.contains_key(&row), "the supervisor was told instead");
 }
 
 // app-test #[tokio::test]

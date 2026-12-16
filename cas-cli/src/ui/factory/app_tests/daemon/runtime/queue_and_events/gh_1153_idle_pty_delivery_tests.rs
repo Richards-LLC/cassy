@@ -16,6 +16,11 @@ async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
 }
 
 #[tokio::test]
+async fn draft_held_watchdog_nudges_are_never_reported_sent_cas_1568() {
+    real::draft_held_watchdog_nudges_are_never_reported_sent_cas_1568().await;
+}
+
+#[tokio::test]
 async fn empty_inbox_stops_delivery_watchdog_but_new_mail_wakes_cas_40ed() {
     real::empty_inbox_stops_delivery_watchdog_but_new_mail_wakes_cas_40ed().await;
 }

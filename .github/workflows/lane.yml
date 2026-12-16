@@ -17,9 +17,12 @@ on:
   push:
     branches:
       - "factory/**"
+      # cas-46b9: candidate refs run candidate.yml, the full landing proof, so
+      # a lighter job added here can never answer for a candidate.
+      - "!factory/candidate/**"
 
 # A newer worker push supersedes its branch's older run. Standalone candidate
-# CI uses a separate factory/candidate/<worker>/<sha> ref.
+# CI uses a separate factory/candidate/<worker>/<sha> ref (candidate.yml).
 concurrency:
   group: lane-${{ github.ref }}
   cancel-in-progress: true

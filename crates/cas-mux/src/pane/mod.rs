@@ -553,17 +553,18 @@ impl Pane {
         effort: Option<&str>,
         teams: Option<&TeamsSpawnConfig>,
     ) -> PtyConfig {
-        cli.backend()
-            .build_supervisor_config(SupervisorLaunchConfig {
-                name,
-                cwd,
-                cas_root,
-                worker_cli,
-                worker_names,
-                model,
-                effort,
-                teams,
-            })
+        let mut config = cli.backend().build_supervisor_config(SupervisorLaunchConfig {
+            name,
+            cwd,
+            cas_root,
+            worker_cli,
+            worker_names,
+            model,
+            effort,
+            teams,
+        });
+        crate::gateway::apply_supervisor(&mut config, cas_root, name);
+        config
     }
 
     #[allow(clippy::too_many_arguments)]

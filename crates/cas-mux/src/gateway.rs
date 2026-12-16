@@ -1,11 +1,14 @@
-//! Opt-in home-gateway transport for Claude, Codex and agy workers.
+//! Opt-in home-gateway transport for Claude, Codex and agy workers, and for
+//! a Claude or Codex supervisor that Commander's New Session routed.
 //!
-//! An overlay on the natively selected account: the worker keeps its account
+//! An overlay on the natively selected account: the agent keeps its account
 //! directory (hooks, MCP, sessions) and only its model traffic goes to the
 //! hub. Absent or disabled config leaves the launch untouched. A failed
 //! spawn-time readiness check drops the overlay, so the worker starts direct
-//! on the account native selection already chose, and says so.
+//! on the account native selection already chose, and says so. A routed
+//! supervisor has no direct sign-in to fall back on, so it refuses instead.
 
+pub use cas_pty::gateway_key::SUPERVISOR_ROUTE_ENV;
 use cas_pty::gateway_key::{CODEX_GATEWAY_KEY_ENV, GATEWAY_KEY_FILE_ENV, read_gateway_key};
 use cas_types::factory_gateway::FactoryGatewayConfig;
 use std::path::{Path, PathBuf};
@@ -54,6 +57,26 @@ pub(crate) fn apply(config: &mut PtyConfig, cas_root: Option<&PathBuf>, worker: 
     let cli = config.effective_command().to_string();
     let (planned, listed) = decide(config, cas_root, &cli);
     apply_plan(config, &cli, worker, planned, &listed);
+}
+
+/// The supervisors the hub can carry from startup.
+const SUPERVISOR_CLIENTS: [&str; 2] = ["claude", "codex"];
+
+/// Route a Claude or Codex supervisor through the hub when Commander started
+/// it on the gateway ([`SUPERVISOR_ROUTE_ENV`] on its daemon, so a restart
+/// keeps it). Anything else leaves the supervisor as it was.
+pub(crate) fn apply_supervisor(config: &mut PtyConfig, cas_root: Option<&PathBuf>, name: &str) {
+    let cli = config.effective_command().to_string();
+    if std::env::var(SUPERVISOR_ROUTE_ENV).as_deref() != Ok("gateway") || !SUPERVISOR_CLIENTS.contains(&cli.as_str()) {
+        return;
+    }
+    let settings = load(cas_root.map(PathBuf::as_path), Some("gateway"));
+    let planned = match plan(&settings, &cli, probe) {
+        Plan::Fallback(reason) => Plan::Refused(format!("the home gateway is not ready: {reason}")),
+        Plan::Off => Plan::Refused(format!("factory.gateway.clients no longer routes {cli}")),
+        planned => planned,
+    };
+    apply_plan(config, &cli, name, planned, &[]);
 }
 
 /// An agy supervisor is not routed here, but its pinned model is held to the same listing.
@@ -215,8 +238,9 @@ fn merged(root: &Path) -> FactoryGatewayConfig {
 }
 
 /// What New Session may offer for a project: the route preselected by the
-/// project's own setting, the routed worker harnesses, and whether the hub is
-/// ready now. Never carries the endpoint or key.
+/// project's own setting, the routed worker harnesses, the supervisors it
+/// carries from startup, and whether the hub is ready now. Never carries the
+/// endpoint or key.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SessionRouteOption {
     pub available: bool,
@@ -224,6 +248,7 @@ pub struct SessionRouteOption {
     pub reason: Option<String>,
     pub preselected: &'static str,
     pub clients: Vec<String>,
+    pub supervisor_clients: Vec<String>,
 }
 
 pub fn session_route_option(cas_root: &Path) -> SessionRouteOption {
@@ -238,11 +263,13 @@ pub fn session_route_option(cas_root: &Path) -> SessionRouteOption {
     } else {
         ready(&settings, probe).map(|_| ())
     };
+    let supervisor_clients = clients.iter().filter(|cli| SUPERVISOR_CLIENTS.contains(&cli.as_str())).cloned().collect();
     SessionRouteOption {
         available: readiness.is_ok(),
         reason: readiness.err(),
         preselected: if settings.enabled { "gateway" } else { "direct" },
         clients,
+        supervisor_clients,
     }
 }
 

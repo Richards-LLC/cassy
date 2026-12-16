@@ -143,7 +143,7 @@ impl FactoryDaemon {
                 }
 
                 // Parse input buffer for control sequences
-                let waited = client.held_since.is_some_and(|since| now.duration_since(since) >= LONE_ESC_WAIT);
+                let waited = client.held_since.is_some_and(|since| now.duration_since(since) >= cas_mux::LONE_ESC_WAIT);
                 let (input_data, events) = Self::parse_client_input(&mut client.input_buf, !read_any && waited);
                 client.held_since = if client.input_buf.is_empty() {
                     None
@@ -404,7 +404,8 @@ impl FactoryDaemon {
     }
 
     /// Parse client input, extracting control sequences. A control frame waits in `buf` for its
-    /// BEL, and an unfinished key for the next read; `flush` delivers the key as it is (cas-1837).
+    /// BEL, and an unfinished key for the next read; `flush` delivers the key as it is. Keys read
+    /// before a paste or drop are returned first and the frame stays in `buf` (cas-1837).
     pub(super) fn parse_client_input(buf: &mut Vec<u8>, flush: bool) -> (Vec<u8>, Vec<ControlEvent>) {
         let mut input_data = Vec::new();
         let mut events = Vec::new();
@@ -421,6 +422,9 @@ impl FactoryDaemon {
                     let cmd_start = i + CONTROL_PREFIX.len();
                     let cmd_end = cmd_start + end_offset;
                     let cmd = &buf[cmd_start..cmd_end];
+                    if !input_data.is_empty() && (cmd.starts_with(b"paste;") || cmd.starts_with(b"drop_image;")) {
+                        break;
+                    }
 
                     // Parse command
                     if let Ok(cmd_str) = std::str::from_utf8(cmd) {
@@ -510,7 +514,8 @@ impl FactoryDaemon {
 
         let mut frame = buf.split_off(i);
         buf.clear();
-        let unfinished = if flush { 0 } else { unfinished_key_len(&input_data) };
+        // A frame's Esc cannot continue a key, so keys it follows are whole.
+        let unfinished = if flush || i < buf.len() { 0 } else { unfinished_key_len(&input_data) };
         let complete = input_data.len() - unfinished;
         buf.extend(input_data.drain(complete..));
         buf.append(&mut frame);
@@ -883,6 +888,9 @@ impl FactoryDaemon {
                     // inject; cleared by break_turn or Grok turn_ended).
                     // Idle keeps raw Esc for clear/rewind.
                     use crate::factory::app::GrokEscAction;
+                    // cas-1837: an Esc that ends the input is the Esc key, which the reader waited
+                    // out; one that more input follows begins a meta key or reply read with it.
+                    let esc = if i + 1 >= input.len() { cas_mux::UserInputKind::Key } else { cas_mux::UserInputKind::KeyStream };
                     if self.app.focused_harness() == cas_mux::SupervisorCli::Grok {
                         match self.app.focused_grok_esc_action() {
                             GrokEscAction::CancelTurn => {
@@ -897,12 +905,12 @@ impl FactoryDaemon {
                             }
                             GrokEscAction::ForwardRaw => {
                                 tracing::debug!("Grok Esc (idle) → raw Esc");
-                                let _ = self.app.mux.send_input(&[byte]).await;
+                                let _ = self.app.mux.deliver_user_input(&[byte], esc).await;
                             }
                         }
                     } else {
                         // Claude/Codex: Esc is the native cancel key — forward raw.
-                        let _ = self.app.mux.send_input(&[byte]).await;
+                        let _ = self.app.mux.deliver_user_input(&[byte], esc).await;
                     }
                     i += 1;
                     continue;
@@ -1125,10 +1133,6 @@ impl FactoryDaemon {
         })
     }
 }
-
-/// How long a lone Esc, or a key cut off by a read, waits for the rest of a split key or factory
-/// frame before it is delivered as it is (cas-1837).
-pub(super) const LONE_ESC_WAIT: Duration = Duration::from_millis(25);
 
 /// The length of the complete CSI key (`ESC [`, parameter and intermediate bytes, one final byte)
 /// or SS3 key (`ESC O` and one byte) that `input` starts with.

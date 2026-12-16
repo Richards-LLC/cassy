@@ -1423,7 +1423,7 @@ impl FactoryDaemon {
                 record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
                 return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
             }
-            pane.deliver_user_input(key.bytes(), cas_mux::UserInputKind::KeyStream).await?;
+            pane.deliver_user_input(key.bytes(), cas_mux::UserInputKind::Key).await?;
             record.before = current;
             record.started = Instant::now();
             record.last_key = Some(key);
@@ -1467,7 +1467,7 @@ impl FactoryDaemon {
             } else if record.receipt.command == Command::Usage && record.last_key.is_none()
                 && let Some(reading) = dirs::home_dir().and_then(|home| hooks().record_grok_usage(&home, &current, chrono::Local::now())) {
                 // Grok prints plan usage nowhere else: the panel is read, then closed here.
-                pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::KeyStream).await?;
+                pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::Key).await?;
                 record.before = current;
                 record.started = Instant::now();
                 record.last_key = Some(Key::Cancel);
@@ -1954,7 +1954,7 @@ pub mod tests {
         // cas-1837, as on prowl: the panel redraws away mid-restart, the walk is cancelled, and the
         // panel is back with nobody walking it. Nothing closed it, so it held every message for 53 minutes.
         let incident: Owner = ("device-a".into(), "reload-2".into());
-        daemon.record_command(incident.clone(), Command::ReloadCassy, None, Phase::Submitted, "submitted".into()).unwrap();
+        daemon.record_command(incident.clone(), Command::ReloadCassy, None, Phase::Submitted, "submitted".into(), None).unwrap();
         let mut menu = Menu::new(daemon.app.mux.get(&name).unwrap());
         (menu.stage, menu.opened) = (Stage::Working, true);
         daemon.supervisor_commands.records.get_mut(&incident).unwrap().menu = Some(menu);

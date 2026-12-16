@@ -15,9 +15,16 @@ impl FactoryDaemon {
                     if n == 0 { break; }
                     client.input_buf.extend_from_slice(&buf[..n]);
                 }
-                let (_, events) = Self::parse_client_input(&mut client.input_buf, true);
-                let detached = client.detaching
-                    || events.iter().any(|event| matches!(event, ControlEvent::Detach));
+                // Keys before a paste come back on their own, so read every frame.
+                let mut detached = client.detaching;
+                loop {
+                    let unread = client.input_buf.len();
+                    let (_, events) = Self::parse_client_input(&mut client.input_buf, true);
+                    detached |= events.iter().any(|event| matches!(event, ControlEvent::Detach));
+                    if client.input_buf.len() == unread {
+                        break;
+                    }
+                }
                 unexpected |= !detached;
             }
             if self.owner_client_id == Some(*id) {

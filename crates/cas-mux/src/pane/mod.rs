@@ -55,6 +55,9 @@ pub enum UserInputKind {
     /// Keyboard / keystroke stream. Lone CR/LF (or a multi-byte keystream
     /// chunk ending in CR/LF) marks a true prompt submit.
     KeyStream,
+    /// One whole key the sender already knows, such as a command's Cancel or an
+    /// Esc the attached terminal waited out: an Esc that ends it is the Esc key.
+    Key,
     /// Bracketed paste, image drop, or other structured non-keyboard input.
     /// Never marks turn-in-flight.
     StructuredPaste,
@@ -99,13 +102,17 @@ pub enum PaneBackend {
 /// A dirty draft whose length the keystream cannot know (cas-062b).
 const DRAFT_UNKNOWN: usize = usize::MAX;
 
+/// How long an Esc that ends its input waits for the rest of a split key, reply or factory frame
+/// before it is the Esc key. Every input route uses this one wait (cas-1837).
+pub const LONE_ESC_WAIT: std::time::Duration = std::time::Duration::from_millis(25);
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum ComposerEscapeState {
     #[default]
     Normal,
     Escape,
-    /// An Esc that ended its chunk. It acted as the Esc key unless the next chunk opens with a
-    /// sequence introducer, which only a sequence split after its Esc does (cas-1837).
+    /// An Esc that ended its chunk. It is the Esc key unless the next chunk, within
+    /// [`LONE_ESC_WAIT`], opens with a sequence introducer (cas-1837).
     SplitEscape,
     ControlSequence,
     /// Body of an OSC, DCS, SOS, PM or APC string (cas-71762).
@@ -120,13 +127,16 @@ enum ComposerEscapeState {
 struct ComposerParser {
     paste: crate::input_stream::BracketedPasteTracker,
     state: ComposerEscapeState,
-    /// The draft before the open Esc or string, which a reply restores.
+    /// The draft before the open string, which a reply restores.
     before: usize,
     /// The open CSI's parameter and intermediate bytes.
     csi: Vec<u8>,
     /// The draft before the open bracketed paste and the bytes inside it so far. `None` inside a
     /// paste means the count was lost, so its end keeps the draft protected.
     paste_open: Option<(usize, usize)>,
+    /// When the waiting Esc ended its chunk. A restored parser has none, so its Esc has waited.
+    #[serde(skip)]
+    escape_at: Option<std::time::Instant>,
 }
 
 /// What one complete CSI or SS3 sequence from an attached client does to the composer.
@@ -203,6 +213,16 @@ fn keyboard_protocol_key(params: &[u8], last: u8) -> Option<u8> {
 }
 
 impl ComposerParser {
+    /// End a waiting Esc as the Esc key once it has waited `wait`. Returns whether it did.
+    fn settle_escape(&mut self, wait: std::time::Duration) -> bool {
+        let settled = self.state == ComposerEscapeState::SplitEscape
+            && self.escape_at.is_none_or(|at| at.elapsed() >= wait);
+        if settled {
+            self.state = ComposerEscapeState::Normal;
+        }
+        settled
+    }
+
     /// Feed one attached-client chunk to a composer holding `draft` characters. Returns the draft
     /// after it and whether an Enter outside a paste submitted it. A `whole` chunk ends no earlier
     /// than a key does, so an Esc that ends it is the Esc key.
@@ -219,13 +239,11 @@ impl ComposerParser {
         if self.state == State::SplitEscape {
             match data.first() {
                 None => return (draft, false),
-                Some(b'[' | b'O' | b']' | b'P' | b'X' | b'^' | b'_') => {
-                    self.state = State::Escape;
-                    if draft == 0 {
-                        draft = self.before;
-                    }
+                Some(b'[' | b'O' | b']' | b'P' | b'X' | b'^' | b'_') => self.state = State::Escape,
+                Some(_) => {
+                    draft = 0;
+                    self.state = State::Normal;
                 }
-                Some(_) => self.state = State::Normal,
             }
         }
 
@@ -380,11 +398,11 @@ impl ComposerParser {
                 draft = 0;
                 self.state = State::Normal;
             }
-            // A chunk-final Esc is the Esc key until the next chunk shows it began a split sequence.
+            // A chunk-final Esc may begin a sequence split across chunks, so the draft stays
+            // protected until the next chunk or the wait shows it was the Esc key.
             State::Escape => {
-                self.before = draft;
-                draft = 0;
                 self.state = State::SplitEscape;
+                self.escape_at = Some(std::time::Instant::now());
             }
             // An unterminated string is not a reply we can vouch for yet: protect
             // the composer until it ends, as before cas-71762.
@@ -539,6 +557,8 @@ pub struct Pane {
     /// embedded CR/LF inside a paste mark turn-in-flight. StructuredPaste does not
     /// advance it.
     composer: std::sync::Mutex<ComposerParser>,
+    /// How long a keystream Esc waits before it is the Esc key: [`LONE_ESC_WAIT`].
+    escape_wait: std::time::Duration,
     /// Whether an attached operator has unsubmitted input in this pane's
     /// composer (cas-1a4d).
     ///
@@ -609,6 +629,7 @@ impl Pane {
             partial_esc: Vec::new(),
             partial_osc8: Vec::new(),
             harness,
+            escape_wait: LONE_ESC_WAIT,
             composer: std::sync::Mutex::new(ComposerParser::default()),
             composer_dirty: std::sync::atomic::AtomicBool::new(false),
             panel_hold: std::sync::atomic::AtomicBool::new(false),
@@ -1920,7 +1941,10 @@ impl Pane {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let marks_submit = match kind {
             UserInputKind::KeyStream => self.observe_key_stream_composer_input(data, false),
+            UserInputKind::Key => self.observe_key_stream_composer_input(data, true),
             UserInputKind::StructuredPaste => {
+                // A paste after a waiting Esc shows that Esc was the Esc key.
+                self.settle_escape(std::time::Duration::ZERO);
                 let pasted = data
                     .strip_prefix(crate::input_stream::PASTE_START)
                     .and_then(|rest| rest.strip_suffix(crate::input_stream::PASTE_END))
@@ -1940,6 +1964,7 @@ impl Pane {
     /// Whether an attached operator currently has an unsubmitted draft, or a
     /// panel walk holds the pane: either way nothing else may be typed into it.
     pub fn is_composer_dirty(&self) -> bool {
+        self.settle_escape(self.escape_wait);
         self.has_draft() || self.panel_hold.load(std::sync::atomic::Ordering::Acquire)
     }
 
@@ -1998,6 +2023,17 @@ impl Pane {
         self.draft_chars.store(0, std::sync::atomic::Ordering::Release);
     }
 
+    /// End a keystream Esc that has waited `wait` as the Esc key, which empties the composer.
+    fn settle_escape(&self, wait: std::time::Duration) {
+        let mut parser = match self.composer.lock() {
+            Ok(parser) => parser,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if parser.settle_escape(wait) {
+            self.clear_composer_dirty();
+        }
+    }
+
     /// An inject, a turn cancel or an interrupt empties the composer and ends
     /// any sequence or paste the keystream left open, so the next key typed counts.
     fn reset_composer(&self) {
@@ -2017,6 +2053,9 @@ impl Pane {
             Ok(parser) => parser,
             Err(poisoned) => poisoned.into_inner(),
         };
+        if parser.settle_escape(self.escape_wait) {
+            self.clear_composer_dirty();
+        }
         let draft = if self.has_draft() {
             self.draft_chars.load(std::sync::atomic::Ordering::Acquire)
         } else {

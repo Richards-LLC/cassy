@@ -646,7 +646,8 @@ mod cases {
                 .deliver_user_input(b"\x1b", UserInputKind::KeyStream)
                 .await;
         });
-        assert!(!pane.is_composer_dirty(), "standalone Esc still clears");
+        std::thread::sleep(crate::LONE_ESC_WAIT);
+        assert!(!pane.is_composer_dirty(), "standalone Esc still clears once it has waited");
 
         // cas-1837: agy turns on the kitty keyboard protocol and modifyOtherKeys,
         // so a terminal attached over the GUI or WebSocket sends its clear keys

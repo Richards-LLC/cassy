@@ -65,7 +65,8 @@ pub async fn refused_reexec_preflight_leaves_live_session_untouched() {
 // app-test #[tokio::test(flavor = "current_thread")]
 pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     use crate::factory::app::render_and_ops::epic_workers::{
-        CrashCleanupOutcome, WorkerCleanupJob, WORKER_CLEANUP_WARN_AFTER, crash_cleanup_io,
+        CrashCleanupOutcome, WorkerCleanupJob, WORKER_CLEANUP_DEADLINE, WORKER_CLEANUP_WARN_AFTER,
+        crash_cleanup_io,
     };
     use super::super::PendingSpawn;
     use super::relay_jobs::{PendingCrashCleanup, RelayOutput};
@@ -193,6 +194,81 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     daemon.app.mark_worker_crashed_in_memory("leaked-worker");
     daemon.app.prepare_handoff().await.unwrap();
     assert!(!daemon.app.crash_cleanup_pending("leaked-worker"));
+
+    // cas-c7bf: four cleanups wedged for 13 h refused every reexec. Past its
+    // deadline a job is marked failed, releases its name and is reported, not
+    // listed as a blocker. While its thread still runs, a recycle of that name
+    // fails at once instead of queueing behind it forever.
+    let (_release_wedged, wedged) = std::sync::mpsc::channel::<()>();
+    let job = WorkerCleanupJob::new("wedged-worker".into(), std::thread::spawn(move || {
+        let _ = wedged.recv();
+        CrashCleanupOutcome { worktree: None }
+    }));
+    let wedged_occurrence = job.occurrence.clone();
+    daemon.app.register_worker_cleanup(job);
+    daemon.pending_spawns.push_back(PendingSpawn::Recycle {
+        request_id: 4545, name: "wedged-worker".into(), spec: None,
+        dead_worker_recovery: false, stopped: true, hold_until: None,
+    });
+    daemon.process_pending_spawns().await;
+    assert_eq!(daemon.pending_spawns.len(), 1, "before its deadline the recycle waits");
+    assert_eq!(daemon.app.expire_worker_cleanups_at(Instant::now() + WORKER_CLEANUP_DEADLINE).len(), 1);
+    assert!(!daemon.app.crash_cleanup_pending("wedged-worker"));
+    daemon.process_pending_spawns().await;
+    assert!(daemon.pending_spawns.is_empty());
+    // Its thread still runs, so a same-name spawn starts no provisioner.
+    daemon.pending_spawns.push_back(PendingSpawn::Named {
+        request_id: None, name: "wedged-worker".into(), isolate: false, spec: None, task_id: None,
+    });
+    daemon.app.spawning_count += 1;
+    daemon.process_pending_spawns().await;
+    assert!(daemon.spawn_task.is_none() && daemon.pending_spawns.is_empty());
+    daemon.pending_spawns.push_back(PendingSpawn::Named {
+        request_id: Some(4444), name: "queued-worker".into(), isolate: true,
+        spec: None, task_id: None,
+    });
+    let error = daemon.reexec(&candidate, "next", None, "wedged").await.unwrap_err().to_string();
+    let (blocking, cleared) = error.split_once("Marked failed:").expect(&error);
+    assert!(blocking.contains("4444") && !blocking.contains(&wedged_occurrence), "{error}");
+    assert!(cleared.contains(&wedged_occurrence), "{error}");
+    daemon.pending_spawns.clear();
+    let cleared = daemon.app.ensure_reexec_jobs_idle(Vec::new(), []).unwrap();
+    assert!(cleared.len() == 1 && cleared[0].contains(&wedged_occurrence), "{cleared:?}");
+    daemon.app.prepare_handoff().await.unwrap();
+}
+
+// app-test #[tokio::test(flavor = "current_thread")]
+pub async fn reexec_refuses_while_spawn_ingress_holds_a_dequeued_batch_cas_c7bf() {
+    use super::queue_control_jobs::SpawnPollRequest;
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
+    let mut daemon = daemon(&root);
+    let candidate = root.join("candidate");
+    std::fs::write(&candidate, "#!/bin/sh\nprintf '%s\n' '{\"supported_schemas\":[1]}'\n").unwrap();
+    std::fs::set_permissions(&candidate, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let id = crate::store::open_spawn_queue_store(&root).unwrap()
+        .enqueue_spawn(1, &[], false, None, Some("provision-test"), None).unwrap();
+    // The poll marks the row processed; control has not taken the batch yet.
+    let mut ingress = std::mem::take(&mut daemon.queue_jobs.spawn_ingress);
+    ingress.advance(&mut daemon.queue_jobs, || SpawnPollRequest {
+        cas_dir: root.clone(), session: "provision-test".into(), supervisor: "lead".into(),
+        scan_stalls: false, reported: Default::default(),
+    }, std::time::Instant::now());
+    daemon.queue_jobs.spawn_ingress = ingress;
+    let error = daemon.reexec(&candidate, "next", None, "held").await.unwrap_err().to_string();
+    assert_eq!(error, format!("Spawn batch in flight (spawn requests {id}); retry reexec"));
+
+    // Once control has the batch and has run it, reexec passes the guard and
+    // reaches the rollback pin, blocked here so the test image is never replaced.
+    daemon.enqueue_spawn_requests().unwrap();
+    assert_eq!(daemon.pending_spawns.len(), 1);
+    daemon.pending_spawns.clear();
+    let versions = env.home().join(".local/lib/cassy/hub/versions");
+    std::fs::create_dir_all(versions.parent().unwrap()).unwrap();
+    std::fs::write(&versions, "").unwrap();
+    let error = daemon.reexec(&candidate, "next", None, "delivered").await.unwrap_err();
+    let io = error.downcast_ref::<std::io::Error>().unwrap_or_else(|| panic!("{error:#}"));
+    assert_eq!(io.kind(), std::io::ErrorKind::AlreadyExists, "{error:#}");
 }
 
 const EXEC_TEST: &str = "ui::factory::daemon::runtime::reexec_tests::reexec_adopts_two_panes_and_rolls_back_failed_candidate";

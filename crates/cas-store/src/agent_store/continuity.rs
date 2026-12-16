@@ -42,6 +42,10 @@ pub struct SessionEnd {
     /// terminal input), processed or not, newest occurrence first (cas-1dbd).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directions: Vec<Value>,
+    /// cas-131a: the directions that ask for something, oldest first, each
+    /// with its time, whether the supervisor answered it and the next step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operator_asks: Vec<Value>,
 }
 
 impl SessionEnd {
@@ -202,6 +206,7 @@ fn snapshot(
         workers: Vec::new(),
         pending: Vec::new(),
         directions: Vec::new(),
+        operator_asks: Vec::new(),
     };
     if role == "supervisor" {
         handoff.workers = rows(
@@ -324,8 +329,63 @@ fn snapshot(
             "SELECT id,source,prompt,created_at FROM prompt_queue WHERE factory_session IS ?2 AND ((source LIKE 'commander:%' AND operator_verified=1 AND (target=?1 OR (target='supervisor' AND ?2 IS NOT NULL))) OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL)) ORDER BY julianday(created_at) DESC, id DESC",
             &[&name, &session],
         )?;
+        handoff.operator_asks = operator_asks(conn, &handoff.directions, &session)?;
     }
     Ok(Some((handoff, role, machine)))
+}
+
+/// cas-131a: an ask lost among 64 id-only directions across a restart. Every
+/// direction of this session but a bare acknowledgement (ok, thanks, go) is an
+/// ask, keyed by its whole whitespace-collapsed text, so two asks sharing a
+/// first line stay two; the operator repeating an ask keeps one row, at its
+/// newest time. A threaded Commander reply is classified by the text fleet.rs
+/// stores in `reply_text`, not its `[CAS reply: …]` envelope. An answer is a
+/// supervisor reply in this session, explicit or mirrored, whose `reply_to`
+/// names the ask and whose kind is answer or status; a schema-1 reply has no
+/// kind and decodes as an answer.
+fn operator_asks(conn: &Connection, directions: &[Value], session: &Option<String>) -> Result<Vec<Value>> {
+    const ACKS: &[&str] = &["ok", "okay", "k", "yes", "yep", "yeah", "sure", "thanks", "thank you", "thx", "ty",
+        "got it", "sounds good", "cool", "go", "go ahead", "no", "nope", "👍", "🙏", "✅", "👌"];
+    let answers = rows(
+        conn,
+        "prompt_queue",
+        "SELECT CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.reply_to') END AS ask, MIN(created_at) AS answered_at FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor' AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.kind') END, 'answer') IN ('answer','status') GROUP BY 1",
+        &[session],
+    )?;
+    let replies = rows(
+        conn,
+        "prompt_queue",
+        "SELECT id, json_extract(attribution_json,'$.reply_text') AS text FROM prompt_queue WHERE factory_session IS ?1 AND source LIKE 'commander:%' AND CASE WHEN json_valid(attribution_json) THEN json_type(attribution_json,'$.reply_text') END = 'text'",
+        &[session],
+    )?;
+    let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut asks: Vec<Value> = Vec::new();
+    let candidates = directions.iter().rev().filter_map(|direction| {
+        let reply = replies.iter().find(|row| row["id"] == direction["id"]).and_then(|row| row["text"].as_str());
+        let text = collapse(reply.or(direction["prompt"].as_str()).unwrap_or_default());
+        let key = text.to_lowercase();
+        if key.is_empty() || ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
+            return None;
+        }
+        let mut ask: String = text.chars().take(140).collect();
+        if ask.len() < text.len() {
+            ask.push('…');
+        }
+        Some(serde_json::json!({"id": direction["id"], "key": key, "ask": ask, "at": direction["created_at"]}))
+    });
+    for mut ask in candidates {
+        asks.retain(|other| other["key"] != ask["key"]);
+        let answered_at = answers.iter().find(|row| row["ask"] == ask["id"]).map(|row| row["answered_at"].clone());
+        let (status, next_step) = match answered_at {
+            Some(_) => ("answered", "confirm it is done; finish it if not"),
+            None => ("unanswered", "answer it or do it now"),
+        };
+        ask["status"] = status.into();
+        ask["answered_at"] = answered_at.unwrap_or(Value::Null);
+        ask["next_step"] = next_step.into();
+        asks.push(ask);
+    }
+    Ok(asks)
 }
 
 pub(super) fn end_reason(conn: &Connection, id: &str) -> Result<String> {

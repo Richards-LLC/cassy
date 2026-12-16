@@ -112,7 +112,7 @@ fn codex_worker_apply_patch_into_the_main_checkout_is_refused_cas_49c0() {
 }
 
 /// cas-b538: a Codex worker's cargo check through the real native hook is
-/// refused (H-03), never rewritten into a local run; branch CI builds the tip.
+/// refused (H-03), never rewritten; the refusal names the capped runner.
 #[test]
 fn native_codex_worker_cargo_check_is_refused() {
     let project = TempDir::new().unwrap();

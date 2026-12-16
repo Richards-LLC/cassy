@@ -1068,6 +1068,11 @@ async fn replay_premerge_rejection(transactional: bool) {
     let mut cases = vec![
         ("cas-2f46", vec![simplicity.clone()], true),
         ("cas-d740", vec![data_loss], true),
+        // cas-9402 replays cas-a79e (Dec 16): the daemon verifier rejected a held
+        // merge and nothing moved, yet the owner heard "delivery or target moved".
+        ("cas-a79e", vec![simplicity.clone()], true),
+        // cas-25ad (Dec 16): main really moved after a rejecting review.
+        ("cas-25ad", vec![simplicity.clone()], true),
         ("dead_owner", vec![simplicity.clone()], true),
         ("stale_owner", vec![simplicity.clone()], true),
         ("empty", vec![], false),
@@ -1145,12 +1150,24 @@ async fn replay_premerge_rejection(transactional: bool) {
         verdict.issuer_agent_id = Some(owner.id.clone());
         verdict.dispatch_id = Some(dispatch.id.clone());
         verdict.issues = issues.clone();
-        core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::VerificationAddRequest {
-            task_id: task.id.clone(), status: "rejected".into(), summary: "Review findings".into(),
-            confidence: Some(1.0), issues: Some(serde_json::to_string(&issues).unwrap()),
-            files_reviewed: Some("work.txt".into()), duration_ms: None,
-            verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
-        })).await.unwrap();
+        if name == "cas-a79e" {
+            let answer = serde_json::json!({"status": "rejected", "summary": "Review findings",
+                "issues": serde_json::to_string(&issues).unwrap()}).to_string();
+            let output = root.join("verification-runs").join(&dispatch.id);
+            std::fs::create_dir_all(&output).unwrap();
+            automatic::launch_with_runner(&core, &task, &dispatch, output.join("verdict.json"), move |_, _, _| {
+                let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
+                run.stdout = answer.clone().into_bytes();
+                Ok((automatic::HarnessRun::Exited(run), None))
+            }).unwrap().unwrap().join().unwrap();
+        } else {
+            core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::VerificationAddRequest {
+                task_id: task.id.clone(), status: "rejected".into(), summary: "Review findings".into(),
+                confidence: Some(1.0), issues: Some(serde_json::to_string(&issues).unwrap()),
+                files_reviewed: Some("work.txt".into()), duration_ms: None,
+                verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
+            })).await.unwrap();
+        }
         for _ in 0..2 {
             assert!(crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_none());
             core.continue_premerge_after_verdict(&dispatch, verdict.status).await.unwrap();
@@ -1188,13 +1205,28 @@ async fn replay_premerge_rejection(transactional: bool) {
             // cas-e4d3: the finished verifier reports the review it retired. Dec 16
             // on soundwave, a rejection's automatic repair read as "the delivery or
             // target moved"; it reads as the rejection, with no merge to retry.
+            let main_moved = (name == "cas-25ad").then(|| {
+                run(repo, &["checkout", "-q", "main"]);
+                let moved = commit_file(repo, "sibling.txt", "unrelated\n", "main moves");
+                run(repo, &["checkout", "-q", "--detach", &source]);
+                moved
+            });
             automatic::notify_retired(&core, &dispatch);
             let outcomes: Vec<String> = crate::store::open_supervisor_queue_store(&root).unwrap().poll(&owner.id, 20).unwrap()
                 .iter().map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap())
                 .filter(|notice| notice["kind"] == "merge_outcome")
                 .map(|notice| notice["detail"].as_str().unwrap_or_default().to_string()).collect();
+            // cas-9402: the notice carries the verdict and its blocking finding, and
+            // names a move only when one happened.
+            let moved = main_moved.as_ref().map(|moved| {
+                run(repo, &["update-ref", "refs/heads/main", &base]);
+                format!("Since the review, main moved from {} to {}.", &base[..12], &moved[..12])
+            });
             assert!(matches!(&outcomes[..], [detail] if detail.contains("rejected the delivery")
-                && detail.contains("one automatic repair") && !detail.contains("moved")), "{name}: {outcomes:?}");
+                && detail.contains("one automatic repair") && !detail.contains("Request it again")
+                && detail.contains("Blocking findings: ") && issues.iter().all(|issue| detail.contains(&issue.problem))
+                && moved.as_ref().map_or(!detail.contains("moved"), |moved| detail.contains(moved.as_str()))),
+                "{name}: {outcomes:?}");
             // Restart reads the portable receipt. A re-park of identical
             // source must not mint another review, even after invalidation.
             current.status = task.status;
@@ -1257,6 +1289,8 @@ async fn replay_premerge_rejection(transactional: bool) {
             // cas-1dbd: the hold names the shared failure and the next action, not only a count.
             assert!(hold.detail.contains("Common failure: blocking findings recur in scripts/ci-queue-flakes.py (2 of 2: unnecessary_complexity)."), "{}", hold.detail);
             assert!(hold.detail.contains("fix every finding in one repair"), "{}", hold.detail);
+            // cas-131a: the supervisor re-derives the design before directing the repair.
+            assert!(hold.detail.contains("Before writing repair directions, re-derive the design from the source yourself"), "{}", hold.detail);
             assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
             let after = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(200).unwrap();
             assert_eq!(after.iter().filter(|p| p.target == owner_name).count(), worker_prompts.len());

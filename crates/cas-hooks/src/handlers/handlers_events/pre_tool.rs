@@ -814,8 +814,10 @@ fn handle_pre_tool_use_checked(
     // A mutating `cargo fmt` selects Cargo targets rather than source paths,
     // and direct rustfmt follows child modules unless skip_children is set.
     // In a workspace that is not fmt-clean, either shape spills unrelated
-    // changes. Workers use scoped format commands and run no cargo build or
-    // test at all: branch CI builds and tests their pushed tip (cas-b538).
+    // changes. Workers use scoped format commands, and compile and test Rust
+    // only through the capped `cas factory worker-check` runner, which holds
+    // the builder cap and host-pressure admission; raw cargo is refused
+    // (cas-b538, cas-23114).
     // Hoist this before the cas_root early return and factory Bash auto-allow so
     // an unscoped run always gets the loud, actionable refusal.
     // ========================================================================
@@ -837,7 +839,8 @@ fn handle_pre_tool_use_checked(
         {
             return Ok(denial);
         }
-        // gate[H-03 pre-tool]: NO WORKER RUST BUILDS
+        // gate[H-03 pre-tool]: NO RAW WORKER CARGO
+        // The capped runner is a `cas` invocation, so it never matches here.
         if let Some(what) = command.and_then(|command| worker_command_rust_build(command, Path::new(&input.cwd))) {
             // A binary is not a worker build: the daemon builds one at an exact SHA.
             let candidate = if matches!(what.as_str(), "cargo build" | "cargo b" | "cargo install" | "cargo run" | "cargo r") {
@@ -850,7 +853,7 @@ fn handle_pre_tool_use_checked(
             return Ok(HookOutput::with_pre_tool_permission(
                 "deny",
                 &crate::gates::tag("H-03", format!(
-                    "🚫 NO WORKER RUST BUILDS: `{what}`.{candidate} {rule} (cas-4cbb)",
+                    "🚫 NO RAW WORKER CARGO: `{what}`.{candidate} {rule} (cas-4cbb)",
                     rule = cas_types::tool_contract::WORKER_TEST_RULE,
                 )),
             ));

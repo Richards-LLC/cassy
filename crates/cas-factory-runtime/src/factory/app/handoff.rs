@@ -48,13 +48,16 @@ pub fn reexec_job_blocker(
 }
 
 impl FactoryApp {
+    /// Returns the cleanup jobs marked failed past their deadline (cas-c7bf):
+    /// they no longer block, and the reexec reports them as cleared.
     pub fn ensure_reexec_jobs_idle<'a>(
         &mut self,
         mut blockers: Vec<String>,
         crash_occurrences: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<String>> {
         self.apply_finished_worker_cleanups();
         let now = Instant::now();
+        let cleared = self.expire_worker_cleanups_at(now);
         blockers.extend(self.pending_workers.iter().map(|worker| {
             reexec_job_blocker(
                 "provisioning",
@@ -64,7 +67,7 @@ impl FactoryApp {
                 now,
             )
         }));
-        let ordinary = self.worktree_cleanup_jobs.iter().map(|job| {
+        let ordinary = self.worktree_cleanup_jobs.iter().filter(|job| !job.expired).map(|job| {
             ("worktree_cleanup", job.worker.as_str(), job.occurrence.as_str(), Some(job.started))
         });
         let crashes = crash_occurrences.into_iter().map(|(worker, occurrence)| {
@@ -95,11 +98,13 @@ impl FactoryApp {
         blockers.sort();
         anyhow::ensure!(
             blockers.is_empty(),
-            "Reexec blocked by active jobs: {}. Retry after these jobs settle. If an occurrence stays stuck, \
-             fully restart this factory once workers are idle; cleanup reservations remain held until completion or shutdown.",
+            "Reexec blocked by active jobs: {}. Retry after these jobs settle. A worktree cleanup unfinished after \
+             {} minutes is marked failed and stops blocking; its next daemon start retries it.{}",
             blockers.join("; "),
+            crate::factory::app::render_and_ops::epic_workers::WORKER_CLEANUP_DEADLINE.as_secs() / 60,
+            if cleared.is_empty() { String::new() } else { format!(" Marked failed: {}.", cleared.join("; ")) },
         );
-        Ok(())
+        Ok(cleared)
     }
 
     pub async fn prepare_handoff(&mut self) -> anyhow::Result<AppHandoff> {

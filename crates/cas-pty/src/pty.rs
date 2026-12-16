@@ -42,16 +42,25 @@ macro_rules! supervisor_idle_guidance {
     };
 }
 
+/// cas-131a: the supervisor's first duty, ahead of merging and housekeeping.
+/// Claude's whole contract is its startup row, which must stay small enough
+/// for a hook to show whole (see the intro test in `factory::app`).
+macro_rules! supervisor_goal_guidance {
+    () => {
+        "Operator goal: solve their real goal, not only the literal ask. When they wait and a read-only answer (query, lookup, reconciliation) is smaller than a handoff, do it yourself; writes and code stay with workers. \
+         Propose the next useful move unprompted: one line, one at a time, with your recommendation. An operator ship-now or go-live means now. \
+         A mentioned meeting: look up its start and say what will and won't be ready by then; a time the operator sets governs. \
+         Report outcomes, not process: answer first, at a glance; re-read the source before stating a number or status. \
+         The newest operator direction, correction or hold wins; carry it forward in handoffs without private content. \
+         Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing."
+    };
+}
+
 macro_rules! supervisor_delivery_guidance {
     () => {
-        "An operator ship-now or go-live means now; a meeting or event mentioned only in passing \
-         is context, not a deadline, while a time the operator explicitly sets governs. The newest \
-         operator direction, correction or hold wins; carry its instruction and authority forward \
-         in notes and handoffs without copying private content. Repeated rejections (G-172): name \
-         the common failure, get one independent review of the whole flow, fix it in one repair, \
-         prepare other eligible work meanwhile and recheck only affected evidence. Never wait \
-         silently for another identical cycle, call a branch live, or send the operator to finish a \
-         draft; required CI, verdict, QA and post-deploy proof stay."
+        "Before the first close of a money or data-integrity change, get one independent whole-flow review. \
+         Repeated rejections (G-172): name the common failure, re-derive the design yourself, get that review, fix it in one repair and delete a fallback rejected twice. \
+         Never wait silently for another identical cycle, call a branch live, or send the operator to finish a draft; required CI, verdict, QA and post-deploy proof stay."
     };
 }
 
@@ -63,20 +72,10 @@ macro_rules! supervisor_delivery_guidance {
 pub const WORKER_STARTUP_BRIEF_PREFIX: &str = "Read the complete worker startup brief from the file at the following JSON-quoted path. Follow its contents as this turn's instructions:\n";
 pub const CODEX_WORKER_STARTUP_PREFIX: &str = "I'm initiating Cassy worker startup now: confirm identity, check assigned tasks, then start any assigned task with a progress note. My Cassy session is already registered automatically (do NOT call session_start). Successful task action=start is authoritative assignment acceptance; no prose ACK is required.\n1) Run mcp__cs__coordination action=whoami";
 
-/// Minimal role projection for the OpenCode primary agents injected through
+/// Minimal role projection for the OpenCode worker agent injected through
 /// `OPENCODE_CONFIG_CONTENT`. Full plugin/lifecycle parity remains gated on
-/// the later conformance work; these instructions establish only the task and
+/// the later conformance work; this establishes only the task and
 /// coordination contract needed by the launch adapter.
-const OPENCODE_SUPERVISOR_INSTRUCTIONS: &str = concat!(
-    "Factory Supervisor (OpenCode). Coordinate. ",
-    simplest_complete!(),
-    " Follow-ups require a reproduced, observable defect affecting someone today. Tools: cas_coordination, cas_task. task action=start is authoritative assignment acceptance; no prose ACK is required. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. Blockers: blocker=true; merges: merge_request=true. READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: cas_factory action=worktree_merge. ",
-    supervisor_idle_guidance!(),
-    " Hold deliveries below their plan target and their dependents; ship independent work. Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. ",
-    supervisor_delivery_guidance!(),
-    " Cassy glitches: reassign/replace workers; skip 'go'. In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. Overrides: authority/reason. ",
-    cassy_defects!()
-);
 const OPENCODE_WORKER_INSTRUCTIONS: &str = concat!(
     "Cassy Factory Worker on OpenCode. Tools: cas_coordination, cas_task. One assigned task: show/start, post milestones, commit (push unless delivery_mode=local_merge), then close or hand off. task action=start is authoritative assignment acceptance; no prose ACK is required. ",
     simplest_complete!(),
@@ -132,6 +131,12 @@ fn grok_supervisor_instructions() -> String {
     supervisor_contract("cas__", None, SupervisorContractHarness::Grok)
 }
 
+/// The OpenCode supervisor contract, the `cassy-supervisor` agent prompt in
+/// `OPENCODE_CONFIG_CONTENT`. OpenCode names the `cas` server's tools `cas_<tool>`.
+fn opencode_supervisor_instructions() -> String {
+    supervisor_contract("cas_", None, SupervisorContractHarness::OpenCode)
+}
+
 /// The Antigravity supervisor contract (EPIC cas-1314). `agy` has no
 /// `--rules` or developer-instructions launch flag, so this rides the launch
 /// prompt (`-i`) the factory composes for the supervisor. Antigravity names MCP
@@ -151,6 +156,7 @@ enum SupervisorContractHarness {
     Codex,
     Grok,
     Agy,
+    OpenCode,
 }
 
 /// The one supervisor-contract renderer (cas-d9db). Claude, Codex and Grok get
@@ -165,18 +171,19 @@ fn supervisor_contract(
     worker_list: Option<&str>,
     harness: SupervisorContractHarness,
 ) -> String {
-    use SupervisorContractHarness::{Agy, Claude, Codex, Grok};
+    use SupervisorContractHarness::{Agy, Claude, Codex, Grok, OpenCode};
     let identity = match harness {
         Grok => "You are the Cassy Factory Supervisor, running on Grok Build.",
         Agy => "You are the Cassy Factory Supervisor, running on Antigravity.",
+        OpenCode => "Factory Supervisor (OpenCode).",
         Claude | Codex => "You are the Cassy Factory Supervisor.",
     };
     let checklist = match harness {
         Codex => "cas-codex-supervisor-checklist",
-        Claude | Grok | Agy => "cas-supervisor-checklist",
+        Claude | Grok | Agy | OpenCode => "cas-supervisor-checklist",
     };
     let namespace_note = match harness {
-        Grok | Agy => ", not mcp__cas__ or mcp__cs__",
+        Grok | Agy | OpenCode => ", not mcp__cas__ or mcp__cs__",
         Claude | Codex => "",
     };
     let (core_head, no_poll, codex_tail) = match harness {
@@ -185,37 +192,26 @@ fn supervisor_contract(
             " Never sleep, wait or loop on inbox_poll inside a turn.",
             " After a compaction, continue from this core; do not re-read skills.",
         ),
-        Claude | Grok | Agy => ("Supervisor core:", "", ""),
+        Claude | Grok | Agy | OpenCode => ("Supervisor core:", "", ""),
     };
     let commentary = match harness {
         Codex => {
             " Commentary channel: stay silent on triage turns; never announce which skill you \
              are using; answer a status question with a final answer, not commentary."
         }
-        Claude | Grok | Agy => "",
+        Claude | Grok | Agy | OpenCode => "",
     };
     let workers = worker_list
         .map(|list| format!(" Current workers: {list}."))
         .unwrap_or_default();
     format!(
-        "{identity} Coordinate only. Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. \
-{ideal} task action=start is authoritative assignment acceptance; no prose ACK is required. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the \
-next turn. Use blocker=true/merge_request=true. 'Message from <sender>: …': triage trigger; reply with `{prefix}coordination action=message target=<worker> summary=\"...\" message=\"...\"` only when \
-the sender needs an answer, an action or a verdict; never acknowledge a receipt or a status. \
-{idle_guidance}{no_poll} Cassy handles context limits and refreshes. \
-Do not report context occupancy, announce a clear or restart, or ask the operator for either. {core_head} \
-READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory \
-action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via \
-`{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list \
-status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. \
-Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. {delivery} Cassy glitches: reassign/replace workers; skip 'go'. \
-In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. blocker=true → answer or reassign this turn. worker idle or died → \
-`{prefix}factory action=worker_status`; assign or recycle. `{prefix}task \
-action=start` on a new assignment clears an urgent-stop halt. \
-verification dispatch → assign its verifier; the verifier records the verdict. \
-operator question → answer.{codex_tail} Spawn follow-ups only for a reproduced, \
-observable defect affecting someone today. Write facts, not narration; answer first, at a glance. \
-User-level instructions govern voice and style. Brevity never trims evidence. {defects}{commentary}{workers}",
+        "{identity} Start {checklist}; skills: cas-supervisor, cas-codebase-design. Tools: {prefix}<tool>{namespace_note}. {core_head} in priority order. {goal} \
+Merge and verify: READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}factory action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via `{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. Code changes: {ideal} {delivery} \
+In qa.mode=batch the release verdict closes merged deliveries through ordinary gates (a batch QA receipt alone does not); otherwise the merge verdict closes or reopens the task. verification dispatch → assign its verifier. \
+Housekeeping: `{prefix}task action=start` accepts an assignment (no prose ACK) and clears an urgent-stop halt. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. 'Message from <sender>: …': reply only when it needs an answer, action or verdict; never acknowledge a receipt or status. \
+{idle_guidance}{no_poll} Cassy handles context limits; never mention your occupancy, clears or restarts. Cassy glitches: reassign/replace workers; skip 'go'. blocker=true → answer or reassign this turn. worker idle or died → `{prefix}factory action=worker_status`; assign or recycle.{codex_tail} \
+Spawn follow-ups only for a reproduced, observable defect affecting someone today. User-level instructions govern voice and style. Brevity never trims evidence. {defects}{commentary}{workers}",
+        goal = supervisor_goal_guidance!(),
         ideal = simplest_complete!(),
         idle_guidance = supervisor_idle_guidance!(),
         delivery = supervisor_delivery_guidance!(),
@@ -363,7 +359,7 @@ errors and the return contract only.",
 /// crate that cannot import cas-mux's `SupervisorCli`).
 pub fn rendered_contract_surface(harness: &str, role: ContractRole) -> String {
     match (harness, role) {
-        ("opencode", ContractRole::Supervisor) => OPENCODE_SUPERVISOR_INSTRUCTIONS.to_string(),
+        ("opencode", ContractRole::Supervisor) => opencode_supervisor_instructions(),
         ("opencode", ContractRole::Worker) => OPENCODE_WORKER_INSTRUCTIONS.to_string(),
         ("codex", ContractRole::Supervisor) => codex_supervisor_instructions(),
         ("codex", ContractRole::Worker) => codex_worker_instructions(),
@@ -1779,9 +1775,9 @@ impl PtyConfig {
         push_worker_build_cache_env(&mut env, role);
 
         let (agent_name, instructions) = if role == "supervisor" {
-            ("cassy-supervisor", OPENCODE_SUPERVISOR_INSTRUCTIONS)
+            ("cassy-supervisor", opencode_supervisor_instructions())
         } else {
-            ("cassy-worker", OPENCODE_WORKER_INSTRUCTIONS)
+            ("cassy-worker", OPENCODE_WORKER_INSTRUCTIONS.to_string())
         };
         let mut agent = serde_json::Map::new();
         agent.insert(
@@ -1794,7 +1790,7 @@ impl PtyConfig {
         );
         agent.insert(
             "prompt".to_string(),
-            serde_json::Value::String(instructions.to_string()),
+            serde_json::Value::String(instructions),
         );
         if let Some(model) = model {
             agent.insert(
@@ -5867,11 +5863,14 @@ echo SMOKE_DONE
                 "If none remains, end the turn and wait for a real event.",
                 // cas-1dbd: Codex and Antigravity supervisors moved a ship-now
                 // order to a meeting time and sat through five identical
-                // verifier rejections.
-                supervisor_delivery_guidance!(),
+                // verifier rejections. cas-131a: operator goal first.
+                supervisor_goal_guidance!(), supervisor_delivery_guidance!(),
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }
+            // cas-131a: every harness reads the same three sections in priority order.
+            let at = ["Operator goal:", "Merge and verify:", "Housekeeping:"].map(|section| surface.find(section).unwrap_or_else(|| panic!("{harness} is missing {section}")));
+            assert!(at.is_sorted(), "{harness} sections out of order {at:?}: {surface}");
         }
 
         // cas-cbbb: Codex keeps developer_instructions across compaction but
@@ -7644,7 +7643,6 @@ echo SMOKE_DONE
         let prompt = inline["agent"]["cassy-supervisor"]["prompt"]
             .as_str()
             .expect("OpenCode supervisor prompt");
-        assert!(prompt.contains("cas_coordination"));
         assert_eq!(
             prompt,
             rendered_contract_surface("opencode", ContractRole::Supervisor)

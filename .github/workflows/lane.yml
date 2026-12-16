@@ -44,3 +44,5 @@ jobs:
       pull-requests: read
       statuses: write
     uses: ./.github/workflows/ci.yml
+    secrets:
+      CI_RUNNER_READ_TOKEN: ${{ secrets.CI_RUNNER_READ_TOKEN }}

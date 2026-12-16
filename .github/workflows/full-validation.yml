@@ -17,6 +17,8 @@ jobs:
     # forces the full set. The weekly ci.yml schedule runs the full suite.
     with:
       full-set: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets:
+      CI_RUNNER_READ_TOKEN: ${{ secrets.CI_RUNNER_READ_TOKEN }}
     # actions: write is the ceiling for ci.yml's fail-fast jobs (cas-e722),
     # which cancel a queue run after its first red lane.
     permissions:

@@ -236,7 +236,10 @@ pub fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
             .iter()
             .find(|task| matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked))
         {
-            reconcile_context(root, &worker, task, path.as_deref())?;
+            // cas-f030: one worker's failure never stops the pass for the others.
+            if let Err(error) = reconcile_context(root, &worker, task, path.as_deref()) {
+                tracing::warn!(%error, worker = %worker.name, task = %task.id, "context checkpoint skipped this pass");
+            }
         }
     }
     Ok(())
@@ -265,20 +268,37 @@ pub fn reconcile_context(
     let config = crate::config::Config::load(root)?;
     let percent = config.factory().worker_context_checkpoint_percent();
     let window = usage.model_context_window.filter(|window| *window > 0);
-    let threshold = match checkpoint_decision(root, worker, Some(&task.id), &usage, percent) {
-        CheckpointDecision::Checkpoint { threshold } => Some(threshold),
-        CheckpointDecision::Hold { .. } => None,
-    };
+    let limit = checkpoint_limit(percent, window);
+    let record_path = checkpoint_record_path(root, session, &task.id);
     // A requested checkpoint runs to its handoff and restart whatever a later
     // window report does to the limit.
-    if threshold.is_none() && !worker.metadata.contains_key(CHECKPOINT_REQUEST) {
+    if matches!(
+        checkpoint_decision(root, worker, Some(&task.id), &usage, percent),
+        CheckpointDecision::Hold { .. }
+    ) && !worker.metadata.contains_key(CHECKPOINT_REQUEST)
+    {
         return Ok(());
     }
+    // cas-f030: the record is decided and written only under this lock.
     let _lock = crate::worker_task_queue::worker_lock(root, worker, "lifecycle")
         .map_err(|e| crate::error::CasError::Other(e.to_string()))?;
     if lifecycle_pending(root, worker)? {
         return Ok(());
     }
+    let threshold = match checkpoint_decision(root, worker, Some(&task.id), &usage, percent) {
+        CheckpointDecision::Checkpoint { threshold } => Some(threshold),
+        CheckpointDecision::Hold { .. } => None,
+        CheckpointDecision::Unarmed => {
+            // The restart's first measurement is the context it restarted
+            // with; it is asked again only after growing past it.
+            let threshold = rearm_threshold(limit, input_tokens);
+            write_checkpoint_record(
+                &record_path,
+                &CheckpointRecord { agent: worker.id.clone(), threshold },
+            )?;
+            None
+        }
+    };
     let artifacts =
         crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
     let handoffs = crate::config::factory_task_artifact_dirs(root, &artifacts, &task.id)
@@ -348,8 +368,8 @@ pub fn reconcile_context(
     // the urgent row. Unrecorded, the next agent on the task would be asked
     // again at once, so nothing is asked.
     write_checkpoint_record(
-        &checkpoint_record_path(root, session, &task.id),
-        &CheckpointRecord { nudged_agent: worker.id.clone(), ..CheckpointRecord::default() },
+        &record_path,
+        &CheckpointRecord { agent: worker.id.clone(), threshold },
     )?;
     current
         .metadata
@@ -387,6 +407,9 @@ pub enum CheckpointDecision {
     Checkpoint { threshold: u64 },
     /// Below the threshold; checkpoint once input reaches `until`.
     Hold { until: u64 },
+    /// A restart the daemon has not measured yet: hold until it records the
+    /// restart's threshold.
+    Unarmed,
 }
 
 /// The checkpoint decision for `worker` on `task_id` (its bound or active task
@@ -400,27 +423,16 @@ pub fn checkpoint_decision(
 ) -> CheckpointDecision {
     let limit = checkpoint_limit(percent, usage.model_context_window);
     let task = task_id.map(str::to_owned).or_else(|| active_task(root, worker));
-    let record_path = worker
+    let record = worker
         .factory_session
         .as_deref()
         .zip(task.as_deref())
-        .map(|(session, task)| checkpoint_record_path(root, session, task));
-    let record = record_path.as_deref().and_then(read_checkpoint_record);
-    let threshold = match (record_path, record) {
-        // Another agent took the checkpoint on this task: this one is its
-        // restart, and its first measurement is the context it restarted with.
-        (Some(path), Some(mut record)) if record.nudged_agent != worker.id => {
-            if record.baseline_agent.as_deref() != Some(worker.id.as_str()) {
-                record.baseline_agent = Some(worker.id.clone());
-                record.baseline = usage.input_tokens;
-                // Unsaved, the next measurement records it again: later, so higher.
-                if let Err(error) = write_checkpoint_record(&path, &record) {
-                    tracing::warn!(%error, worker = %worker.name, "cannot record the restart's context baseline");
-                }
-            }
-            rearm_threshold(limit, record.baseline)
-        }
-        _ => limit,
+        .map(|(session, task)| read_checkpoint_record(&checkpoint_record_path(root, session, task)));
+    let threshold = match record {
+        None | Some(Ok(None)) => limit,
+        Some(Ok(Some(record))) if record.agent == worker.id => record.threshold.max(limit),
+        // Another agent's record on the task, or one that cannot be read.
+        Some(_) => return CheckpointDecision::Unarmed,
     };
     if usage.input_tokens >= threshold {
         CheckpointDecision::Checkpoint { threshold }
@@ -458,15 +470,12 @@ fn rearm_threshold(limit: u64, baseline: u64) -> u64 {
     limit.max(baseline.saturating_add(limit.saturating_mul(REARM_MARGIN_PERCENT) / 100))
 }
 
-/// The agent Cassy last asked to checkpoint a task, and the context the next
-/// agent on that task started with.
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+/// The task's effective checkpoint threshold and the agent it belongs to.
+/// Only the daemon writes it, under the worker's lifecycle lock.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct CheckpointRecord {
-    nudged_agent: String,
-    #[serde(default)]
-    baseline_agent: Option<String>,
-    #[serde(default)]
-    baseline: u64,
+    agent: String,
+    threshold: u64,
 }
 
 fn checkpoint_record_path(root: &Path, session: &str, task: &str) -> PathBuf {
@@ -481,14 +490,21 @@ fn checkpoint_record_path(root: &Path, session: &str, task: &str) -> PathBuf {
         .join(format!("{}.json", safe(task)))
 }
 
-fn read_checkpoint_record(path: &Path) -> Option<CheckpointRecord> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+/// `Ok(None)` when no record exists; `Err` when one exists but cannot be read.
+fn read_checkpoint_record(path: &Path) -> Result<Option<CheckpointRecord>, ()> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(drop),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
 }
 
+/// Temp file and rename: a reader sees the old record or the new one, never a
+/// truncated file.
 fn write_checkpoint_record(path: &Path, record: &CheckpointRecord) -> crate::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, serde_json::to_vec(record)?)?;
-    Ok(())
+    cas_runtime::fs_stamp::atomic_write(path, &serde_json::to_string(record)?)
+        .map_err(|error| crate::error::CasError::Other(error.to_string()))
 }

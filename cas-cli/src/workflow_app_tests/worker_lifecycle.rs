@@ -226,20 +226,24 @@ async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
     let mut env = TestEnvGuard::temp_home();
     let (root, worker, task) = fixture(&mut env, "claude");
     let agents = crate::store::open_agent_store(&root).unwrap();
-    let transcript = root.join("usage.jsonl");
+    // The daemon's pass reads the worker's own transcript.
+    let transcript = crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(&root, &worker).unwrap();
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
         "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":UNKNOWN_WINDOW_LIMIT - 200}}}))).unwrap();
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
     // cas-f030: unrecorded, the next agent on the task would be asked at once,
-    // so a checkpoint record that cannot be written asks nothing.
+    // so a checkpoint record that cannot be written asks nothing, and the
+    // failure stays with this worker instead of ending the daemon's pass.
     let asked = || crate::store::open_prompt_queue_store(&root).unwrap()
         .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 100).unwrap();
     std::fs::write(root.join("worker-checkpoints"), "not a directory").unwrap();
     assert!(reconcile_context(&root, &worker, &task, Some(&transcript)).is_err());
+    reconcile(&root, "lifecycle-factory").unwrap();
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
     assert!(asked().is_empty());
     std::fs::remove_file(root.join("worker-checkpoints")).unwrap();
-    reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
+    reconcile(&root, "lifecycle-factory").unwrap();
     assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
     assert_eq!(asked().len(), 1);
 
@@ -485,9 +489,10 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     std::fs::write(&config, text).unwrap();
     let transcript = root.join("usage.jsonl");
     let name = worker.name.clone();
+    let usage = |input: u64| std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
+        "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":input - 200}}}))).unwrap();
     let measure = |agent: &Agent, input: u64| {
-        std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
-            "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":input - 200}}}))).unwrap();
+        usage(input);
         reconcile_context(&root, agent, &task, Some(&transcript)).unwrap();
         crate::store::open_prompt_queue_store(&root).unwrap()
             .peek_for_targets(&[&name], Some("lifecycle-factory"), 100).unwrap()
@@ -502,6 +507,11 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
     assert!(rows[0].prompt.contains("(worker limit 800000; 80% of the 1000000-token model window)"), "{}", rows[0].prompt);
+    // The worker's MCP notice reads the same decision.
+    let notice = |agent: &Agent| crate::mcp::tools::service::factory_ops::worker_context_notice(
+        &root, agent, Some(&transcript));
+    let told = notice(&worker).unwrap();
+    assert!(told.contains("Checkpoint limit 800000 input tokens"), "{told}");
 
     // The restart on the same task starts with 600,000 tokens of context.
     let mut restarted = Agent::new_with_role("claude-session-2".into(), worker.name.clone(), AgentRole::Worker);
@@ -509,9 +519,12 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     restarted.metadata = worker.metadata.clone();
     crate::store::open_agent_store(&root).unwrap().register(&restarted).unwrap();
     crate::supervisor_auto_clear::record_harness_window(&root, &restarted.id, 1_000_000);
-    // Its MCP notice follows the same decision: never told to checkpoint inside the margin.
-    let notice = |agent: &Agent| crate::mcp::tools::service::factory_ops::worker_context_notice(
-        &root, agent, Some(&transcript));
+    // Until the daemon measures the restart, its notice never says checkpoint,
+    // even over a record that cannot be read.
+    usage(600_000);
+    assert_eq!(notice(&restarted), None);
+    std::fs::write(root.join("worker-checkpoints/lifecycle-factory").join(format!("{}.json", task.id)), "").unwrap();
+    assert_eq!(notice(&restarted), None);
     for input in [600_000, 800_000, 999_999] {
         assert_eq!(measure(&restarted, input).len(), 1, "{input}: within the margin over its restart");
         assert_eq!(notice(&restarted), None, "{input}");

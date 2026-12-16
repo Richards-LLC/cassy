@@ -432,8 +432,25 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         commit(&checkout, "foreign");
         let foreign = git(&checkout, &["rev-parse", "HEAD"]);
         assert!(refused(&foreign).contains(&foreign));
+        git(&checkout, &["reset", "-q", "--hard", &format!("{epic}^")]);
+        std::fs::write(checkout.join("side"), "side").unwrap();
+        git(&checkout, &["add", "side"]);
+        git(&checkout, &["commit", "-q", "-m", &format!("Side work for {}", task.id)]);
+        let side = git(&checkout, &["rev-parse", "HEAD"]);
         git(&checkout, &["reset", "-q", "--hard", &merge]);
+        git(&checkout, &["merge", "-q", "--no-ff", "--no-commit", &side]);
+        std::fs::write(checkout.join("smuggled"), "smuggled").unwrap();
+        git(&checkout, &["add", "smuggled"]);
+        git(&checkout, &["commit", "-q", "-m", &format!("Merge side work ({})", task.id)]);
+        let carried = git(&checkout, &["rev-parse", "HEAD"]);
+        assert!(refused(&carried).contains(&carried));
         earlier_start(None);
+        git(&checkout, &["reset", "-q", "--hard", &side]);
+        git(&checkout, &["merge", "-q", "--no-ff", "-m", "Sync the epic", &epic]);
+        let synced = git(&checkout, &["rev-parse", "HEAD"]);
+        std::fs::write(checkout.join("initial"), "dirty").unwrap();
+        assert!(refused(&synced).contains("uncommitted changes"));
+        git(&checkout, &["reset", "-q", "--hard", &merge]);
 
         for resume in [false, true] {
             if resume {

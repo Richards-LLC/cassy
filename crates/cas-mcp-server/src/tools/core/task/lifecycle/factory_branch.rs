@@ -343,20 +343,18 @@ pub(super) fn reconcile_reused_factory_branch(
     // this worker's leftover edits are not its prior work.
     // Equal-tip starts consult this before checking a dirty tree; reuse the
     // answer rather than walking the same attribution history twice.
+    let has_recorded_task_work = || {
+        task_identity.is_some_and(|identity| {
+            identity.known_commits.iter().any(|anchor| git.is_ancestor(anchor, &factory_tip))
+        })
+    };
     let prior_task_work = std::cell::OnceCell::new();
     let has_prior_task_work = || *prior_task_work.get_or_init(|| {
-        task_identity.is_some_and(|identity| {
-            identity
-                .known_commits
-                .iter()
-                .any(|anchor| git.is_ancestor(anchor, &factory_tip))
-                || close_ops::task_attribution::branch_task_claims(
-                    worktree_path,
-                    &factory_tip,
-                    identity,
-                )
-                .is_some_and(|(own, _)| own.is_some())
-        })
+        has_recorded_task_work()
+            || task_identity.is_some_and(|identity| {
+                close_ops::task_attribution::branch_task_claims(worktree_path, &factory_tip, identity)
+                    .is_some_and(|(own, _)| own.is_some())
+            })
     });
 
     // Fresh tasks must not inherit another task's edits; resets must not
@@ -510,7 +508,8 @@ pub(super) fn reconcile_reused_factory_branch(
                     || granted(sha)
                     || !claims_another && anchors.iter().any(|anchor| git.is_ancestor(sha, anchor));
                 let named = !claims_another
-                    && parents.iter().all(|&parent| accepted.contains(parent) || upstream(parent))
+                    && parents.iter().take(1).all(|&parent| accepted.contains(parent) || upstream(parent))
+                    && parents.iter().skip(1).all(|&parent| owned.contains(parent) || upstream(parent))
                     && (!merge || parents.iter().any(|&parent| owned.contains(parent)))
                     && !published_parent.as_deref().is_some_and(|parent| git.is_ancestor(sha, parent))
                     && (identity
@@ -533,7 +532,7 @@ pub(super) fn reconcile_reused_factory_branch(
         .unwrap_or(false);
     if carries_only_task_commits {
         // A bare target-sync merge is not task-owned work by itself.
-        if !has_task_commits && (spawn_import.is_some() || !has_prior_task_work()) {
+        if !has_task_commits && (spawn_import.is_some() || !has_recorded_task_work()) {
             require_clean_tracked_tree()?;
             // cas-2c75: every off-target commit already shipped on trunk and
             // none is this task's; start from the target, as an ancestor tip does.

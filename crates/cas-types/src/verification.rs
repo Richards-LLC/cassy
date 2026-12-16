@@ -1129,6 +1129,15 @@ pub fn review_issue_blocks_today(issue: &VerificationIssue) -> bool {
         && issue.triage.likelihood == FindingLikelihood::CommonPath
 }
 
+/// cas-aa157: a reproduced correctness or safety finding recorded without
+/// blocking (a narrow tail, or outside the lines a repair changed). The gate
+/// counts these and the next review receives them as `review.known_limits`.
+pub fn review_issue_is_known_limit(issue: &VerificationIssue) -> bool {
+    issue.impact.is_some_and(ReviewImpact::blocks)
+        && issue.triage.reach != FindingReach::Theoretical
+        && !review_issue_blocks_today(issue)
+}
+
 /// A task verification result
 ///
 /// Created when attempting to close a task. A Haiku subagent reviews

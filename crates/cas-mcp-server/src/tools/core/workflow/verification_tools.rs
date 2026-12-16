@@ -1,5 +1,6 @@
 use crate::tools::core::imports::*;
-use cas_types::{FindingReach, FindingSeverity, IssueSeverity, review_issue_blocks_today as blocks_today};
+use cas_types::{FindingReach, FindingSeverity, IssueSeverity, VerificationDispatch, review_issue_blocks_today as blocks_today,
+    review_issue_is_known_limit};
 
 /// Structured task label marking an Open task that was reopened by a rejected
 /// supervisor review and therefore needs a supervisor recovery decision.
@@ -340,15 +341,16 @@ fn held_epic_review(
     Ok(Some(format!("{OWED_EPIC_EVIDENCE}: {reason}. {fresh}")))
 }
 
-/// Per issue, whether this review may block on it. Every finding may when
-/// there is no exact dispatch or prior review; a scope that cannot be read
-/// keeps them all (cas-aa157).
-fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, issues: &[VerificationIssue]) -> Vec<bool> {
+/// Per issue, whether this review may block on it. Every finding may when no
+/// dispatch is resolved yet; a scope that cannot be read keeps them all
+/// (cas-aa157).
+fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>,
+    issues: &[VerificationIssue]) -> Vec<bool>
+{
     let scope = || -> Result<Vec<bool>, String> {
-        let Some(dispatch) = req.dispatch_id.as_deref() else { return Ok(vec![true; issues.len()]) };
-        let dispatch = cas_store::get_verification_dispatch(&core.cas_root, dispatch).map_err(|e| e.to_string())?;
+        let Some(dispatch) = dispatch else { return Ok(vec![true; issues.len()]) };
         let task = core.open_task_store().map_err(|e| e.message.to_string())?.get(&req.task_id).map_err(|e| e.to_string())?;
-        crate::tools::core::workflow::premerge_verification::review_scope::repair_may_block(core, &task, &dispatch, issues)
+        crate::tools::core::workflow::premerge_verification::review_scope::repair_may_block(core, &task, dispatch, issues)
     };
     scope().unwrap_or_else(|error| {
         tracing::warn!(task_id = %req.task_id, %error, "repair review scope unreadable; every finding may block");
@@ -356,7 +358,11 @@ fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, issues: &[Veri
     })
 }
 
-pub fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Result<Verification, String> {
+/// Validate and judge a submission. `dispatch` is the exact dispatch the
+/// verdict resolves; the repair scope is judged against it (cas-aa157).
+pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>)
+    -> Result<Verification, String>
+{
     let mut issues: Vec<VerificationIssue> = if let Some(issues_json) = &req.issues {
         parse_verification_issues(issues_json)?
     } else {
@@ -383,17 +389,16 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Result<Ve
     // Judge the complete submission: sanitizing first can redact a NOT
     // VERIFIED line or truncate away the finding that holds a rejection.
     let submitted = VerificationStatus::from_storage(&req.status, None);
-    let may_block = repair_may_block(core, req, &authored_content.issues);
-    let known_limits = authored_content.issues.iter().zip(&may_block).filter(|(issue, may_block)| !**may_block
-        && blocks_today(&VerificationIssue { severity: IssueSeverity::Blocking, ..VerificationIssue::clone(issue) })).count();
+    let may_block = repair_may_block(core, req, dispatch, &authored_content.issues);
     let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
+    let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     authored_content.sanitize_verifier_authored_content();
     if review_status != submitted {
         authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
     }
     if known_limits > 0 {
-        authored_content.summary = format!("Repair scope: {known_limits} finding(s) outside the code this repair changed, \
-            not a prior blocker and not labelled a regression, recorded as known limits.\n{}", authored_content.summary);
+        authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
+            (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
     }
     if review_status != submitted || known_limits > 0 {
         authored_content.sanitize_verifier_authored_content();
@@ -518,7 +523,8 @@ impl CasCore {
             content.sanitize_verifier_authored_content();
             content.summary
         };
-        let authored_content = review_content(self, &req).map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
+        // The repair scope is judged once the exact dispatch is resolved below.
+        let authored_content = review_content(self, &req, None).map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         let review_status = authored_content.status;
 
         let verification_store = self.open_verification_store()?;
@@ -565,8 +571,8 @@ impl CasCore {
                 && let Some(existing) = cas_store::get_verification_for_dispatch(&self.cas_root, dispatch_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
             {
-                let mut candidate = authored_content.clone();
-                candidate.status = review_status;
+                let mut candidate = review_content(self, &req, Some(&dispatch))
+                    .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
                 candidate.set_agent(caller_id.clone());
                 candidate.provenance = cas_types::VerificationProvenance::SupervisorDirect;
                 candidate.dispatch_id = Some(dispatch_id.to_string());
@@ -1007,6 +1013,10 @@ impl CasCore {
                     data: None,
                 },
             )?;
+        // cas-aa157: judge the repair scope against the dispatch this verdict resolves.
+        let authored_content = review_content(self, &req, Some(&proof_dispatch))
+            .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
+        let status = authored_content.status;
         let proof_receipt = proof_dispatch.receipt()
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         // cas-5c33: the boundary that matters is the delivered commit

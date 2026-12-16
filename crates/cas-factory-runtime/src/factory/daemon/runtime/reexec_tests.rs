@@ -199,13 +199,14 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     // deadline a job is marked failed and reported, not listed as a blocker.
     // Its thread may still touch the worktree, so the name stays fenced.
     let (_release_wedged, wedged) = std::sync::mpsc::channel::<()>();
-    let mut job = WorkerCleanupJob::new("wedged-worker".into(), std::thread::spawn(move || {
+    let job = WorkerCleanupJob::new("wedged-worker".into(), std::thread::spawn(move || {
         let _ = wedged.recv();
         CrashCleanupOutcome { worktree: None }
     }));
     let wedged_occurrence = job.occurrence.clone();
-    job.started = Instant::now() - WORKER_CLEANUP_DEADLINE;
     daemon.app.register_worker_cleanup(job);
+    // The control loop's poll marks it failed once its deadline passes.
+    assert_eq!(daemon.app.expire_worker_cleanups_at(Instant::now() + WORKER_CLEANUP_DEADLINE).len(), 1);
     daemon.pending_spawns.push_back(PendingSpawn::Named {
         request_id: Some(4444), name: "queued-worker".into(), isolate: true,
         spec: None, task_id: None,

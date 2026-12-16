@@ -44,8 +44,10 @@ fn mcp_call(args: &Value) -> Option<(String, Value)> {
 /// `peer_transcript` can read its transcript (agy mints its own conversation
 /// id; the Cassy session id names no file). The payload's `conversationId` is
 /// lifted into `session_id` by [`to_claude_input`] and then swapped for the
-/// Cassy session, so the pairing has to be taken from the raw payload. This
-/// never affects the guard: a failure is only logged.
+/// Cassy session, so the pairing has to be taken from the raw payload. Only a
+/// harness verified as the session's owner records it, so a nested agy or an
+/// unreadable agent store leaves the mapping alone. This never affects the
+/// guard: a failure is only logged.
 pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>) {
     if cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() != Ok("1") {
         return;
@@ -63,9 +65,14 @@ pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>)
     let (Some(conversation), Some(state)) = (conversation, cas_pty::agy_state_dir()) else {
         return;
     };
-    if let Some(error) = crate::hooks::foreign_factory_owner(cas_root) {
-        tracing::debug!(%error, "not recording a nested agy conversation");
-        return;
+    use crate::hooks::FactoryOwnership;
+    match crate::hooks::factory_ownership(cas_root) {
+        FactoryOwnership::Owned => {}
+        FactoryOwnership::Foreign(error) => {
+            tracing::debug!(%error, "not recording a nested agy conversation");
+            return;
+        }
+        FactoryOwnership::NotFactory | FactoryOwnership::Unverified => return,
     }
     if let Err(error) = cas_pty::record_agy_conversation_in(&state, session.trim(), conversation) {
         tracing::debug!(%error, "could not record the agy conversation for this session");
@@ -412,20 +419,25 @@ mod tests {
     fn a_factory_hook_records_the_conversation_its_session_runs() {
         let mut env = TestEnvGuard::temp_home();
         let state = cas_pty::agy_state_dir().unwrap();
-        env.set("CAS_FACTORY_MODE", "1");
-        env.set("CAS_SESSION_ID", "cas-sess");
-        // A payload with no conversation, or not an object, records nothing.
-        record_conversation(r#"{"hookEventName":"Stop"}"#, None);
-        record_conversation("not json", None);
-        assert!(!state.join("cas-conversations").exists());
-
-        record_conversation(r#"{"conversationId":"child","rootConversationId":"root"}"#, None);
-        let link = state.join("cas-conversations/cas-sess");
-        assert_eq!(std::fs::read_to_string(&link).unwrap(), "root");
-
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
         let root = crate::store::init_cas_dir(&project).unwrap();
+        let unreadable = env.home().join("not-a-cas-dir");
+        std::fs::write(&unreadable, "").unwrap();
+        env.set("CAS_FACTORY_MODE", "1");
+        env.set("CAS_SESSION_ID", "cas-sess");
+        let both = r#"{"conversationId":"child","rootConversationId":"root"}"#;
+        // A payload with no conversation, or not an object, records nothing.
+        record_conversation(r#"{"hookEventName":"Stop"}"#, Some(root.as_path()));
+        record_conversation("not json", Some(root.as_path()));
+        record_conversation(both, None);
+        record_conversation(both, Some(unreadable.as_path()));
+        assert!(!state.join("cas-conversations").exists());
+
+        record_conversation(both, Some(root.as_path()));
+        let link = state.join("cas-conversations/cas-sess");
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "root");
+
         env.set("CAS_ROOT", &root);
         env.set("CAS_HOOK_HARNESS", "agy");
         let hook = |event: &str, payload: &str| {
@@ -454,7 +466,7 @@ mod tests {
 
         // Outside a factory the Cassy session id names nothing to record.
         env.set("CAS_FACTORY_MODE", "0");
-        record_conversation(r#"{"conversationId":"other"}"#, None);
+        record_conversation(r#"{"conversationId":"other"}"#, Some(root.as_path()));
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
     }
 }

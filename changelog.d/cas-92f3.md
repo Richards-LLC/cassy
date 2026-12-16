@@ -11,5 +11,6 @@
   Cassy looked for a Claude transcript, found none and held reminders and
   messages until the pane had been quiet long enough. Now: it reads the
   supervisor's own transcript, waking at the end of a turn and holding during
-  a tool call. A nested Antigravity that inherited the supervisor's identity
-  can no longer repoint that transcript at its own conversation.
+  a tool call. Only the supervisor's own Antigravity can point Cassy at that
+  transcript. A nested Antigravity that inherited the identity cannot, and
+  neither can a hook that runs while Cassy cannot read its agent records.

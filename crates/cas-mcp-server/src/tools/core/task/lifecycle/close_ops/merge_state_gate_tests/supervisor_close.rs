@@ -243,6 +243,7 @@ pub async fn run_epic_close_fixture_cas_7e91e(
             title: format!("deleted lane child {index}"),
             status: TaskStatus::Closed,
             assignee: Some(format!("gone-{index:02}")),
+            demo_statement: if owner_verification && index < 2 { "Synced decision renders".into() } else { String::new() },
             ..Default::default()
         };
         child.deliverables.factory_branch_anchor = Some(format!("{:040x}", index + 1));
@@ -283,6 +284,45 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         );
         assert_ne!(dispatch.repository.as_ref().unwrap().head_commit, rev_parse_local(p, "HEAD"));
         assert!(!dispatch.repository.as_ref().unwrap().anchor_commits.contains(&rev_parse_local(p, "HEAD")));
+        // cas-576e: ver-5c9b8e011b64 stopped at the epic's QA receipt, which named another
+        // build and covered one demo; the finding impact policy saved it approved.
+        let head = dispatch.repository.as_ref().unwrap().head_commit.clone();
+        let receipt = |staging: String, tasks: &[&str]| cas_store::QaBatchReceipt {
+            schema_version: cas_store::QA_BATCH_RECEIPT_SCHEMA,
+            id: format!("qab-{staging}-{}", tasks.len()),
+            project_id: crate::cloud::resolve_canonical_id(&cas_dir).unwrap(),
+            ledger_artifact_id: "art-epic-ledger".into(),
+            ledger_path: "/artifacts/cas-74cb-epic/LEDGER.md".into(),
+            ledger_sha256: "0".repeat(64),
+            ledger_size_bytes: 1,
+            staging_sha: staging,
+            production_candidate: None,
+            production_asset_hash: None,
+            production_carry: None,
+            task_heads: tasks.iter().map(|id| (id.to_string(), "1".repeat(40))).collect(),
+            recorder_agent_id: actor.into(),
+            recorded_at: chrono::Utc::now().to_rfc3339(),
+            release_tag: None,
+            ledger_author_id: None,
+            ledger_author_role: None,
+            author_overrides: Default::default(),
+            imported: false,
+        };
+        cas_store::record_qa_batch_receipt(&cas_dir, &receipt(rev_parse_local(p, "main"), &["cas-74cb-child-00"])).unwrap();
+        let stopped = serde_json::from_value(serde_json::json!({
+            "action": "add", "task_id": epic.id, "dispatch_id": dispatch.id, "status": "rejected",
+            "summary": "Epic evidence prerequisite failed: the receipt names another build and covers only cas-74cb-child-00. Review stopped at this prerequisite; no implementation approval is inferred.",
+            "issues": serde_json::json!([{"file": "LEDGER.md", "line": 4, "category": "missing_validation", "severity": "warning",
+                "problem": "The mandatory combined epic receipt is for another tip and omits a demo.",
+                "triage": {"reach": "theoretical", "severity": "broken"}}]).to_string(),
+        })).unwrap();
+        let held = service.verification(Parameters(stopped)).await.unwrap();
+        let stopped = cas_store::get_verification_for_dispatch(&cas_dir, &dispatch.id).unwrap().unwrap();
+        assert_eq!(stopped.status, VerificationStatus::Error, "{held:?}");
+        let current = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id).unwrap().unwrap();
+        assert_eq!((current.id.as_str(), current.state), (dispatch.id.as_str(), cas_types::VerificationDispatchState::Pending));
+        assert_ne!(store.get(&epic.id).unwrap().status, TaskStatus::Closed);
+        cas_store::record_qa_batch_receipt(&cas_dir, &receipt(head, &["cas-74cb-child-00", "cas-74cb-child-01"])).unwrap();
         let reject = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": dispatch.id,
             "verification_type": "epic", "status": "rejected",

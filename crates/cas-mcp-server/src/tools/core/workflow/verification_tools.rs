@@ -235,16 +235,17 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
 }
 
 /// verifier-evidence-gate.md, Epic evidence prerequisites: an epic whose children
-/// carry demos is reviewed against one batch receipt at the bound head covering
+/// carry demos is reviewed against one QA batch receipt at the bound head covering
 /// each of them. Names that receipt while none exists.
-fn owed_epic_evidence(root: &std::path::Path, task: &Task, dispatch: &cas_types::VerificationDispatch) -> Result<Option<String>, String> {
+fn owed_epic_evidence(
+    root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task, dispatch: &cas_types::VerificationDispatch,
+) -> Result<Option<String>, String> {
     let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str())
         .filter(|_| task.task_type == cas_types::TaskType::Epic)
     else {
         return Ok(None);
     };
-    let demos: Vec<String> = crate::store::open_task_store(root).map_err(|e| e.to_string())?
-        .get_subtasks(&task.id).map_err(|e| e.to_string())?
+    let demos: Vec<String> = tasks.get_subtasks(&task.id).map_err(|e| e.to_string())?
         .into_iter()
         .filter(|child| child.status != TaskStatus::Cancelled && !child.demo_statement.trim().is_empty())
         .map(|child| child.id)
@@ -256,7 +257,8 @@ fn owed_epic_evidence(root: &std::path::Path, task: &Task, dispatch: &cas_types:
         Some(project) => cas_store::list_qa_batch_receipts(root, &project).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let covered = receipts.iter().any(|receipt| receipt.staging_sha == head
+    let covered = receipts.iter().any(|receipt| receipt.schema_version == cas_store::QA_BATCH_RECEIPT_SCHEMA
+        && receipt.staging_sha.eq_ignore_ascii_case(head)
         && demos.iter().all(|id| receipt.task_heads.contains_key(id)));
     Ok((!covered).then(|| format!(
         "Review incomplete: epic QA evidence is owed, one batch receipt at {head} covering {}.",
@@ -970,7 +972,7 @@ impl CasCore {
         let evidence_hold = if VerificationStatus::from_storage(&req.status, None) == VerificationStatus::Rejected
             && !authored_content.issues.iter().any(blocks_today)
         {
-            owed_epic_evidence(&self.cas_root, &task, &proof_dispatch)
+            owed_epic_evidence(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
         } else {
             None

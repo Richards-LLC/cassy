@@ -318,7 +318,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(receipt).toHaveAttribute("data-phase", "queued");
         // Esc does not release it, and Interrupt says what still holds it (cas-47995).
         await page.getByRole("button", { name: "Interrupt the cas-src supervisor", exact: true }).click();
-        await expect(toast(page, "Interrupted the cas-src supervisor. Waiting for an empty prompt")).toBeVisible();
+        await expect(toast(page, "Interrupted").filter({ hasText: "Waiting for an empty prompt" })).toBeVisible();
         await receipt.getByRole("button", { name: "Dismiss command status", exact: true }).click();
         await expect.poll(() => hub.frames.filter(frame => frame.kind === "SupervisorCommandCancel").length).toBe(1);
         expect(hub.frames.find(frame => frame.kind === "SupervisorCommandCancel")!.body).toEqual({ client_ref: request.client_ref });

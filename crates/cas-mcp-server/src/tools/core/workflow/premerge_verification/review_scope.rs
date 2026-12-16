@@ -54,8 +54,6 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     let prior = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
         && verdict.dispatch_id.as_deref() != Some(&dispatch.id))
         .filter(|_| task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX));
-    // A correction re-reviewed in full keeps the verdict it answers; reason
-    // names what widened the scope (cas-db7e).
     let blocking = prior.map(|prior| prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>())
         .unwrap_or_default();
     let full = |reason: &str| match prior {
@@ -109,17 +107,14 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     };
     let names = regex::Regex::new(r"(?:pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type)|export\s+(?:async\s+)?(?:function|class|interface|type|const))\s+([A-Za-z_][A-Za-z0-9_]*)").map_err(|e| e.to_string())?;
     let mut symbols = std::collections::BTreeSet::new();
+    let mut parser = cas_code::MultiLanguageParser::new().map_err(|e| e.to_string())?;
     for file in changed.iter().filter(|file| source_file(file)) {
         let read = |head: &str| git_bytes(&current.repository, &["show", &format!("{head}:{file}")])
             .ok().map(|source| String::from_utf8_lossy(&source).into_owned());
         let (before, after) = (read(&previous.head), read(&current.head));
-        // Adding or removing a path (either side of a rename) moves the module
-        // its consumers import by name; editing one does not.
         if (before.is_none() || after.is_none())
             && let Some(stem) = Path::new(file).file_stem().and_then(|s| s.to_str())
             && !matches!(stem, "mod" | "lib" | "index") { symbols.insert(stem.to_owned()); }
-        // Only the declarations the edit touches: unchanged exports of a touched
-        // file named 945 unrelated callers (cas-db7e).
         let hunks = git(&current.repository, &["--literal-pathspecs", "diff", "-U0", "--no-color", "--no-renames", "--no-ext-diff",
             "--no-textconv", previous.head.as_str(), current.head.as_str(), "--", file.as_str()])?;
         let (mut removed, mut added) = (Vec::new(), Vec::new());
@@ -128,8 +123,8 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
             removed.extend(sides.next().and_then(line_range));
             added.extend(sides.next().and_then(|side| side.strip_prefix('+')).and_then(line_range));
         }
-        if let Some(before) = before { symbols.extend(touched(&names, &before, &removed)); }
-        if let Some(after) = after { symbols.extend(touched(&names, &after, &added)); }
+        if let Some(before) = before { symbols.extend(touched(&mut parser, &names, file, &before, &removed)); }
+        if let Some(after) = after { symbols.extend(touched(&mut parser, &names, file, &after, &added)); }
     }
     let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
@@ -148,24 +143,21 @@ fn line_range(side: &str) -> Option<(usize, usize)> {
     Some((start, start + count.checked_sub(1)?))
 }
 
-/// Declarations whose extent overlaps a changed range. An extent ends at the
-/// next line indented no deeper than the declaration, other than its closing
-/// bracket, so a later sibling such as a private helper is never claimed.
-fn touched(names: &regex::Regex, source: &str, ranges: &[(usize, usize)]) -> Vec<String> {
-    let lines: Vec<&str> = source.lines().collect();
-    let indent = |text: &str| text.len() - text.trim_start().len();
+/// Exported declarations whose parsed extent, signature through body,
+/// overlaps a changed range; text inside strings and comments declares nothing.
+fn touched(parser: &mut cas_code::MultiLanguageParser, names: &regex::Regex, file: &str, source: &str,
+    ranges: &[(usize, usize)]) -> Vec<String> {
     let (mut line, mut offset) = (1, 0);
-    names.captures_iter(source).filter_map(|capture| capture.get(1)).filter_map(|name| {
-        line += source[offset..name.start()].matches('\n').count();
-        offset = name.start();
-        let depth = lines.get(line - 1).map_or(0, |&text| indent(text));
-        let mut last = line;
-        for (index, &text) in lines.iter().enumerate().skip(line).filter(|(_, text)| !text.trim().is_empty()) {
-            if indent(text) < depth || (indent(text) == depth && !text.trim_start().starts_with(['}', ')', ']'])) { break; }
-            last = index + 1;
-        }
-        ranges.iter().any(|&(start, end)| start <= last && line <= end).then(|| name.as_str().to_owned())
-    }).collect()
+    let exported: std::collections::BTreeSet<(usize, &str)> = names.captures_iter(source).filter_map(|capture| {
+        let (start, name) = (capture.get(0)?.start(), capture.get(1)?.as_str());
+        line += source[offset..start].matches('\n').count();
+        offset = start;
+        Some((line, name))
+    }).collect();
+    parser.parse_file(Path::new(file), source, "").map(|parsed| parsed.symbols).unwrap_or_default().into_iter()
+        .filter(|symbol| exported.contains(&(symbol.line_start, symbol.name.as_str()))
+            && ranges.iter().any(|&(start, end)| start <= symbol.line_end && symbol.line_start <= end))
+        .map(|symbol| symbol.name).collect()
 }
 
 /// Languages whose files can call a changed symbol. Docs, plans, lockfiles,

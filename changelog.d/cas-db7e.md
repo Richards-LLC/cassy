@@ -8,5 +8,7 @@
   of a correction carries the previous verdict and blocking findings as
   context, with the reason for the full scope, while the current acceptance
   criteria and supervisor decisions stay authoritative. The focused re-review
-  names only the declarations the repair actually changed, plus renamed,
+  names only the exported declarations the repair actually changed, read from
+  the parsed source so a multi-line signature or `where` clause keeps its body
+  and declarations quoted in strings or comments are ignored, plus renamed,
   added and removed modules, so its caller hints point at affected code.

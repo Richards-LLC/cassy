@@ -1692,7 +1692,8 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
 /// own paths, both sides of a rename and non-ASCII names, and its consumer
 /// search reads only source code; a new worker module still needs a full
 /// review. cas-db7e: that full correction keeps the prior findings, and the
-/// delta names only the declarations the repair touched.
+/// delta names only the declarations the repair touched, spanning where
+/// clauses and ignoring declarations quoted in strings.
 #[test]
 fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
     for new_module in [false, true] {
@@ -1717,7 +1718,8 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         commit_file(repo, "src/consumer.rs", "fn run() { apply_policy(); }\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/worker"]);
         std::fs::create_dir_all(repo.join("src/review")).unwrap();
-        std::fs::write(repo.join("src/review/café.rs"), "pub fn cafe_menu() -> u8 {\n    1\n}\npub fn data() {}\nfn helper() -> u8 { 1 }\n").unwrap();
+        std::fs::write(repo.join("src/review/café.rs"),
+            "pub fn cafe_menu<T>() -> u8\nwhere\n    T: Copy,\n{\n    1\n}\npub fn data() {}\nfn helper() -> &'static str { \"pub fn listed() {}\" }\n").unwrap();
         commit_file(repo, "src/review/policy.rs", "pub fn apply_policy() -> u8 {\n    1\n}\n", "delivery");
         run(repo, &["checkout", "-q", "main"]);
         env.set("CAS_ROOT", &root);
@@ -1754,7 +1756,9 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
             commit_file(repo, "src/extra/new.rs", "pub fn added() {}\n", "new module");
         }
         run(repo, &["mv", "src/review/policy.rs", "src/review/rules.rs"]);
-        commit_file(repo, "src/review/café.rs", "pub fn cafe_menu() -> u8 {\n    7 // repaired\n}\npub fn data() {}\nfn helper() -> u8 { 2 }\n", "requested change");
+        commit_file(repo, "src/review/café.rs",
+            "pub fn cafe_menu<T>() -> u8\nwhere\n    T: Copy,\n{\n    7 // repaired\n}\npub fn data() {}\nfn helper() -> &'static str { \"pub fn listed() -> u8 {}\" }\n",
+            "requested change");
         run(repo, &["checkout", "-q", "main"]);
         task.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
         let review = round(&task, "second");

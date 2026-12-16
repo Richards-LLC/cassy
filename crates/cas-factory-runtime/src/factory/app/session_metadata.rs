@@ -210,6 +210,9 @@ pub struct SessionProgressRead {
     /// cas-2f10: the other supervisor (`name@machine`) holding the live crown,
     /// whom the idle staffing nudge sends this one to for a share of the work.
     pub crown_peer: Option<String>,
+    /// cas-25ad: the project's default branch, read only beside a crown peer:
+    /// merging into it is lead-only, so those merges are the peer's.
+    pub trunk: Option<String>,
     /// The idle-factory wake could not land right now: the project is held or
     /// no worker slot is free (cas-979c). Read with the delivery, never the
     /// snapshot, so it costs a machine census only when a wake is due.
@@ -235,6 +238,7 @@ pub fn session_progress_named(session: &str) -> SessionProgressRead {
         held_workers: Some(metadata.held_workers.into_iter().collect()),
         awaiting_operator: false,
         crown_peer: None,
+        trunk: None,
         idle_wake_blocked: false,
         assembled_epic: None,
     }
@@ -254,6 +258,11 @@ pub(super) fn stall_session_progress_named(
                     .is_some_and(|supervisor| crown.holder.agent_id != supervisor)
         })
         .map(|crown| format!("{}@{}", crown.holder.name, crown.holder.machine));
+    progress.trunk = progress
+        .crown_peer
+        .as_ref()
+        .and(cas_dir.parent())
+        .map(|repo| crate::worktree::GitOperations::new(repo.to_path_buf()).detect_default_branch());
     progress.assembled_epic = focused_epic
         .and_then(|epic| {
             use cas_store::TaskStore as _;

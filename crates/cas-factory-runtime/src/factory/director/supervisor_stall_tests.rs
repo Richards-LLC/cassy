@@ -1,7 +1,7 @@
 use super::data::{AgentSummary, DirectorData, TaskSummary};
 use super::events::{
     SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, DeliveryHold, MergedCloseBlockedTask, SupervisorActionableState, SupervisorStallDetector, SupervisorStallTracker,
-    blocker_note_after_park, hold_decision_after_park, supervisor_actionable_state,
+    beside_crown, blocker_note_after_park, hold_decision_after_park, supervisor_actionable_state,
     supervisor_actionable_state_with_classifiers,
     supervisor_actionable_state_with_merge_classifier, task_delivery_ref,
 };
@@ -1083,4 +1083,45 @@ pub fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() 
             crown_holder: None,
         })
     );
+}
+
+/// cas-25ad: Dec 15-16 young-wolf-8 was told 18 times to merge deliveries
+/// into main, 9 for cas-7a27, while golden-gopher-64@prowl held the crown,
+/// and each merge was refused lead-only (G-177). Beside a live holder a trunk
+/// merge is the holder's to make; an epic merge stays this supervisor's. A
+/// holder that is not live loses the crown to this supervisor's next
+/// heartbeat (crown_tests), so none is named and the merge stays here.
+// app-test #[test]
+pub fn trunk_merges_beside_a_crown_holder_name_the_holder_cas_25ad() {
+    let mut snapshot = data();
+    let mut trunk_bound = task("cas-7a27", TaskStatus::AwaitingMerge, Some("gold-fox"), Some("cas-epic"));
+    trunk_bound.branch = Some("origin/main".into());
+    snapshot.in_progress_tasks.push(trunk_bound);
+    snapshot.in_progress_tasks.push(task("cas-lane", TaskStatus::AwaitingMerge, Some("blue-owl"), Some("cas-epic")));
+    let state = |snapshot: &DirectorData| {
+        supervisor_actionable_state(snapshot, Some("cas-epic"), "supervisor", &HashSet::new(), |_| Some("abc123".into()))
+            .unwrap()
+    };
+    let row = |task: &str, worker: &str| (task.to_string(), format!("factory/{worker}"), "abc123".to_string());
+    let holder = "golden-gopher-64@prowl";
+
+    assert_eq!(
+        beside_crown(state(&snapshot), &snapshot, "main", holder),
+        SupervisorActionableState::MergeBranches { branches: vec![row("cas-lane", "blue-owl")] },
+        "the epic merge is still this supervisor's"
+    );
+
+    snapshot.in_progress_tasks.retain(|task| task.id == "cas-7a27");
+    assert_eq!(state(&snapshot), SupervisorActionableState::MergeBranches { branches: vec![row("cas-7a27", "gold-fox")] });
+    let crowned = beside_crown(state(&snapshot), &snapshot, "main", holder);
+    assert_eq!(
+        crowned,
+        SupervisorActionableState::CrownMerges {
+            holder: holder.into(),
+            trunk: "main".into(),
+            branches: vec![row("cas-7a27", "gold-fox")],
+        }
+    );
+    let text = crowned.next_step_text();
+    assert!(text.contains("golden-gopher-64@prowl holds the project crown") && !text.contains("merge the ready"), "{text}");
 }

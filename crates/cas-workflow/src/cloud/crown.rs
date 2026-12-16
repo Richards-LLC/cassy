@@ -587,10 +587,12 @@ pub fn refusal_from(outcome: Result<Standing, Unverified>, action: &str) -> Opti
 
 /// Move the crown to the local supervisor `target_id` on behalf of the operator.
 ///
-/// cas-25ad: the operator bestows from a Commander card, which shows the
-/// supervisor online while this machine's registry has it live. Bestow asks
-/// the same registry with the same window ([`crate::supervisor_notices::is_live`]),
-/// never Cloud's presence listing, which can lag a live session.
+/// cas-25ad: the operator bestows from a Commander card, which offers it only
+/// while this machine's registry row heartbeats within 30 s (the hub's
+/// supervisor test). Bestow reads that same row with the supervisor liveness
+/// window ([`crate::supervisor_notices::is_live`], 300 s), never Cloud's
+/// presence listing, which can lag a live session: a card that offers Bestow
+/// is never refused as not online.
 pub fn bestow_local(cas_root: &Path, target_id: &str) -> Result<Bestowed, BestowError> {
     let registered = crate::store::open_agent_store(cas_root).ok().and_then(|agents| agents.get(target_id).ok());
     let name = registered.as_ref().map_or(target_id, |agent| agent.name.as_str()).to_string();

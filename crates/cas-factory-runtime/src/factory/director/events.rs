@@ -259,6 +259,45 @@ pub fn merge_target_for_task(data: &DirectorData, task: &TaskSummary) -> Option<
     })
 }
 
+/// cas-25ad: `state` for a supervisor beside `holder`, the peer holding the
+/// project crown. A merge into `trunk` is lead-only (G-177), so deliveries
+/// bound there are the holder's to merge: they leave the merge steps and,
+/// when nothing else is left to merge, become [`SupervisorActionableState::CrownMerges`].
+pub fn beside_crown(
+    state: SupervisorActionableState,
+    data: &DirectorData,
+    trunk: &str,
+    holder: &str,
+) -> SupervisorActionableState {
+    let normalize = crate::factory::daemon::runtime::ci_watch::normalize_external_target_branch;
+    let to_trunk = |(task_id, ..): &(String, String, String)| {
+        data.in_progress_tasks
+            .iter()
+            .find(|task| task.id == *task_id)
+            .and_then(|task| merge_target_for_task(data, task))
+            .is_some_and(|target| normalize(&target) == normalize(trunk))
+    };
+    match state {
+        SupervisorActionableState::MergeBranches { branches } => {
+            let (crowned, rest): (Vec<_>, Vec<_>) = branches.into_iter().partition(to_trunk);
+            if rest.is_empty() {
+                SupervisorActionableState::CrownMerges { holder: holder.to_string(), trunk: trunk.to_string(), branches: crowned }
+            } else {
+                SupervisorActionableState::MergeBranches { branches: rest }
+            }
+        }
+        SupervisorActionableState::MergeQueue { branches, merged_close_blocked } => {
+            let rest: Vec<_> = branches.into_iter().filter(|branch| !to_trunk(branch)).collect();
+            if rest.is_empty() {
+                SupervisorActionableState::MergeCloseBlocked { tasks: merged_close_blocked }
+            } else {
+                SupervisorActionableState::MergeQueue { branches: rest, merged_close_blocked }
+            }
+        }
+        other => other,
+    }
+}
+
 pub use cas_delivery::factory_wire::session::SupervisorStallTracker;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -519,14 +519,14 @@ fn execute_selection(
         inactive: inactive.into_iter().collect(),
     };
     if let Some((scope, _, cause)) = widened {
-        worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs, command: Vec::new() }, count as u64)?;
+        worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs }, count as u64)?;
         println!("widened: PASS {head} {scope:?} {count} passed tests; passes=1");
     } else {
         worker_check::stability::record(cas_root, repo, head, proof.clone())?;
         for (spec, (config, count)) in covered {
             worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof {
                 runner: runner.into(), scope: worker_check::widened::Scope::File(spec.clone()),
-                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]), command: Vec::new(),
+                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]),
             }, count)?;
         }
     }

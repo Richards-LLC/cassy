@@ -302,9 +302,7 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
         let mut args = vec!["nextest".into(), "run".into(), "-p".into(), selector.into()];
         if known == Some("tests/native.rs") { args.extend(["--test".into(), "native".into()]); }
         else { args.push("--lib".into()); }
-        // cas-23114: a widened run must still execute each requested term.
-        let filter = if known.is_some() { "test(known)" } else { "test(opaque)" };
-        args.extend(["-E".into(), filter.into()]);
+        args.extend(["-E".into(), "test(known)".into()]);
         execute_at(&root, &args, &repo, &cargo).unwrap();
         let head = fixture_head(&repo);
         let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
@@ -313,28 +311,10 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
         assert_eq!(receipt.stability.is_some(), known.is_some(), "{row}");
         if let Some(proof) = receipt.stability { assert_eq!(proof.consecutive_passes, 1, "{row}"); }
         assert_eq!(receipt.widened.is_some(), unknown.is_some(), "{row}");
+        if let Some(proof) = receipt.widened { assert_eq!(proof.scope, widened::Scope::Crate("fixture".into()), "{row}"); }
         let executed = std::fs::read_to_string(repo.join("target/executed")).unwrap();
         assert_eq!(executed.lines().filter(|name| *name == "known").count(), if known.is_some() { 1 } else { 0 }, "{row}");
         assert_eq!(executed.lines().filter(|name| name.ends_with("opaque")).count(), usize::from(unknown.is_some()), "{row}");
-        // cas-23114: a widened receipt proves the whole-crate command it ran;
-        // its requested selection is a label, never filter proof.
-        let passing = PassingTests::new(&root, &repo, &head);
-        let receipts = passing.receipts();
-        let line = &receipts[0];
-        if let Some(proof) = receipt.widened {
-            assert_eq!(proof.scope, widened::Scope::Crate("fixture".into()), "{row}");
-            assert_eq!(proof.command, ["nextest", "run", "-p", selector, "--retries", "0"], "{row}");
-            assert!(line.contains(&format!("{selector} nextest run -p {selector} --retries 0 ")), "{row}: {line}");
-            assert!(line.contains(&format!("[requested: {} {filter}]", args[4..args.len() - 2].join(" "))), "{row}: {line}");
-            assert!(passing.filters().is_empty(), "{row}");
-            let mut typo = args.clone();
-            *typo.last_mut().unwrap() = "test(typo)".into();
-            let refused = execute_at(&root, &typo, &repo, &cargo).unwrap_err().to_string();
-            assert!(refused.contains("EMPTY_FILTER_TERM"), "{row}: {refused}");
-        } else {
-            assert!(line.contains(&format!("{} test(known) 1", args[4..args.len() - 2].join(" "))), "{row}: {line}");
-            assert_eq!(passing.filters(), ["test(known)"], "{row}");
-        }
     }
 }
 

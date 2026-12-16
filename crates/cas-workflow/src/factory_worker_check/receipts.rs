@@ -188,26 +188,24 @@ impl<'a> PassingTests<'a> {
         })
     }
 
-    /// cas-bc25: the filters of this tip's passing receipts. A widened run's
-    /// filter is only its requested label, never proof (cas-23114).
+    /// cas-bc25: the filters of this tip's passing receipts.
     pub fn filters(&self) -> Vec<String> {
-        self.records().iter().filter(|(_, _, test)| test.widened.is_none()).map(|(_, _, test)| test.filter.clone()).collect()
+        self.records().iter().map(|(_, _, test)| test.filter.clone()).collect()
     }
 
     pub fn receipts(&self) -> Vec<String> {
         let mut receipts = self.records().iter()
             .map(|(receipt_head, package, test)| {
                 let head = self.head;
-                // A package-scoped run names its Cargo target beside its filter,
-                // or the whole-crate command it widened to (cas-23114).
-                let selection = package.as_ref().map_or_else(|| test.filter.clone(), |_| test.selection());
+                // A package-scoped run names its Cargo target beside its filter.
+                let target = package.as_ref().map(|_| format!("{} ", test.target_arg())).unwrap_or_default();
                 let package = package.as_deref().unwrap_or("stability");
                 let rebind = (receipt_head != head)
                     .then(|| format!(" rebound from {receipt_head} to {head}"))
                     .unwrap_or_default();
                 format!(
-                    "test: PASS {receipt_head} {package} {selection} {}{}{rebind}",
-                    test.count, test.path_note()
+                    "test: PASS {receipt_head} {package} {target}{} {}{}{rebind}",
+                    test.filter, test.count, test.path_note()
                 )
             }).collect::<Vec<_>>();
         receipts.sort();

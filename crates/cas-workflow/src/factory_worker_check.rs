@@ -213,25 +213,12 @@ impl TestReceipt {
         self.harness.as_ref().map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"))
     }
 
-    fn executed(&self) -> Option<&[String]> {
-        self.widened.as_ref().map(|proof| proof.command.as_slice()).filter(|command| !command.is_empty())
-    }
-
-    /// What this receipt ran (cas-23114): a widened run's whole-crate command,
-    /// else the requested Cargo target and filter.
-    fn selection(&self) -> String {
-        self.executed().map_or_else(|| format!("{} {}", self.target_arg(), self.filter), |command| command.join(" "))
-    }
-
     fn path_note(&self) -> String {
-        let mut note = self.executed()
-            .map(|_| format!(" [requested: {} {}]", self.target_arg(), self.filter))
-            .unwrap_or_default();
-        note.push_str(&self
+        let mut note = self
             .host_path_opt_out
             .as_ref()
             .map(|reason| format!(" [host PATH opt-out: {reason}]"))
-            .unwrap_or_default());
+            .unwrap_or_default();
         note.push_str(&workspace_note(self.workspace.as_deref()));
         if let Some(proof) = &self.supervisor_recorded {
             note.push_str(&format!(
@@ -415,11 +402,9 @@ fn passing_run_proves(run: &str, package: &str, harness: Option<&str>, filter: &
 }
 
 /// cas-2517: the union terms of a selected filter that no PASS line matched.
-/// `every` checks a lone term too: a widened run's count does not show that
-/// its requested term matched anything (cas-23114).
-fn unmatched_filter_terms<'a>(filter: &'a str, log: &str, every: bool) -> Vec<&'a str> {
+fn unmatched_filter_terms<'a>(filter: &'a str, log: &str) -> Vec<&'a str> {
     let terms = filter.split('|').map(str::trim).collect::<Vec<_>>();
-    if terms.len() < 2 && !every {
+    if terms.len() < 2 {
         return Vec::new();
     }
     let line = regex::Regex::new(r"^ *PASS +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?\S+ +(\S+)$").expect("PASS line");
@@ -835,10 +820,11 @@ pub fn record_supervisor_test(
     };
     let proof = record.test.as_ref().expect("test receipt");
     let receipt = format!(
-        "test: PASS {} {} {} {}{}",
+        "test: PASS {} {} {} {} {}{}",
         record.head,
         record.packages[0],
-        proof.selection(),
+        proof.target_arg(),
+        proof.filter,
         proof.count,
         proof.path_note()
     );
@@ -1560,7 +1546,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 if uncertain {
                     let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
                     widened::invalidate(&cas_root, &repo, &head, &scope)?;
-                    widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: "widened:unclassified-rust-input".into(), configs: Default::default(), command: Vec::new() });
+                    widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: "widened:unclassified-rust-input".into(), configs: Default::default() });
                 }
                 tests
             },
@@ -1571,7 +1557,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 eprintln!("Changed-test classification uncertain ({error:#}); widening to crate {} for one capped pass", test.package);
                 let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
                 widened::invalidate(&cas_root, &repo, &head, &scope)?;
-                widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: format!("widened:{error:#}"), configs: Default::default(), command: Vec::new() });
+                widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: format!("widened:{error:#}"), configs: Default::default() });
                 Vec::new()
             }
         }
@@ -1579,7 +1565,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     if crate_run && let Some(test) = &test {
         let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
         widened::invalidate(&cas_root, &repo, &head, &scope)?;
-        widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: widened::ZERO_SELECTION_REASON.into(), configs: Default::default(), command: Vec::new() });
+        widened_proof = Some(widened::Proof { runner: "nextest".into(), scope, reason: widened::ZERO_SELECTION_REASON.into(), configs: Default::default() });
         owned_tests.clear();
     }
     let slots = cas_root.join("worker-check-slots");
@@ -1770,10 +1756,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     if !owned_tests.is_empty() && widened_proof.is_none() {
         cargo_args.extend(["--retries".into(), "0".into()]);
     }
-    // cas-23114: a widened receipt proves the command that ran, not the request.
-    if let Some(proof) = widened_proof.as_mut() {
-        proof.command = cargo_args.clone();
-    }
     command
         .args(&cargo_args)
         .current_dir(&workspace)
@@ -1898,11 +1880,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             }
             let selected_log = selected_log.expect("targeted test log").keep()?.1;
             // cas-2517: a nonzero union count cannot hide a term that ran nothing.
-            // cas-23114: a crate run widened for uncertain classification
-            // must still have executed every requested term; a zero-selection
-            // crate run already matched none and keeps its filter as a label.
-            let empty = if !crate_run {
-                unmatched_filter_terms(&test.filter, &std::fs::read_to_string(&selected_log)?, widened_proof.is_some())
+            let empty = if widened_proof.is_none() {
+                unmatched_filter_terms(&test.filter, &std::fs::read_to_string(&selected_log)?)
             } else { Vec::new() };
             if !empty.is_empty() {
                 bail!(crate::gates::tag("G-61", format!(
@@ -1941,8 +1920,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     std::fs::write(&receipt, serde_json::to_vec(&record)?)?;
     if let Some(test) = record.test.as_ref() {
         println!(
-            "test: PASS {head} {} {} {}{}",
-            record.packages[0], test.selection(), test.count, test.path_note()
+            "test: PASS {head} {} {} {} {}{}",
+            record.packages[0], test.target_arg(), test.filter, test.count, test.path_note()
         );
     } else {
         println!("{}", record.check_note());

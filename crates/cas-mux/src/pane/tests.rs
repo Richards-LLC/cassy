@@ -856,6 +856,8 @@ mod cases {
             receipt.result().is_none(),
             "written payload without a submit is not Delivered"
         );
+        assert_eq!(receipt.submitted_at(), None, "nothing is submitted before its CR");
+        let opened = std::time::Instant::now();
         gate.open();
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         while receipt.result().is_none() && tokio::time::Instant::now() < deadline {
@@ -867,5 +869,27 @@ mod cases {
             "both physical writes completed"
         );
         assert!(!pane.inject_submit_pending());
+        // cas-b8ab: the submit time is the CR's own write, not the typing's.
+        assert!(receipt.submitted_at().is_some_and(|at| at >= opened));
+        struct RefuseEnter;
+        impl std::io::Write for RefuseEnter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if buf.contains(&b'\r') {
+                    return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "enter refused"));
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        pane.replace_pty_writer_for_test(Box::new(RefuseEnter)).await.unwrap();
+        let failed = pane.inject_prompt_tracked("second body").unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while failed.result().is_none() && tokio::time::Instant::now() < deadline {
+            tokio::task::yield_now().await;
+        }
+        assert!(matches!(failed.result(), Some(Err(_))));
+        assert_eq!(failed.submitted_at(), None, "a failed CR submitted nothing");
     }
 }

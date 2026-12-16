@@ -1160,7 +1160,8 @@ impl Candidate {
             if git(repo, &["merge-tree", "--write-tree", &target, &self.source_sha]).is_err() {
                 return format!("{moved} and {RETIRED_BY_CONFLICT}");
             }
-            if !self.disjoint_target_advance(&target).unwrap_or(false) {
+            // The same per-hunk check that carries an approval (cas-9888).
+            if self.tree_on_with_policy(&target, TargetAdvancePolicy::ExistingProof).is_err() {
                 return format!("{moved} and changed the delivered patch");
             }
         }

@@ -265,8 +265,9 @@ pub enum FactoryOwnership {
     NotFactory,
     /// No agent store could be read, so ownership is unknown.
     Unverified,
-    /// This hook's harness owns the session, or is its first user.
-    Owned,
+    /// This hook's harness owns the session with exactly this ID, or is its
+    /// first user.
+    Owned(String),
     /// The agent store refused this harness as the session's owner.
     Foreign(cas_store::StoreError),
 }
@@ -292,7 +293,7 @@ pub fn factory_ownership(cas_root: Option<&Path>) -> FactoryOwnership {
         Some(crate::agent_id::get_cc_pid_for_hook()),
         None,
     ) {
-        Ok(()) => FactoryOwnership::Owned,
+        Ok(()) => FactoryOwnership::Owned(id),
         Err(error) => FactoryOwnership::Foreign(error),
     }
 }

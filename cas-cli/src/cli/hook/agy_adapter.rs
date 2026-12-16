@@ -45,16 +45,10 @@ fn mcp_call(args: &Value) -> Option<(String, Value)> {
 /// id; the Cassy session id names no file). The payload's `conversationId` is
 /// lifted into `session_id` by [`to_claude_input`] and then swapped for the
 /// Cassy session, so the pairing has to be taken from the raw payload. Only a
-/// harness verified as the session's owner records it, so a nested agy or an
-/// unreadable agent store leaves the mapping alone. This never affects the
-/// guard: a failure is only logged.
+/// harness verified as the owner of the exact, canonical session ID records
+/// it, so a nested agy, a padded ID or an unreadable agent store leaves the
+/// mapping alone. This never affects the guard: a failure is only logged.
 pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>) {
-    if cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() != Ok("1") {
-        return;
-    }
-    let Ok(session) = cas_core::env_overlay::var("CAS_SESSION_ID") else {
-        return;
-    };
     let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(raw) else {
         return;
     };
@@ -66,15 +60,18 @@ pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>)
         return;
     };
     use crate::hooks::FactoryOwnership;
-    match crate::hooks::factory_ownership(cas_root) {
-        FactoryOwnership::Owned => {}
+    let session = match crate::hooks::factory_ownership(cas_root) {
+        FactoryOwnership::Owned(session) => session,
         FactoryOwnership::Foreign(error) => {
             tracing::debug!(%error, "not recording a nested agy conversation");
             return;
         }
         FactoryOwnership::NotFactory | FactoryOwnership::Unverified => return,
+    };
+    if session.trim() != session {
+        return;
     }
-    if let Err(error) = cas_pty::record_agy_conversation_in(&state, session.trim(), conversation) {
+    if let Err(error) = cas_pty::record_agy_conversation_in(&state, &session, conversation) {
         tracing::debug!(%error, "could not record the agy conversation for this session");
     }
 }
@@ -460,6 +457,8 @@ mod tests {
         crate::store::open_agent_store(&root).unwrap().register(&row).unwrap();
         hook("UserPromptSubmit", &mid_turn("nested"));
         hook("Stop", r#"{"hookEventName":"Stop","conversationId":"nested"}"#);
+        env.set("CAS_SESSION_ID", " cas-sess ");
+        hook("UserPromptSubmit", &mid_turn("padded"));
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
         drop(owner.stdin.take());
         owner.wait().unwrap();

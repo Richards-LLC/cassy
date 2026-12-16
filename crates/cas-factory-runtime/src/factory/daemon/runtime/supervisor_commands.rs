@@ -2241,7 +2241,7 @@ pub mod tests {
         // cas-1837, as on prowl: the panel redraws away mid-restart, the walk is cancelled, and the
         // panel is back with nobody walking it. Nothing closed it, so it held every message for 53 minutes.
         let incident: Owner = ("device-a".into(), "reload-2".into());
-        daemon.record_command(incident.clone(), Command::ReloadCassy, None, Phase::Submitted, "submitted".into(), None).unwrap();
+        daemon.record_command(incident.clone(), Command::ReloadCassy, Vec::new(), Phase::Submitted, "submitted".into(), None).unwrap();
         let mut menu = Menu::new(daemon.app.mux.get(&name).unwrap());
         (menu.stage, menu.opened) = (Stage::Working, true);
         daemon.supervisor_commands.records.get_mut(&incident).unwrap().menu = Some(menu);

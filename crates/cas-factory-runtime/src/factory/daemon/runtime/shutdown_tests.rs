@@ -683,7 +683,7 @@ fn shutdown_row_state(cas_dir: &std::path::Path, id: i64) -> (Option<String>, Op
 // app-test #[tokio::test(flavor = "current_thread")]
 pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_bb34() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for (fail, bound) in [(false, true), (true, false)] {
+    for (fail, bound, before_launch) in [(false, true, true), (true, false, false)] {
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let mut daemon = daemon(&root);
@@ -702,10 +702,34 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         earlier.status = cas_types::TaskStatus::Closed;
         earlier.closed_at = Some(chrono::Utc::now() - chrono::Duration::days(120));
         tasks.add(&earlier).unwrap();
+        let mut exited = idle_worker_pane(name, cas_mux::SupervisorCli::Codex);
+        exited.set_harness_session_id(&predecessor.id);
+        exited.mark_exited(None);
+        daemon.app.mux.add_pane(exited);
+        let mut task = cas_types::Task::new("cas-retiring".into(), "Merged delivery".into());
+        task.assignee = Some(name.into());
+        task.created_at = chrono::Utc::now() - chrono::Duration::days(1);
+        tasks.add(&task).unwrap();
+        let spawn_id = queue
+            .enqueue_spawn(1, &[name.to_string()], true, None, Some(SESSION), Some(task.id.as_str()))
+            .unwrap();
+        assert_eq!(queue.poll(SESSION, 1).unwrap()[0].id, spawn_id);
+        daemon.spawn_task = Some((
+            name.into(), Some(spawn_id), None, Some(task.id.clone()), tokio::spawn(std::future::pending()),
+        ));
         crate::worker_lifecycle::retire_after_delivery(&root, &earlier.id).unwrap();
         let stale = queue.peek(10).unwrap();
         assert_eq!(stale.len(), 1, "the still-active predecessor retires for its own delivery");
+        if before_launch {
+            consume_queued_shutdowns(&mut daemon).await;
+        }
+        assert!(
+            !daemon.cancelled_spawns.contains(name),
+            "the predecessor's exited pane let its retirement cancel the successor's launch"
+        );
 
+        daemon.spawn_task = None;
+        daemon.app.mux.remove_worker(name).unwrap();
         register_idle_worker(&root, name);
         let mut worker = agents.get(&format!("agent-{name}")).unwrap();
         worker.factory_session = Some(SESSION.into());
@@ -714,22 +738,18 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
         pane.set_harness_session_id(&worker.id);
         let pid = pane.process_group_id().unwrap();
         daemon.app.adopt_worker_pane_for_test(pane);
-        daemon.enqueue_spawn_requests().unwrap();
-        daemon.process_pending_spawns().await;
+        consume_queued_shutdowns(&mut daemon).await;
         assert!(
             daemon.app.worker_names().contains(&name.to_string()) && alive(pid),
             "the predecessor's retirement stopped the successor that reused its name"
         );
+        assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some(name));
 
         let mut legacy = earlier.clone();
         legacy.id = "cas-legacy".into();
         legacy.created_at = worker.registered_at - chrono::Duration::days(120);
         legacy.closed_at = None;
         tasks.add(&legacy).unwrap();
-        let mut task = cas_types::Task::new("cas-retiring".into(), "Merged delivery".into());
-        task.assignee = Some(name.into());
-        task.created_at = worker.registered_at - chrono::Duration::days(1);
-        tasks.add(&task).unwrap();
         tasks.append_note(&legacy.id, "A later note on the earlier delivery").unwrap();
         crate::worker_lifecycle::retire_after_delivery(&root, &legacy.id).unwrap();
         crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
@@ -780,8 +800,15 @@ pub async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_b
             assert!(Instant::now() < deadline, "retirement request was not dequeued");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        let mut lost = agents.get(&worker.id).unwrap();
+        lost.metadata.remove("worker_retirement_request");
+        agents.update(&lost).unwrap();
         crate::worker_lifecycle::reconcile(&root, SESSION).unwrap();
         assert!(queue.peek(10).unwrap().is_empty());
+        assert_eq!(
+            agents.get(&worker.id).unwrap().metadata.get("worker_retirement_request"),
+            Some(&request_id.to_string()),
+        );
 
         if fail {
             std::fs::rename(root.join("worker-close-locks"), root.join("saved-close-locks")).unwrap();

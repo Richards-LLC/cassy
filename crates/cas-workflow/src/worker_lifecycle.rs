@@ -161,11 +161,10 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
         "process_group_id": null,
         "harness_session_id": worker.id,
     });
-    let request_id = crate::store::open_spawn_queue_store(root)?.enqueue_scoped_shutdown(
+    let request_id = crate::store::open_spawn_queue_store(root)?.enqueue_launch_shutdown(
         &worker.name,
         &launch.to_string(),
-        false,
-        Some(session),
+        session,
     )?;
     let _ = cas_factory::notify_daemon(root);
     current.metadata.insert("worker_retirement_request".into(), request_id.to_string());

@@ -363,15 +363,23 @@ pub trait SpawnQueueStore: Send + Sync {
         factory_session: Option<&str>,
     ) -> Result<i64>;
 
-    /// Queue a daemon teardown bound to one observed launch generation.
+    /// Queue a daemon teardown bound to one observed process generation.
     /// The daemon owns this opaque JSON, stored in the otherwise-unused
     /// shutdown `worker_spec` column. Ordinary operator shutdowns stay unscoped.
     fn enqueue_scoped_shutdown(
         &self,
         worker_name: &str,
         generation_json: &str,
-        force: bool,
         factory_session: Option<&str>,
+    ) -> Result<i64>;
+
+    /// Queue one graceful teardown per factory session and launch generation.
+    /// A repeat returns the first request, processed or not.
+    fn enqueue_launch_shutdown(
+        &self,
+        worker_name: &str,
+        generation_json: &str,
+        factory_session: &str,
     ) -> Result<i64>;
 
     /// Queue a respawn request (for crashed workers)
@@ -857,14 +865,13 @@ impl SpawnQueueStore for SqliteSpawnQueueStore {
         &self,
         worker_name: &str,
         generation_json: &str,
-        force: bool,
         factory_session: Option<&str>,
     ) -> Result<i64> {
         self.enqueue(
             SpawnAction::Shutdown,
             None,
             &[worker_name.to_string()],
-            force,
+            true,
             false,
             Some(generation_json),
             factory_session,
@@ -873,6 +880,40 @@ impl SpawnQueueStore for SqliteSpawnQueueStore {
             None,
             &[],
         )
+    }
+
+    fn enqueue_launch_shutdown(
+        &self,
+        worker_name: &str,
+        generation_json: &str,
+        factory_session: &str,
+    ) -> Result<i64> {
+        crate::shared_db::with_write_retry(|| {
+            let mut conn = crate::shared_db::lock_connection(&self.conn)?;
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let existing = tx
+                .query_row(
+                    "SELECT id FROM spawn_queue
+                     WHERE action = 'shutdown' AND factory_session = ?1 AND worker_spec = ?2
+                     ORDER BY id LIMIT 1",
+                    params![factory_session, generation_json],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?;
+            let id = match existing {
+                Some(id) => id,
+                None => {
+                    tx.execute(
+                        "INSERT INTO spawn_queue (action, worker_names, worker_spec, factory_session, created_at)
+                         VALUES ('shutdown', ?1, ?2, ?3, ?4)",
+                        params![worker_name, generation_json, factory_session, Utc::now().to_rfc3339()],
+                    )?;
+                    tx.last_insert_rowid()
+                }
+            };
+            tx.commit()?;
+            Ok(id)
+        })
     }
 
     fn enqueue_respawn(

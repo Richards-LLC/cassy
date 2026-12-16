@@ -1589,13 +1589,15 @@ fn batch_delivery(id: &str) -> BatchDelivery {
 }
 
 fn approved_train_delivery(target: &str) -> ApprovedTrainDelivery {
-    approved_train_delivery_for(target, None, |_| {})
+    approved_train_delivery_for(target, None, |_| None)
 }
 
 /// `owner_session`: the supervisor registers in that factory session and owns
 /// the train, so train authority (G-113) applies to the merge. `in_review`
-/// runs once the review is dispatched, before its approval is recorded.
-fn approved_train_delivery_for(target: &str, owner_session: Option<&str>, in_review: impl FnOnce(&Path))
+/// runs once the review is dispatched, before its approval is recorded, and
+/// may name the live supervisor that records it instead of the owner, as a
+/// supervisor-direct verdict records its caller.
+fn approved_train_delivery_for(target: &str, owner_session: Option<&str>, in_review: impl FnOnce(&Path) -> Option<String>)
     -> ApprovedTrainDelivery {
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
@@ -1638,12 +1640,12 @@ fn approved_train_delivery_for(target: &str, owner_session: Option<&str>, in_rev
     let dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, &owner.id, &owner.id,
         &cas_types::VerificationProofBoundary::task_at(candidate.proof.clone()),
         chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
-    in_review(root.as_path());
+    let approver = in_review(root.as_path()).unwrap_or_else(|| owner.id.clone());
     let mut verdict = Verification::new("ver-approved".into(), task.id.clone());
     verdict.status = VerificationStatus::Approved;
     verdict.provenance = VerificationProvenance::SupervisorDirect;
-    verdict.agent_id = Some(owner.id.clone());
-    verdict.issuer_agent_id = Some(owner.id.clone());
+    verdict.agent_id = Some(approver.clone());
+    verdict.issuer_agent_id = Some(approver);
     verdict.dispatch_id = Some(dispatch.id.clone());
     record_supervisor_rejection(&root, &verdict, &dispatch);
     ApprovedTrainDelivery { _env: env, dir, root, core, task, source, candidate, dispatch }
@@ -1884,27 +1886,27 @@ fn approval_payload(root: &Path, dispatch: &VerificationDispatch) -> serde_json:
 #[test]
 fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
     for unregister in [true, false] {
-        let mut successor = None;
+        // The respawned supervisor records the approval of the review its predecessor dispatched.
         let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
             approved_train_delivery_for("epic/train", Some("train-factory"),
-                |root| successor = Some(respawn_train_owner(root, "train-factory", unregister)));
-        let successor = successor.unwrap();
+                |root| Some(respawn_train_owner(root, "train-factory", unregister).id));
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert!(train_landed(dir.path(), &source), "unregister={unregister}: {detail}");
         let payload = approval_payload(&root, &dispatch);
         assert_eq!((&payload["requested_by"], &payload["executed_by"]),
-            (&serde_json::json!("owner"), &serde_json::json!(successor.id)), "unregister={unregister}: {payload}");
+            (&serde_json::json!("owner"), &serde_json::json!("owner-respawned")), "unregister={unregister}: {payload}");
     }
 }
 
 #[test]
 fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
     for unregister in [true, false] {
-        // A live supervisor of another factory session never speaks for this one.
-        let ApprovedTrainDelivery { _env, dir, core, source, dispatch, .. } =
-            approved_train_delivery_for("epic/train", Some("train-factory"),
-                |root| { respawn_train_owner(root, "other-factory", unregister); });
+        // The owner approves, then ends before the merge runs. A live
+        // supervisor of another factory session never speaks for this one.
+        let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
+            approved_train_delivery_for("epic/train", Some("train-factory"), |_| None);
+        respawn_train_owner(&root, "other-factory", unregister);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert!(crate::gates::codes_in(&detail).contains(&"G-113"), "unregister={unregister}: {detail}");

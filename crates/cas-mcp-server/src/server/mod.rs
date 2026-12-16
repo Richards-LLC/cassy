@@ -174,8 +174,9 @@ impl CasCore {
 
     /// Whether a supervisor row is still the one this core pinned. A dead row
     /// may be repaired within its epoch on this machine. A live row must name
-    /// the same process, unless an explicit start under this harness rewrote
-    /// it: the proof a daemon needs before it adopts a heartbeat.
+    /// the same process or a live sibling transport of this harness, unless
+    /// an explicit start under this harness rewrote it: the proof a daemon
+    /// needs before it adopts a heartbeat.
     fn still_acts_for(
         &self,
         pinned: Option<&crate::types::Agent>,
@@ -191,8 +192,40 @@ impl CasCore {
         let same_process = pinned.pid == row.pid
             && pinned.pid_starttime == row.pid_starttime
             && pinned.ppid == row.ppid;
-        (same_epoch && if repair { local } else { same_process })
-            || (row.is_alive() && EmbeddedDaemon::owns_current_supervisor(&self.cas_root, row))
+        // A pinned sibling row still names the sibling: re-prove it each time.
+        let sibling = row.pid.is_some_and(|pid| pid != std::process::id())
+            && row.ppid == Some(crate::agent_id::get_cc_pid_for_mcp());
+        (same_epoch && if repair {
+            // A sibling that exited leaves a dead row; an end recorded on it still holds.
+            local && !(sibling
+                && crate::daemon::supervisor_session_ended(&self.cas_root, row).unwrap_or(true))
+        } else if sibling {
+            self.sibling_transport(pinned, row)
+        } else {
+            same_process
+        }) || (row.is_alive() && EmbeddedDaemon::owns_current_supervisor(&self.cas_root, row))
+    }
+
+    /// A Codex native child's first tool call starts another MCP transport
+    /// under the same harness, which re-registers the inherited session
+    /// (cas-df56). Its live backend is a sibling of this core, not a
+    /// successor: same harness incarnation and conversation, no recorded end.
+    fn sibling_transport(&self, pinned: &crate::types::Agent, row: &crate::types::Agent) -> bool {
+        use crate::daemon::{LivenessOutcome, PPID_STARTTIME_KEY};
+        pinned.ppid == row.ppid
+            && pinned.metadata.get(PPID_STARTTIME_KEY) == row.metadata.get(PPID_STARTTIME_KEY)
+            && pinned.cc_session_id == row.cc_session_id
+            && matches!(
+                crate::daemon::evaluate_liveness(
+                    row,
+                    crate::daemon::pid_alive,
+                    crate::daemon::pid_matches_fingerprint,
+                ),
+                LivenessOutcome::Alive { fingerprint_checked: true, .. }
+            )
+            && cas_store::SqliteAgentStore::open(&self.cas_root)
+                .and_then(|store| store.current_supervisor_registration(row))
+                .unwrap_or(false)
     }
 
     pub fn has_server_internal_identity(&self, agent_id: &str) -> bool {
@@ -1493,6 +1526,26 @@ mod role_registration_tests {
             child.kill().unwrap();
             child.wait().unwrap();
             assert!(refused, "old core acted for a live successor: {status}");
+
+            // cas-df56: a native child's first tool call started a second
+            // transport of this harness, which re-registered the session.
+            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let mut sibling = repaired.clone();
+            sibling.pid = Some(child.id());
+            crate::daemon::stamp_pid_fingerprint(&mut sibling, child.id());
+            agents.update(&sibling).unwrap();
+            let kept = core.get_agent_id().is_ok() && core.registration().is_some();
+            // SessionEnd recorded, its row cleanup failed: the pinned sibling ends too.
+            cas_store::SqliteAgentStore::open(&root).unwrap()
+                .record_session_end(&id, Some("exit")).unwrap();
+            let ended_refused = core.get_agent_id().is_err() && core.current_registration(&id).is_none();
+            // The sibling then exits without releasing its row: the end still holds.
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let exit_refused = core.get_agent_id().is_err();
+            assert!(kept, "a sibling transport ended the live supervisor: {status}");
+            assert!(ended_refused, "old core acted for an ended sibling row: {status}");
+            assert!(exit_refused, "old core repaired an ended sibling row after it exited: {status}");
 
             // A successor that took a new epoch and died is not revived.
             let mut ended = agents.get(&id).unwrap();

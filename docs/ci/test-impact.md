@@ -93,8 +93,8 @@ selection that counts zero tests, or one that cannot be counted. It never become
 an empty passing run. A selected run does not save a reusable full-gate receipt and
 skips the MCP store-untouched guard. Its recall receipts record `role=selected`.
 
-`scripts/release.sh` waits for the `Fast Validation` check at the exact release SHA.
-The per-push gate (workspace compile plus affected tests) satisfies it. The weekly
+The per-push gate (workspace compile plus affected tests) satisfies the
+`Fast Validation` check. The weekly
 schedule and `workflow_dispatch` run the full workspace suite, and nothing requires
 that run. When it fails, the fan-in opens one `ci-full-suite` issue, or comments on
 the open one, instead of blocking. A manual `full-validation.yml` run reports as

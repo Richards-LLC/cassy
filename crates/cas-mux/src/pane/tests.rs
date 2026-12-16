@@ -856,6 +856,8 @@ mod cases {
             receipt.result().is_none(),
             "written payload without a submit is not Delivered"
         );
+        assert_eq!(receipt.submitted_at(), None, "nothing is submitted before its CR");
+        let opened = std::time::Instant::now();
         gate.open();
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         while receipt.result().is_none() && tokio::time::Instant::now() < deadline {
@@ -867,5 +869,50 @@ mod cases {
             "both physical writes completed"
         );
         assert!(!pane.inject_submit_pending());
+        // cas-b8ab: the submit time is the CR's own write, not the typing's.
+        assert!(receipt.submitted_at().is_some_and(|(at, _)| at >= opened));
+        struct Held(std::sync::mpsc::Receiver<()>);
+        impl std::io::Write for Held {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.recv().map_err(std::io::Error::other)?;
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (release, held) = std::sync::mpsc::channel();
+        pane.replace_pty_writer_for_test(Box::new(Held(held))).await.unwrap();
+        let key = pane.deliver_panel_key(b"r").await.unwrap();
+        assert_eq!(key.submitted_at(), None, "a queued panel key has not reached the pane");
+        let opened = std::time::Instant::now();
+        release.send(()).unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while key.result().is_none() && tokio::time::Instant::now() < deadline {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(key.result(), Some(Ok(())));
+        assert!(key.submitted_at().is_some_and(|(at, _)| at >= opened));
+        struct RefuseEnter;
+        impl std::io::Write for RefuseEnter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if buf.contains(&b'\r') {
+                    return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "enter refused"));
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        pane.replace_pty_writer_for_test(Box::new(RefuseEnter)).await.unwrap();
+        let failed = pane.inject_prompt_tracked("second body").unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while failed.result().is_none() && tokio::time::Instant::now() < deadline {
+            tokio::task::yield_now().await;
+        }
+        assert!(matches!(failed.result(), Some(Err(_))));
+        assert_eq!(failed.submitted_at(), None, "a failed CR submitted nothing");
+        assert!(pane.deliver_panel_key(b"\x1b").await.is_err(), "a failed pane takes no panel key");
     }
 }

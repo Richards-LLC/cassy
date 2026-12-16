@@ -480,7 +480,8 @@ pub(super) fn reconcile_reused_factory_branch(
                 .iter()
                 .filter(|anchor| git.is_ancestor(anchor, &factory_tip))
                 .collect();
-            let mut lane = std::collections::HashSet::<&str>::new();
+            let mut accepted = std::collections::HashSet::<&str>::new();
+            let mut owned = std::collections::HashSet::<&str>::new();
             for record in records {
                 let (metadata, message) = record.split_once('\u{1f}')?;
                 let mut metadata = metadata.split_whitespace();
@@ -494,36 +495,38 @@ pub(super) fn reconcile_reused_factory_branch(
                 };
                 let upstream = |commit: &str| git.is_ancestor(commit, &target_tip) || granted(commit);
                 let merge = parents.len() > 1;
-                let target_merge = spawn_import.as_ref().is_some_and(|(spawn, _)| spawn == sha)
-                    || merge
-                        && parents[1..].iter().all(|&parent| upstream(parent))
-                        && (lane.contains(parents[0]) || git.is_clean_merge_commit(sha));
-                let lane_merge = !merge
-                    || parents.iter().any(|&parent| lane.contains(parent))
-                        && parents.iter().all(|&parent| lane.contains(parent) || upstream(parent));
+                let spawn = spawn_import.as_ref().is_some_and(|(spawn, _)| spawn == sha);
+                let syncs_target = merge && parents[1..].iter().all(|&parent| upstream(parent));
+                let syncs_owned = syncs_target && owned.contains(parents[0]);
+                let target_merge = spawn || syncs_owned || syncs_target && git.is_clean_merge_commit(sha);
                 // Target-sync subjects often name the target epic. Parent
                 // provenance intentionally wins over that subject here; this
                 // also trusts manual merge resolutions as synchronization.
                 // Every off-target ancestor still faces the ownership check.
                 // cas-f45f (GH #1944): Cassy's own record of a task commit and
                 // a grant answer before the subject rule.
-                let task_owned = identity.matches_known_commit(sha)
+                let claims_another = close_ops::task_attribution::commit_claims_another_task(worktree_path, sha, identity);
+                let verified = identity.matches_known_commit(sha)
                     || granted(sha)
-                    || !close_ops::task_attribution::commit_claims_another_task(worktree_path, sha, identity)
-                        && (anchors.iter().any(|anchor| git.is_ancestor(sha, anchor))
-                            || lane_merge
-                                && !published_parent.as_deref().is_some_and(|parent| git.is_ancestor(sha, parent))
-                                && (identity
-                                    .task_id
-                                    .as_deref()
-                                    .is_some_and(|id| close_ops::message_references_task(message, id))
-                                    || close_ops::commit_is_task_attributable(worktree_path, sha, identity)));
-                has_task_commits |= task_owned;
-                if !target_merge && !task_owned {
+                    || !claims_another && anchors.iter().any(|anchor| git.is_ancestor(sha, anchor));
+                let named = !claims_another
+                    && parents.iter().all(|&parent| accepted.contains(parent) || upstream(parent))
+                    && (!merge || parents.iter().any(|&parent| owned.contains(parent)))
+                    && !published_parent.as_deref().is_some_and(|parent| git.is_ancestor(sha, parent))
+                    && (identity
+                        .task_id
+                        .as_deref()
+                        .is_some_and(|id| close_ops::message_references_task(message, id))
+                        || close_ops::commit_is_task_attributable(worktree_path, sha, identity));
+                has_task_commits |= verified;
+                if !target_merge && !verified && !named {
                     unattributed_commit = format!("{sha} ({subject})");
                     return Some(false);
                 }
-                lane.insert(sha);
+                accepted.insert(sha);
+                if verified || spawn || syncs_owned {
+                    owned.insert(sha);
+                }
             }
             Some(true)
         })

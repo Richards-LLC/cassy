@@ -418,11 +418,16 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         git(&checkout, &["add", "smuggled"]);
         git(&checkout, &["commit", "-q", "-m", &format!("Merge 'staging' into 'epic/round2' ({})", task.id)]);
         let staged = git(&checkout, &["rev-parse", "HEAD"]);
-        std::fs::write(checkout.join("initial"), "dirty").unwrap();
-        refused(&staged);
-        assert_eq!(std::fs::read_to_string(checkout.join("initial")).unwrap(), "dirty");
+        let stage = git(&f.repo, &["rev-parse", "staging"]);
+        for parent in ["staging", "main"] {
+            epic_parent(parent);
+            for tree in ["dirty", "initial"] {
+                std::fs::write(checkout.join("initial"), tree).unwrap();
+                assert!(refused(&staged).contains(&stage), "{parent} parent, {tree} tree");
+                assert_eq!(std::fs::read_to_string(checkout.join("initial")).unwrap(), tree);
+            }
+        }
         assert_eq!(git(&f.origin, &["rev-parse", "epic/round2"]), epic);
-        epic_parent("main");
         git(&checkout, &["reset", "-q", "--hard", &merge]);
         commit(&checkout, "foreign");
         let foreign = git(&checkout, &["rev-parse", "HEAD"]);

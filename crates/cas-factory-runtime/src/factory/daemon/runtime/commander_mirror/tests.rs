@@ -1837,9 +1837,21 @@ pub fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     let third = first.with_file_name("rollout-2026-10-10T12-00-02-peer.jsonl");
     write(&third, peer, "peer", "Peer session answer");
     std::fs::File::open(&third).unwrap().set_modified(SystemTime::now() + std::time::Duration::from_secs(3)).unwrap();
+    // cas-cf2a: a native `spawn_agent` child forks this pane's in-flight turn,
+    // envelope included, and is the newest rollout in the cwd.
+    let mut child_meta = meta.clone();
+    child_meta["payload"]["source"] = serde_json::json!({"subagent":{"thread_spawn":{"depth":1}}});
+    let mut values = vec![child_meta];
+    values.extend(codex_turn_at("spawning", &format!("[cas #{own} operator Alice@phone verified 0s first] Boot words"), "", Utc::now()).into_iter().take(2));
+    values.extend(codex_turn_at("presenter", "Render the guide", "Child refusal", Utc::now()));
+    let child = first.with_file_name("rollout-2026-10-10T12-00-03-subagent.jsonl");
+    std::fs::write(&child, values.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    std::fs::File::open(&child).unwrap().set_modified(SystemTime::now() + std::time::Duration::from_secs(4)).unwrap();
     state.poll_clock = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
     scan(&mut state);
     let replies = operator_replies(&queue);
+    assert!(replies.iter().all(|reply| reply.message != "Child refusal"),
+        "a native subagent's FINAL_ANSWER is never the supervisor's reply");
     assert!(replies.iter().any(|reply| reply.message == "Latest terminal answer"),
         "ownership beyond the tail must still mirror later terminal answers after daemon restart");
     assert_eq!(replies.len(), 1, "another session's answer must never enter this thread");

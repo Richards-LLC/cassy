@@ -1173,15 +1173,18 @@ mod tests {
             "input_tokens", "output_tokens", "minutes", "spend"];
         const CLOUD_SPEND_FIELDS: [&str; 6] = ["harness", "model", "effort", "lane", "cached_input_tokens", "tool_windows_ms"];
         let root = tempfile::tempdir().unwrap();
+        // cas-2589: a provider-refused turn is failed here and crosses as Cloud's no-op.
         let turn = NewQualityEvent::new("spend-turn", QualityPayload::Turn {
             woken_by: WakeChannel::Worker, notice_kind: Some("merge_ready".into()), supersedes: None,
-            actions: vec![], no_op: true, failure: None, input_tokens: Some(10), output_tokens: Some(2), minutes: Some(0.5),
+            actions: vec![], no_op: false, failure: Some(TurnFailure::ProviderPolicy),
+            input_tokens: Some(10), output_tokens: Some(2), minutes: Some(0.5),
             spend: Some(TurnSpend { harness: Some("codex".into()), model: Some("gpt-6.1-sol".into()),
                 effort: Some("high".into()), cached_input_tokens: Some(4),
                 tool_windows_ms: Some(vec![(100, 200)]), ..Default::default() }),
         });
         assert!(record_quality_event(root.path(), &turn).unwrap());
         let row = quality_events_after(root.path(), 0, 10).unwrap().pop().unwrap();
+        assert!(matches!(row.payload, QualityPayload::Turn { failure: Some(TurnFailure::ProviderPolicy), no_op: false, .. }));
         let mut full = row.to_wire();
         full.project_id = Some("peer-project".into());
         let wire = serde_json::to_value(&full).unwrap();
@@ -1190,6 +1193,7 @@ mod tests {
         let keys: Vec<_> = wire["payload"]["spend"].as_object().unwrap().keys().filter(|k| !CLOUD_SPEND_FIELDS.contains(&k.as_str())).collect();
         assert!(keys.is_empty(), "spend fields Cloud would refuse: {keys:?}");
         assert_eq!(wire["payload"]["notice_kind"], "merge_ready");
+        assert_eq!(wire["payload"]["no_op"], true);
         let stripped = full.clone().without_spend();
         assert!(serde_json::to_value(&stripped).unwrap()["payload"].get("spend").is_none());
 

@@ -5,7 +5,6 @@
 //! asks the operator to switch harness, and nothing retries after that.
 use std::path::Path;
 
-use cas_store::{NotificationPriority, PromptQueueStore, QueueOrigin};
 use cas_types::{Agent, AgentRole};
 use chrono::{DateTime, Duration, Utc};
 
@@ -23,12 +22,13 @@ pub(super) struct Refusal {
 
 /// An older refusal is history being read, not a live stall.
 const FRESH_MINUTES: i64 = 30;
-const RETRY_SOURCE: &str = "provider-refusal-retry";
+/// The supervisor notice kind of the one retry.
+pub(super) const RETRY_KIND: &str = "provider_refusal_retry";
 const PAGE_SOURCE: &str = "provider-refusal";
 
 /// Alert for one refused turn. False when a write failed and the alert must
 /// be tried again; every write is keyed on the turn, so a retry repeats nothing.
-pub(super) fn alert(root: &Path, session: &str, queue: &dyn PromptQueueStore, agent: &Agent, refusal: &Refusal) -> bool {
+pub(super) fn alert(root: &Path, session: &str, agent: &Agent, refusal: &Refusal) -> bool {
     if Utc::now() - refusal.at > Duration::minutes(FRESH_MINUTES) {
         return true;
     }
@@ -48,13 +48,16 @@ pub(super) fn alert(root: &Path, session: &str, queue: &dyn PromptQueueStore, ag
             )
         }
         AgentRole::Supervisor if refusal.streak <= 1 => {
-            let prompt = "[cas] Your last turn ended before you could act: the model provider's safety filter refused it. \
-                Cassy is retrying it once. Continue the work that turn was doing. If this turn is refused too, \
-                the operator is asked to switch your harness.";
-            let retried = queue.enqueue_idempotent(
-                RETRY_SOURCE, &agent.name, prompt, Some(session),
-                Some("Retry of a turn the provider refused"), Some(NotificationPriority::High),
-                &format!("{RETRY_SOURCE}:{session}:{}:{}", agent.id, refusal.turn), Some(&QueueOrigin::Daemon),
+            // A supervisor notice, so the daemon's wake gate types it into an idle pane.
+            let retried = crate::supervisor_notices::enqueue_keyed(
+                root,
+                &crate::supervisor_notices::Recipient::agent(agent),
+                RETRY_KIND,
+                "Your last turn ended before you could act: the model provider's safety filter refused it. \
+                 Cassy is retrying it once. Continue the work that turn was doing. If this turn is refused too, \
+                 the operator is asked to switch your harness.",
+                &format!("{RETRY_KIND}:{session}:{}:{}", agent.id, refusal.turn),
+                None,
             );
             if let Err(error) = &retried {
                 tracing::warn!(%error, supervisor = %agent.name, "provider-refusal retry not queued");
@@ -78,8 +81,8 @@ pub(super) fn alert(root: &Path, session: &str, queue: &dyn PromptQueueStore, ag
             &format!("Switch supervisor {} to another harness", agent.name),
             format!(
                 "Supervisor {}'s turn was refused by the model provider again after Cassy's one retry \
-                 (\"{message}\"). Cassy will not retry it again. Switch the supervisor to another harness to keep \
-                 the factory moving, for example by restarting the factory with `cas claude`.",
+                 (\"{message}\"). Cassy will not retry it again. Restart the supervisor on another harness, such as \
+                 Claude, to keep the factory moving.",
                 agent.name,
             ),
             &format!("{PAGE_SOURCE}-switch:{session}:{}:{}", agent.id, refusal.first),

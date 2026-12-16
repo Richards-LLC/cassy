@@ -16,6 +16,16 @@ fn a_new_native_turn_discards_an_unfinished_pending_turn() {
 }
 
 #[test]
+fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589() {
+    real::a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589();
+}
+
+#[test]
+fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589() {
+    real::a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589();
+}
+
+#[test]
 fn a_replay_names_the_checkpoint_wake_of_an_unregistered_worker_cas_95f6() {
     real::a_replay_names_the_checkpoint_wake_of_an_unregistered_worker_cas_95f6();
 }

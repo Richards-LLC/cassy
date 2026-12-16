@@ -2677,3 +2677,97 @@ pub fn harness_prompts_never_become_operator_questions_cas_5c89() {
     );
     assert_eq!(replies[0].reply_to, None);
 }
+
+/// cas-2589: how Codex ends a turn its provider's safety filter refused, as
+/// in the Dec 15 rollouts: the provider's sentence and no reply.
+fn refused_codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
+    let at = at.to_rfc3339();
+    vec![
+        serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_started","turn_id":id}}),
+        serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Continue the task."}]}}),
+        serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete","turn_id":id,"last_agent_message":null,
+            "error":{"message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.","codex_error_info":"cyber_policy"}}}),
+    ]
+}
+
+use crate::factory::daemon::runtime::queue_and_events::SupervisorWakeClass;
+
+/// The daemon gate's verdict on a queued row: `None` never types into an idle pane.
+fn wake_class(row: &cas_store::QueuedPrompt) -> Option<SupervisorWakeClass> {
+    use crate::factory::daemon::FactoryDaemon;
+    FactoryDaemon::supervisor_wake_class(&FactoryDaemon::wake_sender_from_origin(row.origin.as_ref(), None),
+        &row.target, &row.source, &row.prompt)
+}
+
+/// cas-2589: seven refused Codex turns were recorded as no-ops and nobody
+/// was told for 103 minutes. A refused worker turn is recorded failed and
+/// wakes the supervisor once, naming the worker, its task and the error.
+// app-test #[test]
+pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_SESSION", "factory-1");
+    let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+    let mut supervisor = Agent::new_with_role("supervisor-id".into(), "supervisor".into(), AgentRole::Supervisor);
+    supervisor.factory_session = Some("factory-1".into());
+    crate::store::open_agent_store(&f.root).unwrap().register(&supervisor).unwrap();
+    let mut task = cas_types::Task::new("cas-held".into(), "held".into());
+    task.status = cas_types::TaskStatus::InProgress;
+    task.assignee = Some(f.agents[0].name.clone());
+    crate::store::open_task_store_local(&f.root).unwrap().add(&task).unwrap();
+
+    f.append(&refused_codex_turn("refused", Utc::now()));
+    f.scan();
+    f.scan();
+    let turn = f.rows().pop().unwrap();
+    assert_eq!((turn["failure"].as_str(), turn["no_op"].as_bool()), (Some("provider_policy"), Some(false)), "{turn}");
+    let wakes: Vec<_> = f.queue.peek_all(20).unwrap().into_iter().filter(|row| row.target == "supervisor").collect();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    for named in ["turn-worker", "cas-held", "flagged for possible cybersecurity risk"] {
+        assert!(wakes[0].prompt.contains(named), "{named}: {}", wakes[0].prompt);
+    }
+    assert!(crate::prompt_revalidation::parse_blocker_envelope(&wakes[0].prompt).is_some(), "{}", wakes[0].prompt);
+    assert_eq!(wake_class(&wakes[0]), Some(SupervisorWakeClass::Blocker));
+}
+
+/// cas-2589: the refused supervisor's turns were never retried and the
+/// operator was not told. One retry, through a notice that wakes the pane,
+/// and one operator page; a refused retry asks the operator to switch
+/// harness, and further refusals in the run add nothing.
+// app-test #[test]
+pub fn a_refused_codex_supervisor_turn_is_retried_once_then_escalated_cas_2589() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+    let account = f.temp.path().join("account").to_string_lossy().into_owned();
+    let supervisor = &mut f.agents[0];
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.metadata.insert("supervisor_cli".into(), "codex".into());
+    supervisor.metadata.insert("supervisor_account_dir".into(), account);
+    let name = supervisor.name.clone();
+    let queued = |f: &TurnFixture| {
+        let rows = f.queue.peek_all(50).unwrap();
+        let retries: Vec<_> = rows.iter().filter(|row| row.target == name).collect();
+        assert!(retries.iter().all(|row| row.prompt.contains(super::super::provider_refusal::RETRY_KIND)
+            && wake_class(row) == Some(SupervisorWakeClass::Blocker)), "{retries:?}");
+        let pages = rows.iter().filter(|row| row.target == "operator")
+            .map(|row| row.summary.clone().unwrap_or_default()).collect::<Vec<_>>();
+        (retries.len(), pages)
+    };
+    let now = Utc::now();
+    f.append(&refused_codex_turn("refused", now));
+    f.scan();
+    let (retries, pages) = queued(&f);
+    assert_eq!((retries, pages.len()), (1, 1), "{pages:?}");
+    assert!(pages[0].contains("refused by the model provider"), "{pages:?}");
+
+    f.append(&refused_codex_turn("retry-refused", now + chrono::Duration::seconds(1)));
+    f.scan();
+    let (retries, pages) = queued(&f);
+    assert_eq!((retries, pages.len()), (1, 2), "the refused retry is not retried: {pages:?}");
+    assert!(pages[1].starts_with("Switch supervisor"), "{pages:?}");
+
+    f.append(&refused_codex_turn("still-refused", now + chrono::Duration::seconds(2)));
+    f.scan();
+    assert_eq!(queued(&f).0, 1);
+    assert_eq!(queued(&f).1.len(), 2, "one switch page per run of refusals");
+    assert!(f.rows().iter().all(|turn| turn["failure"] == "provider_policy"));
+}

@@ -1349,7 +1349,7 @@ impl Scanner {
                 // Alert only for the newest turn, once every earlier one is recorded.
                 if self.since.is_none() && agent.is_alive() && cursor.caught_up && cursor.outbox.is_empty()
                     && let Some(refusal) = cursor.refused.take()
-                    && !super::provider_refusal::alert(root, session, queue, agent, &refusal)
+                    && !super::provider_refusal::alert(root, session, agent, &refusal)
                 {
                     cursor.refused = Some(refusal);
                 }

@@ -1,5 +1,5 @@
 use crate::tools::core::imports::*;
-use cas_types::{IssueSeverity, review_issue_blocks_today as blocks_today};
+use cas_types::{FindingReach, IssueSeverity, review_issue_blocks_today as blocks_today};
 
 /// Structured task label marking an Open task that was reopened by a rejected
 /// supervisor review and therefore needs a supervisor recovery decision.
@@ -146,9 +146,10 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
     if !matches!(status, VerificationStatus::Approved | VerificationStatus::Rejected) {
         return status;
     }
+    // cas-a791: a theoretical finding is a warning even when another finding rejects.
     for issue in &mut content.issues {
         if let Some(impact) = issue.impact {
-            issue.severity = if impact.blocks() {
+            issue.severity = if impact.blocks() && issue.triage.reach != FindingReach::Theoretical {
                 IssueSeverity::Blocking
             } else {
                 IssueSeverity::Warning
@@ -163,8 +164,10 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
     } else {
         status
     };
-    if normalized == VerificationStatus::Approved {
-        for issue in content.issues.iter_mut().filter(|issue| issue.impact.is_some() && issue.is_blocking()) {
+    // cas-a791: beside a real blocker an unrated theoretical finding is a warning too.
+    // On an approved verdict its saved severity stays the follow-up signal.
+    if normalized == VerificationStatus::Rejected {
+        for issue in content.issues.iter_mut().filter(|issue| issue.triage.reach == FindingReach::Theoretical) {
             issue.severity = IssueSeverity::Warning;
         }
     }

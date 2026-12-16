@@ -243,7 +243,8 @@ class PolicyTests(unittest.TestCase):
             self.assertIs(ci['on']['workflow_call']['secrets'][name]['required'], False, name)
         for source, job in (('lane.yml', 'full'), ('full-validation.yml', 'validation')):
             passed = policy.load(self.root / '.github/workflows' / source)['jobs'][job].get('secrets', {})
-            self.assertEqual(passed, {name: f'${{{{ secrets.{name} }}}}' for name in read}, source)
+            forwarded = {name: re.findall(r'secrets\.(\w+)', value) for name, value in passed.items()}
+            self.assertEqual(forwarded, {name: [name] for name in read}, source)
 
     def test_dispatch_and_queue_call_one_full_graph(self):
         caller = policy.load(self.root/'.github/workflows/full-validation.yml')

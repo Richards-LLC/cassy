@@ -200,7 +200,14 @@ pub(in super::super) fn classify_normal_delivery_turn(
     latest_start: Option<chrono::DateTime<chrono::Utc>>,
     latest_end: Option<chrono::DateTime<chrono::Utc>>,
 ) -> NormalDeliveryTurnEvidence {
-    if message_wake.is_some() || latest_start.is_some_and(|start| start >= delivered_at) {
+    // cas-1568: agy stamps steps to the whole second, so the turn a delivery
+    // starts reads as earlier than the sub-second delivery instant. A
+    // whole-second start in the delivery's own second is that turn.
+    let since_delivery = |start: chrono::DateTime<chrono::Utc>| {
+        start >= delivered_at
+            || (start.timestamp_subsec_nanos() == 0 && start.timestamp() == delivered_at.timestamp())
+    };
+    if message_wake.is_some() || latest_start.is_some_and(since_delivery) {
         return NormalDeliveryTurnEvidence::TurnStarted;
     }
     match (latest_start, latest_end) {

@@ -564,3 +564,74 @@ pub async fn idle_pty_recipient_that_takes_the_turn_retires_the_watchdog_silentl
         "a worker that took the turn must not be nudged"
     );
 }
+
+/// cas-1568: agy stamps transcript steps to the whole second, so the turn a
+/// delivery started read as older than the delivery and an answered message
+/// was nudged again (rows 4331621, 4331628 and 4331637: delivered at
+/// 12:07:10.4, agy turn stamped 12:07:10Z). The transcript is a trimmed real
+/// agy conversation, its Commander prompt moved into the delivery's second.
+/// A lifecycle wake delivered after that turn still gets its nudge.
+// app-test #[tokio::test]
+pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas_1568() {
+    use chrono::SubsecRound;
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_SESSION", "provision-test");
+    let tmp = tempfile::tempdir().unwrap();
+    let cas_dir = crate::store::init_cas_dir(tmp.path()).unwrap();
+    let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
+    daemon.app.set_supervisor_cli_for_test(SupervisorCli::Agy);
+    let pane = daemon.app.supervisor_name().to_string();
+    let mut supervisor = Agent::new_with_role("cas1568-supervisor".into(), pane.clone(), AgentRole::Supervisor);
+    supervisor.cc_session_id = Some("agy-cas1568".into());
+    supervisor.factory_session = Some(daemon.session_name.clone());
+    crate::store::open_agent_store(&cas_dir).unwrap().register(&supervisor).unwrap();
+
+    let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
+    let stamp = cas_store::OperatorStamp { operator: "Alice".into(), device_id: "phone".into(),
+        device_label: "phone".into(), scopes: vec!["message:send".into()], verified: true };
+    let answered = queue.enqueue_operator_message("commander:Alice@phone", "supervisor", "hello",
+        Some("provision-test"), None, None, false, None, &stamp).unwrap().id();
+    let unanswered = queue.enqueue_with_session("lifecycle-wake:1568", "supervisor",
+        "<task-lifecycle transition=\"task_awaiting_merge\"/>", "provision-test").unwrap();
+    let second = (chrono::Utc::now() + chrono::Duration::seconds(1)).trunc_subsecs(0);
+    let delivered = second + chrono::Duration::milliseconds(400);
+
+    let state_dir = env.home().join(".gemini/antigravity-cli");
+    let logs = state_dir.join("brain/conv-cas1568/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let transcript = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+        "/../../cas-cli/tests/fixtures/agy-commander-transcript.jsonl"))
+        .replace("#6274 ", &format!("#{answered} "))
+        .replace("2026-12-10T12:54:29Z", &second.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
+    cas_pty::record_agy_conversation_in(&state_dir, "agy-cas1568", "conv-cas1568").unwrap();
+
+    for (row, at) in [(answered, delivered), (unanswered, delivered + chrono::Duration::seconds(2))] {
+        queue.mark_transport_delivered(row).unwrap();
+        let queued = queue.queued_prompt(row).unwrap().unwrap();
+        daemon.normal_delivery_probes.insert(row, NormalDeliveryProbe {
+            source: queued.source,
+            pane: pane.clone(),
+            target: queued.target,
+            bytes_at_delivery: 0,
+            delivered_at: Instant::now().checked_sub(NORMAL_DELIVERY_OBSERVE_WINDOW).unwrap(),
+            delivered_at_utc: at,
+            prompt: queued.prompt,
+            nudge_sent_at: None,
+            nudges: 0,
+            next_check_at: None,
+            startup_pane: None,
+        });
+    }
+    daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
+
+    assert!(!daemon.normal_delivery_probes.contains_key(&answered),
+        "the turn stamped in the delivery's own second carried the message");
+    assert_eq!(queue.message_delivery_report(answered).unwrap().unwrap().wake_attempt_detail, None,
+        "an answered message gets no watchdog nudge");
+    assert_eq!(daemon.normal_delivery_probes.get(&unanswered).map(|probe| probe.nudges), Some(1));
+    let detail = queue.message_delivery_report(unanswered).unwrap().unwrap().wake_attempt_detail;
+    assert!(detail.as_deref().is_some_and(|detail| detail.starts_with(
+        "delivery watchdog: no turn started 30s after delivery (the recipient's transcript records no turn since delivery)")),
+        "no turn started after this delivery, so the watchdog still nudges: {detail:?}");
+}

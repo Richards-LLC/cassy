@@ -5,5 +5,6 @@
   the supervisor's Cassy MCP had disconnected or left a stale duplicate, so the
   command meant to recover it could not run. Now: the reload is sent in both
   cases. Already current is reported only when exactly one live Cassy MCP runs
-  the installed build, and the reload is confirmed only by a new Cassy MCP
-  started after it was sent.
+  the installed build, and the reload is confirmed only by a Cassy MCP whose
+  process started after the reload was sent. A Cassy MCP that was already
+  running when it was sent never confirms it, even one registered later.

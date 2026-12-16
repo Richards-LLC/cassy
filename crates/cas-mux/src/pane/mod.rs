@@ -1089,6 +1089,15 @@ impl Pane {
             .map_err(|e| Error::terminal(e.to_string()))
     }
 
+    /// Style runs of the same live-screen row as `dump_live_row`, whatever the viewport shows.
+    pub fn live_row_style_runs(&self, row: u16) -> Result<Vec<ghostty_vt::StyleRun>> {
+        let info = self.terminal.scrollback_info();
+        let start = info.total_scrollback.saturating_sub(u32::from(info.viewport_rows));
+        self.terminal
+            .screen_row_style_runs(start + u32::from(row))
+            .map_err(|e| Error::terminal(e.to_string()))
+    }
+
     pub fn row_styles(&self, row: u16) -> Result<Vec<CellStyle>> {
         self.terminal
             .row_cell_styles(row)

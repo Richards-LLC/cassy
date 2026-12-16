@@ -2990,7 +2990,9 @@ async function interruptSupervisor(): Promise<void> {
       return;
     }
     countUsage("supervisor.control");
-    toast(`${took}Interrupted ${supervisorPhrase(machine.id, session)}.`, { thread: key });
+    // No outcome comes back for Esc: say it was sent, with the last reported hold (cas-47995).
+    const queued = supervisorCommands.get(key)?.visibleReceipts.find((receipt) => receipt.phase === "queued");
+    toast(`${took}Interrupt sent to ${supervisorPhrase(machine.id, session)}.${queued ? ` Last reported before it: ${queued.detail}` : ""}`, { thread: key });
   } finally {
     interruptsInFlight.delete(key);
   }

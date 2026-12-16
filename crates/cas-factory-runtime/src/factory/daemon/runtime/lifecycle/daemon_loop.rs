@@ -886,78 +886,7 @@ impl FactoryDaemon {
 
             // Apply debounced resize after 100ms of no new resize events
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::Render);
-            let mut resize_applied = false;
-            if let Some((cols, rows)) = self.pending_resize {
-                if self.pending_resize_at.elapsed() >= Duration::from_millis(100) {
-                    tracing::info!("Applying debounced resize: {}x{}", cols, rows);
-
-                    // Determine if we have full-mode clients that need the full layout resize
-                    let has_full_clients = self
-                        .clients
-                        .values()
-                        .any(|c| c.view_mode == ClientViewMode::Full);
-
-                    if has_full_clients {
-                        // Use the largest full-mode client dimensions for the full layout
-                        let (full_cols, full_rows) = self.dims_for_mode(ClientViewMode::Full);
-                        if full_cols > 0 && full_rows > 0 {
-                            self.cols = full_cols;
-                            self.rows = full_rows;
-                            let _ = self.app.handle_resize(full_cols, full_rows);
-                        }
-                    } else if cols >= COMPACT_WIDTH_THRESHOLD {
-                        // No explicit full clients but this resize is full-sized
-                        self.cols = cols;
-                        self.rows = rows;
-                        let _ = self.app.handle_resize(cols, rows);
-                    }
-
-                    // Update compact terminal dimensions if compact clients exist
-                    let has_compact_clients = self
-                        .clients
-                        .values()
-                        .any(|c| c.view_mode == ClientViewMode::Compact);
-
-                    if has_compact_clients {
-                        let (cc, cr) = self.dims_for_mode(ClientViewMode::Compact);
-                        if cc > 0 && cr > 0 && (cc != self.compact_cols || cr != self.compact_rows)
-                        {
-                            self.compact_cols = cc;
-                            self.compact_rows = cr;
-                            // Resize supervisor PTY to fit compact layout if no full clients
-                            // are connected (phone is the only viewer)
-                            if !has_full_clients {
-                                let sup_rows = cr.saturating_sub(1); // 1 for status bar
-                                let sup_cols = cc;
-                                let sup_name = self.app.supervisor_name().to_string();
-                                if let Some(pane) = self.app.mux.get_mut(&sup_name) {
-                                    let _ = pane.resize(sup_rows, sup_cols);
-                                }
-                            }
-                            // Rebuild compact terminal
-                            let backend = BufferBackend::with_hyperlinks(
-                                cc,
-                                cr,
-                                self.app.compact_pane_hyperlink_map(),
-                            );
-                            self.compact_terminal = Some(Terminal::new(backend)?);
-                        }
-                    }
-
-                    // Reconcile panes that also have GUI/WS/web viewers
-                    // against the dashboard allocation.
-                    self.reconcile_viewer_constrained_panes();
-
-                    // Rebuild pane ring buffers from the virtual terminal's
-                    // current state — after resize the vt reflows content to
-                    // the new dimensions, so we snapshot that and re-encode
-                    // as ANSI bytes. This preserves history for web viewers.
-                    self.rebuild_pane_buffers_from_snapshots();
-
-                    self.pending_resize = None;
-                    resize_applied = true;
-                }
-            }
+            let resize_applied = self.apply_debounced_resize()?;
 
             // Check if full-mode clients need a full redraw
             let needs_full_redraw = self

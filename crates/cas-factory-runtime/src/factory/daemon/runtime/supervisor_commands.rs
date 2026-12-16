@@ -407,19 +407,106 @@ fn picker_open(command: Command, baseline: &str, screen: &str) -> bool {
 }
 
 fn command_prompt(text: &str, native_idle: bool) -> bool {
+    prompt_shown(text, native_idle, &['❯', '›', '>'], codex_placeholder)
+}
+
+/// `command_prompt` on the pane's live screen, the one that admits a command: Codex's prompt
+/// reads as empty only where the pane draws its faint placeholder (cas-47995).
+fn pane_prompt(pane: &cas_mux::Pane, native_idle: bool) -> bool {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
+    // Older Claude Code draws `>`.
+    let glyphs: &[char] = match pane.harness() {
+        Codex => &['›'],
+        Agy => &['>'],
+        Claude => &['❯', '>'],
+        Grok => &['❯'],
+        OpenCode => &['❯', '›', '>'],
+    };
+    prompt_shown(&screen(pane), native_idle, glyphs, |_, at| codex_live_placeholder(pane, at))
+}
+
+/// Whether the composer, the last line in the bottom 12 that starts with one of the harness's
+/// prompt `glyphs`, is empty. A prompt line above it is history and cannot vouch for a recalled
+/// draft (cas-47995). `codex(lines, at)` judges a Codex composer, `› ` and its text.
+fn prompt_shown(text: &str, native_idle: bool, glyphs: &[char], codex: impl Fn(&[&str], usize) -> bool) -> bool {
     let lower = text.to_lowercase();
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
     let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
+    let lines: Vec<&str> = text.lines().collect();
+    // Grok draws its prompt inside a box, a `│` at each end. A `│` that is only typed text,
+    // as in a recalled `› │`, is the draft's own.
+    let unboxed = |line: &str| {
+        let line = line.trim();
+        line.strip_prefix('│').and_then(|inner| inner.strip_suffix('│')).map_or(line, str::trim).to_owned()
+    };
+    let composer = (lines.len().saturating_sub(12)..lines.len()).rev().find(|&at| unboxed(lines[at]).starts_with(glyphs));
     (native_idle || !turn_running(text)) && !lower.contains("select model")
         && !lower.contains("select a model") && !lower.contains("select effort")
         && !compacting && !lower.contains("esc to cancel")
-        && text.lines().rev().take(12).any(|line| {
-            let line = line.trim();
-            // Grok draws its prompt inside a box.
-            matches!(line, "❯" | "›" | ">") || line.starts_with("❯ Try \"")
-                || line == "› Ask Codex to do anything"
-                || line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()) == "❯"
+        && composer.is_some_and(|at| {
+            let line = unboxed(lines[at]);
+            matches!(line.as_str(), "❯" | "›" | ">") || line.starts_with("❯ Try \"")
+                || (line.starts_with("› ") && codex(lines.as_slice(), at))
         })
+}
+
+const CODEX_PLACEHOLDER: &str = "Ask Codex to do anything";
+
+/// Codex's whole placeholder with nothing typed under it. Text alone cannot tell it from a typed
+/// lookalike, so only observation reads it; a command waits for `codex_live_placeholder`.
+fn codex_placeholder(lines: &[&str], at: usize) -> bool {
+    lines[at].trim().strip_prefix("› ") == Some(CODEX_PLACEHOLDER)
+        && !lines.get(at + 1).is_some_and(|next| next.starts_with("  ") && !next.trim().is_empty())
+}
+
+/// Codex's placeholder as the pane draws it: faint, unlike typed or recalled text. codex-cli
+/// 0.177.3 cuts it one column short of the pane's edge (`› Ask Codex` at 12 columns,
+/// `› Ask Codex to do any` at 22, whole from 27) and does not wrap it (cas-47995). A split one
+/// counts only faint on both rows and completing the placeholder exactly.
+fn codex_live_placeholder(pane: &cas_mux::Pane, row: usize) -> bool {
+    let cols = usize::from(pane.cols());
+    // The text after a row's two-column lead (`› ` or a continuation's indent), and whether
+    // every column of it is faint.
+    let row_text = |row: usize, lead: &str| -> Option<(String, bool)> {
+        let row = u16::try_from(row).ok().filter(|row| *row < pane.rows())?;
+        let (text, runs) = (pane.dump_live_row(row).ok()?, pane.live_row_style_runs(row).ok()?);
+        let shown = text.strip_prefix(lead)?.trim_end().to_owned();
+        let faint = (2..2 + shown.chars().count()).all(|col| runs.iter()
+            .any(|run| run.style.faint && (usize::from(run.start_col)..usize::from(run.end_col)).contains(&col)));
+        Some((shown, faint))
+    };
+    let Some((first, true)) = row_text(row, "› ") else { return false };
+    if first.is_empty() || first.starts_with(' ') { return false; }
+    match row_text(row + 1, "  ").filter(|(rest, _)| !rest.trim().is_empty()) {
+        None => {
+            // The cut can end on a space, which the row's trim dropped: `› Ask Codex ` at 13.
+            let cut: String = CODEX_PLACEHOLDER.chars().take(cols.saturating_sub(3)).collect();
+            first == CODEX_PLACEHOLDER || first == cut.trim_end()
+        }
+        Some((rest, faint)) => {
+            let joined = |gap: &str| format!("{first}{gap}{rest}") == CODEX_PLACEHOLDER;
+            faint && !rest.starts_with(' ') && (joined("") || joined(" "))
+        }
+    }
+}
+
+/// Why a queued command still waits, in its receipt's words, or `None` once it can be typed.
+/// Without it a held command read "queued" forever with no cause (cas-47995).
+fn queued_hold(idle: Option<bool>, pane: &cas_mux::Pane, injecting: bool) -> Option<&'static str> {
+    Some(match idle {
+        Some(false) => "the supervisor's turn has not ended",
+        None => "the supervisor's turn state cannot be read",
+        Some(true) if pane.has_exited() => "the supervisor has ended",
+        Some(true) if !pane.ready_for_injection() => "the supervisor is not ready for input",
+        Some(true) if pane.is_composer_dirty() => "an unsent draft is in the supervisor's prompt",
+        Some(true) if injecting => "a message is being typed into the supervisor",
+        Some(true) if !pane_prompt(pane, true) => "the supervisor's empty prompt is not on screen",
+        Some(true) => return None,
+    })
+}
+
+fn slash(command: Command) -> String {
+    format!("/{}", serde_json::to_value(command).ok().and_then(|name| name.as_str().map(str::to_owned)).unwrap_or_default())
 }
 
 /// `output` is what the pane emitted since the command was typed. A repeat command can leave the
@@ -812,7 +899,7 @@ impl FactoryDaemon {
         let Some(text) = Command::ReloadCassy.mapping(pane.harness()) else { return };
         // Unlike a queued command, no operator is waiting: a busy marker on the screen vetoes the reconnect.
         if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
-            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), false) { return; }
+            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !pane_prompt(pane, false) { return; }
         match pane.inject_prompt_tracked(text) {
             Ok(_) => {
                 tracing::info!(%installed, "installed build is newer than the supervisor's Cassy MCP; reconnecting it at the turn boundary");
@@ -854,9 +941,13 @@ impl FactoryDaemon {
         let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
         if text.is_none() && !restart { return; }
-        if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
-            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), true) {
+        if let Some(hold) = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id())) {
             if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
+            let record = self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned");
+            // A queued restart keeps its own account: its reload was typed before. Codex reloads
+            // by restarting, so a queued reload is named, not given a slash command it never types.
+            let name = if reload { "Reload Cassy".to_owned() } else { slash(command) };
+            if !rerun { record.receipt.detail = format!("{name} is queued: {hold}. Nothing has been typed yet."); }
             return;
         }
         if walks && let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {
@@ -948,6 +1039,25 @@ impl FactoryDaemon {
         record.receipt.phase = Phase::Refused; record.receipt.detail = detail; record.menu = None;
         record.at = Utc::now(); record.started = Instant::now();
         if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+    }
+    /// End a queued command, or the tracking of an open chooser, with nothing typed. `by` names
+    /// what cancelled it when that was not Dismiss.
+    fn cancel_held(&mut self, owner: &Owner, by: &str) {
+        let Some(record) = self.supervisor_commands.records.get_mut(owner) else { return };
+        record.receipt.detail = if record.reload_restart {
+            format!("Queued restart cancelled{by}. The supervisor was not restarted and Cassy was not reloaded.")
+        } else if record.receipt.phase == Phase::Queued {
+            format!("Queued command cancelled{by}. Nothing was typed.")
+        } else { "Chooser tracking cancelled. Nothing was typed; close the native chooser before sending another command.".into() };
+        record.reload_restart = false;
+        record.receipt.phase = Phase::Cancelled;
+        record.receipt.interactive = false;
+        record.started = Instant::now();
+        record.at = Utc::now();
+        if let Some(job) = record.hook.take() { job.abort(); }
+        if let Some(job) = self.supervisor_commands.readiness.take() { job.abort(); }
+        if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
+        self.supervisor_commands.readiness_polled = None;
     }
     /// The harness's own reload did not start a new Cassy: the supervisor restarts at the next quiet
     /// moment any queued command waits for. The store keeps its submitted row, so a daemon restart
@@ -1074,7 +1184,7 @@ impl FactoryDaemon {
             anyhow::ensure!(native_idle != Some(false), TurnOpen);
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
             anyhow::ensure!(!pane.has_exited() && pane.ready_for_injection() && !pane.is_composer_dirty()
-                && !self.app.mux.pane_inject_busy(pane.id()) && command_prompt(&screen(pane), native_idle == Some(true)),
+                && !self.app.mux.pane_inject_busy(pane.id()) && pane_prompt(pane, native_idle == Some(true)),
                 "The supervisor is busy or its empty prompt is not confirmed. Wait until its turn ends.");
             let bytes = pane.bytes_received();
             if self.last_pane_output_bytes.insert(pane.id().to_owned(), bytes) != Some(bytes) || !self.pane_silent_since.contains_key(pane.id()) {
@@ -1086,18 +1196,19 @@ impl FactoryDaemon {
         }
     }
     /// Hold an admitted command until the native turn ends; nothing is typed yet.
-    fn queue_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>) -> anyhow::Result<DaemonMessage> {
-        let name = serde_json::to_value(command).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    fn queue_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
         self.record_command(owner, command, reload_before, Phase::Queued,
-            format!("/{name} is queued until the supervisor's current turn ends and its prompt is empty. Nothing has been typed yet."))
+            format!("{} is queued until the supervisor's current turn ends and its prompt is empty. Nothing has been typed yet.", slash(command)), replaces)
     }
     /// Reserve a receipt that types nothing now: queued work, or an outcome
-    /// already known at admission.
-    fn record_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>, phase: Phase, detail: String) -> anyhow::Result<DaemonMessage> {
+    /// already known at admission. The queued command it `replaces` ends only once
+    /// the reservation holds, and before the queue advances (cas-47995).
+    fn record_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
         let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: current_birth(), shell: None, menu: None, reload_restart: false };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
+        if let Some(replaced) = replaces { self.cancel_held(replaced, &format!(" by {}", slash(command))); }
         self.supervisor_commands.records.insert(owner.clone(), record);
         if queued {
             self.supervisor_commands.readiness_polled = None;
@@ -1129,7 +1240,7 @@ impl FactoryDaemon {
             && server.is_installed_build(&version, build.as_deref())
         {
             let badge = loaded_badge(&server).unwrap_or_else(|| format!("cassy {version}"));
-            return self.record_command(owner, Command::ReloadCassy, None, Phase::Observed, format!("Already current: {badge}. Nothing was sent."))
+            return self.record_command(owner, Command::ReloadCassy, None, Phase::Observed, format!("Already current: {badge}. Nothing was sent."), None)
                 .map(ReloadAdmission::Answered);
         }
         // An idle Claude prompt reconnects now; anything busy, and every Codex
@@ -1138,7 +1249,7 @@ impl FactoryDaemon {
             return Ok(ReloadAdmission::TypeNow(server.pid));
         }
         self.record_command(owner, Command::ReloadCassy, Some(server.pid), Phase::Queued,
-            "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into())
+            "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into(), None)
             .map(ReloadAdmission::Answered)
     }
     /// Check a Model pick against the supervisor account's served list; an unreadable list types nothing.
@@ -1199,13 +1310,18 @@ impl FactoryDaemon {
             self.supervisor_commands.evict_expired();
             anyhow::ensure!(self.supervisor_commands.records.len() < RECEIPT_CAP, "Too many supervisor commands in the last 10 minutes. Try again shortly.");
             anyhow::ensure!(!command.needs_confirmation() || *confirmed, "This command needs confirmation.");
-            if let Some(blocking) = self.supervisor_commands.records.values().find(|r| matches!(r.receipt.phase, Phase::Queued | Phase::Submitted) || r.receipt.interactive) {
-                let name = serde_json::to_value(blocking.receipt.command)?.as_str().unwrap_or_default().to_owned();
+            // Exit takes the place of a queued command, which typed nothing and may never be
+            // typable; the operator who wants out is not sent to Dismiss first (cas-47995).
+            let replaceable = |r: &Record| *command == Command::Exit && r.receipt.phase == Phase::Queued && !r.receipt.interactive;
+            if let Some(blocking) = self.supervisor_commands.records.values()
+                .find(|r| (matches!(r.receipt.phase, Phase::Queued | Phase::Submitted) || r.receipt.interactive) && !replaceable(*r)) {
+                let name = slash(blocking.receipt.command);
                 if blocking.receipt.phase == Phase::Submitted {
-                    anyhow::bail!("/{name} has been submitted and is awaiting an outcome. Wait for it to finish; Dismiss cannot cancel a submitted command.");
+                    anyhow::bail!("{name} has been submitted and is awaiting an outcome. Wait for it to finish; Dismiss cannot cancel a submitted command.");
                 }
-                anyhow::bail!("/{name} is still pending. Use Dismiss command status on its card to cancel it. An open native chooser can also be closed with Close chooser.");
+                anyhow::bail!("{name} is still pending. Use Dismiss command status on its card to cancel it. An open native chooser can also be closed with Close chooser.");
             }
+            let replaced = self.supervisor_commands.records.iter().find(|(_, r)| replaceable(*r)).map(|(owner, _)| owner.clone());
             let shell_input = match &request { Request::Shell { input } => Some(input.clone()), _ => None };
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
             let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
@@ -1218,7 +1334,7 @@ impl FactoryDaemon {
             if let Some(reason) = command.unavailable(harness) { anyhow::bail!(reason); }
             if matches!(*command, Command::Finish | Command::Standby) {
                 anyhow::ensure!(self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited()), "The supervisor has ended.");
-                return self.queue_command(owner, *command, None);
+                return self.queue_command(owner, *command, None, None);
             }
             let reload_before = if *command == Command::ReloadCassy {
                 match self.admit_reload(owner.clone(), *confirmed).await? {
@@ -1226,14 +1342,15 @@ impl FactoryDaemon {
                     ReloadAdmission::TypeNow(pid) => Some(pid),
                 }
             } else { None };
-            if reload_before.is_none() {
-                match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
-                    .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
-                    // A queued `!` line or model pick would sit in the store; the operator resends it instead.
-                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() && model_text.is_none() => return self.queue_command(owner, *command, None),
-                    ready => ready?,
-                }
-            }
+            let queue = reload_before.is_none() && match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
+                .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
+                // A queued `!` line or model pick would sit in the store; the operator resends it instead.
+                Err(error) if error.is::<TurnOpen>() && shell_input.is_none() && model_text.is_none() => true,
+                ready => { ready?; false }
+            };
+            // Only an admitted Exit whose own receipt is reserved replaces it; a refused one,
+            // or one whose reservation fails, leaves it queued.
+            if queue { return self.queue_command(owner, *command, None, replaced.as_ref()); }
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
             let text = match (&shell_input, model_text) {
                 (Some(input), _) => format!("!{}", input.as_str()),
@@ -1247,6 +1364,7 @@ impl FactoryDaemon {
             let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: current_birth(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
             let write = pane.inject_prompt_tracked(&text)?;
+            if let Some(replaced) = &replaced { self.cancel_held(replaced, &format!(" by {}", slash(*command))); }
             self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: current_birth(), shell: shell_input, menu: None, reload_restart: false });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
@@ -1254,25 +1372,10 @@ impl FactoryDaemon {
         // Cancel before advancing queued Finish: Dismiss must never submit it,
         // even if the prompt became ready in the meantime. No PTY bytes here.
         if request == Request::Cancel {
-            let record = self.supervisor_commands.records.get_mut(&owner).expect("command owner checked");
+            let record = &self.supervisor_commands.records[&owner];
             anyhow::ensure!(record.receipt.phase != Phase::Submitted, "This command has already been submitted. Wait for its outcome; Dismiss cannot cancel it.");
-            if record.receipt.phase == Phase::Queued || record.receipt.interactive {
-                record.receipt.detail = if record.reload_restart {
-                    "Queued restart cancelled. The supervisor was not restarted and Cassy was not reloaded."
-                } else if record.receipt.phase == Phase::Queued {
-                    "Queued command cancelled. Nothing was typed."
-                } else { "Chooser tracking cancelled. Nothing was typed; close the native chooser before sending another command." }.into();
-                record.reload_restart = false;
-                record.receipt.phase = Phase::Cancelled;
-                record.receipt.interactive = false;
-                record.started = Instant::now();
-                record.at = Utc::now();
-                if let Some(job) = record.hook.take() { job.abort(); }
-                if let Some(job) = self.supervisor_commands.readiness.take() { job.abort(); }
-                if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
-                self.supervisor_commands.readiness_polled = None;
-            }
-            return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
+            if record.receipt.phase == Phase::Queued || record.receipt.interactive { self.cancel_held(&owner, ""); }
+            return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: self.supervisor_commands.records[&owner].receipt.clone() });
         }
         self.advance_queued_command();
         let record = self.supervisor_commands.records.get_mut(&owner).expect("command owner checked");
@@ -1574,7 +1677,9 @@ pub mod tests {
         for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
             let (root, mut daemon) = fixture_for(cli).await;
             let name = daemon.app.supervisor_name().to_owned();
-            daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
+            // Each harness's own empty prompt: Codex draws `›`.
+            let prompt = if cli == cas_mux::SupervisorCli::Codex { "\x1bc\x1b[20;1H›" } else { "\x1bc\x1b[20;1H❯" };
+            daemon.app.mux.get_mut(&name).unwrap().feed(prompt.as_bytes()).unwrap();
             quiet_for(&mut daemon, &name, COMMAND_SETTLE);
             let run = Request::Run { command, confirmed: false };
             if cli != cas_mux::SupervisorCli::Claude {
@@ -1807,7 +1912,7 @@ pub mod tests {
         daemon.advance_reload_menu().await;
         assert!(!held(&daemon), "the panel is gone");
         daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
-        daemon.record_command(owner.clone(), Command::ReloadCassy, None, Phase::Submitted, "submitted".into()).unwrap();
+        daemon.record_command(owner.clone(), Command::ReloadCassy, None, Phase::Submitted, "submitted".into(), None).unwrap();
         let menu = Menu::new(daemon.app.mux.get(&name).unwrap());
         daemon.supervisor_commands.records.get_mut(&owner).unwrap().menu = Some(menu);
         daemon.app.mux.get(&name).unwrap().deliver_user_input(b"\x1b[B", cas_mux::UserInputKind::KeyStream).await.unwrap();
@@ -2157,15 +2262,101 @@ pub mod tests {
         let observed = store.get("single-sup").unwrap();
         assert_eq!(observed.metadata.get("supervisor_model").map(String::as_str), Some("gpt-6.1-sol"));
         assert_eq!(observed.metadata.get("supervisor_effort").map(String::as_str), Some("xhigh"));
-        codex.dispatch_supervisor_command(Request::Run { command: Command::Finish, confirmed: true }, "cmd-finish".into(), owner).await.unwrap();
+        // cas-47995: a headless 80x24 daemon left this pane 22 columns beside one worker, where
+        // codex-cli 0.177.3 cuts its faint placeholder one column short of the edge. Finish is
+        // still typed there.
+        fn shows_prompt(codex: &mut FactoryDaemon, name: &str, screen: &str) -> bool {
+            codex.app.mux.get_mut(name).unwrap().feed(screen.as_bytes()).unwrap();
+            pane_prompt(codex.app.mux.get(name).unwrap(), true)
+        }
+        let rule = "─".repeat(22);
+        let composer = |lines: &str| format!("\x1bc\x1b[19;1H{rule}\r\n{lines}\r\n{rule}\r\n  gpt-6.1-sol xhigh");
+        let faint = |text: &str| format!("\x1b[2m{text}\x1b[0m");
+        let placeholder = |shown: &str| composer(format!("› {}", faint(shown)).as_str());
+        // Typed or recalled text is not faint: the review's recalled `› Ask Codex` and a typed
+        // copy of the whole placeholder on a wide pane are drafts.
+        codex.app.mux.get_mut(&name).unwrap().resize(24, 80).unwrap();
+        assert!(shows_prompt(&mut codex, &name, &placeholder("Ask Codex to do anything")));
+        assert!(!shows_prompt(&mut codex, &name, &composer("› Ask Codex to do anything")), "a typed copy of the placeholder");
+        assert!(!shows_prompt(&mut codex, &name, &composer("› Ask Codex")), "a recalled prefix");
+        assert!(!shows_prompt(&mut codex, &name, &placeholder("Ask Codex")), "a faint prefix short of the edge is not cut");
+        codex.app.mux.get_mut(&name).unwrap().resize(24, 22).unwrap();
+        assert!(!shows_prompt(&mut codex, &name, &composer("› Ask Codex to do any")), "a typed lookalike exactly the cut width");
+        assert!(!shows_prompt(&mut codex, &name, &composer("› Ask Codex to do\r\n  anything")), "codex-cli 0.177.3 draws a typed draft of the placeholder's words so");
+        assert!(shows_prompt(&mut codex, &name, &composer(format!("› {}\r\n  {}", faint("Ask Codex to do anyt"), faint("hing")).as_str())), "split mid-word");
+        assert!(shows_prompt(&mut codex, &name, &composer(format!("› {}\r\n  {}", faint("Ask Codex to do"), faint("anything")).as_str())), "split at a word");
+        assert!(!shows_prompt(&mut codex, &name, &composer(format!("› {}\r\n  hing", faint("Ask Codex to do anyt")).as_str())), "typed text under a faint row");
+        assert!(!shows_prompt(&mut codex, &name, &composer(format!("› {}\r\n  {}", faint("Ask Codex to do"), faint("anything more")).as_str())), "a split that runs past the placeholder");
+        // Only the composer, the last prompt line, is judged: one above it is history.
+        let recalled = |history: &str| format!("\x1bc\x1b[17;1H{history}\r\n{rule}\r\n› fix it\r\n{rule}\r\n  gpt-6.1-sol xhigh");
+        for history in [format!("› {}", faint("Ask Codex to do any")), "›".into(), ">".into(), "❯".into(), "❯ Try \"fix lint errors\"".into()] {
+            assert!(!shows_prompt(&mut codex, &name, &recalled(&history)), "{history:?} above a recalled draft");
+        }
+        codex.app.mux.get_mut(&name).unwrap().resize(24, 13).unwrap();
+        assert!(shows_prompt(&mut codex, &name, &placeholder("Ask Codex ")), "a cut that ends on a space");
+        codex.app.mux.get_mut(&name).unwrap().resize(24, 22).unwrap();
+        let cut = placeholder("Ask Codex to do any");
+        let typed = |from: usize| String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()[from..]).into_owned();
+        let from = std::fs::read(root.path().join("input")).unwrap().len();
+        codex.app.mux.get_mut(&name).unwrap().feed(cut.as_bytes()).unwrap();
+        codex.dispatch_supervisor_command(Request::Run { command: Command::Finish, confirmed: true }, "cmd-finish".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
-            while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") {
+            while codex.app.mux.pane_inject_busy(&name) || !typed(from).ends_with('\r') {
                 codex.advance_queued_command();
                 tokio::task::yield_now().await;
             }
         }).await.unwrap();
-        let input = std::fs::read(root.path().join("input")).unwrap();
-        assert!(!input.windows(b"$finish".len()).any(|bytes| bytes == b"$finish"), "Codex's skill picker must not consume the command submit");
+        assert!(typed(from).contains("finish") && !typed(from).contains("$finish"), "Codex's skill picker must not consume the command submit");
+        codex.supervisor_commands.records.get_mut(&("device-a".into(), "cmd-finish".into())).unwrap().receipt.phase = Phase::Observed;
+        // A wrapped draft holds the next Finish, and its receipt says why.
+        let from = std::fs::read(root.path().join("input")).unwrap().len();
+        codex.app.mux.get_mut(&name).unwrap().feed(composer("› Ask Codex to do\r\n  anything else").as_bytes()).unwrap();
+        codex.dispatch_supervisor_command(Request::Run { command: Command::Finish, confirmed: true }, "cmd-held".into(), owner.clone()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !codex.supervisor_commands.readiness.as_ref().is_some_and(|job| job.is_finished()) { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let held = codex.dispatch_supervisor_command(Request::Status, "cmd-held".into(), owner.clone()).await.unwrap();
+        let hold = "/finish is queued: the supervisor's empty prompt is not on screen. Nothing has been typed yet.";
+        assert!(matches!(held, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Queued && receipt.detail == hold), "{held:?}");
+        // A recalled `› │` is a draft, not Grok's boxed prompt: no keystroke marked the composer
+        // dirty, and still nothing is typed.
+        codex.app.mux.get_mut(&name).unwrap().feed(composer("› │").as_bytes()).unwrap();
+        assert!(!codex.app.mux.get(&name).unwrap().is_composer_dirty());
+        codex.supervisor_commands.readiness_polled = None;
+        codex.advance_queued_command();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !codex.supervisor_commands.readiness.as_ref().is_some_and(|job| job.is_finished()) { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let held = codex.dispatch_supervisor_command(Request::Status, "cmd-held".into(), owner.clone()).await.unwrap();
+        assert!(matches!(held, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Queued && receipt.detail == hold), "{held:?}");
+        assert!(typed(from).is_empty() && !codex.app.mux.pane_inject_busy(&name), "nothing is sent behind a recalled `› │`");
+        // An Exit whose own receipt cannot be reserved leaves the held Finish queued, whether it
+        // would be typed now or queued behind a turn.
+        let taken = serde_json::json!({"receipt": {"device_id": "device-a", "client_ref": "cmd-exit-taken"}});
+        assert!(durable::write(codex.app.cas_dir(), &codex.session_name, &name, &taken, durable::Write::Reserve).unwrap());
+        let exit_taken = || Request::Run { command: Command::Exit, confirmed: true };
+        codex.app.mux.get_mut(&name).unwrap().feed(cut.as_bytes()).unwrap();
+        assert!(codex.dispatch_supervisor_command(exit_taken(), "cmd-exit-taken".into(), owner.clone()).await.is_err(), "typed now");
+        std::fs::write(&rollout, format!("{meta}\n{}\n{}\n{}\n", turn("task_started"), turn("task_complete"), turn("task_started"))).unwrap();
+        assert!(codex.dispatch_supervisor_command(exit_taken(), "cmd-exit-taken".into(), owner.clone()).await.is_err(), "queued");
+        let held = &codex.supervisor_commands.records[&("device-a".into(), "cmd-held".into())].receipt;
+        assert_eq!((held.phase.clone(), held.detail.as_str(), typed(from)), (Phase::Queued, hold, String::new()));
+        // Exit takes the held command's place while a turn runs, and is typed once it ends.
+        std::fs::write(&rollout, format!("{meta}\n{}\n{}\n{}\n", turn("task_started"), turn("task_complete"), turn("task_started"))).unwrap();
+        let exit = codex.dispatch_supervisor_command(Request::Run { command: Command::Exit, confirmed: true }, "cmd-exit".into(), owner).await.unwrap();
+        assert!(matches!(exit, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Queued), "{exit:?}");
+        let held = &codex.supervisor_commands.records[&("device-a".into(), "cmd-held".into())].receipt;
+        assert_eq!(held.phase, Phase::Cancelled);
+        assert_eq!(held.detail, "Queued command cancelled by /exit. Nothing was typed.");
+        codex.app.mux.get_mut(&name).unwrap().feed(cut.as_bytes()).unwrap();
+        std::fs::write(&rollout, format!("{meta}\n{}\n{}\n{}\n{}\n", turn("task_started"), turn("task_complete"), turn("task_started"), turn("task_complete"))).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !typed(from).ends_with('\r') {
+                codex.advance_queued_command();
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert_eq!((typed(from).matches("/exit").count(), typed(from).matches("finish").count()), (1, 0));
     }
     /// cas-7629: receipts past the replay window are evicted, so command 257
     /// still runs, while a replay inside the window returns its stored receipt.
@@ -2218,7 +2409,7 @@ pub mod tests {
 
         let (codex_root, mut codex) = fixture_for(cas_mux::SupervisorCli::Codex).await;
         let codex_name = codex.app.supervisor_name().to_owned();
-        codex.app.mux.get_mut(&codex_name).unwrap().feed("\x1bc\x1b[20;1H› Ask Codex to do anything".as_bytes()).unwrap();
+        codex.app.mux.get_mut(&codex_name).unwrap().feed("\x1bc\x1b[20;1H› \x1b[2mAsk Codex to do anything\x1b[0m".as_bytes()).unwrap();
         quiet_for(&mut codex, &codex_name, COMMAND_SETTLE);
         codex.dispatch_supervisor_command(bang(), "bang-codex".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -2493,7 +2684,7 @@ pub mod tests {
         assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed));
         // A repeat /compact prints the same cell; its old copy scrolls away and
         // the screen is unchanged, so only the pane's new output proves it (cas-7ec8).
-        let status = "\x1bc\x1b[12;1H• Context compacted · 44s\r\n\x1b[20;1H› Ask Codex to do anything";
+        let status = "\x1bc\x1b[12;1H• Context compacted · 44s\r\n\x1b[20;1H› \x1b[2mAsk Codex to do anything\x1b[0m";
         daemon.app.mux.get_mut(&name).unwrap().feed(status.as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         let input = std::fs::read(root.path().join("input")).unwrap().len();
@@ -2599,5 +2790,14 @@ pub mod tests {
         assert!(!idle_prompt("Still booting"));
         assert!(!idle_prompt("Compacting conversation…\n│ ❯                │"), "Grok mid-compaction");
         assert!(idle_prompt("Compacting conversation…\nCompaction completed in 5.5s.\n│ ❯                │"), "Grok's finished compaction leaves its start line in history");
+        // cas-47995: text admits only Codex's whole placeholder with nothing typed under it; a cut
+        // or split one needs the pane's faint cells (native dispatch test).
+        assert!(idle_prompt("──────────────────────\n› Ask Codex to do anything\n──────────────────────\n  gpt-5.5 high"));
+        assert!(!idle_prompt("──────────────────────\n› Ask Codex to do any\n──────────────────────\n  gpt-5.5 high"), "a typed lookalike");
+        assert!(!idle_prompt("› Ask Codex to do\n  anything\n──"), "codex-cli 0.177.3 draws a typed draft of the placeholder's words so");
+        assert!(!idle_prompt("› Ask Codex to do anything\n  please\n──"), "draft text under the whole placeholder");
+        assert!(!idle_prompt("› Ask\n──"));
+        assert!(!idle_prompt("❯\nreply\n❯ draft\n? for shortcuts"), "a prompt in history above a draft");
+        assert!(!idle_prompt("› Ask Codex to do anything\n──\n› fix it\n──"), "a placeholder in history above a draft");
     }
 }

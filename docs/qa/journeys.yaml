@@ -6500,10 +6500,10 @@ journeys:
     (visible "Interrupt"), both available; no pane host, terminal or canvas stands beside the thread (cas-f285);
     no control, palette command or text names a terminal view
   - Interrupt the supervisor from the keyboard — Tab from the list search reaches Interrupt without stopping in
-    a terminal; Enter sends one InterruptPane for the supervisor pane, the toast says "Interrupted the cas-src supervisor.",
+    a terminal; Enter sends one InterruptPane for the supervisor pane, the toast says "Interrupt sent to the cas-src supervisor.",
     and focus stays on Interrupt
   - 'Take control from another device to interrupt — with Studio iPad in control, Interrupt forces the take and
-    says so: "Took control from Studio iPad. Interrupted the cas-src supervisor."'
+    says so: "Took control from Studio iPad. Interrupt sent to the cas-src supervisor."'
   - Read the raw output from the keyboard — Enter on Raw output opens the "Raw output" drawer, described as read-only,
     with the supervisor's text ("The supervisor is ready.") read from the daemon's rendered rows; it takes no text
     and typing in it sends nothing; Escape closes it and returns focus to Raw output

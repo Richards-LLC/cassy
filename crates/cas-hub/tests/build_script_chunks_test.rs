@@ -15,7 +15,16 @@ fn fixture_cargo(package: &Path) -> Command {
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER");
+        .env_remove("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER")
+        // cas-c883: self-hosted slots export a persistent per-slot target dir
+        // and sccache settings; the fixture must build only into its own tree.
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("SCCACHE_") {
+            command.env_remove(key);
+        }
+    }
     command
 }
 
@@ -31,14 +40,8 @@ fn assert_cargo_success(output: &Output) {
 
 fn run_fixture(package: &Path) -> Output {
     let output = fixture_cargo(package)
-        .args([
-            "run",
-            "--offline",
-            "--locked",
-            "-vv",
-            "--target-dir",
-            "target",
-        ])
+        .args(["run", "--offline", "--locked", "-vv", "--target-dir"])
+        .arg(package.join("target"))
         .output()
         .expect("start fixture Cargo");
     assert_cargo_success(&output);
@@ -109,7 +112,8 @@ edition = "2024"
     let initial = run_fixture(&package);
     assert!(
         build_script_ran(&initial),
-        "initial build did not run build.rs"
+        "initial build did not run build.rs:\n{}",
+        String::from_utf8_lossy(&initial.stderr),
     );
     assert_chunks(&initial, &[]);
     let unchanged = run_fixture(&package);

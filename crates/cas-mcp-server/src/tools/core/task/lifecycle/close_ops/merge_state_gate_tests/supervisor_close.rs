@@ -329,7 +329,10 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         let base = crate::config::resolved_factory_artifact_paths(
             &cas_dir, crate::config::Config::load(&cas_dir).unwrap().factory().artifacts_root.as_deref(),
         ).base;
-        let published_ledger = |owner: &str| {
+        // The receipt writer stores the path the ledger validator resolves. As
+        // on a peer, a fetched ledger leaves the publisher's path absent and
+        // this machine's `<artifact-id>-LEDGER.md` copy is read in place.
+        let published_ledger = |owner: &str, fetched: bool| {
             let roots = crate::artifacts::paths::PublishRoots::new(&cas_dir, &base, owner);
             let path = roots.task_artifacts_dir.join("LEDGER.md");
             std::fs::create_dir_all(&roots.task_artifacts_dir).unwrap();
@@ -341,19 +344,25 @@ pub async fn run_epic_close_fixture_cas_7e91e(
             ), owner)).unwrap();
             let context = crate::artifacts::PublishContext { store: &artifacts, roots, task_id: owner.into(), cloud: None };
             let artifact = crate::artifacts::publish(&context, &path).unwrap().artifact;
+            if fetched {
+                std::fs::rename(&path, path.with_file_name(format!("{}-LEDGER.md", artifact.id))).unwrap();
+            }
+            let (_, stored) = crate::qa_batch::validate_ledger(&cas_dir, &artifact.id, &path).unwrap();
             let attested = cas_store::QaBatchReceipt {
-                id: format!("qab-{owner}"), ledger_artifact_id: artifact.id, ledger_path: path.display().to_string(),
+                id: format!("qab-{owner}"), ledger_artifact_id: artifact.id, ledger_path: stored.to_string_lossy().into_owned(),
                 ledger_sha256: artifact.sha256, ledger_size_bytes: artifact.size_bytes,
                 ..receipt(head.clone(), &demos)
             };
             cas_store::record_qa_batch_receipt(&cas_dir, &attested).unwrap();
-            (path, attested)
+            (stored, attested)
         };
         cas_store::record_qa_batch_receipt(&cas_dir, &receipt(rev_parse_local(p, "main"), &["cas-74cb-child-00"])).unwrap();
-        let (_, unrelated) = published_ledger("cas-74cb-child-00");
+        let (unrelated_ledger, unrelated) = published_ledger("cas-74cb-child-00", false);
         assert!(matches!(crate::qa_batch::receipt_ledger(&cas_dir, &unrelated),
             crate::qa_batch::ReceiptLedger::Intact { artifact, .. } if artifact.task_id != epic.id));
-        let (epic_ledger, covering) = published_ledger(epic.id.as_str());
+        let (epic_ledger, covering) = published_ledger(epic.id.as_str(), true);
+        let receiver_copy = format!("{}-LEDGER.md", covering.ledger_artifact_id);
+        assert!(covering.ledger_path.ends_with(&receiver_copy), "{covering:?}");
 
         // The epic's ledger changes while its close mints the review and is
         // restored, bytes and mtime intact, before the verdict arrives.
@@ -370,7 +379,8 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         assert_eq!(held.repository.as_ref().unwrap().head_commit, head);
         assert_eq!(cas_store::review_prerequisite(&cas_dir, &held.id).unwrap(), Some(cas_store::ReviewPrerequisite::Owed));
         std::fs::rename(&aside, &epic_ledger).unwrap();
-        assert!(matches!(crate::qa_batch::receipt_ledger(&cas_dir, &covering), crate::qa_batch::ReceiptLedger::Intact { .. }));
+        assert!(matches!(crate::qa_batch::receipt_ledger(&cas_dir, &covering),
+            crate::qa_batch::ReceiptLedger::Intact { path, .. } if path.ends_with(&receiver_copy)));
         let theoretical = serde_json::json!([{"file": "LEDGER.md", "line": 4, "category": "missing_validation", "severity": "warning",
             "problem": "The mandatory combined epic receipt is for another tip and omits a demo.",
             "triage": {"reach": "theoretical", "severity": "broken"}}]).to_string();
@@ -393,20 +403,44 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         assert_eq!(cas_store::get_verification_for_dispatch(&cas_dir, &held.id).unwrap().unwrap().id, verdict.id);
         assert_ne!(store.get(&epic.id).unwrap().status, TaskStatus::Closed);
 
-        // As on a peer, the publisher's path is absent and this machine holds
-        // the fetched copy; it is read in place rather than fetched again.
-        let receiver_copy = format!("{}-LEDGER.md", covering.ledger_artifact_id);
-        std::fs::rename(&epic_ledger, epic_ledger.with_file_name(&receiver_copy)).unwrap();
-        assert!(matches!(crate::qa_batch::receipt_ledger(&cas_dir, &covering),
-            crate::qa_batch::ReceiptLedger::Intact { path, .. } if path.ends_with(&receiver_copy)));
+        // A review minted owing the evidence still owes it after the child
+        // demos are cleared; only a fresh dispatch reads the new children.
+        std::fs::rename(&epic_ledger, &aside).unwrap();
+        std::fs::write(&epic_ledger, published.replace("not walked", "walked later")).unwrap();
+        response = service.task(Parameters(request.clone())).await.unwrap();
+        let cleared = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
+            .unwrap()
+            .unwrap();
+        assert_ne!(cleared.id, held.id, "{response:?}");
+        assert_eq!(cas_store::review_prerequisite(&cas_dir, &cleared.id).unwrap(), Some(cas_store::ReviewPrerequisite::Owed));
+        std::fs::rename(&aside, &epic_ledger).unwrap();
+        let set_demos = |demo: &str| {
+            for id in demos {
+                let mut child = store.get(id).unwrap();
+                child.demo_statement = demo.to_string();
+                store.update(&child).unwrap();
+            }
+        };
+        set_demos("");
+        let completed = serde_json::from_value(serde_json::json!({
+            "action": "add", "task_id": epic.id, "dispatch_id": cleared.id,
+            "verification_type": "epic", "status": "rejected", "issues": theoretical,
+            "summary": "Fixture: no child demo remains; only a theoretical finding remains.",
+        })).unwrap();
+        let reply = service.verification(Parameters(completed)).await.unwrap();
+        let verdict = cas_store::get_verification_for_dispatch(&cas_dir, &cleared.id).unwrap().unwrap();
+        assert_eq!(verdict.status, VerificationStatus::Error, "{reply:?}");
+        assert_ne!(store.get(&epic.id).unwrap().status, TaskStatus::Closed);
+        set_demos("Synced decision renders");
 
         // A review minted from that receipt still stops when the verifier
-        // reports that it stopped at the prerequisite.
+        // reports that it stopped at the prerequisite, even where sanitizing
+        // replaces the whole summary that declared it.
         response = service.task(Parameters(request.clone())).await.unwrap();
         let fresh = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
             .unwrap()
             .unwrap();
-        assert_ne!(fresh.id, held.id, "{response:?}");
+        assert_ne!(fresh.id, cleared.id, "{response:?}");
         assert_eq!(
             (fresh.state, fresh.repository.as_ref().unwrap().head_commit.as_str()),
             (cas_types::VerificationDispatchState::Pending, head.as_str()),
@@ -424,11 +458,12 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         let declared = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": fresh.id,
             "verification_type": "epic", "status": "rejected", "issues": theoretical,
-            "summary": "QA evidence required: the epic ledger could not be read, so the review stopped before the implementation.",
+            "summary": "QA evidence required: the ledger fetch answered token=ghp_fixture, so the review stopped before the implementation.",
         })).unwrap();
         let reply = service.verification(Parameters(declared)).await.unwrap();
         let verdict = cas_store::get_verification_for_dispatch(&cas_dir, &fresh.id).unwrap().unwrap();
         assert_eq!(verdict.status, VerificationStatus::Error, "{reply:?}");
+        assert!(!verdict.summary.contains("ghp_fixture"), "{}", verdict.summary);
         assert_ne!(store.get(&epic.id).unwrap().status, TaskStatus::Closed);
 
         response = service.task(Parameters(request.clone())).await.unwrap();
@@ -446,6 +481,13 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         let approved = cas_store::get_verification_for_dispatch(&cas_dir, &complete.id).unwrap().unwrap();
         assert_eq!(approved.status, VerificationStatus::Approved, "{verdict:?}");
         response = service.task(Parameters(request)).await.unwrap();
+
+        // Known metadata that conflicts with an imported receipt stays a
+        // conflict when no ledger copy is here and fetching one fails.
+        std::fs::remove_file(&unrelated_ledger).unwrap();
+        assert!(matches!(crate::qa_batch::receipt_ledger(&cas_dir, &unrelated), crate::qa_batch::ReceiptLedger::Unavailable));
+        let conflicting = cas_store::QaBatchReceipt { ledger_sha256: "f".repeat(64), imported: true, ..unrelated };
+        assert!(matches!(crate::qa_batch::receipt_ledger(&cas_dir, &conflicting), crate::qa_batch::ReceiptLedger::Invalid));
     }
     let elapsed = started.elapsed();
     let text = response

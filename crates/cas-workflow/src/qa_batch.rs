@@ -738,16 +738,27 @@ fn fetch_refusal(error: anyhow::Error) -> LedgerRefusal {
     LedgerRefusal { unavailable, problem: error.to_string() }
 }
 
+fn ledger_metadata(root: &Path, artifact_id: &str) -> Result<cas_store::PublishedArtifact, LedgerRefusal> {
+    crate::artifacts::lookup_metadata(root, None, artifact_id).map_err(|e| LedgerRefusal {
+        unavailable: e.downcast_ref::<crate::artifacts::MetadataUnavailable>().is_some(),
+        problem: e.to_string(),
+    })
+}
+
 pub fn validate_ledger(
     root: &Path,
     artifact_id: &str,
     path: &Path,
 ) -> Result<(cas_store::PublishedArtifact, PathBuf), LedgerRefusal> {
+    validate_published_ledger(root, ledger_metadata(root, artifact_id)?, path)
+}
+
+fn validate_published_ledger(
+    root: &Path,
+    artifact: cas_store::PublishedArtifact,
+    path: &Path,
+) -> Result<(cas_store::PublishedArtifact, PathBuf), LedgerRefusal> {
     let invalid = |problem: String| LedgerRefusal { unavailable: false, problem };
-    let artifact = crate::artifacts::lookup_metadata(root, None, artifact_id).map_err(|e| LedgerRefusal {
-        unavailable: e.downcast_ref::<crate::artifacts::MetadataUnavailable>().is_some(),
-        problem: e.to_string(),
-    })?;
     crate::artifacts::require_available(&artifact).map_err(|e| invalid(e.to_string()))?;
     if !matches!(artifact.mime.as_str(), "text/markdown" | "text/plain") {
         return Err(invalid("published ledger must be Markdown or plain text".into()));
@@ -779,7 +790,7 @@ pub fn validate_ledger(
         Ok(path) => path,
         Err(PathRefusal::Missing(_)) => {
             let (resolved, path) = crate::artifacts::proof::fetch_task(
-                root, &artifact.task_id, artifact_id,
+                root, &artifact.task_id, &artifact.id,
             ).map_err(fetch_refusal)?;
             if !crate::artifacts::proof::same_artifact(&artifact, &resolved) {
                 return Err(invalid("ledger metadata changed while resolving its bytes".into()));
@@ -817,16 +828,19 @@ pub enum ReceiptLedger {
     Invalid,
 }
 
+/// Known metadata that disagrees with the receipt's digest or size is a
+/// conflict before any byte retrieval, so a missing copy cannot hide it.
 pub fn receipt_ledger(root: &Path, receipt: &QaBatchReceipt) -> ReceiptLedger {
-    match validate_ledger(root, &receipt.ledger_artifact_id, Path::new(&receipt.ledger_path)) {
-        Ok((artifact, path))
-            if artifact.sha256 == receipt.ledger_sha256
-                && artifact.size_bytes == receipt.ledger_size_bytes =>
-        {
-            ReceiptLedger::Intact { artifact, path }
+    let validated = ledger_metadata(root, &receipt.ledger_artifact_id).and_then(|artifact| {
+        if artifact.sha256 != receipt.ledger_sha256 || artifact.size_bytes != receipt.ledger_size_bytes {
+            return Err(LedgerRefusal { unavailable: false, problem: "receipt digest or size conflicts with the ledger artifact".into() });
         }
+        validate_published_ledger(root, artifact, Path::new(&receipt.ledger_path))
+    });
+    match validated {
+        Ok((artifact, path)) => ReceiptLedger::Intact { artifact, path },
         Err(refusal) if refusal.unavailable => ReceiptLedger::Unavailable,
-        _ => ReceiptLedger::Invalid,
+        Err(_) => ReceiptLedger::Invalid,
     }
 }
 

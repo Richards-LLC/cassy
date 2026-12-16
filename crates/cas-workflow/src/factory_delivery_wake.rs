@@ -27,6 +27,8 @@ pub trait DeliveryWakeHooks {
     ) -> Result<String, String>;
     fn repo_context(&self, root: &Path, target: &WorkTarget) -> Result<(PathBuf, String), String>;
     fn repo_answers_to(&self, project: &Path, selector: &str) -> bool;
+    /// The default branch `task` merges into when its merge is lead-only (G-177), as `worktree_merge` resolves it.
+    fn lead_only_merge_target(&self, root: &Path, task: &Task) -> Option<String>;
     fn branch_matches(&self, branch: &str, assignee: &str, task_id: &str) -> bool;
     fn commit_claims_another_task(&self, project: &Path, sha: &str, task: &Task) -> bool;
     fn task_owned_by_project(&self, task: &Task, root: &Path, project_id: Option<&str>) -> bool;
@@ -96,7 +98,7 @@ pub fn full_sha(value: &str) -> bool {
 pub fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
     let agents = crate::store::open_agent_store(root)?;
     let registered = agents.list(None)?;
-    if let Some(holder) = crown_holder_for_delivery(root, task) {
+    if let Some((holder, _)) = crown_merge(root, task) {
         return Ok(registered.into_iter().find(|agent| agent.id == holder.agent_id
             && agent.role == cas_types::AgentRole::Supervisor && agent.status != cas_types::AgentStatus::Shutdown));
     }
@@ -116,32 +118,15 @@ pub fn owner(root: &Path, task: &Task, actor: &str) -> Result<Option<Agent>> {
     Ok(Some(supervisor))
 }
 
-pub fn crown_holder_for_delivery(root: &Path, task: &Task) -> Option<crate::cloud::crown::Holder> {
+/// cas-25ad: the unexpired crown holder and the default branch `task` merges
+/// into, when that merge is lead-only (G-177). Every wake, queue and relay
+/// path asks this, so each names the supervisor the merge gate admits.
+pub fn crown_merge(root: &Path, task: &Task) -> Option<(crate::cloud::crown::Holder, String)> {
     let holder = crate::cloud::crown::snapshot(root)?.holder;
     if holder.expires_at <= chrono::Utc::now() {
         return None;
     }
-    let trunk = DeliveryWakeHooks::default_branch(&*Application, root.parent().unwrap_or(root)).ok()?;
-    let tasks = crate::store::open_task_store_local(root).ok()?;
-    (delivery_target(root, tasks.as_ref(), task).ok()?.0 == trunk).then_some(holder)
-}
-
-/// cas-25ad: the normalized branch `task` delivers into, when that branch is
-/// the default branch of the repository it lands in: merging there is
-/// lead-only (G-177). The session repository answers for itself without a
-/// repository scan; a target declared elsewhere is resolved there.
-pub fn lead_only_target(root: &Path, tasks: &dyn TaskStore, task: &Task) -> Option<String> {
-    let session = root.parent().unwrap_or(root);
-    let (target, declared) = delivery_target(root, tasks, task).ok()?;
-    let (project, target) = match declared {
-        Some(declared) if !DeliveryWakeHooks::repo_answers_to(&*Application, session, &declared.repo_selector) => {
-            DeliveryWakeHooks::repo_context(&*Application, root, &declared).ok()?
-        }
-        _ => (session.to_path_buf(), target),
-    };
-    let trunk = DeliveryWakeHooks::default_branch(&*Application, &project).ok()?;
-    let target = Application.normalize_target(&target);
-    (target == Application.normalize_target(&trunk)).then_some(target)
+    Some((holder, DeliveryWakeHooks::lead_only_merge_target(&*Application, root, task)?))
 }
 
 /// Serialize competing park/message/CI observations before pending-row dedup.
@@ -329,13 +314,8 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
     use cas_types::VerificationDispatchState;
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
-    let crown_target = crate::cloud::crown::snapshot(root)
-        .filter(|snapshot| snapshot.holder.agent_id == supervisor.id && snapshot.holder.expires_at > chrono::Utc::now())
-        .and_then(|_| {
-            let project = root.parent()?.canonicalize().ok()?;
-            let target = DeliveryWakeHooks::default_branch(&*Application, &project).ok()?;
-            Some((project, target))
-        });
+    let holds_crown = crate::cloud::crown::snapshot(root)
+        .is_some_and(|snapshot| snapshot.holder.agent_id == supervisor.id && snapshot.holder.expires_at > chrono::Utc::now());
     let active = |id: &str| cas_store::get_latest_verification_dispatch(root, id).ok().flatten().is_some_and(|dispatch|
         matches!(dispatch.state, VerificationDispatchState::Pending | VerificationDispatchState::Claimed)
             && dispatch.deadline_at > chrono::Utc::now());
@@ -359,17 +339,14 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
             .or_else(|| task.deliverables.factory_branch_anchor.as_deref().filter(|sha| full_sha(sha)))
         else { continue };
         let verification_active = active(&task.id);
-        if (verification_active && crown_target.is_none())
+        if (verification_active && !holds_crown)
             || !Application.task_owned_by_project(&task, root, project_id.as_deref())
         {
             continue;
         }
         let Ok((project, target)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
         let landed = contained_tip(&project, anchor, &target);
-        if task.status == TaskStatus::AwaitingMerge
-            && crown_target.as_ref().is_some_and(|(repo, branch)| *branch == target
-                && project.canonicalize().is_ok_and(|project| project == *repo))
-        {
+        if task.status == TaskStatus::AwaitingMerge && holds_crown && crown_merge(root, &task).is_some() {
             let result = (|| -> Result<()> {
                 if !watched(root, &task, &supervisor)? {
                     arm_plan(root, &ArmPlan {

@@ -659,9 +659,7 @@ pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) 
         else if !enabled { "routing_disabled" }
         else if !platform_matches(required_platform(&expected), plan.recipient_platform.as_deref()) { "platform_mismatch" }
         else if expected.assignee.is_some() || expected.status != cas_types::TaskStatus::Open || queued { "staffed_locally" }
-        // cas-25ad: an unsent ask is not retried to a receiver that is gone;
-        // the open, unclaimed task goes back to local admission.
-        else if recipient_departed(root, sender, &plan.recipient_agent_id) { DEPARTED_CAUSE }
+        else if recipient_departed(root, sender, &plan) { DEPARTED_CAUSE }
         else { return Ok(false) };
     let mut task = expected.clone();
     if !expire(root, &mut task, &plan, cause)? { return Ok(false); }
@@ -669,13 +667,16 @@ pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) 
     Ok(true)
 }
 
-/// Whether the directory shows `recipient` gone or its presence stale, the
-/// rule [`route`] retires an accepted ask by. An unreadable directory decides
-/// nothing.
-fn recipient_departed(root: &Path, sender: &str, recipient: &str) -> bool {
+/// Whether `plan`'s recipient is gone or its presence stale, the rule
+/// [`route`] retires an accepted ask by. Without a directory answer the
+/// route's own observation decides, and one older than [`FRESH_SECS`] is stale.
+fn recipient_departed(root: &Path, sender: &str, plan: &RoutePlan) -> bool {
     let now = Utc::now();
-    matches!(discover_peers(root, Some(sender)), Ok(PeerDiscovery::Found { peers, .. })
-        if peers.iter().find(|peer| peer.agent_id == recipient).is_none_or(|peer| presence_stale(peer, now)))
+    match discover_peers(root, Some(sender)) {
+        Ok(PeerDiscovery::Found { peers, .. }) => peers.iter().find(|peer| peer.agent_id == plan.recipient_agent_id)
+            .is_none_or(|peer| presence_stale(peer, now)),
+        _ => plan.observed_at.is_none_or(|at| now.signed_duration_since(at).num_seconds() > FRESH_SECS),
+    }
 }
 
 /// Retire an accepted ask whose task is still Open, unassigned and unleased.

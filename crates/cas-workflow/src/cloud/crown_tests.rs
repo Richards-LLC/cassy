@@ -425,9 +425,11 @@ fn a_taken_crown_keeps_its_receipt_while_the_taker_renews_it() {
     assert!(matches!(&observed, Standing::Other(holder) if holder.agent_id == "b1"), "{observed:?}");
     record_standing(dir.path(), "github.com/o/r", &observed, now).unwrap();
     assert!(snapshot(dir.path()).unwrap().takeover.is_some(), "a peer reading the taken crown keeps its receipt");
+    record(dir.path(), "github.com/o/r", renewed.holder(), now).unwrap();
+    assert!(snapshot(dir.path()).unwrap().takeover.is_some(), "Bestow leaving the crown with its taker keeps its receipt");
 
-    let bestowed = Standing::Held(Holder { epoch: renewed.holder().epoch + 1, ..renewed.holder().clone() });
-    record_standing(dir.path(), "github.com/o/r", &bestowed, now).unwrap();
+    let bestowed = Holder { epoch: renewed.holder().epoch + 1, ..renewed.holder().clone() };
+    record(dir.path(), "github.com/o/r", &bestowed, now).unwrap();
     assert_eq!(snapshot(dir.path()).unwrap().takeover, None, "a new epoch is not the taken crown");
 }
 

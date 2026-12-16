@@ -1741,6 +1741,17 @@ pub fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].is_merge_ready());
     assert_eq!(count(), 1, "nothing more goes to the departed holder");
+
+    let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+    let store = crate::store::open_task_store_local(&root).unwrap();
+    let queued = crate::factory::daemon::runtime::delivery::enqueue_merge_ready_prompt(&root, "crown-session", &prompts[0]).unwrap();
+    let row = queue.queued_prompt(queued).unwrap().unwrap();
+    let ready = || crate::factory::daemon::runtime::queue_and_events::read_row_facts(
+        &root, queue.as_ref(), Some(store.as_ref()), &[], &row).director_ready;
+    assert!(!matches!(ready(), Some(Ok(None))), "the crown's holder keeps its queued merge");
+    let next = crate::cloud::crown::Holder { agent_id: "next-holder".into(), name: "next-holder".into(), epoch: 2, ..holder.clone() };
+    crate::cloud::crown::record(&root, &project, &next, Utc::now()).unwrap();
+    assert!(matches!(ready(), Some(Ok(None))), "a queued merge is withdrawn once another supervisor holds the crown");
 }
 
 /// cas-d49a: a merged delivery whose detached job exited woke the supervisor

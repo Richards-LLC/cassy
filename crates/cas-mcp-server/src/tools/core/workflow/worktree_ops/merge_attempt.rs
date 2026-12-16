@@ -320,9 +320,7 @@ impl CasCore {
         worktree.parent_branch = crate::tools::core::task::repo_context::effective_epic_ref(
             &self.cas_root, &worktree.parent_branch,
         );
-        // cas-25ad: a crown taken from a holder that was not live says so in
-        // every receipt this merge returns or writes.
-        let crown_takeover = if worktree.parent_branch == manager.git().detect_default_branch() {
+        let crown_takeover = if merge_target::lead_only_branch(manager.git(), &worktree.parent_branch) {
             crate::cloud::crown::lead_only(
                 &cas_root,
                 self.get_agent_id().ok().as_deref(),

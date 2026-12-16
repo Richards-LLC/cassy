@@ -271,6 +271,17 @@ pub fn read_row_facts(
     {
         facts.director_ready = Some(Ok(None));
     }
+    if facts.director_ready.is_some()
+        && let Some(alert) = super::super::delivery::parse_merge_ready_prompt(&row.target, &row.prompt)
+            .or_else(|| super::super::delivery::parse_director_prompt(&row.target, &row.prompt))
+            .filter(|prompt| prompt.is_merge_ready())
+            .and_then(|prompt| prompt.merge_alert)
+        && let Some(task) = tasks.and_then(|tasks| tasks.get(&alert.task_id).ok())
+        && crate::factory_delivery_wake::crown_merge(cas_dir, &task)
+            .is_some_and(|(holder, _)| holder.agent_id != row.target && holder.name != row.target)
+    {
+        facts.director_ready = Some(Ok(None));
+    }
     if row.kind.as_deref() == Some("worker_stall_nudge")
         && row.origin == Some(cas_store::QueueOrigin::Daemon)
     {

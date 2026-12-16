@@ -268,8 +268,8 @@ pub(super) fn stall_session_progress_named(
             .unwrap_or_default()
             .iter()
             .filter_map(|task| {
-                crate::factory_delivery_wake::lead_only_target(cas_dir, tasks.as_ref(), task)
-                    .map(|trunk| (task.id.clone(), trunk))
+                crate::factory_delivery_wake::crown_merge(cas_dir, task)
+                    .map(|(_, trunk)| (task.id.clone(), trunk))
             })
             .collect();
     }

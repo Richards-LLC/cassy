@@ -239,7 +239,8 @@ pub(super) fn read_delivery(
         return (None, None);
     }
     let crown_route = if let Some(holder) = record.as_ref()
-        .and_then(|task| crate::factory_delivery_wake::crown_holder_for_delivery(&cas_dir, task))
+        .and_then(|task| crate::factory_delivery_wake::crown_merge(&cas_dir, task))
+        .map(|(holder, _)| holder)
     {
         let sender = crate::store::open_agent_store(&cas_dir).ok()
             .and_then(|store| store.list(None).ok())

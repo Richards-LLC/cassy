@@ -603,7 +603,7 @@ async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
     let server = MockServer::start().await;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
-    for case in ["revalidation-error", "due-revalidation-error", "disabled", "assigned", "batch", "interrupted-cancel", "platform-pinned", "live", "departed"] {
+    for case in ["revalidation-error", "due-revalidation-error", "disabled", "assigned", "batch", "interrupted-cancel", "platform-pinned", "live", "departed", "unavailable"] {
         server.reset().await;
         let project = env.home().join(case);
         std::fs::create_dir_all(&project).unwrap();
@@ -632,13 +632,22 @@ async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
                 task.title = format!("macOS: {}", task.title);
                 tasks.update(&task).unwrap();
             }
-            // cas-25ad: the receiver stays listed, live, or its last
-            // heartbeat is 400 s old: gone, not late.
             "live" => {}
             "departed" => {
                 Mock::given(method("GET")).and(path("/api/agents"))
                     .respond_with(ResponseTemplate::new(200).set_body_json(directory(vec![peer("best", 3, 4.0, 400)])))
                     .with_priority(1).mount(&server).await;
+            }
+            "unavailable" => {
+                Mock::given(method("GET")).and(path("/api/agents"))
+                    .respond_with(ResponseTemplate::new(500)).with_priority(1).mount(&server).await;
+                let tasks = crate::store::open_task_store(&root).unwrap();
+                let mut task = tasks.get("cas-retry").unwrap();
+                let plan: serde_json::Value = task.notes.lines()
+                    .find_map(|line| serde_json::from_str(line.strip_prefix(ROUTE_MARKER)?).ok()).unwrap();
+                let observed = plan["observed_at"].as_str().unwrap().to_string();
+                task.notes = task.notes.replace(&observed, &(Utc::now() - Duration::seconds(400)).to_rfc3339());
+                tasks.update(&task).unwrap();
             }
             "revalidation-error" | "due-revalidation-error" => {
                 let send_root = root.clone();
@@ -681,7 +690,7 @@ async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
         assert!(status.contains("abandoned"), "{case}: cancel eagerly without another spawn or due retry: {status}");
         assert!(notes.contains(EXPIRED_MARKER), "{case}");
         if case == "interrupted-cancel" { assert!(notes.contains("cause=staffed_locally"), "{notes}"); }
-        if case == "departed" { assert!(notes.contains("cause=peer departed"), "{notes}"); }
+        if matches!(case, "departed" | "unavailable") { assert!(notes.contains("cause=peer departed"), "{case}: {notes}"); }
         assert_eq!(server.received_requests().await.unwrap().iter().filter(|r| r.method == "POST" && r.url.path() == "/api/peer-messages").count(), 1, "{case}: no obsolete retry may send");
     }
 }

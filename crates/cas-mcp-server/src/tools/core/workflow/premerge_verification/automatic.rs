@@ -1379,8 +1379,8 @@ fn hand_to_crown_holder(
     candidate: &Candidate,
 ) -> Option<Result<String, String>> {
     use crate::cloud::peer_mailbox::{PeerScope, PeerSend, attach_message_intent, enqueue_feedback};
-    let default = crate::worktree::GitOperations::new(candidate.repository.clone()).detect_default_branch();
-    if candidate.target_branch != default {
+    let git = crate::worktree::GitOperations::new(candidate.repository.clone());
+    if !crate::tools::core::workflow::worktree_ops::merge_target::lead_only_branch(&git, &candidate.target_branch) {
         return None;
     }
     let holder = crate::cloud::crown::other_holder(&core.cas_root, &dispatch.owner_agent_id)?;

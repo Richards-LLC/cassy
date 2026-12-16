@@ -288,7 +288,7 @@ pub fn snapshot(cas_root: &Path) -> Option<Snapshot> {
 }
 
 pub fn record(cas_root: &Path, project: &str, holder: &Holder, now: DateTime<Utc>) -> std::io::Result<()> {
-    write_snapshot(cas_root, project, holder, None, now)
+    record_standing(cas_root, project, &Standing::Held(holder.clone()), now)
 }
 
 /// Record `standing`. A takeover stays on record while its taker holds the

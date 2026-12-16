@@ -870,7 +870,7 @@ mod cases {
         );
         assert!(!pane.inject_submit_pending());
         // cas-b8ab: the submit time is the CR's own write, not the typing's.
-        assert!(receipt.submitted_at().is_some_and(|at| at >= opened));
+        assert!(receipt.submitted_at().is_some_and(|(at, _)| at >= opened));
         struct Held(std::sync::mpsc::Receiver<()>);
         impl std::io::Write for Held {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -892,7 +892,7 @@ mod cases {
             tokio::task::yield_now().await;
         }
         assert_eq!(key.result(), Some(Ok(())));
-        assert!(key.submitted_at().is_some_and(|at| at >= opened));
+        assert!(key.submitted_at().is_some_and(|(at, _)| at >= opened));
         struct RefuseEnter;
         impl std::io::Write for RefuseEnter {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {

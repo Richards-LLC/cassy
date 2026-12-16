@@ -12,4 +12,6 @@
   supervisor was torn down. A Cassy MCP that was already running by then never
   confirms it, even one registered later, and a reload whose Enter or key is
   still pending or failed, or whose restart has not torn the old supervisor
-  down, confirms nothing.
+  down, confirms nothing. A Cassy MCP that has exited but is not yet reaped
+  counts as neither current nor a confirmation, and on macOS a later
+  wall-clock change no longer moves the time the reload counts as sent.

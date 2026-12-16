@@ -114,14 +114,16 @@ struct Record {
     reload_restart: bool,
 }
 
+/// A send's moment on the monotonic and wall clocks, both read when it happened.
+type Stamp = (Instant, std::time::SystemTime);
+
 /// A typed reconnect's Enter or a panel's reload key, sent once it reaches the pane; or the old
 /// supervisor's teardown before a restart.
-enum Sent { Key(cas_mux::PayloadWrite), Restart(Instant) }
+enum Sent { Key(cas_mux::PayloadWrite), Restart(Stamp) }
 
 impl Sent {
     fn mark(&self) -> Option<u64> {
-        let at = match self { Self::Key(write) => write.submitted_at()?, Self::Restart(at) => *at };
-        start_clock_at(at)
+        start_clock_at(match self { Self::Key(write) => write.submitted_at()?, Self::Restart(at) => *at })
     }
 }
 
@@ -157,6 +159,7 @@ fn registered_cassy_servers(root: &std::path::Path, session: &str, supervisor: &
         server.role == cas_types::AgentRole::Supervisor && server.name == supervisor
             && server.session.as_deref() == Some(session)
             && server.version.as_deref().is_some_and(|version| !version.trim().is_empty() && version != "unknown")
+            && cas_runtime::process_liveness::pid_alive(server.pid) && !cas_runtime::process_liveness::pid_is_zombie(server.pid)
     }).collect::<Vec<_>>();
     servers.sort_by_cached_key(|server| std::cmp::Reverse((crate::factory_binary_skew::process_started_at(server.pid), server.pid)));
     Some(servers)
@@ -169,10 +172,11 @@ fn registered_cassy_server(root: &std::path::Path, session: &str, supervisor: &s
 }
 
 /// `at` on the clock `read_pid_starttime` reads process starts from, so a start later than
-/// this mark proves the process was born after `at`: Linux boot-time clock ticks, macOS wall
-/// microseconds. The mark is never earlier than `at`. `None` where no comparable start is readable.
+/// this mark proves the process was born after `at`. Linux: boot-time clock ticks, never earlier
+/// than `at`. macOS: the wall microseconds read at `at`, so a later clock change never moves it.
+/// `None` where no comparable start is readable.
 #[cfg(target_os = "linux")]
-fn start_clock_at(at: Instant) -> Option<u64> {
+fn start_clock_at((at, _): Stamp) -> Option<u64> {
     // Read the age first: the clock read after it only moves the mark later.
     let ago = u64::try_from(at.elapsed().as_nanos()).ok()?;
     let mut now = std::mem::MaybeUninit::<libc::timespec>::uninit();
@@ -186,12 +190,11 @@ fn start_clock_at(at: Instant) -> Option<u64> {
     Some(nanos / (1_000_000_000 / hz))
 }
 #[cfg(target_os = "macos")]
-fn start_clock_at(at: Instant) -> Option<u64> {
-    let ago = u64::try_from(at.elapsed().as_micros()).ok()?;
-    u64::try_from(Utc::now().timestamp_micros()).ok()?.checked_sub(ago)
+fn start_clock_at((_, wall): Stamp) -> Option<u64> {
+    u64::try_from(wall.duration_since(std::time::UNIX_EPOCH).ok()?.as_micros()).ok()
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn start_clock_at(_: Instant) -> Option<u64> { None }
+fn start_clock_at(_: Stamp) -> Option<u64> { None }
 
 /// The installed build a reconnect would bring the supervisor to, if its live Cassy MCP runs another.
 fn lagging_build(root: &std::path::Path, session: &str, supervisor: &str, attempted: Option<&str>) -> Option<String> {
@@ -379,7 +382,7 @@ impl FactoryDaemon {
         if let Some(teams) = &self.teams && let Err(error) = teams.set_lead_session(&lead) {
             tracing::warn!(%error, "could not record the restarted supervisor as team lead");
         }
-        let torn_down = Instant::now();
+        let torn_down = (Instant::now(), std::time::SystemTime::now());
         match self.app.restart_supervisor_pane(&lead) {
             Ok(previous) => {
                 if let Some(mut metadata) = self.session_manager.live_metadata(&self.session_name)
@@ -1606,6 +1609,16 @@ pub mod tests {
     struct Child(std::process::Child);
     impl Drop for Child { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
     fn process() -> Child { Child(crate::bounded_process::Command::new("/bin/sleep").arg("120").spawn().unwrap()) }
+    /// A child that exited and is not reaped until dropped: it keeps its PID and start time.
+    fn zombie() -> Child {
+        let child = Child(crate::bounded_process::Command::new("/bin/true").spawn().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cas_runtime::process_liveness::pid_is_zombie(child.0.id()) {
+            assert!(Instant::now() < deadline, "the child exits unreaped");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        child
+    }
     /// Register `pid` as the supervisor's live Cassy MCP, running `version`.
     fn record(daemon: &FactoryDaemon, pid: u32, version: Option<&str>) {
         use cas_store::HistoryStore;
@@ -1966,13 +1979,16 @@ pub mod tests {
                 // A later clock tick, so `current` is the newest by start time.
                 std::thread::sleep(Duration::from_millis(20));
                 let current = process();
+                let dead = zombie();
+                record(&daemon, dead.0.id(), Some("9.99.2"));
+                adopt(&daemon);
                 if duplicated {
                     record(&daemon, stale.0.id(), Some("9.99.2"));
                     record(&daemon, current.0.id(), Some("9.99.2"));
                     adopt(&daemon);
-                    assert_eq!(registered_cassy_servers(&cas, &session, &name).unwrap().iter().map(|server| server.pid).collect::<Vec<_>>(),
-                        [current.0.id(), stale.0.id()], "both live rows, newest first");
                 }
+                assert_eq!(registered_cassy_servers(&cas, &session, &name).unwrap().iter().map(|server| server.pid).collect::<Vec<_>>(),
+                    if duplicated { vec![current.0.id(), stale.0.id()] } else { Vec::new() }, "only live rows, newest first");
                 assert!(registered_cassy_server(&cas, &session, &name).is_none(), "the pre-fix admission found no single live Cassy");
                 // Claude at an idle prompt reconnects at once, as in the incident. Otherwise the
                 // reload waits for the open turn to end; Codex then restarts.
@@ -2068,6 +2084,10 @@ pub mod tests {
                 }
                 // A later clock tick than the mark: the genuine replacement is born after the reload was sent.
                 std::thread::sleep(Duration::from_millis(20));
+                let exited = zombie();
+                record(&daemon, exited.0.id(), Some("9.99.2"));
+                adopt(&daemon);
+                assert!(reload_observation(&cas, &session, &name, &before, sent).is_none(), "a Cassy that exited after the send never proves the reload");
                 let replacement = process();
                 record(&daemon, replacement.0.id(), Some("9.99.2"));
                 if duplicated { adopt(&daemon); }
@@ -2075,7 +2095,7 @@ pub mod tests {
                 assert!(reload_observation(&cas, &session, &name, &before, sent)
                     .is_some_and(|(phase, detail)| phase == Phase::Observed && detail.contains(&format!("PID {}, {previous}", replacement.0.id()))));
                 // Negative control: sent after the replacement was born, it no longer proves the reload.
-                assert!(reload_observation(&cas, &session, &name, &before, start_clock_at(Instant::now())).is_none());
+                assert!(reload_observation(&cas, &session, &name, &before, start_clock_at((Instant::now(), std::time::SystemTime::now()))).is_none());
                 observed(&mut daemon, &owner).await;
                 if cli == cas_mux::SupervisorCli::Claude && !duplicated {
                     // Now the lone live Cassy runs the installed build, so a second reload sends nothing.

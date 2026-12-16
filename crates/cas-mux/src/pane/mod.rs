@@ -120,7 +120,7 @@ pub struct PayloadWrite(std::sync::Arc<std::sync::Mutex<InjectWriteState>>);
 struct InjectWriteState {
     payload: Option<std::result::Result<(), String>>,
     submit: Option<std::result::Result<(), String>>,
-    submitted_at: Option<std::time::Instant>,
+    submitted_at: Option<(std::time::Instant, std::time::SystemTime)>,
 }
 
 impl PayloadWrite {
@@ -130,12 +130,15 @@ impl PayloadWrite {
 
     fn submit_finished(&self, result: std::result::Result<(), String>) {
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        state.submitted_at = result.is_ok().then(std::time::Instant::now);
+        state.submitted_at = result
+            .is_ok()
+            .then(|| (std::time::Instant::now(), std::time::SystemTime::now()));
         state.submit = Some(result);
     }
 
-    /// When the submit CR reached the PTY; `None` while it is pending or after it failed.
-    pub fn submitted_at(&self) -> Option<std::time::Instant> {
+    /// When the submit CR reached the PTY, on the monotonic and wall clocks; `None` while it is
+    /// pending or after it failed.
+    pub fn submitted_at(&self) -> Option<(std::time::Instant, std::time::SystemTime)> {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).submitted_at
     }
 

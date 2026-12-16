@@ -47,6 +47,8 @@ Why: Oct 24 to Nov 24, 183 of 563 spawns were Opus 5.5 high, and about 20% of th
 
 `effort=high` is the ceiling except for the standard and supervisor lanes' xhigh recipes (Opus 5.5, and Sol 6.2 as a standard fallback), the heavy lane's `max` fallbacks, and an explicit operator request for `max` on a recipe that lists it, after a task already failed at `high`/`xhigh`. No lane routes to Claude Sonnet. If a route is unavailable, report it and choose another active registry lane deliberately; never invent a fallback.
 
+The automatic pre-merge verifier reviews each delivery on its own provider: `claude_opus_5_5_xhigh` for a Claude delivery and `codex_astra_6_3_high` for a Codex delivery. It moves to the other provider only when no account of the delivery's own provider can run it.
+
 ## Workflow
 
 1. **Tag at breakdown:** tasks default to standard; tag deviations with `labels="tier:light"`, `"tier:taste"` or `"tier:heavy"` and note non-obvious rationale in `design`.

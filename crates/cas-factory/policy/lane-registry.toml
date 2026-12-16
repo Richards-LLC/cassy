@@ -214,8 +214,8 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "codex-account"
 
-# The automatic verifier runs codex_astra_6_3_high on Claude deliveries and
-# claude_opus_5_5_xhigh on Codex deliveries (operator decision #8070).
+# The automatic verifier runs codex_astra_6_3_high on Codex deliveries and
+# claude_opus_5_5_xhigh on Claude deliveries (operator decision #597615).
 [recipes.codex_astra_6_3_high]
 harness = "codex"
 provider = "openai"

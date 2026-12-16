@@ -510,9 +510,11 @@ pub fn bounded_registry_read<T: Send + 'static>(
     use std::collections::BTreeMap;
     use std::sync::{Condvar, Mutex, mpsc};
 
-    // Limit concurrent probes, but charge an expired, uncancellable read
-    // only to its own path. At most one reader can stall per registry path,
-    // even when many hub requests race to inspect the same mount.
+    // Count even expired readers until their syscall actually returns.
+    // Reserve a few slots for paths that pass a killable directory probe
+    // so a backlog of stuck mounts cannot consume every reader.
+    const NORMAL: usize = 16;
+    const RESERVE: usize = 4;
     static READS: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
     static FINISHED: Condvar = Condvar::new();
     struct Slot(PathBuf);
@@ -528,7 +530,7 @@ pub fn bounded_registry_read<T: Send + 'static>(
     if privacy_protected(path) {
         return None;
     }
-    let slot = {
+    let (slot, probe_first) = {
         let mut reads = READS.lock().ok()?;
         loop {
             let now = Instant::now();
@@ -536,7 +538,7 @@ pub fn bounded_registry_read<T: Send + 'static>(
                 return None;
             }
             let Some(&until) = reads.get(path) else {
-                if reads.values().filter(|&&end| end > now).count() >= 16 {
+                if reads.len() >= NORMAL + RESERVE {
                     return None;
                 }
                 break;
@@ -547,12 +549,25 @@ pub fn bounded_registry_read<T: Send + 'static>(
             let wait = until.min(deadline).saturating_duration_since(now);
             (reads, _) = FINISHED.wait_timeout(reads, wait).ok()?;
         }
+        let probe_first = reads.len() >= NORMAL;
         reads.insert(path.to_owned(), deadline);
-        Slot(path.to_owned())
+        (Slot(path.to_owned()), probe_first)
     };
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .spawn(move || {
+            if cfg!(unix) && probe_first {
+                use crate::bounded_process::{Deadline, run_command};
+                let budget = deadline.saturating_duration_since(Instant::now());
+                if !run_command(
+                    Command::new("/bin/test").arg("-d").arg(&slot.0),
+                    Deadline::after(budget),
+                    budget,
+                )
+                .is_ok_and(|output| output.status.success()) {
+                    return;
+                }
+            }
             let value = read(&slot.0);
             drop(slot);
             let _ = tx.send(value);
@@ -1079,13 +1094,15 @@ mod tests {
 
     #[test]
     fn a_stalled_registry_read_does_not_block_a_healthy_sibling() {
-        let dir = tempfile::tempdir().unwrap();
+        let env = TestEnvGuard::temp_home();
+        let dir = env.home();
         let mut releases = Vec::new();
         // Fill the old global limit with distinct paths. None may consume
         // a second reader on retry, or exclude an unrelated healthy path.
         for n in 0..16 {
             let (release, blocked) = std::sync::mpsc::channel::<()>();
-            let stalled = dir.path().join(format!("stalled-{n}"));
+            let stalled = dir.join(format!("stalled-{n}"));
+            std::fs::create_dir(&stalled).unwrap();
             let until = Instant::now() + Duration::from_millis(20);
             let result = bounded_registry_read(&stalled, until, move |_| {
                 let _ = blocked.recv_timeout(Duration::from_secs(10));
@@ -1095,10 +1112,10 @@ mod tests {
             assert_eq!(bounded_registry_read(&stalled, deadline, |_| ()), None);
             releases.push(release);
         }
-        assert_eq!(
-            bounded_registry_read(dir.path(), Instant::now() + Duration::from_secs(2), Path::is_dir),
-            Some(true)
-        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        #[cfg(unix)]
+        assert_eq!(bounded_registry_read(&dir.join("missing"), deadline, |_| ()), None);
+        assert_eq!(bounded_registry_read(dir, deadline, Path::is_dir), Some(true));
         for release in releases {
             release.send(()).unwrap();
         }

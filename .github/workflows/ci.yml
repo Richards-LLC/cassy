@@ -1393,10 +1393,10 @@ jobs:
     timeout-minutes: 10
     continue-on-error: true
     # Same archive inputs as fast-validation-suite-build's profile, plus the
-    # slot's incremental, capped compile.
+    # slot's incremental compile. CARGO_BUILD_JOBS comes from the heavy runner
+    # unit: floor(32 / HEAVY_SLOTS) (scripts/install-cassy-actions-runner.sh).
     env:
       CARGO_INCREMENTAL: "1"
-      CARGO_BUILD_JOBS: "12"
       ZIG: ${{ github.workspace }}/.context/zig/zig
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"

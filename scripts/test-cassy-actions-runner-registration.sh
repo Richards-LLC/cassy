@@ -78,7 +78,7 @@ case "$*" in
     'api -X POST repos/Richards-LLC/cassy/actions/runners/registration-token -q .token')
         printf 'fixture-token\n' ;;
     *'repos/Richards-LLC/cassy/actions/runners?per_page=100'*)
-        for slot in {3..8}; do printf 'soundwave-cas-lane-%s\tonline\tfalse\n' "$slot"; done ;;
+        for ((slot = ${TEST_FIRST_LANE:-3}; slot <= 8; slot++)); do printf 'soundwave-cas-lane-%s\tonline\tfalse\n' "$slot"; done ;;
     *) exit 2 ;;
 esac
 STUB
@@ -98,14 +98,24 @@ test "$(cat "$fixture/installed")" = $'5\n6\n7\n8'
 test "$(awk '$2 == "online" {n++} END {print n+0}' "$fixture/operator-output")" -eq 6
 ! grep -Fq fixture-token "$fixture/operator-output"
 printf 'PASS one elevation installs four repo runners, hides tokens under tracing, and reports six online\n'
+# After slot 3 turns heavy and its lane-3 registration is deleted, five light
+# lanes are the healthy set.
+rm -f "$fixture/installed" "$fixture/sudo-calls"
+PATH="$fixture:$PATH" TEST_ROOT="$fixture" TEST_FIRST_LANE=4 HEAVY_SLOTS=3 \
+    bash "$fixture/repo/ops/install-light-lanes-5-8.sh" >"$fixture/operator-output" 2>&1
+test "$(cat "$fixture/installed")" = $'5\n6\n7\n8'
+test "$(awk '$2 == "online" {n++} END {print n+0}' "$fixture/operator-output")" -eq 5
+printf 'PASS with HEAVY_SLOTS=3 the light-lane helper expects lanes 4-8 only\n'
 
-# Run the real installer light path, substituting host/network boundaries only.
-mkdir -p "$fixture/runner" "$fixture/repo/ops/systemd" "$fixture/units"
+# Run the real installer, substituting host/network boundaries only. Every
+# runner directory lives under a temporary runner root; any move outside it fails.
+root="$fixture/root"
+mkdir -p "$root" "$fixture/repo/ops/systemd" "$fixture/units"
 cp "$script_dir/install-cassy-actions-runner.sh" "$script_dir/cassy-actions-runner-registration.sh" "$fixture/repo/scripts/"
 for slot in {3..8}; do
     cp "$script_dir/../ops/systemd/cassy-actions-runner-$slot.service" "$fixture/repo/ops/systemd/"
 done
-cat >"$fixture/runner/config.sh" <<'STUB'
+cat >"$fixture/config.sh" <<'STUB'
 #!/usr/bin/env bash
 while (($#)); do
     case "$1" in
@@ -117,20 +127,41 @@ while (($#)); do
         *) shift ;;
     esac
 done
+printf '\xef\xbb\xbf{"agentName": "%s"}\n' "$name" >.runner
 printf '%s %s %s %s %s\n' "$RUNNER_SLOT" "$name" "$labels" "$url" "${group:-none}" >>"$TEST_ROOT/configured"
 STUB
-chmod +x "$fixture/runner/config.sh"
+chmod +x "$fixture/config.sh"
 cat >"$fixture/host-boundaries" <<'STUB'
+outside_fixture() {
+    printf 'FAIL installer touched %s outside the fixture\n' "$1" >&2
+    return 1
+}
 id() { [[ "$1" != -u ]] || printf '0\n'; }
 install() {
     printf '%s\n' "$*" >>"$TEST_ROOT/install-calls"
-    # Capture each unit exactly as it would land in /etc/systemd/system.
-    local dest="${!#}"
-    [[ "$dest" != /etc/systemd/system/* ]] || cp "${@: -2:1}" "$TEST_ROOT/units/${dest##*/}"
+    local dest="${!#}" arg
+    if [[ "$1" == -d ]]; then
+        for arg in "$@"; do
+            [[ "$arg" == /* ]] || continue
+            [[ "$arg" == "$TEST_ROOT"/* ]] || { outside_fixture "$arg"; return 1; }
+            mkdir -p "$arg"
+        done
+    elif [[ "$dest" == /etc/systemd/system/* ]]; then
+        # Capture each unit exactly as it would land in /etc/systemd/system.
+        cp "${@: -2:1}" "$TEST_ROOT/units/${dest##*/}"
+    fi
+}
+mv() {
+    local arg
+    for arg in "${@: -2}"; do [[ "$arg" == "$TEST_ROOT"/* ]] || { outside_fixture "$arg"; return 1; }; done
+    # GNU -T (never move into an existing directory) is absent on Darwin.
+    [[ ! -e "${!#}" ]] || { printf 'FAIL retirement target exists: %s\n' "${!#}" >&2; return 1; }
+    command mv -- "${@: -2:1}" "${!#}"
 }
 curl() { :; }
 sha256sum() { cat >/dev/null; }
-tar() { :; }
+# The runner archive provides config.sh in the extraction directory.
+tar() { cp "$TEST_ROOT/config.sh" "${!#}/"; }
 chown() { :; }
 sudo() {
     for arg in "$@"; do
@@ -160,44 +191,49 @@ dirname() {
 }
 cd() {
     case "$1" in
-        /var/lib/cassy-actions/runner-[3-8]) builtin cd "$TEST_ROOT/runner" ;;
         /var/lib/cassy-actions/runner-3/_work/cassy/cassy/scripts/..) builtin cd "$TEST_ROOT/repo" ;;
         *) builtin cd "$@" ;;
     esac
 }
 STUB
+run_installer() {
+    env BASH_ENV="$fixture/host-boundaries" TEST_ROOT="$fixture" RUNNER_TOKEN=fixture-token \
+        CASSY_ACTIONS_ALLOW_TEST_ROOT=1 CASSY_ACTIONS_RUNNER_ROOT="$root" "$@" \
+        bash "$fixture/repo/scripts/install-cassy-actions-runner.sh"
+}
 for slot in {3..8}; do
-    if ! BASH_ENV="$fixture/host-boundaries" TEST_ROOT="$fixture" RUNNER_TOKEN=fixture-token \
-        RUNNER_SLOT="$slot" RUNNER_REGISTRATION=repo \
-        bash "$fixture/repo/scripts/install-cassy-actions-runner.sh" >"$fixture/light-output" 2>&1; then
+    if ! run_installer RUNNER_SLOT="$slot" HEAVY_SLOTS=2 RUNNER_REGISTRATION=repo >"$fixture/light-output" 2>&1; then
         cat "$fixture/light-output" >&2
         exit 1
     fi
     grep -Fxq "enable --now cassy-actions-runner-$slot.service" "$fixture/unit-calls"
-    ! grep -Fq fixture-token "$fixture/light-output"
+    if grep -Fq fixture-token "$fixture/light-output"; then
+        printf 'FAIL slot %s printed its registration token\n' "$slot" >&2
+        exit 1
+    fi
 done
 test "$(cut -d' ' -f1 "$fixture/configured")" = $'3\n4\n5\n6\n7\n8'
 test "$(cut -d' ' -f3- "$fixture/configured" | sort -u)" = \
     'cas-lane-light,trusted-branches https://github.com/Richards-LLC/cassy none'
 printf 'PASS real installer configures and starts slots 3-8 with light-only labels and repository registration\n'
 
-# HEAVY_SLOTS=3 turns slot 3 heavy (own target, sccache, port, 32/3 jobs, org
-# group) while slot 4 stays a light lane.
+# Replay Soundwave's slot 3 bring-up over those light registrations: with
+# HEAVY_SLOTS=3, slot 3 retires its lane-3 directory and registers as heavy
+# (own target, sccache, port, 32/3 jobs, org group); slot 4 is already
+# registered as lane-4, so it re-renders without registering again.
 for source in prune-cassy-actions-cache.sh cassy-actions-cache-job-lock.sh \
     cassy-actions-process-identity.sh cassy-actions-job-completed.sh; do
     cp "$script_dir/$source" "$fixture/repo/scripts/"
 done
 printf '#!/usr/bin/env bash\nexit 0\n' >"$fixture/repo/scripts/check-cassy-actions-cache-mount.sh"
-command chmod +x "$fixture/repo/scripts/check-cassy-actions-cache-mount.sh"
+chmod +x "$fixture/repo/scripts/check-cassy-actions-cache-mount.sh"
 for source in cassy-actions-runner-heavy.service.in run-cassy-actions-runner-heavy.sh \
     cassy-actions-cache-prune.service cassy-actions-cache-prune.timer; do
     cp "$script_dir/../ops/systemd/$source" "$fixture/repo/ops/systemd/"
 done
 rm -f "$fixture/configured" "$fixture/unit-calls"
 for slot in 3 4; do
-    if ! BASH_ENV="$fixture/host-boundaries" TEST_ROOT="$fixture" RUNNER_TOKEN=fixture-token \
-        RUNNER_SLOT="$slot" HEAVY_SLOTS=3 SCCACHE_SOURCE="$fixture/id" \
-        bash "$fixture/repo/scripts/install-cassy-actions-runner.sh" >"$fixture/heavy-output" 2>&1; then
+    if ! run_installer RUNNER_SLOT="$slot" HEAVY_SLOTS=3 SCCACHE_SOURCE="$fixture/id" >"$fixture/heavy-output" 2>&1; then
         cat "$fixture/heavy-output" >&2
         exit 1
     fi
@@ -206,15 +242,16 @@ for slot in 3 4; do
         exit 1
     fi
 done
-test "$(cat "$fixture/configured")" = "$(printf '%s\n' \
-    '3 soundwave-cas-ci-3 cas-ci-32core,trusted-branches https://github.com/Richards-LLC cassy-public-trusted' \
-    '4 soundwave-cas-lane-4 cas-lane-light,trusted-branches https://github.com/Richards-LLC cassy-public-trusted')"
+test "$(cat "$fixture/configured")" = \
+    '3 soundwave-cas-ci-3 cas-ci-32core,trusted-branches https://github.com/Richards-LLC cassy-public-trusted'
+retired=("$root"/runner-3.retired-*)
+grep -Fq '"agentName": "soundwave-cas-lane-3"' "${retired[0]}/.runner"
 heavy_unit="$fixture/units/cassy-actions-runner-3.service"
-for line in WorkingDirectory=/var/lib/cassy-actions/runner-3 \
-    'ExecStart=/usr/bin/ionice -c 2 -n 7 /var/lib/cassy-actions/run-service-heavy.sh /var/lib/cassy-actions/runner-3' \
+for line in "WorkingDirectory=$root/runner-3" \
+    "ExecStart=/usr/bin/ionice -c 2 -n 7 /var/lib/cassy-actions/run-service-heavy.sh $root/runner-3" \
     'BindsTo=var-lib-cassy\x2dactions-cache.mount' \
-    Environment=CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target-3 \
-    Environment=SCCACHE_DIR=/var/lib/cassy-actions/cache/sccache-3 \
+    "Environment=CARGO_TARGET_DIR=$root/cache/cargo-target-3" \
+    "Environment=SCCACHE_DIR=$root/cache/sccache-3" \
     Environment=SCCACHE_SERVER_PORT=4229 Environment=CARGO_BUILD_JOBS=10 \
     Environment=CASSY_ACTIONS_RUNNER_SLOT=3 Environment=CASSY_ACTIONS_HEAVY_SLOTS=3 \
     Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/var/lib/cassy-actions/cache-job-started.sh; do
@@ -227,4 +264,14 @@ fi
 cmp -s "$fixture/units/cassy-actions-runner-4.service" "$script_dir/../ops/systemd/cassy-actions-runner-4.service"
 grep -Fxq 'restart cassy-actions-runner-3.service' "$fixture/unit-calls"
 grep -Fxq 'enable --now cassy-actions-runner-4.service' "$fixture/unit-calls"
-printf 'PASS HEAVY_SLOTS=3 renders slot 3 as a heavy cas-ci-32core unit and keeps slot 4 light\n'
+printf 'PASS HEAVY_SLOTS=3 converts light slot 3 to heavy, keeps slot 4 light and confines moves to the fixture\n'
+
+# Lowering the heavy count never stops or moves a heavy listener implicitly.
+rm -f "$fixture/unit-calls"
+if run_installer RUNNER_SLOT=3 HEAVY_SLOTS=2 >"$fixture/downgrade-output" 2>&1; then
+    printf 'FAIL HEAVY_SLOTS=2 downgraded heavy slot 3 without ALLOW_HEAVY_DOWNGRADE\n' >&2
+    exit 1
+fi
+test -d "$root/runner-3" && test ! -e "$fixture/unit-calls"
+grep -Fq 'set ALLOW_HEAVY_DOWNGRADE=1' "$fixture/downgrade-output"
+printf 'PASS a lower HEAVY_SLOTS refuses to retire a heavy slot without ALLOW_HEAVY_DOWNGRADE\n'

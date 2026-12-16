@@ -26,6 +26,13 @@ trap 'gate_exit "$?" "[W-66]"' EXIT
 
 runner_user=cassy-actions
 runner_root=/var/lib/cassy-actions
+# The registration fixture confines every runner directory it reads, moves or
+# renders under a temporary root.
+if [[ -n "${CASSY_ACTIONS_RUNNER_ROOT:-}" ]]; then
+    [[ "${CASSY_ACTIONS_ALLOW_TEST_ROOT:-}" == 1 ]] ||
+        { echo 'an alternate runner root is allowed only in a test fixture' >&2; exit 1; }
+    runner_root="$CASSY_ACTIONS_RUNNER_ROOT"
+fi
 runner_slot="${RUNNER_SLOT:-1}"
 runner_version=2.336.0
 runner_archive="actions-runner-linux-x64-${runner_version}.tar.gz"
@@ -55,8 +62,9 @@ prune_service_source="$repo_root/ops/systemd/cassy-actions-cache-prune.service"
 prune_timer_source="$repo_root/ops/systemd/cassy-actions-cache-prune.timer"
 
 heavy_slots="${HEAVY_SLOTS:-2}"
-if [[ ! "$heavy_slots" =~ ^[1-8]$ ]]; then
-    echo "HEAVY_SLOTS must be 1 through 8; got $heavy_slots" >&2
+# Slot 2 has no light unit and the pruner always budgets slots 1 and 2.
+if [[ ! "$heavy_slots" =~ ^[2-8]$ ]]; then
+    echo "HEAVY_SLOTS must be 2 through 8; got $heavy_slots" >&2
     exit 1
 fi
 if [[ ! "$runner_slot" =~ ^[1-8]$ ]]; then
@@ -100,6 +108,36 @@ if [[ "$(id -u)" -ne 0 ]]; then
     echo "run as root (sudo --preserve-env=RUNNER_TOKEN $0)" >&2
     exit 1
 fi
+# Validate every input before stopping or moving an existing listener.
+if "$light"; then
+    if [[ ! -f "$unit_source" ]]; then
+        echo "light runner unit $unit_source is missing" >&2
+        exit 1
+    fi
+    if ! id "$runner_user" >/dev/null 2>&1; then
+        echo "install slot 1 first: the $runner_user service account is missing" >&2
+        exit 1
+    fi
+else
+    if [[ ! -f "$unit_source" || ! -f "$wrapper_source" || ! -x "$pruner_source" ||
+          ! -x "$mount_guard_source" || ! -x "$job_lock_source" || ! -f "$process_identity_source" ||
+          ! -x "$job_cleanup_source" ||
+          ! -f "$prune_service_source" ||
+          ! -f "$prune_timer_source" ]]; then
+        echo "runner service, cache guard, or pruning files are missing" >&2
+        exit 1
+    fi
+    sccache_source="${SCCACHE_SOURCE:-$(command -v sccache 2>/dev/null || true)}"
+    if [[ -z "$sccache_source" || ! -x "$sccache_source" ]]; then
+        echo "sccache is required; set SCCACHE_SOURCE to its absolute executable path" >&2
+        exit 1
+    fi
+    if ! mountpoint -q "$runner_root/cache"; then
+        echo "$runner_root/cache must be the dedicated mounted cache volume" >&2
+        exit 1
+    fi
+    "$mount_guard_source"
+fi
 # A slot whose directory is already registered under its expected name is
 # re-rendered without a token. A directory registered under another name (a
 # light lane slot becoming heavy, or the reverse) is retired before config.sh,
@@ -120,6 +158,10 @@ if "$register" && [[ -n "$registered_name" ]]; then
         echo "$runner_dir is registered as $registered_name, not $runner_name; set HEAVY_SLOTS explicitly to convert the slot" >&2
         exit 1
     fi
+    if [[ "$registered_name" == soundwave-cas-ci* && "${ALLOW_HEAVY_DOWNGRADE:-}" != 1 ]]; then
+        echo "$runner_dir is heavy runner $registered_name; set ALLOW_HEAVY_DOWNGRADE=1 to make slot $runner_slot light" >&2
+        exit 1
+    fi
     if systemctl is-active --quiet "$service_name"; then
         systemctl stop "$service_name"
     fi
@@ -129,14 +171,6 @@ if "$register" && [[ -n "$registered_name" ]]; then
         "$runner_dir" "$registered_name" "$retired_dir" >&2
 fi
 if "$light"; then
-    if [[ ! -f "$unit_source" ]]; then
-        echo "light runner unit $unit_source is missing" >&2
-        exit 1
-    fi
-    if ! id "$runner_user" >/dev/null 2>&1; then
-        echo "install slot 1 first: the $runner_user service account is missing" >&2
-        exit 1
-    fi
     install -d -o "$runner_user" -g "$runner_user" -m 0750 "$runner_dir"
     if "$register"; then
         tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/install-cassy-actions-runner.XXXXXX")"
@@ -164,15 +198,6 @@ if "$light"; then
     systemctl --no-pager --full status "$service_name"
     exit 0
 fi
-if [[ ! -f "$unit_source" || ! -f "$wrapper_source" || ! -x "$pruner_source" ||
-      ! -x "$mount_guard_source" || ! -x "$job_lock_source" || ! -f "$process_identity_source" ||
-      ! -x "$job_cleanup_source" ||
-      ! -f "$prune_service_source" ||
-      ! -f "$prune_timer_source" ]]; then
-    echo "runner service, cache guard, or pruning files are missing" >&2
-    exit 1
-fi
-
 if ! id "$runner_user" >/dev/null 2>&1; then
     useradd --system --create-home --home-dir "$runner_root" --shell /usr/sbin/nologin "$runner_user"
 fi
@@ -182,11 +207,6 @@ install -d -o "$runner_user" -g "$runner_user" -m 0750 \
     "$runner_root/.cargo/bin" "$runner_root/.rustup" "$job_lock_state"
 chown -R "$runner_user:$runner_user" \
     "$runner_root/cache" "$runner_root/.cargo" "$runner_root/.rustup"
-if ! mountpoint -q "$runner_root/cache"; then
-    echo "$runner_root/cache must be the dedicated mounted cache volume" >&2
-    exit 1
-fi
-"$mount_guard_source"
 
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/install-cassy-actions-runner.XXXXXX")"
 chmod 0755 "$tmp_dir"
@@ -213,14 +233,8 @@ sudo -u "$runner_user" env HOME="$runner_root" CARGO_HOME="$runner_root/.cargo" 
 sudo -u "$runner_user" env HOME="$runner_root" CARGO_HOME="$runner_root/.cargo" \
     RUSTUP_HOME="$runner_root/.rustup" \
     "$runner_root/.cargo/bin/rustup" default stable
-sccache_source="${SCCACHE_SOURCE:-$(command -v sccache 2>/dev/null || true)}"
-if [[ -n "$sccache_source" && -x "$sccache_source" ]]; then
-    install -o "$runner_user" -g "$runner_user" -m 0755 \
-        "$sccache_source" "$runner_root/.cargo/bin/sccache"
-else
-    echo "sccache is required; set SCCACHE_SOURCE to its absolute executable path" >&2
-    exit 1
-fi
+install -o "$runner_user" -g "$runner_user" -m 0755 \
+    "$sccache_source" "$runner_root/.cargo/bin/sccache"
 
 if "$register"; then
     (

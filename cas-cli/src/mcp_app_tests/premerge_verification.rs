@@ -2030,13 +2030,14 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
     }
 }
 
-/// The owner approves, then ends or stops heartbeating (still Active) before
-/// the merge runs. A live supervisor of another factory session never speaks
-/// for this one, nor does the owner ask the crown holder (FLOW.md rows 9, 10, 15).
+/// The owner approves, then ends, stops heartbeating (still Active) or has its
+/// ID reused by a supervisor of another factory session before the merge runs.
+/// A live supervisor of another factory session never speaks for this one, nor
+/// does the owner ask the crown holder (FLOW.md rows 9, 10, 15).
 #[test]
 fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
     for (target, asked_while_live) in [("epic/train", false), ("main", false), ("main", true)] {
-        for owner_end in ["deleted", "shut down", "heartbeat 301 s old"] {
+        for owner_end in ["deleted", "shut down", "heartbeat 301 s old", "ID reused in another factory"] {
             let case = format!("target={target} asked_while_live={asked_while_live} owner={owner_end}");
             let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
                 approved_train_delivery_for(target, Some("train-factory"), |_| None);
@@ -2053,7 +2054,13 @@ fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
                 owner.last_heartbeat = chrono::Utc::now() - chrono::Duration::seconds(301);
                 agents.update(&owner).unwrap();
             } else {
-                respawn_train_owner(&root, "other-factory", owner_end == "deleted");
+                respawn_train_owner(&root, "other-factory", owner_end != "shut down");
+            }
+            if owner_end == "ID reused in another factory" {
+                let agents = crate::store::open_agent_store(&root).unwrap();
+                let mut reused = agents.get("owner-respawned").unwrap();
+                reused.id = "owner".into();
+                agents.register(&reused).unwrap();
             }
             let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
             assert!(crate::gates::codes_in(&detail).contains(&"G-113"), "{case}: {detail}");
@@ -2064,11 +2071,13 @@ fn approved_merge_without_a_live_session_supervisor_refuses_g113_cas_89f0() {
 }
 
 /// A respawned supervisor replays the approval its predecessor handed to the
-/// crown holder: the holder is not asked twice. Once the crown no longer sits
+/// crown holder: the holder is not asked twice while that ask is queued. An ask
+/// the retry lease no longer takes (past its lifetime) or that was abandoned
+/// was never delivered, so the replay asks again. Once the crown no longer sits
 /// on another machine, the replay merges here, and the receipts keep both the
 /// hand-off and the executor (FLOW.md rows 4-6, 10-12, 16-18).
 #[test]
-fn crown_handoff_replay_asks_once_and_a_later_local_merge_credits_its_executor_cas_89f0() {
+fn crown_handoff_replay_asks_again_only_when_undelivered_and_a_later_local_merge_credits_its_executor_cas_89f0() {
     for respawn in [None, Some(false), Some(true)] {
         let ApprovedTrainDelivery { _env, dir, root, core, source, dispatch, .. } =
             approved_train_delivery_for("main", Some("train-factory"), |_| None);
@@ -2081,6 +2090,14 @@ fn crown_handoff_replay_asks_once_and_a_later_local_merge_credits_its_executor_c
         };
         runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert_eq!(merge_asks(&root).len(), 1, "respawn={respawn:?}");
+        let lifetime = crate::cloud::peer_mailbox::OUTBOX_TTL_SECS;
+        for (undelivered, asks) in [(format!("created_at=created_at-{lifetime}-1"), 2), ("state='abandoned'".into(), 3)] {
+            rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(&format!(
+                "UPDATE peer_message_outbox SET {undelivered} WHERE id=(SELECT MAX(id) FROM peer_message_outbox
+                    WHERE json_extract(payload,'$.recipient_agent_id')='holder')"), []).unwrap();
+            runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
+            assert_eq!(merge_asks(&root).len(), asks, "respawn={respawn:?} {undelivered}");
+        }
         unlink_cloud(&root);
         let detail = runtime.block_on(automatic::approved(&core, &dispatch)).unwrap();
         assert!(landed(dir.path(), &source, "main"), "respawn={respawn:?}: {detail}");

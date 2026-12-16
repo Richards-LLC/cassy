@@ -1437,21 +1437,32 @@ fn hand_to_crown_holder(
 /// the merge although the respawned supervisor was live). A live owner keeps
 /// it. A retired owner is read from its row or, once shutdown deleted the row,
 /// from its retirement receipt; the newest live supervisor of its factory
-/// session on its machine runs the merge, preferring its name. `Err` is the
-/// G-113 refusal when the owner is not live (status and heartbeat, as G-113
-/// checks it) and that session has no live supervisor.
-fn merge_executor(root: &Path, owner_id: &str) -> Result<String, String> {
+/// session on its machine runs the merge, preferring its name. A live row
+/// registered after the dispatch whose retirement receipt names another
+/// factory session reuses the ID there and counts as retired. `Err` is the
+/// G-113 refusal when the owner is not live in the dispatch's factory session
+/// (status and heartbeat, as G-113 checks it) and that session has no live
+/// supervisor.
+fn merge_executor(root: &Path, dispatch: &VerificationDispatch) -> Result<String, String> {
     use crate::supervisor_notices::is_live;
+    let owner_id = dispatch.owner_agent_id.as_str();
     let Some(agents) = crate::store::open_agent_store(root).ok().and_then(|agents| agents.list(None).ok()) else {
         return Ok(owner_id.to_string());
     };
     let session = |session: Option<&str>| session.map(str::trim).filter(|session| !session.is_empty()).map(str::to_owned);
+    let retired = || cas_store::SqliteAgentStore::open(root).and_then(|store| store.last_supervisor_end(owner_id)).ok().flatten()
+        .map(|(machine, end)| (end.name, machine, session(end.factory_session.as_deref())));
     let (name, machine, owned) = match agents.iter().find(|agent| agent.id == owner_id) {
-        Some(owner) if owner.role != cas_types::AgentRole::Supervisor || is_live(owner) => return Ok(owner_id.to_string()),
+        Some(owner) if owner.role != cas_types::AgentRole::Supervisor => return Ok(owner_id.to_string()),
+        Some(owner) if is_live(owner) => match retired().filter(|(.., owned)| owner.registered_at > dispatch.requested_at
+            && *owned != session(owner.factory_session.as_deref())) {
+            Some(end) => end,
+            None => return Ok(owner_id.to_string()),
+        },
         Some(owner) => (owner.name.clone(), owner.machine_id.clone(), session(owner.factory_session.as_deref())),
-        None => match cas_store::SqliteAgentStore::open(root).and_then(|store| store.last_supervisor_end(owner_id)) {
-            Ok(Some((machine, end))) => (end.name, machine, session(end.factory_session.as_deref())),
-            _ => return Ok(owner_id.to_string()),
+        None => match retired() {
+            Some(end) => end,
+            None => return Ok(owner_id.to_string()),
         },
     };
     let Some(owned) = owned else { return Ok(owner_id.to_string()) };
@@ -1460,7 +1471,7 @@ fn merge_executor(root: &Path, owner_id: &str) -> Result<String, String> {
         .max_by_key(|agent| (agent.name == name, agent.registered_at))
         .map(|successor| successor.id.clone())
         .ok_or_else(|| crate::gates::tag("G-113", format!(
-            "Approved merges run as a live registered supervisor; {name} ({owner_id}) is not live and factory session {owned} has no live supervisor")))
+            "Approved merges run as a live registered supervisor; {name} ({owner_id}) is not live in factory session {owned}, which has no live supervisor")))
 }
 
 pub async fn approved(
@@ -1470,7 +1481,7 @@ pub async fn approved(
     let candidate = candidate_for_dispatch(&core.cas_root, dispatch)
         .map_err(fail)?
         .ok_or_else(|| fail("approved candidate missing"))?;
-    let executor = match merge_executor(&core.cas_root, &dispatch.owner_agent_id) {
+    let executor = match merge_executor(&core.cas_root, dispatch) {
         Ok(executor) => executor,
         Err(refusal) => return refused(core, dispatch, &candidate, None, &refusal),
     };

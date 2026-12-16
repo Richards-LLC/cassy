@@ -195,14 +195,17 @@ fn enqueue(
         let mut conn = connection(root)?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut replacement = false;
+        let now = chrono::Utc::now().timestamp();
         if !message.dedupe_key.is_empty() {
             let existing: Option<(i64, Option<String>, bool)> = tx.query_row(
-                "SELECT id,cloud_id,COALESCE(state='abandoned' AND last_error=?5,0) FROM peer_message_outbox
+                "SELECT id,cloud_id,COALESCE(state='abandoned' AND last_error=?5,0)
+                    OR COALESCE(?6 AND cloud_id IS NULL AND (state='abandoned' OR (state IN ('pending','retrying') AND created_at<=?7)),0)
+                 FROM peer_message_outbox
                  WHERE (sender_agent_id=?1 OR ?4 OR ?6)
                  AND json_extract(CASE WHEN json_valid(payload) THEN payload END,'$.dedupe_key')=?2
                  AND (json_extract(CASE WHEN json_valid(payload) THEN payload END,'$.recipient_agent_id')=?3 OR ?4) ORDER BY id DESC LIMIT 1",
                 params![message.sender_agent_id, message.dedupe_key, message.recipient_agent_id, message.dedupe_key.starts_with("build-route:"), STALE_BUILD_ROUTE,
-                    message.dedupe_key.starts_with(MERGE_READY_KEY_PREFIX)],
+                    message.dedupe_key.starts_with(MERGE_READY_KEY_PREFIX), now - OUTBOX_TTL_SECS],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             ).optional()?;
             if let Some((id, cloud_id, stale)) = existing {
@@ -212,7 +215,6 @@ fn enqueue(
                 replacement = true;
             }
         }
-        let now = chrono::Utc::now().timestamp();
         if message.dedupe_key.starts_with("build-route:") {
             // The same immediate transaction selects the slot and persists
             // the ask: concurrent spawns cannot consume one peer twice.

@@ -219,14 +219,13 @@ fn snapshot(
         // current task/worker rows for those IDs, never replay old ownership.
         let mut inherited_tasks = std::collections::HashSet::new();
         let mut inherited_workers = std::collections::HashSet::new();
-        let mut inherited = conn.prepare("SELECT id,payload FROM agent_session_ends WHERE claimed_by=? AND claimed_epoch=? AND queued_at IS NOT NULL ORDER BY ended_at, id")?;
+        let mut inherited = conn.prepare("SELECT id,payload FROM agent_session_ends WHERE claimed_by=? AND claimed_epoch=? AND queued_at IS NOT NULL")?;
         let inherited = inherited
             .query_map(params![id, epoch], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut inherited_receipts = Vec::new();
-        let mut inherited_asks = Vec::new();
         for (receipt, payload) in inherited {
             let previous: SessionEnd =
                 serde_json::from_str(&payload).map_err(|e| StoreError::Other(e.to_string()))?;
@@ -240,9 +239,6 @@ fn snapshot(
                     inherited_workers.insert(id.to_string());
                 }
             }
-            // cas-131a: an ask nobody answered outlives every restart until answered.
-            inherited_asks.extend(previous.operator_asks.into_iter()
-                .filter(|ask| ask.is_object() && ask["status"] == "unanswered"));
             inherited_receipts.push(
                 serde_json::json!({"inherited_handoff":receipt,"predecessor":previous.agent_id}),
             );
@@ -333,38 +329,29 @@ fn snapshot(
             "SELECT id,source,prompt,created_at FROM prompt_queue WHERE factory_session IS ?2 AND ((source LIKE 'commander:%' AND operator_verified=1 AND (target=?1 OR (target='supervisor' AND ?2 IS NOT NULL))) OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL)) ORDER BY julianday(created_at) DESC, id DESC",
             &[&name, &session],
         )?;
-        handoff.operator_asks = operator_asks(conn, inherited_asks, &handoff.directions, &session)?;
+        handoff.operator_asks = operator_asks(conn, &handoff.directions, &session)?;
     }
     Ok(Some((handoff, role, machine)))
 }
 
 /// cas-131a: an ask lost among 64 id-only directions across a restart. Every
-/// direction but a bare acknowledgement (ok, thanks, go) is an ask, keyed by
-/// its whole whitespace-collapsed text, so two asks sharing a first line stay
-/// two. The predecessors' unanswered asks lead with their original id and
-/// time; the operator repeating an ask keeps one row, at its newest time. An
-/// answer is a supervisor reply in this session, explicit or mirrored, whose
-/// `reply_to` names the ask.
-fn operator_asks(conn: &Connection, inherited: Vec<Value>, directions: &[Value], session: &Option<String>) -> Result<Vec<Value>> {
+/// direction of this session but a bare acknowledgement (ok, thanks, go) is an
+/// ask, keyed by its whole whitespace-collapsed text, so two asks sharing a
+/// first line stay two; the operator repeating an ask keeps one row, at its
+/// newest time. An answer is a supervisor answer or status reply in this
+/// session, explicit or mirrored, whose `reply_to` names the ask.
+fn operator_asks(conn: &Connection, directions: &[Value], session: &Option<String>) -> Result<Vec<Value>> {
     const ACKS: &[&str] = &["ok", "okay", "k", "yes", "yep", "yeah", "sure", "thanks", "thank you", "thx", "ty",
         "got it", "sounds good", "cool", "go", "go ahead", "no", "nope", "👍", "🙏", "✅", "👌"];
     let answers = rows(
         conn,
         "prompt_queue",
-        "SELECT CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.reply_to') END AS ask, MIN(created_at) AS answered_at FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor' GROUP BY 1",
+        "SELECT CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.reply_to') END AS ask, MIN(created_at) AS answered_at FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor' AND COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt,'$.kind') END) IN ('answer','status') GROUP BY 1",
         &[session],
     )?;
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut asks: Vec<Value> = Vec::new();
-    // Receipts written before asks carried a key fall back to their excerpt.
-    let earlier = inherited.into_iter().map(|mut ask| {
-        if !ask["key"].is_string() {
-            let key = collapse(ask["ask"].as_str().unwrap_or_default()).to_lowercase();
-            ask["key"] = key.into();
-        }
-        ask
-    });
-    let current = directions.iter().rev().filter_map(|direction| {
+    let candidates = directions.iter().rev().filter_map(|direction| {
         let text = collapse(direction["prompt"].as_str().unwrap_or_default());
         let key = text.to_lowercase();
         if key.is_empty() || ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
@@ -376,7 +363,7 @@ fn operator_asks(conn: &Connection, inherited: Vec<Value>, directions: &[Value],
         }
         Some(serde_json::json!({"id": direction["id"], "key": key, "ask": ask, "at": direction["created_at"]}))
     });
-    for mut ask in earlier.chain(current) {
+    for mut ask in candidates {
         asks.retain(|other| other["key"] != ask["key"]);
         let answered_at = answers.iter().find(|row| row["ask"] == ask["id"]).map(|row| row["answered_at"].clone());
         let (status, next_step) = match answered_at {

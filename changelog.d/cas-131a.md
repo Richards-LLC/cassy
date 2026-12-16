@@ -13,11 +13,11 @@
 - **Open operator asks survive a supervisor restart** — Was: the successor
   saw the predecessor's operator directions only as message IDs, so an ask
   could be lost among dozens. Now: the handoff receipt and the successor's
-  startup message list each open ask with its Eastern time, whether it was
-  answered and the next step. Every direction except a bare acknowledgement
-  (ok, thanks, go) is an ask, so short asks count, and two asks that share a
-  first line stay separate. An unanswered ask carries across successive
-  restarts until a supervisor answers it.
+  startup message list each ask from the ending supervisor's session with its
+  Eastern time, whether it was answered and the next step. Every direction
+  except a bare acknowledgement (ok, thanks, go) is an ask, so short asks
+  count, and two asks that share a first line stay separate. Only an answer
+  or status reply marks an ask answered; a receipt does not.
 - **Meeting mentions start a calendar lookup** — Now: operator pane input or
   a verified Commander message that names a meeting, demo or call adds a
   directive to look up its start on the calendar.

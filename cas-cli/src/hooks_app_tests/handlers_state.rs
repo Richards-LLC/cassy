@@ -113,12 +113,19 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
             "For the finance meeting:\nExport the refund list.", "Reconcile Zaprite", "thanks"]
             .map(|text| typed(text, text, chrono::Utc::now()));
         let directions = [thanks, zaprite, refunds, orders, hold, meeting, ship, (phone, "Go"), stale];
-        // cas-131a: the ending supervisor answered the ship-now in its pane.
+        // cas-131a: the ending supervisor answered the ship-now in its pane;
+        // its receipt for the hold is not an answer.
         let now = chrono::Utc::now();
         let answer = serde_json::json!({"schema_version": 2, "reply_to": ship.0, "message": "Shipping.",
             "summary": "Shipping.", "device_id": "*", "kind": "answer"});
         queue.mirror_supervisor_turn("old-session", "commander-mirror:old-session:ship", now, now,
             &answer.to_string(), "Shipping.", "*", "answer").unwrap();
+        let receipt = serde_json::json!({"schema_version": 2, "reply_to": hold.0, "message": "Seen.",
+            "summary": "Seen.", "device_id": "*", "kind": "receipt"}).to_string();
+        queue.record_operator_turn(&cas_store::OperatorTurn { source: "supervisor", target: "operator",
+            prompt: &receipt, factory_session: Some("old-session"), metadata: cas_store::OperatorTurnMetadata {
+                summary: Some("Seen."), origin: Some(&cas_store::QueueOrigin::Daemon), kind: Some("receipt"),
+                acknowledge_prompt_id: Some(hold.0), ..Default::default() } }).unwrap();
         handle_session_end(&HookInput { session_id: ending.id.clone(),
             reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
         env.set("CAS_AGENT_ROLE", "supervisor");

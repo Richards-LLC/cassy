@@ -143,13 +143,18 @@ pub struct CheckReceipt {
     pub workspace: Option<PathBuf>,
     #[serde(default)]
     pub no_default_features: bool,
+    /// The compile target, `--lib` or `--tests`; absent on test receipts and
+    /// on check receipts written before cas-23114.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<TestReceipt>,
 }
 
 impl CheckReceipt {
     fn check_note(&self) -> String {
-        format!("check: PASS {} packages={} no_default_features={}{}",
+        let target = self.target.as_deref().map(|target| format!(" target={target}")).unwrap_or_default();
+        format!("check: PASS {} packages={}{target} no_default_features={}{}",
             self.head, self.packages.join(","), self.no_default_features, workspace_note(self.workspace.as_deref()))
     }
 }
@@ -203,6 +208,11 @@ struct SupervisorTestEvidence {
 }
 
 impl TestReceipt {
+    /// The Cargo target the filter ran in: an omitted harness runs `--lib`.
+    fn target_arg(&self) -> String {
+        self.harness.as_ref().map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"))
+    }
+
     fn path_note(&self) -> String {
         let mut note = self
             .host_path_opt_out
@@ -285,9 +295,18 @@ fn package_selector(package: &str) -> Option<(&str, Option<&str>)> {
     valid_package(name).then_some((name, version))
 }
 
+/// A worker compile names at most this many crates; more is a workspace
+/// build in pieces (cas-23114).
+pub const MAX_CHECK_PACKAGES: usize = 1;
+
 /// Deliberately excludes glob/package-ID expressions, aliases, flags that
 /// broaden the scope, and arbitrary Cargo configuration or toolchains.
 pub fn check_packages(args: &[String]) -> Option<Vec<String>> {
+    check_selection(args).map(|(packages, _)| packages)
+}
+
+/// The packages and compile target (`--lib` or `--tests`) of a check.
+fn check_selection(args: &[String]) -> Option<(Vec<String>, &'static str)> {
     let (args, _) = cargo_selection(args)?;
     let mut packages = Vec::new();
     let mut target_selected = None;
@@ -295,12 +314,16 @@ pub fn check_packages(args: &[String]) -> Option<Vec<String>> {
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
-            "-p" if args.get(index + 1).is_some_and(|arg| valid_package(arg)) => {
+            "-p" if packages.len() < MAX_CHECK_PACKAGES && args.get(index + 1).is_some_and(|arg| valid_package(arg)) => {
                 packages.push(args[index + 1].clone());
                 index += 2;
             }
-            "--lib" | "--tests" if target_selected.is_none() => {
-                target_selected = Some(args[index].as_str());
+            "--lib" if target_selected.is_none() => {
+                target_selected = Some("--lib");
+                index += 1;
+            }
+            "--tests" if target_selected.is_none() => {
+                target_selected = Some("--tests");
                 index += 1;
             }
             "--no-default-features" if !no_default_features => {
@@ -310,8 +333,8 @@ pub fn check_packages(args: &[String]) -> Option<Vec<String>> {
             _ => return None,
         }
     }
-    (target_selected.is_some() && !packages.is_empty()
-        && (!no_default_features || target_selected == Some("--lib"))).then_some(packages)
+    let target = target_selected?;
+    (!packages.is_empty() && (!no_default_features || target == "--lib")).then_some((packages, target))
 }
 
 /// Only positive named-test selectors may be joined by union/intersection.
@@ -433,7 +456,7 @@ pub fn targeted_test(args: &[String]) -> Option<TargetedTest> {
 
 /// The refusal for a Cargo command outside the package-scoped grammar.
 pub const CARGO_SHAPE: &str =
-    "Only package-scoped cargo check or nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)' is allowed";
+    "Only a one-crate check -p <crate> --lib|--tests or nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)' is allowed";
 
 /// The refusal names the shape the caller was attempting: a JavaScript
 /// runner command is never answered with the Cargo-only grammar.
@@ -778,7 +801,7 @@ pub fn record_supervisor_test(
         recorded_at: chrono::Utc::now().to_rfc3339(),
     };
     let record = CheckReceipt {
-        no_default_features: false,
+        no_default_features: false, target: None,
         workspace: None,
         head: evidence.head,
         repo,
@@ -797,9 +820,10 @@ pub fn record_supervisor_test(
     };
     let proof = record.test.as_ref().expect("test receipt");
     let receipt = format!(
-        "test: PASS {} {} {} {}{}",
+        "test: PASS {} {} {} {} {}{}",
         record.head,
         record.packages[0],
+        proof.target_arg(),
         proof.filter,
         proof.count,
         proof.path_note()
@@ -1485,9 +1509,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             bail!("Isolated worker test environment needs a named targeted test and an existing absolute private XDG_CONFIG_HOME directory");
         }
     }
-    let packages = match &test {
-        Some(test) => vec![test.package.clone()],
-        None => check_packages(original_args).with_context(|| admission_refusal(original_args))?,
+    let (packages, check_target) = match &test {
+        Some(test) => (vec![test.package.clone()], None),
+        None => check_selection(original_args).map(|(packages, target)| (packages, Some(target)))
+            .with_context(|| admission_refusal(original_args))?,
     };
     let repo = PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"])?).canonicalize()?;
     let cas_root = cas_root.canonicalize()?;
@@ -1509,7 +1534,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let config = crate::config::Config::load(&cas_root)?.factory();
     let mut widened_proof = None;
     let mut owned_tests = if let Some(test) = &test {
-        admit(&queue_command(&cas_root, original_args), || capacity_preflight(&cas_root, &repo, &config, &cas_root.join("worker-check-slots")))?;
+        admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || capacity_preflight(&cas_root, &repo, &config, &cas_root.join("worker-check-slots")))?;
         let base = proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?;
         let classified = with_classification_progress(
             std::time::Duration::from_secs(30),
@@ -1559,7 +1584,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
     let receipt = match &test {
         Some(test) => scoped_test_receipt_path(&cas_root, &repo, &head, test, workspace_id),
-        None => check_receipt_path(&cas_root, &repo, &head, args.iter().any(|arg| arg == "--no-default-features"), workspace_id),
+        None => check_receipt_path(&cas_root, &repo, &head, args.iter().any(|arg| arg == "--no-default-features"), workspace_id,
+            check_target.map(|target| (packages.as_slice(), target))),
     };
     // A failed retry must not leave an earlier PASS at this SHA.
     match std::fs::remove_file(&receipt) {
@@ -1576,7 +1602,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         && test.filter.contains("factory_tui_headful")) {
         println!("Live headful: NOT EXERCISED (CAS_HEADFUL_E2E=1 not set)");
     }
-    let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args), || {
+    let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
         let admission = lock_file(&slots.join("admission.lock"))?;
         admission.lock_exclusive()?;
         let snapshot = crate::factory_build_guard::inspect(&cas_root, &config, 1);
@@ -1883,6 +1909,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     };
     let record = CheckReceipt {
         no_default_features: args.iter().any(|arg| arg == "--no-default-features"),
+        target: check_target.map(str::to_owned),
         head: head.clone(),
         repo,
         packages,
@@ -1893,8 +1920,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     std::fs::write(&receipt, serde_json::to_vec(&record)?)?;
     if let Some(test) = record.test.as_ref() {
         println!(
-            "test: PASS {head} {} {} {}{}",
-            record.packages[0], test.filter, test.count, test.path_note()
+            "test: PASS {head} {} {} {} {}{}",
+            record.packages[0], test.target_arg(), test.filter, test.count, test.path_note()
         );
     } else {
         println!("{}", record.check_note());

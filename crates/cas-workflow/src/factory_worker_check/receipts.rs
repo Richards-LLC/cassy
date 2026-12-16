@@ -11,12 +11,18 @@ pub fn receipt_path(cas_root: &Path, repo: &Path, head: &str) -> PathBuf {
         .join(format!("{head}.json"))
 }
 
-pub fn check_receipt_path(cas_root: &Path, repo: &Path, head: &str, no_default_features: bool, workspace: Option<&Path>) -> PathBuf {
+/// `selection` (packages, `--lib` or `--tests`) keys each compile apart, so
+/// a `--lib` check never stands for `--tests` or another crate (cas-23114);
+/// `None` is the name of a receipt written before compile targets were kept.
+pub fn check_receipt_path(cas_root: &Path, repo: &Path, head: &str, no_default_features: bool, workspace: Option<&Path>,
+    selection: Option<(&[String], &str)>) -> PathBuf {
     let path = receipt_path(cas_root, repo, head);
     let features = if no_default_features { "-no-default-features" } else { "" };
     let target = workspace.map(|path| format!("-workspace-{}", hex::encode(Sha256::digest(path.as_os_str().as_encoded_bytes()))))
         .unwrap_or_default();
-    path.with_file_name(format!("{head}{features}{target}.json"))
+    let selection = selection.map(|selection| format!("-check-{}", hex::encode(Sha256::digest(
+        serde_json::to_vec(&selection).expect("serialize check identity"))))).unwrap_or_default();
+    path.with_file_name(format!("{head}{features}{target}{selection}.json"))
 }
 
 /// Close imports every valid compile configuration, without substituting it
@@ -33,7 +39,8 @@ pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<Strin
         let receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
         (receipt.test.is_none() && receipt.repo == repo && receipt.head == head
             && receipt.workspace.as_deref().is_none_or(relative_cargo_path)
-            && entry.path() == check_receipt_path(cas_root, &repo, head, receipt.no_default_features, receipt.workspace.as_deref())
+            && entry.path() == check_receipt_path(cas_root, &repo, head, receipt.no_default_features, receipt.workspace.as_deref(),
+                receipt.target.as_deref().map(|target| (receipt.packages.as_slice(), target)))
             && !receipt.packages.is_empty() && receipt.packages.iter().all(|package| valid_package(package)))
             .then(|| receipt.check_note())
     }).collect();
@@ -194,8 +201,10 @@ impl<'a> PassingTests<'a> {
                 let rebind = (receipt_head != head)
                     .then(|| format!(" rebound from {receipt_head} to {head}"))
                     .unwrap_or_default();
+                // A package-scoped run names its Cargo target beside its filter.
+                let target = (package != "stability").then(|| format!("{} ", test.target_arg())).unwrap_or_default();
                 format!(
-                    "test: PASS {receipt_head} {package} {} {}{}{rebind}",
+                    "test: PASS {receipt_head} {package} {target}{} {}{}{rebind}",
                     test.filter, test.count, test.path_note()
                 )
             }).collect::<Vec<_>>();
@@ -899,7 +908,7 @@ pub fn record_rust_pass_for_tests(
     std::fs::create_dir_all(path.parent().expect("receipt directory"))
         .expect("create receipt directory");
     let record = CheckReceipt {
-        no_default_features: false,
+        no_default_features: false, target: None,
         head: head.to_string(),
         repo,
         packages: vec![package.to_string()],

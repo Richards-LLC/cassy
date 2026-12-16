@@ -88,14 +88,25 @@ impl std::error::Error for CapacityRefusal {}
 
 /// The exact backgrounded form of this capped command: a detached, queued
 /// run of this runner. Raw cargo is refused for workers (H-03, cas-23114).
-pub(super) fn queue_command(cas_root: &Path, args: &[String]) -> String {
-    let quote = |arg: &String| if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_@.+/=:,-".contains(&byte)) {
-        arg.clone()
+/// It keeps the run's isolated test environment, so the queued run tests
+/// what was asked. Each `--test-env` value was validated first and cannot
+/// hold a credential: provider keys are only ever scrubbed, and a database
+/// URL must be password-free. A value repeats only what its caller passed.
+pub(super) fn queue_command(cas_root: &Path, args: &[String], isolated_test_env: Option<&Path>, test_env: &[String]) -> String {
+    let quote = |arg: &str| if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_@.+/=:,-".contains(&byte)) {
+        arg.to_owned()
     } else {
         format!("'{}'", arg.replace('\'', "'\"'\"'"))
     };
-    let words = args.iter().map(quote).collect::<Vec<_>>().join(" ");
-    format!("mkdir -p target && cas factory worker-check --cas-root {} --detach -- {words} > target/worker-check.log 2>&1",
+    let mut options = String::new();
+    if let Some(directory) = isolated_test_env {
+        options.push_str(&format!(" --isolated-test-env {}", quote(&directory.display().to_string())));
+    }
+    for spec in test_env {
+        options.push_str(&format!(" --test-env {}", quote(spec)));
+    }
+    let words = args.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" ");
+    format!("mkdir -p target && cas factory worker-check --cas-root {}{options} --detach -- {words} > target/worker-check.log 2>&1",
         quote(&cas_root.display().to_string()))
 }
 

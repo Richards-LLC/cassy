@@ -54,7 +54,7 @@ esac"#, app = app.display()));
     let check = ["-p", "widget", "--tests"].map(str::to_owned);
     let test = ["nextest", "run", "-p", "widget", "--test", "smoke", "-E", "test(=smoke)"].map(str::to_owned);
     let workspace = Path::new("app");
-    let check_path = check_receipt_path(&root, &repo, &head, false, Some(workspace));
+    let check_path = check_receipt_path(&root, &repo, &head, false, Some(workspace), Some((&["widget".to_owned()], "--tests")));
     let test_path = scoped_test_receipt_path(&root, &repo, &head, &targeted_test(&test).unwrap(), Some(workspace));
     for (cwd, manifest) in [(&package, None), (&repo, Some("app/Cargo.toml"))] {
         for (selection, receipt_path) in [(&check[..], &check_path), (&test[..], &test_path)] {
@@ -1380,7 +1380,12 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
     execute_at(&root, &args, &repo, &fake).unwrap();
     assert!(passing_receipt(&root, &repo, &head).is_some());
     let canonical = repo.canonicalize().unwrap();
-    let default_path = receipt_path(&root, &canonical, &head);
+    // cas-23114: a --lib compile keeps its own receipt and never stands for --tests.
+    execute_at(&root, &["-p", "cas", "--lib"].map(str::to_string), &repo, &fake).unwrap();
+    let checks = passing_receipt(&root, &repo, &head).unwrap();
+    assert!(checks.contains("packages=cas target=--tests") && checks.contains("packages=cas target=--lib"), "{checks}");
+    std::fs::remove_file(check_receipt_path(&root, &canonical, &head, false, None, Some((&["cas".to_owned()], "--lib")))).unwrap();
+    let default_path = check_receipt_path(&root, &canonical, &head, false, None, Some((&["cas".to_owned()], "--tests")));
     let default_bytes = std::fs::read(&default_path).unwrap();
     let mut legacy: serde_json::Value = serde_json::from_slice(&default_bytes).unwrap();
     legacy.as_object_mut().unwrap().remove("no_default_features");

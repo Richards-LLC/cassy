@@ -144,7 +144,15 @@ impl FactoryDaemon {
             // The dashboard that owned pane geometry is gone (cas-37f8), so the
             // attached viewers now decide. Without this the last dashboard
             // layout would keep a remote-only session pinned to a size no
-            // viewer asked for.
+            // viewer asked for. Its terminal goes with it: one that left at
+            // 80x24 kept every later layout at 80x24, and the next spawn put
+            // the supervisor beside one worker in 22 columns (cas-47995).
+            let (cols, rows) = crate::factory::app::HEADLESS_TERMINAL;
+            if (self.cols, self.rows) != (cols, rows) {
+                self.cols = cols;
+                self.rows = rows;
+                let _ = self.app.handle_resize(cols, rows);
+            }
             let pane_ids: Vec<String> = self.dashboard_pane_ids();
             for pane_id in pane_ids {
                 self.apply_effective_pane_size(&pane_id);

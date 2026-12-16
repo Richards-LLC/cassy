@@ -407,30 +407,42 @@ fn picker_open(command: Command, baseline: &str, screen: &str) -> bool {
 }
 
 fn command_prompt(text: &str, native_idle: bool) -> bool {
-    prompt_shown(text, native_idle, codex_placeholder)
+    prompt_shown(text, native_idle, &['❯', '›', '>'], codex_placeholder)
 }
 
 /// `command_prompt` on the pane's live screen, the one that admits a command: Codex's prompt
 /// reads as empty only where the pane draws its faint placeholder (cas-47995).
 fn pane_prompt(pane: &cas_mux::Pane, native_idle: bool) -> bool {
-    prompt_shown(&screen(pane), native_idle, |_, at| codex_live_placeholder(pane, at))
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
+    // Older Claude Code draws `>`.
+    let glyphs: &[char] = match pane.harness() {
+        Codex => &['›'],
+        Agy => &['>'],
+        Claude => &['❯', '>'],
+        Grok => &['❯'],
+        OpenCode => &['❯', '›', '>'],
+    };
+    prompt_shown(&screen(pane), native_idle, glyphs, |_, at| codex_live_placeholder(pane, at))
 }
 
-/// `codex(lines, at)` judges a Codex prompt line, `› ` and its text.
-fn prompt_shown(text: &str, native_idle: bool, codex: impl Fn(&[&str], usize) -> bool) -> bool {
+/// Whether the composer, the last line in the bottom 12 that starts with one of the harness's
+/// prompt `glyphs`, is empty. A prompt line above it is history and cannot vouch for a recalled
+/// draft (cas-47995). `codex(lines, at)` judges a Codex composer, `› ` and its text.
+fn prompt_shown(text: &str, native_idle: bool, glyphs: &[char], codex: impl Fn(&[&str], usize) -> bool) -> bool {
     let lower = text.to_lowercase();
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
     let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
     let lines: Vec<&str> = text.lines().collect();
+    // Grok draws its prompt inside a box.
+    let unboxed = |line: &str| line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()).to_owned();
+    let composer = (lines.len().saturating_sub(12)..lines.len()).rev().find(|&at| unboxed(lines[at]).starts_with(glyphs));
     (native_idle || !turn_running(text)) && !lower.contains("select model")
         && !lower.contains("select a model") && !lower.contains("select effort")
         && !compacting && !lower.contains("esc to cancel")
-        && (lines.len().saturating_sub(12)..lines.len()).any(|at| {
-            let line = lines[at].trim();
-            // Grok draws its prompt inside a box.
-            matches!(line, "❯" | "›" | ">") || line.starts_with("❯ Try \"")
+        && composer.is_some_and(|at| {
+            let line = unboxed(lines[at]);
+            matches!(line.as_str(), "❯" | "›" | ">") || line.starts_with("❯ Try \"")
                 || (line.starts_with("› ") && codex(lines.as_slice(), at))
-                || line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()) == "❯"
         })
 }
 
@@ -462,7 +474,11 @@ fn codex_live_placeholder(pane: &cas_mux::Pane, row: usize) -> bool {
     let Some((first, true)) = row_text(row, "› ") else { return false };
     if first.is_empty() || first.starts_with(' ') { return false; }
     match row_text(row + 1, "  ").filter(|(rest, _)| !rest.trim().is_empty()) {
-        None => first == CODEX_PLACEHOLDER || (CODEX_PLACEHOLDER.starts_with(first.as_str()) && first.chars().count() + 3 == cols),
+        None => {
+            // The cut can end on a space, which the row's trim dropped: `› Ask Codex ` at 13.
+            let cut: String = CODEX_PLACEHOLDER.chars().take(cols.saturating_sub(3)).collect();
+            first == CODEX_PLACEHOLDER || first == cut.trim_end()
+        }
         Some((rest, faint)) => {
             let joined = |gap: &str| format!("{first}{gap}{rest}") == CODEX_PLACEHOLDER;
             faint && !rest.starts_with(' ') && (joined("") || joined(" "))
@@ -2265,6 +2281,14 @@ pub mod tests {
         assert!(shows_prompt(&mut codex, &name, &composer(format!("› {}\r\n  {}", faint("Ask Codex to do"), faint("anything")).as_str())), "split at a word");
         assert!(!shows_prompt(&mut codex, &name, &composer(format!("› {}\r\n  hing", faint("Ask Codex to do anyt")).as_str())), "typed text under a faint row");
         assert!(!shows_prompt(&mut codex, &name, &composer(format!("› {}\r\n  {}", faint("Ask Codex to do"), faint("anything more")).as_str())), "a split that runs past the placeholder");
+        // Only the composer, the last prompt line, is judged: one above it is history.
+        let recalled = |history: &str| format!("\x1bc\x1b[17;1H{history}\r\n{rule}\r\n› fix it\r\n{rule}\r\n  gpt-6.1-sol xhigh");
+        for history in [format!("› {}", faint("Ask Codex to do any")), "›".into(), ">".into(), "❯".into(), "❯ Try \"fix lint errors\"".into()] {
+            assert!(!shows_prompt(&mut codex, &name, &recalled(&history)), "{history:?} above a recalled draft");
+        }
+        codex.app.mux.get_mut(&name).unwrap().resize(24, 13).unwrap();
+        assert!(shows_prompt(&mut codex, &name, &placeholder("Ask Codex ")), "a cut that ends on a space");
+        codex.app.mux.get_mut(&name).unwrap().resize(24, 22).unwrap();
         let cut = placeholder("Ask Codex to do any");
         let typed = |from: usize| String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()[from..]).into_owned();
         let from = std::fs::read(root.path().join("input")).unwrap().len();
@@ -2755,5 +2779,7 @@ pub mod tests {
         assert!(!idle_prompt("› Ask Codex to do\n  anything\n──"), "codex-cli 0.177.3 draws a typed draft of the placeholder's words so");
         assert!(!idle_prompt("› Ask Codex to do anything\n  please\n──"), "draft text under the whole placeholder");
         assert!(!idle_prompt("› Ask\n──"));
+        assert!(!idle_prompt("❯\nreply\n❯ draft\n? for shortcuts"), "a prompt in history above a draft");
+        assert!(!idle_prompt("› Ask Codex to do anything\n──\n› fix it\n──"), "a placeholder in history above a draft");
     }
 }

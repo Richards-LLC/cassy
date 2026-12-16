@@ -1,5 +1,5 @@
 title: A queued Finish or Exit must not wait forever behind a narrow headless Codex prompt
-statement: A headless daemon lays its panes out in a 200x50 terminal instead of tput's 80x24, and Codex's faint placeholder cut short or split in a narrow pane still reads as an empty prompt while typed or recalled lookalike text does not. A queued command's receipt names what still holds it, Interrupt says only that it was sent and repeats the last reported hold, and Exit takes the place of a queued command once its own receipt is reserved, cancelling it with nothing typed.
+statement: A headless daemon, and one whose last dashboard has detached, lays its panes out in a 200x50 terminal instead of an 80x24 one, and Codex's faint placeholder cut short (also at a space) or split in a narrow pane still reads as an empty prompt while typed or recalled lookalike text does not. Only the composer, the last prompt line on screen, is judged; an older prompt line above a draft does not admit a command. A queued command's receipt names what still holds it, Interrupt says only that it was sent and repeats the last reported hold, and Exit takes the place of a queued command once its own receipt is reserved, cancelling it with nothing typed.
 found: 2026-12-14
 tasks: [cas-47995]
 invariants: [HUB-J27-GOAL, HUB-J18-GOAL]

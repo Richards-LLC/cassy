@@ -581,7 +581,6 @@ impl FactoryDaemon {
 
     pub(in super::super) async fn process_pending_spawns(&mut self) {
         self.poll_worker_cleanup_jobs_at(Instant::now());
-        self.advance_build_skew().await;
         // Step 1: Check if in-flight background spawn completed
         let spawn_finished = self
             .spawn_task
@@ -996,16 +995,6 @@ impl FactoryDaemon {
                             &pending_name,
                         );
                     }
-                    // cas-c7bf: the provisioner's typed build-handshake
-                    // refusal opens one build-skew incident instead.
-                    if let Some(mismatch) =
-                        e.downcast_ref::<crate::factory::app::provisioning::ProvisionBuildMismatch>()
-                    {
-                        self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
-                        let _ = self.app.sync_pane_sizes();
-                        self.open_build_skew(mismatch, request_id, &pending_name, pending_task_id.as_deref());
-                        return;
-                    }
                     self.app.set_error(format!("Failed to spawn worker: {e}"));
                     report_provision_failure(
                         self.app.cas_dir(),
@@ -1056,9 +1045,6 @@ impl FactoryDaemon {
                 Some(a) => a,
                 None => return,
             };
-        let Some(action) = self.refuse_spawn_during_build_skew(action) else {
-            return;
-        };
 
         // cas-58a3 review H1: a name whose crash cleanup is still pending is
         // busy: its late reap and worktree check would act on the new worker.

@@ -130,11 +130,6 @@ async fn failed_inject_during_recycle_keeps_mail_for_the_successor_gh_1731() {
     real::failed_inject_during_recycle_keeps_mail_for_the_successor_gh_1731().await;
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn reexec_settles_dequeued_spawn_requests_cas_c7bf() {
-    real::reexec_settles_dequeued_spawn_requests_cas_c7bf().await;
-}
-
 #[test]
 fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
     real::spawn_request_for_an_ended_session_is_dropped_not_rereported();

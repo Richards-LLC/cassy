@@ -25,11 +25,6 @@ async fn dynamic_spawn_names_keep_clear_of_other_namespaces_cas_dc08() {
     real::dynamic_spawn_names_keep_clear_of_other_namespaces_cas_dc08().await;
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn provision_build_mismatch_with_no_live_worker_reexecs_onto_installed_build_cas_c7bf() {
-    real::provision_build_mismatch_with_no_live_worker_reexecs_onto_installed_build_cas_c7bf().await;
-}
-
 #[test]
 fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741() {
     real::provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741();
@@ -38,11 +33,6 @@ fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d741(
 #[tokio::test(flavor = "current_thread")]
 async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
     real::restart_spawn_queue_cancels_stalled_provisioner_and_recovers().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn stalled_installed_build_probe_never_blocks_the_control_loop_cas_c7bf() {
-    real::stalled_installed_build_probe_never_blocks_the_control_loop_cas_c7bf().await;
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -93,22 +93,9 @@ impl FactoryDaemon {
     pub async fn reexec(
         &mut self,
         binary: &Path,
-        version: &str,
-        reply: Option<(RawFd, Vec<u8>)>,
-        nonce: &str,
-    ) -> Result<()> {
-        self.reexec_announcing(binary, version, reply, nonce, None).await
-    }
-
-    /// `announce`, a supervisor notice, is queued once every refusable step
-    /// has passed, immediately before the exec (cas-c7bf).
-    async fn reexec_announcing(
-        &mut self,
-        binary: &Path,
         _version: &str,
         reply: Option<(RawFd, Vec<u8>)>,
         nonce: &str,
-        announce: Option<&str>,
     ) -> Result<()> {
         // This must be first: an unsupported candidate cannot change input,
         // readers, queues, files, socket flags, metadata or the running image.
@@ -175,15 +162,6 @@ impl FactoryDaemon {
         self.queue_jobs
             .flush_for_reexec(self.app.cas_dir(), Duration::from_secs(5))
             .await?;
-        // cas-c7bf: a finished poll has already marked these rows processed;
-        // the next image would never see them again.
-        let dequeued = self.queue_jobs.dequeued_spawn_requests();
-        ensure!(
-            dequeued.is_empty(),
-            "Spawn requests {} were taken from the spawn queue but are not queued in this daemon yet; \
-             the session keeps running unchanged; retry reexec",
-            dequeued.iter().map(|id| format!("spawn_request:{id}")).collect::<Vec<_>>().join(", ")
-        );
         let store_worker = runtime::store_worker::global();
         ensure!(
             store_worker.wait_idle(Duration::from_secs(5)),
@@ -199,12 +177,6 @@ impl FactoryDaemon {
                 return Err(error);
             }
         };
-        if let Some(prompt) = announce
-            && let Err(error) = self.enqueue_build_skew_notice(prompt)
-        {
-            self.resume_after_failed_reexec().await;
-            return Err(error.context("could not queue the reexec notice; the session keeps running unchanged"));
-        }
         let manifest = Handoff {
             schema: HANDOFF_SCHEMA,
             session: self.session_name.clone(),
@@ -232,20 +204,6 @@ impl FactoryDaemon {
         result
     }
 
-    /// cas-c7bf: moves this daemon onto `binary`, the installed build its
-    /// provisioner already runs, queuing `announce` just before the exec.
-    /// Returns only when the reexec refused or failed; the session then keeps
-    /// running unchanged.
-    pub(super) async fn reexec_onto_installed_build(
-        &mut self,
-        binary: &Path,
-        build: &str,
-        announce: &str,
-    ) -> Result<()> {
-        let nonce = format!("provision-build-skew-{}", uuid::Uuid::new_v4());
-        self.reexec_announcing(binary, build, None, &nonce, Some(announce)).await
-    }
-
     async fn resume_after_failed_reexec(&mut self) {
         for pane in self.app.mux.panes_mut() {
             if let Err(error) = pane.resume_recording_after_handoff().await {
@@ -256,41 +214,6 @@ impl FactoryDaemon {
             }
         }
     }
-}
-
-/// cas-c7bf: longest the daemon waits for the installed `cas` to name its build.
-pub(super) const INSTALLED_BUILD_PROBE_DEADLINE: Duration = Duration::from_secs(5);
-
-/// cas-c7bf: the installed `cas` and its build, when that build differs from
-/// this daemon's. After `cas update` this daemon's own path names the new
-/// install (a Linux path loses its " (deleted)" suffix). A session pin is
-/// never a reexec target. A unit test names its stand-in in
-/// `CAS_SELF_REEXEC_TEST_BINARY` and never execs the test binary itself.
-pub(super) async fn installed_reexec_target() -> Result<(PathBuf, String)> {
-    let binary = if cas_runtime::in_unit_test_process() {
-        std::env::var_os("CAS_SELF_REEXEC_TEST_BINARY")
-            .map(PathBuf::from)
-            .context("no installed cas executable in this test")?
-    } else {
-        crate::factory::app::provisioning::strip_deleted_suffix(std::env::current_exe()?)
-    };
-    ensure!(
-        !binary.parent().and_then(Path::extension).is_some_and(|ext| ext == "provisioner"),
-        "this daemon runs from its session pin {}, not an installed cas",
-        binary.display()
-    );
-    ensure!(binary.is_file(), "no installed cas executable at {}", binary.display());
-    let build = crate::factory::app::provisioning::probe_build_hash_within(
-        &binary,
-        INSTALLED_BUILD_PROBE_DEADLINE,
-    )
-    .await?;
-    ensure!(
-        build != crate::factory::session::build_hash(),
-        "the installed cas at {} is this daemon's own build {build}",
-        binary.display()
-    );
-    Ok((binary, build))
 }
 
 impl Handoff {

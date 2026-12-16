@@ -234,7 +234,6 @@ impl FactoryDaemon {
             last_prompt_poison_sweep: Some(Instant::now()),
             resumed_epic_ids: std::collections::HashSet::new(),
             spawn_started_at: None,
-            build_skew: None,
             spawn_cancellation: None,
             last_spawn_queue_stall_scan: None,
             external_wake: Default::default(),
@@ -1243,7 +1242,7 @@ impl FactoryDaemon {
     pub(super) async fn process_worker_control_tick(&mut self) {
         // Incoming cleanup intents are independent of the spawn FIFO. Poll
         // their small metadata queue even when the daemon has no other work.
-        if self.spawn_task.is_some() || !self.pending_spawns.is_empty() || self.build_skew_probing() {
+        if self.spawn_task.is_some() || !self.pending_spawns.is_empty() {
             // This path already polls before processing the spawn FIFO.
             self.process_pending_spawns().await;
         } else {

@@ -1964,15 +1964,6 @@ impl QueueJobs {
         }
     }
 
-    /// cas-c7bf: spawn requests a finished poll dequeued that control has
-    /// not queued yet. A reexec now would lose them.
-    pub fn dequeued_spawn_requests(&mut self) -> Vec<i64> {
-        let mut ingress = std::mem::take(&mut self.spawn_ingress);
-        let held = ingress.held_request_ids(self);
-        self.spawn_ingress = ingress;
-        held
-    }
-
     /// Close the lanes and wait up to `timeout` for queued critical work
     /// (stamps) to finish. Call before the StoreWorker drains (jobs.rs).
     pub fn drain_for_shutdown(&mut self, cas_dir: &Path, timeout: Duration) -> bool {

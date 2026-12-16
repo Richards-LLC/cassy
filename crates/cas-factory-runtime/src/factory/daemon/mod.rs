@@ -405,7 +405,6 @@ pub struct FactoryDaemon {
     /// background worktree build so a hung git process cannot wedge the spawn
     /// queue for the rest of the session (GH #59).
     spawn_started_at: Option<Instant>,
-    build_skew: Option<runtime::queue_and_events::BuildSkew>,
     spawn_cancellation:
         Option<std::sync::Arc<crate::factory::app::provisioning::ProvisioningCancellation>>,
     /// cas-2702: last scan for queue rows this daemon never drained (GH #58).

@@ -2,7 +2,6 @@ use crate::factory::daemon::imports::*;
 #[cfg(any(test, feature = "test-support"))]
 use message_attention::MessageAttention;
 
-mod build_skew;
 mod commander;
 mod delivery_attention;
 mod delivery_probes;
@@ -17,7 +16,6 @@ mod spawn_queue;
 mod spawn_verification;
 mod worker_relays;
 
-pub use build_skew::BuildSkew;
 pub use commander::{OperatorReplyRead, OperatorReplyRetry};
 pub(super) use commander::commander_history_send;
 pub use delivery_attention::{

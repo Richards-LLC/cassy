@@ -773,47 +773,6 @@ pub fn cas_7b6b_shutdown_accounts_for_dequeued_completion_before_draining_result
     );
 }
 
-/// cas-c7bf: a reexec must not carry away rows a finished poll already took
-/// from the store. A manual reexec refuses and keeps them for control; the
-/// automatic one onto the installed build cancels them with a notice first.
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn reexec_settles_dequeued_spawn_requests_cas_c7bf() {
-    use super::super::provisioning_tests::{build_mismatch, finish_spawn_with, settle_build_skew};
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let (temp, mut daemon, id) = dequeued_fixture();
-    let script = |name: &str, body: &str| {
-        let path = temp.path().join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        path
-    };
-    // It deletes itself once its preflight passes, so no exec can succeed.
-    let candidate = script("candidate", r#"printf '%s\n' '{"supported_schemas":[1]}'; rm -f "$0""#);
-    let error = daemon.reexec(&candidate, "next", None, "held").await.unwrap_err().to_string();
-    assert!(error.contains(&format!("{}:{id}", "spawn_request")), "{error}");
-    daemon.enqueue_spawn_requests().unwrap();
-    assert_eq!(daemon.pending_spawns.len(), 1, "the refused reexec kept the dequeued row");
-
-    // It names its build and refuses the handoff preflight: never exec here.
-    env.set("CAS_SELF_REEXEC_TEST_BINARY", script("installed",
-        r#"[ "$1" = --internal-factory-build-id ] && { echo installed-build; exit 0; }; exit 3"#));
-    let (_temp, mut daemon, id) = dequeued_fixture();
-    finish_spawn_with(&mut daemon, "mismatch-worker", build_mismatch()).await;
-    daemon.app.spawning_count = 1;
-    settle_build_skew(&mut daemon).await;
-    assert!(daemon.queue_jobs.dequeued_spawn_requests().is_empty());
-    let queue = crate::store::open_spawn_queue_store(daemon.app.cas_dir()).unwrap();
-    settle_until(|| {
-        queue.recent_spawn_lifecycle(&daemon.session_name, 10).unwrap().iter()
-            .any(|row| row.id == id && row.state == cas_store::SpawnLifecycleState::Failed)
-    });
-    settle_until(|| {
-        crate::store::open_prompt_queue_store(daemon.app.cas_dir()).unwrap()
-            .peek_all(20).unwrap().iter()
-            .any(|row| row.summary.as_deref() == Some("Dequeued spawn requests cancelled"))
-    });
-}
-
 // app-test #[test]
 pub fn cas_7b6b_spawn_poll_touches_no_store_on_control() {
     let temp = tempfile::tempdir().unwrap();

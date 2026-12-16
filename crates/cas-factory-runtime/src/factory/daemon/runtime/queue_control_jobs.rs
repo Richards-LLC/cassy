@@ -190,22 +190,6 @@ impl SpawnIngress {
     pub fn take_ready(&mut self) -> Option<Result<SpawnBatch, String>> {
         self.ready.pop_front()
     }
-
-    /// cas-c7bf: ids a finished poll took from the store that control has
-    /// not queued yet. They are kept for control to take.
-    pub fn held_request_ids(&mut self, jobs: &mut QueueJobs) -> Vec<i64> {
-        self.collect(jobs);
-        self.ready
-            .iter()
-            .filter_map(|batch| batch.as_ref().ok())
-            .flat_map(|batch| batch.requests.iter().map(|row| row.id))
-            .collect()
-    }
-
-    /// cas-c7bf: polls again after a [`Self::cancel`] that stopped them.
-    pub fn resume(&mut self) {
-        self.stopped = false;
-    }
 }
 
 fn spawn_job_accepted(submitted: &Submitted) -> bool {

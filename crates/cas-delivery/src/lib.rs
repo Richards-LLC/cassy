@@ -81,6 +81,7 @@ pub mod peer_ask_gate;
 pub mod pending_delivery;
 pub mod phase_outcome;
 pub mod pinned_lane;
+pub mod provider_refusal;
 pub mod qa_seed;
 pub mod qa_traffic;
 pub mod qa_upkeep;

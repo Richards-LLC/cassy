@@ -199,5 +199,6 @@ impl FactoryDaemon {
     pub(in super::super) fn poll_worker_cleanup_jobs_at(&mut self, now: Instant) {
         self.app.poll_worker_worktree_cleanups();
         self.app.warn_worker_cleanups_at(now);
+        self.app.expire_worker_cleanups_at(now);
     }
 }

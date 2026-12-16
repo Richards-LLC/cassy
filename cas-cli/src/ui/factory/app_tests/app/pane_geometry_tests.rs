@@ -6,6 +6,11 @@ pub use cas_factory_runtime::factory::app::pane_geometry_tests::*;
 use cas_factory_runtime::factory::app::pane_geometry_tests as real;
 
 #[test]
+fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
+    real::a_headless_daemon_leaves_the_supervisor_room_for_its_prompt();
+}
+
+#[test]
 fn dashboard_allocation_tracks_workers_spawned_after_the_last_terminal_resize() {
     real::dashboard_allocation_tracks_workers_spawned_after_the_last_terminal_resize();
 }

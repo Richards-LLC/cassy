@@ -323,7 +323,7 @@ pub(super) fn from_app_after_fork(
     // Get terminal size from boot or use reasonable default
     // The client will send resize on connect to sync dimensions
     let (cols, rows) = handoff.map(|h| (h.app.mux.cols, h.app.mux.rows))
-        .unwrap_or_else(|| crossterm::terminal::size().unwrap_or((120, 40)));
+        .unwrap_or_else(crate::factory::app::boot_terminal_size);
 
     // Sync pane sizes to match current dimensions
     if handoff.is_none() { let _ = app.handle_resize(cols, rows); }

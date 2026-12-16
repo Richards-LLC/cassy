@@ -1218,6 +1218,19 @@ impl FactoryApp {
     }
 }
 
+/// The terminal a daemon lays its panes out in before any client reports one.
+/// Without a terminal, crossterm's `size()` asks `tput`, whose 80x24 left a
+/// Codex supervisor beside one worker 22 columns: too narrow for its empty
+/// prompt to be read (cas-47995).
+pub const HEADLESS_TERMINAL: (u16, u16) = (200, 50);
+
+/// The real terminal's `(cols, rows)`, or [`HEADLESS_TERMINAL`] when there is none.
+pub fn boot_terminal_size() -> (u16, u16) {
+    crossterm::terminal::window_size().ok()
+        .filter(|size| size.columns > 0 && size.rows > 0)
+        .map_or(HEADLESS_TERMINAL, |size| (size.columns, size.rows))
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests {
     use std::collections::HashMap;

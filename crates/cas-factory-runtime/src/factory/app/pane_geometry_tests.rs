@@ -163,3 +163,19 @@ pub fn dashboard_allocation_tracks_workers_spawned_after_the_last_terminal_resiz
     assert_ne!(app.dashboard_pane_size(&sup), Some((74, 56)));
     assert_eq!(app.dashboard_pane_size("not-a-pane"), None);
 }
+
+/// cas-47995: a daemon with no terminal took `tput`'s 80x24, where a supervisor
+/// beside one worker is 22 columns and Codex cuts its empty prompt short. The
+/// headless boot terminal leaves it room for the whole prompt.
+// app-test #[test]
+pub fn a_headless_daemon_leaves_the_supervisor_room_for_its_prompt() {
+    let mut app = FactoryApp::for_test();
+    let sup = app.supervisor_name.clone();
+    app.worker_names = vec!["w1".into()];
+    app.handle_resize(80, 24).unwrap();
+    assert_eq!(app.dashboard_pane_size(&sup).map(|(cols, _)| cols), Some(22), "the incident's geometry");
+    let (cols, rows) = super::HEADLESS_TERMINAL;
+    app.handle_resize(cols, rows).unwrap();
+    let prompt = "› Ask Codex to do anything".chars().count() as u16;
+    assert!(app.dashboard_pane_size(&sup).is_some_and(|(cols, _)| cols >= prompt));
+}

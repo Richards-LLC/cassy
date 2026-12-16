@@ -2679,7 +2679,7 @@ pub fn harness_prompts_never_become_operator_questions_cas_5c89() {
 }
 
 /// A fresh Codex turn that completes without a reply.
-fn codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
+fn fresh_codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
     let at = at.to_rfc3339();
     vec![
         serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_started","turn_id":id}}),
@@ -2691,7 +2691,7 @@ fn codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
 /// cas-2589: how Codex ends a turn its provider's safety filter refused, as
 /// in the Dec 15 rollouts: the provider's sentence and no reply.
 fn refused_codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
-    let mut turn = codex_turn(id, at);
+    let mut turn = fresh_codex_turn(id, at);
     turn[2]["payload"]["error"] = serde_json::json!({"codex_error_info":"cyber_policy",
         "message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."});
     turn
@@ -2727,7 +2727,7 @@ pub fn a_refused_codex_worker_turn_is_failed_and_wakes_the_supervisor_cas_2589()
 
     let now = Utc::now();
     f.append(&refused_codex_turn("refused", now));
-    f.append(&codex_turn("recovered", now + chrono::Duration::seconds(1)));
+    f.append(&fresh_codex_turn("recovered", now + chrono::Duration::seconds(1)));
     f.scan();
     f.scan();
     let rows: Vec<_> = f.rows().into_iter().filter(|row| row["kind"] == "turn").collect();

@@ -907,7 +907,7 @@ pub fn lead_only_merge_target(
     };
     let branch = declared_system_b_merge_target(task, epic.as_ref(), &task.id)
         .map(|target| target.branch)
-        .unwrap_or_else(|| Config::configured_epic_base_branch(&repo).unwrap_or_else(|| git.detect_default_branch()));
+        .unwrap_or_else(|| crate::config::Config::configured_epic_base_branch(&repo).unwrap_or_else(|| git.detect_default_branch()));
     let branch = repo_context::effective_epic_ref(cas_root, &branch);
     lead_only_branch(&git, &branch).then_some(branch)
 }

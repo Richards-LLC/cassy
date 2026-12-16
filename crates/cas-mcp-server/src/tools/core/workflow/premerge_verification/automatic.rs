@@ -1371,20 +1371,21 @@ pub fn notice(
 
 /// Only the crown holder merges to the default branch (G-177). An approval that
 /// completes on another supervisor's machine asks the holder instead of
-/// attempting the merge: one durable peer message per dispatch. `None` when the
-/// merge is this supervisor's to make. `Ok` names the holder asked.
+/// attempting the merge: one durable peer message per dispatch and holder,
+/// whichever live supervisor `actor` sends it. `None` when the merge is this
+/// supervisor's to make. `Ok` names the holder asked.
 fn hand_to_crown_holder(
     core: &CasCore,
     dispatch: &VerificationDispatch,
-    executor: &str,
+    actor: &str,
     candidate: &Candidate,
 ) -> Option<Result<String, String>> {
-    use crate::cloud::peer_mailbox::{PeerScope, PeerSend, attach_message_intent, enqueue_feedback};
+    use crate::cloud::peer_mailbox::{MERGE_READY_KEY_PREFIX, PeerScope, PeerSend, attach_message_intent, enqueue_feedback};
     let default = crate::worktree::GitOperations::new(candidate.repository.clone()).detect_default_branch();
     if candidate.target_branch != default {
         return None;
     }
-    let holder = crate::cloud::crown::other_holder(&core.cas_root, executor)?;
+    let holder = crate::cloud::crown::other_holder(&core.cas_root, actor)?;
     let label = format!("{}@{}", holder.name, holder.machine);
     let ask = || -> Result<(), String> {
         let body = format!(
@@ -1394,12 +1395,12 @@ fn hand_to_crown_holder(
         );
         enqueue_feedback(&core.cas_root, PeerSend {
             project_id: crate::cloud::resolve_canonical_id(&core.cas_root).ok_or("project has no canonical id")?,
-            sender_agent_id: executor.to_string(),
+            sender_agent_id: actor.to_string(),
             recipient_agent_id: holder.agent_id.clone(),
             body: attach_message_intent(&body, Some("ready"), false)?,
             summary: Some(format!("Approved delivery ready to merge: {}", dispatch.task_id)),
             in_reply_to: None,
-            dedupe_key: format!("merge-ready:{}:{}", dispatch.task_id, dispatch.id),
+            dedupe_key: format!("{MERGE_READY_KEY_PREFIX}{}:{}", dispatch.task_id, dispatch.id),
             scope: PeerScope::Project,
             recipient_project_id: None,
         }, &label).map(|_| ()).map_err(|error| error.to_string())
@@ -1447,11 +1448,13 @@ pub async fn approved(
     let candidate = candidate_for_dispatch(&core.cas_root, dispatch)
         .map_err(fail)?
         .ok_or_else(|| fail("approved candidate missing"))?;
-    let executor = merge_executor(&core.cas_root, &dispatch.owner_agent_id);
-    let sender = executor.as_deref().unwrap_or(dispatch.owner_agent_id.as_str());
-    if let Some(handed) = hand_to_crown_holder(core, dispatch, sender, &candidate) {
+    let executor = match merge_executor(&core.cas_root, &dispatch.owner_agent_id) {
+        Ok(executor) => executor,
+        Err(refusal) => return refused(core, dispatch, &candidate, None, &refusal),
+    };
+    if let Some(handed) = hand_to_crown_holder(core, dispatch, &executor, &candidate) {
         return match handed {
-            Ok(holder) => approval_receipt(core, dispatch, sender, "handed_off_by",
+            Ok(holder) => approval_receipt(core, dispatch, &executor, true,
                 format!("Approved; {holder} holds the project crown and was asked to merge it.")),
             Err(error) => {
                 let detail = format!("Approved; the crown holder could not be asked to merge it: {error}");
@@ -1460,10 +1463,6 @@ pub async fn approved(
             }
         };
     }
-    let executor = match executor {
-        Ok(executor) => executor,
-        Err(refusal) => return refused(core, dispatch, &candidate, None, &refusal),
-    };
     let owner = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
     owner.bind_agent_identity(executor.clone(), crate::AgentIdentitySource::ServerInternal)?;
     let _phase = crate::tools::service::mutation_receipt::phase("verification_auto_merge");
@@ -1527,7 +1526,7 @@ pub async fn approved(
             tracing::warn!(task = %dispatch.task_id, %error, "automatic merge landed; supervisor wake not recorded");
         }
     }
-    approval_receipt(core, dispatch, &executor, "executed_by", detail)
+    approval_receipt(core, dispatch, &executor, false, detail)
 }
 
 /// Reports a refused approved merge as the manual merge does, refusal first.
@@ -1549,16 +1548,18 @@ fn refused(core: &CasCore, dispatch: &VerificationDispatch, candidate: &Candidat
 }
 
 /// A readable receipt without a prompt; a landed merge already woke the supervisor.
-/// It names the review's requester and `actor` as `executed_by` (it ran the
-/// merge) or `handed_off_by` (it asked the crown holder to).
-fn approval_receipt(core: &CasCore, dispatch: &VerificationDispatch, actor: &str, attribution: &str, detail: String)
+/// It names the review's requester and `actor`: `handed_off_by` when it asked
+/// the crown holder to merge, else `executed_by`. Each step keeps its own
+/// receipt per dispatch, so a hand-off a later local merge follows shows both.
+fn approval_receipt(core: &CasCore, dispatch: &VerificationDispatch, actor: &str, handed_off: bool, detail: String)
     -> Result<String, McpError> {
+    let (attribution, step) = if handed_off { ("handed_off_by", "handed-off") } else { ("executed_by", "approved") };
     let queue = crate::store::open_supervisor_queue_store(&core.cas_root).map_err(fail)?;
     let mut payload = serde_json::json!({"task_id":dispatch.task_id,"dispatch_id":dispatch.id,"detail":detail,
         "requested_by":dispatch.requester_agent_id});
     payload[attribution] = serde_json::json!(actor);
     let notification = queue.notify_idempotent(actor, "verification_approved", &payload.to_string(),
-        cas_store::NotificationPriority::Normal, &format!("automatic-verifier-approved:{}", dispatch.id)).map_err(fail)?;
+        cas_store::NotificationPriority::Normal, &format!("automatic-verifier-{step}:{}", dispatch.id)).map_err(fail)?;
     let id = match notification {
         cas_store::NotifyIdempotentResult::Created(id)
         | cas_store::NotifyIdempotentResult::AlreadyExists { id, .. } => id,

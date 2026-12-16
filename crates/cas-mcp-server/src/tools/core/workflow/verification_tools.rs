@@ -164,6 +164,13 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
     } else {
         status
     };
+    // cas-a791: beside a real blocker an unrated theoretical finding is a warning too.
+    // On an approved verdict its saved severity stays the follow-up signal.
+    if normalized == VerificationStatus::Rejected {
+        for issue in content.issues.iter_mut().filter(|issue| issue.triage.reach == FindingReach::Theoretical) {
+            issue.severity = IssueSeverity::Warning;
+        }
+    }
     if normalized != status {
         content.summary = format!("{} (finding impact policy).\n{}", normalized, content.summary);
     }

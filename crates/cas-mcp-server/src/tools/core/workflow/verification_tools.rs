@@ -234,6 +234,36 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     normalized
 }
 
+/// verifier-evidence-gate.md, Epic evidence prerequisites: an epic whose children
+/// carry demos is reviewed against one batch receipt at the bound head covering
+/// each of them. Names that receipt while none exists.
+fn owed_epic_evidence(root: &std::path::Path, task: &Task, dispatch: &cas_types::VerificationDispatch) -> Result<Option<String>, String> {
+    let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str())
+        .filter(|_| task.task_type == cas_types::TaskType::Epic)
+    else {
+        return Ok(None);
+    };
+    let demos: Vec<String> = crate::store::open_task_store(root).map_err(|e| e.to_string())?
+        .get_subtasks(&task.id).map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|child| child.status != TaskStatus::Cancelled && !child.demo_statement.trim().is_empty())
+        .map(|child| child.id)
+        .collect();
+    if demos.is_empty() {
+        return Ok(None);
+    }
+    let receipts = match crate::cloud::resolve_canonical_id(root) {
+        Some(project) => cas_store::list_qa_batch_receipts(root, &project).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    let covered = receipts.iter().any(|receipt| receipt.staging_sha == head
+        && demos.iter().all(|id| receipt.task_heads.contains_key(id)));
+    Ok((!covered).then(|| format!(
+        "Review incomplete: epic QA evidence is owed, one batch receipt at {head} covering {}.",
+        demos.join(", "),
+    )))
+}
+
 pub(crate) fn review_content(core: &CasCore, req: &VerificationAddRequest) -> Result<Verification, String> {
     let mut issues: Vec<VerificationIssue> = if let Some(issues_json) = &req.issues {
         parse_verification_issues(issues_json)?
@@ -935,6 +965,26 @@ impl CasCore {
             }
         }
 
+        // A rejection that stopped at the epic's owed evidence judged no implementation:
+        // keep the review incomplete on this dispatch instead of approving or rejecting it.
+        let evidence_hold = if VerificationStatus::from_storage(&req.status, None) == VerificationStatus::Rejected
+            && !authored_content.issues.iter().any(blocks_today)
+        {
+            owed_epic_evidence(&self.cas_root, &task, &proof_dispatch)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
+        } else {
+            None
+        };
+        let (status, authored_content) = match evidence_hold.as_deref() {
+            Some(owed) => {
+                let mut held = authored_content;
+                held.summary = format!("{owed}\n{submitted_summary}");
+                held.sanitize_verifier_authored_content();
+                (VerificationStatus::Error, held)
+            }
+            None => (status, authored_content),
+        };
+
         let id = verification_store.generate_id().map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to generate ID: {e}")),
@@ -1463,6 +1513,9 @@ impl CasCore {
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
             self.emit_premerge_review_handoff(&task, &current)?;
             "\nSupervisor answer recorded; verifier continuation scheduled on the same dispatch.".to_string()
+        } else if let Some(owed) = evidence_hold.as_deref() {
+            format!("\n{owed} Dispatch {requested_dispatch_id} remains pending at this head; once that receipt is recorded, retry {}.",
+                super::premerge_verification::automatic::retry_call(&self.cas_root, &proof_dispatch))
         } else if verification.status == VerificationStatus::Error {
             format!("\nReview infrastructure failed; dispatch {} remains pending. Retry the original review request, or its supervisor can record a verdict on this exact dispatch.", requested_dispatch_id)
         } else if candidate.is_some() {

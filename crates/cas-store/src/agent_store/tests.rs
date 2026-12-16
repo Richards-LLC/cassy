@@ -267,6 +267,68 @@ fn a_terminal_end_reaches_a_recovered_row_that_is_no_longer_live_cas_7a27() {
     }
 }
 
+/// A replacement or repair of the same live supervisor keeps the claims its
+/// row records at the write. A new public session, another factory session,
+/// a row that is no longer live and a retired row pass none on.
+#[test]
+fn a_replacement_keeps_the_claims_its_live_row_records_cas_7a27() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_temp, store) = create_test_store(&mut env);
+    env.set("CAS_FACTORY_SESSION", "factory");
+    let (focus, sources) = ("cloud_focus_epic", "cloud_source_claims");
+    let claims = |row: &Agent| [focus, sources].map(|key| row.metadata.get(key).cloned());
+    let replacement = || {
+        let mut agent = Agent::new("sup".to_string(), "sup".to_string());
+        agent.role = AgentRole::Supervisor;
+        agent
+    };
+    let (epic, keys, later) = ("epic-1".to_string(), "[\"a\"]".to_string(), "[\"b\"]".to_string());
+    let none: [Option<String>; 2] = [None, None];
+    store.register(&replacement()).unwrap();
+
+    let prior = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&prior, focus, Some(&epic)).unwrap().is_some());
+    assert!(store.patch_metadata(&prior, sources, Some(&keys)).unwrap().is_some());
+    let kept = store.register_mcp(&replacement(), Some(&prior), None, None, false).unwrap();
+    assert_eq!(claims(&kept), [Some(epic.clone()), Some(keys)]);
+
+    let snapshot = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&snapshot, focus, None).unwrap().is_some());
+    assert!(store.patch_metadata(&snapshot, sources, Some(&later)).unwrap().is_some());
+    let repaired = store.register_mcp(&snapshot, Some(&snapshot), None, None, false).unwrap();
+    assert_eq!(claims(&repaired), [None, Some(later.clone())]);
+
+    let read = store.get("sup").unwrap();
+    let mut explicit = replacement();
+    explicit.registered_at = read.registered_at + Duration::milliseconds(1);
+    let started = store.register_mcp(&explicit, Some(&read), None, None, true).unwrap();
+    assert_eq!(claims(&started), none);
+
+    let read = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&read, focus, Some(&epic)).unwrap().is_some());
+    env.remove("CAS_FACTORY_SESSION");
+    let foreign = store.register_mcp(&replacement(), Some(&read), None, None, false).unwrap();
+    assert_eq!(claims(&foreign), none);
+    env.set("CAS_FACTORY_SESSION", "factory");
+
+    let mut stale = store.get("sup").unwrap();
+    stale.metadata.insert(focus.to_string(), epic.clone());
+    stale.status = AgentStatus::Stale;
+    store.update(&stale).unwrap();
+    let read = store.get("sup").unwrap();
+    assert_eq!(claims(&read), [Some(epic.clone()), None]);
+    let revived = store.register_mcp(&replacement(), Some(&read), None, None, false).unwrap();
+    assert_eq!(claims(&revived), none);
+
+    let read = store.get("sup").unwrap();
+    assert!(store.patch_metadata(&read, focus, Some(&epic)).unwrap().is_some());
+    store.shutdown_registration(&read, Some("front_transport_closed")).unwrap();
+    store.unregister_registration(&read).unwrap();
+    let lost = store.last_supervisor_end("sup").unwrap().unwrap().1;
+    let recovered = store.register_mcp(&replacement(), None, Some(&lost), None, false).unwrap();
+    assert_eq!(claims(&recovered), none);
+}
+
 /// A reaper lists rows and acts later: a heartbeat or a resume in between
 /// must leave the row alone.
 #[test]

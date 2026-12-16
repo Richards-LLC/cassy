@@ -1815,10 +1815,20 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
         }
     }
     store.update(&prior).unwrap();
+    let claims = [("cloud_focus_epic", "cas-7a27"), ("cloud_source_claims", "[\"gh-7a27\"]")];
+    for (key, value) in claims {
+        assert!(store.patch_metadata(&store.get(id).unwrap(), key, Some(value)).unwrap().is_some());
+    }
     let owner = core
         .register_agent(id.into(), prior.name.clone(), None)
         .unwrap();
     assert_eq!(daemon.heartbeat_id().as_deref(), Some(owner.as_str()));
+    // Checked on the replaced row, then cleared so the beats below renew nothing.
+    for (key, value) in claims {
+        let replaced = store.get(id).unwrap();
+        assert_eq!(replaced.metadata.get(key).map(String::as_str), Some(value));
+        assert!(store.patch_metadata(&replaced, key, None).unwrap().is_some());
+    }
     let before = store.get(id).unwrap();
     heartbeat_tick(&daemon).await;
     assert!(store.get(id).unwrap().last_heartbeat > before.last_heartbeat);

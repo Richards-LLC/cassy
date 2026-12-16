@@ -387,6 +387,29 @@ impl SqliteAgentStore {
                 && row.machine_id == agent.machine_id);
             let reconcile = agent.is_alive() && !fresh && !in_place;
             super::continuity::check_mcp_registration(&tx, agent, prior, retired, reconcile)?;
+            // The same live incarnation keeps the claims its row records now.
+            let mut agent = agent.clone();
+            let env_session = std::env::var("CAS_FACTORY_SESSION").ok();
+            let session = agent.factory_session.clone().or(env_session);
+            if prior.is_some() && retired.is_none()
+                && agent.role == AgentRole::Supervisor && agent.is_alive()
+                && configured_role.is_none_or(|role| role == AgentRole::Supervisor)
+                && let Some(current) = Self::get_with_conn(&tx, &agent.id)?
+                && current.role == AgentRole::Supervisor && current.is_alive()
+                && current.machine_id == agent.machine_id
+                && current.factory_session == session
+                && (!public || current.registered_at == agent.registered_at)
+                && !(current.metadata.contains_key("recovered_session_end")
+                    && !agent.metadata.contains_key("recovered_session_end"))
+            {
+                for key in ["cloud_focus_epic", "cloud_source_claims"] {
+                    match current.metadata.get(key) {
+                        Some(value) => agent.metadata.insert(key.to_string(), value.clone()),
+                        None => agent.metadata.remove(key),
+                    };
+                }
+            }
+            let agent = &agent;
             upsert_agent(&tx, agent, reconcile)?;
             if let (Some(previous), Some(role)) = (prior, configured_role)
                 && (previous.role != role || previous.agent_type != agent.agent_type)

@@ -9,7 +9,9 @@ Before reading the delivery evidence, require the release `batch_receipt` ledger
 `<artifacts_root>/<project-key>/<epic-id>/LEDGER.md` for the reviewed tip; reject missing evidence with
 `QA evidence required: epic has child demo_statement but no batch_receipt LEDGER.md`.
 Require coverage of every child demo; reject a missing, running, other-tip or
-incomplete receipt and list omitted demos as owed work. Judge the delivery evidence as this one
+incomplete receipt and list omitted demos as owed work. Begin every rejection at
+this prerequisite with `QA evidence required:`, so Cassy ends the review attempt
+instead of reading it as a completed review. Judge the delivery evidence as this one
 combined matrix, not per child; reject a cross-child contradiction in the captures. Never rerun
 QA or substitute the children's ledgers for the batch round.
 

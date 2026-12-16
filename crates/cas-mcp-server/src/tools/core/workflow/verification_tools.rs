@@ -307,11 +307,17 @@ fn held_epic_review(
         return Ok(None);
     };
     let started = cas_store::review_prerequisite(root, &dispatch.id).map_err(|e| e.to_string())?;
-    let completed = matches!(&started, Some(cas_store::ReviewPrerequisite::Covered { receipt_id })
+    let reason = if !matches!(&started, Some(cas_store::ReviewPrerequisite::Covered { receipt_id })
         if now.covering.contains(receipt_id))
-        && !summary.lines().any(|line| line.trim_start().starts_with(DECLARED_STOP));
-    Ok((!completed).then(|| format!(
-        "{OWED_EPIC_EVIDENCE}: this review did not start from it. A fresh review must start from one batch receipt at {head} covering {} that attests this epic's own unchanged {}/LEDGER.md.{}",
+    {
+        "this review did not start from it"
+    } else if summary.lines().any(|line| line.trim_start().starts_with(DECLARED_STOP)) {
+        "the verifier reported stopping at it"
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(format!(
+        "{OWED_EPIC_EVIDENCE}: {reason}. A fresh review must start from one batch receipt at {head} covering {} that attests this epic's own unchanged {}/LEDGER.md.{}",
         now.demos.join(", "),
         task.id,
         if now.peer_copy_missing { " A covering peer receipt's ledger is not on this machine yet; sync it before the fresh review." } else { "" },

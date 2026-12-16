@@ -83,7 +83,6 @@ impl FactoryDaemon {
     ) {
         let refusal = mismatch.to_string();
         self.app.set_error(format!("Failed to spawn worker: {refusal}"));
-        // Ends the request `failed`; the incident notice reports it.
         append_spawn_audit(
             self.app.cas_dir(),
             &self.session_name,
@@ -136,7 +135,6 @@ impl FactoryDaemon {
         }
     }
 
-    /// Whether an installed-build probe still waits to be settled.
     pub(in super::super) fn build_skew_probing(&self) -> bool {
         self.build_skew.as_ref().is_some_and(|skew| skew.probe.is_some())
     }
@@ -181,7 +179,6 @@ impl FactoryDaemon {
         let mut ingress = std::mem::take(&mut self.queue_jobs.spawn_ingress);
         ingress.cancel(&mut self.queue_jobs, SUMMARY, true);
         self.queue_jobs.spawn_ingress = ingress;
-        // Returns only when the reexec refused; success replaces this image.
         let refused = self.reexec_onto_installed_build(&binary, &build, &announce).await;
         self.queue_jobs.spawn_ingress.resume();
         if let Err(error) = refused {
@@ -192,9 +189,7 @@ impl FactoryDaemon {
         }
     }
 
-    /// A spawn popped during the incident is refused without provisioning
-    /// while the provisioner is unchanged. Returns the spawn when it may
-    /// proceed.
+    /// Refuses a spawn without provisioning while the provisioner is unchanged.
     pub(super) fn refuse_spawn_during_build_skew(&mut self, action: PendingSpawn) -> Option<PendingSpawn> {
         if !matches!(action, PendingSpawn::Anonymous { .. } | PendingSpawn::Named { .. }) {
             return Some(action);

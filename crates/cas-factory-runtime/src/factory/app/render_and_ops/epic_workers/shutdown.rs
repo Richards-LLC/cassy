@@ -789,18 +789,17 @@ impl FactoryApp {
         lines
     }
 
+    /// Held until its late finish is applied, not merely until the thread ends.
     fn expired_cleanup_holds(&self, name: &str) -> bool {
-        self.worktree_cleanup_jobs
-            .iter()
-            .any(|job| job.expired && job.worker == name && !job.handle.is_finished())
+        self.worktree_cleanup_jobs.iter().any(|job| job.expired && job.worker == name)
     }
 
     /// cas-c7bf: a name whose failed cleanup still runs is refused, not queued.
     pub fn refuse_expired_cleanup_hold(&self, name: &str) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.expired_cleanup_holds(name),
-            "Worker '{name}' worktree cleanup missed its {}-minute deadline and still runs; \
-             nothing reuses that name until it ends or `cas factory reexec` replaces this daemon",
+            "Worker '{name}' worktree cleanup missed its {}-minute deadline and has not finished; \
+             nothing reuses that name until it does or `cas factory reexec` replaces this daemon",
             WORKER_CLEANUP_DEADLINE.as_secs() / 60,
         );
         Ok(())

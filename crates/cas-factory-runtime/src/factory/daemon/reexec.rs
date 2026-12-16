@@ -182,7 +182,7 @@ impl FactoryDaemon {
             dequeued.is_empty(),
             "Spawn requests {} were taken from the spawn queue but are not queued in this daemon yet; \
              the session keeps running unchanged; retry reexec",
-            dequeued.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
+            dequeued.iter().map(|id| format!("spawn_request:{id}")).collect::<Vec<_>>().join(", ")
         );
         let store_worker = runtime::store_worker::global();
         ensure!(
@@ -266,7 +266,6 @@ pub(super) const INSTALLED_BUILD_PROBE_DEADLINE: Duration = Duration::from_secs(
 /// install (a Linux path loses its " (deleted)" suffix). A session pin is
 /// never a reexec target. A unit test names its stand-in in
 /// `CAS_SELF_REEXEC_TEST_BINARY` and never execs the test binary itself.
-/// The build probe is bounded by [`INSTALLED_BUILD_PROBE_DEADLINE`].
 pub(super) async fn installed_reexec_target() -> Result<(PathBuf, String)> {
     let binary = if cas_runtime::in_unit_test_process() {
         std::env::var_os("CAS_SELF_REEXEC_TEST_BINARY")

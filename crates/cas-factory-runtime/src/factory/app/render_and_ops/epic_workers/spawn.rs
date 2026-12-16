@@ -648,6 +648,7 @@ impl FactoryApp {
                     .worker_names
                     .iter()
                     .chain(self.crash_cleanups_pending.keys())
+                    .chain(self.worktree_cleanup_jobs.iter().map(|job| &job.worker))
                     .map(String::as_str)
                     .collect();
                 // A finite bound also handles a broken name source.

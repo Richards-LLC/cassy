@@ -41,6 +41,11 @@ async fn restart_spawn_queue_cancels_stalled_provisioner_and_recovers() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn stalled_installed_build_probe_never_blocks_the_control_loop_cas_c7bf() {
+    real::stalled_installed_build_probe_never_blocks_the_control_loop_cas_c7bf().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn stalled_provisioner_keeps_loop_passes_and_reports_timeout() {
     real::stalled_provisioner_keeps_loop_passes_and_reports_timeout().await;
 }

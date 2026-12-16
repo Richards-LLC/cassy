@@ -216,6 +216,13 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     assert!(!daemon.app.crash_cleanup_pending("wedged-worker"));
     daemon.process_pending_spawns().await;
     assert!(daemon.pending_spawns.is_empty());
+    // Its thread still runs, so a same-name spawn starts no provisioner.
+    daemon.pending_spawns.push_back(PendingSpawn::Named {
+        request_id: None, name: "wedged-worker".into(), isolate: false, spec: None, task_id: None,
+    });
+    daemon.app.spawning_count += 1;
+    daemon.process_pending_spawns().await;
+    assert!(daemon.spawn_task.is_none() && daemon.pending_spawns.is_empty());
     daemon.pending_spawns.push_back(PendingSpawn::Named {
         request_id: Some(4444), name: "queued-worker".into(), isolate: true,
         spec: None, task_id: None,

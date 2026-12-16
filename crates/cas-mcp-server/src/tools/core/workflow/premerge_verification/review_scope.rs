@@ -53,11 +53,16 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     if !task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX) { return Ok(full("first_review")); }
     let Some(prior) = history.iter().find(|verdict| matches!(verdict.status, VerificationStatus::Approved | VerificationStatus::Rejected)
         && verdict.dispatch_id.as_deref() != Some(&dispatch.id)) else { return Ok(full("first_review")); };
+    // A correction re-reviewed in full keeps the verdict it answers; reason
+    // names what widened the scope (cas-db7e).
+    let blocking: Vec<_> = prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect();
+    let full = |reason: &str| serde_json::json!({"mode":"full", "reason":reason,
+        "prior_verdict":prior.summary, "prior_blocking_findings":blocking});
     let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return Ok(full("legacy_review")); };
     if let Some(candidate) = original_candidate_for_dispatch(&core.cas_root, dispatch)? {
-        let prior = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch)
+        let earlier = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch)
             .map_err(|error| error.to_string())?;
-        if let Some(previous) = original_candidate_for_dispatch(&core.cas_root, &prior)?
+        if let Some(previous) = original_candidate_for_dispatch(&core.cas_root, &earlier)?
             && (previous.repository != candidate.repository
                 || previous.target_branch != candidate.target_branch
                 || (previous.target_sha != candidate.target_sha
@@ -98,22 +103,57 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     let names = regex::Regex::new(r"(?:pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type)|export\s+(?:async\s+)?(?:function|class|interface|type|const))\s+([A-Za-z_][A-Za-z0-9_]*)").map_err(|e| e.to_string())?;
     let mut symbols = std::collections::BTreeSet::new();
     for file in changed.iter().filter(|file| source_file(file)) {
-        if let Some(stem) = Path::new(file).file_stem().and_then(|s| s.to_str())
+        let read = |head: &str| git_bytes(&current.repository, &["show", &format!("{head}:{file}")])
+            .ok().map(|source| String::from_utf8_lossy(&source).into_owned());
+        let (before, after) = (read(&previous.head), read(&current.head));
+        // Adding or removing a path (either side of a rename) moves the module
+        // its consumers import by name; editing one does not.
+        if (before.is_none() || after.is_none())
+            && let Some(stem) = Path::new(file).file_stem().and_then(|s| s.to_str())
             && !matches!(stem, "mod" | "lib" | "index") { symbols.insert(stem.to_owned()); }
-        // A removed or renamed-away path's symbols are read where they last existed.
-        if let Ok(source) = git(&current.repository, &["show", &format!("{}:{file}", current.head)])
-            .or_else(|_| git(&current.repository, &["show", &format!("{}:{file}", previous.head)]))
-        {
-            symbols.extend(names.captures_iter(&source).map(|capture| capture[1].to_owned()));
+        // Only the declarations the edit touches: unchanged exports of a touched
+        // file named 945 unrelated callers (cas-db7e).
+        let hunks = git(&current.repository, &["--literal-pathspecs", "diff", "-U0", "--no-color", "--no-renames", "--no-ext-diff",
+            "--no-textconv", previous.head.as_str(), current.head.as_str(), "--", file.as_str()])?;
+        let (mut removed, mut added) = (Vec::new(), Vec::new());
+        for header in hunks.lines().filter_map(|line| line.strip_prefix("@@ -")) {
+            let mut sides = header.split(' ');
+            removed.extend(sides.next().and_then(line_range));
+            added.extend(sides.next().and_then(|side| side.strip_prefix('+')).and_then(line_range));
         }
+        if let Some(before) = before { symbols.extend(touched(&names, &before, &removed)); }
+        if let Some(after) = after { symbols.extend(touched(&names, &after, &added)); }
     }
     let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
         "mode":"delta", "prior_reviewed_sha":previous.head, "head":current.head,
-        "prior_blocking_findings":prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>(),
+        "prior_blocking_findings":blocking,
         "prior_verdict":prior.summary, "diff":diff, "consumer_candidates":consumers,
         "consumer_symbols":symbols, "consumer_search_complete":consumer_search_complete,
     }))
+}
+
+/// The inclusive lines of a zero-context hunk side `start[,count]`; `None`
+/// when that side has none.
+fn line_range(side: &str) -> Option<(usize, usize)> {
+    let (start, count) = side.split_once(',').unwrap_or((side, "1"));
+    let (start, count) = (start.parse::<usize>().ok()?, count.parse::<usize>().ok()?);
+    Some((start, start + count.checked_sub(1)?))
+}
+
+/// Declarations inside each changed range, and the nearest one above it whose
+/// body the range edits.
+fn touched(names: &regex::Regex, source: &str, ranges: &[(usize, usize)]) -> Vec<String> {
+    let (mut line, mut offset) = (1, 0);
+    let declarations: Vec<_> = names.captures_iter(source).filter_map(|capture| capture.get(1)).map(|name| {
+        line += source[offset..name.start()].matches('\n').count();
+        offset = name.start();
+        (line, name.as_str())
+    }).collect();
+    ranges.iter().flat_map(|&(start, end)| {
+        let from = declarations.iter().rev().find(|(line, _)| *line <= start).map_or(start, |(line, _)| *line);
+        declarations.iter().filter(move |(line, _)| (from..=end).contains(line)).map(|(_, name)| (*name).to_owned())
+    }).collect()
 }
 
 /// Languages whose files can call a changed symbol. Docs, plans, lockfiles,

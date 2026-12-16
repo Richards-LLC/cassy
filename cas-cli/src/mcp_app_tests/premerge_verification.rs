@@ -1243,7 +1243,10 @@ async fn replay_premerge_rejection(transactional: bool) {
             verdict.id.push_str("-next");
             verdict.dispatch_id = Some(next.id.clone());
             record_supervisor_rejection(&root, &verdict, &next);
-            assert!(crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_some());
+            let hold = crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().unwrap();
+            // cas-1dbd: the hold names the shared failure and the next action, not only a count.
+            assert!(hold.detail.contains("Common failure: blocking findings recur in scripts/ci-queue-flakes.py (2 of 2: unnecessary_complexity)."), "{}", hold.detail);
+            assert!(hold.detail.contains("fix every finding in one repair"), "{}", hold.detail);
             assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
             let after = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(200).unwrap();
             assert_eq!(after.iter().filter(|p| p.target == owner_name).count(), worker_prompts.len());

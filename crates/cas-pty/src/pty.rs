@@ -42,6 +42,19 @@ macro_rules! supervisor_idle_guidance {
     };
 }
 
+macro_rules! supervisor_delivery_guidance {
+    () => {
+        "An operator ship-now or go-live means now; a meeting or event mentioned only in passing \
+         is context, not a deadline, while a time the operator explicitly sets governs. The newest \
+         operator direction, correction or hold wins; carry its instruction and authority forward \
+         in notes and handoffs without copying private content. Repeated rejections (G-172): name \
+         the common failure, get one independent review of the whole flow, fix it in one repair, \
+         prepare other eligible work meanwhile and recheck only affected evidence. Never wait \
+         silently for another identical cycle, call a branch live, or send the operator to finish a \
+         draft; required CI, verdict, QA and post-deploy proof stay."
+    };
+}
+
 /// Instructions injected into Codex worker agents via `--config developer_instructions`.
 
 /// Prefix for the Codex worker startup prompt. The worker name is appended at runtime.
@@ -59,7 +72,9 @@ const OPENCODE_SUPERVISOR_INSTRUCTIONS: &str = concat!(
     simplest_complete!(),
     " Follow-ups require a reproduced, observable defect affecting someone today. Tools: cas_coordination, cas_task. task action=start is authoritative assignment acceptance; no prose ACK is required. Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. Blockers: blocker=true; merges: merge_request=true. READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: cas_factory action=worktree_merge. ",
     supervisor_idle_guidance!(),
-    " Hold deliveries below their plan target and their dependents; ship independent work. Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. Cassy glitches: reassign/replace workers; skip 'go'. In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. Overrides: authority/reason. ",
+    " Hold deliveries below their plan target and their dependents; ship independent work. Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. ",
+    supervisor_delivery_guidance!(),
+    " Cassy glitches: reassign/replace workers; skip 'go'. In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. Overrides: authority/reason. ",
     cassy_defects!()
 );
 const OPENCODE_WORKER_INSTRUCTIONS: &str = concat!(
@@ -193,7 +208,7 @@ READY TO MERGE, MERGE REQUIRED or task_awaiting_merge → merge first: `{prefix}
 action=worktree_merge id=<worker> task_id=<task-id>` (`factory/<worker>`). Find via \
 `{prefix}factory action=epic_status id=<epic-id>` or `{prefix}task action=list \
 status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold deliveries below their plan target and their dependents; ship independent work. \
-Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. Cassy glitches: reassign/replace workers; skip 'go'. \
+Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. {delivery} Cassy glitches: reassign/replace workers; skip 'go'. \
 In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. blocker=true → answer or reassign this turn. worker idle or died → \
 `{prefix}factory action=worker_status`; assign or recycle. `{prefix}task \
 action=start` on a new assignment clears an urgent-stop halt. \
@@ -203,6 +218,7 @@ observable defect affecting someone today. Write facts, not narration; answer fi
 User-level instructions govern voice and style. Brevity never trims evidence. {defects}{commentary}{workers}",
         ideal = simplest_complete!(),
         idle_guidance = supervisor_idle_guidance!(),
+        delivery = supervisor_delivery_guidance!(),
         defects = cassy_defects!(),
     )
 }
@@ -5943,6 +5959,10 @@ echo SMOKE_DONE
                 "Before going idle, use existing evidence to find and advance remaining authorized \
                  work toward the operator's goal.",
                 "If none remains, end the turn and wait for a real event.",
+                // cas-1dbd: Codex and Antigravity supervisors moved a ship-now
+                // order to a meeting time and sat through five identical
+                // verifier rejections.
+                supervisor_delivery_guidance!(),
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }

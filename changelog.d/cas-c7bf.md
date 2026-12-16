@@ -8,9 +8,9 @@
   reserved while it could still touch the worktree, the next daemon start
   retries it from its saved intent, and the reexec result names every stale
   cleanup it cleared.
-- **A daemon behind the installed build recovers at the first failed spawn**
-  — Was: when the daemon's build differed from its provisioner's, every queued
-  spawn failed at provisioning in turn, each with its own late notice. Now:
+- **A daemon behind its install recovers at the first failed spawn** — Was:
+  when the daemon's build differed from its provisioner's, every queued spawn
+  failed at provisioning in turn, each with its own late notice. Now:
   the first such failure drops the remaining queued spawns and sends the
   supervisor one urgent notice that names them. With no live worker the
   daemon re-executes onto the installed build at once; otherwise the notice

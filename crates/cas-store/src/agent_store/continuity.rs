@@ -542,13 +542,14 @@ impl SqliteAgentStore {
             // and capture, more than once. Follow the receipts back to the
             // observed epoch, or prove harness ownership of the latest one
             // if lookup found no row. An explicit SessionStart removes the
-            // marker even for the same transcript.
+            // marker even for the same transcript. The recovered row can be
+            // shut down or stale by now; the end is still its epoch's.
             let follow = observed.is_some();
             if terminal(reason) {
                 let recovered = tx.query_row(
                     "SELECT a.id,e.payload,e.reason FROM agents a JOIN agent_session_ends e
                      ON e.id=json_extract(a.metadata,'$.recovered_session_end') AND e.agent_id=a.id
-                     WHERE a.role='supervisor' AND a.status IN ('active','idle')
+                     WHERE a.role='supervisor'
                        AND COALESCE(a.cc_session_id,a.id)=?1
                        AND COALESCE(json_extract(e.payload,'$.cc_session_id'),e.agent_id)=?1
                        AND (?2 IS NULL OR a.id=?2)",
@@ -572,7 +573,8 @@ impl SqliteAgentStore {
             let retired = tx.query_row(
                 "SELECT payload,reason FROM agent_session_ends e WHERE role='supervisor'
                  AND (agent_id=?1 OR json_extract(payload,'$.cc_session_id')=?1)
-                 AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.id=e.agent_id OR a.cc_session_id=?1)
+                 AND NOT EXISTS (SELECT 1 FROM agents a WHERE (a.id=e.agent_id OR a.cc_session_id=?1)
+                    AND a.status IN ('active','idle'))
                  ORDER BY ended_at DESC LIMIT 1",
                 [session],
                 |row| Ok((row.get(0)?, row.get(1)?)),

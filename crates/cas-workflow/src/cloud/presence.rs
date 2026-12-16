@@ -280,7 +280,10 @@ pub fn register_now(
 }
 
 /// A queued push or heartbeat can outlive the registration that scheduled it.
-/// Recheck under the publication lease, including before a 404 retry.
+/// Recheck under the publication lease, including before a 404 retry. A row
+/// stays active when its process dies without a SessionEnd, and any daemon on
+/// the shared socket can hold its publication: the recorded process must be
+/// running, with the start time the registration stamped.
 fn publication_blocker(
     root: &Path,
     agent: &Agent,
@@ -293,13 +296,24 @@ fn publication_blocker(
     }
     if agent.role == crate::types::AgentRole::Supervisor
         && root.join("cas.db").try_exists().map_err(|error| error.to_string())?
-        && !cas_store::SqliteAgentStore::open(root)
-            .and_then(|store| store.current_supervisor_registration(agent))
-            .map_err(|error| error.to_string())?
+        && (!supervisor_process_runs(agent)
+            || !cas_store::SqliteAgentStore::open(root)
+                .and_then(|store| store.current_supervisor_registration(agent))
+                .map_err(|error| error.to_string())?)
     {
         return Ok(Some(INACTIVE_SUPERVISOR));
     }
     Ok(None)
+}
+
+fn supervisor_process_runs(agent: &Agent) -> bool {
+    use cas_runtime::process_liveness::{
+        LivenessOutcome, evaluate_liveness, pid_alive, pid_matches_fingerprint,
+    };
+    matches!(
+        evaluate_liveness(agent, pid_alive, pid_matches_fingerprint),
+        LivenessOutcome::Alive { fingerprint_checked: true, .. }
+    )
 }
 
 fn register_with_shutdown(

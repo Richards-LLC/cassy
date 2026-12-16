@@ -221,6 +221,52 @@ fn an_absent_only_registration_neither_overwrites_nor_resurrects_cas_7a27() {
     assert!(store.get("live").is_err());
 }
 
+/// A terminal SessionEnd that observed the epoch before a transport recovery
+/// ends the recovered row after it stopped being live, with or without an end
+/// of its own, and a later unregister cannot reopen it. A retained row that
+/// does not continue the lineage leaves the observed epoch's end final.
+#[test]
+fn a_terminal_end_reaches_a_recovered_row_that_is_no_longer_live_cas_7a27() {
+    for (linked, own_end) in [(true, true), (true, false), (false, false)] {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (_temp, store) = create_test_store(&mut env);
+        let mut first = Agent::new("sup".to_string(), "sup".to_string());
+        first.role = AgentRole::Supervisor;
+        first.cc_session_id = Some("transcript".to_string());
+        store.register(&first).unwrap();
+        let observed = store.get("sup").unwrap();
+        store.shutdown_registration(&observed, Some("front_transport_closed")).unwrap();
+        store.unregister_registration(&observed).unwrap();
+        let lost = store.last_supervisor_end("sup").unwrap().unwrap().1;
+
+        let mut next = observed.clone();
+        next.registered_at = observed.registered_at + Duration::milliseconds(1);
+        if linked {
+            next.metadata.insert("recovered_session_end".into(), lost.id);
+        }
+        store.register(&next).unwrap();
+        let mut retained = store.get("sup").unwrap();
+        if own_end {
+            store.shutdown_registration(&retained, Some("front_transport_closed")).unwrap();
+        } else {
+            retained.status = AgentStatus::Stale;
+            store.update(&retained).unwrap();
+        }
+
+        let case = format!("linked {linked}, own end {own_end}");
+        let exit = "exit";
+        let ended = store.record_harness_end("transcript", Some(&observed), exit, |_| false).unwrap();
+        assert_eq!(ended.map(|row| row.registered_at), linked.then_some(retained.registered_at), "{case}");
+        let epoch = if linked { retained.registered_at } else { observed.registered_at };
+        let end = store.last_supervisor_end("sup").unwrap().unwrap().1;
+        assert_eq!((end.reason.as_str(), end.registered_at), (exit, epoch.to_rfc3339()), "{case}");
+        if linked {
+            store.unregister("sup").unwrap();
+            assert_eq!(store.last_supervisor_end("sup").unwrap().unwrap().1.reason, exit, "{case}");
+        }
+    }
+}
+
 /// A reaper lists rows and acts later: a heartbeat or a resume in between
 /// must leave the row alone.
 #[test]

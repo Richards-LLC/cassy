@@ -234,11 +234,9 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     normalized
 }
 
-/// verifier-evidence-gate.md, Epic evidence prerequisites: an epic whose children
-/// carry demos is reviewed against one QA batch receipt at the bound head covering
-/// each of them. Names that receipt while none exists.
 fn owed_epic_evidence(
     root: &std::path::Path, tasks: &dyn cas_store::TaskStore, task: &Task, dispatch: &cas_types::VerificationDispatch,
+    review_started: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<String>, String> {
     let Some(head) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str())
         .filter(|_| task.task_type == cas_types::TaskType::Epic)
@@ -259,9 +257,11 @@ fn owed_epic_evidence(
     };
     let covered = receipts.iter().any(|receipt| receipt.schema_version == cas_store::QA_BATCH_RECEIPT_SCHEMA
         && receipt.staging_sha.eq_ignore_ascii_case(head)
-        && demos.iter().all(|id| receipt.task_heads.contains_key(id)));
+        && demos.iter().all(|id| receipt.task_heads.contains_key(id))
+        && chrono::DateTime::parse_from_rfc3339(&receipt.recorded_at).is_ok_and(|at| at <= review_started)
+        && crate::qa_batch::ledger_intact(root, receipt));
     Ok((!covered).then(|| format!(
-        "Review incomplete: epic QA evidence is owed, one batch receipt at {head} covering {}.",
+        "Review incomplete: epic QA evidence is owed, one batch receipt at {head} covering {}, with an unchanged ledger, recorded before the review started.",
         demos.join(", "),
     )))
 }
@@ -967,12 +967,14 @@ impl CasCore {
             }
         }
 
-        // A rejection stopped at the epic's owed evidence judged no implementation, so
-        // the finding impact policy cannot approve it: the review stays incomplete here.
         let evidence_hold = if status == VerificationStatus::Approved
             && VerificationStatus::from_storage(&req.status, None) == VerificationStatus::Rejected
         {
-            owed_epic_evidence(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch)
+            let review_started = req.verifier_capability.as_deref()
+                .and_then(|token| cas_store::inspect_verifier_capability(&self.cas_root, token).ok())
+                .or_else(|| bound_server_handoff.clone())
+                .map_or(proof_dispatch.requested_at, |capability| capability.bound_at.unwrap_or(capability.issued_at));
+            owed_epic_evidence(&self.cas_root, task_store.as_ref(), &task, &proof_dispatch, review_started)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?
         } else {
             None
@@ -1516,7 +1518,7 @@ impl CasCore {
             self.emit_premerge_review_handoff(&task, &current)?;
             "\nSupervisor answer recorded; verifier continuation scheduled on the same dispatch.".to_string()
         } else if let Some(owed) = evidence_hold.as_deref() {
-            format!("\n{owed} Dispatch {requested_dispatch_id} remains pending at this head; once that receipt is recorded, retry {}.",
+            format!("\n{owed} Dispatch {requested_dispatch_id} remains pending at this head; once that receipt is recorded, start a fresh review: retry {}.",
                 super::premerge_verification::automatic::retry_call(&self.cas_root, &proof_dispatch))
         } else if verification.status == VerificationStatus::Error {
             format!("\nReview infrastructure failed; dispatch {} remains pending. Retry the original review request, or its supervisor can record a verdict on this exact dispatch.", requested_dispatch_id)

@@ -775,6 +775,18 @@ pub fn validate_ledger(
     Ok((artifact, path))
 }
 
+/// Whether `receipt`'s published ledger still has the bytes it attested. A peer's
+/// receipt names a ledger validated on the machine that recorded it, so
+/// without a local copy, its recorded SHA-256 and size stand.
+pub fn ledger_intact(root: &Path, receipt: &QaBatchReceipt) -> bool {
+    match validate_ledger(root, &receipt.ledger_artifact_id, Path::new(&receipt.ledger_path)) {
+        Ok((artifact, _)) => {
+            artifact.sha256 == receipt.ledger_sha256 && artifact.size_bytes == receipt.ledger_size_bytes
+        }
+        Err(_) => receipt.imported,
+    }
+}
+
 /// The operator's recorded override for this task, if any (cas-26ac). Only
 /// the operator-written file counts; task notes never do.
 // gate-audit[forward]: Stored operator approval is returned to receipt admission (G-116); coverage lookups replay evidence and do not mint an override.
@@ -1453,21 +1465,7 @@ fn walk_receipts(
             }
             // A post-review integration receipt may be later than staging. The
             // immutable task anchor, rather than that umbrella merge, binds QA.
-            let ledger_ok = match validate_ledger(
-                root,
-                &receipt.ledger_artifact_id,
-                Path::new(&receipt.ledger_path),
-            ) {
-                Ok((artifact, _)) => {
-                    artifact.sha256 == receipt.ledger_sha256
-                        && artifact.size_bytes == receipt.ledger_size_bytes
-                }
-                // cas-6048: a peer's receipt names a ledger published on the
-                // machine that recorded it, which validated those bytes there.
-                // Without a local copy, its recorded SHA-256 and size stand.
-                Err(_) => receipt.imported,
-            };
-            (!ledger_ok).then_some("LEDGER_CHANGED")
+            (!ledger_intact(root, &receipt)).then_some("LEDGER_CHANGED")
         };
         if visit(&receipt, gap) {
             break;

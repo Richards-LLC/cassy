@@ -284,8 +284,6 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         );
         assert_ne!(dispatch.repository.as_ref().unwrap().head_commit, rev_parse_local(p, "HEAD"));
         assert!(!dispatch.repository.as_ref().unwrap().anchor_commits.contains(&rev_parse_local(p, "HEAD")));
-        // cas-576e: ver-5c9b8e011b64 stopped at the epic's QA receipt, which named another
-        // build and covered one demo; the finding impact policy saved it approved.
         let head = dispatch.repository.as_ref().unwrap().head_commit.clone();
         let receipt = |staging: String, tasks: &[&str]| cas_store::QaBatchReceipt {
             schema_version: cas_store::QA_BATCH_RECEIPT_SCHEMA,
@@ -312,18 +310,30 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         let theoretical = serde_json::json!([{"file": "LEDGER.md", "line": 4, "category": "missing_validation", "severity": "warning",
             "problem": "The mandatory combined epic receipt is for another tip and omits a demo.",
             "triage": {"reach": "theoretical", "severity": "broken"}}]).to_string();
-        let stopped = serde_json::from_value(serde_json::json!({
+        let stopped = serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": dispatch.id, "status": "rejected",
             "summary": "Epic evidence prerequisite failed: the receipt names another build and covers only cas-74cb-child-00. Review stopped at this prerequisite; no implementation approval is inferred.",
             "issues": theoretical,
-        })).unwrap();
-        let held = service.verification(Parameters(stopped)).await.unwrap();
-        let stopped = cas_store::get_verification_for_dispatch(&cas_dir, &dispatch.id).unwrap().unwrap();
-        assert_eq!(stopped.status, VerificationStatus::Error, "{held:?}");
-        let current = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id).unwrap().unwrap();
-        assert_eq!((current.id.as_str(), current.state), (dispatch.id.as_str(), cas_types::VerificationDispatchState::Pending));
-        assert_ne!(store.get(&epic.id).unwrap().status, TaskStatus::Closed);
-        cas_store::record_qa_batch_receipt(&cas_dir, &receipt(head, &["cas-74cb-child-00", "cas-74cb-child-01"])).unwrap();
+        });
+        let mut held = std::collections::BTreeSet::new();
+        for replay in [false, true] {
+            if replay {
+                let demos = ["cas-74cb-child-00", "cas-74cb-child-01"];
+                cas_store::record_qa_batch_receipt(&cas_dir, &cas_store::QaBatchReceipt {
+                    id: "qab-changed-ledger".into(),
+                    recorded_at: (dispatch.requested_at - chrono::Duration::seconds(1)).to_rfc3339(),
+                    ..receipt(head.clone(), &demos)
+                }).unwrap();
+                cas_store::import_qa_batch_receipt(&cas_dir, &receipt(head.clone(), &demos)).unwrap();
+            }
+            let reply = service.verification(Parameters(serde_json::from_value(stopped.clone()).unwrap())).await.unwrap();
+            let verdict = cas_store::get_verification_for_dispatch(&cas_dir, &dispatch.id).unwrap().unwrap();
+            assert_eq!(verdict.status, VerificationStatus::Error, "replay={replay} {reply:?}");
+            assert!(held.insert(verdict.id), "replay={replay} must record its own verdict");
+            let current = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id).unwrap().unwrap();
+            assert_eq!((current.id.as_str(), current.state), (dispatch.id.as_str(), cas_types::VerificationDispatchState::Pending));
+            assert_ne!(store.get(&epic.id).unwrap().status, TaskStatus::Closed);
+        }
         let reject = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": dispatch.id,
             "verification_type": "epic", "status": "rejected",
@@ -352,8 +362,6 @@ pub async fn run_epic_close_fixture_cas_7e91e(
             .unwrap()
             .unwrap();
         assert_ne!(fresh.id, dispatch.id);
-        // With the current-tip receipt the review completed, so the ordinary
-        // finding impact policy approves a rejection holding only a theoretical finding.
         let approve = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": fresh.id,
             "verification_type": "epic", "status": "rejected", "issues": theoretical,

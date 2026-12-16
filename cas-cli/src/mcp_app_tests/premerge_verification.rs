@@ -1698,6 +1698,8 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         run(repo, &["init", "-q", "-b", "main"]);
+        run(repo, &["config", "user.name", "Fixture"]);
+        run(repo, &["config", "user.email", "fixture@example.invalid"]);
         let root = crate::store::init_cas_dir(repo).unwrap();
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
         std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n").unwrap();

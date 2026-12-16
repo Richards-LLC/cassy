@@ -656,6 +656,10 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             crate::mcp::AgentIdentitySource::ServerInternal,
         )
         .unwrap();
+        // cas-a79e: a Codex worker's delivery is reviewed by the Codex stub.
+        let mut worker = cas_types::Agent::new_with_role("worker".into(), "worker".into(), cas_types::AgentRole::Worker);
+        worker.metadata.insert("worker_cli".into(), "codex".into());
+        core.open_agent_store().unwrap().register(&worker).unwrap();
         let mut task = Task::new("cas-381f-auto".into(), "Automatic verifier fixture".into());
         // This fixture has a local-only target and no publication remote.
         task.delivery_mode = cas_types::DeliveryMode::LocalMerge;
@@ -1026,6 +1030,8 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             "worker".into(), "worker".into(), cas_types::AgentRole::Worker,
         );
         worker.factory_session = owner.factory_session.clone();
+        // cas-a79e: a Codex worker's delivery is reviewed by the Codex stub.
+        worker.metadata.insert("worker_cli".into(), "codex".into());
         core.open_agent_store().unwrap().register(&worker).unwrap();
         core.bind_agent_identity(worker.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
         let mut candidate_head = None;

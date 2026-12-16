@@ -111,8 +111,8 @@ enum ComposerEscapeState {
     #[default]
     Normal,
     Escape,
-    /// An Esc that ended its chunk. It is the Esc key unless the next chunk, within
-    /// [`LONE_ESC_WAIT`], opens with a sequence introducer (cas-1837).
+    /// An Esc that ended its chunk. It is the Esc key unless the next chunk arrives within
+    /// [`LONE_ESC_WAIT`]; then it begins that chunk's sequence or meta key (cas-1837).
     SplitEscape,
     ControlSequence,
     /// Body of an OSC, DCS, SOS, PM or APC string (cas-71762).
@@ -243,17 +243,6 @@ impl ComposerParser {
     fn feed(&mut self, mut draft: usize, data: &[u8], whole: bool, harness: SupervisorCli) -> (usize, bool) {
         use ComposerEscapeState as State;
         let mut submit = false;
-        if self.state == State::SplitEscape {
-            match data.first() {
-                None => return (draft, false),
-                Some(b'[' | b'O' | b']' | b'P' | b'X' | b'^' | b'_') => self.state = State::Escape,
-                Some(_) => {
-                    draft = 0;
-                    self.state = State::Normal;
-                }
-            }
-        }
-
         for &raw in data {
             let was_in_paste = self.paste.in_paste();
             if self.paste.feed_byte(raw) == crate::input_stream::StreamByteClass::Paste {
@@ -291,9 +280,10 @@ impl ComposerParser {
                     }
                     0x1b => {
                         draft = 0;
+                        self.state = State::Escape;
                         continue;
                     }
-                    // Esc and a key in one chunk is a meta key (Alt+B moves
+                    // Esc and a key read together is a meta key (Alt+B moves
                     // the cursor a word left), not a clear.
                     0x20..=0x7f => {
                         draft = DRAFT_UNKNOWN;
@@ -587,6 +577,8 @@ pub struct Pane {
     /// A daemon walk is driving one of the harness's own panels with keys, so
     /// nothing else may be typed into this pane until it ends.
     panel_hold: std::sync::atomic::AtomicBool,
+    /// An attached client sent part of a key or factory frame, so its input is still on the way.
+    input_hold: std::sync::atomic::AtomicBool,
     /// Counts input delivered for an attached client; the daemon's own panel keys
     /// never move it, so a walk can tell that someone else typed.
     input_seq: std::sync::atomic::AtomicU64,
@@ -651,6 +643,7 @@ impl Pane {
             composer: std::sync::Mutex::new(ComposerParser::default()),
             composer_dirty: std::sync::atomic::AtomicBool::new(false),
             panel_hold: std::sync::atomic::AtomicBool::new(false),
+            input_hold: std::sync::atomic::AtomicBool::new(false),
             input_seq: std::sync::atomic::AtomicU64::new(0),
             draft_chars: std::sync::atomic::AtomicUsize::new(0),
             inject_submit_pending: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1979,11 +1972,14 @@ impl Pane {
         self.write(data).await
     }
 
-    /// Whether an attached operator currently has an unsubmitted draft, or a
-    /// panel walk holds the pane: either way nothing else may be typed into it.
+    /// Whether an attached operator currently has an unsubmitted draft or input
+    /// still arriving, or a panel walk holds the pane: either way nothing else
+    /// may be typed into it.
     pub fn is_composer_dirty(&self) -> bool {
         self.settle_escape(self.escape_wait);
-        self.has_draft() || self.panel_hold.load(std::sync::atomic::Ordering::Acquire)
+        self.has_draft()
+            || self.panel_hold.load(std::sync::atomic::Ordering::Acquire)
+            || self.input_hold.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn has_draft(&self) -> bool {
@@ -1994,6 +1990,12 @@ impl Pane {
     /// Hold or release the pane for a daemon walk through one of the harness's panels.
     pub fn hold_for_panel_walk(&self, held: bool) {
         self.panel_hold
+            .store(held, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Hold or release the pane while an attached client's key or frame is only partly read (cas-1837).
+    pub fn hold_for_client_input(&self, held: bool) {
+        self.input_hold
             .store(held, std::sync::atomic::Ordering::Release);
     }
 

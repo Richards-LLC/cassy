@@ -630,9 +630,15 @@ pub async fn an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it() {
     let panel = "\x1bc\x1b[3;1HMCP Servers\r\n\r\n>  ✓ cas\r\n\r\nKeyboard: ↑/↓ Navigate  enter Actions  esc Exit\x1b[20;1H│ ❯ │";
     let idle = "\x1bc\x1b[20;1H│ ❯ │";
     let held = |daemon: &FactoryDaemon| daemon.app.mux.get(&name).unwrap().is_composer_dirty();
-    daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[3;1H● The agy panel lists:\r\nMCP Servers\r\n  cas, violet\x1b[20;1H│ ❯ │".as_bytes()).unwrap();
-    daemon.advance_reload_menu().await;
-    assert!(!held(&daemon), "the heading as transcript text is not a panel (cas-1837)");
+    for transcript in [
+        "● The agy panel lists:\r\nMCP Servers\r\n  cas, violet",
+        "MCP Servers\r\n  cas\r\nKeyboard: x\r\nDescription: y",
+        "MCP Servers\r\n>  ✓ cas\r\n\r\nKeyboard: ↑/↓ Navigate  enter Actions  esc Exit\r\n\r\n──\r\n>\r\n──",
+    ] {
+        daemon.app.mux.get_mut(&name).unwrap().feed(format!("\x1bc\x1b[3;1H{transcript}\x1b[20;1H│ ❯ │").as_bytes()).unwrap();
+        daemon.advance_reload_menu().await;
+        assert!(!held(&daemon), "transcript text is not a panel (cas-1837): {transcript:?}");
+    }
     daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
     daemon.advance_reload_menu().await;
     assert!(held(&daemon), "a panel no record knows of, as after a daemon reexec");

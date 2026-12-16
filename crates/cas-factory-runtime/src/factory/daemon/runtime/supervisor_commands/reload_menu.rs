@@ -94,17 +94,20 @@ impl Menu {
     }
 }
 
-/// The harness's own MCP panel is on screen: its heading and its own key footer, which a narrow pane
-/// wraps onto the rows below it. A heading alone can be transcript text, which no Escape removes, so
-/// it never holds the pane (cas-1837).
+/// The harness's own MCP panel is on screen. agy's is its heading, then its key footer ending with
+/// the Esc binding at any wrap, with only the status row below. Transcript text never matches, as
+/// no Escape removes it (cas-1837).
 pub(super) fn panel_visible(cli: SupervisorCli, screen: &str) -> bool {
     match cli {
         Grok => { let lower = screen.to_lowercase(); lower.contains("mcp servers") && lower.contains("r refresh") }
         Agy => {
             let lines: Vec<&str> = screen.lines().collect();
-            let footer = |at: usize| lines[at..].iter().take_while(|line| !line.trim().is_empty()).copied().collect::<String>();
-            lines.iter().any(|line| line.trim() == "MCP Servers")
-                && (0..lines.len()).any(|at| lines[at].trim_start().starts_with("Keyboard:") && footer(at).contains("esc"))
+            let Some(top) = lines.iter().rposition(|line| line.trim() == "MCP Servers") else { return false };
+            let Some(keys) = (top..lines.len()).find(|&at| lines[at].trim_start().starts_with("Keyboard:")) else { return false };
+            let end = (keys..lines.len()).find(|&at| lines[at].trim().is_empty()).unwrap_or(lines.len());
+            let footer: String = lines[keys..end].concat().split_whitespace().collect();
+            (footer.ends_with("escExit") || footer.ends_with("escCancel"))
+                && lines[end..].iter().filter(|line| !line.trim().is_empty()).count() <= 1
         }
         _ => false,
     }

@@ -147,8 +147,9 @@ impl FactoryDaemon {
 
                 // Parse input buffer for control sequences
                 let waited = client.held_since.is_some_and(|since| now.duration_since(since) >= cas_mux::LONE_ESC_WAIT);
+                let flush = disconnected.contains(&client_id) || (!read_any && waited);
                 let unread = client.input_buf.len();
-                let (input_data, events) = Self::parse_client_input(&mut client.input_buf, !read_any && waited);
+                let (input_data, events) = Self::parse_client_input(&mut client.input_buf, flush);
                 if !client.input_buf.is_empty() && client.input_buf.len() < unread {
                     visits.push((client_id, false));
                 }
@@ -392,6 +393,11 @@ impl FactoryDaemon {
 
         // Remove disconnected clients and recalibrate if any left
         self.disconnect_tui_clients(&disconnected);
+        let partial = self.clients.values().any(|client| client.held_since.is_some());
+        let focused = self.app.mux.focused_id().map(str::to_owned);
+        for pane in self.app.mux.panes() {
+            pane.hold_for_client_input(partial && focused.as_deref() == Some(pane.id()));
+        }
         if recover_supervisor {
             self.recover_supervisor_on_attach();
         }
@@ -407,7 +413,7 @@ impl FactoryDaemon {
 
     /// Parse client input, extracting control sequences. A control frame waits in `buf` for its
     /// BEL, and an unfinished key for the next read; `flush` delivers the key as it is. Keys read
-    /// before a paste or drop are returned first and the frame stays in `buf` (cas-1837).
+    /// before a frame are whole and returned first, and the frame stays in `buf` (cas-1837).
     pub(super) fn parse_client_input(buf: &mut Vec<u8>, flush: bool) -> (Vec<u8>, Vec<ControlEvent>) {
         let mut input_data = Vec::new();
         let mut events = Vec::new();
@@ -416,6 +422,9 @@ impl FactoryDaemon {
         while i < buf.len() {
             // Check for control sequence prefix
             if buf[i..].starts_with(CONTROL_PREFIX) {
+                if !input_data.is_empty() {
+                    break;
+                }
                 // Find the end of the control sequence (BEL)
                 if let Some(end_offset) = buf[i + CONTROL_PREFIX.len()..]
                     .iter()
@@ -424,9 +433,6 @@ impl FactoryDaemon {
                     let cmd_start = i + CONTROL_PREFIX.len();
                     let cmd_end = cmd_start + end_offset;
                     let cmd = &buf[cmd_start..cmd_end];
-                    if !input_data.is_empty() && (cmd.starts_with(b"paste;") || cmd.starts_with(b"drop_image;")) {
-                        break;
-                    }
 
                     // Parse command
                     if let Ok(cmd_str) = std::str::from_utf8(cmd) {
@@ -505,7 +511,7 @@ impl FactoryDaemon {
                 }
                 break;
             }
-            if buf.len() - i >= 2 && CONTROL_PREFIX.starts_with(&buf[i..]) {
+            if !flush && buf.len() - i >= 2 && CONTROL_PREFIX.starts_with(&buf[i..]) {
                 break;
             }
 

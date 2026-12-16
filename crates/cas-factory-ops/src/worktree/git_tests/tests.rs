@@ -1666,8 +1666,9 @@ fn publish_branch_to_origin_pushes_a_locally_merged_target() {
 /// cas-8a0b: a repository pre-push hook runs installed workspace tools in the
 /// pinned push checkout. The node_modules family comes from one donor, the
 /// delivery's checkout first; tracked, existing and unignored paths are never
-/// shadowed, an invalid pinned tree is still refused (GH #1386), and donors
-/// survive checkout cleanup.
+/// shadowed, links out of a donor are refused, Git-quoted names still link,
+/// an invalid pinned tree is still refused (GH #1386), and donors survive
+/// checkout cleanup.
 #[cfg(unix)]
 #[test]
 fn merge_publication_hook_runs_donor_dependencies_against_the_pinned_tree_cas_8a0b() {
@@ -1693,15 +1694,20 @@ fn merge_publication_hook_runs_donor_dependencies_against_the_pinned_tree_cas_8a
         .unwrap();
         std::fs::write(root.join("vendor/node_modules/donor-only.txt"), "donor\n").unwrap();
         std::fs::create_dir_all(root.join("venv/bin")).unwrap();
+        // Git quotes this name; a link to another checkout's install is refused.
+        std::fs::create_dir_all(root.join("apps/web\"v2/node_modules")).unwrap();
+        let foreign = root.with_extension("foreign");
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::os::unix::fs::symlink(&foreign, root.join("apps/api/node_modules")).unwrap();
     }
     for (worker_installs, valid) in [(true, true), (false, true), (true, false)] {
         let (temp, origin, local) = create_repo_with_origin();
         let git = GitOperations::new(local.clone());
-        for dir in ["apps/backend", "vendor/node_modules"] {
+        for dir in ["apps/backend", "apps/api", "apps/web\"v2", "vendor/node_modules"] {
             std::fs::create_dir_all(local.join(dir)).unwrap();
+            std::fs::write(local.join(dir).join("package.json"), "{}\n").unwrap();
         }
         std::fs::write(local.join(".gitignore"), "node_modules/\n").unwrap();
-        std::fs::write(local.join("apps/backend/package.json"), "{}\n").unwrap();
         std::fs::write(local.join("vendor/node_modules/tracked.txt"), "tracked\n").unwrap();
         std::fs::write(local.join("push-input.txt"), "valid\n").unwrap();
         git_in(&local, &["add", "-f", "."]);
@@ -1721,7 +1727,9 @@ fn merge_publication_hook_runs_donor_dependencies_against_the_pinned_tree_cas_8a
             "#!/bin/sh\ntest \"$(cat push-input.txt)\" = valid || exit 1\n\
              test -f vendor/node_modules/tracked.txt || exit 2\n\
              test ! -e vendor/node_modules/donor-only.txt || exit 3\n\
-             test ! -e venv || exit 4\napps/backend/node_modules/.bin/eslint > '{}' || exit 5\n",
+             test ! -e venv || exit 4\ntest -d 'apps/web\"v2/node_modules' || exit 6\n\
+             test ! -e apps/api/node_modules || exit 7\n\
+             apps/backend/node_modules/.bin/eslint > '{}' || exit 5\n",
             log.display(),
         ));
         let before = git_in(&origin, &["rev-parse", "main"]);

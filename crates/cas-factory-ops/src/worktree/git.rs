@@ -505,6 +505,15 @@ fn link_dependency_dir(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_dir(target, link)
 }
 
+/// `donor/rel` when it is a real directory inside the canonical `donor`.
+/// Matching its own canonical form means no segment is a link, so nothing
+/// borrowed resolves into another checkout (cas-8a0b). Links inside the
+/// directory, such as pnpm's relative workspace links, are left as they are.
+fn installed_dependency_dir(donor: &Path, rel: &Path) -> Option<PathBuf> {
+    let source = donor.join(rel);
+    (source.is_dir() && source.canonicalize().ok()? == source).then_some(source)
+}
+
 impl TempWorktree {
     fn path(&self) -> &Path {
         &self.path
@@ -518,6 +527,8 @@ impl TempWorktree {
     /// links resolve in one store. Best-effort: a failed probe links nothing,
     /// and the hook reports its own missing tools.
     fn link_ignored_dependencies(&mut self, donors: &[&Path], timeout: std::time::Duration) {
+        let donors: Vec<PathBuf> =
+            donors.iter().filter_map(|donor| donor.canonicalize().ok()).collect();
         let mut frontier = vec![PathBuf::new()];
         let mut containers = frontier.clone();
         for _ in 0..DEPENDENCY_WALK_DEPTH {
@@ -543,23 +554,29 @@ impl TempWorktree {
             .flat_map(|name| containers.iter().map(move |dir| dir.join(name)))
             .filter(|rel| {
                 self.path.join(rel).symlink_metadata().is_err()
-                    && donors.iter().any(|donor| donor.join(rel).is_dir())
+                    && donors.iter().any(|donor| installed_dependency_dir(donor, rel).is_some())
             })
             .collect();
         if candidates.is_empty() {
             return;
         }
 
-        // One batched probe. The trailing slash lets directory-only patterns
+        // One batched probe, NUL-separated both ways so any name round-trips
+        // unquoted. The trailing slash lets directory-only patterns
         // (`node_modules/`) match a directory that is not present here yet.
-        // `-z` requires `--stdin`, so paths print one per line, unquoted.
-        let mut probe = Command::new("git");
-        probe.args(["-c", "core.quotePath=false", "check-ignore", "--"]).current_dir(&self.path);
+        let Ok((reader, mut writer)) = std::io::pipe() else {
+            return;
+        };
+        let mut input = Vec::new();
         for rel in &candidates {
-            let mut arg = rel.clone().into_os_string();
-            arg.push("/");
-            probe.arg(arg);
+            input.extend_from_slice(rel.as_os_str().as_encoded_bytes());
+            input.extend_from_slice(b"/\0");
         }
+        // Feed from a thread so a long list cannot fill the pipe before git
+        // reads it. Once git exits or is killed the write fails and it ends.
+        std::thread::spawn(move || std::io::Write::write_all(&mut writer, &input));
+        let mut probe = Command::new("git");
+        probe.args(["check-ignore", "--stdin", "-z"]).stdin(reader).current_dir(&self.path);
         let Ok(output) = GitOperations::run_command_bounded(probe, timeout) else {
             return;
         };
@@ -568,7 +585,7 @@ impl TempWorktree {
         }
         let ignored: std::collections::HashSet<&[u8]> = output
             .stdout
-            .split(|byte| *byte == b'\n')
+            .split(|byte| *byte == 0)
             .map(|path| path.strip_suffix(b"/").unwrap_or(path))
             .collect();
         for name in DEPENDENCY_DIRS {
@@ -579,22 +596,17 @@ impl TempWorktree {
                         && ignored.contains(rel.as_os_str().as_encoded_bytes())
                 })
                 .collect();
-            let Some(donor) = donors
-                .iter()
-                .find(|donor| family.iter().any(|rel| donor.join(rel).is_dir()))
-            else {
+            let Some(donor) = donors.iter().find(|donor| {
+                family.iter().any(|rel| installed_dependency_dir(donor, rel).is_some())
+            }) else {
                 continue;
             };
             for rel in family {
-                let source = donor.join(rel);
-                if !source.is_dir() {
-                    continue;
-                }
-                let Ok(target) = source.canonicalize() else {
+                let Some(source) = installed_dependency_dir(donor, rel) else {
                     continue;
                 };
                 let link = self.path.join(rel);
-                if link_dependency_dir(&target, &link).is_ok() {
+                if link_dependency_dir(&source, &link).is_ok() {
                     self.created_symlinks.push(link);
                 }
             }

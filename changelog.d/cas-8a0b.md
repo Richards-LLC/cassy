@@ -5,7 +5,8 @@
   installed dependencies, so a pre-push hook reported "eslint is not installed"
   even though the worker and main checkouts had it. Now: the push checkout
   links gitignored `node_modules`, `.venv` and `venv` directories, at the root
-  and in workspace folders, from the delivery's worktree, or from the main
-  checkout when the worktree has none. Tracked files still come only from the
-  pushed commit, an invalid commit is still refused, and the links are removed
-  before the checkout is cleaned up.
+  and in workspace folders, from the delivery's live worktree, or from the
+  main checkout when it has none. Only real directories inside that one
+  checkout are borrowed, never links to another. Tracked files still come only
+  from the pushed commit, an invalid commit is still refused, and the links are
+  removed before the checkout is cleaned up.

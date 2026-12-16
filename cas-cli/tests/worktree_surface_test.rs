@@ -3656,10 +3656,7 @@ async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
     ] {
         let repo = GitRepo::new();
         let remote = TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
-        run_git(
-            &["init", "--bare", remote.path().to_str().unwrap()],
-            &repo.root,
-        );
+        run_git(&["init", "--bare", remote.path().to_str().unwrap()], &repo.root);
         let origin = "https://github.com/org/peer-delivery.git";
         run_git(&["remote", "add", "origin", origin], &repo.root);
         run_git(
@@ -3882,10 +3879,16 @@ async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
             .expect_err("worker alias must reach the same delivery's CI gate");
 
         assert_eq!(git_stdout(&repo.root, &["rev-parse", "epic/peer"]), before);
-        env.set(
-            cas::github_issue_attach::GH_BIN_ENV,
-            ci_check_run::green_ci(remote.path()),
-        );
+        if branch == "factory/peer-worker" && !exact_sha {
+            // cas-8a0b: a leftover directory at the absent worker path lends no dependencies.
+            std::fs::create_dir_all(cas_root.join("worktrees/peer-worker/node_modules")).unwrap();
+            std::fs::create_dir_all(repo.root.join("node_modules/.bin")).unwrap();
+            cas::test_paths::warm_stub(&repo.root.join("node_modules/.bin/lint"), "#!/bin/sh\nexit 0\n");
+            let exclude = repo.root.join(".git/info/exclude");
+            std::fs::write(&exclude, std::fs::read_to_string(&exclude).unwrap_or_default() + "\nnode_modules/\n").unwrap();
+            cas::test_paths::warm_stub(&repo.root.join(".git/hooks/pre-push"), "#!/bin/sh\nexec node_modules/.bin/lint\n");
+        }
+        env.set(cas::github_issue_attach::GH_BIN_ENV, ci_check_run::green_ci(remote.path()));
         let merged = svc
             .factory(Parameters(request))
             .await

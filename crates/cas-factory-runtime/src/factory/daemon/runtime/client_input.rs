@@ -99,15 +99,16 @@ impl FactoryDaemon {
 
     /// [`Self::process_client_input`] for a pass that runs at `now`.
     pub(super) async fn process_client_input_at(&mut self, now: Instant) -> anyhow::Result<bool> {
-        let client_ids: Vec<usize> = self.clients.keys().copied().collect();
+        // A client whose parse stopped before a paste or drop is visited again, unread, so every
+        // complete input reaches the pane in wire order before a wake or its disconnect (cas-1837).
+        let mut visits: Vec<(usize, bool)> = self.clients.keys().map(|&id| (id, true)).collect();
         let mut disconnected = Vec::new();
-        let mut all_input: Vec<(usize, Vec<u8>)> = Vec::new();
         let mut resize_event: Option<(u16, u16)> = None;
         let mut recover_supervisor = false;
         let mut had_activity = false;
 
         // Read from all clients
-        for client_id in client_ids {
+        while let Some((client_id, read)) = visits.pop() {
             let prev_owner_mode = self
                 .owner_client_id
                 .and_then(|id| self.clients.get(&id))
@@ -117,34 +118,40 @@ impl FactoryDaemon {
             if let Some(client) = self.clients.get_mut(&client_id) {
                 let mut buf = [0u8; 4096];
                 let mut read_any = false;
-                loop {
-                    match client.stream.get_mut().read(&mut buf) {
-                        Ok(0) => {
-                            disconnected.push(client_id);
-                            break;
-                        }
-                        Ok(n) => {
-                            client.input_buf.extend_from_slice(&buf[..n]);
-                            read_any = true;
-                        }
-                        Err(e)
-                            if e.kind() == std::io::ErrorKind::WouldBlock
-                                || e.kind() == std::io::ErrorKind::TimedOut
-                                || e.kind() == std::io::ErrorKind::Interrupted =>
-                        {
-                            // No more data available right now
-                            break;
-                        }
-                        Err(_) => {
-                            disconnected.push(client_id);
-                            break;
+                if read {
+                    loop {
+                        match client.stream.get_mut().read(&mut buf) {
+                            Ok(0) => {
+                                disconnected.push(client_id);
+                                break;
+                            }
+                            Ok(n) => {
+                                client.input_buf.extend_from_slice(&buf[..n]);
+                                read_any = true;
+                            }
+                            Err(e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    || e.kind() == std::io::ErrorKind::TimedOut
+                                    || e.kind() == std::io::ErrorKind::Interrupted =>
+                            {
+                                // No more data available right now
+                                break;
+                            }
+                            Err(_) => {
+                                disconnected.push(client_id);
+                                break;
+                            }
                         }
                     }
                 }
 
                 // Parse input buffer for control sequences
                 let waited = client.held_since.is_some_and(|since| now.duration_since(since) >= cas_mux::LONE_ESC_WAIT);
+                let unread = client.input_buf.len();
                 let (input_data, events) = Self::parse_client_input(&mut client.input_buf, !read_any && waited);
+                if !client.input_buf.is_empty() && client.input_buf.len() < unread {
+                    visits.push((client_id, false));
+                }
                 client.held_since = if client.input_buf.is_empty() {
                     None
                 } else if read_any {
@@ -198,9 +205,6 @@ impl FactoryDaemon {
                         self.owner_client_id = Some(client_id);
                         self.owner_last_activity = now;
                         had_activity = true;
-                        if !input_data.is_empty() {
-                            all_input.push((client_id, input_data));
-                        }
                         for event in events {
                             match event {
                                 ControlEvent::Detach | ControlEvent::RecoverSupervisor => {},
@@ -378,6 +382,9 @@ impl FactoryDaemon {
                                 }
                             }
                         }
+                        if !input_data.is_empty() {
+                            self.process_input(&input_data).await?;
+                        }
                     }
                 }
             }
@@ -393,11 +400,6 @@ impl FactoryDaemon {
         if let Some((cols, rows)) = resize_event {
             self.pending_resize = Some((cols, rows));
             self.pending_resize_at = Instant::now();
-        }
-
-        // Process keyboard input (use first client's input)
-        for (_client_id, input) in all_input {
-            self.process_input(&input).await?;
         }
 
         Ok(had_activity)

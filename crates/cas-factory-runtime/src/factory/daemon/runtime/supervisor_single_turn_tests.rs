@@ -1928,14 +1928,27 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     client.write_all(b"\x7f\x7f").unwrap();
     daemon.process_client_input().await.unwrap();
     assert!(!daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "erasing OK clears it");
-    // An Esc read just before a paste reaches the pane first, so it never erases the pasted text.
+    // An Esc read just before a paste reaches the pane first, so it never erases the pasted text,
+    // and the paste lands in the same pass, before a wake can be typed between them.
     let at = Instant::now();
     client.write_all(b"\x1b").unwrap();
     daemon.process_client_input_at(at).await.unwrap();
     client.write_all(b"\x1b]777;paste;eA\x07").unwrap();
     daemon.process_client_input_at(at).await.unwrap();
-    daemon.process_client_input_at(at + cas_mux::LONE_ESC_WAIT).await.unwrap();
     assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the paste after the Esc is a draft");
+    daemon.process_prompt_queue().await.unwrap();
+    settle_injected_writes(&mut daemon).await;
+    assert!(queue.message_delivery_report(id).unwrap().unwrap().delivered_at.is_none(), "it holds the message");
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    // A key and a paste sent with a detach, then the socket's close, both reach the pane.
+    client.write_all(b"a\x1b]777;paste;eA\x07\x1b]777;detach\x07").unwrap();
+    drop(client);
+    daemon.process_client_input().await.unwrap();
+    assert!(daemon.clients.is_empty() && !daemon.shutdown.load(std::sync::atomic::Ordering::Relaxed));
+    daemon.app.mux.get(&supervisor).unwrap()
+        .deliver_user_input(b"\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    assert!(daemon.app.mux.get(&supervisor).unwrap().is_composer_dirty(), "the paste reached the pane");
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
     // agy's encoded Ctrl+Y yanks text into the empty composer; its encoded Ctrl+U clears it.

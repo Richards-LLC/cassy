@@ -182,7 +182,18 @@
       "7a5db35d7f9d8929f67ae823a8d1db81fcc926b94c6c6bb846b8fd58aff603bf",
       "a5ded657aa280c53a96ae6b7ed836b29a89beb1d9977e7f7bef37396897c93cc",
       "aefafef6709c745bda05541b9bc058a3aec5d4182df4c6a7aa6266d1691455e6",
-      "bea4724b200cee8e3d58efc20ec8de61a938eb52e6075b8eb8dd14bd87600744"
+      "bea4724b200cee8e3d58efc20ec8de61a938eb52e6075b8eb8dd14bd87600744",
+      "e990f8f1eff452d21d3e29da7c574f3749937b414756be1cfa98b6a14368c211"
+    ],
+    "skills/cas-ci-audit/references/pipeline-audit.md": [
+      "4c6e509333e9e0e88b880b0c8da4350fb02a0754b09a2e845ced209fa7f0597b",
+      "926840a4c734dbc31439ea2b6a38a50c086c2950632eb5e5d8b274ac79ea5d31",
+      "d204cf8bad454fa9f33821e5bbd7c241526b98a57f997304ded980ee97687245"
+    ],
+    "skills/cas-ci-audit/references/red-triage.md": [
+      "6b8d9ae240e99edbd6f8c65b1ce74f728c6358724b244404372cd5c203292edd",
+      "78b3f892153f320180db619fe614f9e8eafb8c3f80e39e9be869d51af3b4349b",
+      "fe45492a96a1e510ffaeac5b62ec216814ce3b4d17350c891b8b4176d2ab5774"
     ],
     "skills/cas-cli-craft/SKILL.md": [
       "0d380a10d55a4c021dd8ecfc97a488eb77596b3c7965fb3dd3acd66d9812c9f4",

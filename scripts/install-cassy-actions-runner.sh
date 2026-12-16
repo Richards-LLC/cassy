@@ -119,6 +119,11 @@ if "$light"; then
         exit 1
     fi
 else
+    # The heavy route counts only org runners in the cassy-public-trusted group.
+    if [[ "$registration" != org ]]; then
+        echo "heavy slot $runner_slot must use RUNNER_REGISTRATION=org; got $registration" >&2
+        exit 1
+    fi
     if [[ ! -f "$unit_source" || ! -f "$wrapper_source" || ! -x "$pruner_source" ||
           ! -x "$mount_guard_source" || ! -x "$job_lock_source" || ! -f "$process_identity_source" ||
           ! -x "$job_cleanup_source" ||
@@ -128,7 +133,7 @@ else
         exit 1
     fi
     sccache_source="${SCCACHE_SOURCE:-$(command -v sccache 2>/dev/null || true)}"
-    if [[ -z "$sccache_source" || ! -x "$sccache_source" ]]; then
+    if [[ -z "$sccache_source" || ! -f "$sccache_source" || ! -x "$sccache_source" ]]; then
         echo "sccache is required; set SCCACHE_SOURCE to its absolute executable path" >&2
         exit 1
     fi

@@ -266,6 +266,21 @@ grep -Fxq 'restart cassy-actions-runner-3.service' "$fixture/unit-calls"
 grep -Fxq 'enable --now cassy-actions-runner-4.service' "$fixture/unit-calls"
 printf 'PASS HEAVY_SLOTS=3 converts light slot 3 to heavy, keeps slot 4 light and confines moves to the fixture\n'
 
+# A heavy slot refuses repository registration and a non-file sccache before
+# it stops or moves anything.
+for case in "RUNNER_REGISTRATION=repo|must use RUNNER_REGISTRATION=org" \
+    "SCCACHE_SOURCE=$fixture|sccache is required"; do
+    rm -f "$fixture/unit-calls"
+    if run_installer RUNNER_SLOT=3 HEAVY_SLOTS=3 SCCACHE_SOURCE="$fixture/id" "${case%%|*}" \
+        >"$fixture/preflight-output" 2>&1; then
+        printf 'FAIL heavy slot 3 accepted %s\n' "${case%%|*}" >&2
+        exit 1
+    fi
+    grep -Fq "${case#*|}" "$fixture/preflight-output"
+    test -d "$root/runner-3" && test ! -e "$fixture/unit-calls"
+done
+printf 'PASS heavy preflight refuses repo registration and a directory as sccache before any stop or move\n'
+
 # Lowering the heavy count never stops or moves a heavy listener implicitly.
 rm -f "$fixture/unit-calls"
 if run_installer RUNNER_SLOT=3 HEAVY_SLOTS=2 >"$fixture/downgrade-output" 2>&1; then

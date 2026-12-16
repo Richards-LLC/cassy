@@ -1432,8 +1432,9 @@ impl CasService {
         // AgentRole::Supervisor|Director (and display fallback), fail-closed
         // on store errors, generation-stamped, and all-or-none with enqueue
         // (compensate halt writes if enqueue fails).
-        let mut halt_compensation: Vec<(String, std::collections::HashMap<String, String>)> =
-            Vec::new();
+        // Rows as read before a halt write that landed. Undoing one is
+        // conditional on that same registration, never on a reload.
+        let mut halt_compensation: Vec<crate::types::Agent> = Vec::new();
         let mut halt_bindings: Vec<(String, u64)> = Vec::new();
         {
             use crate::mcp::tools::core::task::lifecycle::stale_close_guard::{
@@ -1626,7 +1627,6 @@ impl CasService {
                             continue;
                         };
                         let read = agent.clone();
-                        halt_compensation.push((agent.id.clone(), agent.metadata.clone()));
                         apply_halt_metadata(&mut agent.metadata, halt_generation);
                         if let Some(task_id) = assignment_task_id.as_deref() {
                             let _ = bind_halt_to_task_if_generation(
@@ -1637,12 +1637,8 @@ impl CasService {
                         }
                         if let Err(e) = agent_store.update_if_current(&read, &agent) {
                             // Compensate any prior successful writes.
-                            for (id, prev) in halt_compensation.drain(..) {
-                                if let Ok(read) = agent_store.get(&id) {
-                                    let mut a = read.clone();
-                                    a.metadata = prev;
-                                    let _ = agent_store.update_if_current(&read, &a);
-                                }
+                            for prev in halt_compensation.drain(..) {
+                                let _ = agent_store.update_if_current(&prev, &prev);
                             }
                             return Err(Self::error(
                                 ErrorCode::INTERNAL_ERROR,
@@ -1652,6 +1648,7 @@ impl CasService {
                                 ),
                             ));
                         }
+                        halt_compensation.push(read);
                         halt_bindings.push((agent.id.clone(), halt_generation));
                     }
                 }
@@ -1796,12 +1793,8 @@ impl CasService {
                         if !halt_compensation.is_empty() {
                             use crate::store::open_agent_store;
                             if let Ok(agent_store) = open_agent_store(&self.inner.cas_root) {
-                                for (id, prev) in halt_compensation.drain(..) {
-                                    if let Ok(read) = agent_store.get(&id) {
-                                        let mut a = read.clone();
-                                        a.metadata = prev;
-                                        let _ = agent_store.update_if_current(&read, &a);
-                                    }
+                                for prev in halt_compensation.drain(..) {
+                                    let _ = agent_store.update_if_current(&prev, &prev);
                                 }
                             }
                         }

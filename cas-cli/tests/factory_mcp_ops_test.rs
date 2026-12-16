@@ -16249,3 +16249,55 @@ async fn reassigned_task_start_preserves_divergent_source_cas_67fa() {
         assert_eq!(git_stdout(&path, &["show-ref"]), refs, "{shape}");
     }
 }
+
+/// A halt fan-out that fails part way undoes only the rows it wrote. A worker
+/// registered again in the meantime keeps its own metadata.
+#[tokio::test(start_paused = true)]
+async fn failed_halt_fan_out_spares_workers_registered_again_cas_7a27() {
+    let _guard = EnvGuard::set(&[
+        ("CAS_AGENT_ROLE", "supervisor"),
+        ("CAS_AGENT_NAME", "supervisor"),
+    ]);
+    let env = FactoryTestEnv::with_server_supervisor();
+    env.register_worker("swift-fox");
+    env.register_worker("calm-owl");
+    // Both workers are replaced as the first halt lands, so the second write
+    // is refused and the fan-out compensates.
+    rusqlite::Connection::open(env.cas_root.join("cas.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER successors_arrive AFTER UPDATE ON agents
+             WHEN json_extract(NEW.metadata,'$.halt_task_work') IS NOT NULL
+              AND json_extract(OLD.metadata,'$.halt_task_work') IS NULL
+             BEGIN
+               UPDATE agents SET pid = 4242424, metadata = json_object('clone_path','/successor')
+               WHERE role = 'worker';
+             END;",
+        )
+        .unwrap();
+
+    let req = coord_msg("message", "all_workers", "Stop and read this.", Some(true));
+    let error = env
+        .service
+        .coordination(Parameters(req))
+        .await
+        .expect_err("the second halt write is refused");
+    assert!(error.message.contains("Failed to persist halt_task_work"), "{error:?}");
+
+    let workers: Vec<Agent> = env
+        .agent_store()
+        .list(None)
+        .unwrap()
+        .into_iter()
+        .filter(|agent| agent.role == AgentRole::Worker)
+        .collect();
+    assert_eq!(workers.len(), 2);
+    for worker in workers {
+        assert_eq!(
+            worker.metadata,
+            HashMap::from([("clone_path".to_string(), "/successor".to_string())]),
+            "{}",
+            worker.name
+        );
+    }
+}

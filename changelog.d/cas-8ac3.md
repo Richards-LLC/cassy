@@ -13,4 +13,11 @@
   the review approval is kept. A red batch drops the delivery whose own
   branch is red and proves the rest once more, or proves each alone when no
   single delivery is at fault. Nothing lands from a red run. Review starts
-  when the candidate's build is green.
+  when the candidate's build is green, whichever step asks for it. A
+  delivery that is moved, retargeted or withdrawn after its candidate was
+  built spends that proof, and the others are proven again without it. A
+  delivery that cannot be merged onto main is refused with what failed (the
+  conflicting files, the regeneration step or the candidate push) instead of
+  waiting. The landing takes the same checkout and unsaved-work checks as any
+  merge. Where main lands through pull requests, one is opened only when it
+  produces the proven tree; otherwise the delivery is held.

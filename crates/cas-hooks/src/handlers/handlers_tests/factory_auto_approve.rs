@@ -346,7 +346,7 @@ fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
     let other = format!("{}", own).replace("codex-session", "other-session");
     for command in [format!("echo x > {other}/pack.py"), "echo x > /tmp/crisp-merlin-46-merge.log".into()] {
         let reason = deny_reason(&codex(command.clone())).expect(&command);
-        assert!(reason.contains(&format!("`{own}/`")) && !reason.contains("claude-<uid>"), "{reason}");
+        assert!(reason.contains(&format!("`{own}/`")) && !reason.contains("/tmp/claude-"), "{reason}");
     }
 }
 
@@ -373,8 +373,13 @@ fn agy_session_writes_its_own_brain_scratch_and_refusals_name_it() {
     assert!(allow_reason(&agy(own.join("notes.md"))).is_some());
     for path in [brain.join("90964bd6-conv/scratch/notes.md"), "/tmp/agy-notes.md".into()] {
         let reason = deny_reason(&agy(path.clone())).expect("refused");
-        assert!(reason.contains(&format!("`{}/`", own.display())) && !reason.contains("claude-<uid>"), "{path:?}: {reason}");
+        assert!(reason.contains(&format!("`{}/`", own.display())) && !reason.contains("/tmp/claude-"), "{path:?}: {reason}");
     }
+    // Adversarial probe: a scratch replaced by a link elsewhere is not the root.
+    let elsewhere = tempfile::tempdir().expect("tempdir");
+    std::fs::remove_dir(&own).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), &own).unwrap();
+    assert!(deny_reason(&agy(own.join("notes.md"))).is_some());
 }
 
 // ============================================================================
